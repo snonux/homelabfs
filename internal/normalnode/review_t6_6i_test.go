@@ -96,9 +96,10 @@ func (h *heldNode) answersStored(n *Node) int {
 	return stored
 }
 
-// Part 16 refuses C1 and C2 "at a serving node" in slice 6i-5. A node that served this very authority in this
-// launch and then lost it to an install that failed is a held one, and it answers them.
-func TestReviewT66iShowsAPromiseAtANodeThatServed(t *testing.T) {
+// Finding 68, cured with C70 and turned round: a node that served this very authority in this launch and then
+// lost it to an install that failed is a held one, but it granted and wrote. It keeps no promise about it; since
+// slice 6i-5b it stops, which it can say (TestANodeThatServedStops).
+func TestReviewT66iNoPromiseAtANodeThatServed(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	n := h.start()
 	if !n.repl.Installed() {
@@ -113,8 +114,9 @@ func TestReviewT66iShowsAPromiseAtANodeThatServed(t *testing.T) {
 	if err := n.knowClosure(h.auth); err != nil { // as the next try of the daemon does, if anything holds it
 		t.Fatal(err)
 	}
-	r := h.ask(n, participant.StepPromise)
-	if _, err := askDoor(t.Context(), n.takeover.door, r); err != nil {
-		t.Fatalf("CURED? %v; turn this test round", err)
+	for _, step := range promiseSteps {
+		if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, step)); !errors.Is(err, participant.ErrServed) || h.answers() != 0 {
+			t.Fatalf("step %d: %v", step, err)
+		}
 	}
 }

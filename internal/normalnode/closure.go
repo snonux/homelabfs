@@ -103,7 +103,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}
 		c.runs.unasked.Store(&errNotLooked)
 		c.runs.stopOwn = func() { s.stopOwnOrigin(c) }
-		c.runs.sweep = func() { _ = c.checkHolder(time.Now, time.Hour) } // its error is the next look's too
+		c.runs.sweep = func() { c.runs.swept(c.checkHolder(time.Now, time.Hour)) }
 	}
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {

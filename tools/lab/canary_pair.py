@@ -5,7 +5,7 @@ restarted or had its clock moved is INTERRUPTED: no PASS, and no FAIL of Homelab
 
   canary_pair.py before             power, memory, disk and the sleep inhibitor (reads only)
   canary_pair.py watch JOURNAL      the clocks of the host and of both VMs, until pair/stop is there
-  canary_pair.py judge [FAILED_AT]  one line: CLEAN, INTERRUPTED why, or BEFORE why (the step had
+  canary_pair.py judge [FAILED_AT]  one line: CLEAN, INTERRUPTED why, UNREAD why, or BEFORE why (the step had
                                     failed, at FAILED_AT seconds since boot, before the interruption)
   canary_pair.py after              the same for a work directory whose script is gone
   canary_pair.py keep RUN           copies the watcher's and the workload's files from the VMs
@@ -21,6 +21,9 @@ not (boottime), and the wall clock. In a guest: the time since its boot and its 
   a guest's time since boot moved against the host's   that VM was stopped or restarted
   a guest's wall clock moved against the host's        its clock was set
 Rocky's restart in F3 is planned: each `intent rocky-started` in the journal explains one.
+A look at a guest that took over 2 s says nothing of its clock: the pause may lie in the look.
+judge also says UNREAD why: nobody read a VM's clock for 10 minutes, or never, or the reading
+ended. That is no CLEAN; but it excuses no failed step, for a silent VM may be HomelabFS.
 """
 import json
 import os
@@ -37,7 +40,8 @@ import canary_rehearse as cr
 EVERY_S = float(os.environ.get('PAIR_EVERY_S', 5))
 GUESTS_S = float(os.environ.get('PAIR_GUESTS_S', 60))
 SLEPT, STILL, MOVED = 2, 60, 5  # seconds; 5 is what the evaluator lets two clocks differ
-MEMORY = 5 << 30                # both VMs at their full 2 GiB, and 1 GiB for the rest
+UNREAD_S, DOWN_S = 600, 3600    # the longest silence of a VM; of Rocky while the driver has it down (F3, or a way back)
+MEMORY = 5 << 30               # both VMs at their full 2 GiB, and 1 GiB for the rest
 IMAGES, WORK = 10 << 30, 2 << 30
 READS = {'f3': ('F3_SSH', 'echo "$(date +%s) $(($(date +%s) - $(sysctl -n kern.boottime | sed "s/^{ sec = //; s/,.*//")))"'),
          'rocky': ('ROCKY_SSH', 'echo "$(date +%s) $(cut -d" " -f1 /proc/uptime)"')}
@@ -146,6 +150,7 @@ class Watch:
     def __init__(self, journal):
         self.d, self.journal, self.lock, self.restarts = work(), Path(journal), threading.Lock(), 0
         self.hosts, self.parent = cr.hosts_ok(), os.getppid()
+        self.last, self.silent, self.said = {}, {}, set()
 
     def line(self, name, value):
         with self.lock, open(self.d / name, 'a') as f:
@@ -162,33 +167,54 @@ class Watch:
 
     def planned(self):
         """One restart of Rocky for each start that the driver began."""
+        return len(re.findall(r'(?m)^\S+ intent rocky-started$', self.said_so_far())) > self.restarts
+
+    def said_so_far(self):
         try:
-            n = len(re.findall(r'(?m)^\S+ intent rocky-started$', self.journal.read_text()))
+            return self.journal.read_text()
         except OSError:
-            n = 0
-        return n > self.restarts
+            return ''
+
+    def rocky_down(self):
+        """Has the driver taken Rocky down, and not said yet that it is back?"""
+        ends = re.findall(r'(?m)^\S+ (intent rocky-stopped|result rocky-started rc=0|rocky-seen-running)$', self.said_so_far())
+        return bool(ends) and ends[-1] == 'intent rocky-stopped'
+
+    def note_once(self, key, text):
+        if key not in self.said:
+            self.said.add(key)
+            self.line('notes', '%s: %s' % (time.strftime('%H:%M:%SZ', time.gmtime()), text))
+
+    def look_at(self, name):
+        now = read_guest(self.hosts, name)
+        slow = bool(now) and now['up'][1] - now['up'][0] - 1 > cr.SLOW_S
+        row = dict(now or {'unread': True, 'at': time.time(), 'boot': clocks()['boot']}, vm=name)
+        if slow:
+            row['slow'] = True
+        if (slow or not now) and name == 'rocky' and self.rocky_down():
+            row['down'] = True
+        self.line('guests.jsonl', row)
+        self.silent[name] = 0 if now else self.silent.get(name, 0) + 1
+        if self.silent[name] == 5:
+            self.line('notes', '%s: the VM %s has not answered five times' % (time.strftime('%H:%M:%SZ', time.gmtime()), name))
+        if slow:
+            self.note_once('slow ' + name, 'a look at the VM %s took over %g s and says nothing of its clock' % (name, cr.SLOW_S))
+        if slow or not now:
+            return
+        why, restart = guest_moved(name, self.last[name], now, name == 'rocky' and self.planned()) if name in self.last else ('', False)
+        if why:
+            self.interrupted(why, self.last[name])
+        self.restarts += restart and not why
+        self.last[name] = now
+        if abs(apart([0, 0], now['real'])) > MOVED:
+            self.note_once('drift ' + name, 'the clock of the VM %s is more than %d s off: the evaluator allows %d' % (name, MOVED, MOVED))
 
     def guests(self):
-        last, silent, drift = {}, {}, set()
         while not self.done():
             for name in READS:
-                now = read_guest(self.hosts, name)
-                self.line('guests.jsonl', dict(now or {'unread': True, 'at': time.time()}, vm=name))
-                if not now:
-                    silent[name] = silent.get(name, 0) + 1
-                    if silent[name] == 5:
-                        self.line('notes', '%s: the VM %s has not answered five times' % (time.strftime('%H:%M:%SZ', time.gmtime()), name))
-                    continue
-                silent[name] = 0
-                why, restart = guest_moved(name, last[name], now, name == 'rocky' and self.planned()) if name in last else ('', False)
-                if why:
-                    self.interrupted(why, last[name])
-                self.restarts += restart and not why
-                last[name] = now
-                if abs(apart([0, 0], now['real'])) > MOVED and name not in drift:
-                    drift.add(name)
-                    self.line('notes', 'the clock of the VM %s is more than %d s off: the evaluator allows %d' % (name, MOVED, MOVED))
+                self.look_at(name)
             self.pause(GUESTS_S)
+        self.line('guests.jsonl', {'end': True, 'boot': clocks()['boot']})
 
     def done(self):
         return (self.d / 'stop').exists()
@@ -205,7 +231,7 @@ class Watch:
         t = threading.Thread(target=self.guests, daemon=True)
         t.start()
         print('PAIR watched', flush=True)
-        plugged = True
+        plugged = read = True
         while not self.done():
             if os.getppid() != self.parent:
                 return 1  # the script is gone: no end line
@@ -216,12 +242,15 @@ class Watch:
             if why:
                 self.interrupted(why, last)
                 first = now
+            if read and not t.is_alive() and not self.done():  # say it now, not after 24 hours
+                self.interrupted("the VMs' clocks are read no longer (pair/log)", last)
+                read = False
             last = now
             on = power(os.environ.get('PAIR_POWER', '/sys/class/power_supply')) != 'battery'
             if plugged and not on:
                 self.line('notes', '%s: the laptop runs on its battery' % time.strftime('%H:%M:%SZ', time.gmtime()))
             plugged = on
-        t.join(60)
+        t.join(90)  # two looks of 30 s at most
         self.line('host.jsonl', {'end': True})
         return 0
 
@@ -229,12 +258,46 @@ class Watch:
 # --- afterwards ---------------------------------------------------------------------------------
 
 
+def rows_of(name):
+    try:
+        return [json.loads(line) for line in (work() / name).read_text().splitlines()]
+    except (OSError, ValueError):  # not there, or a line that is cut
+        return []
+
+
+def silence(rows, start, end):
+    """(did the VM ever answer in time, the longest time without that)."""
+    last, longest, down, answered = start, 0, 0, False
+    for r in rows:
+        if not r.get('unread') and not r.get('slow'):
+            answered, longest, last = True, max(longest, r['boot'] - last), r['boot']
+        elif r.get('down') and down + r['boot'] - last <= DOWN_S:
+            down, last = down + r['boot'] - last, r['boot']
+    return answered, max(longest, end - last)
+
+
+def unread():
+    """Why the VMs' clocks prove nothing, or ''."""
+    rows, host = rows_of('guests.jsonl'), rows_of('host.jsonl')
+    if not rows or not rows[-1].get('end'):
+        return "the VMs' clocks were not read to the end"
+    for name in READS:
+        answered, longest = silence([r for r in rows if r.get('vm') == name], host[0]['boot'], rows[-1]['boot'])
+        if not answered:
+            return 'the clock of the VM %s was never read in time' % name
+        if longest > UNREAD_S:
+            return 'the clock of the VM %s was not read for %d minutes' % (name, longest // 60)
+    return ''
+
+
 def judge(failed_at=None):
     f = work() / 'interrupted'
     if not f.exists():
-        lines = (work() / 'host.jsonl').read_text().splitlines() if (work() / 'host.jsonl').exists() else []
-        ended = bool(lines) and '"end"' in lines[-1]
-        return 'CLEAN' if ended else 'INTERRUPTED the clocks were not watched to the end: nothing says that the laptop ran through'
+        host = rows_of('host.jsonl')
+        if not host or not host[-1].get('end'):
+            return 'INTERRUPTED the clocks were not watched to the end: nothing says that the laptop ran through'
+        why = unread()
+        return 'UNREAD ' + why if why else 'CLEAN'
     got = json.loads(f.read_text())
     if failed_at is not None and failed_at < got['good_until']:
         return 'BEFORE ' + got['why']

@@ -261,7 +261,7 @@ class Plan(Rig):
         self.assertEqual(self.log()[-1], p.last)
         self.assertIn(RUN, p.last.split())  # the run as a word of its own, as canary_eval.py reads the last line
         self.assertEqual({m for line in self.log() for m in ev.RUN.findall(line)}, {RUN})
-        self.assertFalse((self.e / 'taken.list').exists())  # no daemon ran: nothing to take
+        self.assertEqual(sorted(self.taken()), ['state-after.json', 'state-before.json'])  # the hosts before and after; no daemon ran: nothing else to take
 
     def test_a_cut_staging_of_the_watcher(self):
         p = self.act('prepare', '--apply', kill='stage-canary-watch.sh 1 cut')
@@ -305,7 +305,7 @@ class Watch(Rig):
         self.assertEqual(self.f3(W + '/dataset').read_text().strip(), DS)
         status = json.loads((self.e / 'nfs-status.json').read_text())
         self.assertEqual((status['serving'], status['logical_bytes'], status['binary_sha256']), (True, 67108864, cs.sha(self.bin)))
-        self.assertEqual(sorted(self.taken()), ['nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['nfs-status.json', 'state-before.json'])
         self.assertEqual(self.log()[-1], p.last)
         p = self.act('look')
         self.assertEqual((p.returncode, p.last[:16], p.changing), (0, 'RESULT GOOD look', []), p.stdout + p.stderr)
@@ -587,7 +587,7 @@ class Look(Rig):
         self.save('watched')
         nobody = dict(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
         self.f3(VOL + '/fail-blind').write_text('')
-        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon, which the status does not confirm: no signal was sent .*At once again: \S+ look .* --apply$',
+        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent .*At once again: \S+ look .* --apply$',
                        ['fail'], apply=True, **nobody)
         self.assertEqual((self.journal()[-1], self.f3(VOL + '/failed').exists()), ('result end-volume rc=3', False))
         self.assertNotIn('was ended', p.stdout)
@@ -657,7 +657,7 @@ class Unwatch(Rig):
         steps = [l for l in self.journal() if l.startswith(('intent', 'result'))][-8:]
         self.assertEqual(steps, ['intent watcher-stop', 'result watcher-stop rc=0', 'intent daemon-stop', 'result daemon-stop rc=0',
                                  'intent watcher-finish', 'result watcher-finish rc=0', 'intent take', 'result take rc=0'])
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
         minutes = (self.e / 'watcher/minutes.jsonl').read_text()
         self.assertEqual(minutes, self.f3(W + '/minutes.jsonl').read_text())
         self.assertEqual(json.loads(minutes.splitlines()[-1]), {'end': '2026-12-25T11:00:00Z', 'minutes': 1, 'run': RUN})
@@ -668,7 +668,7 @@ class Unwatch(Rig):
         self.assertFalse([n for n in names if '.later-' in n or n.endswith('.new')])
         p = self.act('unwatch', '--apply')  # again: every call is good a second time
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
         p = self.kept()
         self.assertRegex(self.log()[-1], '^RESULT KEPT cleanup')  # no RESULT PASS: the evidence says so
 
@@ -689,7 +689,7 @@ class Unwatch(Rig):
         self.assertEqual(self.serving(), (False, False))
         self.assertEqual((self.e / 'watcher/ended').read_text(), '2026-12-25T10:30:00Z memory 600 MiB\n')
         self.assertNotIn('"end"', (self.e / 'watcher/minutes.jsonl').read_text())  # no finish: the file stays cut, and the evidence says so
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
         self.assertTrue(self.f3(RUNDIR + '/bin/canary-watch.sh').exists())  # kept with the volume
 
     def test_a_file_taken_twice_with_other_bytes(self):

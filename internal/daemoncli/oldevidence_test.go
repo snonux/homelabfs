@@ -501,7 +501,8 @@ func TestEvidenceStaysWhenTheFreeOnesAreEnough(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspacesDir(c), free, "progress", "large"), make([]byte, 64<<10), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	noRoomFor(t, 1<<30, 100*time.Millisecond)
+	// Not a short freedWait: the free one has to go within it, and k within its last three tenths.
+	noRoomFor(t, 1<<30, freedWait)
 	fc := sourceConfig(t, c)
 	look, err := readSource(t.Context(), c, fc)
 	if err != nil {
@@ -511,6 +512,7 @@ func TestEvidenceStaysWhenTheFreeOnesAreEnough(t *testing.T) {
 		return vfs.Space{Total: plentyFree, Free: uint64(look.StartDisk) - 32<<10}, nil
 	}
 	for _, want := range [][]string{{k, last}, {last}} {
+		leapingClock(t)
 		if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) {
 			t.Fatal(err)
 		}

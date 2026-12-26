@@ -24,6 +24,11 @@
 #   --c6          a run of its own: the sheet up to `watch`, then the 17 minutes of
 #                 C6 (canary_c6.py) in the place of the workload, then the way back
 #
+# It runs in a network that has the loopback and nothing else (canary-pair-net.sh),
+# and refuses any other:
+#   --f3-can-be-reached   runs beside other links or routes all the same. Then only
+#                         `ssh` on PATH stands between a step and the REAL f3, which is production
+#
 # It refuses f0 to f3, every host that is not on the loopback, a FreeBSD that is
 # no VM, and a VM with something of an earlier run. A step whose answer is not the
 # sheet's ends it, and both VMs stay as they are.
@@ -36,7 +41,7 @@ set -uo pipefail
 
 LAB=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 REPO=$(realpath "$LAB/../..")
-HOSTS='' BIN='' W='' POINT='' AFTER=0 LOST=0 C6=0 DRY=0 DAY=0 STAY=0 SUITE='' OLD=''
+HOSTS='' BIN='' W='' POINT='' AFTER=0 LOST=0 C6=0 DRY=0 DAY=0 STAY=0 SUITE='' OLD='' OPEN=0
 SKIPPED=() FAILED='' N=0 KILLED='' NOW=0 POWER_PID='' STEP_OUT='' PAIR_PID='' FAILED_AT='' T0=0
 AGAIN_S=${REHEARSE_AGAIN_S:-15}      # between two tries of a step that may be repeated
 BACK_S=${REHEARSE_BACK_S:-1800}      # for the way back after a kill
@@ -63,6 +68,7 @@ arguments() {
 		--dry-run) DRY=1 ;;
 		--day) DAY=1 ;;
 		--i-may-stay-on) STAY=1 ;;
+		--f3-can-be-reached) OPEN=1 ;;
 		*) usage ;;
 		esac
 		shift
@@ -84,6 +90,21 @@ arguments() {
 	HOSTS=$(realpath "$HOSTS") BIN=$(realpath "$BIN")
 }
 
+# alone: the loopback is all there is, so no `ssh`, whichever it is, gets to the lab.
+# But one way is no network: the socket file of a connection that is open already.
+alone() {
+	local links routes name
+	if [ "$OPEN" = 1 ]; then say 'WARNING --f3-can-be-reached: this network is not the loopback alone'; return 0; fi
+	links=$(ip -o link show) && routes=$(ip route show table all) && [[ $links == *' lo: '* ]] || refuse 'the links and routes of this machine were not read (ip)'
+	routes+=$'\n'$(ip -6 route show table all 2>/dev/null)
+	links=$(awk '$2 != "lo:" {print $2}' <<<"$links") routes=$(grep . <<<"$routes" | grep -Ev '(^| )dev lo( |$)')
+	[ -z "$links$routes" ] || refuse "there is more than the loopback here ($(printf '%s ' "$links" "$routes" | tr '\n' ' ' | cut -c1-120)): the real f3 could be reached. Run it and both VMs in one tools/lab/canary-pair-net.sh"
+	for name in f3 root@rocky.lan; do
+		! timeout -k 5 20 ssh -O check -o BatchMode=yes "$name" >/dev/null 2>&1 </dev/null ||
+			refuse "an open connection to $name (ControlMaster) leads out of this network: ssh -O exit $name"
+	done
+}
+
 # --- the disposable copy -------------------------------------------------------------------
 
 sheet() { python3 -B "$LAB/canary_sheet.py" "$1" "$REPO/docs/lab/Canary-run.md" "${@:2}"; }
@@ -95,6 +116,7 @@ make_work() {
 	local d
 	if [ -z "$W" ]; then W=$(mktemp -d "${TMPDIR:-/var/tmp}/canary-rehearsal.XXXXXX") || exit 1; fi
 	mkdir -p "$W" && W=$(realpath "$W") && [ -z "$(ls -A "$W")" ] || refuse "$W is not an empty directory"
+	[[ $W =~ ^[A-Za-z0-9/._+-]+$ ]] || refuse "$W: a work directory has only letters, digits and / . _ + - in its name, for it stands on PATH"
 	mkdir "$W/bin" "$W/home" "$W/steps" "$W/pair" "$W/checkout" || exit 1
 	for d in tools docs; do cp -a "$REPO/$d" "$W/checkout/" || exit 1; done
 	printf '#!/bin/sh\nexec python3 -B "%s" ssh "$@"\n' "$W/checkout/tools/lab/canary_rehearse.py" >"$W/bin/ssh"
@@ -103,15 +125,29 @@ make_work() {
 	d=$(date -u +%Y%m%d)-canary-r9$([ "$DAY" = 1 ] && echo 24 || echo 01)
 	RUN=canary-${d/canary-/} E=$W/checkout/docs/lab/results/$d
 	export REHEARSE_HOSTS=$HOSTS REHEARSE_WORK=$W REHEARSE_DAY=$DAY REHEARSE_SUITE=$SUITE
+	LAB=$W/checkout/tools/lab REPO=$W/checkout # from here on nothing of the live checkout, which may change in a day
 	helper plant "$W/checkout" "$BIN" "$RUN" || exit 2
 	printf 'step\tresult\tseconds\n' >"$W/steps.tsv"
 }
 
 # environment: what the driver finds in a step. Shortened: the wait for the snapshot
-# job (there is none) and the plan's hours and pace (values.json).
+# job (there is none) and the plan's hours and pace (values.json). BASH_ENV could
+# set another PATH in each bash of the driver.
 environment() {
+	unset BASH_ENV ENV
 	export PATH=$W/bin:$PATH HOME=$W/home GUESTGATE_LOCK=$W/gate.lock CANARY_VALUES=$W/values.json
 	export CANARY_SNAP_S=${CANARY_SNAP_S:-20} PYTHONDONTWRITEBYTECODE=1
+	only_the_vms
+}
+# only_the_vms: `ssh` in a step is the stand-in. An entry of PATH that cannot be used is
+# passed over in silence, and the next ssh knows the real f3. It is asked before each step,
+# as the driver calls it: by a bash, and by `timeout`. The real ssh only refuses the word.
+only_the_vms() {
+	local by_bash by_timeout
+	by_bash=$(bash -uo pipefail -c 'ssh --who' 2>/dev/null </dev/null)
+	by_timeout=$(timeout -k 5 100 ssh --who 2>/dev/null </dev/null)
+	[ "$by_bash" = "STAND-IN $W" ] && [ "$by_timeout" = "STAND-IN $W" ] ||
+		refuse "ssh in a step is not the rehearsal's own (PATH, a noexec file system, a function): it could reach the real f3. The step did not begin"
 }
 
 power_on() {
@@ -343,7 +379,8 @@ way_back() {
 # --- the whole --------------------------------------------------------------------------------------------
 
 all_steps() {
-	local name on why
+	local name on why list
+	list=$(sheet steps) && [ -n "$list" ] || { failed 'the sheet' "$SECONDS" 'no list of steps came from it'; return 1; }
 	while read -r name on why <&3; do
 		case $on in
 		bad) continue ;;
@@ -361,8 +398,13 @@ all_steps() {
 		if [ -n "$KILLED" ]; then way_back; return; fi
 		after_step "$name" || return
 		if [ "$name$C6" = watch1 ]; then c6; return; fi
-	done 3< <(sheet steps)
+	done 3<<<"$list"
 	[ -z "$POINT" ] || { failed "kill at $POINT" "$SECONDS" "no step's journal had 'intent $POINT'"; return 1; }
+}
+# at_its_end: the last look at both hosts, and a verdict; a run that was killed may have
+# ended before there was anything to judge, or after it.
+at_its_end() {
+	awk -F '\t' '$2 == "PASS" {good[$1] = 1} END {exit !(good["left-f3"] && good["left-rocky"] && (good["verdict"] || killed))}' killed="${KILLED:+1}" "$W/steps.tsv"
 }
 
 summary() {
@@ -394,9 +436,14 @@ finish() {
 	CLEAN) ;;
 	'BEFORE '*) say "The step failed before this: ${ran#BEFORE }" ;;
 	'INTERRUPTED '*) interruption "$ran" ;;
+	'UNREAD '*) # silence may be HomelabFS itself: it excuses no failed step, and is no good end
+		[ -n "$FAILED" ] || interruption "INTERRUPTED ${ran#UNREAD }"
+		say "NOTE ${ran#UNREAD }"
+		;;
 	*) interruption "INTERRUPTED the clocks were not judged: $ran" ;;
 	esac
 	[ "$DAY" = 0 ] || say '24 hours on the laptop pair: not the canary on f3; zk5 stays open'
+	[ -n "$FAILED" ] || at_its_end || failed 'the end' "$SECONDS" 'no verdict, or no last look at both hosts, among the steps'
 	if [ -n "$FAILED" ]; then
 		summary FAIL
 		say "The VMs stay as they are. The run's folder: $E; the calls that were played: $W/played.log"
@@ -431,6 +478,7 @@ awake() {
 
 main() {
 	arguments "$@"
+	[ -n "$OLD" ] && [ -z "$HOSTS" ] || alone
 	[ -z "$OLD" ] || what_became "$OLD"
 	[ "$DRY" = 1 ] || awake "$@"
 	export REHEARSE_HOSTS=$HOSTS REHEARSE_WORK=${W:-/nonexistent}
@@ -442,6 +490,7 @@ main() {
 	fi
 	REHEARSE_WORK=$(dirname "${W:-${TMPDIR:-/var/tmp}/new}") pair before || exit
 	make_work
+	(environment) || exit 2
 	say "run $RUN in $W"
 	power_on
 	watch_pair

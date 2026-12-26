@@ -7,8 +7,8 @@
 > the records; cleanup; the workload's names; what only a real host can show.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `Fn.json` must hold.
 
-Nothing of it has run on f3 or on Rocky. The tests play the hosts. `canary-fail.sh` as it was at 85ea4fe8 passed on a
-FreeBSD 15.1 VM; since then the guard makes the cut itself, so that script has to run there once more.
+Nothing of it has run on f3 or on Rocky. The tests play the hosts. `canary-fail.sh`, whose guard makes the cut
+itself since the first review (W7), passed on a FreeBSD 15.1 VM as it is at `4171d580`: 18 checks.
 
 ## The files
 
@@ -191,8 +191,10 @@ It ends with `RESULT PASS n checks`. It shows: the flags as `ifconfig` prints th
 keeps the guard and `ps` shows it, that nothing passes during the cut, that the guard alone sets the link up after 60 s
 with address and bridge as before, that an unused guard lets no cut begin, and the date form of the record.
 
+**Run on FreeBSD 15.1** at `4171d580` (the operator, 2026-12-25): `RESULT PASS`, 18 checks.
+
 **A stock Rocky VM**, as root: `systemd-run` with these properties under SELinux, `systemctl stop` of the unit while a
-round runs, and `nsenter` into the holder's namespace: `canary-load-vm.sh` ([part 8](08-load.md#what-only-a-real-host-can-show)).
+round runs, and `nsenter` into the holder's namespace: `canary-load-vm.sh` ([part 8](08-load.md#what-only-a-real-host-can-show)). It passed on Rocky 9.9 at `bcfe28a9`.
 
 **f3 and Rocky**, in a canary after `load`. Each first without `--apply`:
 

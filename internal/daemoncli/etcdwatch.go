@@ -46,6 +46,53 @@ type etcdReader interface {
 	Close() error
 }
 
+// namedMembers reads each time from one member that it names, where a client of all
+// members leaves the choice to the library: that sends a call to any member it is
+// connected to, and soon after an open that may be one alone, so both reads of a
+// round went to one that hangs while the others would have answered. Here a read
+// that fails moves on to the next member, so no member is asked twice in a round by
+// look's reads with a quorum, nor by its reads without one, and one that answers is
+// asked again in the next round. It makes as many calls as look asks for, each
+// within the client's time; a member that is not connected yet has that time to be.
+// The watch's goroutine alone calls it.
+type namedMembers struct {
+	members []etcdReader
+	at      int // the member of the next read
+}
+
+// memberReaders is the reader over members; one member is its own.
+func memberReaders(members []etcdReader) etcdReader {
+	if len(members) == 1 {
+		return members[0]
+	}
+	return &namedMembers{members: members}
+}
+
+func (e *namedMembers) Observe(ctx context.Context, volume fsapi.UUID) (coord.Observation, error) {
+	found, err := e.members[e.at].Observe(ctx, volume)
+	if err != nil {
+		e.at = (e.at + 1) % len(e.members)
+	}
+	return found, err
+}
+
+// AnswersLocally asks the members in turn and stays where one answers.
+func (e *namedMembers) AnswersLocally(ctx context.Context, volume fsapi.UUID) error {
+	err := e.members[e.at].AnswersLocally(ctx, volume)
+	if err != nil && !errors.Is(err, coord.ErrDenied) {
+		e.at = (e.at + 1) % len(e.members)
+	}
+	return err
+}
+
+func (e *namedMembers) Close() error {
+	var err error
+	for _, m := range e.members {
+		err = errors.Join(err, m.Close())
+	}
+	return err
+}
+
 // installedHash is the installed authority, or none.
 type installedHash struct {
 	hash record.Hash
@@ -84,7 +131,20 @@ func (s *replicationServe) openEtcdWatch(ctx context.Context, c Config) (*etcdWa
 	config := etcdConfig(c, s.registry.Cluster(), s.opts.etcdTimeout)
 	config.Quiet = true
 	w := newEtcdWatch(volume, len(config.Endpoints), s.opts.etcdWatch, s.log)
-	w.open = func(ctx context.Context) (etcdReader, error) { return coord.NewEtcd(ctx, config) }
+	w.open = func(ctx context.Context) (etcdReader, error) {
+		if len(config.Endpoints) == 1 {
+			return coord.NewEtcd(ctx, config)
+		}
+		clients, err := coord.NewEtcdMembers(ctx, config)
+		if err != nil {
+			return nil, err
+		}
+		members := make([]etcdReader, len(clients))
+		for i, c := range clients {
+			members[i] = c
+		}
+		return memberReaders(members), nil
+	}
 	w.reopened = func(err error) { s.report("etcd watch client", fsapi.UUID{}, err) }
 	w.installed = func() (record.NormalVolume, record.Hash, bool) {
 		return s.node.Replication().InstalledVolume(volume)

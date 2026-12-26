@@ -448,7 +448,7 @@ class PreflightTests(unittest.TestCase):
             env = {"PATH": str(fakebin) + ":/usr/bin:/bin", "HFS_FAKE_INVENTORY": str(inventory_file),
                    "HFS_FAKE_STARTS": str(starts), "HFS_FAKE_FREE": free, "HFS_FAKE_SWAP": swap}
             result = subprocess.run(["/bin/sh", "-s", "--", "start-lab"], input=body,
-                                    capture_output=True, text=True, timeout=3, env=env)
+                                    capture_output=True, text=True, timeout=60, env=env)
             with self.subTest(free=free, swap=swap):
                 self.assertEqual(result.returncode == 0, succeeds, result.stderr)
                 if succeeds:
@@ -470,9 +470,9 @@ class PreflightTests(unittest.TestCase):
             return fake_popen
         # Allow normal Python startup under scheduler delay; only the sleeping
         # child intentionally exercises the short command timeout.
-        cases = [("import sys; sys.stdin.read(); print('fixture')", 2, None),
-                 ("import sys; sys.stdin.read(); sys.exit(255)", 2, p.Uncertain),
-                 ("import sys; sys.stdin.read(); print('X'*300000)", 2, p.Uncertain),
+        cases = [("import sys; sys.stdin.read(); print('fixture')", 60, None),
+                 ("import sys; sys.stdin.read(); sys.exit(255)", 60, p.Uncertain),
+                 ("import sys; sys.stdin.read(); print('X'*300000)", 60, p.Uncertain),
                  ("import sys,time; sys.stdin.read(); time.sleep(2)", 0.1, p.TimedOut)]
         for code, command_timeout, error in cases:
             transport = p.Transport(self.root / "host_keys", self.root / "guest_keys", command_timeout,
@@ -502,10 +502,10 @@ class PreflightTests(unittest.TestCase):
         real_popen = subprocess.Popen
         # Keep terminal/overflow outcomes distinct from the intentional timeout
         # even when the local Python child takes longer to get scheduled.
-        cases = [("import sys; sys.stdin.read(); print('fixture')", 2, 0, "admitted"),
-                 ("import sys; sys.stdin.read(); sys.exit(2)", 2, 20, "blocked"),
-                 ("import sys; sys.stdin.read(); sys.exit(255)", 2, 1, "uncertain"),
-                 ("import sys; sys.stdin.read(); print('X'*300000)", 2, 1, "uncertain"),
+        cases = [("import sys; sys.stdin.read(); print('fixture')", 60, 0, "admitted"),
+                 ("import sys; sys.stdin.read(); sys.exit(2)", 60, 20, "blocked"),
+                 ("import sys; sys.stdin.read(); sys.exit(255)", 60, 1, "uncertain"),
+                 ("import sys; sys.stdin.read(); print('X'*300000)", 60, 1, "uncertain"),
                  ("import sys,time; sys.stdin.read(); time.sleep(2)", 0.1, 1, "uncertain")]
         for code, command_timeout, expected_exit, status in cases:
             children = []
@@ -573,6 +573,22 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(report["status"], "admitted")
 
 
+class Clock:
+    """A clock that stands still until the child has said its line, at most a minute. The start of
+    an interpreter can take longer than a limit of 1 s, and then nothing was said to be kept."""
+
+    def __init__(self, said):
+        self.said, self.begin, self.late = said, time.monotonic(), None
+
+    def monotonic(self):
+        now = time.monotonic()
+        if self.late is None:
+            if not self.said.exists() and now < self.begin + 60:
+                return self.begin
+            self.late = now - self.begin
+        return now - self.late
+
+
 class TransportTests(unittest.TestCase):
     """Exercise real local pipes/processes while substituting only SSH exec."""
 
@@ -580,6 +596,9 @@ class TransportTests(unittest.TestCase):
         self.children = []
         self.stderr = io.StringIO()
         self.real_popen = subprocess.Popen
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
         self.addCleanup(self.reap_children)
 
     def reap_children(self):
@@ -588,7 +607,7 @@ class TransportTests(unittest.TestCase):
                 os.killpg(child.pid, p.signal.SIGKILL)
                 child.wait()
 
-    def run_transport(self, code, timeout=3, deadline=None, destination="host"):
+    def run_transport(self, code, timeout=60, deadline=None, destination="host"):
         def launch(argv, **kwargs):
             self.assertEqual(argv[0], "/usr/bin/ssh")
             self.assertEqual(kwargs["stdout"], subprocess.PIPE)
@@ -678,14 +697,16 @@ class TransportTests(unittest.TestCase):
             with self.subTest(overall_limit=overall_limit):
                 self.stderr.seek(0)
                 self.stderr.truncate()
-                started = time.monotonic()
-                with self.assertRaisesRegex(p.TimedOut, "SSH timeout.*stderr: waiting"):
+                started, clock = time.monotonic(), Clock(self.root / f"said-{overall_limit}")
+                with mock.patch.object(p, "time", clock), \
+                        self.assertRaisesRegex(p.TimedOut, "SSH timeout.*stderr: waiting"):
                     self.run_transport("import os,sys,time; sys.stdin.read(); "
-                                       "os.write(2,b'waiting\\n'); time.sleep(30)",
+                                       f"os.write(2,b'waiting\\n'); open({str(clock.said)!r},'w').close(); time.sleep(600)",
                                        timeout=30 if overall_limit else 1,
-                                       deadline=started + 1 if overall_limit else None)
+                                       deadline=clock.monotonic() + 1 if overall_limit else None)
                 self.assertEqual(self.stderr.getvalue(), "waiting\n")
-                self.assertLess(time.monotonic() - started, 5)
+                self.assertLess(clock.monotonic() - clock.begin, 20)  # the limit of 1 s, not the 30 s beside it
+                self.assertLess(time.monotonic() - started, 300)  # and it did not wait for the child
 
     def test_total_deadline_blocks_dispatch(self):
         with self.assertRaisesRegex(p.Blocked, "total deadline exhausted"):

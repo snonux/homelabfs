@@ -40,7 +40,7 @@ func TestPrefixCheckWaitsForSealRename(t *testing.T) {
 		// The append sealed and renamed the first segment; the cursor
 		// still names it open until this commit's advance.
 		triggered = true
-		go func() { result <- x.service.checkSegment(context.Background(), 0, noWait) }()
+		go func() { result <- x.service.checkSegment(context.Background(), first.First, noWait) }()
 		select {
 		case err := <-result:
 			result <- err // decided before the commit's advance
@@ -69,7 +69,7 @@ func TestPrefixCheckWaitsForSealRename(t *testing.T) {
 	if !sealed.Sealed || sealed.Name == first.Name {
 		t.Fatalf("cursor after the commit: %+v, want the sealed name", sealed)
 	}
-	if err := x.service.checkSegment(t.Context(), 0, noWait); err != nil {
+	if err := x.service.checkSegment(t.Context(), first.First, noWait); err != nil {
 		t.Fatalf("recheck of the sealed segment: %v", err)
 	}
 }
@@ -96,17 +96,17 @@ func TestPrefixCheckRemovedSegmentStillBlocks(t *testing.T) {
 	if !first.Sealed {
 		t.Fatal("no commit sealed the first segment in 400 commits")
 	}
-	if err := x.checkSegmentNow(); err != nil {
+	if err := x.checkSegmentNow(first.First); err != nil {
 		t.Fatalf("recheck of the intact sealed segment: %v", err)
 	}
 	if err := x.sim.Unlink(t.Context(), first.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := x.checkSegmentNow(); !errors.Is(err, segment.ErrPrefixChanged) {
+	if err := x.checkSegmentNow(first.First); !errors.Is(err, segment.ErrPrefixChanged) {
 		t.Fatalf("recheck of a removed sealed segment: %v, want ErrPrefixChanged", err)
 	}
 }
 
-func (x *tailFixture) checkSegmentNow() error {
-	return x.service.checkSegment(x.t.Context(), 0, noWait)
+func (x *tailFixture) checkSegmentNow(first uint64) error {
+	return x.service.checkSegment(x.t.Context(), first, noWait)
 }

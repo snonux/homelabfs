@@ -47,6 +47,12 @@ func TestCursorExtendEqualsFullVerification(t *testing.T) {
 				if !ok {
 					t.Fatal("verified segment missing")
 				}
+				if same, ok := c.VerifiedFrom(v.First); !ok || same != v {
+					t.Fatalf("segment %d from %d: %+v, %t", i, v.First, same, ok)
+				}
+				if _, ok := c.VerifiedFrom(v.First + 1); ok {
+					t.Fatalf("a segment starts at %d", v.First+1)
+				}
 				if err := CheckVerified(ctx, sim, v, 100, func(context.Context) error { return nil }); err != nil {
 					t.Fatalf("segment %d: %v", i, err)
 				}

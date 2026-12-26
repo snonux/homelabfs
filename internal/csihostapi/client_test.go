@@ -318,7 +318,8 @@ func TestClientResetsAbandonedCall(t *testing.T) {
 	h := start(t, nil)
 	addr, requests, ended := h.scripted(nil)
 	c := h.newClient(addr)
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	// It must have sent its request before it gives up.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	_, err := c.Stage(ctx, h.stageA())
 	wantError(t, err, CodeDeadline, "host-deadline")

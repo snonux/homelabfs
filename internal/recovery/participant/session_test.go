@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"reflect"
@@ -715,17 +716,33 @@ func TestARefusalIsLoggedOnceAMinute(t *testing.T) {
 	if l := w.lines(); len(l) != 3 || !strings.Contains(l[1], "PERSON(store-full)") || !strings.Contains(l[1], "PERSON(refused)") {
 		t.Fatalf("%q", l)
 	}
-	for k := range s.said {
-		s.said[k] = time.Now().Add(-sayAgain)
+	said := s.said[controller.Node]
+	passes := func() {
+		for k := range said.said {
+			said.said[k] = time.Now().Add(-sayAgain)
+		}
 	}
-	if say(controller, ErrBusy); len(w.lines()) != 4 || len(s.said) != 1 {
-		t.Fatalf("%d lines, %d kept", len(w.lines()), len(s.said))
+	passes()
+	if say(controller, ErrBusy); len(w.lines()) != 4 || len(said.said) != 1 {
+		t.Fatalf("%d lines, %d kept", len(w.lines()), len(said.said))
 	}
 	for n := range 2 * maxSaid {
 		say(record.Launch{Node: controller.Node, Incarnation: record.UUID{1: byte(n >> 8), 2: byte(n), 6: 0x40, 8: 0x80}}, ErrBusy)
 	}
-	if len(w.lines()) != 3+maxSaid || len(s.said) != maxSaid {
-		t.Fatalf("%d lines, %d kept", len(w.lines()), len(s.said))
+	l := w.lines()
+	if len(l) != 3+maxSaid+1 || len(said.said) != maxSaid || !strings.Contains(l[len(l)-1], "\"left out so far\"=1") {
+		t.Fatalf("%d lines, %d kept, %q", len(l), len(said.said), l[len(l)-1])
+	}
+	if say(launch(nodeC, life1), ErrBusy); len(w.lines()) != len(l)+1 { // the lines of another node are its own
+		t.Fatal("nothing is said of another node")
+	}
+	passes() // and the next line of the node says how many there were since
+	if say(controller, ErrFull); len(w.lines()) != len(l)+2 {
+		t.Fatalf("%q", w.lines()[len(l)+1:])
+	}
+	said.saidOut = time.Now().Add(-sayAgain)
+	if say(controller, ErrBusy); len(w.lines()) != len(l)+4 || !strings.Contains(w.lines()[len(l)+3], fmt.Sprintf("\"left out so far\"=%d", maxSaid)) {
+		t.Fatalf("%q", w.lines()[len(l)+2:])
 	}
 }
 
@@ -852,4 +869,37 @@ func repeatsThatWrite(t *testing.T, used bool) (n int) {
 		}
 	}
 	return n
+}
+
+// An ask with a wrong closure leaves no trace beside others of its attempt either, in whatever order they end (C84).
+func TestABadAskLeavesNoTraceBesideOthers(t *testing.T) {
+	_, _, door := behindDoor(t, noEmergency)
+	r := requestTo(t, StepGate, launch(nodeA, life1))
+	shown := func() (Asked, bool) { a, ok := door.Asked()[r.Key.Attempt]; return a, ok }
+	clear(door.asked.by)
+	bad, good := door.ask(r), door.ask(r)
+	bad(ErrInvalid)
+	if a, ok := shown(); !ok || a.Refused != nil || a.Last.IsZero() {
+		t.Fatalf("one still runs: %+v, %v", a, ok)
+	}
+	good(ErrBusy)
+	before, _ := shown()
+	if before.Refused == nil || before.Refused.Name() != "BUSY" {
+		t.Fatalf("%+v", before)
+	}
+	bad = door.ask(r)
+	if a, _ := shown(); a.Refused != nil || !a.Last.After(before.Last) {
+		t.Fatalf("while it runs nobody knows what it is: %+v", a)
+	}
+	bad(ErrInvalid)
+	if a, _ := shown(); a != before {
+		t.Fatalf("%+v, and it was %+v", a, before)
+	}
+	older, newer := door.ask(r), door.ask(r) // the older one ends last
+	newer(nil)
+	at := door.asked.by[r.Key.Attempt]
+	older(nil)
+	if a, _ := shown(); a.Last != at.Last || a.Refused != nil {
+		t.Fatalf("%+v", a)
+	}
 }

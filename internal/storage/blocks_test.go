@@ -607,7 +607,7 @@ func TestReadBetweenPwriteAndNote(t *testing.T) {
 		}()
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(30 * time.Second): // for ever, if it waits: the worker is here
 			t.Error("pass blocked on the worker: group not skipped while open")
 		}
 	}

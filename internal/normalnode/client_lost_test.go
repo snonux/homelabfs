@@ -219,7 +219,7 @@ func TestClientSessionClosedInsideAnotherStep(t *testing.T) {
 			return
 		}
 		go func() { a.CloseSession(c.ac); close(closed) }()
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		for deadline := time.Now().Add(gcWait); time.Now().Before(deadline); time.Sleep(time.Millisecond) { // what is at fault here never ends, so only a loaded machine felt a shorter wait
 			if _, err := c.net.carriers[roleA].link(c.nodes[roleC].launch); err != nil {
 				return // the link is gone; the step goes on
 			}
@@ -253,7 +253,7 @@ func TestCloseSessionWithoutTheClientPathTakesNoStreamLock(t *testing.T) {
 		select {
 		case <-closed:
 			return nil
-		case <-time.After(5 * time.Second):
+		case <-time.After(gcWait): // what is at fault here never ends, so only a loaded machine felt a shorter wait
 			return errors.New("closing a session waits for the stream lock")
 		}
 	})

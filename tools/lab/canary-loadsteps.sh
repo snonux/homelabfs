@@ -59,10 +59,13 @@ run_ended() { # what this run's own files say against any step before its end
 
 # --- smoke ---------------------------------------------------------------------------------
 
+# --textfile is the directory's path as the jail names it (/use: the jail's root is the run's
+# directory). There /var/tmp/hfs-nfs7-RUN is a link, and the program refuses a path with a
+# link in it (D98). Its stderr stays: it is the reason that rd names.
 # shellcheck disable=SC2016 # the server's sh expands it
 T_USE='u=hfs-nfs7-RUN/use j=$PWD/hfs-nfs7-RUN v=
 mkdir -p -m 0700 "$u" || echo "FAILED mkdir"
-timeout 30 jexec LIST "$j/bin/homelabfs" metrics --config "$j/canary/config.json" --textfile "$j/use" >/dev/null 2>&1 || echo "FAILED metrics"
+timeout 30 jexec LIST "$j/bin/homelabfs" metrics --config "$j/canary/config.json" --textfile /use >/dev/null || echo "FAILED metrics"
 for f in "$u"/*.prom; do
 	if [ -f "$f" ]; then v=$(sed -n "s/^homelabfs_history_use{[^}]*limit=\"operations\"[^}]*} \([0-9]*\)\$/\1/p" "$f"); unlink "$f"; fi
 done
@@ -174,11 +177,14 @@ smoke_steps() {
 }
 
 # smoke_down: both mounts, the namespace, then the daemon: never the daemon
-# before the kernel dropped the export.
+# before the kernel dropped the export. What the journal does not name was
+# never begun and is not undone (D98); a call that failed or was lost is.
 smoke_down() {
 	local m
-	for m in b a; do cstep "smoke-umount-$m" '(^PASS umount | is not mounted$)' beating client umount --mnt "$m" --apply || return; done
-	cstep smoke-ns-down '^(PASS ns-down|no live holder)$' beating client ns-down --apply || return
+	for m in b a; do
+		! named "smoke-mount-$m" || cstep "smoke-umount-$m" '(^PASS umount | is not mounted$)' beating client umount --mnt "$m" --apply || return
+	done
+	! named smoke-ns-up || cstep smoke-ns-down '^(PASS ns-down|no live holder)$' beating client ns-down --apply || return
 	unpinned || { say "$RD_WHY"; say "PINNED: a mount is left on $H_CLIENT_NAME, or could not be ruled out"; return 3; }
 	rd nfsfs '^NFSFS (GONE|ABSENT) ' beating gate_rocky superblock -- 60 || { say "$RD_WHY"; return 3; }
 	cstep smoke-daemon-stop '' beating serve stop --name "$CVOL" --pin clear --apply
@@ -227,7 +233,7 @@ canary_smoke() {
 	[ "$rc" != 0 ] || jline smoke-passed || rc=1
 	canary_end
 	case $rc in
-	0) say "RESULT PASS smoke $RUN (its verdict is pass; unmounted, the daemon stopped cleanly). Next: $CANARY_SELF watch --run $RUN --evidence $E --apply" ;;
+	0) say "RESULT PASS smoke $RUN (its verdict is pass; unmounted, the daemon stopped cleanly). Next: $(cmd_of watch --apply)" ;;
 	4) say "RESULT NOT KNOWN smoke at ${NOT_KNOWN:-its daemon}: nothing more was started. Without a heartbeat the dead-man ends the volume after $LATE_S s. The one command, some minutes later: $(way_out)" ;;
 	*) say "RESULT FAILED smoke: a step did not pass (above): no watching begins, the volume is kept. The one command: $(way_out)"; rc=1 ;;
 	esac
@@ -317,9 +323,9 @@ canary_load() {
 	load_steps || rc=$?
 	canary_end
 	case $rc in
-	0) say "RESULT PASS load $RUN (the workload runs on its mount, its first round was acknowledged). Look with: $CANARY_SELF look --run $RUN --evidence $E; then fail F1" ;;
-	4) say "RESULT NOT KNOWN load at $NOT_KNOWN: nothing more was started; the watcher goes on. Again: $CANARY_SELF load --run $RUN --evidence $E --apply, or: $(way_out)" ;;
-	*) say "RESULT STOP load (above): the watcher goes on. Again: $CANARY_SELF load --run $RUN --evidence $E --apply, or: $(way_out)"; rc=1 ;;
+	0) say "RESULT PASS load $RUN (the workload runs on its mount, its first round was acknowledged). Look with: $(cmd_of look); then fail F1" ;;
+	4) say "RESULT NOT KNOWN load at $NOT_KNOWN: nothing more was started; the watcher goes on. Again: $(cmd_of load --apply), or: $(way_out)" ;;
+	*) say "RESULT STOP load (above): the watcher goes on. Again: $(cmd_of load --apply), or: $(way_out)"; rc=1 ;;
 	esac
 	return "$rc"
 }
@@ -401,7 +407,7 @@ unload_refused() {
 	local began hours left
 	named load-start || die "this run's journal names no workload: there is nothing to end. Go on with: $(way_out)"
 	run_ended
-	! grep -q '^[^ ]* unloaded$' "$E/journal" || die "the workload was ended already. Go on with: $CANARY_SELF unwatch --run $RUN --evidence $E --apply"
+	! grep -q '^[^ ]* unloaded$' "$E/journal" || die "the workload was ended already. Go on with: $(cmd_of unwatch --apply)"
 	began=$(watch_began) && hours=$(plan_field watch_hours) && [[ $hours =~ ^[0-9]+$ ]] || die "when watch began, or the plan's watch_hours, was not read"
 	left=$((began + hours * 3600 - $(date +%s)))
 	[ "$left" -lt 0 ] || die "the plan's $hours h of watching are over in $left s: unload ends the canary's good way only then. To end it now, as a canary that cannot pass: $(way_out)"
@@ -424,10 +430,10 @@ canary_unload() {
 	canary_end
 	[ "$rc" != 0 ] || ev_good final-check || rc=9
 	case $rc in
-	0) say "RESULT PASS unload $RUN (every acknowledged entry is there on a new mount; nothing is mounted). Next: $CANARY_SELF unwatch --run $RUN --evidence $E --apply" ;;
-	9) say "RESULT FAILED unload: ${FAILED_BY:-the last check did not pass}. Nothing is mounted. Next: $CANARY_SELF unwatch --run $RUN --evidence $E --apply; then cleanup, which keeps the volume, and verdict"; rc=1 ;;
-	4) say "RESULT NOT KNOWN unload at ${NOT_KNOWN:-the last check}: nothing more was started; the watcher goes on. Again: $CANARY_SELF unload --run $RUN --evidence $E --apply" ;;
-	*) say "RESULT STOP unload (above): the watcher goes on. Again: $CANARY_SELF unload --run $RUN --evidence $E --apply, or: $(way_out)"; rc=1 ;;
+	0) say "RESULT PASS unload $RUN (every acknowledged entry is there on a new mount; nothing is mounted). Next: $(cmd_of unwatch --apply)" ;;
+	9) say "RESULT FAILED unload: ${FAILED_BY:-the last check did not pass}. Nothing is mounted. Next: $(cmd_of unwatch --apply); then cleanup, which keeps the volume, and verdict"; rc=1 ;;
+	4) say "RESULT NOT KNOWN unload at ${NOT_KNOWN:-the last check}: nothing more was started; the watcher goes on. Again: $(cmd_of unload --apply)" ;;
+	*) say "RESULT STOP unload (above): the watcher goes on. Again: $(cmd_of unload --apply), or: $(way_out)"; rc=1 ;;
 	esac
 	return "$rc"
 }

@@ -258,7 +258,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if err != nil {
 		return nil, err
 	}
-	in, highest, err := s.runInput(ctx, limits, a, e, baseline)
+	in, highest, copies, err := s.runInput(ctx, limits, a, e, baseline)
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +267,9 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
 	}
 	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: []storage.Snapshot{image}, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep})
+	if errors.Is(err, origintxn.ErrOwnUndecided) {
+		return nil, fmt.Errorf("%w. %s", err, copies.ends(e.Predecessors))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -283,25 +286,33 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 
 // runInput is the evidence as the recovery takes it: what was handed in, and what each
 // sealed disk holds. highest has, for each authority, the highest serial that any frame
-// speaks of.
-func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash) (origintxn.RecoverInput, map[record.Hash]uint64, error) {
-	in := origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites}
-	highest := map[record.Hash]uint64{}
+// speaks of. With the reading of own writes, what B sealed of A's own work is completed
+// from B's disk for the slots that B released (run_recovery_partner_disk.go); copies has
+// what the disks hold of other nodes' journals.
+func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash) (in origintxn.RecoverInput, highest map[record.Hash]uint64, copies diskCopies, err error) {
+	in = origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites}
+	highest, copies = map[record.Hash]uint64{}, diskCopies{}
 	for _, d := range e.Disks {
-		journal, witnesses, err := d.read(ctx, limits, a, e, highest)
+		journal, witnesses, held, err := d.readAll(ctx, limits, a, e, highest)
 		if err != nil {
-			return in, nil, fmt.Errorf("the disk of node %v: %w", d.Reporter.Node, err)
+			return in, nil, nil, fmt.Errorf("the disk of node %v: %w", d.Reporter.Node, err)
 		}
 		in.Journals, in.Witnesses = append(in.Journals, journal), append(in.Witnesses, witnesses...)
+		copies[d.Reporter.Node] = held
 	}
-	for _, c := range e.Copies {
+	if in.OwnWrites {
+		if in.Equivalents, err = copies.released(e.Predecessors, e.Copies); err != nil {
+			return in, nil, nil, err
+		}
+	}
+	for _, c := range in.Equivalents {
 		for _, raw := range c.Frames {
 			if err := raise(highest, raw); err != nil {
-				return in, nil, err
+				return in, nil, nil, err
 			}
 		}
 	}
-	return in, highest, nil
+	return in, highest, copies, nil
 }
 
 // raise notes the highest serial that a frame speaks of, for each authority.
@@ -328,26 +339,32 @@ func raise(highest map[record.Hash]uint64, raw []byte) error {
 // the recovery waits then. What the successor wrote already is no part of the history: another
 // node can install it later than A.
 func (d sealedDisk) read(ctx context.Context, limits segment.OriginLimits, successor record.NormalAuthority, e runEvidence, highest map[record.Hash]uint64) (origintxn.Journal, []origintxn.Witness, error) {
+	journal, witnesses, _, err := d.readAll(ctx, limits, successor, e, highest)
+	return journal, witnesses, err
+}
+
+// readAll is read, and what the disk holds of other nodes' journals.
+func (d sealedDisk) readAll(ctx context.Context, limits segment.OriginLimits, successor record.NormalAuthority, e runEvidence, highest map[record.Hash]uint64) (origintxn.Journal, []origintxn.Witness, map[record.OriginStream][][]byte, error) {
 	journal := origintxn.Journal{Node: d.Reporter.Node}
 	l := &diskLook{root: d.Root, node: d.Reporter.Node, authorities: append(slices.Clone(e.Predecessors), successor)}
 	if err := l.walk(ctx); err != nil {
-		return journal, nil, err
+		return journal, nil, nil, err
 	}
 	if l.unknown != "" {
-		return journal, nil, fmt.Errorf("%s is of an authority that the control root does not name: %w", l.unknown, fsapi.Stale)
+		return journal, nil, nil, fmt.Errorf("%s is of an authority that the control root does not name: %w", l.unknown, fsapi.Stale)
 	}
 	var witnesses []origintxn.Witness
 	for _, a := range e.Predecessors {
 		hash, err := record.NormalAuthorityHash(a)
 		if err != nil {
-			return journal, nil, err
+			return journal, nil, nil, err
 		}
 		w := origintxn.Witness{Authority: hash}
 		disk, end := survey.Disk{Reporter: d.Reporter, Lifetimes: d.Lifetimes, Unread: l.unread, Mark: l.marks[hash]}, ""
 		for _, stream := range l.streams[hash] {
 			frames, cut, err := l.frames(ctx, stream, limits)
 			if ctx.Err() != nil {
-				return journal, nil, ctx.Err()
+				return journal, nil, nil, ctx.Err()
 			}
 			if err != nil && disk.Unread == "" {
 				disk.Unread = err.Error()
@@ -359,7 +376,7 @@ func (d sealedDisk) read(ctx context.Context, limits segment.OriginLimits, succe
 			journal.Frames = append(journal.Frames, frames...)
 			for _, raw := range frames {
 				if err := raise(highest, raw); err != nil {
-					return journal, nil, err
+					return journal, nil, nil, err
 				}
 				if grantOfSequencer(a, hash, raw) {
 					w.Ledger = append(w.Ledger, raw)
@@ -378,13 +395,13 @@ func (d sealedDisk) read(ctx context.Context, limits segment.OriginLimits, succe
 		}
 		report, err := survey.Seal(a, record.TransitionPromise{PredecessorAuthority: hash}, disk)
 		if err != nil {
-			return journal, nil, err
+			return journal, nil, nil, err
 		}
 		w.Disk = report.Disk
 		highest[hash] = max(highest[hash], report.Disk.Selected)
 		witnesses = append(witnesses, w)
 	}
-	return journal, witnesses, nil
+	return journal, witnesses, l.copies, nil
 }
 
 // grantOfSequencer reports a grant, ordinary or of a phase, that A gave under a.

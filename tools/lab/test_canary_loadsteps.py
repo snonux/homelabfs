@@ -99,6 +99,8 @@ def client():
         mounts(m['mounts'] + [mnt])
         return print('PASS mount ' + mnt)
     if words[0] == 'umount':
+        if not m['holder']:
+            sys.exit(print('FAIL no live holder (ns-up first)') or 1)  # nfs7-client.sh's need_holder
         if mnt not in m['mounts']:
             return print('mnt-%s is not mounted' % mnt)
         if m.get('pinned') or not os.path.exists('%s/f3root/var/tmp/hfs-nfs7-%s/canary/alive' % (T, run)):  # refuse-all answers too
@@ -127,9 +129,18 @@ JEXEC = r'''#!/usr/bin/env python3
 import os, sys
 a, hs = sys.argv[1:], os.environ['T'] + '/hoststate/f3/'
 assert a[0] == 'hfsnfs7' and a[2:4] == ['metrics', '--config'] and a[5] == '--textfile', a
+# The path as the jail names it: its root is the run's directory, where /var/tmp/hfs-nfs7-RUN is a link. The
+# program refuses a path with a link in it (checkPath in internal/daemoncli/config.go).
+root, d = os.path.dirname(os.path.dirname(a[4])), a[6]
+if d.startswith(os.environ['T']):
+    d = d[len(os.environ['T'] + '/f3root'):]
+if d.startswith('/var/tmp/hfs-nfs7-'):
+    sys.exit('path component is not a real directory: ' + '/'.join(d.split('/')[:4]))
+if os.path.exists(hs + 'metrics-fails'):
+    sys.exit('metrics of volume v: no answer')
 n = int(open(hs + 'use').read())
 open(hs + 'use', 'w').write(str(n + int(open(hs + 'use-more').read())))
-open(a[6] + '/homelabfs-node.prom', 'w').write('homelabfs_history_use{limit="operations",volume="v"} %d\nhomelabfs_history_use{limit="bytes",volume="v"} 1\n' % n)
+open(root + d + '/homelabfs-node.prom', 'w').write('homelabfs_history_use{limit="operations",volume="v"} %d\nhomelabfs_history_use{limit="bytes",volume="v"} 1\n' % n)
 '''
 CHANGING = fs.CHANGING | {'load-smoke', 'load-mark', 'load-read-only'}
 SMOKE = (['start', 'heartbeat', 'c-ns-up', 'c-mount', 'c-mount'] + ['load-smoke'] * len(BEFORE) + ['stop'] + ['load-smoke'] * len(AFTER)
@@ -252,6 +263,25 @@ class Smoke(Rig):
                 self.assertEqual((p.returncode, p.steps), (2, []))
                 self.assertIn('no watching begins', p.stderr)
                 self.closes()
+
+    def test_the_way_back_undoes_only_what_was_begun(self):
+        """Trial 2: the use was not read, nothing was mounted yet, and the umount's refusal stood there as a second STOP."""
+        fails = self.t / 'hoststate/f3/metrics-fails'
+        fails.write_text('')
+        p = self.act('smoke', '--apply')
+        self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT FAILED smoke'), p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r"(?m)^the read '\d+-smoke-use-before' .* a command in it failed \(\S+-smoke-use-before\.txt; its stderr \S+\.err: metrics of volume v: no answer\): not known$")
+        self.assertNotIn('smoke-umount', p.stdout)
+        self.assertEqual([k for k in p.changing if k.startswith('c-')], [])
+        self.assertEqual(p.changing[-1], 'stop')
+        self.closes()
+        fails.unlink()
+        # Of two mounts the first failed: the second was never begun.
+        self.back('settled')
+        p = self.act('smoke', '--apply', kill='c-mount 1 fail')
+        self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT FAILED smoke'), p.stdout + p.stderr)
+        self.assertEqual([k for k in p.changing if k.startswith('c-')], ['c-ns-up', 'c-mount', 'c-umount', 'c-ns-down'])
+        self.closes()
 
     def test_a_point_that_is_not_true_begins_nothing(self):
         self.change('f3', 'vfs.zfs.arc.max: 1610612736', 'vfs.zfs.arc.max: 0')

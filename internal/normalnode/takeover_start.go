@@ -436,18 +436,17 @@ func (t *takeoverStart) hold(reason string, err error, causes ...error) {
 	}
 }
 
-// installed forgets for whom the steps were: the door has none any more.
-func (t *takeoverStart) installed() {
+// installed notes what the steps are under that an install brought along, zero for none.
+func (t *takeoverStart) installed(steps record.Hash) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.known = record.Hash{}
+	t.known = steps
 }
 
 // knowClosure makes the steps of this launch under the authority of its own disk. Its rights
-// admit nothing while the floor is closed or incomplete, and are not joined to any path that
-// serves: a node that is held has none. Where an authority is installed, D3 has to stop those
-// paths first, so there the door gets no steps (C38), also if a transition installed it while
-// this node was at its own install.
+// admit nothing while the floor is closed or incomplete, and they are those that its roles get if it
+// is installed later. Where an authority is installed the door keeps what that install brought along
+// (C38), also if a transition installed it while this node was at its own install.
 func (n *Node) knowClosure(authority record.NormalAuthority) error {
 	t := n.takeover
 	hash, err := record.NormalAuthorityHash(authority)
@@ -467,7 +466,7 @@ func (n *Node) knowClosure(authority record.NormalAuthority) error {
 	err = t.door.Open(cfg, func() error { // under the lock that every install holds
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if t.known = (record.Hash{}); n.repl.Installed() {
+		if n.repl.Installed() {
 			return errServes
 		}
 		t.known = hash

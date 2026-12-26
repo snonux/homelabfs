@@ -343,6 +343,8 @@ Open points, each with the safest default taken. A review may change them.
 | D66 | A start that cannot be read (Y3) | five readings; then the proof goes by the launch's time (`launched.since`, 15 s wide); never refuse-all over a living daemon |
 | D67 | A slow `ps` (Y5) | the start must fit between the readings of before and after `ps`, with 2 s; over 30 s is no reading |
 | D68 | `guestgate-f3.sh kill9` (Y1) | SIGKILL only through `send` and its proof |
+| D69 | `alive` (`nfs7-serve.sh`, Z1) | three answers; "no reading" refuses an action and is asked again by the dead-man; without a PID, gone needs an exit status or a free port in a jail that is up |
+| D70 | The start that is written down (Z3) | only from readings of the time since boot at most 1 s apart around `ps`; else nothing is written and the launch's window decides |
 | D71 | The order of the failures (CN8) | F1, F2, F3, each once; the first that is open or did not pass ends them. A free order would need rules for every pair |
 | D72 | The 900 s between two (CN8) | from the later of the record's `ended` and the journal's result, as part 5 has both |
 | D73 | A failure near the watcher's end (CN8) | refused with less than 900 s (F1, F2) or 2,700 s (F3) left: its limit, and time to end the canary |
@@ -366,6 +368,11 @@ Open points, each with the safest default taken. A review may change them.
 | D91 | What the steps know of the hosts (CN5) | one file, `canary-hosts.sh`, copied and hashed by `plan`; a rehearsal replaces that file, no step |
 | D92 | A replication whose target is gone (review 2 of CN8, X3) | no reason to wait: the wait before a stop or start of Rocky is for a running transfer, and `planning-error` has none. It is said each time. W0 still wants the replication `done`, and a `zrepl` that does not answer still stops |
 | D93 | A time by f3's clock that is over its limit (review 2 of CN8, X6) | a failure only after the clocks were compared; one that was set gives "not known". A lost entry or an I/O error needs no clock and stays `ok: false` |
+| D94 | What a call writes on stderr (first trial on the pair) | is no answer: it lies in `NAME.err` beside `NAME.txt` and is named when the call fails. OpenSSH 10 warns there at every call to Rocky, and readers took it for findings. A tool's own `FAIL` and `REFUSED` lines are read from both files |
+| D95 | The hosts' tools (same trial) | `check` asks with `command -v` for every tool that a canary's own steps use (B12), before anything is made. A tool that the answer does not name counts as missing. The driver installs nothing |
+| D96 | The folder `hfs-nfs7-keep` (same trial) | it is every run's: the comparison of `/var/tmp` leaves out its bare name and keeps every name in it. Removing it when empty would take it from a run of another driver that is just making its own |
+| D97 | A printed command (same trial) | begins with `bash` and the full path: the plan's copy is no executable file |
+| D98 | Reading the history's use in the jail (second trial, review A4) | `--textfile` gets the jail's own path, `/use` and `/watcher/metrics`: `/var/tmp/hfs-nfs7-RUN` is a link in there, and the program is right to refuse a path with a link. Its words are kept: in the read's `.err`, and in `watcher.log` once for each new reason. The smoke's way back undoes only what the journal says was begun |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

@@ -453,7 +453,8 @@ settle points the sections above left open; `internal/metrics` implements them.
   entries, so with two holders of one stream the weaker holder bounds it
   (conservative: coverage on every listed holder).
 - **Bridge faults.** `Merge` reports each rejection with a typed fault:
-  failed call, malformed text, bridge-owned family, HELP/TYPE conflict,
+  failed call, malformed text, a family of the bridge or of the
+  [export supervisor](CSI-supervisor.md#alarms), HELP/TYPE conflict,
   missing or foreign `volume`, a `node` label, or no `homelabfs_up` sample for
   the socket's volume (an empty reply is rejected; every daemon reply carries
   `homelabfs_up`).

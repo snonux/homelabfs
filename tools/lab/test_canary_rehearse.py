@@ -42,6 +42,8 @@ ADAPTER = r"""#!/usr/bin/env python3
 import json, os, re, subprocess, sys, time
 T = os.environ['T']
 a, port, g = sys.argv[1:], '', False
+if '-O' in a:  # is a connection open already?
+    sys.exit(0 if os.path.exists(T + '/master') else 255)
 while a[0].startswith('-'):
     if a[0] == '-G':
         g, a = True, a[1:]
@@ -78,6 +80,15 @@ if not script and 'umask 077' not in cmd:
     sys.exit(subprocess.run(['sh', '-c', cmd], env={'PATH': path, 'T': T, 'PLAYED_HOST': host}).returncode)
 sys.exit(subprocess.run([T + '/bin/ssh-hosts', 'f3' if host == 'f3' else 'root@rocky.lan', cmd], input=data).returncode)
 """
+# `ip` of a network that has the loopback alone; more of it from files.
+IP = '''#!/bin/sh
+case "$*" in
+*link*) echo '1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536'; cat "$T/links" 2>/dev/null ;;
+-6*) echo 'local ::1 dev lo table local proto kernel metric 0 pref medium' ;;
+*) echo 'local 127.0.0.0/8 dev lo table local proto kernel'; cat "$T/routes" 2>/dev/null ;;
+esac
+exit 0
+'''
 INHIBIT = '''#!/bin/sh
 echo "$@" >"$T/inhibit"
 while :; do case $1 in --*) shift ;; *) break ;; esac; done
@@ -85,7 +96,7 @@ while :; do case $1 in --*) shift ;; *) break ;; esac; done
 exit $?
 '''
 GOOD = {'f3': {'OS': 'FreeBSD 15.1-RELEASE', 'GUEST': 'kvm', 'VMM': 'no', 'UID': '0', 'POOL': 'zroot ONLINE', 'BRIDGE': 'yes 1 0', 'PF': 'yes', 'ZREPL': 'no', 'MEM': str(2 << 30), 'ARC': str(512 << 20), 'SWAP': '2097152 0', 'LEFT': ''},
-        'rocky': {'OS': 'rocky 9.9', 'GUEST': 'kvm', 'UID': '0', 'LAN': '0', 'CARD': '1', 'SELINUX': 'Enforcing', 'UTILS': '1', 'WHO': '0', 'LEFT': ''}}
+        'rocky': {'OS': 'rocky 9.9', 'GUEST': 'kvm', 'UID': '0', 'LAN': '0', 'CARD': '1', 'SELINUX': 'Enforcing', 'UTILS': '1', 'MISSING': '', 'WHO': '0', 'LEFT': ''}}
 
 
 def setUpModule():
@@ -99,7 +110,7 @@ class Rig(tw.Whole):
         (self.t / 'bin/ssh').rename(self.t / 'bin/ssh-hosts')
         for d in ('plainbin', 'power', 'rockyroot/run'):
             (self.t / d).mkdir()
-        for name, text in (('bin/ssh', ADAPTER), ('bin/systemd-inhibit', INHIBIT), ('plainbin/doas', '#!/bin/sh\nshift\nexec "$@"\n')):
+        for name, text in (('bin/ssh', ADAPTER), ('bin/systemd-inhibit', INHIBIT), ('bin/ip', IP), ('plainbin/doas', '#!/bin/sh\nshift\nexec "$@"\n')):
             self.command(name, text)
         (self.t / 'meminfo').write_text('MemTotal: 16000000 kB\nMemAvailable: 12000000 kB\n')
         self.say(GOOD)
@@ -109,7 +120,7 @@ class Rig(tw.Whole):
         for name in ('Canary-run.md', 'Canary-rehearsal.md'):
             shutil.copy(REPO / 'docs/lab' / name, self.repo / 'docs/lab' / name)
         self.env.update(REHEARSE_AGAIN_S='100', REHEARSE_BACK_S='300', CANARY_SNAP_S='0', REHEARSE_POWER_S='0.5', PAIR_MEMINFO=str(self.t / 'meminfo'),
-                        PAIR_POWER=str(self.t / 'power'), PAIR_EVERY_S='0.5', PAIR_GUESTS_S='5')
+                        PAIR_POWER=str(self.t / 'power'), PAIR_EVERY_S='0.5', PAIR_GUESTS_S='5', PAIR_SLOW_S='100')
         self.of_run('r901')
 
     def of_run(self, number):
@@ -191,7 +202,7 @@ class Laptop(Rig):
     """24 hours on the laptop pair, and a laptop that did not run through."""
 
     def test_the_day(self):
-        self.env['REHEARSE_HOUR_S'] = '150'  # so T0 + 24 h is the end of the played plan's one hour; F2 and F3 wait their 900 s
+        self.env['REHEARSE_HOUR_S'] = '40'  # F1 at 840 s: F2 and F3 wait their 900 s, and F3 needs 2700 s before the played plan's two hours end
         self.of_run('r924')
         f = self.repo / 'docs/lab/canary-values.json'
         f.write_text(json.dumps(dict(json.loads(f.read_text()), pace_seconds=300)))
@@ -279,6 +290,40 @@ class Pair(unittest.TestCase):
         self.assertRegex(pair.guest_moved('f3', at(), at(real=-62), False)[0], r'moved by (5\d|60|61) s')
         self.assertEqual(pair.guest_moved('f3', at(), at(real=-20, up=-20, wait=25), False), ('', False))  # a slow answer is no jump
 
+    def guests(self, looks, end):
+        rows = [dict(more, vm=name, boot=at) for name, at, more in looks] + ([{'end': True, 'boot': end}] if end else [])
+        (self.t / 'pair/guests.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+    def test_nobody_read_the_vms(self):
+        (self.t / 'pair/host.jsonl').write_text('{"boot": 0}\n{"end": true}\n')
+        no, slow, down = {'unread': True}, {'slow': True}, {'unread': True, 'down': True}
+        f3 = [('f3', at, {}) for at in range(0, 7201, 60)]
+
+        def rocky(what, first, last):
+            return [('rocky', at, what if first <= at <= last else {}) for at in range(0, 7201, 60)]
+        for looks, end, want in ((f3 + rocky({}, 0, 0), 7210, 'CLEAN'), (f3 + rocky(no, 60, 540), 7210, 'CLEAN'), (f3 + rocky(no, 60, 660), 7210, 'rocky was not read for 12 min'),
+                                 (f3 + rocky(slow, 60, 660), 7210, 'rocky was not read for 12 min'), (f3 + rocky(down, 60, 3000), 7210, 'CLEAN'),
+                                 (f3 + rocky(down, 60, 5000), 7210, 'rocky was not read'), (f3 + rocky(no, 0, 7200), 7210, 'rocky was never read'),
+                                 (f3 + rocky({}, 0, 0), 9000, 'was not read for 30 min'), (f3, 7210, 'rocky was never read'), (f3 + rocky({}, 0, 0), 0, 'not read to the end')):
+            self.guests(looks, end)
+            self.assertIn(want, pair.judge())
+
+    def test_silence_excuses_no_failed_step(self):
+        for failed, code, last in (('F1', 1, 'RESULT FAIL AT F1'), ('', 5, 'RESULT INTERRUPTED nobody')):
+            p = subprocess.run(['bash', '-c', '. "$1"; W=$2 RUN=canary-20270101-r901 E=$W FAILED=$3; pair() { echo UNREAD nobody; }; printf "step\\n" >"$W/steps.tsv"; finish', 'x',
+                                str(HERE / 'canary-rehearse.sh'), str(self.t), failed], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual((p.returncode, p.stdout.splitlines()[-1][10:]), (code, last), p.stdout + p.stderr)
+
+    def test_when_the_driver_has_rocky_down(self):
+        w = pair.Watch.__new__(pair.Watch)
+        w.journal = self.t / 'journal'
+        self.assertFalse(w.rocky_down())
+        for line, want in (('intent rocky-stopped', True), ('result rocky-stopped rc=0', True), ('intent rocky-started', True), ('result rocky-started rc=0', False),
+                           ('intent rocky-stopped', True), ('rocky-seen-running', False)):
+            with open(w.journal, 'a') as f:
+                f.write('2027-01-01T00:00:00Z %s\n' % line)
+            self.assertEqual(w.rocky_down(), want, line)
+
     def test_the_last_word(self):
         host = self.t / 'pair/host.jsonl'
         self.assertTrue(pair.judge().startswith('INTERRUPTED the clocks were not watched'))
@@ -287,7 +332,9 @@ class Pair(unittest.TestCase):
         self.assertIn('restarted or lost its power', pair.after())
         host.write_text(json.dumps({'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}) + '\n')
         self.assertIn('was not restarted', pair.after())
-        host.write_text('{}\n{"end": true}\n')
+        host.write_text('{"boot": 0}\n{"end": true}\n')
+        self.assertTrue(pair.judge(5.0).startswith('UNREAD'))
+        self.guests([(n, at, {}) for at in range(0, 1201, 60) for n in ('f3', 'rocky')], 1230)
         self.assertEqual(pair.judge(5.0), 'CLEAN')
         (self.t / 'pair/interrupted').write_text('{"why": "W", "good_until": 100.0, "at": "A"}\n')
         self.assertEqual((pair.judge(), pair.judge(101.0), pair.judge(99.0)), ('INTERRUPTED W (A)', 'INTERRUPTED W (A)', 'BEFORE W'))
@@ -358,7 +405,11 @@ class Refusals(Rig):
                 ('root@localhost', 'root@rocky.lan', 'names a host of the lab'), ('lab@127.0.0.1', '10.0.0.7', 'does not go to the loopback'),
                 ('lab@127.0.0.1', 'example.org', 'does not go to the loopback'), ('ROCKY_STOP=true', 'ROCKY_STOP=virsh destroy rocky', 'by force'),
                 ('ROCKY_STOP=true', 'ROCKY_STOP=ssh f3 vm stop rocky', 'names a host'), ('ROCKY_STOP=true\n', '', 'has not all of'),
-                ('ssh -p 2201 lab@127.0.0.1', 'ssh -p 2202 root@localhost', 'the same host'), ('ssh -p 2201', 'mosh', 'is not "ssh'), ('ROCKY_START', 'ROCKY_BEGIN', 'not one of'), ('IMAGES=/tmp', 'IMAGES=/nowhere/at/all', 'no directory')):
+                ('ssh -p 2201 lab@127.0.0.1', 'ssh -p 2202 root@localhost', 'the same host'), ('ssh -p 2201', 'mosh', 'is not "ssh'), ('ROCKY_START', 'ROCKY_BEGIN', 'not one of'), ('IMAGES=/tmp', 'IMAGES=/nowhere/at/all', 'no directory'),
+                ('lab@127.0.0.1', 'lab@127.0.0.1 ssh other', 'nothing behind it'), ('lab@127.0.0.1', '-o LocalCommand=x lab@127.0.0.1', 'would run a command'),
+                ('lab@127.0.0.1', '-W a:1 lab@127.0.0.1', 'the option -W'), ('ssh -p 2201 lab@127.0.0.1', 'ssh -p 2201', 'the host must be its last word'),
+                ('ROCKY_STOP=true', 'ROCKY_STOP=sudo systemctl poweroff', 'switch this machine off'), ('ROCKY_STOP=true', "ROCKY_STOP=sh -c 'shutdown -h now'", 'switch this machine off'),
+                ('ROCKY_STATE=echo running', 'ROCKY_STATE=virsh -c qemu+tls://198.51.100.7/system domstate x', 'on another host')):
             with self.subTest(new=new):
                 self.file.write_text(good.replace(old, new))
                 self.refused(why)
@@ -375,9 +426,19 @@ class Refusals(Rig):
             (self.t / 'ssh-G').write_text(conf + '\n')
             self.refused('goes through another host')
 
+    def test_a_network_with_more_than_the_loopback(self):
+        for name, text in (('links', '2: eth0: <UP> mtu 1500'), ('routes', 'default via 198.51.100.1 dev eth0'), ('routes', 'unreachable default'), ('master', '')):
+            with self.subTest(name=name, text=text):
+                (self.t / name).write_text(text + '\n')
+                self.refused('ControlMaster' if name == 'master' else 'more than the loopback', '--dry-run')
+                self.assertIn('WARNING', self.rehearse('--dry-run', '--f3-can-be-reached', code=3).stdout)
+                (self.t / name).unlink()
+        (self.t / 'bin/ip').write_text('#!/bin/sh\nexit 1\n')
+        self.refused('were not read', '--dry-run')
+
     def test_what_is_no_vm_of_a_rehearsal(self):
         for host, key, value, code in (('f3', 'GUEST', 'none', 2), ('f3', 'VMM', 'yes', 2), ('f3', 'OS', 'Linux 6', 2), ('rocky', 'GUEST', 'bhyve', 2), ('rocky', 'GUEST', 'none', 2),
-                                       ('rocky', 'LAN', '1', 2), ('rocky', 'SELINUX', 'Permissive', 1), ('rocky', 'LEFT', '/run/hfs-c6', 1), ('f3', 'BRIDGE', 'no', 1),
+                                       ('rocky', 'LAN', '1', 2), ('rocky', 'SELINUX', 'Permissive', 1), ('rocky', 'LEFT', '/run/hfs-c6', 1), ('rocky', 'MISSING', 'socat ', 1), ('rocky', 'GUEST', 'qemu', 1), ('f3', 'GUEST', 'generic', 1), ('f3', 'BRIDGE', 'no', 1),
                                        ('f3', 'BRIDGE', 'yes 1 1', 1), ('f3', 'POOL', '', 1), ('f3', 'ARC', '0', 1), ('f3', 'MEM', str(1 << 30), 1), ('f3', 'SWAP', '2097152 4', 1), ('rocky', 'CARD', '0', 1), ('f3', 'LEFT', 'zroot/hfs-canary/x', 1)):
             with self.subTest(host=host, key=key, value=value):
                 self.say(dict(GOOD, **{host: dict(GOOD[host], **{key: value})}))
@@ -430,6 +491,37 @@ class Shim(unittest.TestCase):
         p = self.ssh('f3', "doas -n /bin/sh -s -- 'stop-rocky'", text='echo mine\n')
         self.assertTrue(p.stdout.endswith(cr.PRELUDE + 'echo mine\n'))
         self.assertIn('ARG lab@127.0.0.1\n', p.stdout)
+
+    def test_it_says_who_it_is(self):
+        p = self.ssh('--who')
+        self.assertEqual((p.returncode, p.stdout), (0, 'STAND-IN %s/work\n' % self.t))
+
+    def test_the_run_takes_all_from_its_own_copy(self):
+        env = dict(os.environ, W=str(self.t / 'own'), HOSTS=str(self.t / 'hosts'))
+        text = '. "$1"; helper() { :; }; BIN=x; make_work; sheet steps | head -n 1; environment && printf "%s\\n" "$LAB" "$REPO"'
+        p = subprocess.run(['bash', '-c', text.replace('make_work;', 'W=$2; make_work;'), 'x', str(HERE / 'canary-rehearse.sh'), env['W']], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.stdout.split(), ['name', 'both'] + [env['W'] + d for d in ('/checkout/tools/lab', '/checkout')], p.stderr)
+
+    def test_what_is_left_and_what_is_not(self):
+        tmp = self.t / 'tmp'
+        tmp.mkdir()
+
+        def left():
+            return subprocess.run(['sh', '-c', cr.RUNS_LEFT.replace('/var/tmp', str(tmp))], capture_output=True, text=True).stdout.split()
+        self.assertEqual(left(), [])
+        keep = tmp / 'hfs-nfs7-keep'
+        keep.mkdir()
+        self.assertEqual(left(), [])  # what the good cleanup leaves
+        (keep / '.x').write_text('')
+        self.assertEqual(left(), [str(keep)])
+        (keep / '.x').unlink()
+        (tmp / 'hfs-nfs7-canary-1').symlink_to('nowhere')
+        self.assertEqual(left(), [str(tmp / 'hfs-nfs7-canary-1')])
+        keep.rmdir()
+        keep.symlink_to(self.t)
+        self.assertEqual(len(left()), 2)
+        for text in (cr.LOOK_F3, cr.LOOK_ROCKY):
+            self.assertIn(cr.RUNS_LEFT, text)
 
     def test_no_other_host_and_no_other_command(self):
         for args in (('f2', 'true'), ('rocky.lan', 'true'), ('paul@f3', 'true'), ('-J', 'f3', 'f3', 'true'), ('f3',), ('f3', 'doas -n vm list'), ('f3', 'doas -n shutdown -r now')):
@@ -506,7 +598,7 @@ class Played(unittest.TestCase):
         """The real agent, whose VM is a file and whose ssh runs the text here."""
         (self.t / 'vm').write_text('running\n')
         (self.t / 'work').mkdir()
-        (self.t / 'bin/ssh').write_text('#!/bin/sh\ncase " $* " in *" -G "*) echo "hostname 127.0.0.1"; exit ;; esac\nsed "s|%s|%s|g" | sh -s\n' % (cr.STATE, self.d))
+        (self.t / 'bin/ssh').write_text('#!/bin/sh\ncase " $* " in *" -G "*) echo "hostname 127.0.0.1"; exit ;; *" -p 2202 "*" true ") if [ -e "%s/other" ]; then exit 0; fi; grep -q running "%s/vm"; exit ;; esac\nsed "s|%s|%s|g" | sh -s\n' % (self.t, self.t, cr.STATE, self.d))
         (self.t / 'bin/ssh').chmod(0o755)
         (self.t / 'off').write_text('#!/bin/sh\necho stopped >"%s/vm"\n' % self.t)
         (self.t / 'on').write_text('#!/bin/sh\necho running >"%s/vm"\n' % self.t)
@@ -536,16 +628,94 @@ class Played(unittest.TestCase):
             time.sleep(0.1)
         self.assertFalse((self.d / 'request').exists())
 
+    def noted(self, text):
+        log = self.t / 'work/played.log'
+        for _ in range(600):
+            if log.exists() and text in log.read_text():
+                break
+            time.sleep(0.1)
+        self.assertIn(text, log.read_text())
+
+    def test_another_vm_that_went_down_is_told(self):
+        (self.t / 'other').write_text('')  # the VM behind ROCKY_SSH is not the one of ROCKY_STATE and ROCKY_STOP
+        self.agent()
+        self.f3('vm stop rocky\n')
+        self.noted('ANOTHER VM WENT DOWN')
+        self.assertRegex((self.d / 'state').read_text(), '^Running 90001 ')  # so the driver goes no further
+
     def test_a_vm_that_does_not_go_down_is_not_forced(self):
         self.agent(stop='true')
         self.f3('vm stop rocky\n')
-        log = self.t / 'work/played.log'
-        for _ in range(300):
-            if log.exists() and 'nothing is forced' in log.read_text():
-                break
-            time.sleep(0.1)
-        self.assertIn('nothing is forced', log.read_text())
+        self.noted('nothing is forced')
         self.assertRegex((self.d / 'state').read_text(), '^Running 90001 ')
+
+
+def own_network():
+    """May this user make a network namespace? Some systems forbid it."""
+    return bool(shutil.which('ip') and shutil.which('unshare')) and subprocess.run([str(NET), 'true'], capture_output=True).returncode == 0
+
+
+NET, VM = HERE / 'canary-pair-net.sh', HERE / 'canary-pair-vm.sh'
+
+
+class Network(unittest.TestCase):
+    """The real namespace and, if QEMU is here, a real VM without a system."""
+
+    def setUp(self):
+        if not own_network():
+            self.skipTest('no network namespace for this user: canary-pair-net.sh was not run')
+        self.t = Path(tempfile.mkdtemp(prefix='canary-net-'))
+        self.addCleanup(shutil.rmtree, self.t, True)
+
+    def net(self, text, *args, **env):
+        return subprocess.run([str(NET), 'bash', '-c', text, 'x', *map(str, args)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, **env))
+
+    def test_nothing_but_the_loopback(self):
+        p = self.net('awk "NR > 2 {print \\$1}" /proc/net/dev; grep CapEff /proc/self/status; ip link add d0 type dummy 2>/dev/null; echo "$?"; python3 -c "$1"', '''
+import socket
+a = socket.create_server(("127.0.0.1", 0))
+socket.create_connection(a.getsockname()).close()
+try:
+    socket.create_connection(("198.51.100.7", 22), 5)
+except OSError as e:
+    print(e.strerror)''')
+        out = p.stdout.split('\n')
+        self.assertEqual((out[0], out[1].split()[1].strip('0'), out[3]), ('lo:', '', 'Network is unreachable'), p.stdout + p.stderr)
+        self.assertNotEqual(out[2], '0')  # and nobody can add a link
+
+    def test_the_script_runs_there_and_not_here(self):
+        text = '. "$1"; alone; echo "rc $?"'
+        p = self.net(text, HERE / 'canary-rehearse.sh', HOME=str(self.t))
+        self.assertEqual(p.stdout, 'rc 0\n', p.stderr)
+        links = subprocess.run(['ip', '-o', 'link'], capture_output=True, text=True).stdout.splitlines()
+        if len(links) > 1:
+            p = subprocess.run(['bash', '-c', text, 'x', str(HERE / 'canary-rehearse.sh')], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual((p.returncode, p.stdout), (2, ''))
+            self.assertIn('more than the loopback', p.stderr)
+
+    def test_a_vm_on_off_save_and_back(self):
+        if not shutil.which('qemu-system-x86_64') or not shutil.which('qemu-img'):
+            self.skipTest('no QEMU: canary-pair-vm.sh was not run')
+        (self.t / 'v.args').write_text('# no system in it\n-machine\nq35,accel=tcg\n-m\n64\n-nic\nnone\n')
+        subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', str(self.t / 'v.qcow2'), '8M'], check=True)
+        p = self.net(VM_TEXT, VM, self.t / 'v', PAIR_OFF_S='1')
+        self.assertEqual(p.stdout.splitlines(), ['back 2', 'shut off', 'save 0', 'save 2', 'on 0', 'running', 'on 2', 'save 2', 'back 2', 'off 1', 'running', 'gone', 'shut off', 'off 0', 'back 0', 'same'], p.stderr)
+        self.assertIn('nothing is forced', p.stderr)
+
+
+# The VM has no system that hears the power button, so the test ends it itself. `written` stands for a run's data.
+VM_TEXT = r'''
+do_() { bash "$1" "$2" "$3" >/dev/null; echo "$3 $?"; }
+do_ "$1" "$2" back; bash "$1" "$2" state; do_ "$1" "$2" save; do_ "$1" "$2" save
+qemu-img convert -O raw "$2.qcow2" "$2.before"
+do_ "$1" "$2" on; bash "$1" "$2" state; do_ "$1" "$2" on; do_ "$1" "$2" save; do_ "$1" "$2" back; do_ "$1" "$2" off; bash "$1" "$2" state
+p=$(cat "$2.pid"); kill "$p"; while kill -0 "$p" 2>/dev/null; do sleep 0.1; done; echo gone
+echo "$p" >"$2.pid"
+bash "$1" "$2" state; do_ "$1" "$2" off
+qemu-io -c 'write -P 7 0 4096' "$2.qcow2" >/dev/null
+do_ "$1" "$2" back
+qemu-img convert -O raw "$2.qcow2" "$2.after"; cmp "$2.before" "$2.after" && echo same
+'''
 
 
 def frame(client, port, data, seq, back=False):
@@ -725,7 +895,7 @@ class Static(unittest.TestCase):
         self.assertEqual(functions, {'vm', 'swapinfo', 'sysctl', 'ps', 'ls'})
 
     def test_functions_are_short(self):
-        for f in ('canary-rehearse.sh', 'canary_pair.py', 'canary_rehearse.py', 'canary_c6.py', 'canary_sheet.py'):
+        for f in ('canary-rehearse.sh', 'canary-pair-vm.sh', 'canary_pair.py', 'canary_rehearse.py', 'canary_c6.py', 'canary_sheet.py'):
             at = None
             lines = (HERE / f).read_text().splitlines()
             for i, line in enumerate(lines + ['end']):
@@ -738,8 +908,8 @@ class Static(unittest.TestCase):
 
     def test_shellcheck(self):
         if not shutil.which('shellcheck'):
-            self.skipTest('shellcheck is not installed: the lint of canary-rehearse.sh did not run')
-        p = subprocess.run(['shellcheck', '-x', '-P', str(HERE), '-e', 'SC2015', '-S', 'warning', str(HERE / 'canary-rehearse.sh')], capture_output=True, text=True)
+            self.skipTest('shellcheck is not installed: the lint of the scripts did not run')
+        p = subprocess.run(['shellcheck', '-x', '-P', str(HERE), '-e', 'SC2015', '-S', 'warning', str(HERE / 'canary-rehearse.sh'), str(NET), str(VM)], capture_output=True, text=True)
         self.assertEqual(p.stdout, '')
 
 

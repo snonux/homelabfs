@@ -523,6 +523,9 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	a, hook := e.cfg.Authorizer, e.cfg.SecurityEvents
 	e.mu.Unlock()
 	if !valid {
+		if c.place == placeTakeover && d == Incoming && c.checkStep(f, d) != nil { // it was read, so it is told (C82)
+			e.tellsOfTakeover(c, f.Kind)
+		}
 		return net.ErrClosed
 	}
 	if f.Kind == Hello || f.Kind == HelloOK {

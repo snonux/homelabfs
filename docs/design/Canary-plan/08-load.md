@@ -183,7 +183,9 @@ systemd; the limits that systemd holds; the stop within a round; the end by the 
 the client hangs; `nsenter` into the namespace of a real `systemd-inhibit`; that a command on a mount without a server is
 ended in time; the mark and its form in the real kernel log; no SELinux denial. On 2026-12-25 it ran on Rocky 9.9
 (5.14.0-741.22.1.el9_9, nfs-utils 2.5.4-45): 28 of 29 checks held. The one that failed found that journald names a
-mark's line `unknown`; the tool, the evaluator and the plays take that form since, and it has to run once more.
+mark's line `unknown`; the tool, the evaluator and the plays take that form since.
+
+**Run on Rocky 9.9** at `bcfe28a9` (the operator, 2026-12-25): `RESULT PASS 29 checks`, and nothing was left over.
 
 It does not show HomelabFS: its server is the VM's own. **Only the rehearsal (CN9)** shows the real daemon's start,
 restart with kept mounts, the smoke's time and use on it, `fail F2` under a real client, and a whole run.

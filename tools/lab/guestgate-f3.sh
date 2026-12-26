@@ -54,8 +54,13 @@
 JOURNAL_LOGICAL=16777216
 
 # others: a process that serves this volume's config, by the process list.
-# shellcheck disable=SC2009 # pgrep has no fixed-string match
-others() { ps -ax -ww -o command= | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep; }
+# A process list that fails or is empty is no reading, and never "no other"
+# (review vk5, Z1): 1, and nothing is printed.
+others() {
+	# shellcheck disable=SC2009 # pgrep has no fixed-string match
+	ol=$(ps -ax -ww -o command=) && [ -n "$ol" ] || return 1
+	printf '%s\n' "$ol" | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep || true
+}
 
 # meant N: a tool ended lifetime N, or was about to: nfs7-serve.sh and kill9 write
 # that into the journal before they send a signal.
@@ -70,7 +75,7 @@ ended_by_itself() {
 	last=$(current)
 	while [ "$k" -le "${last:-0}" ]; do
 		D=$VOL/life-$k
-		if [ "$(mode_of "$D")" = run ] && ! alive "$D"; then
+		if [ "$(mode_of "$D")" = run ] && gone "$D"; then
 			found=$(sed -n "s/^[^ ]* $NAME found life-$k ended by itself status=\([^ ]*\)\$/\1/p" "$JOURNAL" 2>/dev/null | tail -n 1)
 			if [ -z "$found" ] && ! meant "$k"; then
 				i=0
@@ -102,6 +107,8 @@ kill9() {
 	[ -n "$NAME" ] || usage
 	L=$(life)
 	if ! live; then
+		# "No reading" is not "no daemon" (review vk5, Z1).
+		[ "$ALIVE" = gone ] || [ "$APPLY" = 0 ] || not_known "nothing is killed"
 		ended_by_itself
 		[ "$APPLY" = 0 ] || refuse "no live nfs-serve of $VOL to kill"
 		dry_check "the daemon of $VOL runs"
@@ -128,7 +135,8 @@ kill9() {
 		sleep 0.1
 		i=$((i + 1))
 	done
-	[ -z "$(others)" ] || { journal "result kill9 rc=1"; fail "another nfs-serve of $VOL runs; its admin socket stays"; }
+	o=$(others) || { journal "result kill9 rc=1"; fail "the process list gave no answer: whether another nfs-serve of $VOL runs is not known; its admin socket stays"; }
+	[ -z "$o" ] || { journal "result kill9 rc=1"; fail "another nfs-serve of $VOL runs; its admin socket stays"; }
 	sock=$VOL/control/admin-$id.sock
 	[ ! -S "$sock" ] || rm "$sock"
 	journal "result kill9 rc=0"

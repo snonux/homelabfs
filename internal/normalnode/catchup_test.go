@@ -119,6 +119,17 @@ func newCatchUpWorldWith(t *testing.T, seed uint64, o CatchUpOptions, limits seg
 	return c
 }
 
+// setRoom gives a service that already serves another write floor. The product sets the room
+// before a service starts and never after (NewClient, into the RoleConfig that newCatchUp
+// copies), so it reads it without a lock of its own. A frame that arrives reads it under the
+// service's lock, from the goroutine of its connection; a test that changes it on a node that
+// serves must hold that lock, or the two race.
+func setRoom(svc *CatchUp, room *diskRoom) {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	svc.roles.room = room
+}
+
 // startService builds m's service, whose rounds the test steps.
 func (c *catchUpWorld) startService(m int) {
 	c.w.t.Helper()

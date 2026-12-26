@@ -429,7 +429,8 @@ func TestStepsWaitForAdmittedWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		// Time enough to stop the rights: nothing begins after the end of an ask (C67).
+		short, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		_, err = d.ask(short, requestTo(t, step, self))
 		cancel()
 		if !errors.Is(err, context.DeadlineExceeded) || d.open() != 0 {

@@ -73,13 +73,16 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 
 ## A stopped node that serves
 
-C72. *With slice 6i-5b.* A step takes no authority away, so `not_installed` is not there, and `WAITING(sequencer-gate)` at A says only that something stopped. **So `takeover.stopped` says what a held node is told in `not_installed`:** with the reasons and the words [above](#why-a-node-holds), one of these three.
+C72. A step takes no authority away, so `not_installed` is not there, and `WAITING(sequencer-gate)` at A says only that something stopped. **So `takeover.stopped` says what a held node is told in `not_installed`:** one `reason`, its `error` and `needs`, with the words [above](#why-a-node-holds). It is there only while an authority is installed under which this node may not act any more, and goes when a successor is installed. After a step it is one of these:
 
 | Reason | What ends it |
 | --- | --- |
 | `GATES_STOPPED` | the answer is stored: only a successor |
 | `GATES_STOPPED_UNANSWERED` | no answer is stored: wait, or a restart of this daemon if the attempt is given up; not at the node of B while A's disk cannot be read |
-| `CLOSED` | a promise is kept, whether an answer is stored or not: only a successor. *Before 6i-6* |
+| `STORE_FAILED` | the write of the answer has an uncertain end: the disk is kept, then a restart of this daemon shows whether the answer is there, and then it is `GATES_STOPPED`. If an earlier answer about this authority is stored, it is that at once |
+| `CLOSED` | a promise is kept, whether an answer is stored or not: only a successor. Such a promise comes with 6i-6; the status can say it before |
+
+**`STORE_FAILED` was added with 6i-5b:** without it the status would say that no answer is stored, which nobody knows, and that a restart opens the gates. **`CLOSED` is there already,** as the text of `GATES_STOPPED_UNANSWERED` would promise too much from the first kept promise on. What else the promise store says for good (`RETIRED`, `QUARANTINED`, a failed write) stops the rights of a serving node too, and is shown by the same name. A store of answers that failed at a node that no step stopped is not shown here: it stops nothing. There is no time in it: `not_installed` counts one hold after another, and this one ends only once.
 
 ## What a refusal needs
 

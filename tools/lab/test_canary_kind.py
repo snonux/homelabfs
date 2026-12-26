@@ -36,7 +36,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 OLD = HERE / 'testdata/canary-kind-old-names.json'
 # What the proof before every signal changed for the old names too (review vk5, X1, X10 and Y3, the operator's
-# requirement of 2026-12-25: no signal on f3 without it): the host calls of four actions of nfs7-serve.sh, and two
+# requirement of 2026-12-25: no signal on f3 without it) and alive's three answers (Z1: it asks ps, never `kill -0`
+# alone): the host calls of six actions of nfs7-serve.sh, and two
 # files in a lifetime that hold when it began. Each with its digest; every other piece is as on main.
 PROOF = HERE / 'testdata/canary-kind-proof.json'
 
@@ -57,7 +58,8 @@ class OldNames(unittest.TestCase):
         self.assertGreater(len(old), 600)
         proof = json.loads(PROOF.read_text())
         self.assertEqual(sorted(re.sub(r'^serve/steps/\d+ (\S+) .*/(calls|[^/]+)$', r'\1 \2', p) for p in proof),
-                         ['fail calls', 'start calls', 'status calls', 'stop calls', 'stop launched.since', 'stop server.since'])
+                         ['cleanup calls', 'fail calls', 'hung calls', 'start calls', 'status calls', 'stop calls', 'stop launched.since',
+                          'stop server.since'])
         self.assertEqual([p for p in proof if p in old and not p.endswith('/calls')], [], 'only host calls of the old record may differ')
         self.assertEqual(sorted(got), sorted(want), 'the recorded pieces are not the same list')
         self.assertEqual([p for p in want if got[p] != want[p]], [])
@@ -283,7 +285,7 @@ WAIT = 'echo IN; until [ -e "$T/leave" ]; do sleep 0.05; done\n'
 OTHERS = ('gate', 'nfs7', 'fence', 'power')
 NAMES = {'gate': 'nfs7-20261224-r8', 'nfs7': 'nfs7-20261224-r9', 'fence': 'fence-20261224-r1', 'power': 'power-cut-20261224-r2',
          'canary': CR}
-CLEANUP = '%s/c/reviewed/tools/lab/canary-window.sh cleanup --run ' + CR + ' --evidence %s/c --apply'
+CLEANUP = 'bash %s/c/reviewed/tools/lab/canary-window.sh cleanup --run ' + CR + ' --evidence %s/c --apply'
 
 
 class World(unittest.TestCase):

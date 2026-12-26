@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
@@ -15,6 +16,9 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/orderwire"
 	"git.buetow.org/homelabfs/internal/transport"
 )
+
+// takeProgress takes one PROGRESS frame of a session (SessionCarrier.progress).
+type takeProgress func(from record.Launch, session record.UUID, frame []byte) error
 
 // SessionCarrier is the session carrier for manifests, READY and the role
 // messages (G-01, task y25; Replication-protocol.md, "Daemon wiring (R11)").
@@ -56,14 +60,18 @@ type SessionCarrier struct {
 	planner Planner
 	observe func(record.NormalControl)
 	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
-	// a summary. Set before the first session.
+	// a summary. Set before the first session: by startReplication
+	// (startPlacementExchange), before the node has an endpoint.
 	placement func(c record.NormalControl, frame []byte)
 	// progress takes PROGRESS frames (task gb5); without it one closes its
-	// session. It runs on the worker and must not wait. Set before the first
-	// session.
-	progress func(from record.Launch, session record.UUID, frame []byte) error
+	// session. It runs on the worker and must not wait. The catch-up service
+	// sets it on a carrier that already runs and may have sessions (the daemon
+	// starts the service after the node), so the worker loads it: a PROGRESS
+	// that comes before closes its session, one that comes after is taken.
+	progress atomic.Pointer[takeProgress]
 	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
-	// the transport's write deadline. Set before the first session.
+	// the transport's write deadline. Set before the first session: by
+	// startReplication (startClient), before the node has an endpoint.
 	limit time.Duration
 	// order is this node's end of the one order (r15 4d-2); nil: there is none.
 	order func() *orderwire.End

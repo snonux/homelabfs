@@ -90,6 +90,8 @@ type node struct {
 	settle func() error
 	// step, when set, counts the commits (quiet).
 	step *lockstep
+	// room, when set, stands in for roomIn (blame).
+	room func(dir string) error
 }
 
 func baseConfig() fsservice.Config {
@@ -242,7 +244,7 @@ func (n *node) start(k uint64) error {
 	n.c.Reclamation = reclaim
 	s, err := fsservice.New(context.Background(), n.c)
 	n.service = s
-	return err
+	return n.blame(err)
 }
 
 // stop closes the service cleanly.
@@ -256,8 +258,21 @@ func (n *node) stop() error {
 }
 
 // try dispatches one command and waits for its reply; a dispatch refusal
-// is the result's code.
+// is the result's code. If the temp folder is full, a failure is an error that says so.
 func (n *node) try(c fsapi.Command) (fsapi.Result, error) {
+	r, err := n.dispatch(c)
+	if err != nil {
+		return r, n.blame(err)
+	}
+	if r.Code == fsapi.IO || r.Code == fsapi.NoSpace {
+		if full := n.blame(r.Code); full != error(r.Code) {
+			return r, fmt.Errorf("operation %d on %q: %w", c.Operation, c.Name, full)
+		}
+	}
+	return r, nil
+}
+
+func (n *node) dispatch(c fsapi.Command) (fsapi.Result, error) {
 	if n.settle != nil {
 		if err := n.settle(); err != nil {
 			return fsapi.Result{}, err

@@ -88,20 +88,13 @@ func lastOf(name string) (last uint64) {
 func put(t *testing.T, v, from volume, rel string) {
 	t.Helper()
 	to := filepath.Join(v.Base, rel)
-	if err := os.Rename(to, filepath.Join(t.TempDir(), "old")); err != nil {
+	if err := os.RemoveAll(to); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.CopyFS(to, os.DirFS(filepath.Join(from.Base, rel))); err != nil {
+	if err := os.Mkdir(to, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := filepath.WalkDir(to, func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			err = os.Chmod(p, 0o700)
-		} else if err == nil {
-			err = os.Chmod(p, 0o600)
-		}
-		return err
-	}); err != nil {
+	if err := copyTree(filepath.Join(from.Base, rel), to); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -224,6 +217,7 @@ func TestRC5Review2MixedParts(t *testing.T) {
 							}
 						}
 					}
+					giveBack(t, m, half)
 					continue
 				}
 				got, err := n.snapshot()
@@ -244,6 +238,7 @@ func TestRC5Review2MixedParts(t *testing.T) {
 					t.Errorf("%s: %s", what, diff(got, jrn.want))
 				}
 				n.close()
+				giveBack(t, m, half) // one trial's volumes at a time, beside the moments
 			}
 			for _, k := range sortedKeys(count) {
 				t.Logf("%4d %s", count[k], k)

@@ -724,34 +724,55 @@ func ownProcess(t *testing.T) bool {
 	return false
 }
 
-// stableFDs returns the open-file list once it has not changed for 300 ms
-// (at most 10 s). Main's background prefix check (fsservice
+// prefixChecksRest reports whether every background prefix check of this process waits
+// for its next read. Before that it has yet to start a goroutine and to open its files,
+// at a time of its own: on a loaded machine later than any quiet time that a count waits.
+func prefixChecksRest() bool {
+	for _, stack := range goroutines() {
+		if strings.Contains(stack, "created by git.buetow.org/homelabfs/internal/fsservice.(*Service).startPrefixCheck") && !strings.Contains(stack, "fsservice.sleepUntil(") {
+			return false
+		}
+	}
+	return true
+}
+
+// stableFDs returns the open-file list once every prefix check rests and it has not
+// changed for 300 ms (at most a minute). Main's background prefix check (fsservice
 // startPrefixCheck) opens a journal segment and the owner directory shortly
 // after the service starts and holds them while it paces its reads, so a
 // single snapshot raced with it (review 855 round 2: about 1 in 20 runs).
 // A leaked file stays open and so is still counted.
 func stableFDs(t *testing.T) []string {
 	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A daemon reads its own program once for its hash (ownbinary.go), which takes longer
+	// than the quiet time with -race beside load. That file is never one that stays.
+	hashes := func(fds []string) bool {
+		return slices.ContainsFunc(fds, func(s string) bool { return strings.HasSuffix(s, "="+program) })
+	}
 	f, since := openFDs(t), time.Now()
-	for deadline := time.Now().Add(10 * time.Second); time.Since(since) < 300*time.Millisecond; {
+	for deadline := time.Now().Add(time.Minute); time.Since(since) < 300*time.Millisecond; {
 		if time.Now().After(deadline) {
-			t.Fatalf("open files kept changing for 10 s: %v", f)
+			t.Fatalf("open files kept changing for a minute, prefix checks at rest %v, own program open %v: %v", prefixChecksRest(), hashes(f), f)
 		}
 		time.Sleep(10 * time.Millisecond)
-		if g := openFDs(t); !slices.Equal(g, f) {
+		if rest, g := prefixChecksRest(), openFDs(t); !rest || hashes(g) || !slices.Equal(g, f) {
 			f, since = g, time.Now()
 		}
 	}
 	return f
 }
 
-// stableGoroutines returns the goroutine count once it has not changed for
-// 200 ms (at most 5 s), for a reference without a known target.
+// stableGoroutines returns the goroutine count once every prefix check rests and it has
+// not changed for 200 ms (at most a minute), for a reference without a known target.
 func stableGoroutines() int {
 	n, since := runtime.NumGoroutine(), time.Now()
-	for deadline := time.Now().Add(5 * time.Second); time.Since(since) < 200*time.Millisecond && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(time.Minute); time.Since(since) < 200*time.Millisecond && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
-		if m := runtime.NumGoroutine(); m != n {
+		if rest, m := prefixChecksRest(), runtime.NumGoroutine(); !rest || m != n {
 			n, since = m, time.Now()
 		}
 	}

@@ -15,10 +15,11 @@ import (
 )
 
 // atItsStart is a daemon whose start has an authority and hangs at its floor, and is told to end there.
-func atItsStart(t *testing.T, key bool) (opts serveOptions, grants *hungGrants, says *syncBuffer, done chan error, began time.Time) {
+func atItsStart(t *testing.T, key bool, timeout time.Duration) (opts serveOptions, grants *hungGrants, says *syncBuffer, done chan error, began time.Time) {
 	t.Helper()
 	s := newServeCluster(t)
 	opts, grants = takeoverOptions(), &hungGrants{inside: make(chan struct{}, 9), let: make(chan struct{}, 9)}
+	opts.timeout = timeout
 	opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { r.Promises.Grants = grants }
 	takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&s.configs[0])
 	s.configs[0].AllOriginTakeover = key
@@ -50,7 +51,9 @@ func atItsStart(t *testing.T, key bool) (opts serveOptions, grants *hungGrants, 
 // The start hangs for most of the limit and then comes back. It ends there: no loop begins that would try
 // again and have a limit of its own, nothing is said of a disk, and the next start finds all closed.
 func TestReviewT66i3AStartThatComesBackInTime(t *testing.T) {
-	opts, grants, says, done, began := atItsStart(t, true)
+	// The limit is two thirds of the timeout: a loaded machine has 5 s to come back within it. With a
+	// timeout of 2 s it had a third of a second.
+	opts, grants, says, done, began := atItsStart(t, true, 30*time.Second)
 	time.Sleep(time.Until(began.Add(opts.timeout / 2)))
 	grants.let <- struct{}{}
 	select {
@@ -69,7 +72,7 @@ func TestReviewT66i3AStartThatComesBackInTime(t *testing.T) {
 
 // Without the key the end waits for the start as long as that takes, as before C78, and says nothing of a disk.
 func TestReviewT66i3AStartWithoutTheKeyHasNoLimit(t *testing.T) {
-	opts, grants, says, done, began := atItsStart(t, false)
+	opts, grants, says, done, began := atItsStart(t, false, 2*time.Second)
 	select {
 	case err := <-done:
 		t.Fatalf("it ended after %v: %v", time.Since(began), err)

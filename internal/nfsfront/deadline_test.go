@@ -16,6 +16,13 @@ import (
 // listener and returns its address.
 func (r *rig) startWith(t *testing.T, edit func(*Config)) string {
 	t.Helper()
+	_, addr := r.serverWith(t, edit)
+	return addr
+}
+
+// serverWith is startWith that also returns the server.
+func (r *rig) serverWith(t *testing.T, edit func(*Config)) (*Server, string) {
+	t.Helper()
 	c := Config{Enabled: true, Service: r.fs, Volume: r.vol.Info.Volume, Root: r.vol.Info.Root, IOBytes: r.vol.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true}
 	edit(&c)
 	s, err := New(c)
@@ -36,18 +43,20 @@ func (r *rig) startWith(t *testing.T, edit func(*Config)) string {
 			t.Error(err)
 		}
 	})
-	return l.Addr().String()
+	return s, l.Addr().String()
 }
 
 // TestStalledConnectionsReleaseSlots: admitted connections that stall,
 // idle or halfway through a record, are closed after their deadline, so
-// they cannot hold every connection slot.
+// they cannot hold every connection slot. The server frees a slot a little
+// after the client sees the close, so the test waits for both slots; the
+// deadline also holds for the last client here, which needs time for its call.
 func TestStalledConnectionsReleaseSlots(t *testing.T) {
 	r := newRig(t, nil)
-	addr := r.startWith(t, func(c *Config) {
+	s, addr := r.serverWith(t, func(c *Config) {
 		c.MaxConnections = 2
-		c.IdleTimeout = 300 * time.Millisecond
-		c.RecordTimeout = 300 * time.Millisecond
+		c.IdleTimeout = 2 * time.Second
+		c.RecordTimeout = 2 * time.Second
 	})
 	idle, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -64,9 +73,14 @@ func TestStalledConnectionsReleaseSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, conn := range []net.Conn{idle, partial} {
-		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		if _, err := conn.Read(make([]byte, 1)); err == nil || isTimeout(err) {
 			t.Fatal("stalled connection not closed by the server:", err)
+		}
+	}
+	for deadline := time.Now().Add(30 * time.Second); len(s.slots) > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d slots are still held", len(s.slots))
 		}
 	}
 	// Both slots are free again: a well-behaved client is answered.
@@ -80,17 +94,18 @@ func TestStalledConnectionsReleaseSlots(t *testing.T) {
 }
 
 // TestActiveConnectionKeepsServing: the idle deadline restarts with every
-// record, so a client that keeps calling is never cut off.
+// record, so a client that keeps calling is never cut off. The calls go on for
+// longer than the deadline, which leaves each of them a long pause.
 func TestActiveConnectionKeepsServing(t *testing.T) {
 	r := newRig(t, nil)
-	addr := r.startWith(t, func(c *Config) { c.IdleTimeout, c.RecordTimeout = 400*time.Millisecond, 400*time.Millisecond })
+	addr := r.startWith(t, func(c *Config) { c.IdleTimeout, c.RecordTimeout = 2*time.Second, 2*time.Second })
 	c := &client{t: t, cred: r.dial().cred}
 	var err error
 	if c.conn, err = net.Dial("tcp", addr); err != nil {
 		t.Fatal(err)
 	}
 	defer c.conn.Close()
-	for range 8 {
+	for began, i := time.Now(), 0; i < 8 || time.Since(began) < 3*time.Second; i++ {
 		c.call(progNFS, procNull, nil, acceptSuccess)
 		time.Sleep(100 * time.Millisecond)
 	}

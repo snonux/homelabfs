@@ -11,7 +11,9 @@ import (
 
 // TestCloseFinishesInFlightReplyThenFIN: a clean shutdown answers the call
 // in progress, then ends the connection with a normal FIN (the client reads
-// EOF, not a reset), also when a pipelined call is still unread.
+// EOF, not a reset), also when a pipelined call is still unread. The call is
+// released only once the close has signalled every connection: before that the
+// pipelined call is rightly answered too.
 func TestCloseFinishesInFlightReplyThenFIN(t *testing.T) {
 	r, g := newRecorderRig(t)
 	c := r.dial()
@@ -35,7 +37,11 @@ func TestCloseFinishesInFlightReplyThenFIN(t *testing.T) {
 	}
 	stopped := make(chan struct{})
 	go func() { r.stop(); close(stopped) }()
-	time.Sleep(100 * time.Millisecond)
+	for closing := false; !closing; time.Sleep(time.Millisecond) {
+		r.srv.mu.Lock()
+		closing = r.srv.closed
+		r.srv.mu.Unlock()
+	}
 	g.release()
 	msg, err := readRecord(c.conn)
 	_, err2 := readRecord(c.conn)

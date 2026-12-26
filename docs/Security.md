@@ -262,7 +262,8 @@ so it cannot hold frame bodies, file contents, error text or credentials. The
 `Interval`); suppressed events are counted per reason, not stored.
 `transport.Config.SecurityEvents` and `authz.Authorizer.SetEventHook` are
 optional hooks, nil by default, called outside the producer's lock; they see
-each stream denial and refused negotiation and never change a decision. No
+each stream denial and refused negotiation, and each message that ends a takeover session
+(`transport-stream-denied`, or `takeover-ask-refused` from who serves it), and never change a decision. No
 daemon installs a sink for these two yet (EW4). Decided 2026-12-13 under the owner's
 delegation; the owner may override: events omit the denial's error text, since
 error strings are not bounded by type and may grow to name contents later.

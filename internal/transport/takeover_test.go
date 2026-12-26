@@ -17,6 +17,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/secevent"
 )
 
 // refusingNegotiator is the Authorizer of a node without an authority: it offers nothing,
@@ -713,5 +714,91 @@ func TestTakeoverKeyLeavesNormalBytes(t *testing.T) {
 	off, on := run(false), run(true)
 	if len(off) != 6 || len(off[0]) < 3*HeaderSize || !reflect.DeepEqual(off, on) {
 		t.Fatalf("%d connections; the bytes differ", len(off))
+	}
+}
+
+// A message that was read and is none of a takeover session is told also if the session has ended meanwhile
+// (C82). One that is, is told in no case.
+func TestTakeoverTellsOfABadMessageAfterTheEnd(t *testing.T) {
+	var ev events
+	theirs := takeoverConfig(t, 3, 13)
+	theirs.SecurityEvents = ev.hook
+	a, b := endpoint(t, takeoverConfig(t, 2, 12)), endpoint(t, theirs)
+	_, s := openTakeover(t, a, b)
+	c := s.c
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := secevent.Event{Reason: secevent.TransportStreamDenied, Cluster: uid(1), Peer: uid(2), PeerIncarnation: uid(12), Kind: uint16(NormalControl), Direction: uint8(Incoming)}
+	bad := Frame{Kind: NormalControl, Class: Control, Body: []byte("HFSNCTL")}
+	if err := b.authorize(c, bad, Incoming); err == nil {
+		t.Fatal("a session that has ended")
+	}
+	if got := ev.take(); len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v", got)
+	}
+	if err := b.authorize(c, bad, Outgoing); err == nil || len(ev.take()) != 0 {
+		t.Fatal("what this end would have sent is told")
+	}
+}
+
+// The other half: a good message that is read only after the end of its session is refused, but nobody did
+// anything wrong. That holds for an ask at the node and for a reply at the asker.
+func TestTakeoverTellsOfNoGoodMessageAfterTheEnd(t *testing.T) {
+	var ev events
+	ends := make([]*Endpoint, 2)
+	for i := range ends {
+		cfg := takeoverConfig(t, byte(2+i), byte(12+i))
+		cfg.SecurityEvents = ev.hook
+		ends[i] = endpoint(t, cfg)
+	}
+	mine, theirs := openTakeover(t, ends[0], ends[1])
+	ask, _, refusal := stepsFor(mine)
+	frame := func(from *TakeoverSession, payload any) Frame {
+		body, err := record.EncodeControl(record.NormalControl{Header: header(from), Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Frame{Kind: NormalControl, Class: Control, Body: body}
+	}
+	late := map[string]struct {
+		to *Conn
+		f  Frame
+	}{"an ask": {theirs.c, frame(mine, ask)}, "a reply": {mine.c, frame(theirs, refusal)}}
+	for name, m := range late {
+		if err := m.to.endpoint.authorize(m.to, m.f, Incoming); err != nil {
+			t.Fatalf("%s is no good message: %v", name, err)
+		}
+	}
+	if err := errors.Join(mine.Close(), theirs.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range late {
+		if err := m.to.endpoint.authorize(m.to, m.f, Incoming); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("%s after the end: %v", name, err)
+		}
+	}
+	if got := ev.take(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Bytes that do not decode end a normal session without an event, as before there was a takeover session.
+func TestANormalSessionTellsOfNoBadBytes(t *testing.T) {
+	for _, takeover := range []bool{false, true} {
+		var ev events
+		mine, theirs := normalConfig(t, 2, 3), normalConfig(t, 3, 3)
+		mine.Limits.Message, theirs.Limits.Message = minTakeoverMessage, minTakeoverMessage
+		mine.Limits.Bytes, theirs.Limits.Bytes = 2*minTakeoverMessage, 2*minTakeoverMessage
+		mine.Takeover, theirs.Takeover, theirs.SecurityEvents = takeover, takeover, ev.hook
+		a, b := endpoint(t, mine), endpoint(t, theirs)
+		c, d := connect(t, a, b, Control)
+		if _, err := c.raw.Write(make([]byte, 2*HeaderSize)); err != nil { // of length 0
+			t.Fatal(err)
+		}
+		<-d.done
+		if got := ev.take(); len(got) != 0 {
+			t.Fatalf("takeover %v: %+v", takeover, got)
+		}
 	}
 }

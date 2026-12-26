@@ -39,7 +39,7 @@ func TestStatusResponsiveWhileWorkerWaitsAndSnapshotsProgress(t *testing.T) {
 	}
 	select {
 	case <-protocol.entered:
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute): // against a hang only
 		t.Fatal("protocol not called")
 	}
 	defer func() {
@@ -49,7 +49,7 @@ func TestStatusResponsiveWhileWorkerWaitsAndSnapshotsProgress(t *testing.T) {
 			close(protocol.release)
 		}
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(time.Minute) // the worker may be slow to get there; each look must answer
 	for {
 		status := f.service.Status()
 		if status.WaitReason == "partner-protection" {
@@ -102,7 +102,7 @@ func TestExternalAdmissionStopSurvivesWorkerPublication(t *testing.T) {
 	}
 	select {
 	case <-protocol.entered:
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute): // against a hang only
 		t.Fatal("worker not waiting")
 	}
 	queued := []*fsapi.Request{}

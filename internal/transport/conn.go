@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -234,7 +235,11 @@ func (c *Conn) readFrame(ctx context.Context, limit uint32) (Frame, error) {
 		now := c.endpoint.cfg.Clock.Now()
 		c.lastRead.Store(&now)
 	}
-	return c.decode(b, limit)
+	f, err := c.decode(b, limit)
+	if err != nil {
+		return Frame{}, &frameError{err}
+	}
+	return f, nil
 }
 func writeAll(w io.Writer, b []byte) error {
 	for len(b) > 0 {
@@ -270,10 +275,14 @@ func (c *Conn) readLoop() {
 	for {
 		f, err := c.readFrame(context.Background(), c.limits.Message)
 		if err != nil {
+			if _, bad := errors.AsType[*frameError](err); bad {
+				c.endpoint.tellsOfTakeover(c, 0)
+			}
 			return
 		}
 		id := c.endpoint.cfg.Identity
 		if f.Session != c.session || f.Connection != c.connection || f.Source != c.peer || f.SourceIncarnation != c.peerInc || f.Destination != id.Node || f.DestinationIncarnation != id.Incarnation || f.Class != c.class || !allowedClass(f.Kind, c.class) {
+			c.endpoint.tellsOfTakeover(c, f.Kind)
 			return
 		}
 		if err := c.endpoint.authorize(c, f, Incoming); err != nil {

@@ -173,7 +173,12 @@ the new cases:
   start over 2 min: if the text says so, look at the disk first. It stays a FAIL.
 - **INCONCLUSIVE**: too few samples at a point, a round that does not count, a start that
   rebuilt for a reason that is not explained, fewer than 2 cuts in a start of the daemon, a
-  daemon whose first start failed (it can be the set-up: read the text).
+  daemon whose first start failed (it can be the set-up: read the text), and **a daemon volume of which nobody
+  knows how it took its kept store**, in any round, also in one that does not count. The tool reads that from
+  `daemon.log`, one line for each of the two starts after the cut. A start without that line is a fault of the
+  measurement, as no cut lies between it and the look at the log. A rebuild named there is a finding too, never
+  excused, as the log does not say what stood in the block. The verdict of `daemon` says `N of M daemon volumes went on
+  from their kept store`; M are its samples.
 
 No sample, and no failure:
 
@@ -343,8 +348,11 @@ INCONCLUSIVE for `all` for the one reason that section 4 allows: `full` was left
 **8 volumes of the cases `write` and `checkpoint` were rebuilt from the journal**: in each, the one block that
 the start named is one that the cut was allowed to take. Of the trimmed volumes' starts that were not cut
 themselves the judge counts none as rebuilt: 0 of 11, and 0 of 12 first trims. Its "0 of 6" for the daemon says
-nothing: the tool never fills `reused` for the daemon. The review shows it another way: all 12 daemon volumes had
-lost the start of their journal, so they could only start from the kept store.
+nothing: that number comes from what the writer says of a start that passed its point, and a daemon job never says
+that, so it would be 0 also after six rebuilds. Apart from it, the tool of that run did not ask how the daemon took its
+store. The review shows it another way: all 12 daemon volumes had lost the start of their journal, so they could only start
+from the kept store. **Today's judge** gives the same verdicts. For `daemon` it leaves the "0 of 6" out and says `0 of 12
+daemon volumes went on from their kept store, and for 12 nobody asked`; r6 alone may lack the answer, by its name.
 
 **How long the daemon's starts take on f3**, over a short journal (section 3, step 6):
 
@@ -372,7 +380,8 @@ acknowledged command missing.
 
 **Not shown:** what section 7 names, unchanged. **Before the key is set on a disposable canary volume:**
 
-1. the undo of half a frame on a full dataset, with at least 3 + 3 power-offs; a VM is enough;
+1. the undo of half a frame on a full dataset, with at least 3 + 3 power-offs; a VM is enough.
+   **Met on 2026-12-26** in a VM, from `8853cefe` ([r99](results/20261226-power-cut-r99-vm/about.txt));
 2. these cuts again on the canary's build, or a canary built from `8853cefe`: `trim.go` and `lifecycle.go` have
    changed on `main` since;
 3. the 12 `daemon.log` files of r6 read before its dataset is cleaned;

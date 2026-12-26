@@ -78,7 +78,8 @@ The end: `unload` **not before T0 + 24:00** (the driver refuses it), begun by T0
 ## 1. Before the start
 
 **First of all: the owner has given this day for f3, and no VM but Rocky runs there.** `r2` is never stopped for a
-canary, by nobody here. Without both, not even `plan`. `vm list` is read before every section that changes f3.
+canary, by nobody here. Without both, not even `plan`. **While `r2` or another VM that is not the lab's is configured on f3, even
+stopped, F3 is refused, and the best verdict is `INCONCLUSIVE`** (section 8). `vm list` is read before every section that changes f3.
 ```bash step=name on=both rc=0
 RUN=canary-20270101-r1        # the day of the plan; the same for the whole run, also after midnight
 BIN=/tmp/canary-build/homelabfs
@@ -202,7 +203,7 @@ bash tools/lab/canary-window.sh check --run "$RUN"
 | B9 | 1.2: another VM, or iormesh. Not this day |
 | B10 | Swap, the age of Rocky's bhyve, memory: 1.2, Rocky's restart |
 | B11 | zrepl's line, or less than 20% of the pool free after 4 GiB more. Nothing is deleted for it by hand |
-| B12 | The switch, the card or `nfs-utils` is gone: the window's work, not the canary's |
+| B12 | The switch, the card, `nfs-utils` or a tool that a step uses is gone (the line names it): the window's work, not the canary's |
 | B13 | Something is left of an earlier run: its cleanup, or 12.7 |
 ```bash step=state on=both rc=0 last="RESULT FIRST state"
 bash tools/lab/canary-window.sh state --run "$RUN"
@@ -421,11 +422,13 @@ bash tools/lab/canary-window.sh cleanup --run "$RUN" --apply
 | `RESULT PASS cleanup` (0) | The evidence was judged `PASS`, or no daemon ever ran. Both hosts are as before; no `kept` |
 | `RESULT KEPT cleanup` (1) | The canary served and its evidence is not `PASS`: the line says why. Network and jail are gone, the volume and its dataset stay. Look at them if there was a finding; then `kept` |
 | `RESULT PINNED cleanup` (3) | A mount is left on Rocky, or Rocky was not read: `client status`, then again |
+| `RESULT NOTHING TO UNDO cleanup` (0) | `prepare` began nothing, so there is nothing to take back. No `kept`, no verdict; go on with section 11 |
+| `RESULT STOP cleanup: the hosts are not as before prepare` (1) | All of the run is gone, but the lines above show a difference (`<` before, `>` after). Is it this run's: take it back, then again. Is it not: a person closes the run with `kept` |
 | `RESULT STOP cleanup: the workload, its mount or its namespace` | No daemon answers yet: 3 minutes later again; the dead-man's refuse-all lets the unmount end |
 | `RESULT NOT KNOWN cleanup at NAME` (4) | The same command, once that call has ended |
 | `RESULT STOP cleanup` (1) | The reason is in the line. Again; the same reason twice: the table "A STOP that repeats" in [part 4](../design/Canary-plan/04-driver.md) |
 
-`kept` only after `RESULT KEPT cleanup`. It writes what stays into `KEPT.md` and closes the run. It needs a terminal, and the
+`kept` only after `RESULT KEPT cleanup` or `the hosts are not as before prepare`. It writes what stays into `KEPT.md` and closes the run. It needs a terminal, and the
 run's name is typed there. It removes nothing.
 ```bash step=kept on=bad rc=0 last="RESULT KEPT CLOSED RUN" tty=1
 bash tools/lab/canary-window.sh kept --run "$RUN" --apply
