@@ -43,8 +43,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 		s.Old != h.Origin || !slices.Contains(a.Admitted, h.Origin.Node) || !h.Origin.Incarnation.Valid() {
 		return stop(Quarantined, "ledger-identity")
 	}
-	if len(a.Volumes) != 1 || h.Origin.Node == a.Sequencer.Node || h.Origin.Node == a.OwnerPartner.Node ||
-		len(h.Frames) > 4096 || len(h.Assertions) > 4096 {
+	if len(a.Volumes) != 1 || h.Origin.Node == a.Sequencer.Node || h.Origin.Node == a.OwnerPartner.Node || !h.fits(s) {
 		return stop(Waiting, ReasonUnknownBoundary)
 	}
 	if h.Frontiers.Next != uint64(len(h.Frames))+1 {
@@ -58,7 +57,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 		RetainedFrames: make(map[record.NormalRef][]byte)}
 	b := serialBuilder{l: &l, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {
-		if reason == "ledger-scope" || reason == "ledger-limit" {
+		if reason == "ledger-scope" {
 			return stop(Waiting, reason)
 		}
 		return stop(Quarantined, reason)
@@ -71,6 +70,35 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 		return stop(Quarantined, "ledger-report")
 	}
 	return out
+}
+
+// Bound the joint graph before decoding. The graph format has room for
+// 4096 frames. A larger inventory needs a different recovery path.
+func (h SerialHistory) fits(s Submission) bool {
+	if len(h.Frames) > 4096 || len(h.Assertions) > 4096 || len(s.Reports) > 4096 {
+		return false
+	}
+	left, room := 4096-len(h.Frames), 64<<20
+	for _, f := range h.Frames {
+		if len(f.Raw) > room {
+			return false
+		}
+		room -= len(f.Raw)
+	}
+	for _, r := range s.Reports {
+		if len(r.Prior) != 0 || len(r.Frames) > left || len(r.Raw) > room {
+			return false
+		}
+		left -= len(r.Frames)
+		room -= len(r.Raw)
+		for _, raw := range r.Frames {
+			if len(raw) > room {
+				return false
+			}
+			room -= len(raw)
+		}
+	}
+	return true
 }
 
 type serialBuilder struct {
@@ -94,12 +122,7 @@ func sameSelected(a, b *record.SelectedRef) bool {
 }
 
 func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string {
-	room := 64 << 20
 	for i, f := range frames {
-		if len(f.Raw) > room {
-			return "ledger-limit"
-		}
-		room -= len(f.Raw)
 		ref, err := record.NormalReference(f.Raw)
 		if err != nil || ref != f.Ref || ref.Stream != stream || ref.Sequence != uint64(i)+1 || ref.Creator != b.l.Authority.Sequencer {
 			return "ledger-frame"
@@ -202,21 +225,15 @@ func (b *serialBuilder) selectSlot(ref record.NormalRef, op record.UUID, p recor
 func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 	graph := record.NormalRecovery{Authority: b.l.Authority, IssuedThrough: b.l.IssuedThrough, Selected: b.published}
 	frames := make(map[record.NormalRef][]byte)
-	room := 64 << 20
 	for _, f := range own {
 		frames[f.Ref] = f.Raw
-		room -= len(f.Raw)
 	}
 	for _, r := range s.Reports {
-		if len(r.Prior) != 0 {
-			return false
-		}
 		for ref, raw := range r.Frames {
-			if len(frames) >= 4096 || len(raw) > room || ref.Creator != s.Old || !b.originOrder(ref, raw) {
+			if ref.Creator != s.Old || !b.originOrder(ref, raw) {
 				return false
 			}
 			frames[ref] = raw
-			room -= len(raw)
 		}
 	}
 	for ref, raw := range frames {
