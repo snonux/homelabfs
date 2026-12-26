@@ -41,7 +41,7 @@ func verifyHistory(ctx context.Context, in Input, nodes []record.UUID) (record.C
 			return record.ClosureCheckpoint{}, refuse(ReasonStream, "no restored journal holds stream %s through %d", sc.Stream.Origin, sc.Through)
 		}
 	}
-	if err := closure.VerifyFrames(m, frames); err != nil {
+	if err := closure.VerifyFrames(m, frames, in.CheckpointInputs.Predecessor); err != nil {
 		return record.ClosureCheckpoint{}, refuse(ReasonCheckpoint, "%v", err)
 	}
 	return m, nil

@@ -489,8 +489,10 @@ new install. For the gated producer they stay as written.
    the promise. **gb5 (`gb5-retention-wiring`) must land before any wiring**: without
    it a trim takes the barrier's records out of A's stream (13).
 3. The way of a checkpoint to the other creators, which trim against it.
-4. The first checkpoint after a transition. `closure.Capture` also starts at the
-   predecessor's K + 1 there, where the verifier wants 1: it refuses today.
+4. Wiring after a transition still needs a materialized baseline and promise.
+   Capture restarts at serial 1 under a new authority or sequencer, retaining
+   the predecessor digest. In one lineage, capture and restore check the first
+   new selection against the exact previous cut including the certificate.
 5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.

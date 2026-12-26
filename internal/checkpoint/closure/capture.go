@@ -176,7 +176,7 @@ func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, erro
 		}
 		m.Predecessor = &d
 	}
-	if m.Slots, err = ix.chain(v.Cut, meta.Predecessor); err != nil {
+	if m.Slots, err = ix.chain(m, meta.Predecessor); err != nil {
 		return record.ClosureCheckpoint{}, err
 	}
 	if m.Volumes, err = volumeCuts(v.Authority, ix, m.Slots, meta.Predecessor); err != nil {
@@ -216,17 +216,20 @@ func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.
 	if err := Verify(m, in); err != nil {
 		return err
 	}
-	return VerifyFrames(m, ix.frames)
+	return VerifyFrames(m, ix.frames, pred)
 }
 
 // chain walks the selection certificates from K back to the predecessor's
 // K (or serial 1) and maps each slot to its grant, choice, fragment and
 // result. A certificate missing from the durable view fails the capture.
-func (ix *index) chain(k record.SelectedRef, pred *record.ClosureCheckpoint) ([]record.SlotMapping, error) {
-	start := uint64(1)
-	if pred != nil {
-		start = pred.Cut.Slot.Serial + 1
+func (ix *index) chain(m record.ClosureCheckpoint, pred *record.ClosureCheckpoint) ([]record.SlotMapping, error) {
+	// Keep the predecessor digest across a transition. Only a predecessor
+	// in this same lineage contributes a serial to the new chain.
+	start, err := firstSerial(m, pred)
+	if err != nil {
+		return nil, err
 	}
+	k := m.Cut
 	var slots []record.SlotMapping
 	for cert := k.Certificate; k.Slot.Serial >= start; {
 		sel, ok := ix.selections[cert]

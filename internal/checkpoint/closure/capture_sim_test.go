@@ -77,7 +77,7 @@ func TestCaptureFromSimCommittedView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyFrames(m, frames); err != nil {
+	if err := VerifyFrames(m, frames, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := record.EncodeClosureCheckpoint(m)
@@ -124,7 +124,7 @@ func TestCaptureFromSimCommittedView(t *testing.T) {
 	swapped := m
 	swapped.Slots = append([]record.SlotMapping(nil), m.Slots...)
 	swapped.Slots[1].Grant = m.Slots[0].Grant
-	requireRule(t, VerifyFrames(swapped, frames), RuleFrames)
+	requireRule(t, VerifyFrames(swapped, frames, nil), RuleFrames)
 }
 
 // A's committed RAM overlay is capture input, never durable coverage: with
@@ -173,7 +173,7 @@ func TestCaptureRecordsUnresolvedGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyFrames(m, frames); err != nil {
+	if err := VerifyFrames(m, frames, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -234,7 +234,7 @@ func TestVerifyFramesBindsSlotsToSequencerChain(t *testing.T) {
 	c := clone()
 	c.Slots[0].Choice, c.Slots[1].Choice = m.Slots[1].Choice, m.Slots[0].Choice
 	c.Slots[0].Fragment, c.Slots[1].Fragment = m.Slots[1].Fragment, m.Slots[0].Fragment
-	requireRule(t, VerifyFrames(c, frames), RuleFrames)
+	requireRule(t, VerifyFrames(c, frames, nil), RuleFrames)
 
 	// The same selection payload cannot even be encoded in W1's stream by
 	// W1: the record context binds a selection's creator to its sequencer,
@@ -253,7 +253,7 @@ func TestVerifyFramesBindsSlotsToSequencerChain(t *testing.T) {
 	c = clone()
 	c.Slots[0].Selection = fork(t, frames, m.Slots[0].Selection, func(*record.NormalRecord) {})
 	c.Slots[0].Result = nil
-	requireRule(t, VerifyFrames(c, frames), RuleFrames)
+	requireRule(t, VerifyFrames(c, frames, nil), RuleFrames)
 }
 
 func TestVerifyFramesUnresolvedSerials(t *testing.T) {
@@ -281,15 +281,15 @@ func TestVerifyFramesUnresolvedSerials(t *testing.T) {
 	}
 	below := m
 	below.IssuedThrough = k.Slot.Serial
-	requireRule(t, VerifyFrames(below, frames), RuleFrames)
+	requireRule(t, VerifyFrames(below, frames, nil), RuleFrames)
 	atK := m
 	atK.Cut.Slot.Serial++
 	atK.Slots = nil
-	requireRule(t, VerifyFrames(atK, frames), RuleFrames)
+	requireRule(t, VerifyFrames(atK, frames, nil), RuleFrames)
 
 	// Two distinct grants with the same serial, another serial missing.
 	dup := m
 	dup.IssuedThrough++
 	dup.Unresolved = []record.NormalRef{m.Unresolved[0], fork(t, frames, m.Unresolved[0], func(*record.NormalRecord) {})}
-	requireRule(t, VerifyFrames(dup, frames), RuleFrames)
+	requireRule(t, VerifyFrames(dup, frames, nil), RuleFrames)
 }

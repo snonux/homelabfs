@@ -33,14 +33,24 @@ func decoded(frames map[record.NormalRef][]byte, ref record.NormalRef) (any, err
 // choice at its serial, the choice names its grant and fragment, the
 // fragment encloses exactly the grant bytes, the result binds grant and
 // selection, and every unresolved grant's serial lies in (K, IssuedThrough].
-// Run Verify first; this adds byte evidence, not the structural rules.
-func VerifyFrames(m record.ClosureCheckpoint, frames map[record.NormalRef][]byte) error {
-	var previous *record.NormalRef
+// Run Verify first with the same predecessor. For a continuation the
+// first selection must link to the exact cut of that checkpoint.
+func VerifyFrames(m record.ClosureCheckpoint, frames map[record.NormalRef][]byte, pred *record.ClosureCheckpoint) error {
+	start, err := firstSerial(m, pred)
+	if err != nil {
+		return err
+	}
+	var previous *record.SelectedRef
+	if start > 1 {
+		previous = &pred.Cut
+	}
 	for _, s := range m.Slots {
 		if err := verifySlotFrames(s, m.Cut.Slot, previous, frames); err != nil {
 			return err
 		}
-		previous = &s.Selection
+		slot := m.Cut.Slot
+		slot.Serial = s.Serial
+		previous = &record.SelectedRef{Slot: slot, Certificate: s.Selection}
 	}
 	return verifyUnresolvedFrames(m, frames)
 }
@@ -71,7 +81,7 @@ func verifyUnresolvedFrames(m record.ClosureCheckpoint, frames map[record.Normal
 // lists the fragment, the fragment encloses the grant bytes, and the result
 // names grant and selection. The record codec already binds a selection's
 // creator to its slot's sequencer.
-func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *record.NormalRef, frames map[record.NormalRef][]byte) error {
+func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *record.SelectedRef, frames map[record.NormalRef][]byte) error {
 	payloads := make([]any, 0, 5)
 	refs := []record.NormalRef{s.Selection, s.Grant, s.Choice, s.Fragment}
 	if s.Result != nil {
@@ -111,9 +121,10 @@ func grantSlot(payload any) (record.OrderedSlot, bool) {
 	return h.Slot, ok
 }
 
-// chains requires the selection's predecessor certificate to be the
-// previous slot's selection. The first listed slot's predecessor is the
-// predecessor checkpoint's K, which Verify checks by serial and lineage.
-func chains(sel record.SlotSelection, previous *record.NormalRef) bool {
-	return previous == nil || sel.Predecessor != nil && sel.Predecessor.Certificate == *previous
+// Only the first serial of a new chain has no predecessor.
+func chains(sel record.SlotSelection, previous *record.SelectedRef) bool {
+	if previous == nil {
+		return sel.Slot.Serial == 1 && sel.Predecessor == nil
+	}
+	return sel.Predecessor != nil && *sel.Predecessor == *previous
 }
