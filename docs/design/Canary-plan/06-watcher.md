@@ -25,7 +25,7 @@ planned or not.
 | Read | With | Limit of 30 s |
 |---|---|---|
 | alive, PID, lifetime, memory, `nfs-status` | `nfs7-serve.sh status` | yes |
-| history operations | `jexec hfsnfs7 homelabfs metrics --textfile` into `watcher/metrics`, limit `operations` | yes |
+| history operations | `jexec hfsnfs7 homelabfs metrics --textfile /watcher/metrics` (the jail's own path, D98), limit `operations` | yes |
 | dataset used | `zfs get -Hp -o value used DATASET` | yes |
 | f3's swap in use and in all | `swapinfo -k`, all devices added; once a minute | yes |
 | pages swapped out, free, inactive, laundry | `sysctl -n vm.stats.vm.v_swappgsout v_free_count v_inactive_count v_laundry_count hw.pagesize`; once a minute | - |

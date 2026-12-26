@@ -264,7 +264,7 @@ finish_command() {
 	echo ' --apply'
 }
 # undo_command KIND RUN DIR: the way out (line_kind) as a command that works from
-# any directory. A gate's runs from the copy its plan made: its cleanup never
+# any directory, whatever the copy's mode. A gate's runs from the copy its plan made: its cleanup never
 # starts a VM. A canary's likewise, from its driver's copy (canary-window.sh,
 # CN5). A window's needs a checkout that can start Rocky (checkout_for).
 undo_command() {
@@ -272,7 +272,7 @@ undo_command() {
 	if [[ $2 == canary-* ]]; then driver='canary-window.sh'; else driver='guestgate.sh'; fi
 	case $1 in
 	cleanup)
-		printf '%q/reviewed/tools/lab/%s cleanup --run %s --evidence %q --apply\n' "$3" "$driver" "$2" "$3"
+		printf 'bash %q/reviewed/tools/lab/%s cleanup --run %s --evidence %q --apply\n' "$3" "$driver" "$2" "$3"
 		return
 		;;
 	look)

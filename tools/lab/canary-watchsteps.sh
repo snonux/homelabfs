@@ -23,6 +23,17 @@ STATUS_S=${CANARY_STATUS_S:-30} # for the daemon's first status with its program
 watcher() { f3_tool canary-watch.sh "$1" --run "$RUN" --name "$CVOL" "${@:2}"; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# aside NAME CMD...: CMD inside a step, its answer in $STEPS/NAME.txt and its stderr
+# in NAME.err, then both for the step's own two files. Returns CMD's status.
+aside() {
+	local f=$STEPS/$1 rc=0
+	shift
+	"$@" >"$f.txt" 2>"$f.err" || rc=$?
+	cat "$f.txt"
+	cat "$f.err" >&2
+	return "$rc"
+}
+
 # dlog_on: from here on what the driver says goes into driver.log too (say, in
 # canary-steps.sh). Only an action with --apply calls it, after its refusals:
 # the last line of a run that ended well is cleanup's RESULT PASS.
@@ -123,8 +134,7 @@ watcher_up() {
 	serve heartbeat --name "$CVOL" --apply || return
 	local rc=0
 	# Its status goes on to cstep: a cut start is not known, not failed (review 5, F11).
-	watcher start --dataset "$DS_PARENT/$RUN" ${1:+--end "$1"} --apply >"$STEPS/watcher-start.txt" 2>&1 || rc=$?
-	cat "$STEPS/watcher-start.txt"
+	aside watcher-start watcher start --dataset "$DS_PARENT/$RUN" ${1:+--end "$1"} --apply || rc=$?
 	[ "$rc" = 0 ] || return "$rc"
 	[[ $(tail -n 1 "$STEPS/watcher-start.txt") =~ ^PASS\ watcher\ [0-9]+\ of\ $RUN\ runs$ ]] || return 90
 	rd watcher-status '^LAST ' watcher status || { echo "$RD_WHY"; return 1; }
@@ -153,7 +163,7 @@ watch_steps() {
 # the dead-man, the host is read: a start whose answer was lost may have left
 # a daemon with none (review 5, F4).
 not_stopped() {
-	local look="$CANARY_SELF look --run $RUN --evidence $E --apply"
+	local look="$(cmd_of look --apply)"
 	if ! rd guard-after-stop '^LAST ' watcher status; then
 		say "the daemon was NOT stopped by the driver, and f3 was not read ($RD_WHY): whether the dead-man ends the volume is not known. As soon as f3 answers: $look"
 	elif grep -q '^DEADMAN runs PID [0-9]' "$RD"; then
@@ -195,6 +205,8 @@ canary_watch() {
 	! named daemon || die "this run's daemon was started before: watch runs once. Go on with look, unwatch, or: $(way_out)"
 	! grep -q '^[^ ]* intent undo-' "$E/journal" || die "this run's cleanup has begun: no daemon is started. Go on with: $(way_out)"
 	HOURS=$(plan_field watch_hours) && [[ $HOURS =~ ^[0-9]+$ ]] || die "plan.json has no watch_hours: this plan is older than the watcher's steps; a new run is planned"
+	smoke_passed || ! named smoke-daemon || die "this run's smoke did not pass: no watching begins. Go on with: $(way_out)"
+	smoke_passed || say "NOTE this run has no smoke: load will refuse, and its verdict cannot be PASS"
 	[ "$APPLY" = 1 ] || { watch_dry; return; }
 	STEPS=$E/watch
 	dlog_on
@@ -204,10 +216,12 @@ canary_watch() {
 		say "RESULT STOP watch: a point is not true (above); no daemon was started. When it is true: watch again, or: $(way_out)"
 		return 1
 	fi
+	ev_begin watch || { canary_end; return 1; } # its result is load's: the first round
 	watch_steps || rc=$?
 	canary_end
+	[ "$rc" != 0 ] || ! smoke_passed || say "NEXT, within $(load_limit) s of $(sed -n 's/ intent watch$//p' "$E/steps.journal"): $(cmd_of load --apply)"
 	case $rc in
-	0) say "RESULT PASS watch $RUN (the daemon serves and its watcher guards it). Look with: $CANARY_SELF look --run $RUN --evidence $E" ;;
+	0) say "RESULT PASS watch $RUN (the daemon serves and its watcher guards it). Look with: $(cmd_of look)" ;;
 	4) say "RESULT NOT KNOWN watch at $NOT_KNOWN: whether a daemon runs is not known; what guards it is said above. The one command: $(way_out)" ;;
 	*) say "RESULT STOP watch: no canary serves. The one command: $(way_out)"; rc=1 ;;
 	esac
@@ -239,7 +253,7 @@ elif isinstance(a, bool) and isinstance(b, bool):
 # the dead-man was read as running. BY_WATCHER: the watcher wrote the end.
 look_judge() {
 	local w d hb
-	VERDICT=unknown WHY='' KIND=firm DM_RUNS='' BY_WATCHER='' MISS=''
+	VERDICT=unknown WHY='' KIND=firm DM_RUNS='' BY_WATCHER='' MISS='' READ_ONLY=''
 	rd watcher-status '^LAST ' watcher status || { WHY=$RD_WHY; return 0; }
 	w=$RD
 	rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { WHY=$RD_WHY; return 0; }
@@ -251,7 +265,8 @@ look_judge() {
 	done
 	[ "$(grep -c '^ALIVE ' "$d")" = 1 ] || { WHY="the daemon's status has no line ALIVE, or two ($d)"; return 0; }
 	! grep -q '^DEADMAN runs PID [0-9]' "$w" || DM_RUNS=1
-	grep -qx 'READONLY no' "$w" || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
+	grep -qx 'READONLY no' "$w" || READ_ONLY=1
+	[ -z "$READ_ONLY" ] || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
 	grep -qx 'SWAPWARNING no' "$w" || say "SWAP WARNING on f3 ($(grep '^SWAPWARNING ' "$w"))"
 	# ALIVE no is also what the tool says when its own ps gave no answer (S3):
 	# it needs a second reading, and beside a watcher's status that says in
@@ -347,7 +362,7 @@ look_free() {
 	flock -n "$LOOK_FD" && return 0
 	holder=$(head -n 1 "$LOCK" 2>/dev/null)
 	# The line stays after its driver ended: it counts while that process is there.
-	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch|fail)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
+	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch|fail|smoke|load|unload)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
 		BUSY="${BASH_REMATCH[2]} of this run is under way (${holder%%,*})"
 		return 1
 	fi
@@ -361,10 +376,9 @@ look_free() {
 # daemon lives"; else 3: ask again at once.
 end_volume() {
 	local rc=0
-	serve fail --name "$CVOL" --apply >"$STEPS/fail.txt" 2>&1 || rc=$?
-	cat "$STEPS/fail.txt"
+	aside fail serve fail --name "$CVOL" --apply || rc=$?
 	if [ "$rc" = 0 ]; then echo "VOLUME ended"; return 0; fi
-	grep -q -e '^REFUSED no live nfs-serve' -e '^REFUSED whether lifetime .* lives is not known at this moment' "$STEPS/fail.txt" || return "$rc"
+	grep -q -e '^REFUSED no live nfs-serve' -e '^REFUSED whether lifetime .* lives is not known at this moment' <<<"$(told "$STEPS/fail.txt")" || return "$rc"
 	rd status-after-fail '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 3; }
 	grep '^ALIVE ' "$RD"
 	[ "$(grep -c '^ALIVE ' "$RD")" = 1 ] && grep -qx 'ALIVE no' "$RD" || return 3
@@ -413,6 +427,7 @@ canary_look() {
 	BUSY=''
 	[ "$APPLY" != 1 ] || look_free || true # BUSY says why not
 	look_settled
+	[ "$VERDICT" != good ] || load_only_reads
 	if [ "$VERDICT" != end ]; then
 		[ -z "$BY_WATCHER" ] || [ "$APPLY" != 1 ] || grep -q '^[^ ]* ended-by-watcher ' "$E/journal" || jline "ended-by-watcher ${WHY:0:200}" || true
 		look_end
@@ -434,7 +449,7 @@ canary_look() {
 	elif [ "$rc" = 0 ]; then
 		say "RESULT END IT look: $WHY. The volume was ended. The one command: $(way_out)"
 	elif [ "$rc" = 3 ]; then
-		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent ($STEPS). At once again: $CANARY_SELF look --run $RUN --evidence $E --apply"
+		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent ($STEPS). At once again: $(cmd_of look --apply)"
 	elif [ "$rc" = 4 ]; then
 		say "RESULT NOT KNOWN look: $WHY, and whether nfs7-serve.sh fail ended the volume is not known: its answer was lost. Look again"
 		return 4
@@ -448,9 +463,8 @@ canary_look() {
 
 finish_once() { # a second finish is refused for its end line: that is done
 	local rc=0
-	watcher finish --apply >"$STEPS/finish.txt" 2>&1 || rc=$?
-	cat "$STEPS/finish.txt"
-	[ "$rc" = 0 ] || ! grep -q 'has its end line' "$STEPS/finish.txt" || rc=0
+	aside finish watcher finish --apply || rc=$?
+	[ "$rc" = 0 ] || ! grep -q 'has its end line' <<<"$(told "$STEPS/finish.txt")" || rc=0
 	[ "$rc" != 0 ] || echo "FINISHED ok"
 	return "$rc"
 }
@@ -487,8 +501,8 @@ canary_unwatch() {
 	grep -h '^TAKEN TWICE ' "$STEPS"/*-take.txt 2>/dev/null | sort -u || true
 	case $rc in
 	0) say "RESULT PASS unwatch $RUN (watcher and daemon ended cleanly, their files are taken). The one command: $(way_out)" ;;
-	4) say "RESULT NOT KNOWN unwatch at $NOT_KNOWN. Without a heartbeat the dead-man ends the volume after $LATE_S s. Again: $CANARY_SELF unwatch --run $RUN --evidence $E --apply" ;;
-	*) say "RESULT STOP unwatch (above). Again: $CANARY_SELF unwatch --run $RUN --evidence $E --apply, or: $(way_out)"; rc=1 ;;
+	4) say "RESULT NOT KNOWN unwatch at $NOT_KNOWN. Without a heartbeat the dead-man ends the volume after $LATE_S s. Again: $(cmd_of unwatch --apply)" ;;
+	*) say "RESULT STOP unwatch (above). Again: $(cmd_of unwatch --apply), or: $(way_out)"; rc=1 ;;
 	esac
 	return "$rc"
 }
@@ -500,8 +514,7 @@ undo_watcher() { cstep undo-watcher "^(PASS no watcher of $RUN runs|NO WATCHER e
 # for that: there is none to stop.
 stop_once() {
 	local rc=0
-	watcher stop --apply >"$STEPS/watcher-stop.txt" 2>&1 || rc=$?
-	cat "$STEPS/watcher-stop.txt"
-	[ "$rc" = 0 ] || ! grep -q 'no watcher directory' "$STEPS/watcher-stop.txt" || { echo "NO WATCHER ever"; rc=0; }
+	aside watcher-stop watcher stop --apply || rc=$?
+	[ "$rc" = 0 ] || ! grep -q 'no watcher directory' <<<"$(told "$STEPS/watcher-stop.txt")" || { echo "NO WATCHER ever"; rc=0; }
 	return "$rc"
 }

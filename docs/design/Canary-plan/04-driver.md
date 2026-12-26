@@ -16,8 +16,8 @@
 `06273913`, C8 of the review of `tk5`: 83 s; the hosts' answers are the tests' plays since,
 `tools/lab/testdata/canary-check-real.txt`). **`prepare`, `cleanup` and `kept` (`canary-steps.sh`) never ran on a
 host**: they are played on files and on the model of ZFS only (`test_canary_steps.py`), so nothing shows yet that the
-tools do on f3 and Rocky what the play does. `prepare` ends before the daemon's first start: the steps `smoke`,
-`watch` and `fail` of the plan are CN6 and CN7.
+tools do on f3 and Rocky what the play does. `prepare` ends before the daemon's first start: `watch` is
+below, `fail` in [part 7](07-failures.md), `smoke` and `load` in [part 8](08-load.md).
 
 The driver sources `guestgate.sh` and uses its functions (bounded calls, the reviewed copy, the reads of f3 and
 Rocky), and through it `nfs7-window.sh` and `fence-owed.sh`. It has no step that stops or starts a VM.
@@ -57,7 +57,7 @@ A point that cannot be read is not true. Each point is read whatever the one bef
 | B9 | f3's first read; `rocky-iormesh-check.sh` | Rocky runs, the three guests, `freebsd` and every other VM are stopped, vmm holds only Rocky; the check ends with `iormesh-check: clean` |
 | B10 | f3's first read | swap used is 0; Rocky's bhyve was started at most 12 hours ago; what is available now plus what Rocky's bhyve holds, at most `hw.physmem`, is at least 13 GiB |
 | B11 | `canary-dataset.sh create --run RUN` as a dry run | status 0, last line `RESULT DRY RUN create: nothing was done`, no `FAIL` or `REFUSED` line |
-| B12 | `nfs7-net.sh status`; `nfs7-rocky.sh lan-check --with-nic` and `status` | `switch hfsnfs: present`; `PASS lan-check` with a `network1:` line; an `nfs-utils-N` line |
+| B12 | `nfs7-net.sh status`; `nfs7-rocky.sh lan-check --with-nic` and `status`; `command -v` on both hosts | `switch hfsnfs: present`; `PASS lan-check` with a `network1:` line; an `nfs-utils-N` line; every tool that a step uses (`NEEDS_F3`, `NEEDS_ROCKY`; D95) |
 | B13 | both reads of f3; Rocky's `pin-check`, `left` and a list of `/var/tmp` | each read came to its last line and no command in it failed; no `nfs-serve` process, nothing on port 32049, no jail `hfsnfs7`, no epair, no changing `zfs` command still running; no mount, connection, table or holder on Rocky; nothing of a canary in `/var/tmp` of either host, but of one that a person closed with `kept`; this run has no journal: a run name is used once |
 
 **The zrepl line.** If the dry run of B11 says that a zrepl job selects the dataset, or that the file cannot be read
@@ -129,7 +129,7 @@ leave a line `FAILED` when they fail, and that is **not known**, never "nothing 
    refuses if another run owes, writes its line, and only then runs `check`: all 13 points, read under the lock. An
    earlier `check` counts for nothing. A point that is not true ends it with nothing changed and nothing owed.
 2. **The state before:** one read of each host (VMs, datasets with their guid, listeners, interfaces, pf rules,
-   jails; connections, tables, unit files; the names in `/var/tmp`), kept as `before/f3.txt` and `before/rocky.txt`.
+   jails; connections, tables, unit files; the names in `/var/tmp`, but not `hfs-nfs7-keep` itself: D96), kept as `before/f3.txt` and `before/rocky.txt`.
 3. **The steps**, each with `intent NAME` on the disk before its first call and `result NAME rc=N` after it:
    `dataset` (`canary-dataset.sh create`), `stage-f3` (the program and `nfs7-serve.sh`, each written as `NAME.part` and
    renamed on the host only when its SHA-256 is the plan's, then read back), `jail`
@@ -376,16 +376,9 @@ driver has no verdict. A cut call of a watcher step is `not known`, as any other
 `daemon-stop`, `watcher-stop`, `watcher-finish`, `end-volume`, and the fetches between them. After each, `cleanup`
 ends with the daemon and the watcher gone, or says what it does not know.
 
-**Left open, with the names the next steps use.** Nothing of this is built here.
-
-| Open | Whose | The hook |
-|---|---|---|
-| F1 to F3 and their records | CN8, built | [part 7](07-failures.md) |
-| The smoke, the mount, the paced workload's unit, `READONLY` passed on to it, the kernel log | a step of CN5 after CN8 | journal steps `smoke-before`, `restart`, `smoke-after`, `stop-workload`, `remount`, `final-check`; `restart` uses `unwatch`'s steps 1 and 2 and `watch`'s step 2 without `--end` |
-| The journal in the form of part 5 (`check`, `prepare`, ... each once), `clocks.json`, `state-before.json`, `state-after.json` | the same step | `take` is there for the two states |
-| A verdict that lets a served volume go (`mark --passed` after `canary_eval.py` says `PASS`) | the same step | until then: kept |
-
-`cleanup` ends what `F1` to `F3` need (part 7); a journal that names one of the workload's other steps stops it.
+**What this part left open is built:** F1 to F3 in [part 7](07-failures.md); the smoke, the mount, the workload, the
+evidence's own journal and the verdict that lets a served volume go in [part 8](08-load.md). Where this part says that
+a served volume is always kept, or that a journal with the workload's steps stops `cleanup`, part 8 decides.
 
 ## Before the first prepare
 

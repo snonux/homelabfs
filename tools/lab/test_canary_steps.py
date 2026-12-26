@@ -52,6 +52,11 @@ a = sys.argv[1:]
 while a and a[0].startswith('-'):
     a = a[2:] if a[0] == '-o' else a[1:]
 host = 'rocky' if 'rocky' in a[0] else a[0]
+if 'rocky' in host and 'PQ_SAID' not in os.environ:  # what OpenSSH 10 says of Rocky's sshd, at every call (the first trial on the pair)
+    os.environ['PQ_SAID'] = '1'
+    print('** WARNING: connection is not using a post-quantum key exchange algorithm.\n'
+          '** This session may be vulnerable to "store now, decrypt later" attacks.\n'
+          '** The server may need to be upgraded. See https://openssh.com/pq.html', file=sys.stderr, flush=True)
 cmd = ' '.join(a[1:])
 data = sys.stdin.buffer.read()
 text = data.decode('utf-8', 'replace')
@@ -563,10 +568,10 @@ class Kills(Steps):
         for mode in ('hang-before', 'hang-after', 'lost'):
             with self.subTest(mode):
                 self.back('planned')
-                p = self.act('prepare', '--apply', kill='jail-apply 1 ' + mode, CANARY_CALL_S='3')
+                p = self.act('prepare', '--apply', kill='jail-apply 1 ' + mode, CANARY_CALL_S='15')
                 self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
                 self.assertRegex(p.last, r'^RESULT NOT KNOWN prepare at jail: nothing more was started\. The one command: \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
-                self.assertRegex(self.journal()[-1], r'^not-known jail rc=(124|255) limit=3$')
+                self.assertRegex(self.journal()[-1], r'^not-known jail rc=(124|255) limit=15$')
                 self.assertNotIn('result jail', ' '.join(self.journal()))
                 self.assertEqual(p.changing.count('jail-apply'), 1)  # not tried again
                 self.assertEqual(p.changing[-1], 'jail-apply')  # and nothing after it
@@ -607,7 +612,7 @@ class Kills(Steps):
 
     def test_a_cut_call_of_cleanup(self):
         self.prepared()
-        p = self.act('cleanup', '--apply', kill='ds-destroy 1 hang-after', CANARY_CALL_S='3')
+        p = self.act('cleanup', '--apply', kill='ds-destroy 1 hang-after', CANARY_CALL_S='15')
         self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
         self.assertRegex(p.last, r'^RESULT NOT KNOWN cleanup at undo-dataset: nothing more was started\. The one command, once that call has ended: ')
         self.assertEqual(p.changing[-1], 'ds-destroy')

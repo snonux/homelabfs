@@ -99,7 +99,8 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 `watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional
 fraction, and `Z`, `+0000` or `+00:00`; any other offset counts as no time. The driver writes two marks into the
 guest's kernel log (`/dev/kmsg`): `hfs-canary-mark RUN watch` inside the step `watch` and `hfs-canary-mark RUN
-stop-workload` inside that step. Each must be there once, at its step's time: a log without them says nothing of what
+stop-workload` inside that step. journald names such a line `unknown` (seen on a stock Rocky 9.9) or `kernel`; a mark
+under any other name does not count. Each must be there once, at its step's time: a log without them says nothing of what
 the client saw (`INCONCLUSIVE`). "not responding" outside a planned failure's time is `FAIL`.
 
 **The longest wait** (review uk5, E6). A round from `INTENT` to `END` takes at most 60 s outside a planned failure.
@@ -208,6 +209,6 @@ The kernel log's whole lines count also when the file is cut.
 
 ## Not checked
 
-No file of a real run exists: every form above is a definition that CN5, CN7 and CN8 build to, and CN9's rehearsal is
+No file of a real run exists ([part 8](08-load.md) has the writers): every form above is a definition that CN5, CN7 and CN8 build to, and CN9's rehearsal is
 the first to produce them. Whether the watcher can keep to one line a minute in F3, and what Rocky's kernel log looks
 like with times, is not known. The tests ran on ext4 and on a real btrfs (a loop device in a mount namespace of its own).
