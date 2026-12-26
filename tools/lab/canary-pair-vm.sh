@@ -28,6 +28,8 @@ on() {
 	local line args=()
 	! runs || refuse "$VM runs already"
 	[ -f "$VM.args" ] || refuse "$VM.args is not there"
+	# The kernel takes no longer path for a socket (108 bytes with its end), and QEMU says so only after it began.
+	[ "$(printf %s "$VM.mon" | wc -c)" -le 107 ] || refuse "the path $VM.mon has over 107 bytes, too many for QEMU's monitor: a shorter folder"
 	[ "$(ip -o link show | awk '{print $2}')" = lo: ] || refuse "there is more than the loopback here: start it in canary-pair-net.sh"
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in '' | '#'*) ;; *) args+=("$line") ;; esac

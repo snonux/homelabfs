@@ -881,6 +881,9 @@ start() {
 	! swap_at "$SWAP_END" || refuse "host: swap $SWAP of $SWAP_TOTAL bytes in use, $SWAP_END% or more: no canary begins on this host now"
 	DM_MISSED=0
 	look_deadman
+	# Neither yes nor missed: ps gave no answer, as for up to a minute after a watcher
+	# that was killed while it waited for one. That says nothing of the dead-man.
+	[ "$DEADMAN" = yes ] || [ "$DM_MISSED" != 0 ] || refuse "no dead-man of $VOL is seen, for ps gave no answer: start again in a minute"
 	[ "$DEADMAN" = yes ] || refuse "no dead-man of $VOL is seen (nfs7-serve.sh start starts it): nobody would read the watcher's heartbeat"
 	# shellcheck disable=SC2174 # the run's directory is there already: only these two are made
 	mkdir -p -m 0700 "$W" "$W/metrics"

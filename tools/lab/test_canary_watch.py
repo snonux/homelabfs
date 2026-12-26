@@ -1244,6 +1244,7 @@ class Killed(Played):
             # clock stands still. No start before that time is over, and one after it.
             self.assertEqual((again.returncode, (self.w / 'lock').exists()), (2, True), k)
             self.assertIn((self.fake / 'killed/before').read_text().strip(), ('timeout', 'ps'), k)
+            self.assertIn('ps gave no answer: start again in a minute', again.stderr, k)
             self.clock(int((self.fake / 'clock').read_text()) + 2 * PS_S + 1)
             self.rested.append(k)
             again = self.act(*start)
