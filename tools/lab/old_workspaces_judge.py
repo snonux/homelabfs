@@ -7,6 +7,9 @@ as well on evidence that evidence_scrub.py has cleaned: a workspace's name may b
 
 The logs are read whole (old_workspaces_log.py): a line that nobody expected is a FAIL, whatever its level.
 
+The verdict has two halves: data and evidence, and time. The start after two kills in a row is only measured: over the
+limit it is told, also in the line of a PASS, and makes no FAIL. The runs before task 7m5 have no such step, and no load.
+
 Exit: 0 PASS, 1 FAIL, 2 usage.
 """
 import hashlib
@@ -171,7 +174,8 @@ def order(e):
     if [' '.join(t[1:3]) for t in e.turns] != turns_of(e.order) or any(len(t) != 6 or t[3] != '0' for t in e.turns):
         yield 'turns.txt is not the order of the sheet, each with exit 0'
     size = sum(n for n, _ in e.acked.values())
-    want = {'fill': 'RESULT OK fill: %d files, %d bytes acknowledged' % (len(e.acked), size), 'check': 'RESULT OK check: %d files read' % len(e.acked)}
+    want = {'fill': 'RESULT OK fill: %d files, %d bytes acknowledged' % (len(e.acked), size), 'check': 'RESULT OK check: %d files read' % len(e.acked),
+            'write': 'RESULT OK write: %d writes acknowledged' % len(e.wrote[0]), 'reread': 'RESULT OK reread: %d places read' % len({x[1:4] for x in e.wrote[0]})}
     for turn, name in zip(turns_of(e.order), turn_files(e.order)):
         action = turn.split()[1]
         last = (e.text(name).splitlines() or [''])[-1]
@@ -562,6 +566,10 @@ def written_files(e):
             break
     if step.number('killed') - step.number('writes_seen') < WRITES_S:
         yield 'writes: the kill came before the index had to commit a write'
+    ahead = offsets(e.turns, {who: e.text(who + '-facts.txt') for who in SYSTEMS})
+    ended = re.findall(r'^READ cut (\d{1,12})$', e.text('rocky-write.txt'), re.M)
+    if ahead is None or len(ended) != 1 or abs(int(ended[0]) - ahead['rocky'] - step.number('killed') + ahead['freebsd']) > SLIP_S:
+        yield 'writes: the kill is not what ended the writes, by the clocks'
     last = {x[1:4]: {x[4]} for x in wrote}
     if cut[0][1:4] in last:
         last[cut[0][1:4]].add(cut[0][4])
