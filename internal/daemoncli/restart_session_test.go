@@ -55,16 +55,7 @@ func orderedThree(t *testing.T, promises bool) (*serveCluster, serveOptions, rec
 		}
 		return true
 	})
-	h, err := record.NormalAuthorityHash(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Model initial formation only. Never inject readiness for the restart.
-	for _, serve := range s.serves {
-		if err := serve.node.Replication().ReportReadiness(h, recovery.Status{Closure: a.Closure, Phase: recovery.Serving}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	formOrderedGroup(t, s, a)
 	s.await("three daemons ready", s.allReady)
 	for _, serve := range s.serves {
 		if _, err := serve.node.Replication().Origin(); err != nil {
