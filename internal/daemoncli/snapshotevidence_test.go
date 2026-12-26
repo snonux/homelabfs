@@ -848,6 +848,13 @@ func (s *evidenceSet) compareVolume(dir string, m record.ClosureCheckpoint, name
 	if err = errors.Join(err, store.Close()); err != nil {
 		t.Fatal(err)
 	}
+	s.compareBaseline(m, raw, names, size)
+}
+
+// compareBaseline rebuilds a fresh view from the exact published bytes.
+func (s *evidenceSet) compareBaseline(m record.ClosureCheckpoint, raw []byte, names map[string]string, size int) {
+	t := s.e.t
+	t.Helper()
 	b, err := baseline.Decode(m, raw)
 	if err != nil {
 		t.Fatal(err)
@@ -876,7 +883,12 @@ func (s *evidenceSet) compareVolume(dir string, m record.ClosureCheckpoint, name
 	if err != nil || !bytes.Equal(encoded, raw) {
 		t.Fatalf("the opened view is not the artifact: %v", err)
 	}
-	image := state.Versions[0].Images[0]
+	s.compareContents(state.Versions[0].Images[0], names, size)
+}
+
+func (s *evidenceSet) compareContents(image storage.Snapshot, names map[string]string, size int) {
+	t := s.e.t
+	t.Helper()
 	texts := map[string]string{}
 	for _, x := range image.Image.Entries {
 		for _, o := range image.Image.Objects {
