@@ -60,4 +60,10 @@ these three sentences the list may go to the owner without another look of mine.
 
 # Runs
 
-Still running; they follow.
+- Quick set of 0432574e (bea49ef7 with my tests) against `origin/main` ab0cdb03: only Y1 to Y3 are red.
+- `-race` under load, 200 times: Y1, the one new test with goroutines, is red each time as meant, and no data race.
+- golangci-lint 2.15.0 with all issues shown, and `go vet` for FreeBSD: nothing in the new tests. The whole package
+  has one older issue, also on `main`: `internal/daemoncli/supervise_refuse.go:134` drops an error of a channel receive.
+  shellcheck 0.11.0 was there; no script changed.
+- **Not run:** the packages that use a changed one (the author runs them, joined with `main`), the author's runs, FreeBSD, a
+  real disk that reorders. Questions 2 and 4 are answered mostly by reading. No host was contacted.
