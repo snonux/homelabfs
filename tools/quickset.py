@@ -124,7 +124,7 @@ def plan(base):
     tests, packages, tested, notes = {}, set(), set(), []
     files = git("diff", "--name-only", "--diff-filter=d", base, "HEAD").split()
     for path in files:
-        pkg = os.path.dirname(path)
+        pkg = os.path.dirname(path) or "."
         if not path.endswith(".go"):
             continue
         packages.add(pkg)
@@ -136,7 +136,7 @@ def plan(base):
         if other and pkg in SLOW:
             notes.append(f"{path}: a helper changed; only the tests changed themselves run in this slow package")
     for path in files:
-        pkg = os.path.dirname(path)
+        pkg = os.path.dirname(path) or "."
         if path.endswith(".go") and not path.endswith("_test.go") and pkg not in tested:
             notes.append(f"{pkg}: code changed and no test of the package did")
     gone = set(re.findall(r"^-func (Test\w+)", git("diff", base, "HEAD", "--", "*_test.go"), re.M))

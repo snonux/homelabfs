@@ -30,6 +30,14 @@ func TestTwo(t *testing.T) {
 """
 
 
+class RootPackage(unittest.TestCase):
+    def test_magefile_uses_the_repository_root(self):
+        with patch.object(quickset, 'git', side_effect=['magefile.go\n', '']):
+            _, packages, notes, _ = quickset.plan('base')
+        self.assertEqual(packages, {'.'})
+        self.assertIn('.: code changed and no test of the package did', notes)
+
+
 class Canary(unittest.TestCase):
     def test_b2_even_without_go_changes(self):
         with patch.object(quickset, 'plan', return_value=({}, set(), [], False)):

@@ -8,6 +8,7 @@ the remaining selection rules. Stored r9 is read only.
     python3 -B -m unittest discover -s tools/lab -p 'test_guestgate_evidence_review.py' -v
 """
 from pathlib import Path
+import contextlib
 import hashlib
 import io
 import json
@@ -184,7 +185,9 @@ class Review(unittest.TestCase):
         self.assertEqual(before, {p: digest(p) for p in before})
 
     def test_quickset_b2_command_judges_stored_r9(self):
-        checks, _, _ = quickset.steps('origin/main')
+        # partests runs in tools/lab. quickset.main plans from the repository root.
+        with contextlib.chdir(REPO):
+            checks, _, _ = quickset.steps('origin/main')
         commands = [command for name, command, _ in checks if name == 'canary B2 guest gate']
         self.assertEqual(commands, [['python3', '-B', 'tools/lab/guestgate_eval.py', 'evaluate',
                                      'docs/lab/results/20261223-guest-gate-r9']])
