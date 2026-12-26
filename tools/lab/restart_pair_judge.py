@@ -431,19 +431,31 @@ def across(writers, start, end):
             yield '%s: it did not write before and after the gap' % p.label
 
 
-def waited(writers, start, end, within=CALL_S):
-    """Each writer that needs an answer had a call under way in the gap, which came back when it was over:
-    at most so long after it as M1 lets Rocky take to connect again."""
+def waited(writers, start, end, until=math.inf):
+    """Each writer that needs an answer had a call under way in the gap, which came back when it was over.
+    And no call of any writer, that one included, was without an answer for longer after the gap than M1
+    lets Rocky take to connect again. until: when the next gap begins, which later calls may meet."""
     for p in writers:
-        late = [began + took - end for began, took in p.slow
-                if began < end and began + took > end - CLOCK_S - SEEN_S and took >= (end - start) / 2]
-        if kind_of(p) in BLOCKED and not late:
+        if kind_of(p) in BLOCKED and not any(
+                began < end and began + took > end - CLOCK_S - SEEN_S and took >= (end - start) / 2 for began, took in p.slow):
             yield '%s: no call of the writer waited for the end of the gap of %.1f s' % (p.label, end - start)
-        elif kind_of(p) in BLOCKED and min(late) > within:
-            yield '%s: the call that waited came back only %.1f s after the gap' % (p.label, min(late))
         for began, took in p.slow:
-            if began >= end and took > within:
+            back = began + took
+            if began < end < back - CALL_S:  # every such call: a second one may begin just before the end is seen
+                yield '%s: a call that waited came back only %.1f s after the gap' % (p.label, back - end)
+            elif end <= began and min(back, until) - began > CALL_S:
                 yield '%s: a call that began after the gap took %.1f s' % (p.label, took)
+
+
+def closed(p, end):
+    """The close of a writer that only fills the cache came back in the same time after the gap, where no other
+    writer of its volume shows that. The evidence has no time for the begin of a close, only for that of the last
+    call before it: what is compared is too early by as long as that call took, if it is not among the slow ones,
+    and by the writer's pause of 0.1 s."""
+    last = p.number('last')
+    back = last + max((took for began, took in p.slow if began == last), default=0) + p.number('close')
+    if back - end > CALL_S:
+        yield '%s: the close came back only %.1f s after the gap' % (p.label, back - end)
 
 
 def gap_of(p):
@@ -478,6 +490,8 @@ def data(s, facts):
 
 
 def judge_m1(s, facts):
+    gaps = s.all('gap')
+    ends = dict(zip([p.label for p in gaps], [p.number('gone') for p in gaps[1:]]))  # when the next one begins
     for gap in GAPS:
         calls = []
         for p in s.all('gap', 'a', gap):
@@ -487,10 +501,9 @@ def judge_m1(s, facts):
             if not -1 <= took <= CALL_S:  # the look at the port comes up to a second late
                 yield '%s: the first call came %.1f s after the daemon listened' % (p.label, took)
             calls.append(max(took, 0))
-            yield from waited(s.all('finish'), p.number('gone'), p.number('listens'), math.inf)  # the first call has the limit
+            yield from waited(s.all('finish'), p.number('gone'), p.number('listens'), ends.get(p.label, math.inf))
         facts.append('after %d s: %s s' % (gap, ', '.join('%.1f' % c for c in calls)))
     yield from data(s, facts)
-    gaps = s.all('gap')
     yield from across(s.all('finish'), gaps[0].number('gone'), gaps[-1].number('call'))
 
 
@@ -559,6 +572,8 @@ def judge_m6(s, facts):
         other, own = done[2 * i:2 * i + 2]
         yield from across((other, own), h.number('killed'), r.number('settled'))
         yield from waited([own], h.number('killed'), r.number('settled'))
+        if kind_of(own) not in BLOCKED:
+            yield from closed(own, r.number('settled'))
         if max(slowest(other), other.number('close')) >= HELD_S:
             yield '%s: volume b stood still as long as a' % other.label
         gap = r.number('settled') - h.number('killed')

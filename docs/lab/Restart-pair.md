@@ -93,7 +93,7 @@ What is missing is a FAIL, and so is a value that is no number. For **every** st
 **The writers really wrote across the gap** (M1, M2, M3, M6, M7): each began more than 2 s before it and wrote more than 2 s after it. A writer whose
 every call needs an answer (`pulse`, `sync`, `names`) also had **one call that was under way for at least half of the gap and came back at its end**;
 in M1 one for each of the 12 gaps. It came back **at most 60 s after the gap**, the limit of M1; no later call and no `close` took longer than that,
-so a client that stays away is seen also where writes only fill its cache. The others (`plain`, `flood`) only fill Rocky's cache, so what counts for them is that `close` said no error
+so a client that stays away is seen also where writes only fill its cache. For `flood`, alone on `a` in M6, the 60 s of the `close` count from the end of the gap. The others (`plain`, `flood`) only fill Rocky's cache, so what counts for them is that `close` said no error
 and that every byte is there. What is read back must be as many records as were written, and
 the writer's log must have a line for each.
 
@@ -277,8 +277,8 @@ of each step is named.
 Found by it, and cured: the played VMs expected another text in `killed.json` for M7 and M8; M8 read the end of the gap only after Rocky was back;
 a new daemon could have served before it was held; the second file of an `end` had the wrong number, since FreeBSD's `sh` expands a line first; a run that began with M1 stopped at once, because only `up` gave a new volume its claim.
 
-The scripts changed once more after the fourth review. With them M5 and M6 passed again (M6 while tests kept the CPUs busy: both VMs waited 287 s for one, and
-the table says so), and the way back was played twice: after a `begin` that was stopped on purpose, as above, and with a rescue in M1.
+The scripts changed once more after the fourth review. With them M5 passed again. M6 passed by the rules of that day; by today's it is a FAIL,
+because the `close` of `flood` came back 76 s after the gap: tests kept the CPUs busy, and the table says that both VMs waited 287 s for one. The way back was played twice: after a `begin` that was stopped on purpose, as above, and with a rescue in M1.
 
 **Seen in the jail:** each start leaves a whole workspace behind, because `remove_old_workspaces` is off: ten starts made 88 MB of 8 MB of data. The
 quota of 6 GiB has room for that.

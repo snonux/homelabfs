@@ -1,6 +1,6 @@
 """Fifth look at mc5: attacks on the cures of D1 to D7 of REVIEW-mc5-4.md (at 3c080296).
 
-The two tests named test_red_ are red there: small holes in the 60 s of a client that comes back late. Run with:
+Two of them, with "Was red", were red there: small holes in the 60 s of a client that comes back late. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_mc5_5.py' -v
 """
@@ -55,15 +55,15 @@ class Judge(unittest.TestCase):
         found = self.changed(t, r'^SLOW 0 \S+ \S+', 'SLOW 0 %.3f 64.000' % began)
         self.assertEqual((found[0], 'came back only 61.0 s after the gap' in ' '.join(found[1])), ('FAIL', True), found)
 
-    def test_red_a_second_call_that_began_just_before_the_gap_was_seen_to_end(self):
-        """The supervisor says up to a second late that it serves. The call that waited comes back in that
+    def test_a_second_call_that_began_just_before_the_gap_was_seen_to_end(self):
+        """(Was red.) The supervisor says up to a second late that it serves. The call that waited comes back in that
         second, and the next one, which begins in it too, hangs for 200 s: only the better of the two counts."""
         end, t = self.number(turn('m2', 'kill'), 'settled'), turn('m2', 'finish')
         found = self.changed(t, r'^SLOW 0 .*$', 'SLOW 0 %.3f 2.300 ok\nSLOW 1 %.3f 200.000 ok' % (end - 3, end - 0.6))
         self.assertEqual(found[0], 'FAIL', found)
 
-    def test_red_dirty_pages_that_reach_the_server_70_s_after_the_gap(self):
-        """M6, second round: nothing but the close of "flood" waits for the server on a. Its 60 s count from
+    def test_dirty_pages_that_reach_the_server_70_s_after_the_gap(self):
+        """(Was red.) M6, second round: nothing but the close of "flood" waits for the server on a. Its 60 s count from
         when it began, and not from the end of the gap."""
         end, t = self.number(turn('m6', 'release', 1), 'settled'), turn('m6', 'finish', 3)
         self.assertEqual(t.args[0], 'm6-flood')
