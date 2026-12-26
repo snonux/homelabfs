@@ -59,7 +59,7 @@ func TestRestartDiscoveryNeedsCoordination(t *testing.T) {
 	peer, c := orderedDiscovery(t, a, n)
 	peer.afterScan = coord.ErrUnavailable
 	s, err := n.RunRestart(t.Context(), c)
-	if err != nil || s.Reason != recovery.ReasonCoordination || s.Hold != recovery.Waiting || s.RecoveryReady || peer.calls != 0 || peer.scans != 1 || len(peer.reader.seen) != 2 {
+	if err != nil || s.Reason != recovery.ReasonCoordination || s.Hold != recovery.Waiting || !heldAtDiscovery(n, s) || peer.calls != 0 || peer.scans != 1 || len(peer.reader.seen) != 2 {
 		t.Fatalf("unavailable coordination: %+v %v, %d peer calls, %d scans, %d activation reads", s, err, peer.calls, peer.scans, len(peer.reader.seen))
 	}
 }
@@ -85,9 +85,16 @@ func TestRestartDiscoveryChecksPointer(t *testing.T) {
 			p, c := orderedDiscovery(t, a, n)
 			test.setup(p)
 			s, err := n.RunRestart(t.Context(), c)
-			if !errors.Is(err, test.wantErr) || s.RecoveryReady || len(p.reader.seen) != test.reads || p.calls != test.calls || p.scans != 1 || test.reason != "" && (s.Reason != test.reason || s.Hold != recovery.Waiting) {
+			if !errors.Is(err, test.wantErr) || !heldAtDiscovery(n, s) || len(p.reader.seen) != test.reads || p.calls != test.calls || p.scans != 1 || test.reason != "" && (s.Reason != test.reason || s.Hold != recovery.Waiting) {
 				t.Fatalf("status %+v err %v peer %d scans %d reads %d", s, err, p.calls, p.scans, len(p.reader.seen))
 			}
 		})
 	}
+}
+
+// A verified local inventory admits recovery traffic only.
+func heldAtDiscovery(n *Node, s recovery.Status) bool {
+	_, h, _ := n.Replication().InstalledAuthority()
+	return s.Phase == recovery.Discovering && s.RecoveryReady && !s.Readiness().ServingReady &&
+		!n.Readiness().ServingReady(s.Closure, h) && errors.Is(n.Replication().Ready(), ErrNotReady)
 }
