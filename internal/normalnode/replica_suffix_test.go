@@ -1,0 +1,132 @@
+package normalnode
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+)
+
+// Publish two more operations after the checkpoint, then install the
+// checkpoint on B. The separate view frontier comes from A under its gate.
+func bootstrapFixture(t *testing.T, seed uint64) (*coveredWorld, *receiver.Receiver, receiver.RestoreInput) {
+	t.Helper()
+	ctx := t.Context()
+	w, b, own, _, _ := review4m5PinWorld(t, seed)
+	w.writes(roleC, "after1")
+	w.writes(roleC, "after2")
+	w.net.settle()
+	top := w.closureOfA().view.Frontiers().Visible
+	if top == nil || top.Slot.Serial != 5 {
+		t.Fatal("need five publications")
+	}
+	tail := logicalview.PublishedSuffix{Through: *top, Claims: w.everyClaim()[3:]}
+	if err := writePoliciesOnA(t, w); err != nil {
+		t.Fatal(err)
+	}
+	r := readyB(t, w, b, own).round.receiver
+	copyJournalsTo(t, w, r)
+	h, m, err := storeHolder(ctx, w.disk, w.authority)
+	if err != nil || h == nil || m.Cut.Slot.Serial != 3 {
+		t.Fatal("need the first three slots", err)
+	}
+	capacity := replicaCapacity{authority: m.Authority, digest: record.Hash{1}}
+	raw, d, err := policyForSelf(ctx, r, w.authority, b.local.Node, capacity)
+	if err != nil || d != h.Checkpoint() {
+		t.Fatal("policy for another checkpoint", err)
+	}
+	rs := receiver.Resync{Policy: raw, Holders: []receiver.StageSource{h}}
+	if _, err := r.AdvanceResync(ctx, rs); err != nil {
+		t.Fatal(err)
+	}
+	in := restoreSettings(t, roomCheckFixture{b: b, rs: rs})
+	in.Published = &tail
+	return w, r, in
+}
+
+func TestBootstrapPublishedReplica(t *testing.T) {
+	w, r, in := bootstrapFixture(t, 6481)
+	s, err := fsservice.BootstrapReplica(t.Context(), r, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.sameAsA(s)
+	want := in.Published.Through
+	if end := s.Frontiers().Visible; end == nil || *end != want || len(s.Claims()) != 2 {
+		t.Fatal("lost published claims")
+	}
+	if err := s.MarkBacking(t.Context(), want, true, []byte("durable")); err != nil {
+		t.Fatal(err)
+	}
+	var ids []record.UUID
+	for _, c := range s.Claims() {
+		ids = append(ids, c.Stage.Claim)
+	}
+	if err := s.Retire(t.Context(), want, ids, []byte("retired")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBootstrapPublishedReplicaRefusesPartial(t *testing.T) {
+	_, r, in := bootstrapFixture(t, 6482)
+	for _, name := range []string{"unknown", "gap", "truncated", "last", "stage", "proof", "result", "duplicate"} {
+		t.Run(name, func(t *testing.T) {
+			tail := *in.Published
+			tail.Claims = slices.Clone(tail.Claims)
+			bad := in
+			bad.Published = &tail
+			c := &tail.Claims[1]
+			evidence := *c.Evidence
+			c.Evidence = &evidence
+			switch name {
+			case "unknown":
+				bad.Published = nil
+			case "gap":
+				tail.Claims = tail.Claims[1:]
+			case "truncated":
+				tail.Claims = tail.Claims[:1]
+			case "last":
+				tail.Through.Certificate.SHA256[0] ^= 1
+			case "stage":
+				c.Stage.Intent = []byte("changed")
+			case "proof":
+				evidence.Proof = tail.Claims[0].Evidence.Proof
+			case "result":
+				evidence.Result = tail.Claims[0].Evidence.Result
+			case "duplicate":
+				*c = tail.Claims[0]
+			}
+			rejectBootstrap(t, r, bad)
+		})
+	}
+}
+
+func rejectBootstrap(t *testing.T, r *receiver.Receiver, in receiver.RestoreInput) {
+	t.Helper()
+	before := in.View.Budget.Usage()
+	s, err := fsservice.BootstrapReplica(t.Context(), r, in)
+	if err == nil || s != nil || before != in.View.Budget.Usage() {
+		t.Fatal("partial output or leaked reservation", err)
+	}
+}
+
+type rejectLastPublication struct{}
+
+func (rejectLastPublication) Check(ctx context.Context, c logicalview.Check) error {
+	if c.Phase == logicalview.Publication && c.Stage.Slot.Serial == 5 {
+		return context.Canceled
+	}
+	return ctx.Err()
+}
+func TestBootstrapPublishedReplicaAborted(t *testing.T) {
+	_, r, in := bootstrapFixture(t, 6483)
+	in.View.Verifier = rejectLastPublication{}
+	rejectBootstrap(t, r, in)
+}

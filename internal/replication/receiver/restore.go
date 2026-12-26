@@ -21,13 +21,16 @@ type RestoreInput struct {
 	Inputs closure.Inputs
 	View   logicalview.Config
 	Proof  []byte
+	// Published requires a complete, verified suffix under the same gate.
+	// Nil restores the checkpoint only.
+	Published *logicalview.PublishedSuffix
 }
 
 // RestoreInstalled opens a private view of the adopted single-volume ROOT
 // with retired claims in separate artifacts.
 // The caller owns the returned store. It must keep the lifetime and closure
-// gates throughout, prove policy currency and verify and replay the suffix
-// before serving. This neither authorizes release nor checks archive chains.
+// gates throughout, prove policy currency and ensure that the suffix has
+// been verified and replayed before serving. No release or archive proof.
 func (r *Receiver) RestoreInstalled(ctx context.Context, in RestoreInput) (*logicalview.Store, record.ClosureCheckpoint, error) {
 	r.resyncMu.Lock()
 	defer r.resyncMu.Unlock()
@@ -49,6 +52,15 @@ func (r *Receiver) RestoreInstalled(ctx context.Context, in RestoreInput) (*logi
 		return nil, empty, err
 	}
 	in.View.Baseline = []storage.Snapshot{b.Snapshot}
+	if in.Published != nil {
+		view, err := b.RestorePublished(ctx, in.View, in.Proof, *in.Published, func(ctx context.Context) error {
+			return r.checkRestoreRoot(ctx, d, ref)
+		})
+		if err != nil {
+			return nil, empty, err
+		}
+		return view, m, nil
+	}
 	view, err := b.Restore(ctx, in.View, in.Proof)
 	if err != nil {
 		return nil, empty, err
