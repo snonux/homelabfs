@@ -27,8 +27,8 @@ func missingSnapshotBook(t *testing.T) *snapshotCluster {
 
 func requirePinDoubt(t *testing.T, s *snapshotCluster) {
 	t.Helper()
-	if phases := s.bookPhases(0, uuidN(0x51)); !slices.Contains(phases, "HELD") {
-		t.Fatalf("no recovered hold: %v", phases)
+	if phases := s.bookPhases(0, uuidN(0x51)); !slices.Contains(phases, "CUT") {
+		t.Fatalf("no recovered cut: %v", phases)
 	}
 	if pins, err := s.serves[0].snapshot.Pins(); !errors.Is(err, book.ErrPinDoubt) || pins != nil {
 		t.Fatalf("pins after book loss: %v, %v", pins, err)
