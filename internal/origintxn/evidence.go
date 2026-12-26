@@ -310,8 +310,8 @@ func (c *lineage) covered(in RecoverInput) error {
 			if in.OwnWrites && node == c.authority.Sequencer.Node {
 				return fmt.Errorf("%w: no journal of A (node %x) and no copy of its memory holder B", ErrOwnUndecided, node[:4])
 			}
-			if c.certifiable(in, node) {
-				continue // A's certificates stand for it, see certificate.go
+			if in.OthersWrites && node != c.authority.Sequencer.Node {
+				return fmt.Errorf("%w: no journal of the admitted origin %x. A's certificates alone do not decide for it: only its own disk says how far A's stream went, see certificate.go", ErrWaiting, node[:4])
 			}
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}

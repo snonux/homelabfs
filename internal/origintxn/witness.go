@@ -145,13 +145,12 @@ func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID
 	for _, node := range c.authority.Admitted {
 		i := slices.IndexFunc(out.Disks, func(d selection.Disk) bool { return d.Node == node })
 		switch {
-		case c.certified[node]:
-			// A's certificates replace its journal, also one that lost a choice: its
-			// disk is then not held against what the others say of it.
-			if i >= 0 {
-				out.Disks = slices.Delete(out.Disks, i, i+1)
+		case c.certified[node]: // it has a sealed disk, see certifiable
+			if err := c.whole(out.Disks[i]); err != nil {
+				return nil, err
 			}
-			gone[node] = true
+			c.unheld(out.Disks, node)
+			gone[node] = true // an equivalent closes its lifetimes: nothing of it is absent
 		case i >= 0:
 			if err := c.whole(out.Disks[i]); err != nil {
 				return nil, err

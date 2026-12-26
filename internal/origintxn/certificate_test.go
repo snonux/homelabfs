@@ -147,29 +147,54 @@ func TestOnlyTheSequencersCertificateCounts(t *testing.T) {
 	}
 }
 
-// A's certificates stand for a missing journal only with the reading on, for another node
-// than A's, with A's own journal and A's sealed disk in the evidence, and with A's launch
-// ended: an A that lives is asked to seal what it holds.
+// A's certificates stand for choices that a journal lacks only with the reading on, for
+// another node than A's, with A's own journal and sealed disk and the node's own journal
+// and sealed disk in the evidence, and with A's launch ended. The node's own disk is O1 of
+// the review of slice 5a: nothing else says how far A's stream went.
 func TestWhenCertificatesMayStandForAJournal(t *testing.T) {
 	w := newCertWorld()
 	whole := func() RecoverInput {
-		w.c.disks = []selection.Disk{{Node: w.a.Node}}
-		return RecoverInput{OthersWrites: true, Gone: []record.Launch{w.a}, Journals: []Journal{{Node: w.a.Node}}}
+		w.c.disks = []selection.Disk{{Node: w.a.Node}, {Node: w.o.Node}}
+		return RecoverInput{OthersWrites: true, Gone: []record.Launch{w.a}, Journals: []Journal{{Node: w.a.Node}, {Node: w.o.Node}}}
 	}
 	if !w.c.certifiable(whole(), w.o.Node) {
 		t.Fatal("not with everything there")
 	}
 	for name, change := range map[string]func(*RecoverInput) record.UUID{
-		"the reading is off":  func(in *RecoverInput) record.UUID { in.OthersWrites = false; return w.o.Node },
-		"A's own journal":     func(*RecoverInput) record.UUID { return w.a.Node },
-		"A lives":             func(in *RecoverInput) record.UUID { in.Gone = []record.Launch{w.o}; return w.o.Node },
-		"no journal of A":     func(in *RecoverInput) record.UUID { in.Journals = []Journal{{Node: w.o.Node}}; return w.o.Node },
-		"no sealed disk of A": func(*RecoverInput) record.UUID { w.c.disks = []selection.Disk{{Node: w.o.Node}}; return w.o.Node },
+		"the reading is off":     func(in *RecoverInput) record.UUID { in.OthersWrites = false; return w.o.Node },
+		"A's own journal":        func(*RecoverInput) record.UUID { return w.a.Node },
+		"A lives":                func(in *RecoverInput) record.UUID { in.Gone = []record.Launch{w.o}; return w.o.Node },
+		"no journal of A":        func(in *RecoverInput) record.UUID { in.Journals = in.Journals[1:]; return w.o.Node },
+		"no sealed disk of A":    func(*RecoverInput) record.UUID { w.c.disks = w.c.disks[1:]; return w.o.Node },
+		"no journal of the node": func(in *RecoverInput) record.UUID { in.Journals = in.Journals[:1]; return w.o.Node },
+		"no disk of the node":    func(*RecoverInput) record.UUID { w.c.disks = w.c.disks[:1]; return w.o.Node },
 	} {
 		in := whole()
 		if node := change(&in); w.c.certifiable(in, node) {
 			t.Fatalf("%s: certificates stand for the journal", name)
 		}
+	}
+}
+
+// A node without a journal makes the recovery wait at once. With the reading on the wait
+// says that A's certificates alone do not decide; A's ledger and certificates being there
+// changes nothing (O1).
+func TestAMissingJournalWaitsWhateverACertifies(t *testing.T) {
+	w := newCertWorld()
+	w.c.authority.Admitted = []record.UUID{w.o.Node}
+	w.c.disks = []selection.Disk{{Node: w.a.Node}}
+	w.c.ledger = []grant{w.g}
+	w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
+	in := RecoverInput{OthersWrites: true, Gone: []record.Launch{w.a}, Journals: []Journal{{Node: w.a.Node}}}
+	if err := w.c.covered(in); !errors.Is(err, ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin 03000000. A's certificates alone do not decide") {
+		t.Fatalf("with the reading: %v", err)
+	}
+	if err := w.c.certify(in); err != nil || len(w.c.chosen) != 0 || len(w.c.certified) != 0 {
+		t.Fatalf("certify took %v, %v (%v)", w.c.chosen, w.c.certified, err)
+	}
+	in.OthersWrites = false
+	if err := w.c.covered(in); !errors.Is(err, ErrWaiting) || strings.Contains(err.Error(), "certificates") {
+		t.Fatalf("without the reading: %v", err)
 	}
 }
 
@@ -223,21 +248,5 @@ func TestCertifyTakesNothingWhileALives(t *testing.T) {
 		if taken := w.c.chosen[w.g.ref] == w.choice; taken != ended || w.c.certified[w.o.Node] != ended {
 			t.Fatalf("A ended %v: chosen %v, certified %v", ended, w.c.chosen, w.c.certified)
 		}
-	}
-}
-
-// Where certificates may not stand for a journal, a node without one makes the recovery
-// wait at once, by the name it had before, also with the reading on.
-func TestWithoutCertifiableEvidenceAMissingJournalWaits(t *testing.T) {
-	w := newCertWorld()
-	w.c.authority.Admitted = []record.UUID{w.o.Node}
-	w.c.disks = []selection.Disk{{Node: w.a.Node}}
-	in := RecoverInput{OthersWrites: true, Gone: []record.Launch{w.a}, Journals: []Journal{{Node: w.a.Node}}}
-	if err := w.c.covered(in); err != nil {
-		t.Fatalf("with A's journal, A's disk and A ended: %v", err)
-	}
-	in.Gone = nil
-	if err := w.c.covered(in); !errors.Is(err, ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin 03000000") {
-		t.Fatalf("while A lives: %v", err)
 	}
 }

@@ -35,25 +35,35 @@ func (e *evidence) certificate(ref record.NormalRef, p record.SlotSelection) {
 	c.certificates[p.Grant] = append(c.certificates[p.Grant], certificate{ref, p})
 }
 
-// certifiable reports whether A's certificates may stand for the journal of node, which is
-// not in the evidence and has no copy: only for another origin and with the reading on,
-// with A's own journal and A's sealed disk, which has A's ledger, and with A's launch
-// ended. A that lives still holds in RAM what it accepted, and is asked to seal it.
+// certifiable reports whether A's certificates may stand for choices that the journal of
+// node lacks: only for another origin and with the reading on, with A's own journal and A's
+// sealed disk, which has A's ledger, with A's launch ended (an A that lives still holds in
+// RAM what it accepted, and is asked to seal it), and with the journal and the sealed disk
+// of node itself.
+//
+// That last condition is O1 of the review of slice 5a. A certificate proves its own slot,
+// and no number of them proves that A's journal is whole: a disk of A that came back in an
+// older state lacks the last grants and their certificates and looks like a shorter
+// history. Something else than A's journal must say how far A's stream went, at least up
+// to every grant to node. Only node's own sealed disk does: it names each frame of A that
+// node received, so the selection finds a journal of A that ends before one. B's copy does
+// not: A does not wait for B before it sends a grant to another origin, so B may lag behind
+// an answered write. Without node's disk the recovery waits (covered).
 func (c *lineage) certifiable(in RecoverInput, node record.UUID) bool {
 	a := c.authority.Sequencer
-	return in.OthersWrites && node != a.Node && slices.Contains(in.Gone, a) &&
-		slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == a.Node }) &&
-		slices.ContainsFunc(c.disks, func(d selection.Disk) bool { return d.Node == a.Node })
+	has := func(n record.UUID) bool {
+		return slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == n }) &&
+			slices.ContainsFunc(c.disks, func(d selection.Disk) bool { return d.Node == n })
+	}
+	return in.OthersWrites && node != a.Node && slices.Contains(in.Gone, a) && has(a.Node) && has(node)
 }
 
-// certify takes the choices that A's certificates name for the ordinary writes of every
-// admitted node whose own journal does not have them: a node without a journal and without
-// a copy, and a node whose journal lost a choice that a certificate names (H4 of the review
-// of part 10's text). Such a journal is not whole, so the node counts as one without a
-// disk: what its journal still has is read, and nothing of it is taken for absent. Any
-// other grant of such a node stays without a choice, and the selection waits for it:
-// uncertified names the first. A choice in a journal against its certificate is a
-// contradiction.
+// certify takes the choices that A's certificates name for the ordinary writes of an
+// admitted node whose own journal lost them (H4 of the review of part 10's text). Such a
+// journal is not whole: what it still has is read, it is not held against what the disks
+// say of it (survey), and nothing of it is taken for absent. Any other grant of such a node
+// stays without a choice, and the selection waits for it: uncertified names the first. A
+// choice in a journal against its certificate is a contradiction.
 func (c *lineage) certify(in RecoverInput) error {
 	if !in.OthersWrites {
 		return nil
@@ -67,7 +77,7 @@ func (c *lineage) certify(in RecoverInput) error {
 		if err != nil {
 			return err
 		}
-		if !lost && slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
+		if !lost {
 			continue
 		}
 		if c.certified == nil {
@@ -136,6 +146,7 @@ func (c *lineage) certifyGrant(g grant) error {
 	// The origin's journal was durable up to this choice: M accepted it, and the certificate
 	// says so. The frames themselves are not needed, the grant in A's ledger has the redo.
 	c.cover(s.Choice)
+	c.end(s.Choice)
 	return nil
 }
 
@@ -172,4 +183,20 @@ func (c *lineage) keeps(in RecoverInput) []Equivalent {
 		out = append(out, Equivalent{Authority: c.hash, Holder: memoryHolder(c.authority, node), Missing: node, Frames: slices.Clone(c.journals[node])})
 	}
 	return out
+}
+
+// unheld takes the own journal of a node that lost a certified choice out of the
+// comparison of the disks (O2 of the review of slice 5a): no disk's statement about that
+// journal is held against it, and its end counts up to the certified choices. Everything
+// else that the node's sealed disk says stays in force: the check that the journal has
+// what the disk has, the slot it saw selected, what it says of the other nodes' journals,
+// and its marks. Those words are what shows a disk of A in an older state.
+func (c *lineage) unheld(disks []selection.Disk, node record.UUID) {
+	for i, d := range disks {
+		d.Statements = slices.DeleteFunc(slices.Clone(d.Statements), func(s selection.Statement) bool { return s.Stream.Origin == node })
+		if d.Node == node {
+			d = c.complete(d)
+		}
+		disks[i] = d
+	}
 }
