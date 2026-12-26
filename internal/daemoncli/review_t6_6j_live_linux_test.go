@@ -108,11 +108,12 @@ func (p *process) endsHow(t *testing.T, c Config, how string) {
 	case "term and kill":
 		signal(syscall.SIGKILL)
 	}
-	if err := p.cmd.Wait(); err != nil && how != "term and kill" {
-		t.Fatalf("%s: %v", how, err)
-	}
-	if err := os.Remove(filepath.Join(c.ControlDir, serveAdminSocket)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatal(err)
+	ended := p.cmd.Wait()
+	gone := errors.Is(os.Remove(filepath.Join(c.ControlDir, serveAdminSocket)), fs.ErrNotExist)
+	// A second signal may come when the daemon has closed all and catches none any more.
+	late := how == "term twice" && gone && p.cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() == syscall.SIGTERM
+	if ended != nil && how != "term and kill" && !late {
+		t.Fatalf("%s: %v, the socket is gone %v", how, ended, gone)
 	}
 }
 
