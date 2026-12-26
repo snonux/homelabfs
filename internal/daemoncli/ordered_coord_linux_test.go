@@ -110,6 +110,7 @@ func TestOrderedFormationCoordinator(t *testing.T) {
 	carryOrderedRecords(t, s, "attestation")
 	carryOrderedRecords(t, s, "receipt")
 	s.await("coordinated formation", s.allReady)
+	checkOrderedGrant(t, s, orderedConnection(t, m, coord.Daemon), a)
 	d := orderedConnection(t, m, coord.Daemon)
 	checkOrderedFloors(t, s, d)
 	old := s.serves[2].node.Identity()
