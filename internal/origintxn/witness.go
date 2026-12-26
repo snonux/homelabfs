@@ -57,7 +57,7 @@ func (c *lineage) open() (ref record.NormalRef, one bool) {
 	}
 	behind := map[record.NormalRef]uint64{}
 	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
-		if serial := g.header.Slot.Serial; serial > last && !c.ended(g) {
+		if serial := g.header.Slot.Serial; serial > last {
 			behind[g.ref], ref = serial, g.ref
 		}
 	}

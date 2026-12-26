@@ -73,9 +73,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      for every other origin, under the name of its memory holder (`Recovered.Volatile`): a
      record of the serial at which its cut of the authority ends (`Equivalent.EndsAt`); and, if
      a write of that origin was decided from its journal with no certificate of A, a copy of
-     what that journal has of the authority. A later recovery takes every ordinary grant to
-     another origin behind that serial as without effect, whatever a disk shows then; the first
-     such place stands and is handed on. A certificate of A behind it is a contradiction,
+     what that journal has of the authority. For a later recovery no choice for an ordinary
+     grant to another origin behind that serial decides, whatever a disk shows then: the grant
+     counts as one without a choice, as it was for the first. The first such place stands and
+     is handed on. A certificate of A behind it is a contradiction,
      `STALE`: then A's journal was in an older state at the first recovery, and an answered
      write is at stake. A cut that ends before that serial waits: a disk is older than then.
      The record of the place is no copy and stands for no disk: without O's disk and without a

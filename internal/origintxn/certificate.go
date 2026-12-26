@@ -167,7 +167,10 @@ func (c *lineage) waitsForDisk(err error) error {
 }
 
 // ended reports whether g is an ordinary grant to another origin behind the place where
-// an earlier recovery ended this authority (Equivalent.EndsAt): it is left out.
+// an earlier recovery ended this authority (Equivalent.EndsAt). A choice for such a grant
+// decides nothing (evidence.decisions), so it is a grant without a choice, and the recovery
+// treats it as the earlier one did; a certificate for it is a contradiction (certify).
+// Nothing else looks at the place: one rule in one spot.
 func (c *lineage) ended(g grant) bool {
 	return c.endsAt != nil && g.header.Slot.Serial > *c.endsAt && c.othersWrite(g)
 }

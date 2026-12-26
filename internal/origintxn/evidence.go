@@ -285,7 +285,7 @@ func (e *evidence) decisions() error {
 		c := e.chains[p.Slot.Authority]
 		g, whole := c.grants[p.Grant]
 		if whole && c.ended(g) {
-			continue // an earlier recovery's successor began without it, see Equivalent.EndsAt
+			continue // an earlier recovery's successor began without it, see lineage.ended
 		}
 		whole = whole && len(p.Fragment) > 0 && !slices.ContainsFunc(p.Fragment, func(f record.NormalRef) bool { return e.fragments[f] != p.Grant })
 		if !whole {

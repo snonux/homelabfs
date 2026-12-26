@@ -486,7 +486,7 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 		if err := g.restsOn(baseline); err != nil {
 			return err
 		}
-		if _, known := c.grants[g.ref]; !known && (without == nil || g.ref != *without) && !c.ended(g) {
+		if _, known := c.grants[g.ref]; !known && (without == nil || g.ref != *without) {
 			in.Frontier.Through = max(in.Frontier.Through, g.header.Slot.Serial)
 			last[g.header.OriginLaunch] = max(last[g.header.OriginLaunch], g.header.Slot.Serial)
 			in.Grants = append(in.Grants, unchosen(g))
@@ -558,7 +558,7 @@ func (r *Recovered) ownWrites(c *lineage) {
 // cannot resume is refused: an ordinary write unless it is A's own and the evidence reads those.
 func (c *lineage) granted(evidence RecoverInput, baseline record.Hash, without *record.NormalRef, in *selection.Input, last map[record.Launch]uint64) (phases []selection.TxnPhase, err error) {
 	for ref, g := range c.grants {
-		if without != nil && ref == *without || c.ended(g) {
+		if without != nil && ref == *without {
 			continue
 		}
 		h := g.header
