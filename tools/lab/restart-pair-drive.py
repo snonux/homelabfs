@@ -12,17 +12,19 @@ Without --steps all of them run; M8 reboots Rocky and is the last.
 
 The turns are those of the plan in restart_pair_judge.py, one after the other: the VMs share
 nothing. Before each step and at the end the driver compares their clocks, because the rules use
-the times of both. The first command that fails ends the run. Then nothing is repeated, repaired or
+the times of both, and writes down the load of this machine and of both VMs. The first command that fails ends the run. Then nothing is repeated, repaired or
 removed. The scripts go to the VMs on stdin; the client's keys go from one VM to the other
-through this program's memory and into no file here. A prefix that names a lab host is refused.
+through this program's memory and into no file here. A prefix that names a lab host or a jump host is refused.
 Beyond the two prefixes nothing here needs a network: this machine may have the loopback only. What ssh says on its standard error is shown
 and not kept, since it can name hosts. --facts looks at both VMs and changes nothing.
 
 Exit: 0 every step PASS (M7 is always INCONCLUSIVE) or facts without a BAD, 1 STOP or FAIL,
-2 refused before anything was changed.
+2 refused before anything was changed, 3 M7 alone: INCONCLUSIVE, which is no PASS.
 """
 import argparse
+import getopt
 import hashlib
+import math
 import os
 import re
 import shlex
@@ -42,6 +44,7 @@ TOOLS = (*SCRIPTS.values(), LAB / 'restart-pair-drive.py', LAB / 'restart_pair_j
 CALL_S = 900           # one turn; the longest is a gap of 300 s with its start
 # Hosts that no prefix may name, also not as a jump or a user@host; f3 carries production.
 LAB_HOST = re.compile(r'(?:f[0-3]|r[0-2]|hfs-test[0-9]+)(?:\..*)?|rocky\.lan.*', re.I)
+SSH_OPTIONS = '46AaCfGgKkMNnqsTtVvXxYyB:b:c:D:E:e:F:I:i:J:L:l:m:O:o:P:p:Q:R:S:W:w:'  # as ssh(1) reads them
 BACK_S, ASK_S = 1800, 60  # M8: until Rocky is back, and one question meanwhile
 
 README = """# The automatic restart on a local pair of VMs ({run})
@@ -79,13 +82,63 @@ def git(*args):
     return subprocess.run(['git', '-C', str(REPO), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def no_lab_host(prefix):
+    """Refuses a lab host's name wherever it stands, also behind an option without a space: -Jf3, -W[f3]:22."""
+    for word in prefix:
+        ends = [word[k:] for k in range(2, len(word))] if re.match('-[^-]', word) else []
+        names = re.split(r'[^\w.-]+', word) + [re.split(r'[^\w.-]+', end)[0] for end in ends]
+        for name in names:
+            if LAB_HOST.fullmatch(name):
+                raise Refused('%s is a lab host: this is for two disposable VMs only' % name)
+
+
+def no_jump(prefix):
+    """Refuses any jump: both VMs are reached directly. First the words, and then what ssh makes of them and of
+    its configuration (ssh -G), which contacts nobody."""
+    at = next((i for i, word in enumerate(prefix) if os.path.basename(word) == 'ssh'), None)
+    if at is None:
+        return
+    words = prefix[at + 1:]
+    options = []
+    for _ in range(2):  # before the host and after it; what follows then is a command
+        try:
+            some, words = getopt.getopt(words, SSH_OPTIONS)
+        except getopt.GetoptError as e:
+            raise Refused("ssh's options are not clear: %s" % e) from None
+        options, words = options + some, words[1:]
+    if any(k in ('-J', '-W') or k == '-o' and re.match(r'\s*proxy(jump|command)\b', v, re.I) for k, v in options):
+        raise Refused('the prefix has a jump host: both VMs are reached directly')
+    said = subprocess.run([*prefix[:at + 1], '-G', *prefix[at + 1:]], check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
+    for line in said.splitlines():
+        key, _, value = line.partition(' ')
+        if key in ('proxyjump', 'proxycommand') and value != 'none':
+            raise Refused('the ssh configuration has a jump host: both VMs are reached directly')
+        if key in ('hostname', 'host') and LAB_HOST.fullmatch(value):
+            raise Refused('%s is a lab host: the ssh configuration leads there' % value)
+
+
+def vms_waited():
+    """How many seconds all threads of the VMs on this machine could have run and got no CPU: what KVM tells a guest
+    as stolen time. FreeBSD does not count that itself. None if no QEMU is seen here."""
+    waited, found = 0, False
+    for comm in Path('/proc').glob('[0-9]*/comm'):
+        try:
+            if not re.match('qemu|kvm', comm.read_text()):
+                continue
+            for task in (comm.parent / 'task').iterdir():
+                waited, found = waited + int((task / 'schedstat').read_text().split()[1]), True
+        except (OSError, IndexError, ValueError):
+            continue  # it has ended meanwhile
+    return waited / 1e9 if found else None
+
+
 class Drive:
     def __init__(self, a):
-        self.a = a
+        self.a, self.loads = a, {}
         self.prefix = {'freebsd': shlex.split(a.freebsd), 'rocky': shlex.split(a.rocky)}
-        for word in re.split(r'[\s@=,:/]+', ' '.join(self.prefix['freebsd'] + self.prefix['rocky'])):
-            if LAB_HOST.fullmatch(word):
-                raise Refused('%s is a lab host: this is for two disposable VMs only' % word)
+        for check in (no_lab_host, no_jump):
+            for prefix in self.prefix.values():
+                check(prefix)
         self.evidence = Path(a.evidence) if a.evidence else REPO / 'docs/lab/results' / ('%s-restart-pair-%s' % tuple(a.run.split('-')[2:]))
 
     # --- one command in one VM --------------------------------------------------------------------
@@ -157,23 +210,48 @@ class Drive:
 
     def apart(self):
         """By how many seconds the clocks of the VMs differ. The best of three looks counts: a slow ssh blurs one."""
-        return min(abs(self.ahead('freebsd') - self.ahead('rocky')) for _ in range(3))
+        looks = [(self.ahead('freebsd'), self.ahead('rocky')) for _ in range(3)]
+        return min((abs(a - b) for a, b in looks if a is not None and b is not None), default=math.nan)
 
     def ahead(self, who):
         """The time is the last thing that the action says, so the end of the call is the moment to compare
-        it with: before it come ssh and the start of a shell or of python, which may take seconds."""
+        it with: before it come ssh and the start of a shell or of python, which may take seconds.
+        No answer is no number."""
         _, out = self.script(who, 'clock', limit=ASK_S)
         clock = re.search(rb'^CLOCK ([0-9.]+)$', out, re.M)
-        if not clock:
-            return float('inf') if who == 'freebsd' else 0.0
-        return float(clock[1]) - time.time()
+        ahead = float(clock[1]) - time.time() if clock else None
+        for key, value in re.findall(rb'^(LOAD|STOLEN) ([0-9.]+)$', out, re.M):
+            self.loads['%s.%s' % (who, key.decode().lower())] = float(value)
+        return ahead
+
+    def load(self, name):
+        """One line for load.txt: this machine now, and both VMs as they said when their clocks were asked."""
+        now, self.loads = dict(self.loads), {}
+        with open('/proc/loadavg') if os.path.exists('/proc/loadavg') else open(os.devnull) as f:
+            for word in f.read().split()[:1]:
+                now['laptop.load'] = float(word)
+        waited = vms_waited()
+        if waited is not None:
+            now['laptop.vms_waited'] = waited
+        return ' '.join([name, *('%s=%.2f' % x for x in sorted(now.items()))])
 
     def clocks(self, name):
         apart = self.apart()
         with open(self.evidence / 'clocks.txt', 'a') as f:
             f.write('%s %.2f\n' % (name, apart))
+        self.note_load(name)
         if not apart <= verdict.CLOCK_S:
             raise Stop('before %s the clocks of the VMs are %.1f s apart' % (name, apart))
+
+    def note_load(self, name):
+        with open(self.evidence / 'load.txt', 'a') as f:
+            f.write(self.load(name) + '\n')
+
+    def stopped(self):
+        """The load when the run stopped: whether a limit was broken by the product or by a busy machine."""
+        for who in SCRIPTS:
+            self.ahead(who)
+        self.note_load('stop')
 
     def look(self):
         """(whether something is BAD, {who: output}) of both VMs. It changes nothing."""
@@ -183,8 +261,10 @@ class Drive:
             print('== %s facts\n%s' % (who, out.decode(errors='replace').rstrip()), flush=True)
             bad, outs[who] = bad or status != 0, out
         apart = self.apart()
-        print('%s the clocks of the VMs are %.1f s apart' % ('OK' if apart <= verdict.CLOCK_S else 'BAD', apart), flush=True)
-        return bad or apart > verdict.CLOCK_S, outs
+        agree = apart <= verdict.CLOCK_S  # nan: a VM did not say its time
+        print('%s the clocks of the VMs are %.1f s apart' % ('OK' if agree else 'BAD', apart), flush=True)
+        print(self.load('load'), flush=True)
+        return bad or not agree, outs
 
     # --- the run ----------------------------------------------------------------------------------
 
@@ -259,6 +339,7 @@ class Drive:
             self.clocks('end')
             self.take('end-freebsd', 'freebsd', 'do', 'end', 'end', '-')
         except (Stop, KeyboardInterrupt) as e:
+            self.stopped()
             self.logs()
             self.judged()
             print('RESULT STOP %s: %s\nNothing was removed. Read "If it stops" in docs/lab/Restart-pair.md.' % (self.a.run, e or 'interrupted'))
@@ -271,6 +352,9 @@ class Drive:
         commit = re.search(r'(?m)^commit (\S+)$', (self.evidence / 'plan.txt').read_text())[1]
         self.write('README.md', README.format(run=self.a.run, day=time.strftime('%Y-%m-%d', time.gmtime()), commit=commit,
                                               steps=', '.join(s.replace('m', 'M', 1) for s in self.a.steps), table=verdict.table(found)).encode())
+        if not verdict.passed(found):
+            print('RESULT INCONCLUSIVE %s, no step has a PASS: %s' % (self.a.run, self.evidence))
+            return 3
         print('RESULT PASS %s, a local pair, not f3: %s' % (self.a.run, self.evidence))
         return 0
 

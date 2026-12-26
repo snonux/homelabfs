@@ -14,11 +14,12 @@ docs/lab/Restart-pair.md binds. Runs as root on Rocky, on stdin, called by resta
   mount RUN V            the hard mount of the NFS6 profile, and one file with fsync
   umount RUN V           one normal umount, with its time; never forced or lazy
   begin RUN NAME V       a writer in the background, until finish. NAME is STEP-KIND; see KINDS
-  finish RUN NAME V      stop it, wait until it has ended, and say what it did
+  finish RUN NAME V      ask it to stop, wait until it has ended, and say what it did. It first makes a few
+                         calls more, so that a call that waited for the server is not its last; may be asked again
   verify RUN NAME V      read back what it wrote, with O_DIRECT where it wrote bytes
   io RUN V               one new call must get EIO
   works RUN V            a file is made, synced, read and removed
-  clock RUN              what time it is here
+  clock RUN              what time it is here, the load, and the CPU time that was stolen from this VM
   leave RUN              M8: a normal reboot, asked for with systemctl
   back RUN               M8: after it: when this VM had ended
 
@@ -52,11 +53,13 @@ OPTIONS = ('vers=3,proto=tcp,port=%d,mountport=%d,mountproto=tcp,nolock,hard,tim
 KINDS = {
     'pulse': (4096, True, 1.0, 1 << 20, 1 << 20),    # M1, M7, M8: a call at least each second
     'sync': (4096, True, 0.05, 1 << 20, 1 << 20),    # M2, M6: success of fsync means durable
-    'plain': (8192, False, 0.04, 1 << 20, 1 << 20),  # M2, M6: nobody syncs, only close does
+    'sync2': (4096, True, 0.05, 1 << 20, 1 << 20),   # M6, second round: the same once more
+    'plain': (8192, False, 0.04, 1 << 20, 1 << 20),  # M2: nobody syncs, only close does
     'flood': (32768, False, 0.1, 512, 1 << 20),      # M6, M8: a backlog of dirty pages, 16 MiB
     'names': (0, False, 0.02, 0, 100000),            # M3: O_EXCL, O_CREAT and mkdir in turn
 }
 FINISH_S, CALL_S = 300, 120
+AFTER = 3  # so many calls a writer begins after it was asked to stop
 PIECE = 1 << 20
 
 
@@ -200,6 +203,7 @@ class Writer:
         self.log = open(p.file(name, v, 'log'), 'x', buffering=1)
         self.stop = p.file(name, v, 'stop')
         self.done, self.errors, self.exists = 0, 0, 0
+        self.after, self.end = AFTER, None
 
     def note(self, i, begun, said):
         """A line for each record: its number, when its call began, how long it took, what came."""
@@ -209,10 +213,17 @@ class Writer:
         self.exists += said == 'mkdir-EEXIST'
         self.errors += said not in ('ok', 'mkdir-EEXIST')
 
+    def more(self, i):
+        """Whether record i is to be written. When "stop" is seen, the call before may have waited for
+        the server until now; only the ones that begin from here on show that it answers again."""
+        if self.end is None and os.path.exists(self.stop):
+            self.end = i + self.after
+        return i < self.most and (self.end is None or i < self.end)
+
     def data(self):
         fd = os.open('%s/%s' % (self.p.mnt(self.v), self.name), os.O_WRONLY | os.O_CREAT, 0o600)
         i = 0
-        while i < self.most and not os.path.exists(self.stop):
+        while self.more(i):
             begun, said = time.time(), 'ok'
             try:
                 if os.pwrite(fd, record(self.p, self.name, self.v, i), i % self.around * self.size) != self.size:
@@ -224,17 +235,18 @@ class Writer:
             self.note(i, begun, said)
             i += 1
             time.sleep(self.pause)
-        begun = time.time()
+        begun, said = time.time(), 'ok'
         try:
             os.close(fd)  # here a file that nobody synced becomes durable, or says that it is not
         except OSError as e:
             self.errors += 1  # summary says it too: for a writer without fsync it is the only word
-            self.log.write('close %.3f %.3f %s\n' % (begun, time.time() - begun, name_of(e)))
+            said = name_of(e)
+        self.log.write('close %.3f %.3f %s\n' % (begun, time.time() - begun, said))
 
     def names(self):
         os.mkdir('%s/%s' % (self.p.mnt(self.v), self.name))
         i = 0
-        while i < self.most and not os.path.exists(self.stop):
+        while self.more(i):
             path = '%s/%s/%06d' % (self.p.mnt(self.v), self.name, i)
             begun, said = time.time(), 'ok'
             try:
@@ -289,15 +301,15 @@ def noted(p, name, v):
     return [(int(x[0]), float(x[1]), float(x[2]), x[3]) for x in lines if x[0] != 'close']
 
 
-def close_error(p, name, v):
-    """[(when, errno's name)] if the close of the file failed."""
+def closed(p, name, v):
+    """[(when, how long it took, what came)] of the close of the file; "names" has none."""
     with open(p.file(name, v, 'log')) as f:
-        return [(float(x[1]), x[3]) for x in map(str.split, f) if x[0] == 'close' and len(x) == 4]
+        return [(float(x[1]), float(x[2]), x[3]) for x in map(str.split, f) if x[0] == 'close' and len(x) == 4]
 
 
 def finish(p, name, v):
     seen = len(noted(p, name, v))
-    with open(p.file(name, v, 'stop'), 'x'):
+    with open(p.file(name, v, 'stop'), 'a'):
         pass
     end = time.monotonic() + FINISH_S
     while not os.path.exists(p.file(name, v, 'done')):
@@ -319,11 +331,17 @@ def summary(p, name, v, seen):
     slow = sorted(all_, key=lambda x: -x[2])[:15]
     for i, begun, took, said in sorted(slow):
         say('SLOW %d %.3f %.3f %s' % (i, begun, took, said))
+    say_errors(all_)
+    for begun, took, said in closed(p, name, v):
+        say('READ close %.3f' % took)
+        if said != 'ok':
+            say('ERROR close-%s 1 from %.3f to %.3f' % (said, begun, begun))
+
+
+def say_errors(all_):
     for said in sorted({x[3] for x in all_} - {'ok'}):
         with_it = [x for x in all_ if x[3] == said]
         say('ERROR %s %d from %.3f to %.3f' % (said, len(with_it), with_it[0][1], with_it[-1][1]))
-    for begun, said in close_error(p, name, v):
-        say('ERROR close-%s 1 from %.3f to %.3f' % (said, begun, begun))
 
 
 # --- what is there --------------------------------------------------------------------------------
@@ -355,7 +373,18 @@ def wanted(p, name, v):
     return last
 
 
+def say_log(all_):
+    """What the log itself is worth: its errors, when the first of them came, and how many numbers are not in it."""
+    wrong = [x for x in all_ if x[3] not in ('ok', 'mkdir-EEXIST')]
+    say('READ errors', len(wrong))
+    if wrong:
+        say('READ first_error %.3f' % min(begun + took for _, begun, took, _ in wrong))
+    say_errors(all_)
+    say('READ holes', max(x[0] for x in all_) + 1 - len({x[0] for x in all_}))
+
+
 def verify(p, name, v):
+    say_log(noted(p, name, v))
     size = kind_of(name)[0]
     if not size:
         return verify_names(p, name, v)
@@ -434,6 +463,10 @@ def guards():
 
 
 def clock(_):
+    with open('/proc/loadavg') as f:
+        say('LOAD', f.read().split()[0])
+    with open('/proc/stat') as f:
+        say('STOLEN %.2f' % (int(f.readline().split()[8]) / os.sysconf('SC_CLK_TCK')))
     say('CLOCK %.3f' % time.time())
 
 
@@ -517,6 +550,9 @@ def main(argv):
         return facts(p)
     if action not in ('setup', 'clock'):
         p.ours()
+    if action != 'clock':
+        say('READ run', run)
+        say('READ at %.3f' % time.time())
     try:
         ACTIONS[action][0](p, *args)
     except Exception as e:

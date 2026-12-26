@@ -48,7 +48,7 @@ class World:
 
     def __init__(self, fault=None):
         self.now, self.pid, self.killed, self.fault, self.sent = 1000.0, 100, None, fault or {}, []
-        self.began, self.gaps, self.apart = {}, [], 0.0
+        self.began, self.gaps, self.apart, self.load = {}, [], 0.0, 0
 
     def sleep(self, seconds):
         self.now += seconds
@@ -103,8 +103,8 @@ class World:
             return self.left(0 if self.killed['verdict'] == 'refused' else 1)
         if action == 'hup':
             self.killed = None
-            return [self.state('serving', self.new_pid()), *self.left(1)]
-        return []
+            return [self.state('serving', self.new_pid()), 'READ old_pid %d' % self.pid, *self.left(1)]
+        return ['READ old_pid %d' % self.pid] if action == 'up' else []
 
     def kill(self):
         out = ['READ old_pid %d' % self.pid, 'READ killed ' + self.after(10)]
@@ -125,7 +125,7 @@ class World:
         if action == 'verify':
             begun = self.began[args[0]]
             return ['READ first ' + begun, 'READ last %.3f' % self.gaps[-1][0], 'READ records %d' % (512 if 'flood' in args[0] else 600),
-                    'READ missing 0', 'READ wrong 0', 'READ twice 0']
+                    'READ missing 0', 'READ wrong 0', 'READ twice 0', 'READ holes 0', 'READ errors %d' % (5 if args[0] == 'm7-pulse' else 0)]
         if action == 'umount':
             return ['READ umount 0.30']
         if action == 'io':
@@ -139,10 +139,10 @@ class World:
     def finish(self, name):
         """What a writer did since begin. The one on volume b had no gap."""
         begun, errors = self.began[name], ['ERROR EIO 5 from 1.000 to 2.000'] if name == 'm7-pulse' else []
-        gaps = [g for g in self.gaps if g[0] > float(begun)] if name not in ('m6-sync', 'm6-plain') else []
+        gaps = [g for g in self.gaps if g[0] > float(begun)] if name not in ('m6-sync', 'm6-sync2') else []
         slow = ['SLOW %d %.3f %.3f ok' % (i, a + 0.2, b - a + 2) for i, (a, b) in enumerate(gaps)] + ['SLOW 99 %s 0.100 ok' % begun]
         return ['READ done 600', 'READ errors %d' % (5 * len(errors)), 'READ exists 0', 'READ ended yes', 'READ before_stop 400',
-                'READ first ' + begun, 'READ last ' + self.after(10), *slow, *errors]
+                'READ first ' + begun, 'READ last ' + self.after(10), *slow, *errors, *([] if 'names' in name else ['READ close 0.100'])]
 
     def answer(self, who, command, _stdin, _limit=0):
         """What Drive.send gives."""
@@ -160,7 +160,8 @@ class World:
         if action == 'facts':
             return 0, b'CLOCK 1.0\n'
         if action == 'clock':
-            return 0, b'CLOCK %.3f\n' % (self.now + (self.apart if who == 'rocky' else 0))
+            self.load += 1
+            return 0, b'LOAD %.2f\nSTOLEN %.2f\nCLOCK %.3f\n' % (self.load, self.load / 10, self.now + (self.apart if who == 'rocky' else 0))
         if action in ('config', 'guest-files', 'log'):
             return 0, b'PLAYED SECRET' if action == 'guest-files' else b'{}'
         status, lines = self.fault.get(label, self.fault.get(action, lambda lines: (0, lines)))(self.part(who, action, args))
@@ -168,7 +169,8 @@ class World:
         return status, '\n'.join([*lines, end, '']).encode()
 
     def part(self, who, action, args):
-        return (['READ boot 900'] + self.freebsd(action, args)) if who == 'freebsd' else self.rocky(action, args)
+        head = ['READ run ' + RUN, 'READ at ' + self.after(0.01)]
+        return head + (['READ boot 900'] + self.freebsd(action, args) if who == 'freebsd' else self.rocky(action, args))
 
 
 class Run:
@@ -316,6 +318,30 @@ class Passes(unittest.TestCase):
         path.write_text(text.replace('end 0.00\n', ''))
         self.assertEqual(verdict.judge(to)['m8'][0], 'FAIL')
 
+    def test_errors_of_m8_that_came_with_the_io_are_right(self):
+        """The writer may still have lived when the export answered."""
+        t = next(t for t in verdict.plan(['m8']) if t.action == 'verify')
+        found = self.planted(self.copy(), t, r'errors 0', 'errors 2\nREAD first_error 99999.0\nERROR EIO 2 from 1 to 2')
+        self.assertEqual((found[0], '2 calls got an error' in found[2]), ('PASS', True), found)
+
+    def test_the_load_stands_beside_the_numbers(self):
+        """Also of a step that failed, and what nobody could read is unknown and no fault."""
+        to = self.copy()
+        path = to / 'load.txt'
+        self.assertEqual([x.split()[0] for x in path.read_text().splitlines()], [*verdict.STEPS, 'end'])
+        path.write_text('m2 laptop.load=1.00 laptop.vms_waited=5.00 freebsd.load=0.10 rocky.load=0.20 rocky.stolen=1.00\n'
+                        'm3 laptop.load=9.00 laptop.vms_waited=45.00 freebsd.load=3.10 rocky.load=2.20 rocky.stolen=31.00\nend rocky.stolen=3\n')
+        t = next(t for t in verdict.plan(['m2']) if t.action == 'umount')
+        self.planted(to, t, r'^READ umount \S+', 'READ umount 15.01')
+        (to / (t.label + '.txt')).write_text((to / (t.label + '.txt')).read_text().replace('umount 0.30', 'umount 15.01'))
+        rows = dict(re.findall(r'(?m)^\| (M\w+) \| (.*) \|$', verdict.table(verdict.judge(to))))
+        for text in ('FAIL', 'took 15.0 s', 'load laptop 1.0 to 9.0, freebsd 0.1 to 3.1, rocky 0.2 to 2.2', 'stolen from rocky 30.0 s', 'waited for a CPU of the laptop 40.0 s'):
+            self.assertIn(text, rows['M2'])
+        self.assertIn('stolen from rocky unknown', rows['M3'])
+        self.assertTrue(rows['M3'].startswith('PASS'))
+        path.unlink()
+        self.assertEqual(verdict.judge(to)['m3'][0], 'PASS')
+
     def test_every_reading_is_needed(self):
         to = self.copy()
         for step in verdict.STEPS:
@@ -326,6 +352,8 @@ class Passes(unittest.TestCase):
                 text = path.read_text()
                 for line in re.findall(r'^(?:READ|KILLED) .*\n', text, re.M):
                     if line.split()[1] in OPTIONAL or t.action == 'verify' and step != 'm8' and line.split()[1] in ('first', 'last') or t.action == 'fence' and ' killed ' in line:
+                        continue
+                    if t.action in ('up', 'hup') and ' old_pid ' in line and step != 'm4':
                         continue
                     path.write_text(text.replace(line, ''))
                     with self.subTest(label=t.label, line=line):
@@ -370,10 +398,20 @@ MUTATIONS = (
     ('m2', 'hup', 0, r'spent 0', 'spent 1', 'alarm'),
     ('m3', 'finish', 0, r'^RESULT', 'ERROR EEXIST 1 from 1 to 2\nRESULT', 'got an error'),
     ('m3', 'verify', 0, r'twice 0', 'twice 1', '1 are there twice'),
+    ('m2', 'look', 0, r'^READ run \S+', 'READ run restart-pair-20270105-r2', 'is of another run'),
+    ('m3', 'mount', 0, r'^READ run \S+', 'READ run restart-pair-20260101-r9', 'is of another run'),
+    ('m2', 'look', 0, r'^READ at \S+', 'READ at 5', 'did not begin after the turn before'),
+    ('m2', 'umount', 0, r'^READ at \S+', 'READ at 5', 'did not begin after the turn before'),
+    ('m2', 'finish', 0, r'^SLOW 0 (\S+) \S+', r'SLOW 0 \1 90.0', 'came back only 87.2 s after the gap'),
+    ('m2', 'verify', 0, r'holes 0', 'holes 2', 'no line for 2 records'),
+    ('m2', 'verify', 0, r'errors 0', 'errors 2', 'has other errors'),
+    ('m3', 'hup', 0, r'^KILLED none', 'KILLED {}', 'killed.json is not'),
 )
 MUTATIONS += (
     ('m4', 'umount', 7, r'0\.30', '15.20', 'umount took'),
     ('m4', 'kill', 19, r'^LOG .*\n', '', 'not one start'),
+    ('m4', 'kill', 9, r'^READ old_pid \d+', 'READ old_pid 5', 'did not kill the daemon that m4-0'),
+    ('m4', 'up', 0, r'^READ old_pid \d+', 'READ old_pid 5', 'did not kill the daemon that m4-0'),
     ('m4', 'hup', 20, r'spent 0', 'spent 1', 'alarm'),
     ('m4a', 'fence', 0, r'SIGUSR1', 'x', 'SIGUSR1'),
     ('m4a', 'fence', 0, r'^RESULT', 'STATE {"supervisor":"serving"}\nRESULT', 'before it served'),
@@ -385,6 +423,9 @@ MUTATIONS += (
     ('m6', 'finish', 2, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
     ('m6', 'finish', 1, r'^SLOW 0 .*\n', '', 'no call of the writer waited'),
     ('m6', 'finish', 0, r'^SLOW 99 (\S+) \S+', r'SLOW 99 \1 61.0', 'stood still'),
+    ('m6', 'finish', 0, r'^READ close \S+', 'READ close 70.0', 'stood still'),
+    ('m6', 'finish', 2, r'^READ close \S+', 'READ close 70.0', 'stood still'),
+    ('m6', 'finish', 2, r'^SLOW 99 (\S+) \S+', r'SLOW 99 \1 61.0', 'stood still'),
     ('m6', 'verify', 1, r'records 512', 'records 500', 'not all of its 512'),
     ('m6', 'umount', 3, r'0\.30', '15.20', 'umount took'),
     ('m7', 'finish', 0, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
@@ -404,6 +445,10 @@ MUTATIONS += (
     ('m8', 'back', 0, r'^READ asked \S+', 'READ asked 99', 'not asked to reboot inside'),
     ('m8', 'verify', 0, r'^READ last \S+', 'READ last 99', 'did not write until the kill'),
     ('m8', 'umount', 0, r'0\.30', '15.20', 'umount took'),
+    ('m8', 'verify', 0, r'errors 0', 'errors 5\nREAD first_error 1100.0\nERROR EIO 5 from 1 to 2', 'an error before the kill'),
+    ('m8', 'verify', 0, r'errors 0', 'errors 5\nREAD first_error 99999.0\nERROR ESTALE 5 from 1 to 2', 'or not EIO'),
+    ('m8', 'verify', 0, r'errors 0', 'errors 5\nERROR EIO 5 from 1 to 2', 'no reading first_error'),
+    ('m8', 'verify', 0, r'holes 0', 'holes 14', 'no line for 14'),
     ('m8', 'verify', 0, r'missing 0', 'missing 2', 'are missing'),
 )
 
@@ -425,6 +470,22 @@ class Ends(unittest.TestCase):
                 self.assertFalse((r.evidence / 'README.md').exists())
                 self.assertTrue((r.evidence / 'supervise-a.log').is_file(), 'the logs of a stopped run')
                 self.assertNotIn(('freebsd', 'end'), r.world.sent)
+
+    def test_the_table_says_who_stopped_and_who_never_ran(self):
+        r = Run(type(self), ('m2', 'm3', 'm5'), {'m3-006-kill': lambda lines: (1, [*lines, 'RESULT STOP m3-006-kill: the daemon is not there'])})
+        self.assertEqual(r.go(), 1, r.said)
+        rows = dict(re.findall(r'(?m)^\| (M\w+) \| (.*) \|$', (r.evidence / 'verdict.txt').read_text()))
+        self.assertTrue(rows['M2'].startswith('PASS'), rows)
+        self.assertRegex(rows['M3'], r'^FAIL \| m3-006-kill: RESULT STOP m3-006-kill')
+        self.assertEqual(rows['M5'], 'not run | ')
+        self.assertEqual([x.split()[0] for x in (r.evidence / 'load.txt').read_text().splitlines()], ['m2', 'm3', 'stop'])
+        self.assertNotIn('unknown to', rows['M3'], 'the load at the stop')
+
+    def test_m7_alone_is_inconclusive(self):
+        r = Run(type(self), ('m7',))
+        self.assertEqual((r.go(), 'RESULT INCONCLUSIVE' in r.said), (3, True), r.said)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verdict.main([str(r.evidence)]), 3)
 
     def test_clocks_that_drift_end_the_run(self):
         r = Run(type(self), ('m2', 'm5'), {'down': lambda lines: (setattr(r.world, 'apart', 2.5), (0, lines))[1]})
@@ -475,6 +536,18 @@ class Ends(unittest.TestCase):
         r.argv[r.argv.index('--rocky') + 1] = 'ssh -F /home/f3x/rocky.cfg -p 2342 root@127.0.0.1'
         self.assertEqual(r.go('--facts'), 0, r.said)
 
+    def test_no_jump_host_in_any_spelling(self):
+        for prefix in ('ssh -J x root@pair', 'ssh -Jx pair', 'ssh -vJx pair', 'ssh pair -Jx', 'ssh -p 2341 pair -J x', 'ssh -W pair:22 x', 'ssh -Wpair:22 x', 'ssh -o ProxyJump=x pair',
+                       'ssh -oproxyjump=x pair', 'ssh -o "ProxyJump x" pair', "ssh -o 'ProxyCommand nc x 22' pair", '/usr/bin/ssh -4oProxyCommand=nc pair', 'env A=b ssh -Jx pair'):
+            with self.subTest(prefix=prefix), self.assertRaisesRegex(drive.Refused, 'jump host'), mock.patch.object(drive.subprocess, 'run', side_effect=AssertionError('it ran')):
+                drive.no_jump(shlex.split(prefix))
+        said = 'host pair\nhostname 127.0.0.1\nproxycommand none\n'
+        for more, wrong in (('', None), ('proxyjump x\n', 'jump host'), ('proxycommand nc x 22\n', 'jump host'), ('hostname f3.lan\n', 'is a lab host')):
+            with self.subTest(more=more), mock.patch.object(drive.subprocess, 'run', return_value=argparse.Namespace(stdout=said + more)) as run:
+                with self.assertRaisesRegex(drive.Refused, wrong) if wrong else contextlib.nullcontext():
+                    drive.no_jump(['ssh', '-F', 'x', '-p', '2341', 'root@127.0.0.1'])
+                self.assertEqual(run.call_args[0][0], ['ssh', '-G', '-F', 'x', '-p', '2341', 'root@127.0.0.1'])
+
     def test_facts_only_look(self):
         r = Run(type(self))
         self.assertEqual((r.go('--facts'), r.world.sent, r.evidence.exists()), (0, [('freebsd', 'facts'), ('rocky', 'facts')], False), r.said)
@@ -518,7 +591,7 @@ class Writers(unittest.TestCase):
     def write(self, name, records):
         """A writer that is stopped after so many records, by a clock that no machine can slow down."""
         w, stop = rocky.Writer(self.p, name, 'a'), iter([False] * records)
-        w.pause = 0
+        w.pause = w.after = 0
         with mock.patch.object(rocky.os.path, 'exists', lambda _: next(stop, True)):
             w.run()
         rocky.summary(self.p, name, 'a', records)
@@ -555,7 +628,7 @@ class Writers(unittest.TestCase):
 
     def test_names(self):
         path = self.write('m3-names', 30)
-        self.assertEqual(self.verified('m3-names'), {'records': '30', 'missing': '0', 'twice': '0', 'wrong': '0'})
+        self.assertEqual(self.verified('m3-names'), {'records': '30', 'missing': '0', 'twice': '0', 'wrong': '0', 'errors': '0', 'holes': '0'})
         os.rmdir(path + '/000002')
         os.mkdir(path + '/zzz')
         read = self.verified('m3-names')
@@ -570,7 +643,7 @@ class Writers(unittest.TestCase):
                 raise FileExistsError(17, 'played')
         with mock.patch.object(rocky.os, 'mkdir', mkdir):
             w, stop = rocky.Writer(self.p, 'm3-names', 'a'), iter([False] * 6)
-            w.pause = 0
+            w.pause = w.after = 0
             with mock.patch.object(rocky.os.path, 'exists', lambda _: next(stop, True)):
                 w.run()
         self.assertEqual((w.done, w.exists, w.errors), (5, 1, 0))
@@ -584,7 +657,7 @@ class Writers(unittest.TestCase):
             real(fd)
             raise OSError(5, 'played')
         w, stop = rocky.Writer(self.p, 'm2-plain', 'a'), iter([False] * 5)
-        w.pause = 0
+        w.pause = w.after = 0
         with mock.patch.object(rocky.os.path, 'exists', lambda _: next(stop, True)), mock.patch.object(rocky.os, 'close', close):
             w.run()
         rocky.summary(self.p, 'm2-plain', 'a', 5)
@@ -603,6 +676,25 @@ class Writers(unittest.TestCase):
             os.close(w)  # the child reads the end of the pipe, and ends
             os.close(r)
             os.wait()
+
+    def test_a_writer_goes_on_a_little_after_stop(self):
+        """So its last calls began after the one that waited; and it may be asked to stop twice."""
+        w, asked = rocky.Writer(self.p, 'm2-sync', 'a'), iter([False] * 4)
+        w.pause = 0
+        with mock.patch.object(rocky.os.path, 'exists', lambda _: next(asked, True)):
+            w.run()
+        self.assertEqual(w.done, 4 + rocky.AFTER)
+        for _ in range(2):
+            rocky.finish(self.p, 'm2-sync', 'a')
+            self.assertEqual(self.said()[0]['done'], '7')
+
+    def test_each_file_names_its_run_and_its_time(self):
+        self.write('m2-sync', 5)
+        self.assertEqual(rocky.main(['verify', RUN, 'm2-sync', 'a']), 0)
+        read, text = self.said()
+        self.assertEqual((read['run'], text.splitlines()[1].split()[1]), (RUN, 'at'))
+        self.assertEqual(rocky.main(['clock', RUN]), 0)
+        self.assertRegex(self.said()[1], r'^LOAD [0-9.]+\nSTOLEN [0-9.]+\nCLOCK [0-9.]+\nRESULT OK clock\n$')
 
     def test_works_and_io(self):
         rocky.works(self.p, 'a')
@@ -756,6 +848,49 @@ class FreeBSD(unittest.TestCase):
         for label in ('x', 'y'):
             self.assertEqual(self.script('do', RUN, label, 'alone', 'a', **plays), 0, self.said)
         self.assertEqual(roles.read_text(), 'claim\n')
+
+    def test_the_alarm_is_read_until_it_has_the_value(self):
+        """The file follows the state. After the limit the reading is what it says, right or wrong."""
+        for late, spent in ((3, '1'), (999, '0')):
+            with self.subTest(late=late):
+                shutil.rmtree(self.t / 'var/tmp', ignore_errors=True)
+                d, clock = self.made(), self.t / ('clock-%d' % late)
+                for folder in ('log', 'root/metrics', 'root/lab-a/csi'):
+                    (d / folder).mkdir(parents=True)
+                (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+                (d / 'root/lab-a/config.json').write_text('"volume_id": "abc-1"\n')
+                (d / 'root/lab-a/csi/killed.json').write_text('{"verdict":"restarted"}\n')
+                for name, text in (('log/state-a.log', ''), ('log/supervise-a.log', ''), ('supervise-a.pid', '4100001\n'), ('killed-a', '0 0\n')):
+                    (d / name).write_text(text)
+                series = 'homelabfs_supervisor_restart_spent{volume="abc-1"} %d'
+                metrics = d / 'root/metrics/x-abc-1.prom'
+                metrics.write_text(series % 0 + '\n')
+                plays = {'date': 'echo x >>%s; n=$(wc -l <%s); [ $n -lt %d ] || echo \'%s\' >%s; echo $((1000 + n))' % (clock, clock, late, series % 1, metrics), 'sleep': ':',
+                         'ps': 'echo 4100001 1 7 0 /bin/homelabfs nfs-supervise --config /lab-a/config.json', 'jls': 'case "$*" in *path) echo %s ;; *) echo 7 ;; esac' % (d / 'root')}
+                self.assertEqual(self.script('do', RUN, 'x', 'look', 'a', **plays), 0, self.said)
+                self.assertIn('READ spent %s\n' % spent, self.said)
+
+    def test_only_a_rescue_of_this_run_is_ended(self):
+        d = self.made()
+        for line, status, sent in (('/bin/homelabfs nfs-serve --refuse-all --config /lab-a/config.json', 0, ['-TERM 4100001']), ('/bin/homelabfs nfs-serve --config /lab-a/config.json', 1, [])):
+            with self.subTest(line=line):
+                did = self.t / ('did-%d' % status)
+                self.preamble = 'kill() { echo "$@" >>%s; }\n' % did
+                plays = {'pgrep': 'echo 4100001', 'ps': 'test -e %s || echo 4100001 1 7 0 %s' % (did, line), 'jls': 'case "$*" in *path) echo %s ;; *) echo 7 ;; esac' % (d / 'root')}
+                self.assertEqual(self.script('rescue-end', RUN, 'a', **plays), status, self.said)
+                self.assertEqual(did.read_text().splitlines() if did.exists() else [], sent)
+
+    def test_a_person_may_ask_again_and_nothing_is_overwritten(self):
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        for _ in range(3):
+            self.assertEqual(self.script('do', RUN, 'x-hup', 'hup', 'a'), 1, self.said)
+            self.assertIn('RESULT STOP x-hup: the supervisor is not there', self.said)
+        self.assertEqual(sorted(p.name for p in (d / 'evidence').iterdir()), ['begin.txt', 'x-hup-2.txt', 'x-hup-3.txt', 'x-hup.txt'])
+
+    def test_no_end_without_a_begin(self):
+        self.made()
+        self.assertEqual((self.script('do', RUN, 'end', 'end', '-'), 'begin did not run' in self.said), (2, True), self.said)
 
     def test_the_end_touches_no_other_jail(self):
         d = self.made()

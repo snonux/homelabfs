@@ -11,10 +11,12 @@
 #   begin RUN              the jail, two volumes a and b, a claim store for each
 #   guest-files RUN V      the client's files of volume V as a tar, a key among them
 #   config RUN V           the daemon's configuration
-#   clock RUN              what time it is here
+#   clock RUN              what time it is here, and the load; FreeBSD does not count stolen CPU time
 #   log RUN NAME           a whole log: state-V, supervise-V, alone-V
 #   rescue RUN V           BY HAND ONLY, if nobody answers and Rocky has a mount: IO for all calls
-#   do RUN LABEL WHAT [ARGS]   one part of a step; writes $DIR/evidence/LABEL.txt, once:
+#   rescue-end RUN V       SIGTERM to that
+#   do RUN LABEL WHAT [ARGS]   one part of a step; writes $DIR/evidence/LABEL.txt, once. Only the end and a
+#                    person's own parts (LABEL x-...) may be asked for again; each gets a file of its own:
 #     alone V        nfs-serve without a supervisor       alone-end V   SIGTERM to it
 #     gap V SECONDS  stop it; nobody listens for so long; start it; when the first call comes
 #     up V           nfs-supervise with its daemon        down V        SIGTERM to it: an accepted stop
@@ -25,7 +27,8 @@
 #                    the new daemon is held with SIGSTOP until then, so that it cannot serve before
 #     hold V         SIGKILL to the daemon, then SIGSTOP to the new one: nobody answers
 #     release V      SIGCONT to it: it serves             expire V      wait for IO instead
-#     end -          claim stores and jail go; the dataset and the folder stay
+#     end -          claim stores and jail go, also what a begin that stopped has left; the dataset
+#                    and the folder stay
 #
 # NEVER on a lab host: every action refuses a machine that is no VM guest, that has bhyve
 # loaded or VMs of its own, or that has a name of the lab. It makes only what has the run's name,
@@ -161,7 +164,9 @@ begin() {
 	jail -c name="$JAIL" path="$ROOT" host.hostname="$JAIL" ip4.addr="$SERVER,127.0.0.1" persist
 	# Without it the pool is unknown in the jail, and each restart is refused for that.
 	zfs jail "$JAIL" "$DS"
-	echo "READ failmode_in_jail $(jexec "$JAIL" /sbin/zpool get -H -o value failmode "${DS%%/*}")"
+	mode=$(jexec "$JAIL" /sbin/zpool get -H -o value failmode "${DS%%/*}") || mode=unknown
+	echo "READ failmode_in_jail $mode"
+	[ "$mode" = wait ] || stop "in the jail failmode is '$mode', not wait: every restart would be refused"
 	for v in a b; do
 		volume "$v"
 		role prepare-restart
@@ -243,10 +248,14 @@ verdict() {
 left() {
 	echo "READ daemons $(count_daemons)"
 	if [ -e "$KILLEDJSON" ]; then echo "KILLED $(tr -d '\n' <"$KILLEDJSON")"; else echo 'KILLED none'; fi
-	sleep 1 # the textfile follows the state
-	echo "READ spent $(sed -n 's/^homelabfs_supervisor_restart_spent{.*} \([0-9]*\)$/\1/p' "$ROOT"/metrics/*"$(id_of)"*)"
+	# The alarm's file follows the state. What it says when the time is over is the reading, right or wrong.
+	if [ -e "$KILLEDJSON" ]; then want=1; else want=0; fi
+	until_true 15 alarm_is "$want" || true
+	echo "READ spent $(alarm)"
 	since
 }
+alarm() { sed -n 's/^homelabfs_supervisor_restart_spent{.*} \([0-9]*\)$/\1/p' "$ROOT"/metrics/*"$(id_of)"*; }
+alarm_is() { [ "$(alarm)" = "$1" ]; }
 id_of() { sed -n 's/.*"volume_id": "\([0-9a-f-]*\)".*/\1/p' "$ROOT$CONFIG"; }
 kill_daemon() {
 	both
@@ -315,6 +324,8 @@ gap() {
 	first=$DIR/evidence/$LABEL.call
 	tcpdump -i "$(interface)" -n -tt -l -c 1 "src host $CLIENT and dst port $PORT and tcp[13] & 8 != 0" >"$first" 2>/dev/null </dev/null &
 	dump=$!
+	# However this part ends: tcpdump would else wait for one more packet, perhaps for ever.
+	trap 'kill "$dump" 2>/dev/null || true' EXIT
 	while [ $(($(now) - from)) -lt "$1" ]; do sleep 0.2; done
 	echo "READ started $(fine)"
 	start_alone
@@ -322,7 +333,6 @@ gap() {
 	echo "READ listens $(fine)"
 	until_true "$CALL_S" test -s "$first" || true
 	echo "READ call $(sed -n '1s/^\([0-9.]*\) .*/\1/p' "$first")"
-	kill "$dump" 2>/dev/null || true
 	until_true 150 is_ready || stop 'the daemon is not ready'
 	echo "READ ready $(fine)"
 }
@@ -407,26 +417,44 @@ down() {
 	echo "READ daemons $(count_daemons)"
 	since
 }
+# finish: what is not there needs no end. So it also clears a begin that stopped half way, and
+# may be asked again after an end that stopped.
 finish() {
-	our_jail || stop "the jail is not this run's"
-	for v in a b; do
-		volume "$v"
-		etcd=$(cat "$DIR/etcd-$V.pid")
-		is_ours "$etcd" - hfs-lab || stop 'the claim store is not there'
-		kill -TERM "$etcd"
-		until_true 60 not_ours "$etcd" - hfs-lab || stop 'the claim store does not end'
-	done
-	! pgrep -j "$JAIL" >/dev/null || stop 'something is left in the jail'
-	jail -r "$JAIL"
-	umount "$ROOT/dev"
+	if our_jail; then
+		for v in a b; do
+			volume "$v"
+			etcd=$(cat "$DIR/etcd-$V.pid" 2>/dev/null) || continue
+			is_ours "$etcd" - hfs-lab || continue
+			kill -TERM "$etcd"
+			until_true 60 not_ours "$etcd" - hfs-lab || stop 'the claim store does not end'
+		done
+		if pgrep -j "$JAIL" >/dev/null; then
+			ps -ww -o pid= -o args= -J "$JAIL" | sed 's/^/LEFT /'
+			stop 'something is left in the jail'
+		fi
+		jail -r "$JAIL"
+	elif jls -j "$JAIL" jid >/dev/null 2>&1; then
+		stop "the jail is not this run's"
+	fi
+	if mount -p | awk -v d="$ROOT/dev" '$2 == d {found = 1} END {exit !found}'; then umount "$ROOT/dev"; fi
 }
 # rescue: not part of a run. Hard mounts get IO, and can then be unmounted.
 rescue() {
 	! listening "$PORT" || refuse "somebody listens on port $PORT already"
 	jexec "$JAIL" /bin/homelabfs nfs-serve --refuse-all --config "$CONFIG" --disposable-validation
 }
+# rescue_end: to end the ssh of "rescue" does not end the program in the VM.
+rescue_end() {
+	pid=$(pgrep -j "$JAIL" -f "nfs-serve --refuse-all --config $CONFIG" | head -n 1)
+	is_ours "$pid" - homelabfs nfs-serve --refuse-all --config "$CONFIG" || stop 'no rescue runs'
+	kill -TERM "$pid"
+	until_true 60 not_ours "$pid" - homelabfs nfs-serve --refuse-all || stop 'the rescue does not end'
+	echo "RESULT OK rescue-end $V"
+}
 
 part() {
+	echo "READ run $RUN"
+	echo "READ at $(fine)"
 	boot
 	case $WHAT in
 	begin) begin ;;
@@ -450,6 +478,12 @@ part() {
 once() {
 	match "$LABEL" '[a-z][a-z0-9-]{0,30}' || refuse "label $LABEL"
 	file=$DIR/evidence/$LABEL.txt
+	case $LABEL in
+	end | x-*)
+		n=1
+		while [ -e "$file" ]; do n=$((n + 1)) file=$DIR/evidence/$LABEL-$n.txt; done
+		;;
+	esac
 	[ ! -e "$file" ] || refuse "$LABEL ran already: nothing is repeated"
 	set +e
 	(set -e; part "$@") >"$file" 2>&1
@@ -461,8 +495,12 @@ once() {
 }
 steps() {
 	[ $# -ge 3 ] || refuse 'do RUN LABEL WHAT V'
-	[ "$(tail -n 1 "$DIR/evidence/begin.txt" 2>/dev/null)" = 'RESULT OK begin' ] || refuse 'begin did not end well'
 	LABEL=$1 WHAT=$2 v=$3
+	if [ "$WHAT" = end ]; then
+		[ -e "$DIR/evidence/begin.txt" ] || refuse 'begin did not run: there is nothing to end'
+	else
+		[ "$(tail -n 1 "$DIR/evidence/begin.txt" 2>/dev/null)" = 'RESULT OK begin' ] || refuse 'begin did not end well'
+	fi
 	shift 3
 	case $WHAT in
 	end) [ "$v" = - ] || refuse 'end takes no volume' ;;
@@ -480,7 +518,7 @@ main() {
 	DIR=$P/var/tmp/hfs-$RUN
 	ROOT=$DIR/root
 	case $action in
-	facts | setup | guest-files | config | log | rescue) want=1 ;;
+	facts | setup | guest-files | config | log | rescue | rescue-end) want=1 ;;
 	install) want=2 ;;
 	begin | clock) want=0 ;;
 	do) want=$# ;;
@@ -494,10 +532,14 @@ main() {
 	install) install "$1" "$2" ;;
 	begin) ours; LABEL=begin WHAT=begin; once ;;
 	guest-files) ours; volume "$1"; tar -c -f - -C "$ROOT$LAB" guest ;;
-	clock) echo "CLOCK $(fine)" ;;
+	clock)
+		echo "LOAD $(sysctl -n vm.loadavg | awk '{print $2}')"
+		echo "CLOCK $(fine)"
+		;;
 	config) ours; volume "$1"; cat "$ROOT$CONFIG" ;;
 	log) match "$1" '(state|supervise|alone)-[ab]' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
 	rescue) ours; volume "$1"; rescue ;;
+	rescue-end) ours; volume "$1"; LABEL=rescue-end; rescue_end ;;
 	do) ours; steps "$@" ;;
 	esac
 	exit "$BAD"
