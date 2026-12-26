@@ -1,11 +1,14 @@
 package normalnode
 
 import (
+	"context"
 	"fmt"
+	"path"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -46,5 +49,99 @@ func TestReplicaReceivesClaimArtifacts(t *testing.T) {
 				t.Error("credited a cut despite damaged claims")
 			}
 		})
+	}
+}
+
+// A second policy with the same cuts but another checkpoint identity
+// supersedes the first stage, including its indirect claim directories.
+func TestReplicaRetiresClaimArtifacts(t *testing.T) {
+	ctx := t.Context()
+	f := reviewRoomSetup(t, 5741)
+	if _, err := f.r.AdvanceResync(ctx, f.rs); err != nil {
+		t.Fatal(err)
+	}
+	a := *f.b.authority
+	old, m, ok, err := receiver.InstalledManifest(ctx, f.own, a)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	files := diskFiles(t, f.own)
+	data := files[f.root]
+	arts, err := readHolderFiles(ctx, f.own, m, data, func(ref record.ArtifactRef) string {
+		return path.Join(path.Dir(f.root), ref.Name)
+	})
+	if err != nil || len(arts) < 2 {
+		t.Fatal("need the baseline and its separate claims", err)
+	}
+	m.Checkpoint[0] ^= 1
+	raw, err := record.EncodeClosureCheckpoint(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := receiver.NewStageHolder(raw, arts)
+	if err != nil || h.Checkpoint() == old {
+		t.Fatal(err)
+	}
+	f.rs.Policy = successorPolicyForClaimTest(t, f.rs.Policy, h.Checkpoint())
+	f.rs.Holders = []receiver.StageSource{h}
+	if _, err := f.r.AdvanceResync(ctx, f.rs); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := f.r.RetireResync(ctx)
+	if err != nil || stats.Stages != 1 || len(stats.Kept) != 0 || exists(f.own, f.root) {
+		t.Fatalf("retirement %+v: %v", stats, err)
+	}
+	checkReplicaClaimSource(t, f, h.Checkpoint())
+}
+
+func successorPolicyForClaimTest(t *testing.T, policy []byte, d record.Hash) []byte {
+	t.Helper()
+	prev, err := record.NormalReference(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := record.DecodeNormal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := rec.Payload.(record.ReplicaPolicy)
+	pol.Previous = &prev
+	pol.Serial++
+	pol.Checkpoint = &d
+	rec.Payload = pol
+	rec.Sequence++
+	rec.Operation[0] ^= 1
+	raw, err := record.EncodeNormal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func checkReplicaClaimSource(t *testing.T, f roomCheckFixture, d record.Hash) {
+	t.Helper()
+	ctx := t.Context()
+	h, m, err := gatedHolder(ctx, f.own, *f.b.authority)
+	if err != nil || h == nil || h.Checkpoint() != d {
+		t.Fatal("replica cannot serve the surviving checkpoint", err)
+	}
+	read := func(ctx context.Context, ref record.ArtifactRef) ([]byte, error) {
+		req := receiver.StageRequest{Checkpoint: d, Part: receiver.PartChunk, Artifact: ref.Name, Count: 1}
+		parts, err := h.Fetch(ctx, req)
+		if err != nil || len(parts) != 1 || parts[0].Code != receiver.StageOK || uint64(len(parts[0].Data)) != ref.Length {
+			return nil, fmt.Errorf("cannot fetch %q in one piece: %v", ref.Name, err)
+		}
+		return parts[0].Data, nil
+	}
+	image, err := read(ctx, m.Baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := baseline.Decode(m, image)
+	if err != nil || !base.Ranged() {
+		t.Fatal("want separate claims", err)
+	}
+	if err := base.ClaimsFrom(read).CheckClaims(ctx, &baseline.Decoded{}); err != nil {
+		t.Fatal(err)
 	}
 }
