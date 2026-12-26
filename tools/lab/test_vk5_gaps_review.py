@@ -23,6 +23,10 @@ gap = unittest.expectedFailure
 RUN, NAME = tw.RUN, tw.NAME
 
 
+def setUpModule():
+    fifth.setUpModule()
+
+
 class Cures(tw.Real):
     """The real nfs7-serve.sh, its dead-man at 6 s and a look each 0.2 s."""
 
