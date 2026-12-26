@@ -234,7 +234,7 @@ KILLED = (
     ('second-kill.txt', r'^(KILLED \S+-4009-\S+ .*progress) yes', r'\1 no', 'not there with all its files'),
     ('second-kill.txt', r'^(AFTER \S+-400a-\S+ .* files) \d+', r'\1 61', 'as the kill left it'),
     ('second-kill.txt', r'^LOG .*INFO removed .*\n', '', 'older evidence went'),
-    ('second-kill.txt', r'^(LOG .*INFO removed .*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'alone and before the start'),
+    ('second-kill.txt', r'^(LOG .*INFO removed .*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'went alone, and that this began before'),
     ('second-kill.txt', r'^LOG .*stays volume.*\n', '', 'last evidence stays'),
     ('second-kill.txt', r'"old_workspaces_removed":1', '"old_workspaces_removed":0', 'nfs-status does not say'),
     ('second-kill.txt', r'^LOG ', 'LOG homelabfs: x. With remove_old_workspaces 0 workspaces of earlier starts were removed before that\nLOG ', 'another reason than space'),
@@ -297,17 +297,19 @@ class Faults(unittest.TestCase):
     def test_measured(self):
         """The start after two kills is over the limit, or refused once: the data is right, and PASS says what was over."""
         faults = (('slow-second-kill', r'measured: served after up to 2\d s, over 15\. The older evidence was gone up to 8'),
-                  ('late-space', r'measured: REFUSED for want of space after up to 1\d s; the next one, asked for by hand, served after up to \d s, over 15'))
+                  ('late-space', r'measured: REFUSED for want of space after up to 1\d s; the next one, asked for by hand, served after up to \d s, over 15'),
+                  ('cut-removal', r'measured: served after up to 1\d s, within 15\. The 3 s cut the removal'))
         pairs = [Pair(type(self), fault) for fault, _ in faults]
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
             statuses = list(pool.map(Pair.drive, pairs))
         for (fault, text), pair, status in zip(faults, pairs, statuses):
             with self.subTest(fault=fault):
                 self.assertEqual(status, 0, pair.said)
                 self.assertRegex(pair.said, text)
                 self.assertIn('DATA AND EVIDENCE right', pair.said)
-                self.assertIn('not f3; BUT over 15 s, as measured: second-kill', pair.said)
-                self.assertIn('PASS; BUT over 15 s, as measured: second-kill.', (pair.evidence / 'README.md').read_text())
+                over = '; BUT over 15 s, as measured: second-kill' * (fault != 'cut-removal')
+                self.assertIn('not f3%s: ' % over, pair.said)
+                self.assertIn('PASS%s.' % over, (pair.evidence / 'README.md').read_text())
         path = pairs[1].evidence / 'second-kill.txt'
         text = path.read_text()
         for pattern, new, wrong in ((r'^(LEFT .* progress) yes', r'\1 no', 'touched the evidence of the last kill'), (r'^LEFT .*\n', '', 'touched the evidence of the last kill'),

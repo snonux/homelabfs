@@ -22,7 +22,7 @@ def plain(text):
     return re.compile(DAY + text)
 
 
-REMOVED = plain(r'INFO removed a workspace of an earlier start volume=\S+ workspace=(\S+) marker=([A-Z]+) files=\d+ bytes=\d+')
+REMOVED = plain(r'INFO removed a workspace of an earlier start volume=\S+ workspace=(\S+) marker=([A-Z]+) files=\d+ bytes=(\d+)')
 STAYS = plain(r'INFO a workspace of an earlier start stays volume=\S+ workspace=(\S+) reason="it did not stop cleanly: evidence [^"]*"')
 NO_ROOM = re.compile(r'^homelabfs: .*With remove_old_workspaces \d+ workspaces of earlier starts were removed before that')
 SERVES = slog('INFO', 'the daemon serves the export under supervision')
@@ -120,6 +120,11 @@ def removed(lines, before_serving=False):
         if m:
             found[m[1]] = m[2]
     return found
+
+
+def bytes_of(lines, workspace):
+    """How many bytes the files had that went with the workspace's last line: fewer than it had, if an earlier removal was cut."""
+    return next((int(m[3]) for m in map(REMOVED.fullmatch, reversed(lines)) if m and m[1] == workspace), 0)
 
 
 def stays(lines):

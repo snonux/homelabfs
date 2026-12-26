@@ -340,7 +340,9 @@ def space_comes_back(e):
         late = set(logs.removed(step.log)) - set(logs.removed(step.log, before_serving=True))
         if s == 'snapshot' or not late:
             continue
-        want = sum(int(step.spaces['BEFORE'][w]['bytes']) for w in late) - SLACK
+        # Of one whose removal had begun before the start, only the rest is still to come.
+        begun = {w for w, marker in logs.removed(step.log).items() if marker == 'REMOVING'}
+        want = sum(logs.bytes_of(step.log, w) if w in begun else int(step.spaces['BEFORE'][w]['bytes']) for w in late) - SLACK
         least = min([step.number('free_served')] + [int(m[1]) for m in (re.search(r' free (\d+)$', line) for line in step.cpu) if m])
         came = step.number('free_settled') - least
         if came < want:
@@ -516,10 +518,10 @@ def second_kill(e):
         yield 'second-kill: the refused start touched the evidence of the last kill'
     if sum(bool(logs.NO_ROOM.search(x)) for x in step.log) != refused(step):
         yield 'second-kill: a start was refused for another reason than space, or the readings do not have it'
-    markers = ('WORKSPACE', 'REMOVING') if refused(step) else ('WORKSPACE',)
+    # Its removal has 3 s. If they cut it and the room is there all the same, the rest goes beside the daemon, as REMOVING.
     gone = logs.removed(step.log)
-    if list(gone) != [older] or gone[older] not in markers or gone != logs.removed(step.log, before_serving=True):
-        yield 'second-kill: the log does not say that the older evidence went, alone and before the start: %s' % gone
+    if gone != {older: 'REMOVING'} and (gone != {older: 'WORKSPACE'} or gone != logs.removed(step.log, before_serving=True)):
+        yield 'second-kill: the log does not say that the older evidence went alone, and that this began before the start: %s' % gone
     if logs.stays(step.log) != [newer]:
         yield 'second-kill: the log does not say that the last evidence stays'
     # The number is the daemon's own: what the refused one removed is not in it.
@@ -726,7 +728,7 @@ def measured(step):
     if refused(step):
         words += 'REFUSED for want of space after up to %d s; the next one, asked for by hand, ' % (step.number('served_refused') - step.number('asked_refused') + 1)
     words += 'served after up to %d s, ' % start + ('over %d' % READY_S if start > READY_S or refused(step) else 'within %d' % READY_S)
-    return words + ('' if before is None else '. The older evidence was gone up to %.1f s after the first signal' % before)
+    return words + ('. The 3 s cut the removal of the older evidence, and the rest went beside the daemon' if before is None else '. The older evidence was gone up to %.1f s after the first signal' % before)
 
 
 def loads_as(e):

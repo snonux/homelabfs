@@ -47,6 +47,7 @@ FAULTS = {
     'late-look': 'the VM stalls while the daemon of clean-2 starts: the script sees the launch late',
     'no-return': 'the space of what clean-2 removed does not come back before the next step',
     'slow-second-kill': 'the start after two kills takes longer than the limit: measured, no FAIL',
+    'cut-removal': 'after two kills the removal is cut by its time, gives room all the same, and ends beside the daemon',
     'late-space': 'the space of the older evidence comes too late, so the start after two kills is refused, and the next one serves',
     'lost-write': 'a write that was acknowledged before the kill under writes is gone',
     'writes-stop': 'Rocky writes nothing any more, long before the kill',
@@ -116,7 +117,7 @@ class World:
         size = self.size()
         if not size:
             return QUOTA
-        there = sum(p.is_dir() for p in self.spaces().iterdir())
+        there = sum(p.is_dir() and not (p / 'REMOVING').exists() for p in self.spaces().iterdir())
         return RESERVE + 287137 + self.w['more'] - (there - 1) * size - self.w['late'] - self.w['held']
 
     def fill(self, ws):
@@ -201,6 +202,10 @@ class World:
             self.went(ws, 'STOPPED' if (ws / 'STOPPED').exists() else 'WORKSPACE', 6 if self.fault('late-space', 11) else 2)
 
     def on_roomy(self, killed):
+        if killed and self.fault('cut-removal', 11):
+            ws = self.spaces() / killed[0]
+            (ws / 'WORKSPACE').rename(ws / 'REMOVING')
+            return self.later(3, 'roomy', [])
         if killed:
             self.evict(killed)
             self.w['removed'] = len(killed)
@@ -247,6 +252,8 @@ class World:
     def went(self, ws, marker, late=5):
         self.log('INFO removed a workspace of an earlier start volume=%s workspace=%s marker=%s files=%d bytes=%d' % (VOLUME, ws.name, marker, len(list(ws.iterdir())), 100))
         shutil.rmtree(ws)
+        if marker == 'REMOVING':
+            return
         if self.w['snapshot']:
             self.w['held'] += self.size()
             return
@@ -262,6 +269,9 @@ class World:
             newer = [p for p in self.spaces().iterdir() if ws.name < p.name != self.w['own'] and (p / 'WORKSPACE').exists()]
             if self.fault('keeps-old', 2):
                 kept += 1
+            elif (ws / 'REMOVING').exists():
+                self.went(ws, 'REMOVING')
+                removed += 1
             elif stopped or newer or self.w['last_stop'] == 'clean' or self.fault('drops-evidence'):
                 self.went(ws, 'STOPPED' if stopped else 'WORKSPACE')
                 removed += 1

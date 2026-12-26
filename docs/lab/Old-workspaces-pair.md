@@ -86,7 +86,7 @@ Both `facts` have the VM's clock and its own address.
 4. **Old workspaces go:** after each clean restart only the new one is there, and the log names each one that went.
 5. **The evidence of the kill stays as the spec says:** after `kill` the killed workspace is there with its marker `WORKSPACE`, its `progress` and
    all its files, and the log says why. After `clean-4` it is gone, and the log says so.
-   After `first-kill` the same as after `kill`. After `second-kill` the older evidence is gone, before the start and as the only one; the last killed one is
+   After `first-kill` the same as after `kill`. After `second-kill` the older evidence is gone as the only one, and its removal began before the start (it may end beside the daemon, as `REMOVING`, if its 3 s cut it); the last killed one is
    there as the kill left it, also after a start that was refused.
 6. **The snapshot holds the space:** after `snapshot` it is there, alone, with bytes of its own; `held` is refused for want of space and leaves the
    workspace that served last; `freed`, without the snapshot, serves with every file.
