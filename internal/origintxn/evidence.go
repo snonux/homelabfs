@@ -89,8 +89,10 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			return nil, nil, err
 		}
 	}
-	if in.Checkpoint != nil && len(order) > 0 {
-		order[0].resultSelections = make(map[record.NormalRef]record.SelectedRef)
+	if in.Checkpoint != nil {
+		if c := e.chains[in.Checkpoint.Manifest.Authority]; c != nil {
+			c.resultSelections = make(map[record.NormalRef]record.SelectedRef)
+		}
 	}
 	if err := e.decisions(); err != nil {
 		return nil, nil, err

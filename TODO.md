@@ -78,8 +78,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, and the mixed capture of a chain with A's own work; no caller. No daemon sets `runs`.
-- Next: The proof of a checkpoint of a later authority, before a daemon hands over or trims a mixed chain. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, and the proof of a checkpoint of any authority (handoffs in a row); no caller. No daemon sets `runs`.
+- Next: A recovery that starts at a proven checkpoint instead of the first baseline (part 10, item 5), then the trim below it. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
