@@ -1,4 +1,0 @@
-READY
-FD 7
- 53287 vcpu 1   CALL  ioctl(0x4,VM_RUN,0x1cea48813da8)
-CALLS 1284

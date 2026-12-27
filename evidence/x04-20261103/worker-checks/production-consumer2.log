@@ -1,4 +1,0 @@
-=== RUN   TestReaddirCleanupProductionConsumerRealHost
---- PASS: TestReaddirCleanupProductionConsumerRealHost (35.90s)
-PASS
-ok  	git.buetow.org/homelabfs/internal/controlledvalidation	35.903s

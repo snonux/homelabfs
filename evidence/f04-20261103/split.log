@@ -1,5 +1,0 @@
-# git.buetow.org/homelabfs/internal/controlledvalidation [git.buetow.org/homelabfs/internal/controlledvalidation.test]
-internal/controlledvalidation/ledger.go:58:37: undefined: fsservice
-internal/controlledvalidation/ledger.go:61:30: undefined: fsservice
-FAIL	git.buetow.org/homelabfs/internal/controlledvalidation [build failed]
-FAIL

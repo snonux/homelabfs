@@ -1,6 +1,0 @@
-internal/controlledvalidation/claims.go:1: : # git.buetow.org/homelabfs/internal/controlledvalidation [git.buetow.org/homelabfs/internal/controlledvalidation.test]
-internal/controlledvalidation/provider_test.go:58:11: f.tempDirectory undefined (type *fixture has no field or method tempDirectory)
-internal/controlledvalidation/provider_test.go:58:25: undefined: t (typecheck)
-package controlledvalidation
-1 issues:
-* typecheck: 1

@@ -1,2 +1,0 @@
-OK TestRealTable as root
-OK TestRealTable as uid 8750

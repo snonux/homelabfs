@@ -1,5 +1,0 @@
-shutdown: Shutdown NOW!
-Shutdown NOW!
-
-System shutdown time has arrived
-[pid 1232]

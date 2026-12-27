@@ -1,5 +1,0 @@
---- FAIL: TestTransportAcquisitionRetryRetainsOriginalWhileControlDrains (3.35s)
-    transport_progress_test.go:234: WOULD_BLOCK
-FAIL
-FAIL	git.buetow.org/homelabfs/internal/viewcontrol	4.012s
-FAIL

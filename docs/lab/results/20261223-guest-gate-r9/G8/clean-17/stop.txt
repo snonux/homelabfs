@@ -1,2 +1,0 @@
-+ kill -TERM 77800
-exit status 0

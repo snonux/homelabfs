@@ -1,2 +1,0 @@
-+ kill -TERM 91350
-exit status 0

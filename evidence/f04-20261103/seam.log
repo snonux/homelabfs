@@ -1,6 +1,0 @@
-ok  	git.buetow.org/homelabfs/internal/fsservice	5.219s
-ok  	git.buetow.org/homelabfs/internal/guestbridge	0.127s
-# git.buetow.org/homelabfs/internal/controlledvalidation
-internal/controlledvalidation/provider.go:841:31: entry.ResultingRevision undefined (type record.EntryEdit has no field or method ResultingRevision)
-FAIL	git.buetow.org/homelabfs/internal/controlledvalidation [build failed]
-FAIL

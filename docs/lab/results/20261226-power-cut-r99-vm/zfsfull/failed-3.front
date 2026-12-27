@@ -1,4 +1,0 @@
-=== RUN   TestZFSFull
-    undo_zfs_test.go:46: the journal opens with 48 records
---- PASS: TestZFSFull (0.64s)
-PASS

@@ -1,2 +1,0 @@
-+ kill -TERM 2255
-exit status 0

@@ -1,3 +1,0 @@
-READ run old-pair-20261226-r3
-READ clock 1798271628
-RESULT OK ready: ready
