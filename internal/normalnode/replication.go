@@ -124,9 +124,10 @@ const maxAuthorityBytes = 1 << 20
 // authorizer, the installed authority and the session table that gates READY.
 // Nothing serves through it until Ready returns nil.
 type Replication struct {
-	local record.Launch
-	deps  Dependencies
-	auth  *authz.Authorizer
+	local   record.Launch
+	deps    Dependencies
+	auth    *authz.Authorizer
+	ordered bool // immutable, track the worker while excluding a replica
 
 	// pinned is B's pin of its copy of A's stream as the catch-up last noted it, and pinRefused
 	// the size of the new frame of that stream that the receiver refused last for it, 0 if it

@@ -69,6 +69,9 @@ type SessionCarrier struct {
 	// starts the service after the node), so the worker loads it: a PROGRESS
 	// that comes before closes its session, one that comes after is taken.
 	progress atomic.Pointer[takeProgress]
+	// Only one worker dispatches. A socket close can drop its session
+	// while that worker still holds an admitted ordinary message.
+	dispatching atomic.Pointer[carrierLink]
 	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
 	// the transport's write deadline. Set before the first session: by
 	// startReplication (startClient), before the node has an endpoint.

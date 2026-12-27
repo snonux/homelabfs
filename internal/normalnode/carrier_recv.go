@@ -134,6 +134,13 @@ func (s *SessionCarrier) fail(id fsapi.UUID, err error) {
 // Replication. A message whose session was dropped meanwhile is discarded.
 func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
 	l := m.on
+	// Publish before either the registration or the authorizer check.
+	// If exclusion missed this store, CloseSession already dropped the
+	// binding and this dispatch cannot pass both checks.
+	if s.repl.ordered {
+		s.dispatching.Store(l)
+		defer s.dispatching.Store(nil)
+	}
 	if !s.current(l) {
 		return nil
 	}

@@ -10,9 +10,15 @@ import (
 
 // installPublished handles only the sequencer side of the first published
 // report. The caller supplies independent exclusion, C's exact readback on
-// the same exchange and all durable assertions. No live caller yet.
+// the same exchange and all durable assertions.
 // Never change the transport pin or release the ordinary session latch.
 func (t *RestartSeal) installPublished(ctx context.Context, x serialExclusion, readback []byte) error {
+	return t.applyPublished(ctx, x, readback, false)
+}
+
+// Only a ticket from this session can finish the transport handoff after
+// C acknowledges an exact durable readback of the proposed report.
+func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, readback []byte, activate bool) error {
 	h, err := record.NormalAuthorityHash(x.authority)
 	if err != nil || h != t.prior.hash || !x.continuous || x.emptyOnly || t.prior.old != x.old.Incarnation ||
 		t.prior.next != x.successor.Incarnation || t.report.Stream.Origin != x.old.Node || t.report.Creator != x.successor {
@@ -38,7 +44,7 @@ func (t *RestartSeal) installPublished(ctx context.Context, x serialExclusion, r
 		cl.serial.mu != &j.lock || cl.serial.Stream() != j.Stream() {
 		return ErrNotReady
 	}
-	return cl.serial.Sequence(ctx, func(ctx context.Context) error {
+	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
 		p, err := t.publishedTip(ctx, cl, j, x, sub)
 		if err != nil {
 			return err
@@ -52,6 +58,10 @@ func (t *RestartSeal) installPublished(ctx context.Context, x serialExclusion, r
 		}
 		return recovery.Install(r.auth, []record.LifetimeSeal{p}, t.attestation, true)
 	})
+	if err != nil || !activate {
+		return err
+	}
+	return t.admitSuccessor(ctx, x.successor)
 }
 
 // Under the sequencer right and stream lock, rebuild the decision with
