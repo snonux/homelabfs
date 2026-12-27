@@ -252,9 +252,11 @@ func newBigHolderNetWith(t *testing.T, edit func(*transport.Config)) *bigHolderN
 	return b
 }
 
-// A holder that needs longer for its first piece than the connection's idle limit
-// never answers: the fetcher's reader has nothing to read, and the connection
-// ends, delivery and all. The next request starts the same read again.
+// A holder whose disk needs longer for one read of 4 MiB than the connection's idle
+// limit does not answer in time: the fetcher's reader has nothing to read, and the
+// connection ends, delivery and all. The next request starts this one read again. Many
+// reads that take longer together are answered with StageBusy meanwhile
+// (TestStageTransferOutlastsTheIdleLimit).
 func TestReviewHB5PiecesHolderSlowerThanTheIdleLimit(t *testing.T) {
 	b := newBigHolderNetWith(t, func(c *transport.Config) { c.Timeout = time.Second })
 	d := b.count()
@@ -431,7 +433,7 @@ func TestReviewHB5PiecesASecondRequestCutsTheReply(t *testing.T) {
 }
 
 // A reply that fails while the connection is sound ends the connection and is
-// reported. Otherwise the fetcher, which has no deadline of its own, waits on.
+// reported. Otherwise the fetcher waits for its own limit.
 func TestReviewHB5PiecesFailedReplyEndsTheConnection(t *testing.T) {
 	b := newBigHolderNet(t)
 	p := dialRole(t, b.catchUpNet, roleB, roleA).(*bulkPeer)

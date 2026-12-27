@@ -460,7 +460,17 @@ one ended, that changes `Length`, that has data behind `Length` or none before
 it, or whose `Code` is not OK in the middle of a chunk. So it holds at most
 `Count` chunks, and memory for one only once the chunk before it is whole. A
 fetcher has one request at a time on a connection: a new one makes the holder
-drop the one before, also in the middle of its reply.
+drop the one before, also in the middle of its reply. The same request with the
+same correlation is no new one: the fetcher repeats it while it waits, so that
+the holder's side of the connection is not silent, and the holder ignores it.
+
+`BUSY` says that the holder is still at work on the request, or that another
+one has its disk. It answers so within half of the connection's idle limit, 30 s
+in the daemon, and the fetcher asks again. What the holder has read by then it
+keeps. The fetcher gives up a request when no new piece came for the idle limit,
+or when the reply took four idle limits for each chunk asked for, with every
+`BUSY` before it. The connection stays open; what still comes for that request
+is dropped.
 
 ## Transition kinds 17 and 18 (RC02 addendum)
 

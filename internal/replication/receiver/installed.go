@@ -99,6 +99,27 @@ func InstalledManifest(ctx context.Context, b segment.Backend, a record.NormalAu
 	return root.d, m, err == nil, err
 }
 
+// InstalledFiles is the checkpoint that the gated root pointer names, to be served
+// from its files, or nil if no pointer was published. Unlike InstalledManifest it
+// reads only the pointer and the manifest: StageFiles checks an artifact when it
+// serves it.
+func InstalledFiles(ctx context.Context, b segment.Backend, a record.NormalAuthority) (*StageFiles, error) {
+	if len(a.Volumes) != 1 {
+		return nil, fmt.Errorf("receiver: installed files of %d volumes, not one", len(a.Volumes))
+	}
+	r := &Receiver{cfg: Config{Backend: b, Authority: a}, vol: a.Volumes[0]}
+	d, _, present, err := r.readPointerFile(ctx)
+	if err != nil || !present {
+		return nil, err
+	}
+	dir := StageDirectory(a.Cluster, r.vol.Volume, r.vol.Generation, d)
+	raw, err := readBounded(ctx, b, dir+"/"+manifestName, maxStagePart)
+	if err != nil {
+		return nil, err
+	}
+	return NewStageFiles(b, d, raw, func(ref record.ArtifactRef) string { return r.installDir(d) + "/" + ref.Name })
+}
+
 // StagedManifest reads the manifest d of a stage on this disk, installed or
 // not. Its bytes have the digest d; nothing else about it is checked.
 func StagedManifest(ctx context.Context, b segment.Backend, a record.NormalAuthority, d record.Hash) (record.ClosureCheckpoint, error) {

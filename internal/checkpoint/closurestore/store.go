@@ -217,8 +217,34 @@ func ReadCurrent(ctx context.Context, b segment.Backend, cluster, closure record
 	return m, raw, err
 }
 
+// ReadCurrentManifest is ReadCurrent without the baseline: it returns the checkpoint that
+// CURRENT names, and ok is false if nothing is published. It reads no artifact, so it says
+// nothing about them.
+func ReadCurrentManifest(ctx context.Context, b segment.Backend, cluster, closure record.UUID) (c Checkpoint, ok bool, err error) {
+	s := &Store{b: readOnly{b}, dir: Root + "/" + cluster.String() + "/" + closure.String(), cluster: cluster, closure: closure}
+	for range readLooks {
+		if c, ok, err = s.lookManifest(ctx); !errors.Is(err, errMeanwhile) {
+			break
+		}
+	}
+	return c, ok, err
+}
+
 // look is one look of ReadCurrent.
 func (s *Store) look(ctx context.Context) (m record.ClosureCheckpoint, raw []byte, err error) {
+	c, ok, err := s.lookManifest(ctx)
+	if err != nil || !ok {
+		return m, nil, err
+	}
+	raw, err = s.get(ctx, c.Manifest.Baseline)
+	if err != nil {
+		return m, nil, fmt.Errorf("baseline: %w", err)
+	}
+	return c.Manifest, raw, nil
+}
+
+// lookManifest is one look of ReadCurrentManifest.
+func (s *Store) lookManifest(ctx context.Context) (_ Checkpoint, ok bool, _ error) {
 	p, err := s.pointed(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err = s.pointerLost(ctx); errors.Is(err, fs.ErrNotExist) {
@@ -227,23 +253,19 @@ func (s *Store) look(ctx context.Context) (m record.ClosureCheckpoint, raw []byt
 		p = pointer{}
 	}
 	if err != nil {
-		return m, nil, fmt.Errorf("CURRENT: %w", err)
+		return Checkpoint{}, false, fmt.Errorf("CURRENT: %w", err)
 	}
 	if p.digest == (record.Hash{}) && p.length == 0 {
-		return m, nil, nil
+		return Checkpoint{}, false, nil
 	}
 	c, err := s.load(ctx, p.digest)
 	if err != nil {
-		return m, nil, fmt.Errorf("manifest: %w", err)
+		return Checkpoint{}, false, fmt.Errorf("manifest: %w", err)
 	}
 	if p.length != uint64(len(c.Object)) {
-		return m, nil, fmt.Errorf("%w: CURRENT gives another manifest length", ErrCorrupt)
+		return Checkpoint{}, false, fmt.Errorf("%w: CURRENT gives another manifest length", ErrCorrupt)
 	}
-	raw, err = s.get(ctx, c.Manifest.Baseline)
-	if err != nil {
-		return m, nil, fmt.Errorf("baseline: %w", err)
-	}
-	return c.Manifest, raw, nil
+	return c, true, nil
 }
 
 // readOnly is a backend for ReadCurrent, which asks for no lock.
