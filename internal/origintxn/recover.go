@@ -139,7 +139,7 @@ type RecoverInput struct {
 	// and every frame above the prefix through that end. No trim authority.
 	ReplayArchive bool
 	// Start, if set, lets the recovery begin behind an authority that an earlier recovery
-	// proved, see Start.
+	// proved, see Start. Baseline is not used then: the start has the history's hash.
 	Start *Start
 
 	skipped []record.NormalAuthority // the predecessors up to Start
@@ -291,6 +291,9 @@ func (r *Recovered) Affine() bool { return len(r.affinity) > 0 }
 // there. Without the copy that it decided from, a later recovery over a disk that lost a
 // choice would wait for ever, though nothing shows that the successor ever served. A
 // beginning of the list has no place without its copies.
+//
+// Copies of an authority at or below a Start are listed as they were given and are not
+// completed. They must not replace a copy that is kept already.
 func (r *Recovered) Volatile() []Equivalent {
 	out := slices.Concat(r.volatile, r.places)
 	slices.SortStableFunc(out, func(a, b Equivalent) int { return cmp.Compare(btoi(a.EndsAt != nil), btoi(b.EndsAt != nil)) })

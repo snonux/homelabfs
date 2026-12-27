@@ -68,7 +68,7 @@ type MixedEvidence struct {
 	Decision []byte
 }
 
-// MixedAlive names the nodes that left a trace under one authority. It refutes a fence
+// MixedAlive names the nodes that left a trace under one authority, admitted or not. It refutes a fence
 // that a node came back from (origintxn.Equivalent.Fence).
 type MixedAlive struct {
 	Authority Hash

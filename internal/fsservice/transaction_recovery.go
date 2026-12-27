@@ -30,7 +30,9 @@ import (
 // successor's history rests on them. It keeps them in the order it gets them,
 // each durable before the next, or all as one: the copies come before the
 // records of a place, and a place without its copy makes a later recovery wait
-// for ever (origintxn.Recovered.Volatile).
+// for ever (origintxn.Recovered.Volatile). With Evidence.Start a copy of an
+// authority at or below it comes as it was given, not completed: it must never
+// replace one that is kept already.
 type TransactionRecovery struct {
 	Evidence origintxn.RecoverInput
 	Images   []storage.Snapshot
@@ -75,7 +77,8 @@ func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unl
 
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
-// commit replayed in the closure's order. It decides nothing. fsapi.Unavailable
+// commit replayed in the closure's order. With Evidence.Start it reads what lies
+// behind the start and replays that over the start's images. It decides nothing. fsapi.Unavailable
 // means evidence is missing, fsapi.Stale that it conflicts (quarantine), and
 // fsapi.Unsupported that this engine cannot resume it.
 func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*TransactionHistory, error) {

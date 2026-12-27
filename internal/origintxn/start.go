@@ -21,6 +21,10 @@ import (
 // The history behind it is still held against it: the first later authority names the
 // history that it began from in each of its grants. If no later authority granted
 // anything, nothing but Digest speaks for the checkpoint.
+//
+// Recover does not see the images of a checkpoint. If images are to be started from, the
+// proof is that of fsservice.RecoverTransactions with the images offered, not Recover alone
+// and so not the VerifyMixed of a transfer.
 type Start struct {
 	Checkpoint record.MixedClosureCheckpoint
 	Digest     record.Hash
@@ -42,10 +46,30 @@ func (s *Start) alive(skipped []record.NormalAuthority, fence record.Hash, node 
 	})
 }
 
-// traces lists the admitted nodes that are alive under c.
+// traces lists the nodes that are alive under c, also one that c did not admit: whatever
+// alive looks at names a candidate here.
 func (c *lineage) traces() record.MixedAlive {
-	nodes := slices.DeleteFunc(slices.Clone(c.authority.Admitted), func(n record.UUID) bool { return !c.alive(n) })
+	nodes := append(slices.Clone(c.authority.Admitted), c.authority.Sequencer.Node, c.authority.OwnerPartner.Node)
+	for _, s := range c.streams {
+		nodes = append(nodes, s.Origin)
+	}
+	for _, g := range c.grants {
+		nodes = append(nodes, g.header.OriginLaunch.Node)
+	}
+	for _, g := range c.ledger {
+		nodes = append(nodes, g.header.OriginLaunch.Node)
+	}
+	for _, d := range c.disks {
+		nodes = append(nodes, d.Node)
+		for _, e := range d.Ends {
+			nodes = append(nodes, e.Stream.Origin)
+		}
+		for _, s := range d.Statements {
+			nodes = append(nodes, s.Stream.Origin)
+		}
+	}
 	slices.SortFunc(nodes, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	nodes = slices.DeleteFunc(slices.Compact(nodes), func(n record.UUID) bool { return !c.alive(n) })
 	return record.MixedAlive{Authority: c.hash, Nodes: nodes}
 }
 
@@ -145,7 +169,8 @@ func (r *Recovered) wanted(cp record.MixedClosureCheckpoint) (record.MixedChain,
 }
 
 // begin fills r with what the start says, and returns the evidence of what comes behind it.
-// Frames and disks of the authorities up to the start may be there still; they are not read.
+// Frames and disks of the authorities up to the start may be there still. Of such a frame only
+// the reference is read, to tell where it belongs: one without a reference is refused.
 func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	cp, m := in.Start.Checkpoint, in.Start.Checkpoint.Mixed
 	if m.Version != 2 || m.Start == nil {
@@ -259,7 +284,7 @@ func (r *Recovered) Began() int {
 }
 
 // behind takes the evidence of the authorities up to index at out of in. What was kept of
-// them is handed on as it is: a start releases nothing.
+// them is handed on as it came, not completed from a journal: a start releases nothing.
 func (r *Recovered) behind(in RecoverInput, at int) (RecoverInput, error) {
 	in.skipped, in.Predecessors, in.Baseline = in.Predecessors[:at+1], in.Predecessors[at+1:], r.baseline
 	skipped := func(h record.Hash) bool { return slices.Contains(r.predecessors, h) }

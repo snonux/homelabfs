@@ -22,7 +22,7 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
    - for each answered transaction the exact frames of its first claim, its result, its COMPLETE
      and its decision. A successor answers with them and gives them out as evidence, and a repeat
      is compared with the claim;
-   - for each authority the nodes that left a trace under it. An old fence stays in the lineage
+   - for each authority the nodes that left a trace under it, admitted or not. An old fence stays in the lineage
      for good, and a trace of the node refutes it (`Equivalent.Fence`); below the start this list
      is that trace;
    - for each volume the digest of the encoded image.
@@ -33,8 +33,11 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
    for its images (item 4), byte for byte the one of a full replay. Version 1 is as it was.
 3. **What the start does.** `Recover` still gets every predecessor, because each must succeed the
    one before. The authorities up to the start must be exactly those that the checkpoint lists.
-   Their frames and disks may be there; they are not read. Copies that were kept of them are
-   handed on unread, for whoever retains them: **a start releases nothing.** What the start says
+   Their frames and disks may be there; only the reference of each frame is read, to tell where it
+   belongs, and a frame without one is refused. Copies that were kept of them are handed on
+   (`Volatile`, `Retain`): **a start releases nothing.** They come as they were given and are not
+   completed from the origin's journal, as a full replay does, so they must never replace a copy
+   that is kept already. What the start says
    takes the place of the old chain, with its history digest as the baseline. The rest runs as
    before, and refuses a claim of a request that was retired below.
    `Effects`, `Visible`, `OwnWrites` and `OthersWrites` name only what lies behind the start. The
@@ -42,7 +45,9 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
 4. **The images.** With a start, `fsservice.RecoverTransactions` takes for `Images` those that were
    `Offered` when the checkpoint was proven, at the epoch of its authority, and compares their
    digests. A checkpoint with a start is proven only together with its offered images: that
-   comparison with the replay is the only proof they get.
+   comparison with the replay is the only proof they get. `origintxn.Recover` alone does not see
+   them, and so `VerifyMixed` of a transfer does not either: after it alone nobody may write down
+   a digest for a start.
    *Receipts.* A receipt binds its operation with an epoch, and `Offered` images have that of the
    checkpoint's immediate successor. A full replay for a later successor writes all receipts in
    its own epoch; one from a start leaves those of below as they are. The state, the identities

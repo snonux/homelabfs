@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
 // An old fence of a node that came back stays in every later lineage. If the trace that
@@ -68,5 +69,30 @@ func TestAStartKnowsRetiredRequests(t *testing.T) {
 	}
 	if (&Recovered{}).retiredBelow(id("u", 1, 1)) {
 		t.Error("retired without a start")
+	}
+}
+
+// Whatever alive counts as a trace is listed, also of a node that the authority did not
+// admit: a full replay refutes an old fence with it.
+func TestTracesOfNodesThatWereNotAdmitted(t *testing.T) {
+	a := newSyncWorld(scenarios[0].begin(t)).a
+	node := record.UUID{0xee}
+	own := record.OriginStream{Origin: node}
+	named := grant{header: record.TxnSlot{OriginLaunch: record.Launch{Node: node}}}
+	for name, c := range map[string]*lineage{
+		"own frame":                   {streams: []record.OriginStream{own}},
+		"a grant":                     {grants: map[record.NormalRef]grant{{Sequence: 1}: named}},
+		"a grant of the ledger":       {ledger: []grant{named}},
+		"its disk":                    {disks: []selection.Disk{{Node: node, Selected: 1}}},
+		"an end on another disk":      {disks: []selection.Disk{{Node: a.Sequencer.Node, Ends: []selection.End{{Stream: own, Through: 1}}}}},
+		"a statement of another disk": {disks: []selection.Disk{{Node: a.Sequencer.Node, Statements: []selection.Statement{{Stream: own, Through: 1}}}}},
+	} {
+		c.authority = a
+		if !c.alive(node) || !slices.Contains(c.traces().Nodes, node) {
+			t.Errorf("%s: alive %v, listed %v", name, c.alive(node), c.traces().Nodes)
+		}
+	}
+	if none := (&lineage{authority: a, disks: []selection.Disk{{Node: node}}}); slices.Contains(none.traces().Nodes, node) {
+		t.Error("an empty disk is no trace")
 	}
 }

@@ -134,7 +134,8 @@ type startEnd struct {
 // recovery makes are, byte for byte, those of the full replay.
 func TestAStartReadsTheHistoryOfTheFullReplay(t *testing.T) {
 	began, refused, chained, retired := 0, 0, 0, 0
-	for seed := range uint64(14) {
+	for i := 0; i < 14; i += shortStride(1) {
+		seed := uint64(i)                    //nolint:gosec // small
 		r := rand.New(rand.NewPCG(seed, 23)) //nolint:gosec // a seeded history
 		w := newCrashWorld(t, simulated(t, seed, vfs.Lose))
 		w.ownWrites, w.others = true, true
@@ -155,7 +156,7 @@ func TestAStartReadsTheHistoryOfTheFullReplay(t *testing.T) {
 					}
 				}
 				w.rename(w.nodes[inO1], uint64(2*link+2))
-				if r.IntN(2) == 0 {
+				if r.IntN(3) == 0 {
 					w.settle()
 				}
 				for range r.IntN(90) {
@@ -215,7 +216,8 @@ func TestAStartReadsTheHistoryOfTheFullReplay(t *testing.T) {
 		}
 	}
 	t.Logf("%d recoveries from a start, %d of them over retired requests, %d checkpoints behind one, %d ends refused for an open transaction", began, retired, chained, refused)
-	if began == 0 || retired == 0 || chained == 0 || refused == 0 {
+	// With -short a third of the histories has to show the starts and the chain only.
+	if began == 0 || chained == 0 || !testing.Short() && (retired == 0 || refused == 0) {
 		t.Fatal("the histories do not show what the test is for")
 	}
 }
