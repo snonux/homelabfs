@@ -4,7 +4,8 @@
 # machine that is not the lab; it knows no lab host and reaches none.
 #
 #   vm.sh make freebsd|rocky NAME PORT   download the vendor's image, check its checksum, make the VM
-#   vm.sh start NAME                     start it and wait until ssh answers
+#   vm.sh start NAME [QEMU ARGUMENT...]  start it and wait until ssh answers; the arguments are for
+#                                        this start only, such as one more network card
 #   vm.sh ssh NAME [COMMAND...]          root on the VM
 #   vm.sh stop NAME                      a clean shutdown; nothing is forced
 #   vm.sh cut NAME                       power off without warning (SIGKILL of QEMU), for crash tests
@@ -130,7 +131,8 @@ on_vm() {
 
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
-	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max) tries=300
+	# Emulated AVX2 (QEMU 8.2) breaks FreeBSD's SHA-256: it reads past its buffer, and loading ZFS panics.
+	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max,-avx2) tries=300
 	shift
 	port=$(cat "$dir/port")
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi
@@ -160,7 +162,7 @@ start() {
 		touch "$dir/seeded"
 	fi
 	boot "$1" -netdev "socket,id=n1,mcast=230.77.0.1:7700,localaddr=127.0.0.1" \
-		-device "virtio-net-pci,netdev=n1,mac=$(mac 2 "$(cat "$dir/port")")"
+		-device "virtio-net-pci,netdev=n1,mac=$(mac 2 "$(cat "$dir/port")")" "${@:2}"
 	echo "$1 is up"
 }
 
@@ -187,7 +189,8 @@ list() {
 [ $# -gt 0 ] || { sed -n '2,/^set /p' "$0" | grep '^#'; exit 2; }
 case $1 in
 make) [ $# = 4 ] || die "make freebsd|rocky NAME PORT"; make_vm "$2" "$3" "$4" ;;
-start | stop) [ $# = 2 ] || die "$1 NAME"; "$1" "$2" ;;
+start) [ $# -ge 2 ] || die "start NAME [QEMU ARGUMENT...]"; start "${@:2}" ;;
+stop) [ $# = 2 ] || die "stop NAME"; stop "$2" ;;
 ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; shift; on_vm "$@" ;;
 cut)
 	{ [ $# = 2 ] && runs "$2"; } || die "${2:-NAME} does not run"
