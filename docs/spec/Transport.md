@@ -237,6 +237,35 @@ it alone carries the control kinds 49 to 51, on the control class
 ([Takeover, part 12](Takeover/12-participant-messages.md#the-takeover-session)). Only an `Endpoint` with
 `Config.Takeover` (off by default) dials and takes it, `DialTakeover` and `AcceptTakeover`; any other refuses it as before. No Negotiator names it.
 
+Feature bit 6 adds **tag 23 FRONTEND** only with `features` = 67, the
+base runtime plus this bit. Both HELLOs and session manifests must agree.
+This descriptor carries ordinary records and controls, including retention,
+and excludes transaction, one-order, takeover and restart features. The
+[M1 profile](../design/Core-client-io.md#m1-for-one-disposable-volume)
+uses the control connection of that same normal session. The codec alone
+enables no caller. The authorizer must require READY, the exact installation
+and the A and C roles in the indicated direction.
+
+- A sends a call to C before origin admission. C sends the reply. A sends
+  positive observation only for the final reply of that RPC. Absence of
+  confirmation never releases a reader. C remains the sole origin for the
+  call. A transport ID confers no right to repeat an uncertain mutation.
+- Each body starts with `HFSNFWD1`, a one-byte subtype (1 call, 2 reply,
+  3 observed), a normal control header and a nonzero call UUID. Session
+  and both launches match the envelope, closure equals Binding, and the UUID
+  equals Correlation. Fields use big endian. CRC32C covers all preceding
+  body bytes. The fixed layouts are in `transport/frontend_codec.go`.
+- Each call carries a fresh ID, the RPC's nonzero XID and step 1 through 8,
+  credentials including up to 16 supplementary groups, and exactly one
+  object command. The only operations are GETATTR, unreferenced LOOKUP,
+  guarded CREATE, READ, WRITE and Sync. Names preserve up to 255 bytes,
+  writes carry up to 16 KiB, and reads ask for up to 64 KiB.
+- The reply reverses the header and names the call by ID and SHA-256 of
+  its entire body. It carries the operation and a matching result or an
+  error alone. Observed reverses the reply header and names the reply by
+  ID and SHA-256 of its entire body. The session owner checks uniqueness,
+  step order, and completion against the outstanding reply.
+
 R02 fixes the carriage (decided 2026-12-12 under the owner's delegation; the
 owner may override). A runtime HELLO and HELLO_OK use the protocol 3.0 envelope
 on the control class with a 72-byte body: the 48-byte HELLO layout above with
