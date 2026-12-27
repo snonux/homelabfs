@@ -97,12 +97,14 @@ func TestLabExportsBothDirectionsWithoutB(t *testing.T) {
 	if n := strings.Count(out.String(), "verified="); n != 4 || strings.Count(out.String(), "WAIT_B_STOP") != 1 {
 		t.Fatalf("output:\n%s", out.String())
 	}
+	for _, m := range []int{0, 2} { // before A stops, for that ends the run at C
+		if strings.Contains(x.logs[m].String(), labOver) {
+			t.Errorf("daemon %d calls a good run over", m)
+		}
+	}
 	for _, m := range []int{0, 2} { // every answer was confirmed
 		if err := x.end(m); errors.Is(err, nfsfront.ErrNotClosed) {
 			t.Errorf("daemon %d: %v", m, err)
-		}
-		if strings.Contains(x.logs[m].String(), labOver) {
-			t.Errorf("daemon %d calls a good run over", m)
 		}
 	}
 }
