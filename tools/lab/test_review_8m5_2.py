@@ -2,13 +2,13 @@
 
 A test whose name begins with d1 to d3 or small showed that finding of docs/reviews/20261227-8m5-second-look.md; all are
 cured, so it passes now. "Cures" attacks those cures, on b4a1a5140; its tests e1 showed the finding of the
-report's section "The cures", which is cured too. The one with expectedFailure, f1, shows what is open there on 2c1f9430b.
+report's section "The cures", which is cured too. The test f1 showed one more on 2c1f9430b, cured as well.
 The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5_2.py' -v
 """
 from pathlib import Path
-from unittest import expectedFailure, mock
+from unittest import mock
 import contextlib
 import io
 import os
@@ -244,7 +244,6 @@ class Cures(unittest.TestCase):
         both = self.waiting(('rm', 999.5, 2), ('mv', 999.6, 2))
         self.assertEqual([(len(both.inside(k)), len(both.unproved(k)), both.waited(k)) for k in ('rm', 'mv')], [(1, 0, 0), (0, 1, 1)])
 
-    @expectedFailure
     def test_f1_the_total_says_it_too(self):
         """The total is what is read before the key is set, and it does not have the 40 files that nothing explains."""
         run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',), queue=True)

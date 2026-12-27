@@ -40,9 +40,11 @@ class Run:
         if e.names != ['k2']:
             raise Unfit('%s: its steps are %s, not k2 alone' % (directory, ' '.join(e.names)))
         self.found, self.inside, self.kills = verdict.judge(directory), {kind: [] for kind in inside.KINDS}, ()
+        self.unproved = 0
         self.whole = self.found.get('k2', ('FAIL',))[0] == 'PASS' and e.turns[-1] == END
         if self.whole:
             wires = e.step('k2').wires.values()
+            self.unproved = sum(len(w.unproved(kind)) for w in wires for kind in inside.KINDS)
             self.kills = tuple(w.read['at'] for w in wires)
             self.inside = {kind: [w.inside(kind) for w in wires] for kind in inside.KINDS}
 
@@ -98,6 +100,9 @@ def table(runs, others=()):
     for kind in inside.KINDS:
         word, hit, done, bad = total(kind, runs)
         lines.append('| %s | %s | %d | %s | %s |' % (kind, word, hit, 'nobody can tell' if kind == 'fsync' else done, ', '.join(bad) or '-'))
+    unproved = sum(r.unproved for r in runs)
+    if unproved:
+        lines += ['', '%d CALLS rm OR mv THAT WAITED BEHIND ANOTHER FOUND NO FILE: carried out, or the file was lost. Look at the captures.' % unproved]
     return '\n'.join(lines)
 
 
