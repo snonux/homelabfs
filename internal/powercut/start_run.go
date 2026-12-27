@@ -30,13 +30,18 @@ const (
 	settled = 50 * time.Millisecond
 	// startPace is between two commands: the more there are, the longer each later start.
 	startPace = 20 * time.Millisecond
-	// pointWait ends a wait for something that never comes. It is no time at which anything is cut.
-	pointWait = 90 * time.Second
-	closePoll = 100 * time.Microsecond
+	// pointWait ends a wait for something that never comes, startReady a start that does not end, and
+	// startHold a round that does not come to its point. They are no times at which anything is cut:
+	// an emulated VM takes a minute and more for what a real one does in seconds.
+	pointWait  = 10 * time.Minute
+	startReady = 10 * time.Minute
+	startHold  = 14 * time.Minute // below the 15 minutes after which power-cut-vm.sh gives up
+	closePoll  = 100 * time.Microsecond
 )
 
 // The words of a W line.
 const (
+	seenFound    = "found"    // what lay in the workspaces before a start, a Look as JSON
 	seenStarting = "starting" // the new workspace is there, with its marker
 	seenLast     = "last"     // LAST names it
 	seenServes   = "serves"
@@ -118,13 +123,18 @@ func (r *startRun) launch(trim bool) (err error) {
 	if r.before, err = lookAt(r.j.Dir); err != nil {
 		return err
 	}
+	found, err := json.Marshal(r.before)
+	if err != nil {
+		return err
+	}
+	r.saw(seenFound, string(found))
 	if r.from, err = logEnd(r.j.Dir); err != nil {
 		return err
 	}
 	began, ready := make(chan *served, 1), make(chan struct{})
 	r.id, r.err, r.ready = "", nil, ready
 	go func() {
-		_, r.err = r.w.serveWith(r.j, trim, func(d *served) { began <- d })
+		_, r.err = r.w.serveWith(r.j, trim, startReady, func(d *served) { began <- d })
 		close(ready)
 	}()
 	select {
@@ -664,7 +674,7 @@ func initStart(ctx context.Context, round int, j Job) error {
 
 // runDaemon runs a daemon without trim for use, and stops it cleanly.
 func runDaemon(dir string, use func(*served) error) error {
-	d, err := serveDaemonWith(dir, false, nil)
+	d, err := serveDaemonWith(dir, false, startReady, nil)
 	if err != nil {
 		return err
 	}

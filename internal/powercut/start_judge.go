@@ -22,20 +22,26 @@ type startNeed struct {
 }
 
 var startNeeds = map[int]startNeed{
-	startReplay:    {"a cut in the replay, before LAST", 8, map[string]int{"in the first half of the replay": 2, "in the second half": 2}},
+	startReplay:    {"a cut in the replay, before LAST", 8, map[string]int{firstHalf: 2, secondHalf: 2}},
 	startAfterLast: {"a cut 0 to 10 s after LAST, then an older journal", 8, map[string]int{"up to 1.5 s after LAST": 1, "1.5 to 5.5 s after LAST": 2, "later": 2, afterMake: 2, afterChange: 2, indexSpoke: 3}},
 	startStop:      {"a cut in a clean stop, then an older journal", 8, map[string]int{pointCommit: 3, pointStopped: 3, indexSpoke: 5}},
-	startRemoval:   {"a cut in the removal of an old workspace", 8, map[string]int{"without a quota": 4, "removal at the quota": 2, "replay at the quota": 2}},
+	startRemoval:   {"a cut in the removal of an old workspace", 8, map[string]int{"without a quota": 4, "removal at the quota": 2, "replay at the quota": 2, notRenamed: 1, servedFull: 1}},
 	startTrim:      {"trim set on a volume that ran without it", 8, map[string]int{pointFirst: 4, pointRedo: 2, pointNext: 2}},
 	startCounter:   {"the counter-test: sync=disabled has to lose acknowledged bytes", 1, nil},
 }
 
 const (
+	firstHalf   = "in the first half of the replay"
+	secondHalf  = "in the second half"
+	notRenamed  = "a removal that began without its rename, which the quota refused"
+	servedFull  = "a replay at the quota whose daemon served"
 	afterMake   = "while files were made"
 	afterChange = "while files were changed"
 	indexSpoke  = "the index itself named what the older journal lacks"
 
 	saidAhead = "the journal has lost its end"
+	// saidUnread: the index of a workspace does not read, or it has none.
+	saidUnread = "it cannot be compared with the journal"
 	// saidOperation: the last operation of the index, and not the directory of an object.
 	saidOperation = "that this workspace knows: operation "
 )
@@ -159,10 +165,10 @@ func (t *startJudge) round(e RoundEvidence, j Job) {
 		}
 		fail(fmt.Sprintf("outcome %q, state after %d commands, %d acknowledged: %s", r.Outcome, r.At, want, r.Error))
 	}
-	for _, why := range r.Start.went(j) {
+	for _, why := range slices.Concat(e.went(j, *r.Start), e.broke(j, r)) {
 		fail(why)
 	}
-	for _, why := range r.Start.unsure(j) {
+	for _, why := range slices.Concat(r.Start.unsure(j), e.doubts(j, r)) {
 		hole(why)
 	}
 	fell, kinds, why := e.fell(j, r)
@@ -193,30 +199,6 @@ func (t *startJudge) sameBoot(e RoundEvidence) string {
 	}
 	t.boots[e.Cut.BootBefore] = e.Round.Number
 	return ""
-}
-
-// went names what is gone, or has lost a part, and had to stay.
-func (s StartResult) went(j Job) (out []string) {
-	before := s.Cut
-	for i, step := range s.Steps {
-		for _, x := range before.Spaces {
-			free := j.Start.removes() && !step.Trim && before.free(x, step.Journal, s.Since)
-			if _, cut := s.Cut.of(x.ID); !cut && step.Journal == journalOlder {
-				free = true // the start before made it from this same older journal
-			}
-			now, there := step.After.of(x.ID)
-			switch {
-			case free:
-			case !there:
-				out = append(out, fmt.Sprintf("evidence went: the workspace %s (%s) is gone after start %d (journal: %s)", x.ID, x.name(), i+1, step.Journal))
-			case x.ID == before.Reuse: // a start with trim works in it
-			case now.Files < x.Files || now.Bytes < x.Bytes || x.Progress && !now.Progress:
-				out = append(out, fmt.Sprintf("evidence went: the workspace %s (%s) lost a part in start %d (journal: %s): %d files of %d, %d bytes of %d", x.ID, x.name(), i+1, step.Journal, now.Files, x.Files, now.Bytes, x.Bytes))
-			}
-		}
-		before = step.After
-	}
-	return out
 }
 
 func (x Space) name() string {
@@ -266,6 +248,9 @@ func (s StartResult) unsure(j Job) (out []string) {
 		return append(out, "no start after the cut")
 	}
 	last := s.Steps[len(s.Steps)-1].After
+	for _, x := range s.leftOver(j) {
+		out = append(out, fmt.Sprintf("the workspace %s (%s) was free to go before the last start, and is still there after it", x.ID, x.name()))
+	}
 	for _, x := range s.Cut.Spaces {
 		_, there := last.of(x.ID)
 		if there && j.Start.removes() && (x.Marker == oldspace.Starting || x.Marker == oldspace.Removing) {
@@ -330,10 +315,14 @@ func (e RoundEvidence) fellInReplay(j Job, r Result) (string, []string, string) 
 	case !there || x.Marker != oldspace.Starting:
 		return fell, nil, "the workspace of the cut is not there with STARTING"
 	}
-	if j.Start.Part < 50 {
-		return fell, []string{"in the first half of the replay"}, ""
+	var made, all int
+	if _, err := fmt.Sscanf(held.Of, "%d of %d objects", &made, &all); err != nil || made >= all {
+		return fell, nil, "the replay was at its end, or nobody knows how far"
 	}
-	return fell, []string{"in the second half"}, ""
+	if 2*made < all {
+		return fell, []string{firstHalf}, ""
+	}
+	return fell, []string{secondHalf}, ""
 }
 
 func (e RoundEvidence) fellAfterLast(j Job, r Result) (string, []string, string) {
@@ -445,6 +434,10 @@ func (e RoundEvidence) fellInRemoval(j Job, r Result) (string, []string, string)
 				return fell, nil, "LAST names the new workspace all the same"
 			case j.Start.Quota != quotaReplay:
 				return fell, nil, "there was no removal to cut"
+			case what == seenRefused && !e.forSpace():
+				return fell, nil, "the start was refused, and not for want of space"
+			case what == seenStays:
+				return fell, []string{kind, servedFull}, ""
 			}
 			return fell, []string{kind}, ""
 		}
@@ -455,7 +448,8 @@ func (e RoundEvidence) fellInRemoval(j Job, r Result) (string, []string, string)
 		return "nobody knows where", nil, "it did not say how far the removal was"
 	}
 	fell := fmt.Sprintf("in the removal, held when %s, %s", held.Of, kind)
-	if x, there := r.Start.Cut.of(old.Of); !there {
+	x, there := r.Start.Cut.of(old.Of)
+	if !there {
 		return fell, nil, "the old workspace is not there after the cut"
 	} else if x.Marker != oldspace.Removing && x.Progress {
 		return fell, nil, "the removal had not begun on the disk"
@@ -463,10 +457,20 @@ func (e RoundEvidence) fellInRemoval(j Job, r Result) (string, []string, string)
 	if r.Start.Cut.Last != starting.Of {
 		return fell, nil, "LAST does not name the new workspace"
 	}
-	return fell, []string{kind}, ""
+	kinds := []string{kind}
+	if j.Start.Quota != "" && x.Marker != oldspace.Removing {
+		kinds = append(kinds, notRenamed)
+	}
+	if j.Start.Quota == quotaReplay {
+		kinds = append(kinds, servedFull)
+	}
+	return fell, kinds, ""
 }
 
 func (e RoundEvidence) fellWithTrim(j Job, r Result) (string, []string, string) {
+	if len(r.Start.Steps) == 0 {
+		return "nobody knows where", nil, "no start after the cut"
+	}
 	taken := r.Start.Steps[0].Taken
 	if strings.HasPrefix(taken, "unknown") || taken == "" {
 		return "nobody knows where", nil, "the log does not say how the kept store was taken: " + taken
@@ -487,6 +491,12 @@ func (e RoundEvidence) fellWithTrim(j Job, r Result) (string, []string, string) 
 		which = "second"
 	} else if _, whole := e.seen(seenWhole); !whole {
 		return "nobody knows where", nil, "the volume was not one that ran without trim"
+	}
+	if _, missed := e.seen(seenMissed); missed && j.Point == pointFirst {
+		return "nobody knows where", nil, "an attempt before it missed the point, so this was not the first start with trim"
+	}
+	if r.Start.Cut.Reuse != reuse.Of {
+		return "nobody knows where", nil, "the new REUSE was not on the disk yet"
 	}
 	return fmt.Sprintf("%s after REUSE of the %s start with trim, %d commands acknowledged; then %s", e.since(reuse), which, e.Acks.Count[j.Name], taken), []string{j.Point}, ""
 }

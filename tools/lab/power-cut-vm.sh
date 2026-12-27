@@ -3,7 +3,7 @@
 # under qemu on a workstation. NOT the lab: it says nothing about f3, bhyve or its disk,
 # and `judge` refuses its evidence beside a lab run's. It needs no root and makes no VM.
 #
-#   power-cut-vm.sh --vm DIR --bin DIR --run RUN --evidence DIR [--trim] [--undo] [--trimmed] [--daemon] [--last N] CASE...
+#   power-cut-vm.sh --vm DIR --bin DIR --run RUN --evidence DIR [--trim] [--undo] [--trimmed] [--daemon] [--last N] [--files N] CASE...
 #
 # CASE  cuts     rounds 1 to N (12) and the last left volume
 #       full     the five attempts
@@ -11,6 +11,8 @@
 #       start-1 to start-5   the start cases of docs/lab/Power-cut-starts.md, N rounds each
 #       start-counter        their counter-test: sync=disabled has to lose acknowledged bytes
 #       starts   all six, the most important first
+#       (--files N: their volumes begin with N files. Without KVM take 300: the replay of those lasts
+#       longer there than that of the 3500 of the plan on a real processor.)
 #       zfsfull  TestZFSFull of the journal, N power-offs at "undone" and N at "failed"
 # --vm  has run.sh (starts the VM; may stay in the foreground), vssh (runs its one argument
 #       in the guest as root, with stdin) and vm.pid (the pid of qemu, written by run.sh).
@@ -21,13 +23,19 @@
 # Exit: 0 every case ran (the verdict is in verdict.txt), 1 STOP, 2 refused.
 set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-VM='' BIN='' RUN='' E='' LAST=12 OPT=() EXTRA=() CASES=() START=() STARTS=() RECORDER=''
+VM='' BIN='' RUN='' E='' LAST=12 OPT=() EXTRA=() CASES=() START=() FILES_N=0 JUDGED='' RECORDER=''
 # The longest wait for a boot or a full dataset, and for a round the longest time without a
 # new acknowledgement (until_cut).
 WAIT=${HFS_POWERCUT_VM_WAIT:-900}
 
 refuse() { echo "REFUSED $*" >&2; exit 2; }
-stop() { echo "STOP: $*" >&2; exit 1; }
+# stop: a run of start cases is judged once more, so that verdict.txt says nothing of a round before
+# the one that stopped it.
+stop() {
+	if [ ${#START[@]} -gt 0 ] && [ -z "$JUDGED" ]; then judge_all || true; fi
+	echo "STOP: $*" >&2
+	exit 1
+}
 mark() { echo "$(date +%s) $*" >>"$E/state"; }
 # until_ok CMD: repeat it until it works, at most WAIT seconds.
 until_ok() {
@@ -90,7 +98,7 @@ start_round() {
 	D=$E/start-$c/cut-$n
 	mkdir -p "$E/start-$c" && mkdir "$D" || stop "round $n of start case $c: its folder"
 	[ "$n" = 01 ] || from=(-before "$(printf '%s/start-%d/cut-%02d' "$E" "$c" $((10#$n - 1)))")
-	"$TOOL" plan-start -run "$RUN" -root "$ROOT" -case "$c" -number $((10#$n)) "${from[@]}" >"$D/round.json" || stop "round $n of start case $c: plan"
+	"$TOOL" plan-start -run "$RUN" -root "$ROOT" -case "$c" -number $((10#$n)) -files "$FILES_N" "${from[@]}" >"$D/round.json" || stop "round $n of start case $c: plan"
 	run_round "s$c-$n" start startverify "$c" "$n"
 }
 # run_round NAME MAKE VERIFY ARGS: the planned round in $D. MAKE and VERIFY are actions of the guest.
@@ -123,7 +131,6 @@ cuts() {
 # start_case C: its rounds, each judged. The counter-test has one.
 start_case() {
 	local n last=$LAST
-	STARTS+=("$1")
 	[ "$1" != 6 ] || last=1
 	for n in $(seq -f %02g "$last"); do start_round "$1" "$n"; judged; done
 }
@@ -191,11 +198,16 @@ off_now() { grep -q '^POWER OFF NOW' "$1" || ! kill -0 "$RECORDER" 2>/dev/null; 
 
 # judged: a loss ends the run, so that nothing runs over it.
 judged() {
-	local rc=0 all=(judge "${OPT[@]}")
-	# The start cases answer for themselves: what else was not run is no matter of theirs.
-	if [ ${#STARTS[@]} -gt 0 ]; then all=(judge-start -cases "$(IFS=, && echo "${STARTS[*]}")"); fi
-	(cd "$E" && "$TOOL" "${all[@]}" .) >"$E/verdict.txt" 2>&1 || rc=$?
-	case $rc in 0 | 4) ;; *) stop "FAIL, or no verdict: $E/verdict.txt" ;; esac
+	local rc=0
+	judge_all || rc=$?
+	case $rc in 0 | 4) ;; *) JUDGED=1 && stop "FAIL, or no verdict: $E/verdict.txt" ;; esac
+}
+# judge_all: the start cases answer for themselves, for what else was not run is no matter of
+# theirs. All that were asked for are named, also those that have not begun.
+judge_all() {
+	local all=(judge "${OPT[@]}")
+	if [ ${#START[@]} -gt 0 ]; then all=(judge-start -cases "$(IFS=, && echo "${START[*]}")"); fi
+	(cd "$E" && "$TOOL" "${all[@]}" .) >"$E/verdict.txt" 2>&1
 }
 ended() {
 	local rc=$?
@@ -205,9 +217,9 @@ ended() {
 
 while [ $# -gt 0 ]; do
 	case $1 in
-	--vm | --bin | --run | --evidence | --last)
+	--vm | --bin | --run | --evidence | --last | --files)
 		[ $# -ge 2 ] || refuse "$1 wants a value"
-		case $1 in --vm) VM=$2 ;; --bin) BIN=$2 ;; --run) RUN=$2 ;; --evidence) E=$2 ;; --last) LAST=$2 ;; esac
+		case $1 in --vm) VM=$2 ;; --bin) BIN=$2 ;; --run) RUN=$2 ;; --evidence) E=$2 ;; --last) LAST=$2 ;; --files) FILES_N=$2 ;; esac
 		shift ;;
 	--trim | --undo | --trimmed) OPT+=("$1") ;;
 	--daemon) OPT+=("$1") EXTRA+=(homelabfs) ;;
@@ -226,7 +238,7 @@ if [ ${#START[@]} -gt 0 ]; then
 	[ "$(printf '%s\n' "${START[@]}" | sort -u | wc -l)" = ${#START[@]} ] || refuse 'a start case is named twice'
 	EXTRA+=(homelabfs)
 fi
-[[ $RUN =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ && $LAST =~ ^[1-9][0-9]?$ && $VM == /* && $BIN == /* && $E == /* && $((${#CASES[@]} + ${#START[@]})) -gt 0 ]] ||
+[[ $RUN =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ && $LAST =~ ^[1-9][0-9]?$ && $FILES_N =~ ^(0|[1-9][0-9]{1,3})$ && $VM == /* && $BIN == /* && $E == /* && $((${#CASES[@]} + ${#START[@]})) -gt 0 ]] ||
 	refuse 'wants --vm, --bin and --evidence as absolute paths, --run and a case: see the head of this file'
 [ -x "$VM/run.sh" ] && [ -x "$VM/vssh" ] || refuse "$VM has no run.sh or vssh"
 TOOL=$BIN/hfs-powercut ROOT=/pc-$RUN FILES=(hfs-powercut hfs-powercut.freebsd "${EXTRA[@]/%/.freebsd}")

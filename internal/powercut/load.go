@@ -312,9 +312,19 @@ func JudgeStartRun(dir string, asked []int) ([]Verdict, error) {
 	}
 	read, named := judgeRuns([]run{r})
 	out := append([]Verdict{read}, JudgeStarts(r.starts, asked)...)
-	all := Verdict{Name: "all start cases", Verdict: Pass, Why: named}
-	if len(out) == 1 {
+	all := Verdict{Name: "start cases", Verdict: Pass, Why: named}
+	proper := 0 // the counter-test says something of the judge, and nothing of a start
+	for _, v := range out[1:] {
+		all.Name += " " + strings.TrimPrefix(v.Name, "start-")
+		if v.Name != startCase(startCounter) {
+			proper++
+		}
+	}
+	switch {
+	case len(out) == 1:
 		all.Verdict, all.Why = Inconclusive, append(all.Why, "no round of a start case")
+	case proper == 0:
+		all.Verdict, all.Why = Inconclusive, append(all.Why, "the counter-test alone is no start case")
 	}
 	for _, v := range out {
 		if v.Verdict != Pass {

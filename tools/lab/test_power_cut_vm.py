@@ -90,7 +90,7 @@ elif sys.argv[1] == 'write':
     sys.stdout.flush()
     while sys.stdin.readline().strip() != 'G':
         pass
-    for line in ('W old starting new', 'W old last new', *('A old %d' % (n + 1) for n in range(5)), 'P old ' + job['point']):
+    for line in ('W old found ' + json.dumps(look('old', space('old', 'STOPPED', 2))), 'W old starting new', 'W old last new', 'W old serves new', *('A old %d' % (n + 1) for n in range(5)), 'P old ' + job['point']):
         print(line)
     sys.stdout.flush()
     time.sleep(600)
@@ -99,7 +99,7 @@ elif sys.argv[1] == 'verify':
     lost = c == 6 or os.path.exists(t + '/lost') and open(t + '/lost').read() == str(c)
     base = {'error': '', 'reused': False, 'fallback': '', 'block': None, 'unverified': 0, 'tail': None, 'zeros': None, 'journal': None,
             'unmeasured': '', 'streams': None}
-    old, new = space('old', 'STOPPED', 2), space('new', 'RUNNING', 3)
+    old, new = space('old', 'STOPPED', 2), space('new', 'WORKSPACE', 3)
     cut = look('new', old, new)
     said = ['ERROR the journal has lost its end workspace=new error="the journal does not have all that this workspace knows: operation 9"']
     steps = [step('older', look('older', old, new, space('older', 'STOPPED', 4)), said) for _ in range(2)] + [step('cut', look('next', space('next', 'STOPPED', 5)))]
@@ -283,19 +283,20 @@ class VM(unittest.TestCase):
 
     def test_the_start_cases(self):
         self.starts()
-        out = self.drive('--last', '2', 'start-counter', 'start-2')
+        out = self.drive('--last', '2', '--files', '40', 'start-counter', 'start-2')
         self.assertIn('NOT the lab', out)
         self.assertLess(out.index('start case 6'), out.index('start case 2'))
         verdict = (self.t / 'e/verdict.txt').read_text()
         # Two rounds are too few, and that is no reason to stop. The counter-test has one round.
-        for want in ('INCONCLUSIVE start-2', '2 rounds count, 8 needed', 'PASS start-6', 'the judge said FAIL of this round', 'INCONCLUSIVE all start cases'):
+        for want in ('INCONCLUSIVE start-2', '2 rounds count, 8 needed', 'PASS start-6', 'the judge said FAIL of this round', 'INCONCLUSIVE start cases'):
             self.assertIn(want, verdict)
-        self.assertIn('all start cases', out)
+        self.assertIn('INCONCLUSIVE start cases 2 6', out)
         self.assertRegex((self.t / 'e/state').read_text(), r'window started\n\d+ window passed\n$')
         self.assertEqual(sorted(str(p.relative_to(self.t / 'e')) for p in (self.t / 'e').glob('start-*/*')), ['start-2/cut-01', 'start-2/cut-02', 'start-6/cut-01'])
         self.assertEqual(self.calls('start-calls'), [a + ' ' + b for b in ('6 1 starts/c6/v', '2 1 starts/c2/v', '2 2 starts/c2/v') for a in ('init', 'write', 'verify')])
         # Round 2 goes on from what round 1 left: 5 commands, and 4 of the tool after the cut.
         first, second = (json.loads((self.t / ('e/start-2/cut-0%d/round.json' % n)).read_text())['jobs'][0]['start']['past'] for n in (1, 2))
+        self.assertEqual(first, [{'mode': 'base', 'n': 80}, {'mode': 'change', 'n': 4}])
         self.assertEqual(second, first + [{'mode': 'make', 'n': 5}, {'mode': 'change', 'n': 4}])
         # One dataset for a case, and only that of the counter-test takes syncs for nothing.
         zfs = [c.replace('hfsdata0/pc-%s/' % RUN, '') for c in self.calls('zfs-calls') if 'starts/' in c]
@@ -334,7 +335,7 @@ class VM(unittest.TestCase):
         self.assertFalse((self.t / 'e').exists())
 
     def test_refuses(self):
-        for args in ((), ('cut',), ('--last', '0', 'cuts'), ('--last',)):
+        for args in ((), ('cut',), ('--files', 'x', 'start-1'), ('--files', '0300', 'start-1'), ('--last', '0', 'cuts'), ('--last',)):
             self.assertIn('REFUSED', self.drive(*args, want=2))
         (self.t / 'bin/segment.test').unlink()
         self.assertIn('no segment.test', self.drive('zfsfull', want=2))

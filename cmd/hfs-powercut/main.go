@@ -34,7 +34,7 @@ type options struct {
 	number, logged, n, segments, repeats, syncedDone, controlDone, seed        int
 	fd, bytes                                                                  int64
 	before, startCases                                                         string
-	start                                                                      int
+	start, files                                                               int
 	trim, undo, trimmed, daemon, nosync, drop, syncedLate, controlLate         bool
 	within                                                                     time.Duration
 	args                                                                       []string
@@ -79,6 +79,7 @@ func parse(name string, args []string) (options, error) {
 	f.StringVar(&o.before, "before", "", "folder of the round before, for plan-start; empty for the first")
 	f.StringVar(&o.startCases, "cases", "", "start cases that judge-start must find, as 1,2; empty: those that are there")
 	f.IntVar(&o.start, "case", 0, "start case, 1 to 5; 6 is the counter-test")
+	f.IntVar(&o.files, "files", 0, "files of a start case's new volume; 0: as many as the case wants")
 	f.IntVar(&o.number, "number", 0, "round number, from 1")
 	f.IntVar(&o.logged, "logged", 0, "what the round before acknowledged for its left volume")
 	f.IntVar(&o.n, "n", 0, "how many")
@@ -139,7 +140,7 @@ func planStart(_ context.Context, o options) error {
 			return err
 		}
 	}
-	r, err := powercut.PlanStart(o.run, o.root, o.start, o.number, before)
+	r, err := powercut.PlanStartFiles(o.run, o.root, o.start, o.number, o.files, before)
 	if err = errors.Join(err, r.Validate()); err != nil {
 		return err
 	}
@@ -173,7 +174,7 @@ func record(ctx context.Context, o options) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	a, err := powercut.Record(recording, r, o.out, out, in, powercut.DefaultTimes())
+	a, err := powercut.Record(recording, r, o.out, out, in, r.Times())
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	if err != nil {

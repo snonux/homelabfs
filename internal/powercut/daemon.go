@@ -132,11 +132,12 @@ type served struct {
 // serveDaemon starts nfs-serve and returns when it serves. What it logs goes to
 // daemon.log in dir; if it ends early, its last lines are the error.
 func serveDaemon(dir string, started func(*served)) (*served, error) {
-	return serveDaemonWith(dir, true, started)
+	return serveDaemonWith(dir, true, daemonReady, started)
 }
 
-// serveDaemonWith is serveDaemon for a configuration with the key trim or without.
-func serveDaemonWith(dir string, trim bool, started func(*served)) (*served, error) {
+// serveDaemonWith is serveDaemon for a configuration with the key trim or without. limit is how
+// long the start may take.
+func serveDaemonWith(dir string, trim bool, limit time.Duration, started func(*served)) (*served, error) {
 	env, err := daemonHere()
 	if err != nil {
 		return nil, err
@@ -164,7 +165,7 @@ func serveDaemonWith(dir string, trim bool, started func(*served)) (*served, err
 	if started != nil {
 		started(d)
 	}
-	if err := d.wait(ready, tail, trim); err != nil {
+	if err := d.wait(ready, tail, trim, limit); err != nil {
 		return nil, err
 	}
 	if d.client, err = dialNFS(env.listen, netip.MustParseAddr(env.client), env.reserved); err != nil {
@@ -187,7 +188,7 @@ func (d *served) follow(out io.Reader, log io.WriteCloser, ready chan<- string) 
 }
 
 // wait returns when the daemon has said that it serves, and that it trims or not.
-func (d *served) wait(ready <-chan string, tail *lastBytes, trim bool) error {
+func (d *served) wait(ready <-chan string, tail *lastBytes, trim bool, limit time.Duration) error {
 	select {
 	case line := <-ready:
 		var r struct {
@@ -201,9 +202,9 @@ func (d *served) wait(ready <-chan string, tail *lastBytes, trim bool) error {
 			d.kill()
 			return fmt.Errorf("the daemon's ready line does not say that it trims (want %v): %q", trim, line)
 		}
-	case <-time.After(daemonReady):
+	case <-time.After(limit):
 		d.kill()
-		return fmt.Errorf("the daemon was not ready after %v: %s", daemonReady, tail)
+		return fmt.Errorf("the daemon was not ready after %v: %s", limit, tail)
 	}
 	return nil
 }
@@ -282,14 +283,14 @@ func (w *writer) endDaemons() {
 
 // serve starts the daemon of the job and tells the recorder when.
 func (w *writer) serve(j Job) (*served, error) {
-	return w.serveWith(j, true, nil)
+	return w.serveWith(j, true, daemonReady, nil)
 }
 
 // serveWith is serve for a configuration with the key trim or without. began gets the
 // process as soon as it runs.
-func (w *writer) serveWith(j Job, trim bool, began func(*served)) (*served, error) {
+func (w *writer) serveWith(j Job, trim bool, limit time.Duration, began func(*served)) (*served, error) {
 	w.say("D %s %s", j.Name, stateStarts)
-	d, err := serveDaemonWith(j.Dir, trim, func(d *served) {
+	d, err := serveDaemonWith(j.Dir, trim, limit, func(d *served) {
 		if began != nil {
 			defer began(d)
 		}

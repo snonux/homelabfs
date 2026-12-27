@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,17 +51,24 @@ func madeUpSpace(id, marker string, number uint64) Space {
 func cutOf(e *RoundEvidence, j Job, p StartPlan) Look {
 	see := func(what, of string) { e.Acks.Seen = append(e.Acks.Seen, Seen{50_000 - int64(p.AfterMS), what, of}) }
 	space := madeUpSpace
+	before, _ := json.Marshal(Look{Last: "old", First: 1, Spaces: []Space{space("bare", "", 0), space("old", oldspace.Stopped, 2)}})
+	see(seenFound, string(before))
 	cut := Look{Last: "new", First: 1, Spaces: []Space{space("bare", "", 0), space("old", oldspace.Stopped, 2), space("new", oldspace.Marker, 3)}}
 	see(seenStarting, "new")
 	switch j.Point {
 	case pointReplay:
-		see(seenHeld, "1 of 9 objects")
+		see(seenHeld, fmt.Sprintf("%d of 100 objects", p.Part))
 		cut.Last, cut.Spaces[2].Marker = "old", oldspace.Starting
-	case pointLast, pointServed:
+	case pointLast:
 		see(seenLast, "new")
+	case pointServed:
+		see(seenLast, "new")
+		see(seenServes, "new")
 	case pointCommit:
+		see(seenServes, "new")
 		see(seenCommit, "new")
 	case pointStopped:
+		see(seenServes, "new")
 		see(seenStopped, "new")
 		cut.Spaces[2].Marker = oldspace.Stopped
 	case pointRemoval:
@@ -70,10 +78,14 @@ func cutOf(e *RoundEvidence, j Job, p StartPlan) Look {
 		see(seenHeld, "1 of 9 groups")
 		see(seenRemoval, "old")
 		cut.Spaces[1].Marker = oldspace.Removing
+		if p.Quota != "" && p.Slack <= 256<<10 { // so little that the quota refuses the rename too
+			cut.Spaces[1].Marker, cut.Spaces[1].Progress = oldspace.Stopped, false
+		}
 	case pointFirst, pointRedo, pointNext:
 		see(seenWhole, "")
 		see(seenHeld, "it")
 		see(seenReuse, "new")
+		see(seenKilled, "new")
 		cut.Reuse = "new"
 	}
 	return cut
@@ -154,15 +166,20 @@ var startLosses = map[string]startChange{
 }
 
 var startHoles = map[string]startChange{
-	"the log says nothing of the lost end": {2, 3, func(e *RoundEvidence) { startOf(e).Steps[0].Said, startOf(e).Steps[1].Said = nil, nil }, "", "the log did not say"},
+	"the log says nothing of the lost end": {2, 3, func(e *RoundEvidence) { startOf(e).Steps[0].Said, startOf(e).Steps[1].Said = nil, nil }, Inconclusive, "the log did not say"},
 	"of another workspace": {2, 3, func(e *RoundEvidence) {
 		startOf(e).Steps[0].Said[0] = saidAhead + " workspace=old"
 		startOf(e).Steps[1].Said = nil
-	}, "", "the log did not say"},
-	"a start with the older journal failed":   {2, 3, func(e *RoundEvidence) { startOf(e).Steps[1].Error = "no" }, Inconclusive, "start 2 (journal: older): no"},
-	"the removal did not end":                 {4, 3, func(e *RoundEvidence) { startOf(e).Steps[0].Swept = false }, Inconclusive, "had looked at"},
-	"the workspace of the replay stays":       {1, 3, func(e *RoundEvidence) { startOf(e).Steps[0].After = startOf(e).Cut }, Inconclusive, "still there after the last start"},
-	"no workspace without a marker":           {1, 3, func(e *RoundEvidence) { startOf(e).Cut.Spaces = startOf(e).Cut.Spaces[1:] }, Inconclusive, "from the beginning"},
+	}, Inconclusive, "the log did not say"},
+	"a start with the older journal failed": {2, 3, func(e *RoundEvidence) { startOf(e).Steps[1].Error = "no" }, Inconclusive, "start 2 (journal: older): no"},
+	"the removal did not end":               {4, 3, func(e *RoundEvidence) { startOf(e).Steps[0].Swept = false }, Inconclusive, "had looked at"},
+	"the workspace of the replay stays":     {1, 3, func(e *RoundEvidence) { startOf(e).Steps[0].After = startOf(e).Cut }, Inconclusive, "still there after the last start"},
+	"no workspace without a marker": {1, 3, func(e *RoundEvidence) {
+		dropSpace(&startOf(e).Cut, "bare")
+		dropSeen(e, seenFound)
+		addSeen(e, seenFound, "{}")
+	}, Inconclusive, "from the beginning"},
+	"it went in the round itself":             {1, 3, func(e *RoundEvidence) { dropSpace(&startOf(e).Cut, "bare") }, Fail, "evidence went: the workspace bare (no marker) is gone in the round itself"},
 	"the daemon did not start":                {2, 3, func(e *RoundEvidence) { e.Acks.Errors = []string{"E old no room"} }, Inconclusive, "the daemon or its set-up failed: no room"},
 	"no result":                               {1, 3, func(e *RoundEvidence) { e.Results = nil }, Inconclusive, "nobody knows what the cut left"},
 	"no acknowledgements":                     {1, 3, func(e *RoundEvidence) { e.Acks = nil }, Inconclusive, "no log"},
@@ -174,10 +191,11 @@ var startHoles = map[string]startChange{
 	"the cut of another round":                {1, 3, func(e *RoundEvidence) { e.Cut.BootBefore = "boot 1 1" }, "", "copied evidence"},
 	"LAST names the new one before the point": {1, 3, func(e *RoundEvidence) { startOf(e).Cut.Last = "new" }, "", "LAST names the workspace of the cut"},
 	"the disk had no STARTING":                {1, 3, func(e *RoundEvidence) { startOf(e).Cut.Spaces[2].Marker = oldspace.Marker }, "", "not there with STARTING"},
-	"LAST was not on the disk":                {2, 3, func(e *RoundEvidence) { startOf(e).Cut.Last = "old" }, "", "not on the disk yet"},
 	"STOPPED was not on the disk":             {3, 1, func(e *RoundEvidence) { startOf(e).Cut.Spaces[2].Marker = oldspace.Marker }, "", "has the marker"},
 	"STOPPED was there already":               {3, 2, func(e *RoundEvidence) { startOf(e).Cut.Spaces[2].Marker = oldspace.Stopped }, "", "has the marker"},
 	"the removal was not on the disk":         {4, 2, func(e *RoundEvidence) { startOf(e).Cut.Spaces[1].Marker = oldspace.Stopped }, "", "had not begun"},
+	"nobody knows what was there before":      {1, 3, func(e *RoundEvidence) { dropSeen(e, seenFound) }, Inconclusive, "before its start"},
+	"the first trim was not the first":        {5, 2, func(e *RoundEvidence) { addSeen(e, seenMissed, "too fast") }, "", "not the first start with trim"},
 	"the quota never fell": {4, 1, func(e *RoundEvidence) {
 		e.Acks.Seen = slices.DeleteFunc(e.Acks.Seen, func(s Seen) bool { return s.What == seenQuota })
 	}, "", "the quota fell"},
@@ -216,6 +234,16 @@ func TestTheJudgeOfTheStarts(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestLastOfAHeldStart: the start of round 1 is held right behind the rename of LAST, whose sync may
+// not be over. It has not served, so nobody was promised that name: the round does not count.
+func TestLastOfAHeldStart(t *testing.T) {
+	es := madeUpStarts(t, startAfterLast, 12)
+	startOf(&es[0]).Cut.Last = "old"
+	if v := JudgeStarts(es, nil)[0]; v.Verdict != Pass || !strings.Contains(startSaidOf(v), "round 1 does not count: the new LAST was not on the disk yet") {
+		t.Error(startSaidOf(v))
 	}
 }
 

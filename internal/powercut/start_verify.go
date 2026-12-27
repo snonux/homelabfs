@@ -22,8 +22,9 @@ const (
 	journalOlder = "older" // the copy without the last commands
 )
 
-// sweepWait is how long the removal beside the commands may take.
-const sweepWait = time.Minute
+// sweepWait is how long the removal beside the commands may take: some 10 s for a workspace of
+// 300 files in an emulated VM, and there can be several.
+const sweepWait = 15 * time.Minute
 
 // maxSaid bounds the lines of the log that go into the evidence.
 const maxSaid = 60
@@ -81,9 +82,15 @@ func verifyStart(ctx context.Context, j Job, logged int) Result {
 // withOlder puts the older journal in place for two starts. In the first the workspace of a
 // kill is evidence for that alone. Behind its clean stop only the question whether the journal
 // has all that the workspace knows keeps it.
+//
+// A start also cleans the reservations, and is refused for a torn one that its journal cites. The
+// older journal does not cite those of the last commands. So these starts get an empty directory:
+// with the real one they would take away what the start that is judged has to be refused for.
 func (r *Result) withOlder(ctx context.Context, j Job) error {
 	source := filepath.Join(daemonVolume(j.Dir), "source")
-	if err := errors.Join(os.Rename(source, source+".cut"), os.Rename(olderJournal(j.Dir), source)); err != nil {
+	reserved := filepath.Join(daemonVolume(j.Dir), "reservations")
+	if err := errors.Join(os.Rename(source, source+".cut"), os.Rename(olderJournal(j.Dir), source),
+		os.Rename(reserved, reserved+".cut"), os.Mkdir(reserved, 0o700)); err != nil {
 		return err
 	}
 	for range 2 {
@@ -92,7 +99,8 @@ func (r *Result) withOlder(ctx context.Context, j Job) error {
 			break // the judge names it; what was acknowledged is in the other one
 		}
 	}
-	return errors.Join(os.Rename(source, olderJournal(j.Dir)), setAside(olderJournal(j.Dir)), os.Rename(source+".cut", source), syncDir(daemonVolume(j.Dir)))
+	return errors.Join(os.Rename(source, olderJournal(j.Dir)), setAside(olderJournal(j.Dir)), os.Rename(source+".cut", source),
+		os.Rename(reserved, filepath.Join(j.Dir, "reserved")), setAside(filepath.Join(j.Dir, "reserved")), os.Rename(reserved+".cut", reserved), syncDir(daemonVolume(j.Dir)))
 }
 
 // step starts the daemon, lets use work with it, waits for the removal, and stops it.
@@ -101,7 +109,7 @@ func (r *Result) step(ctx context.Context, j Job, journal string, trim bool, use
 	from, err := logEnd(j.Dir)
 	var d *served
 	if err == nil {
-		d, err = serveDaemonWith(j.Dir, trim, nil)
+		d, err = serveDaemonWith(j.Dir, trim, startReady, nil)
 	}
 	if err == nil {
 		s.Served = true

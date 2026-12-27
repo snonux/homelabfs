@@ -67,7 +67,8 @@ const (
 )
 
 const (
-	// The replay of 3500 files is long enough to cut into. The other cases need no long one.
+	// The replay of 3500 files is long enough to cut into. The other cases need no long one. In an
+	// emulated VM that of 300 is (17 s), and all of these would take hours: PlanStartFiles.
 	manyFiles, someFiles, fewFiles = 3500, 1500, 300
 	// tailOps change files after the copy of the journal that is put back later. They make no
 	// object, so only an index can say that they were there.
@@ -167,6 +168,11 @@ func trimPoint(p *StartPlan, n int) string {
 // PlanStart is round n of a start case. before is the evidence of the round before it, nil
 // for the first: what that one found is what this one goes on from.
 func PlanStart(run, root string, c, n int, before *RoundEvidence) (Round, error) {
+	return PlanStartFiles(run, root, c, n, 0, before)
+}
+
+// PlanStartFiles is PlanStart with so many files in a new volume; 0: as many as the case wants.
+func PlanStartFiles(run, root string, c, n, files int, before *RoundEvidence) (Round, error) {
 	if c < startReplay || c > startCounter {
 		return Round{}, fmt.Errorf("powercut: start case %d", c)
 	}
@@ -184,6 +190,9 @@ func PlanStart(run, root string, c, n int, before *RoundEvidence) (Round, error)
 		}
 	}
 	p, point := startPlanOf(c, n, past)
+	if past == nil && files > 0 {
+		p.Past[0].N = 2 * files
+	}
 	r := Round{Run: run, Number: n}
 	r.Jobs = []Job{
 		{Name: startJob, Case: startCase(c), Kind: KindStart, Dir: filepath.Join(root, "starts", place, "v"), Seed: seedOf(run, 0, 100+c), Point: point, Start: &p},
