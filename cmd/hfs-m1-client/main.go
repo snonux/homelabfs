@@ -1,4 +1,5 @@
-// Command hfs-m1-client exercises two disposable M1 loopback exports.
+// Command hfs-m1-client exercises two disposable M1 exports, on
+// this host (loopback) or on two others (private addresses).
 // One process, one outstanding RPC, no kernel mount, reconnect or retry.
 package main
 
@@ -32,10 +33,10 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	lab := f.Bool("disposable-validation", false, "use only a fresh disposable M1 volume")
 	volume := f.String("volume", "", "disposable volume UUID")
 	for key, dst := range map[string]*netip.AddrPort{"a": &o.a.server, "c": &o.c.server, "a-source": &o.a.source, "c-source": &o.c.source} {
-		f.Func(key, "IPv4 loopback address:port (sources use reserved ports)", func(s string) error {
+		f.Func(key, "IPv4 address:port, all four loopback or all four private (sources use reserved ports)", func(s string) error {
 			ap, err := netip.ParseAddrPort(s)
-			if err != nil || !ap.Addr().Is4() || !ap.Addr().IsLoopback() || ap.Port() == 0 || dst.IsValid() {
-				return errors.New("need one IPv4 loopback address with explicit port")
+			if err != nil || !ap.Addr().Is4() || !ap.Addr().IsLoopback() && !ap.Addr().IsPrivate() || ap.Port() == 0 || dst.IsValid() {
+				return errors.New("need one IPv4 loopback or private (RFC 1918) address with explicit port")
 			}
 			*dst = ap
 			return nil
@@ -49,13 +50,29 @@ func parse(args []string, stderr io.Writer) (options, error) {
 		return o, errors.New("require --disposable-validation --volume UUID --a ADDR:PORT --c ADDR:PORT --a-source ADDR:PORT --c-source ADDR:PORT")
 	}
 	if o.a.source.Port() >= 1024 || o.c.source.Port() >= 1024 || o.a.source.Addr() != o.c.source.Addr() {
-		return o, errors.New("both sources must use reserved ports on the same loopback address")
+		return o, errors.New("both sources must use reserved ports on the same address")
+	}
+	if err := sameKind(o); err != nil {
+		return o, err
 	}
 	if len(map[netip.AddrPort]bool{o.a.server: true, o.c.server: true, o.a.source: true, o.c.source: true}) != 4 {
 		return o, errors.New("four distinct sockets required")
 	}
 	o.volume = id
 	return o, nil
+}
+
+// sameKind refuses a mix of loopback and private addresses, and one host for
+// both servers of a run over several: A and C must have disks of their own.
+func sameKind(o options) error {
+	loopback := o.a.server.Addr().IsLoopback()
+	if o.c.server.Addr().IsLoopback() != loopback || o.a.source.Addr().IsLoopback() != loopback { // the sources have one address
+		return errors.New("all four addresses must be loopback, or all four private")
+	}
+	if !loopback && o.a.server.Addr() == o.c.server.Addr() {
+		return errors.New("two servers with private addresses must be two hosts")
+	}
+	return nil
 }
 
 func (e endpoint) connect() (net.Conn, error) {

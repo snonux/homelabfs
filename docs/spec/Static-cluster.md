@@ -4,7 +4,7 @@
 > durable node lifetimes in internal/cluster. **When:** Before changing
 > cluster configuration or node identity. **Sections:** Configuration version
 > 1; Configuration version 2 (EM20 addendum); Exclusive durable local
-> lifetime, including first formation on one host, and Local verification and remaining gates. This summary is not
+> lifetime, including first formation on one host and across three, and Local verification and remaining gates. This summary is not
 > normative; the text below decides.
 
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
@@ -209,6 +209,38 @@ using that same file and the printed `cluster_id`. Compare the three
 the startup promise checks to the running daemons. Without reachable
 coordination the install waits. A also needs all three earlier-data reports
 before the first write. This procedure provides no restart or replacement.
+
+### First formation across three hosts (M1)
+
+The conditions are those above, with one daemon on each host. The three
+configs may name the same paths. Copy the same registry to every host. Run on
+each host, beside its live daemon and under its UID:
+
+`homelabfs authority-first-identity --disposable-validation --config CONFIG --output FILE`
+
+It checks the node as `authority-first` does and writes one new private file
+(0600, never replaced; strict JSON): format version, cluster ID, registry
+revision and hash, volume, promise generation, replication port, whether
+`all_origin_nfs_lab` is on, node ID and incarnation. The file has no path,
+address or secret. The registry hash is over the content, not the file's bytes.
+
+Bring the three files to one host, keep them private (0600, owned by the user
+of the next command; `scp -p` keeps the mode), and run there:
+
+`homelabfs authority-first --disposable-validation --from-identities --a FILE_A --b FILE_B --c FILE_C --output FILE`
+
+It requires the three to agree on everything but node and incarnation and to
+name three distinct nodes. Since each found itself admitted in the same
+registry of three, these are all of its nodes. Copy the one source to every
+host and go on with `authority-install` as above. Never build a source twice
+for one formation: each build draws new IDs.
+
+The command reaches no daemon and does not check that the three still run;
+its output says so. Nor can it keep its output away from a daemon's trees.
+A node that started again after it wrote its file cannot write another. If
+that is A, nobody gets ready; if it is B, A grants no write. If it is C, the
+three form: the authority names no launch of C, and C's new launch looks at
+its disk for earlier data before it installs. With `all_origin_nfs_lab` no node starts twice.
 
 ## Local verification and remaining gates
 
