@@ -13,6 +13,7 @@ package normalnode
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,9 +47,10 @@ type LabMount struct {
 	failed  bool
 	next    fsapi.OpenHandle
 	handles map[fsapi.OpenHandle]mountHandle
-	running int    // changes that have no outcome yet
-	changes uint64 // changes that had an effect
-	covered uint64 // of those, how many a finished barrier covers
+	barrier sync.Mutex // one barrier at a time; taken before mu
+	running int        // changes that have no outcome yet
+	changes uint64     // changes that had an effect
+	covered uint64     // of those, how many a finished barrier covers
 }
 
 type mountHandle struct {
@@ -178,6 +180,9 @@ func (m *LabMount) call(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 		if code := m.now(ctx, cred, &q); code != fsapi.OK {
 			return failed(code)
 		}
+		r := m.change(ctx, cred, q)
+		r.NotOwner = r.Code == fsapi.Permission // A's denial does not say it, but no other rule refuses this one
+		return r
 	case fsapi.Write, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.LinkOp, fsapi.Unlink, fsapi.Rmdir, fsapi.RenameOp:
 	default:
 		return failed(fsapi.Unsupported)
@@ -265,7 +270,8 @@ func (m *LabMount) create(ctx context.Context, cred fsapi.Cred, q fsapi.Command)
 // now gives a SETATTR of "now" this node's clock, since a request carries the
 // time itself. That asks for more than the caller did: only the owner may set a
 // given time, and everybody who may write the current one. So it is done for
-// the owner and for root, and refused for others.
+// the owner and for root. Another caller who may write is told that it is not
+// supported.
 func (m *LabMount) now(ctx context.Context, cred fsapi.Cred, q *fsapi.Command) fsapi.Errno {
 	a := &q.Attributes
 	if !a.AtimeNow && !a.MtimeNow {
@@ -275,7 +281,17 @@ func (m *LabMount) now(ctx context.Context, cred fsapi.Cred, q *fsapi.Command) f
 	if r.Code != fsapi.OK {
 		return r.Code
 	}
-	if r.Attr == nil || cred.UID != 0 && cred.UID != r.Attr.UID {
+	if r.Attr == nil {
+		return fsapi.IO
+	}
+	if cred.UID != 0 && cred.UID != r.Attr.UID {
+		write := r.Attr.Mode & 0o002
+		if cred.GID == r.Attr.GID || slices.Contains(cred.Groups, r.Attr.GID) {
+			write = r.Attr.Mode & 0o020
+		}
+		if write == 0 {
+			return fsapi.Permission
+		}
 		return fsapi.Unsupported
 	}
 	t := time.Now()
@@ -314,11 +330,15 @@ func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command)
 
 // sync returns once a barrier covers every change that ended before the call.
 // A barrier covers the whole volume, and C is its only origin, so one that
-// started after the last change serves every file: no second one is needed.
+// started after the last change serves every file: no second one is needed. Of
+// callers that come together the first sends it and the others wait. So there are
+// never more barriers than changes, and maxMountBarriers bounds both.
 func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	if err := checkSync(q); err != nil {
 		return failed(err)
 	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
 	m.mu.Lock()
 	seen := m.changes
 	done := m.covered >= seen

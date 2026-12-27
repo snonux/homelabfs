@@ -178,6 +178,11 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 		return err
 	}
 	if serving, err := l.serve(client, front); err != nil || !serving {
+		if err != nil && l.mount { // else a hard mount at the other node would wait for this one for ever
+			l.told = true
+			endpoint.Lost()
+			err = fmt.Errorf("the run is over: %w", err)
+		}
 		return err
 	}
 	l.endpoint = endpoint

@@ -58,7 +58,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
-- Next: The kernel mount instead of the test client. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+- Next: Restart with data. A stock kernel mount works in VMs with `all_origin_nfs_lab_mount` ([Lab mount](docs/design/Lab-mount.md): 64 changes, no restart). Before data restarts are switched on: check coordination again after slow plan and prefix reads, and read note N2 in the [notes of hb5](docs/todo-notes/hb5.md).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 

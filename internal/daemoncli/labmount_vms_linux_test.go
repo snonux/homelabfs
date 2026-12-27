@@ -38,6 +38,27 @@ truncate -s 3 "$d/moved"
 [ "$(cat "$e/second")" = sho ]
 ( set -C; ! echo x >"$e/moved" ) 2>/dev/null # O_EXCL finds the other client's file
 [ "$(ls "$e")" = "$(printf 'data\nmoved\nsecond\nsymlink')" ]
+python3 - "$d/pages" "$e/pages" <<'P'
+# The other client changes page 1 while this one has it in its cache and the file
+# open. This one then writes page 0. It must not take the new times for its own:
+# the next open has to show the other client's page (close-to-open).
+import os, sys
+def page(fd): return os.pread(fd, 4096, 4096)
+mine = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+os.pwrite(mine, b"o" * 4096, 4096)
+assert page(mine) == b"o" * 4096
+other = os.open(sys.argv[2], os.O_RDWR)
+os.pwrite(other, b"n" * 4096, 4096)
+os.pwrite(mine, b"m", 0)
+print("still open for writing, page of the other client:", "new" if page(mine) == b"n" * 4096 else "old")
+os.close(mine)
+mine = os.open(sys.argv[1], os.O_RDONLY)
+assert page(mine) == b"n" * 4096, "an old page after the next open"
+os.close(other)
+other = os.open(sys.argv[2], os.O_RDONLY)
+assert os.pread(other, 1, 0) == b"m"
+P
+rm "$d/pages"
 rm "$e/second" "$d/data" # each side removes one
 [ "$(ls -A "$d")" = "$(printf 'moved\nsymlink')" ]
 rm "$d/moved" "$d/symlink"
@@ -76,6 +97,7 @@ func TestLabMountThreeVMs(t *testing.T) {
 		if !bytes.Contains(out, []byte("ROUND "+name+" OK")) {
 			t.Fatalf("%s: %s", name, out)
 		}
+		t.Logf("%s", out)
 	}
 	round(a, c, "at-A")
 	round(c, a, "at-C")

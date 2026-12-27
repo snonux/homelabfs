@@ -100,6 +100,11 @@ type Config struct {
 	// or a second node that serves these reads would have to turn it off. Off
 	// by default.
 	UnpinnedReads bool
+	// Shared says that clients of another node change this volume too. Then no
+	// reply may let a client's cache keep what such a change made old: a WRITE's
+	// has no attributes, and a READ's are not newer than its data. Off by
+	// default; the client then reads again more often.
+	Shared bool
 }
 
 // Connection deadlines used when Config leaves them zero.

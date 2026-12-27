@@ -168,7 +168,7 @@ func TestLabMountCreateTruncateTouch(t *testing.T) {
 		t.Fatalf("touched: %+v", a)
 	}
 	other := fsapi.Cred{UID: 1000, GID: 1000}
-	if r := w.as(other, fsapi.Command{Operation: fsapi.Setattr, Object: f, Attributes: fsapi.Attributes{MtimeNow: true}}); r.Code != fsapi.Unsupported {
+	if r := w.as(other, fsapi.Command{Operation: fsapi.Setattr, Object: f, Attributes: fsapi.Attributes{MtimeNow: true}}); r.Code != fsapi.Permission || r.NotOwner {
 		t.Fatalf("touched by another user: %v", r.Code)
 	}
 	if r := w.as(other, fsapi.Command{Operation: fsapi.Write, Object: f, Data: []byte("x")}); r.Code != fsapi.Permission {

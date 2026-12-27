@@ -405,6 +405,14 @@ func (s *Server) read(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	count = min(count, uint32(s.c.IOBytes))
+	var before *fsapi.Attr
+	if s.c.Shared {
+		var err error
+		if before, err = s.attr(ctx, c.cred, id); err != nil {
+			fail(e, c.proc, objectStatus(err))
+			return true
+		}
+	}
 	var data []byte
 	err := s.withOpen(ctx, c.cred, c.epoch, id, fsapi.ReadOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
 		res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Read, Handle: h, Generation: g, Offset: int64(offset), Size: int64(count)})
@@ -416,17 +424,20 @@ func (s *Server) read(ctx context.Context, c *call, e *encoder) bool {
 		s.postAttr(ctx, e, c.cred, id)
 		return true
 	}
-	a, err := s.attr(ctx, c.cred, id)
-	if err != nil {
-		e.uint32(objectStatus(err))
-		e.bool(false)
-		return true
+	a := before
+	if a == nil {
+		if a, err = s.attr(ctx, c.cred, id); err != nil {
+			e.uint32(objectStatus(err))
+			e.bool(false)
+			return true
+		}
 	}
 	e.uint32(nfs3OK)
 	e.bool(true)
 	s.fattr(e, a)
 	e.uint32(uint32(len(data)))
-	e.bool(int64(offset)+int64(len(data)) >= a.Size)
+	// The file can have become shorter since before: no bytes are its end too.
+	e.bool(int64(offset)+int64(len(data)) >= a.Size || before != nil && len(data) == 0 && count > 0)
 	e.opaque(data)
 	return true
 }
@@ -471,7 +482,15 @@ func (s *Server) write(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	e.uint32(nfs3OK)
-	s.wcc(ctx, e, c.cred, id)
+	if s.c.Shared {
+		// Linux takes the attributes of a WRITE's reply for those that its own
+		// write made, and keeps its other pages. Another node's change that came
+		// before would stay hidden behind them. Without attributes it asks.
+		e.bool(false)
+		e.bool(false)
+	} else {
+		s.wcc(ctx, e, c.cred, id)
+	}
 	e.uint32(uint32(written))
 	e.uint32(stableFileSync)
 	e.fixed(s.verifier[:])

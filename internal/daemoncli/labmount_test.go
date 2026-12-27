@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"bytes"
 	"encoding/binary"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ type labMounts struct {
 	root []byte
 }
 
-func startLabMounts(t *testing.T) *labMounts {
+func newLabMounts(t *testing.T) *labMounts {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
@@ -33,6 +34,12 @@ func startLabMounts(t *testing.T) *labMounts {
 		withLabMount(&x.configs[m], "127.0.0.1:"+itoa(testport.Reserve(t)))
 		writeAllOrigin(t, configName(x.configs[m]), x.configs[m])
 	}
+	return x
+}
+
+func startLabMounts(t *testing.T) *labMounts {
+	t.Helper()
+	x := newLabMounts(t)
 	x.run(retentionServeOptions)
 	for _, m := range []int{0, 2} {
 		x.await("an export", func() bool { return strings.Contains(x.logs[m].String(), labReady) })
@@ -131,6 +138,32 @@ func TestLabMountSessionLost(t *testing.T) {
 		if st := x.write(m, file, "x"); st != 5 {
 			t.Errorf("WRITE at daemon %d: %d", m, st)
 		}
+	}
+}
+
+// C cannot listen. A would tell its client to come again for ever, so the run is
+// over at both ends.
+func TestLabMountWithoutAListenerAtC(t *testing.T) {
+	x := newLabMounts(t)
+	taken, err := net.Listen("tcp4", x.configs[2].AllOriginNFSLabListen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	x.run(retentionServeOptions)
+	x.await("C's word", func() bool { return strings.Contains(x.logs[2].String(), "the run is over: ") })
+	x.await("A's word", func() bool {
+		log := x.logs[0].String()
+		return strings.Contains(log, labOver) || strings.Contains(log, "lab NFS export")
+	})
+	if !strings.Contains(x.logs[0].String(), labReady) {
+		return // A never let a client in
+	}
+	x.await("the end at A", func() bool { return strings.Contains(x.logs[0].String(), labOver) })
+	c := dialRPC(t, x.configs[0].AllOriginNFSLabListen)
+	x.rpc[0], x.root = c, c.mountRoot(t)
+	if st, _ := x.nfs(0, 1, opaque(nil, x.root)); st != 5 {
+		t.Errorf("GETATTR at A: %d", st)
 	}
 }
 

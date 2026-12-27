@@ -29,7 +29,7 @@ func mountFront(ctx context.Context, client *normalnode.Client) (nfsfront.Config
 	}
 	// A's planner checks the permission of every READ and WRITE, so a cached
 	// open handle would save nothing.
-	return nfsfront.Config{Service: mount, FinalRefusal: labRefusal{mount}, OpenHandles: -1}, mount, nil
+	return nfsfront.Config{Service: mount, FinalRefusal: labRefusal{mount}, OpenHandles: -1, Shared: true}, mount, nil
 }
 
 // labRefusal is final once the end has ended: a client that is told to wait
