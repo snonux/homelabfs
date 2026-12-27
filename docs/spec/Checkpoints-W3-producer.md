@@ -387,7 +387,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | A's durable copy of every other listed stream, at least to what K covers | reads it, refuses a gap | with the key, from catch-up's copies |
 | baseline, archives, predecessor, promise | yes; the promise from the caller | with the key |
 | the manifest, durable before CUT | yes, on A's disk only | with the key |
-| B's copy of each barrier record, and B's decision | not its part: bb5 | yes, with the key |
+| B's copy of each barrier record, and B's decision | not its part: bb5 | yes, with the holder key |
 | one hold-ack for each dataset | not its part: [the hold tool](Backup-policy/05-hold-tool.md) | yes, over the socket |
 
 **What still refuses it in `replication-serve`.** The first refusal hides the others:
@@ -425,8 +425,8 @@ Its inventory reads the published cuts once, including the installed root when n
 ### The key
 
 `all_origin_snapshot_checkpoints` (9b5, 2026-12-27, off by default; needs the holder key and `all_origin_retention`, excludes `all_origin_transition`) gives every node this producer with `FromCatchUp`, the installed planner and exact requests, over a shared empty baseline. Only A finds something to do.
-- **An authority over earlier data is refused**, by the daemon and `authority-install` ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). Else a restarted A would certify an empty view. So **after a restart of A or B no write and no barrier works over that data**, and a set that was open never becomes RELEASED.
-- **Requests outlive their session**, as with a client (16): an origin sends again or takes back, A answers CANCEL and repeats, and a clean stop ends the node's write first. A node that crashes inside a write leaves the slot open for good: A denies the others and logs `WAITING(slot-holder)`, and no barrier gets a cut.
+- **An authority over earlier data is refused**, by the daemon and `authority-install` ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). Else a restarted A would certify an empty view. So **after a restart of A or B no write and no barrier works over that data**, and a set that was open never becomes RELEASED. A restarted C does not join again.
+- **Requests outlive their session**, as with a client (16): an origin sends again or takes back, A answers CANCEL and repeats, and a clean stop ends the node's write first, if it has a session with A and that takes at most about 5 s; else it is like a crash. A node that crashes inside a write leaves the slot open for good: A denies the others and logs `WAITING(slot-holder)`, and no barrier gets a cut.
 - **A full view refuses before the grant**: A's memory role has room for every claim of the view.
 - **A pass that began to write and failed doubles the pause**, up to 64 intervals. The log has `checkpoint producer`.
 
@@ -497,7 +497,7 @@ new install. For the gated producer they stay as written.
 5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
-7. **Where a guest's write waits during a capture (required before wiring; review
+7. **Where a guest's write waits during a capture (required before a writer; review
    N2, decided 2026-12-23).** While the gate is closed a request is answered with
    a final `BUSY`. No origin resubmits it, and the NFS front end maps it to an I/O
    error, so each capturing pass can fail guest writes. On a full stream that
@@ -597,4 +597,4 @@ new install. For the gated producer they stay as written.
     session ([part 2](Replication-protocol/02-reads-and-daemon-wiring.md), "An origin
     after its session"). Also, once A published,
     its close and an install of another authority in the same process end with
-    `BUSY`: only a restart goes on.
+    `BUSY`: only a restart goes on, and with the key not even that over data.

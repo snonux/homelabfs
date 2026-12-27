@@ -225,7 +225,8 @@ func (c *Client) drain() {
 }
 
 // drainOrigin is drain once nobody new submits: idle is closed when the last submitter is
-// done. The snapshot planner has no Client, and calls it alone.
+// done. The snapshot planner has no Client, and calls it alone. Nothing stops submissions
+// there: whoever adds a writer to that path must stop it first.
 func (r *Replication) drainOrigin(idle <-chan struct{}) {
 	for end := time.Now().Add(clientDrainWait); time.Now().Before(end); time.Sleep(drainPoll) {
 		o, err := r.Origin()

@@ -3,7 +3,6 @@ package daemoncli
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -249,15 +248,15 @@ func TestSnapshotCheckpointsKeyAbsent(t *testing.T) {
 // C stops cleanly between its grant and its result: it ends its write first, so no slot
 // stays open. It could never end it later, since no authority takes a disk with data.
 func TestSnapshotCheckpointsCleanStopEndsTheWrite(t *testing.T) {
-	e := checkpointingCluster(t, time.Hour, func(int, *Config) {})
-	e.buildAllowlist()
-	for i := range 3 {
-		e.written(1, fmt.Sprintf("kept%d", i), byte(0xa0+i), []byte("acknowledged"))
+	for range 4 { // a write may also end by itself before the stop
+		e := checkpointingCluster(t, time.Hour, func(int, *Config) {})
+		e.buildAllowlist()
+		e.written(1, "kept", 0xb1, []byte("acknowledged"))
+		o, op := e.reviewSubmit(2, "from-c", 0xc1)
+		untilGranted(e, o, op)
+		e.stopOne(2)
+		e.written(1, "next", 0xb2, []byte("C's write had ended"))
 	}
-	o, op := e.reviewSubmit(2, "from-c", 0xc1)
-	untilGranted(e, o, op)
-	e.stopOne(2)
-	e.written(1, "next", 0xb2, []byte("C's write had ended"))
 }
 
 func untilGranted(e *evidenceCluster, o *origin.Origin, op record.UUID) {
