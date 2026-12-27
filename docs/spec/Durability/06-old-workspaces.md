@@ -278,6 +278,9 @@ A build from before the key refuses a configuration that has it: take the key ou
   and the export answers errors, until the snapshot goes or the quota grows. After a kill **and** a snapshot already the first start is
   refused, and it may take the evidence for nothing. So: no snapshot job over the dataset, or room for one more workspace for each start
   while a snapshot is kept.
+- **`control_dir` on another dataset than `volume_dir`.** The daemon binds its admin socket only after `LAST` and the beginning of the removal. If the dataset is full by then and holds the
+  `control_dir` too, the start is refused, the removal that would have made room stops, and the new workspace loses its marker, so it stays until a person removes it. No data is lost
+  (seen with a quota that fell during a start, [run r5](../../lab/Power-cut-starts.md#6-result); task 7m5). A quota that is lowered during a start can also refuse it in the replay, and leaves one such workspace.
 - **Time.** A start [grows with the journal](#how-long-a-start-takes), and overwritten data stays in the journal, since the key excludes `trim`. The key adds a wait of
   up to 10 s. Set `nfs_ready_timeout_ms` to at least twice a start that was measured with the longest journal, and 10 s more: after that time
   the supervisor ends the daemon, and the export answers errors.

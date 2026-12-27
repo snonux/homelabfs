@@ -19,7 +19,7 @@ In case 5 each round has a new volume, as one that was trimmed can never again b
 | `start-1` | in the replay, before `LAST` names the new workspace; held after 5 to 93 % of the objects | The next start takes the `STARTING` workspace away and nothing else |
 | `start-2` | 0 to 10 s after `LAST`, while files are made (odd rounds) or changed (even rounds) | With an **older journal** in place, the workspace of the cut stays and the log says that the journal has lost its end. So its one synced index is there and reads |
 | `start-3` | in a clean stop: between its last commit and `STOPPED` (odd), 0 to 10 s after `STOPPED` (even) | The same, with the same exchange of the journal |
-| `start-4` | in the removal of an old workspace: 0 to 88 % of its objects are gone. Even rounds at the dataset's quota: it falls to what is used once `LAST` is there, or near the end of the replay | A half removed workspace says so, and the next start ends the removal. At the quota the start's index is synced, or `LAST` stays and the log says why, or the start is refused for want of space |
+| `start-4` | in the removal of an old workspace: 0 to 88 % of its objects are gone. Even rounds at the dataset's quota: it falls to what is used, plus 0 to 4 MiB, once `LAST` is there, or near the end of the replay | A half removed workspace says so, and the next start ends the removal. At the quota the start's index is synced, or `LAST` stays and the log says why, or the start is refused for want of space (the last is an addition to the review's list, accepted by the later one) |
 | `start-5` | in the first start with `trim` after `REUSE` is written; in the next start before it is ready; after that one wrote `REUSE` | The kept store is taken, or refused and built anew. It is never short of a file |
 | `start-counter` | case 2 on a dataset with `sync=disabled`, one round | It **must** lose acknowledged bytes, and the judge must say FAIL. So the cut takes something and the judge sees it |
 
@@ -44,15 +44,17 @@ The rules are code: `internal/powercut/start_judge.go` and `start_facts.go`. The
 **FAIL**, in every round, also in one that does not count:
 
 - an acknowledged command is lost, or the volume does not start with its own journal;
-- a workspace went, or lost a part, that no rule lets go: in the round's own start, or in one after the cut;
-- something is gone that the daemon had synced before it went on: `LAST`, the new workspace or its marker once it served, `REUSE`, the beginning of a removal once an object was gone;
+- a command failed while the machine ran;
+- a workspace went, or lost a part, that no rule lets go: in the round's own start, or in one after the cut; also one that was free to go, lost files, and still looks whole;
+- `LAST` names nothing, or an old workspace that it did not name before: it is replaced by a rename;
+- something is gone that the daemon had synced before it went on: the new workspace or its marker `STARTING` once an object was in it, `LAST`, the new workspace or its marker once it served or a removal had begun, `REUSE`, the beginning of a removal once an object was gone;
 - the daemon says of the journal that the cut left that it has lost its end;
-- a start at the quota was refused, and not for want of space.
+- a start at the quota was refused, and the reason, the first error in its last line, is not want of space.
 
 **A hole**, so INCONCLUSIVE: the daemon did not say "the journal has lost its end" with the older one; it could not compare a workspace; a workspace that was free to go is still there after the
 last start; `STOPPED` is not on the disk 1 s or more after it was seen; anything that nobody can know.
 
-**A round does not count** if it missed its point, or if the unsynced control stream lost nothing (then the cut was blunt). A PASS needs 8 rounds that count, and of each kind:
+**A round does not count** if it missed its point; if the disk shows that the cut fell elsewhere (a `LAST` that was not on the disk yet, a removal that had not begun there, a replay held at its very end); or if the unsynced control stream lost nothing (then the cut was blunt). The verdict says which. A PASS needs 8 rounds that count, and of each kind:
 
 | Case | At least |
 |---|---|
@@ -100,6 +102,10 @@ tools/lab/power-cut-vm.sh --vm /DIR/drive --bin /DIR/bin --run power-cut-YYYYMMD
 - **No real disk.** QEMU's death takes the guest's memory, as in the [power-cut test](Power-cut.md#1-what-it-can-and-cannot-show). What a disk does with a flush is the host's matter; f3's is open (E6 of `7m5`, condition 4 of `rc5`).
 - **No other file system.** ZFS keeps the order of the writes. One that reorders them can lose the evidence in a cut after `LAST` ([known](../spec/Durability/06-old-workspaces.md#not-done)).
 - Case 5 loses nothing even if each kept store is refused, for its journal is never trimmed. So read how it was taken: the verdict says `reused` or `built anew` for each round.
+- **A small index only, if `--files 300` was given.** The index of 3500 files has more pages, and a sync of it takes longer.
+- **A `control_dir` on the volume's own dataset.** There a full dataset has no room for the admin socket ([what follows from it](../spec/Durability/06-old-workspaces.md#before-you-set-the-key)); no round meets it.
+- A start on a dataset that is full before it begins, and a clean stop at the quota. The first is refused by the check for room, which has [its own test](../spec/Durability/05-full-dataset.md#the-start).
+- **Whether the disk under the pool takes flushes:** the setup file says "unknown", since the pool of such a VM lies on a raw disk without a label.
 - A machine that is slower or faster moves only where the cuts fall. The times in the verdict are no measure of the product.
 
 ## 6. Result

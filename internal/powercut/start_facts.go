@@ -140,15 +140,16 @@ func (e RoundEvidence) after(what string, behind ...string) bool {
 var spaceErrors = []string{"not enough free space for a start", "NO_SPACE", "disc quota exceeded", "disk quota exceeded", "no space left on device"}
 
 // forSpace says that the round's start was refused for want of space, behind the fall of the quota.
-// Only the daemon's last word counts, its error: a log near the quota speaks of NO_SPACE anyway.
+// Only the daemon's last word counts, its error: a log near the quota speaks of NO_SPACE anyway. And
+// of that only the first part, the reason: behind it stands what the close then met, at the quota too.
 func (e RoundEvidence) forSpace() bool {
 	s, _ := e.seen(seenRefused)
 	i := strings.LastIndex(s.Of, "homelabfs: ")
 	if i < 0 || strings.Contains(s.Of, "panic:") || strings.Contains(s.Of, "fatal error:") {
 		return false
 	}
-	s.Of = s.Of[i:]
-	return e.after(seenQuota, seenMissed) && slices.ContainsFunc(spaceErrors, func(x string) bool { return strings.Contains(s.Of, x) })
+	reason, _, _ := strings.Cut(s.Of[i:], "; ")
+	return e.after(seenQuota, seenMissed) && slices.ContainsFunc(spaceErrors, func(x string) bool { return strings.Contains(reason, x) })
 }
 
 // broke names what the daemon had made durable, or had to do, and the disk or the log denies.
@@ -161,6 +162,7 @@ func (e RoundEvidence) broke(j Job, r Result) (out []string) {
 	if e.Acks == nil {
 		return out
 	}
+	out = append(out, e.brokeLast(r)...)
 	switch j.Start.Case {
 	case startReplay:
 		out = append(out, e.brokeStarting(r)...)
@@ -177,6 +179,20 @@ func (e RoundEvidence) broke(j Job, r Result) (out []string) {
 		out = append(out, e.brokeReuse(j, r)...)
 	}
 	return out
+}
+
+// brokeLast: LAST is replaced by a rename, so wherever the cut falls it names what it named before
+// the round's last start, or the workspace that this one made.
+func (e RoundEvidence) brokeLast(r Result) []string {
+	found, err := e.found()
+	if err != nil || len(found) == 0 {
+		return nil // doubts says so
+	}
+	before, is := found[len(found)-1], r.Start.Cut.Last
+	if _, old := before.of(is); is == before.Last || is != "" && !old {
+		return nil
+	}
+	return []string{fmt.Sprintf("before the round's last start LAST named %q, and after the cut it names %q, which is neither that nor a new workspace", before.Last, is)}
 }
 
 // brokeStarting: a new workspace, its name and its marker are synced before anything is in it.
