@@ -63,15 +63,17 @@ def together(directories):
 
 def beside(directories, runs):
     """The runs of K2 of the same program that lie beside these and were not named: a FAIL may be among them."""
-    known, found = {r.name for r in runs}, set()
+    known, found, given = {r.name for r in runs}, set(), {Path(d).resolve() for d in directories}
     for parent in {Path(d).resolve().parent for d in directories}:
         for plan in parent.glob('*/plan.txt'):
+            if plan.parent.resolve() in given:
+                continue
             try:
                 e = verdict.Evidence(plan.parent)
                 if 'k2' in e.names and program(e) == runs[0].program:
                     found.add(e.plan['run'])
             except (verdict.Missing, ValueError, KeyError):
-                continue  # evidence of something else, or a run that never began
+                found.add('%s (cannot be read)' % plan.parent.name)
     return sorted(found - known)
 
 

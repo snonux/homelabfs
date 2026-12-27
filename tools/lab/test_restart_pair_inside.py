@@ -265,8 +265,9 @@ class Played(World):
 
     MADE = {'fsync': 8, 'excl': 19, 'mkdir': 21, 'rm': 6, 'mv': 9}  # by twelve writers with four calls each
 
-    def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv'), says=True, starts=lambda n: 3, order=inside.KINDS):
+    def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv'), says=True, starts=lambda n: 3, order=inside.KINDS, queue=False):
         super().__init__(fault)
+        self.queue = queue
         self.order = order  # in which the calls wait: one that was not carried out must be behind those that were
         self.hit, self.carried, self.wrote, self.lock = hit, carried, threading.Event(), threading.Lock()
         self.odd, self.n, self.says, self.starts, self.arms = [], 0, says, starts, 0
@@ -310,16 +311,24 @@ class Played(World):
         return ['READ broken %.3f' % (self.now + 10), 'READ ended yes', *made, *('WROTE %s 4 %d 1' % (w, 4 - (w in odd)) for w in rocky.inside_writers()), *(' '.join(['ODD', *o]) for o in self.odd)]
 
     def net(self):
+        """Every call that waits is the oldest of a connection, so that one kill is enough for each kind; with queue they wait
+        behind each other on the one that Rocky really has."""
         net, killed = Net(), self.gaps[-1][0]
         net.connect(killed - 9)
+        waits = {kind: net if self.queue else Net(902 + i) for i, kind in enumerate(self.order) if kind in self.hit}
+        for other in waits.values():
+            if other is not net:
+                other.out = net.out
+                other.connect(killed - 8)
         for i, kind in enumerate(self.order):
             name = ('sync' if kind == 'fsync' else kind) + '-1-000001'
             for n in range(self.MADE[kind] - (kind in self.hit)):
                 net.call(killed - 1, 1000 * i + n, kind, '%s-9-%06d' % (kind, n))
                 net.answer(killed - 0.9, 1000 * i + n, 0, *([killed - 1] if kind == 'excl' else []))
             if kind in self.hit:
-                net.call(killed - 0.5, 90000 + i, kind, name)
-        net.packet(killed + 0.01, False, 4)
+                waits[kind].call(killed - 0.5, 90000 + i, kind, name)
+        for one in {id(x): x for x in (net, *waits.values())}.values():
+            one.packet(killed + 0.01, False, 4)
         net.connect(killed + 3, (9, 9))
         for i, kind in enumerate(self.order):
             if kind in self.hit:

@@ -70,7 +70,7 @@ class Together(unittest.TestCase):
     def test_none_carried_out_says_nothing(self):
         run = author.run_of(type(self), carried=('excl', 'mkdir', 'rm'))
         run.go()
-        self.assertRegex(self.ask(str(run.evidence))[1], r'\| mv \| NOT SHOWN \| 0 \| 0 \|')
+        self.assertRegex(self.ask(str(run.evidence))[1], r'\| mv \| NOT SHOWN \| 40 \| 0 \|')
 
     def test_a_fail_stays_one_whatever_the_others_say(self):
         call = sorted(self.short.evidence.glob('*.calls'))[3].name

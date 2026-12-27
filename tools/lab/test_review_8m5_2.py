@@ -1,13 +1,13 @@
 """Attacks of the second look at 8m5 (K2, kills that land inside a call, and its total over several runs) on 589e9fa8.
 
 A test whose name begins with d1 to d3 or small showed that finding of docs/reviews/20261227-8m5-second-look.md; all are
-cured, so it passes now. "Cures" attacks those cures, on b4a1a5140: there a test with expectedFailure shows an open finding of the
-report's section "The cures", and its name begins with it. The others are attacks that failed.
+cured, so it passes now. "Cures" attacks those cures, on b4a1a5140; its tests e1 showed the finding of the
+report's section "The cures", which is cured too. The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5_2.py' -v
 """
 from pathlib import Path
-from unittest import expectedFailure, mock
+from unittest import mock
 import contextlib
 import io
 import os
@@ -60,7 +60,7 @@ class Order(unittest.TestCase):
 
     def test_d1_a_run_of_it_and_the_total_say_pass(self):
         """At each of 40 kills an acknowledged file is lost before its rm; the evidence shows it, and rm is a PASS with 40 of 20."""
-        run = author.run_of(type(self), hit=('mkdir', 'rm'), carried=('rm',))
+        run = author.run_of(type(self), hit=('mkdir', 'rm'), carried=('rm',), queue=True)
         run.go()
         self.assertNotRegex(ask(run.evidence)[1], r'\| rm \| PASS \|')
 
@@ -213,17 +213,14 @@ class Cures(unittest.TestCase):
             net.call(at, 100 + i, kind, names[i])
         return self.after(net, *((100 + i, kind, names[i], *answer) for i, (kind, _, *answer) in enumerate(calls)))
 
-    @expectedFailure
     def test_e1_no_such_file_behind_a_write(self):
         """Nobody can tell whether the WRITE ahead was carried out, so nobody can tell that the server ever had the rm."""
         self.assertEqual(self.waiting(('fsync', 999.5, 0), ('rm', 999.6, 2)).inside('rm'), [])
 
-    @expectedFailure
     def test_e1_no_such_file_behind_a_call_that_was_carried_out(self):
         """The kill can have come before the answer to the one ahead, and then the server never had the rm either."""
         self.assertEqual(self.waiting(('mkdir', 999.5, 17), ('rm', 999.6, 2)).inside('rm'), [])
 
-    @expectedFailure
     def test_e1_no_such_file_behind_a_call_of_no_kind(self):
         """A GETATTR ahead has no line at all: the judge sees only a rm that is "behind"."""
         net = Net()
@@ -232,10 +229,9 @@ class Cures(unittest.TestCase):
         net.call(999.5, 7, 'rm', 'rm-1-000001')
         self.assertEqual(self.after(net, (7, 'rm', 'rm-1-000001', 2)).inside('rm'), [])
 
-    @expectedFailure
     def test_e1_a_run_of_it_and_the_total_say_pass(self):
         """As D1, with a WRITE ahead: at each of 40 kills a file is lost before its rm, and rm is a PASS with 40 of 20."""
-        run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',))
+        run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',), queue=True)
         run.go()
         self.assertNotRegex(ask(run.evidence)[1], r'\| rm \| PASS \|')
 
@@ -251,7 +247,7 @@ class Cures(unittest.TestCase):
             self.assertEqual([a['kind'] for a in found.out_of_order()], never, calls)
 
     def test_a_contradiction_is_a_fail_of_its_kind_only(self):
-        run = author.run_of(type(self), hit=('mkdir', 'rm'), carried=('rm',))
+        run = author.run_of(type(self), hit=('mkdir', 'rm'), carried=('rm',), queue=True)
         self.assertEqual(run.go(), 1)
         status, said = ask(run.evidence)
         self.assertEqual((status, said.count('| FAIL |')), (1, 1), said)
@@ -280,7 +276,6 @@ class Cures(unittest.TestCase):
             found = self.after(net, (1, 'excl', 'excl-1-000001', 0, ctime), (2, 'mkdir', 'mkdir-1-000001', 17))
         return [a['done'] for a in found.again], len(found.out_of_order())
 
-    @expectedFailure
     def test_small_a_run_beside_them_that_cannot_be_read(self):
         """A stopped run whose load.txt ends inside a word: it is passed over, and nobody hears of it."""
         parent, run = Path(tempfile.mkdtemp(prefix='hfs-8m5-beside-')), author.run_of(type(self))

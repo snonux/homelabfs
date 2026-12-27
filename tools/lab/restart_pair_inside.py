@@ -25,7 +25,7 @@ SAYS = {'fsync': 'every fsync succeeded', 'excl': 'O_EXCL never failed for its o
 
 def bytes_before(n):
     """The kill comes when the capture has so many bytes: another moment each time, whatever the machine's speed."""
-    return 50000 + n * 7919 % 30000
+    return 70000 + n * 7919 % 40000  # with 50000 most writers of rm and mv had not begun yet on an emulated pair
 
 
 def plan(s, kills=None):
@@ -73,9 +73,10 @@ class Wire:
 
     def inside(self, kind):
         """The calls that count: begun by the server, no answer before the kill, and sent again with the same XID. One that
-        waited behind another counts only if it had been carried out all the same: its answer was written and never sent."""
+        waited behind another counts only if it is there: a folder or a file of its name, which nobody else makes, shows that
+        its answer was written and never sent. "No such file" for a rm or mv shows nothing there: the file may be lost."""
         never = self.out_of_order()
-        return [a for a in self.again if a['kind'] == kind and a not in never and (a['was'] == 'begun' or a['was'] == 'behind' and a['done'] in ('yes', 'half'))]
+        return [a for a in self.again if a['kind'] == kind and a not in never and (a['was'] == 'begun' or a['was'] == 'behind' and a['done'] in ('yes', 'half') and kind in ('excl', 'mkdir'))]
 
     def out_of_order(self):
         """Calls that seem to have been carried out, although an older one that waited was not. The server works on a connection
@@ -83,6 +84,10 @@ class Wire:
         waited = sorted((a for a in self.again if a['was'] in ('begun', 'behind')), key=lambda a: float(a['at']))
         undone = next((i for i, a in enumerate(waited) if a['done'] == 'no'), len(waited))
         return [a for a in waited[undone:] if a['done'] in ('yes', 'half')]
+
+    def unproved(self, kind):
+        """Those of rm and mv that waited behind another and then found no file: carried out, or the file was lost."""
+        return [a for a in self.again if a['kind'] == kind and kind in ('rm', 'mv') and a['was'] == 'behind' and a['done'] == 'yes']
 
     def waited(self, kind):
         return sum(a['kind'] == kind and a['was'] == 'behind' for a in self.again) - sum(a['was'] == 'behind' for a in self.inside(kind))
@@ -212,6 +217,9 @@ def verdict_of(kind, wires, wrong):
     waited = sum(w.waited(kind) for w in wires)
     if waited:
         facts.append('%d more waited unread behind another call and do not count' % waited)
+    unproved = sum(len(w.unproved(kind)) for w in wires)
+    if unproved:
+        facts.append('%d OF THOSE FOUND NO FILE, WHICH NOTHING EXPLAINS FOR CERTAIN: look at the captures' % unproved)
     if kind != 'fsync':
         facts.append('%d of them had been carried out' % done + ('' if done else ': WHAT A REPEATED ONE GETS IS NOT SHOWN'))
     half = sum(a['done'] == 'half' for a in calls)
