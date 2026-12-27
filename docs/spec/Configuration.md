@@ -134,19 +134,14 @@ are further keys allowed only with `all_origin:true` and read only by
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
 - `all_origin_placement` (bool): the placement request counters and the
-  exchange of their summaries with the sequencer once a minute, which only
-  shows what it would propose (task q15,
-  [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since
-  `replication-serve` serves no filesystem, every count is zero. Alone,
-  set it on the sequencer A's node first: without it A drops the summaries
-  (older software closes the session on one), and a sender stops after two
-  without an answer, then tries one an hour. Together with
-  `all_origin_snapshot_holder`, restart A last: its new install resets the
-  senders.
+  exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
+  [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since `replication-serve` serves no filesystem, every count is zero. Alone,
+  set it on the sequencer A's node first: without it A drops the summaries (older software closes the session on one), and a sender stops after two
+  without an answer, then tries one an hour. Together with `all_origin_snapshot_holder`, restart A last: its new install resets the senders.
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
-  ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a
-  checkpoint producer the daemon refuses every barrier request. **Set it on
+  ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without
+  `all_origin_snapshot_checkpoints` the daemon refuses every barrier request. **Set it on
   every node**: with it, A admits work only once B has exchanged the snapshot
   records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
   without the key, or of a version without bb5, closes the session on A's first
@@ -180,6 +175,10 @@ are further keys allowed only with `all_origin:true` and read only by
   `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
   seals. Without it `backup-release` refuses every REPLACE
   ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
+- `all_origin_snapshot_checkpoints` (bool, needs `all_origin_snapshot_holder` and `all_origin_retention`, excludes `all_origin_transition`):
+  A publishes checkpoints in `closure-v3/` of the journal directory, and a barrier can capture ([what it starts](Checkpoints-W3-producer.md#the-key)).
+  **Nothing in the daemon writes with this key yet**, so every barrier is still refused, as `nothing is published`. Disposable volumes only: after a restart of A or B, or a crash of any node inside a write, the volume takes no more writes and no barrier until `ad5`, and data is never overwritten ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
+  Set it on every node or on none, all of this version: A grants nothing while a node has another key, and older software closes the session. `checkpoint producer` in the log names a failed pass; `WAITING(slot-holder)` a node that keeps a write open. Nothing deletes a checkpoint.
 - `all_origin_retention` (bool, needs `all_origin_promises` and
   `all_origin_admin`): rolling journals, delivery of every node's stream to every
   replica, copies there, and `replication-lag` on the admin socket

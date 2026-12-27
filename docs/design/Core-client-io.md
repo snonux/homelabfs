@@ -241,7 +241,7 @@ empty volume only (6a); over data it needs `ad5`.
 ### Never an empty volume over earlier data (6a, built)
 
 A's view starts empty under every authority. Over a disk with acknowledged data the volume
-would look empty, and new writes would build on that. So, with `all_origin_client_io`:
+would look empty, and new writes would build on that. So, with `all_origin_client_io` or `all_origin_snapshot_checkpoints`:
 
 - **Each node looks at its own disk before it installs an authority**, before anything is
   written. It reads the whole of `control_dir/normal-journal`: every tree, generation,
@@ -257,7 +257,7 @@ would look empty, and new writes would build on that. So, with `all_origin_clien
 - **A grants nothing until every node that the authority names said that it looked.** The
   node with data may be another one than A. Each says so right after its READY
   (`EarlierDataChecked`, [control kind 14](../spec/Normal-format/02-control-async-release-transition.md)),
-  bound to the session, its launch and the authority. A node without the key, or with older
+  bound to the session, its launch and the authority. A node without A's key, or with older
   software, says nothing and so counts as **not checked**. A itself counts the same way.
   Until then a write gets `Unavailable` and had no effect. Later absence changes nothing.
 - `authority-install` makes the same check, and then does not write the authority file.
@@ -593,7 +593,7 @@ Without 6c5 the view retires nothing. Each authority takes at most 63 mutations,
 - A read waits at most 5 s for A across all its pages. A write waits at most about 5.5 s behind another node's
   slot, or 10.5 s if A's grant to that node hangs (above); beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
-- 6a acts only with this key: without it a new authority over old journals goes on as before.
+- 6a acts only with this key and `all_origin_snapshot_checkpoints`: without one a new authority over old journals goes on as before.
 - 6a asks every named node once, not a majority: any one may hold the only copy.
 - 6a keeps no mark on the disk that a check passed, so a torn first frame stays refused.
 - A without B only with this key, after B's first session; without it, and for A's own writes, A needs B as before.
