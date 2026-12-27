@@ -436,7 +436,7 @@ With `all_origin_client_io` too (9b5, 2026-12-27) A plans the clients' requests 
 - **The wait.** A closed gate answers BUSY, final and without effect. The client's one worker asks again as a new operation, for at most 3 s from the call's arrival (the loop closes the gate for at most 2 s), then the call ends with `Unavailable`; the NFS front end says "try again later". Reads go on. Nothing waits at A or on the carrier's worker, whose messages the drain needs.
 - **Order and bounds.** One call waits at a time, the others behind it in the queue of 64; each counts from its own arrival. A 65th gets `Unavailable`. A stop or another install ends the wait.
 - **`Unavailable` means no effect. `IO` means in doubt**, as without the gate: a session that ends under an ask gives it, also while the call waits.
-- **A Sync** waits in the same way; A takes no barrier while the gate is closed. See 7 for what it lacks.
+- **A Sync** waits in the same way; A takes no barrier while the gate is closed. If its session ends it fails, and A gives its cut up when the node is back.
 - **A capture waits for a client's read** that holds a handle or pins the view, as long as the gate is held.
 - **Every node has both keys or none has**: rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md).
 
@@ -509,15 +509,12 @@ new install. For the gated producer they stay as written.
 5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
-7. **A Sync beside the barrier (required before a front end that syncs).** Where a write
-   waits is built ([beside clients](#beside-clients)). Open is a session that ends while a
-   Sync waits at the closed gate: the ask under way stays in doubt at its origin, also with
-   the resume of 16, and that node writes nothing more, for a new authority over data is refused (review of 2026-12-27,
-   R2, shown by a test that cut sessions; a Sync at an open gate has the same defect, by
-   reading). A waiting Sync asks up to about 20 times, so it meets this more often. Either it
-   waits without an ask under way, or the origin drops a barrier that A says it never took.
-   Until then `all_origin_nfs_lab`, the only front end, excludes the holder key. Its run also
-   ends with the first Sync that is refused, and A gives a call of C 30 s in all.
+7. **The NFS export beside the barrier (required before S01).** Where a write waits is
+   built ([beside clients](#beside-clients)), and a Sync that loses its session no longer
+   keeps its node from writing ([remote Sync](Replication-protocol/02-reads-and-daemon-wiring.md#remote-sync-9d5)).
+   But `all_origin_nfs_lab`, the only front end, still excludes the holder key: its numbered
+   requests are never sent twice, its run ends with the first Sync that is refused, and A
+   gives a call of C 30 s in all.
 8. Limits left from the review of slices 1 to 3: more than 4096 new slots between
    two checkpoints fit no manifest (N5), a copy rebuilt with other instance
    bounds does not match its archive (N6), a damaged archive artifact is not

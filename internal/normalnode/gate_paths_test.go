@@ -242,6 +242,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go Replication.SlotWait: serial.stopped",
 		},
 		"without the right": {
+			"sync_route.go closure.endSync: machine.EndBarrier", // for CANCEL, also on a stopped A: it writes and tells nothing
 			"client_release.go Replication.HeldResults: recipient.Settled",
 			"client_release.go closure.releasePublished: recipient.Release",
 			"client_release.go closure.releasePublished: recipient.Settled",

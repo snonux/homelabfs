@@ -221,8 +221,11 @@ func reviewLife(t *testing.T, seed uint64, kind int, edit func(*traced, *Config)
 	return r
 }
 
-// From the origin before the slice (2d9b911f), by kind: remote, A's own, remote on a shared stream (the same trace).
-var reviewBefore = [3]string{"7dad1ff1ef127e23", "4f701f4fe78d2f24", "7dad1ff1ef127e23"}
+// By kind: remote, A's own, remote on a shared stream (the same trace). From the origin before
+// the slice (2d9b911f) until 2026-12-27, when a barrier that lost its session stopped keeping
+// the origin away (9b5): 7dad1ff1ef127e23, 4f701f4fe78d2f24. With inDoubt counting such a
+// barrier again, the lives still give those, so nothing else changed.
+var reviewBefore = [3]string{"86a0e2ef341b1591", "b443cbd02a78c2f1", "86a0e2ef341b1591"}
 
 func reviewSum(t *testing.T, kind int, edit func(*traced, *Config)) (sum string, words map[string]int) {
 	h, words := sha256.New(), map[string]int{}
