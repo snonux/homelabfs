@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention || c.AllOriginClientIO || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -130,6 +130,9 @@ func checkW1Keys(c Config, statusOnly bool) error {
 			}
 		}
 	}
+	if _, err := labNFSSettingsOf(c); err != nil {
+		return err
+	}
 	if statusOnly || c.AllOriginEtcdKey == "" {
 		return nil
 	}
@@ -175,6 +178,9 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Client = &normalnode.ClientOptions{Retirement: c.AllOriginRetirement} // 9d5
 		if c.AllOriginCheckpoints {
 			r.Client.Checkpoints = &normalnode.ClientCheckpoints{} // slice 6b
+		}
+		if c.AllOriginNFSLab {
+			r.Client.Numbered, r.Client.Barriers, r.Client.LabNFS, r.Client.ReplyTimeout = true, true, true, labReplyTimeout
 		}
 	}
 	return r

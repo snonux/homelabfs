@@ -105,7 +105,8 @@ type Client struct {
 	barriers     bool
 	numbers      *requestSeries
 	lab          *LabOrigin
-	syncs        int // run only, one call at a time
+	entry        *LabEndpoint // with lab, on every node
+	syncs        int          // run only, one call at a time
 	replies      clientReplies
 
 	ctx    context.Context
@@ -161,7 +162,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 		k.numbers = &requestSeries{}
 	}
 	if c.Client.LabNFS {
-		k.lab = &LabOrigin{client: k}
+		k.lab, k.entry = &LabOrigin{client: k}, &LabEndpoint{client: k}
 	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)

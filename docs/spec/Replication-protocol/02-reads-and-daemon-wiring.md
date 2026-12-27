@@ -397,10 +397,11 @@ publishes nothing: nothing is served to a workload. Defaults recorded
   A has served every lifetime of that node that could hold a grant of this
   closure. An expectation is never replaced: a later incarnation of C is
   refused until reconciliation (RC work) installs it. B pins nothing.
-- **Idle sessions reconnect.** There is still no PING on 3.0: an idle
+- **Idle sessions reconnect.** There is still no PING on 3.0, except on the
+  M1 lab profile's sessions ([features 67](../Transport.md#normal-control-carriage-r01-addendum)): an idle
   session expires at the transport timeout, and the next dial tick redials
   it under a new session, which never imports READY; the node is unready
-  in between. A keepalive is not implemented. What becomes of the origin:
+  in between. Other profiles have no keepalive. What becomes of the origin:
   "An origin after its session" below.
 
 Not in this slice: a real committed store and trust delegate (the serve

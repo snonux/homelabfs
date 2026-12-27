@@ -18,7 +18,8 @@ import (
 const (
 	// Frontend is the normal-only tag on the control connection.
 	Frontend Kind = 23
-	// FrontendFeatures adds only frontend forwarding to the base runtime.
+	// FrontendFeatures adds frontend forwarding to the base runtime, and an
+	// empty PING (keepalive.go), nothing else.
 	FrontendFeatures = 3 | 64
 
 	frontendGroups = 16

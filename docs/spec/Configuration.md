@@ -201,7 +201,7 @@ are further keys allowed only with `all_origin:true` and read only by
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
-  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it. `all_origin_nfs_lab` (bool) with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on every node or on none: the [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) at A and C for one uncached test client. Disposable data only; a node that ran before refuses to start with it. Excludes readiness, checkpoints, emergency, accept-loss and trim.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
@@ -379,7 +379,7 @@ prints the barrier's state as JSON. `barrier` also takes `--closure`,
 `--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
 optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
 `release` takes `--abort` and then fails unless the set is `ABORTED`; `status`
-nothing more. No command waits. `rollback-preview` takes only `--config` and
+nothing more. No command waits. `hold` runs on each storage host and snapshots and holds its datasets ([the hold tool](Backup-policy/05-hold-tool.md)). `rollback-preview` takes only `--config` and
 [always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today),
 naming what a preview still lacks. There is no client for `backup-release`.
 

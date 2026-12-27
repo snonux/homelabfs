@@ -25,6 +25,9 @@
 daemons run as normal programs from their configuration files and share one
 disposable volume:
 
+**Reached on 2026-12-27**, on one Linux machine (`TestLabNFSThreeProcesses`) and in three
+FreeBSD VMs with a Rocky VM as the client (`tools/cloud/three-nodes.sh`).
+
 1. What a client writes through node C, it reads through node A, and the other way round.
 2. Node B stops, and both directions still work.
 3. First as three processes on one Linux machine, then in three FreeBSD VMs.
@@ -54,8 +57,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/9d5.md)
 
-- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. No normal daemon serves a client yet. The M1 parts of 27 December (authority builder, object operations, numbered writes, carrier, receipt listener, `cmd/hfs-m1-client`) are merged with small tests only; client and listener have no direct test.
-- Next: Milestone M1 above, by the eight steps in [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume): first A's caller of `labRoute.exchange`, then the observer at C, the off-by-default key, then the run with three processes. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
+- Next: The kernel mount instead of the test client. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -82,8 +85,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/9b5.md)
 
-- State: Started. Coordinated captures and the refusal while held are tested; the holds are fixtures.
-- Next: Real acknowledgement by the storage, then wire it behind its off-by-default key.
+- State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
+- Next: The checkpoint producer in `replication-serve`, behind its own off-by-default key; until then A refuses every barrier. It needs the open points under "FromCatchUp" in [the producer's spec](docs/spec/Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -175,8 +178,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/tr3.md) · needs `aw3`
 
-- State: Package, manifest and tests on `main`.
-- Next: Install, start, stop and upgrade it in a FreeBSD VM. Publishing it is Paul's step.
+- State: Done in VMs: install, start, stop, upgrade, reboot, power cut and removal pass (`tools/cloud/package-vm.sh`).
+- Next: Publishing it is Paul's step. A host needs its own boot check first.
 
 ### ya5: CSI acceptance K01 to K05 with disposable volumes
 

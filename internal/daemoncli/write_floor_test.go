@@ -37,9 +37,12 @@ func (s *catchUpCluster) floorOf(m int) (floor uint64) {
 	return floor
 }
 
-// ownDiskSlots is everyFourSlots with a producer that asks its own disk too.
+// ownDiskSlots is everyFourSlots with a producer that asks its own disk too. A session ends when
+// one of its connections receives nothing for the timeout, and is dialled again
+// (sessionreturn_test.go); a call in that gap is refused. On a slow machine 20 s were too few.
 func ownDiskSlots() serveOptions {
 	opts := retentionServeOptions
+	opts.timeout = time.Minute // the maximum
 	opts.checkpoints = func(o *normalnode.ClientCheckpoints) { o.Interval, o.Slots = 20*time.Millisecond, 4 }
 	return opts
 }
@@ -167,7 +170,7 @@ func TestWriteFloorIsReachedByWriting(t *testing.T) {
 			file := s.must(2, createCommand(s.root(2), "file")).Attr.Object
 			floor := s.floorOf(full)
 			leave(t, dir, floor+2<<20)
-			writer, refused, end := max(1, full), 0, time.Now().Add(30*time.Second)
+			writer, refused, end := max(1, full), 0, time.Now().Add(10*time.Minute) // for a hang only
 			for n := 0; refused < 5 && time.Now().Before(end); n++ {
 				_, err := s.call(writer, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
 				if errors.Is(err, fsapi.NoSpace) {

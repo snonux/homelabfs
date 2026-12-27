@@ -1,0 +1,267 @@
+package daemoncli
+
+// The NFS export of the distributed core for milestone M1 (keys
+// all_origin_nfs_lab*, off by default; docs/design/Core-client-io.md, "M1 for
+// one disposable volume"): one uncached client that confirms every reply. A and
+// C have one export each; both lead to the single gate at C
+// (normalnode.LabEndpoint). B has none.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/nfsfront"
+	"git.buetow.org/homelabfs/internal/normalnode"
+)
+
+const (
+	// labIOBytes is the largest READ or WRITE of the export: what one message
+	// between A and C carries of a WRITE.
+	labIOBytes = 16 << 10
+	// labReplyTimeout ends C's wait for a write that it submitted. The run is
+	// over then. It is shorter than the 15 s that the test client waits.
+	labReplyTimeout = 10 * time.Second
+	// labIdleTimeout: the export takes one connection ever, so a client that
+	// says nothing for a while at one end must not lose it.
+	labIdleTimeout = 24 * time.Hour
+)
+
+type labNFSSettings struct {
+	listen netip.AddrPort
+	client netip.Addr
+}
+
+func hasLabNFSKey(c Config) bool {
+	return c.AllOriginNFSLab || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
+}
+
+// labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
+// do not know yet which of them will be B, so each names an address.
+func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
+	if !hasLabNFSKey(c) {
+		return nil, nil
+	}
+	if !c.AllOriginNFSLab || !c.AllOriginClientIO || c.AllOriginNFSLabListen == "" || c.AllOriginNFSLabClient == "" {
+		return nil, errors.New("all_origin_nfs_lab, all_origin_nfs_lab_listen and all_origin_nfs_lab_client go together and require all_origin_client_io")
+	}
+	if c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _checkpoints, _emergency, _accept_loss and trim")
+	}
+	listen, err := netip.ParseAddrPort(c.AllOriginNFSLabListen)
+	if err == nil {
+		err = labAddress(listen.Addr())
+	}
+	if err != nil {
+		return nil, fmt.Errorf("all_origin_nfs_lab_listen %q: %w", c.AllOriginNFSLabListen, err)
+	}
+	if p := listen.Port(); p < 1024 || p == nfsReservedPort {
+		return nil, fmt.Errorf("all_origin_nfs_lab_listen port must be 1024-65535 and not %d: %d", nfsReservedPort, p)
+	}
+	client, err := netip.ParseAddr(c.AllOriginNFSLabClient)
+	if err == nil {
+		err = labAddress(client)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("all_origin_nfs_lab_client %q: %w", c.AllOriginNFSLabClient, err)
+	}
+	if client.Is4() != listen.Addr().Is4() || client.IsLoopback() != listen.Addr().IsLoopback() {
+		return nil, errors.New("all_origin_nfs_lab_client must be of the family and the kind (loopback or private) of the listen address")
+	}
+	return &labNFSSettings{listen, client}, nil
+}
+
+// labAddress admits loopback, for three processes on one host, and the private
+// addresses that nfs_listen admits, for test VMs.
+func labAddress(a netip.Addr) error {
+	if a.IsLoopback() && a.Zone() == "" && !a.Is4In6() {
+		return nil
+	}
+	return hostOnly(a)
+}
+
+// labNFS is one node's export. Its loop starts it, once; close ends it.
+type labNFS struct {
+	labNFSSettings
+	auth *nfsfront.Authority
+
+	mu     sync.Mutex
+	closed bool
+	server *nfsfront.Server
+	served chan error
+
+	// Of the loop alone.
+	endpoint *normalnode.LabEndpoint
+	told     bool // nothing is left to say: this node is B, or the run is over
+}
+
+// openLabNFS prepares the export of a node that starts for the first time.
+// newRoot says that nothing was ever written into the journal root. A node that
+// ran before stays out: the export cannot serve a volume again (no restart with
+// data in M1), and a second launch must not pass for the first. replication is
+// this node's own listener.
+func openLabNFS(c Config, newRoot bool, replication netip.AddrPort) (*labNFS, error) {
+	settings, err := labNFSSettingsOf(c)
+	if err != nil || settings == nil {
+		return nil, err
+	}
+	if settings.listen == replication {
+		return nil, fmt.Errorf("all_origin_nfs_lab_listen %v is this node's replication address", replication)
+	}
+	launches, err := incarnations(c.ControlDir)
+	if err != nil {
+		return nil, err
+	}
+	if !newRoot || len(launches) != 0 {
+		return nil, errors.New("all_origin_nfs_lab: this node ran before, so it stays out: the lab export takes only the first start of three empty nodes. Its data is kept; a new run needs a new control_dir on every node")
+	}
+	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority()}, nil
+}
+
+// run starts the export once this node is ready, and says when the run is over.
+func (l *labNFS) run(ctx context.Context, s *replicationServe) {
+	if l == nil {
+		return
+	}
+	t := time.NewTicker(s.opts.tick)
+	defer t.Stop()
+	for !l.told {
+		if l.endpoint == nil {
+			s.report("lab NFS export", fsapi.UUID{}, l.start(s))
+		} else if err := l.stopped(); err != nil && ctx.Err() == nil {
+			l.told = true
+			l.endpoint.Lost() // the client cannot come back, so the other end stops too
+			s.log.Error("lab NFS: the run is over: this node's export stopped by itself; every call gets an error from now on", "err", err)
+		} else if l.endpoint.Failed() && ctx.Err() == nil {
+			l.told = true
+			s.log.Error("lab NFS: the run is over: an answer or its confirmation is in doubt, or the session between A and C ended; every call gets an error from now on, and a new run needs three empty nodes")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// start returns nil while it only has to wait. A waits until all three nodes
+// said that their disks are empty; C cannot see that, and its first write
+// waits at A.
+func (l *labNFS) start(s *replicationServe) error {
+	r, client := s.node.Replication(), s.node.Client()
+	if r.Ready() != nil || r.FirstWriteWait() != nil {
+		return nil
+	}
+	endpoint, err := client.LabEndpoint()
+	if errors.Is(err, fsapi.Unsupported) {
+		l.told = true
+		s.log.Info("lab NFS: this node is B and has no export")
+		return nil
+	}
+	if errors.Is(err, normalnode.ErrNotReady) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if serving, err := l.serve(client, endpoint); err != nil || !serving {
+		return err
+	}
+	l.endpoint = endpoint
+	s.log.Info("lab NFS export ready", "listen", l.listen.String(), "client", l.client.String())
+	return nil
+}
+
+// serve starts the front end. false without an error: the node is stopping.
+func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoint) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false, nil
+	}
+	root, err := client.Root()
+	if err != nil {
+		return false, err
+	}
+	service := labService{endpoint}
+	server, err := newNFSFront(nfsfront.Config{Enabled: true, ObjectMode: true, Service: service, ObjectObserver: service, FinalRefusal: service,
+		Volume: root.Home, Root: root, IOBytes: labIOBytes, IdleTimeout: labIdleTimeout, Clients: []netip.Addr{l.client},
+		AllowUnreservedPorts: testNFSLoopback && testNFSUnreservedPorts, Authority: l.auth})
+	if err != nil {
+		return false, err
+	}
+	listener, err := net.Listen("tcp", l.listen.String())
+	if err != nil {
+		return false, err
+	}
+	if err := l.auth.Grant(1); err != nil {
+		return false, errors.Join(err, listener.Close())
+	}
+	l.server, l.served = server, make(chan error, 1)
+	go func() { l.served <- server.Serve(listener) }()
+	return true, nil
+}
+
+// stopped returns the error of a front end that no longer listens. close reads
+// the same result, so it goes back.
+func (l *labNFS) stopped() error {
+	select {
+	case err := <-l.served:
+		l.served <- err
+		return err
+	default:
+		return nil
+	}
+}
+
+// close ends the export while the node still has its sessions. An error says
+// that the client may hold an answer that it never confirmed.
+func (l *labNFS) close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	l.closed = true
+	server := l.server
+	l.mu.Unlock()
+	if server == nil {
+		return nil
+	}
+	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()), <-l.served)
+	if err != nil {
+		return fmt.Errorf("lab NFS export: %w", err)
+	}
+	return nil
+}
+
+// labService gives the front end the endpoint as its filesystem, its observer
+// and its reporter of a final refusal.
+type labService struct{ endpoint *normalnode.LabEndpoint }
+
+// Dispatch runs the command to its end before it returns. The front end has one
+// connection with one call at a time, so nothing waits behind it.
+func (s labService) Dispatch(ctx context.Context, r *fsapi.Request, q fsapi.Command) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	xid, ok := nfsfront.ObjectXID(ctx)
+	if !ok {
+		return fsapi.Unsupported
+	}
+	return r.Completion().Complete(s.endpoint.Call(ctx, xid, r.Credentials(), q))
+}
+
+func (s labService) Observed(ctx context.Context, xid uint32) error {
+	return s.endpoint.Observed(ctx, xid)
+}
+
+func (s labService) Lost() { s.endpoint.Lost() }
+
+// FinalRefusal is final once the endpoint has ended: a client that is told to
+// wait (JUKEBOX) would wait for ever.
+func (s labService) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, s.endpoint.Failed() }
