@@ -386,16 +386,16 @@ Defaults (fail closed, smallest scope, feature deferred):
     admitted replicas, readiness and no mesh, takeover or clients. C contacts
     B but needs only A. Before its final HELLO_OK A requires the old pin and
     no bound session for C. A blocks both launches, even on disconnect.
-    STATUS and STATUS_REPLY bind the prior incarnation and authority hash
-    to this session. A rechecks the pin and permission. No ordinary messages.
+    On handshake EOF C may dial A once more within the same timeout, before
+    STATUS. STATUS and reply bind the old launch and authority hash to this
+    session. A rechecks the pin and permission. No ordinary messages.
   - **Intent before revocation.** Ordered daemon starts write one private
     `restart-excluding-v1-<successor>-<closure>.json` in the control root
     for the pass. It binds the cluster, node, both incarnations, attempt,
     closure, installed authority hash and phase. A whole matching file
-    on retry needs the same readback and sync of file and parent. A
-    different attempt or damaged record refuses and preserves the file.
-    This is no completion or proof of exclusion. Another lifetime uses its
-    own file. No pass resumes automatically.
+    on retry needs the same readback and sync of file and parent. A different
+    attempt or damaged record refuses and preserves the file. This proves no
+    exclusion. Another lifetime uses its own file. No pass resumes automatically.
   - **Intent before submission.** With the coordination reader and
     peers that confirm discovery, ordered starts recheck the original
     intent and current saved proof before each RECONCILING pass. They
@@ -410,8 +410,8 @@ Defaults (fail closed, smallest scope, feature deferred):
     report fields with phase INSTALLING and adds counts and separate
     digests, computed as above, for seals in submission order, resend
     frames in reply order and proposed DECLINEs in append order. Missing
-    evidence or changed bytes stop the pass. Only the single empty case
-    below can resync and consume this exact plan as its installation intent.
+    evidence or a changed plan stops the pass. Only the empty case below
+    can resync and use this exact plan as its installation intent.
   - **Proof before inventory.** In that same ordered pass, if all facts
     are available, every LOCAL_VERIFY first checks the original intent
     again and stores the canonical G-12 exclusion attestation in the
