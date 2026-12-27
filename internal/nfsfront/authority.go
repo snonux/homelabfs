@@ -43,16 +43,19 @@ import (
 //     closed); Revoke may be called again.
 //   - Grant starts a new, strictly larger epoch.
 //
-// NULL, MOUNT and protocol-level refusals carry no volume state and are
-// answered in every state.
+// NULL, MOUNT and protocol-level refusals normally carry no volume state
+// and are answered in every state. The M1 lab profile binds its entire
+// session, including NULL and MOUNT, to one epoch. If a dispatched RPC
+// loses its confirmation, that authority can never become quiescent.
 type Authority struct {
-	mu      sync.Mutex
-	epoch   uint64 // last granted epoch; 0 means never granted
-	serving bool
-	active  int // admitted calls not yet finished (in the service or replying)
+	mu          sync.Mutex
+	epoch       uint64 // last granted epoch; 0 means never granted
+	serving     bool
+	unconfirmed bool // a lost M1 observation permanently excludes handover
+	active      int  // admitted calls not yet finished (in the service or replying)
 	// bound is the registry: connections that had a volume call admitted.
 	bound map[*served]struct{}
-	// closed is closed once the domain is closed after a Revoke.
+	// closed wakes Revoke on quiescence or a permanently lost observation.
 	closed chan struct{}
 	// drain bounds how long Revoke waits for the domain to close.
 	drain time.Duration
@@ -113,7 +116,7 @@ func (a *Authority) Revoke(ctx context.Context) error {
 	defer limit.Stop()
 	select {
 	case <-closed:
-		return nil
+		return a.observationError()
 	case <-ctx.Done():
 	case <-limit.C:
 	}
@@ -166,13 +169,12 @@ func (a *Authority) Quiesced() bool {
 }
 
 func (a *Authority) isClosed() bool {
-	return !a.serving && len(a.bound) == 0 && a.active == 0
+	return !a.unconfirmed && !a.serving && len(a.bound) == 0 && a.active == 0
 }
 
-// settle closes the waiters' channel once the domain is closed. Callers
-// hold mu.
+// settle wakes waiters on closure or permanent failure. Callers hold mu.
 func (a *Authority) settle() {
-	if a.closed != nil && a.isClosed() {
+	if a.closed != nil && (a.isClosed() || a.unconfirmed) {
 		close(a.closed)
 		a.closed = nil
 	}

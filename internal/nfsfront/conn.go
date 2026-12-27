@@ -1,6 +1,7 @@
 package nfsfront
 
 import (
+	"context"
 	"io"
 	"net"
 	"sync/atomic"
@@ -31,9 +32,11 @@ const closeLinger = 2 * time.Second
 
 // served is one accepted NFS connection.
 type served struct {
-	conn   net.Conn
-	reason atomic.Int32
-	gone   chan struct{} // closed once the owner closed it; nil if it was never served
+	conn          net.Conn
+	reason        atomic.Int32
+	gone          chan struct{}   // closed once the owner closed it; nil if it was never served
+	objectContext context.Context // only for the observed lab profile
+	objectCancel  context.CancelFunc
 }
 
 // signal raises the end reason to r and wakes the owner from any read or
@@ -41,6 +44,9 @@ type served struct {
 // wake is never lost: either the owner sees r, or this deadline lands after
 // the owner's and ends its blocking call.
 func (c *served) signal(r int32) {
+	if c.objectCancel != nil {
+		c.objectCancel()
+	}
 	for {
 		old := c.reason.Load()
 		if old >= r || c.reason.CompareAndSwap(old, r) {
