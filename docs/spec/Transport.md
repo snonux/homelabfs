@@ -386,7 +386,10 @@ rule ("always assume the default": fail closed, smallest scope):
 - Every frame after the handshake is a 3.0 envelope: tag 22 CONTROL on the
   class its kind fixes, and the `HFSNREC` typed frames. 1.0 PING, CLOSE and
   ERROR are not sent on a normal session, so an idle normal session expires at
-  the configured read timeout. `Conn.SendNormal` sends an exact envelope its
+  the configured read timeout. Only with `features` = 67 does each side send
+  an empty PING on every connection that wrote nothing for a third of that
+  timeout (Correlation = Connection, no Binding); the receiver checks its
+  identities and drops it, without a PONG. `Conn.SendNormal` sends an exact envelope its
   owner built; its identities must be the connection's own, and the
   Authorizer checks it as for `Send`.
 

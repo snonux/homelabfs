@@ -100,11 +100,15 @@ type labNFS struct {
 // openLabNFS prepares the export of a node that starts for the first time.
 // newRoot says that nothing was ever written into the journal root. A node that
 // ran before stays out: the export cannot serve a volume again (no restart with
-// data in M1), and a second launch must not pass for the first.
-func openLabNFS(c Config, newRoot bool) (*labNFS, error) {
+// data in M1), and a second launch must not pass for the first. replication is
+// this node's own listener.
+func openLabNFS(c Config, newRoot bool, replication netip.AddrPort) (*labNFS, error) {
 	settings, err := labNFSSettingsOf(c)
 	if err != nil || settings == nil {
 		return nil, err
+	}
+	if settings.listen == replication {
+		return nil, fmt.Errorf("all_origin_nfs_lab_listen %v is this node's replication address", replication)
 	}
 	launches, err := incarnations(c.ControlDir)
 	if err != nil {
@@ -126,6 +130,10 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	for !l.told {
 		if l.endpoint == nil {
 			s.report("lab NFS export", fsapi.UUID{}, l.start(s))
+		} else if err := l.stopped(); err != nil && ctx.Err() == nil {
+			l.told = true
+			l.endpoint.Lost() // the client cannot come back, so the other end stops too
+			s.log.Error("lab NFS: the run is over: this node's export stopped by itself; every call gets an error from now on", "err", err)
 		} else if l.endpoint.Failed() && ctx.Err() == nil {
 			l.told = true
 			s.log.Error("lab NFS: the run is over: an answer or its confirmation is in doubt, or the session between A and C ended; every call gets an error from now on, and a new run needs three empty nodes")
@@ -158,7 +166,7 @@ func (l *labNFS) start(s *replicationServe) error {
 	if err != nil {
 		return err
 	}
-	if err := l.serve(client, endpoint); err != nil {
+	if serving, err := l.serve(client, endpoint); err != nil || !serving {
 		return err
 	}
 	l.endpoint = endpoint
@@ -166,33 +174,46 @@ func (l *labNFS) start(s *replicationServe) error {
 	return nil
 }
 
-func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoint) error {
+// serve starts the front end. false without an error: the node is stopping.
+func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoint) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
-		return nil
+		return false, nil
 	}
 	root, err := client.Root()
 	if err != nil {
-		return err
+		return false, err
 	}
 	service := labService{endpoint}
 	server, err := newNFSFront(nfsfront.Config{Enabled: true, ObjectMode: true, Service: service, ObjectObserver: service, FinalRefusal: service,
 		Volume: root.Home, Root: root, IOBytes: labIOBytes, Clients: []netip.Addr{l.client},
 		AllowUnreservedPorts: testNFSLoopback && testNFSUnreservedPorts, Authority: l.auth})
 	if err != nil {
-		return err
+		return false, err
 	}
 	listener, err := net.Listen("tcp", l.listen.String())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := l.auth.Grant(1); err != nil {
-		return errors.Join(err, listener.Close())
+		return false, errors.Join(err, listener.Close())
 	}
 	l.server, l.served = server, make(chan error, 1)
 	go func() { l.served <- server.Serve(listener) }()
-	return nil
+	return true, nil
+}
+
+// stopped returns the error of a front end that no longer listens. close reads
+// the same result, so it goes back.
+func (l *labNFS) stopped() error {
+	select {
+	case err := <-l.served:
+		l.served <- err
+		return err
+	default:
+		return nil
+	}
 }
 
 // close ends the export while the node still has its sessions. An error says
@@ -235,6 +256,8 @@ func (s labService) Dispatch(ctx context.Context, r *fsapi.Request, q fsapi.Comm
 func (s labService) Observed(ctx context.Context, xid uint32) error {
 	return s.endpoint.Observed(ctx, xid)
 }
+
+func (s labService) Lost() { s.endpoint.Lost() }
 
 // FinalRefusal is final once the endpoint has ended: a client that is told to
 // wait (JUKEBOX) would wait for ever.

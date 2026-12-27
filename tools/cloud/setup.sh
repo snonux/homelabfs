@@ -27,7 +27,9 @@ go_tools() {
 	# go.mod names the oldest Go that will do; an older one from the packages fetches it by itself.
 	export GOTOOLCHAIN=auto
 	go version
-	command -v golangci-lint >/dev/null ||
+	# A machine can bring an older one, which the quick set refuses. It must not come first in PATH.
+	PATH="$(go env GOPATH)/bin:$PATH"
+	[ "v$(golangci-lint version --short 2>/dev/null)" = "$LINT" ] ||
 		go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$LINT"
 	command -v gitleaks >/dev/null || go install "github.com/zricethezav/gitleaks/v8@$LEAKS"
 	go mod download

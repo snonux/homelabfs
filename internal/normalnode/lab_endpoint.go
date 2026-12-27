@@ -16,9 +16,10 @@ import (
 // its RPC; step numbers and IDs are made here.
 //
 // Whatever leaves an answer or its observation in doubt ends the endpoint for
-// good, and nothing is ever sent a second time. A then also ends its session
-// with C: the gate is bound to that session, so it closes as well, and does
-// not wait for an observation that nobody will send. That ends the lab run.
+// good, and nothing is ever sent a second time. The node then also ends the
+// session between A and C, to which the gate is bound: so the gate closes, the
+// other endpoint ends too, and nobody waits for an observation that will never
+// come. That ends the lab run.
 //
 // One RPC runs at a time. Its owner calls Call and Observed one after the
 // other; the lock only keeps a wrong caller from breaking the order.
@@ -93,8 +94,9 @@ func (r *labRoute) toC(a record.NormalAuthority) (*carrierLink, error) {
 // an RPC needs an XID above that of the RPC before, which must be observed. IO
 // means that the step may have taken effect.
 //
-// On A the wait has no timer of its own: C bounds every step, and the end of
-// the session, of ctx or of the client ends the wait.
+// On A the wait has no timer of its own. C bounds its wait for a change; if C or
+// its disk hangs while its session lives, only the end of ctx, of the client or
+// of the session ends the wait. The step then counts as in doubt.
 func (e *LabEndpoint) Call(ctx context.Context, xid uint32, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -105,7 +107,11 @@ func (e *LabEndpoint) Call(ctx context.Context, xid uint32, cred fsapi.Cred, q f
 	}
 	e.last, e.open = at, true
 	if e.gate != nil {
-		return e.gate.Call(ctx, at, cred, q)
+		out := e.gate.Call(ctx, at, cred, q)
+		if e.gate.ended() {
+			e.end()
+		}
+		return out
 	}
 	call := transport.FrontendCall{Header: e.link.header, ID: at.ID, XID: at.XID, Step: at.Step, Cred: cred, Command: q}
 	raw, err := e.client.carrier.lab.exchange(ctx, e.link, at.ID, call)
@@ -164,17 +170,34 @@ func (e *LabEndpoint) release(ctx context.Context) error {
 	return nil
 }
 
+// Lost ends the endpoint because the client may hold an answer that it never
+// confirmed.
+func (e *LabEndpoint) Lost() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.end()
+}
+
 func (e *LabEndpoint) end() {
+	if e.failed {
+		return
+	}
 	e.failed = true
 	if e.link != nil {
 		e.client.repl.CloseSession(e.link.header.Session)
 	}
+	if e.gate != nil {
+		e.client.repl.CloseSession(e.gate.close())
+	}
 }
 
-// Failed reports that the endpoint has ended: it answers IO from now on. It
-// waits for a running step.
+// Failed reports that the endpoint has ended, by itself or with the session
+// between A and C: it answers IO from now on. It waits for a running step.
 func (e *LabEndpoint) Failed() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.failed || e.gate != nil && e.gate.ended()
+	if e.gate != nil && e.gate.ended() || e.link != nil && !e.client.carrier.lab.live(e.link) {
+		e.end()
+	}
+	return e.failed
 }

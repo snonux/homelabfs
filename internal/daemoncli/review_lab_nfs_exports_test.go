@@ -250,6 +250,12 @@ func TestReviewLabNFSUnconfirmedIsTold(t *testing.T) {
 			if told != [2]bool{true, true} {
 				t.Errorf("3 s after the loss, A said that the run is over: %v, C: %v", told[0], told[1])
 			}
+			// Both stop with a word about it: the refused call had no release either.
+			for _, m := range []int{lost, 2 - lost} {
+				if err := x.end(m); !errors.Is(err, nfsfront.ErrNotClosed) {
+					t.Errorf("daemon %d stopped without a word: %v", m, err)
+				}
+			}
 		})
 	}
 }
@@ -415,8 +421,10 @@ func TestReviewLabNFSIdleClient(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	time.Sleep(time.Second)
-	if !strings.Contains(x.logs[0].String(), labOver) {
-		t.Error("A does not say that the run is over: it notices only with its next call")
+	// The review asked here that A notices the end of the run by itself. The run
+	// no longer ends; TestLabExportsSessionLost asks it where the session is cut.
+	if strings.Contains(x.logs[0].String(), labOver) {
+		t.Error("A says that the run is over; nothing was in doubt")
 	}
 	if st, _, err := a.call(100003, 6, rlnRead(fh, 0, 16)); err != nil || st != 0 {
 		t.Errorf("READ at A after the pause: status %d, %v", st, err)

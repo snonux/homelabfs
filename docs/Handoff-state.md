@@ -15,7 +15,7 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** three programs serve the M1 client on one Linux host; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-M1 is incomplete. Three normal programs have never served a distributed NFS client.
+M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since
 A would need B to commit an owner-origin write. Stopping B must leave A and C usable.
 The first target is a clean empty volume, one uncached client and no rejoin.
