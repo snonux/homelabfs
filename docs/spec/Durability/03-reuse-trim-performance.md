@@ -249,6 +249,15 @@ volume that was trimmed before (the pace, below). With it on
   command, with a SEAL, is at most five checkpoint intervals. A configuration with a
   smaller `IntervalBytes` than that is not refused: a start after a kill may
   then need a larger `IntervalBytes` (the operator rule above).
+- **Kills in a row** (2026-12-27). The bound is that of one run. The commit of a
+  start raises no floor and drops no receipts (I7), so a run that is killed
+  before it raised the floor to a SEAL of its own can leave one more step than it
+  found: after n such runs in a row up to 5 + n steps are held
+  (`TestKillsBeforeTheFirstCommit`). Past half of a limit a step is short, but
+  each run still takes a segment. With 16 segments the 13th such run in a row
+  got `NO_SPACE` for a write; larger limits need more. Nothing is lost, and the
+  volume needs no larger limit: there one release brought the trims back at the
+  next start. A run that lives until its third trim is back within five steps.
 - **Small limits** (2026-12-23). A limit too small for that bound does not
   refuse the start: a volume that works with Trim off must not become one
   that cannot start because Trim is switched on. It is as safe as with Trim
@@ -305,8 +314,8 @@ volume that was trimmed before (the pace, below). With it on
 - Tests: `TestSmallWritesNeverFillHistory` (each limit as the first one),
   `TestMixedHistoryOverRestarts`, `TestShortRunsNeverFillHistory`,
   `TestLargeWritesNeverFillHistory`, `TestSlowCommitterNeverFillsHistory`,
-  `TestKilledRunsNeverFillHistory`, `TestKilledLargeWritesReopen` (the redo
-  bound), `TestPaceTakesFewCheckpoints`, `TestStepGivesWayNearLimit`,
+  `TestKilledRunsNeverFillHistory`, `TestKillsBeforeTheFirstCommit`,
+  `TestKilledLargeWritesReopen` (the redo bound), `TestPaceTakesFewCheckpoints`, `TestStepGivesWayNearLimit`,
   `TestTrimNamesSmallLimits`. The loads check the bound after every command.
 
 ### Operation IDs under Trim (task q65, 2026-12-22)
