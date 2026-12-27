@@ -6,6 +6,7 @@ package zfsmodel
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,6 +50,9 @@ func (p *Pool) MountOf(dir string) (zfshold.Mount, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for name, d := range p.Datasets {
+		if d.Snapshots != "" && filepath.Dir(dir) == d.Snapshots && p.snaps[name+"@"+filepath.Base(dir)] != nil {
+			return zfshold.Mount{Dataset: name + "@" + filepath.Base(dir), Root: dir}, nil
+		}
 		if d.Dir == dir {
 			return zfshold.Mount{Dataset: name, Root: dir, Snapshots: d.Snapshots, Below: d.Below}, nil
 		}

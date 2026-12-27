@@ -295,6 +295,16 @@ func TestHoldLooksAgain(t *testing.T) {
 		return nil
 	}
 	b.refused("the held snapshot: it has no checkpoint", "journal")
+
+	b = newBench(t)
+	b.host.MountOf = func(dir string) (zfshold.Mount, error) {
+		m, err := b.pool.MountOf(dir)
+		if strings.HasPrefix(dir, "/snapshots/") {
+			m.Dataset = journal // the directory below .zfs, with nothing mounted
+		}
+		return m, err
+	}
+	b.refused("shows \""+journal+"\"", "control")
 }
 
 // No ack leaves whose entry is not durable.

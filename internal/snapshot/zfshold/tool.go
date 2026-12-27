@@ -204,7 +204,7 @@ func (h Host) component(ctx context.Context, r Request, e admin.SnapshotAllowlis
 	if err != nil {
 		return Component{}, err
 	}
-	if err := r.Daemon.Inside(ctx, e.Role, inside(tag)); err != nil {
+	if err := h.look(ctx, r, e.Role, name, inside(tag)); err != nil {
 		return Component{}, fmt.Errorf("the held snapshot: %w", err)
 	}
 	if got, err = settled(got, store, Key{r.Set, e.Node, e.Role}); err != nil {
@@ -215,6 +215,19 @@ func (h Host) component(ctx context.Context, r Request, e admin.SnapshotAllowlis
 		return Component{}, err
 	}
 	return c, store.Save(c)
+}
+
+// look opens the held snapshot. ZFS mounts it on the first use, so afterwards
+// the mount must be that snapshot, not an empty directory in its place.
+func (h Host) look(ctx context.Context, r Request, role, name, dir string) error {
+	if err := r.Daemon.Inside(ctx, role, dir); err != nil {
+		return err
+	}
+	at, err := h.MountOf(dir)
+	if err == nil && at.Dataset != name {
+		err = fmt.Errorf("%s shows %q, not %s", dir, at.Dataset, name)
+	}
+	return err
 }
 
 // settled returns the entry of an earlier run if there is one. It must be the

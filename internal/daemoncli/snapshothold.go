@@ -41,6 +41,11 @@ type heldComponent struct {
 }
 
 func (v snapshotFlags) hold(ctx context.Context, c Config, output io.Writer) error {
+	one, err := oneHoldTool(v.config)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = one.Close() }()
 	r, err := v.holdRequest(ctx, c)
 	if err != nil {
 		return err
@@ -60,6 +65,20 @@ func (v snapshotFlags) hold(ctx context.Context, c Config, output io.Writer) err
 		}
 	}
 	return nil
+}
+
+// oneHoldTool locks the node's configuration file, which nothing else locks,
+// for the whole run: a second tool would take this one's look at the journal's
+// lock for the daemon's.
+func oneHoldTool(config string) (*os.File, error) {
+	f, err := os.Open(config)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, errors.Join(fmt.Errorf("another snapshot hold runs on this node: %w", err), f.Close())
+	}
+	return f, nil
 }
 
 func (v snapshotFlags) holdRequest(ctx context.Context, c Config) (zfshold.Request, error) {
@@ -160,16 +179,30 @@ func (d *holdDaemon) Uses(ctx context.Context, role string) error {
 		_, err := d.ask(ctx)
 		return err
 	case "journal":
-		f, err := lockJournalDir(d.journal(), unix.LOCK_EX)
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil // the daemon's shared lock (openServedJournal)
-		}
-		if err != nil {
-			return err
-		}
-		return errors.Join(errors.New("the running daemon has another directory open: a snapshot would miss its data"), f.Close())
+		return d.locksJournal()
 	}
 	return nil
+}
+
+// locksJournal looks for the shared lock that the daemon keeps on its journal
+// (openServedJournal). An exclusive one is another program's, a repair for
+// example, which gets it only where the daemon is not.
+func (d *holdDaemon) locksJournal() error {
+	f, err := lockJournalDir(d.journal(), unix.LOCK_SH)
+	if err != nil {
+		return fmt.Errorf("another program has it locked: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	f, err = lockJournalDir(d.journal(), unix.LOCK_EX)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(errors.New("the running daemon has another directory open: a snapshot would miss its data"), f.Close())
 }
 
 // Inside checks that the snapshot of the control directory is this node's, and
