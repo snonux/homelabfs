@@ -95,6 +95,10 @@ completed on this stack. Repeat those checks in the new environment.
 - Before enabling data restarts, recheck coordination after slow plan and prefix reads.
   Before any hb5 slot-prefix caller, resolve journal identity across node lifetimes.
 
+- On the handover commit the quick set passed on a laptop at a load of 100. Of the mount
+  tests two parts of `internal/daemoncli` were red there: one ran out of its 280 s, and
+  `TestReviewSmallDiskKeepsTheFloor` passed when repeated with `TMPDIR` in memory.
+
 ## Unmerged origin work worth retaining
 
 - `205-native-suite` at `b018fdff` needs the rest of the native driver, rehearsal and review on a disposable lab.
