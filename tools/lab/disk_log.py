@@ -5,13 +5,17 @@ QEMU's block driver `blklogwrites` writes down every write and every flush of a 
 format of Linux's dm-log-writes. From that log this module builds the disk as it can be
 behind a power cut before any entry of the log, in two ways:
 
-  kept     every write that was begun before the cut is there: the disk had no cache;
+  kept     every write that was completed before the cut is there: the disk had no cache;
   dropped  what the last flush before the cut covers is there, and of each later write nothing,
            all of it, or its first sectors: a disk that loses its cache, as its contract allows.
 
 A `mark` is a block that the program under test wrote to a raw partition of the same disk
 (internal/daemoncli/cl5_cut_disk_test.go). Its place in the log says what the program had
 reported as done before a cut.
+
+Softer than a real disk: QEMU writes an entry down when it is completed and not when it is
+begun. So a write in flight at the cut is missing from the log, and one that completed while
+a flush was running counts as covered by it, though a disk does not owe that.
 """
 import ctypes
 import json

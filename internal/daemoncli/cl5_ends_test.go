@@ -238,7 +238,7 @@ func TestCl5ThePlanAndTheSpecNameTheSameLosses(t *testing.T) {
 		"After a clean stop the node or this command notices that its journal alone was set back. It does not if the node was killed, crashed, lost power or ended with an error before, or if the stop could not write its note (a full disk; that is only in the node's log).",
 		"A write was saved on one disk and otherwise only in the memory of another node. That memory is gone whenever that node's program ends, also at a normal stop, which this repair asks for first. If the one disk did not keep the write, it can be the one that is thrown out.",
 		"Somebody removed, moved or changed files in the journal or in the control directory by hand, above all replica-lost-v3 and journal-ends-v1.",
-		"This was tried on FreeBSD's ZFS in test VMs only, not on the disks of this node.",
+		"On FreeBSD's ZFS only this was tried, in test VMs: power cuts on a disk that keeps every flush, and a journal alone that was rolled back, cloned, sent or copied. The other cases were not, and nothing was tried on the disks of this node.",
 	} {
 		if !strings.Contains(plan, says) {
 			t.Errorf("the plan does not say: %s", says)

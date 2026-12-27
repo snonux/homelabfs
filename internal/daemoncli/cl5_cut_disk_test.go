@@ -116,6 +116,9 @@ func TestCl5CutDisk(t *testing.T) {
 		f, err := os.OpenFile(os.Getenv("HFS_CL5_MARKS"), os.O_WRONLY, 0)
 		cl5Must(t, err)
 		cl5Work(t, dir, os.Getenv("HFS_CL5_DATASET"), 12, f)
+		if t.Failed() {
+			os.Exit(1)
+		}
 		os.Exit(0) // the cleanup would remove what the looks need
 	case "look":
 		cl5Look(t, dir, cl5ReadMarks(t, os.Getenv("HFS_CL5_MARKS")), false)
@@ -237,10 +240,12 @@ func (s *catchUpCluster) cl5NoteUnsynced(m *cl5Marks, size int) {
 	const node = 2
 	own := s.own(node)
 	n := s.lastFrame(node, own) + 1
-	m.mark(cl5Mark{Do: cl5Noting, Node: node, Seq: n})
+	k := cl5Mark{Do: cl5Noting, Node: node, Stream: tornwitness.StreamText(own), Seq: n}
+	m.mark(k)
 	cl5Must(s.t, os.WriteFile(s.framePath(node, "origin-v3", own, n), s.cl5Frame(node, own, n, size), 0o600))
 	cl5Must(s.t, noteEnds(s.configs[node].ControlDir))
-	m.mark(cl5Mark{Do: cl5Noted, Node: node, Seq: n})
+	k.Do = cl5Noted
+	m.mark(k)
 }
 
 // cl5Frame is frame n of daemon m's journal stream with size bytes of noise. A barrier is the one kind that takes any
@@ -341,15 +346,18 @@ func (s *catchUpCluster) cl5CutEnd(m int, stream record.OriginStream) *segment.O
 // cl5Look is the second half. Behind every honest power cut:
 //
 //  1. every frame that was reported as written is whole on its origin, and what a repair had
-//     reported as done is done; the bytes of a half are in their place or in the evidence, whole;
+//     reported as done is done; the bytes of a half are in their place or in the evidence, whole:
+//     behind the cut, behind the repairs, and behind the next start and stop;
 //  2. a journal ends in a whole frame or in the beginning of a frame or seal, and in nothing else;
 //  3. no journal is shorter than the note of the last clean stop, and no disk gets the trace of a
-//     loss, now or at the next start: nothing was lost;
+//     loss, now or at the next start: nothing was lost. Behind a stop that was reported as clean
+//     each daemon has that note, and it names what was reported as noted;
 //  4. every cut end is repaired, and where there is none, one that is made by hand. Before
 //     cl5Settled a birth record may be younger than ZFS's log and refuse (Z1), and a start that
 //     was cut before it noted itself refuses for good; the refusal must say so, and nothing else
 //     may refuse. That is the price in docs/spec/Checkpoints-W3-noted-disks.md;
-//  5. the daemons start again and deliver what was reported as written.
+//  5. the daemons start again and deliver what was reported as written (of the journal of 64 MiB
+//     the first frames only).
 //
 // A daemon that lost its power leaves its admin socket, and its next start is refused until a person removes that
 // (docs/spec/Administration.md). So the look tries that start first: it must not cost the disk its word.
@@ -375,6 +383,9 @@ func cl5Look(t *testing.T, dir string, marks []cl5Mark, peek bool) {
 		s.cl5Kept(marks)
 	}
 	s.cl5NothingWasLost("behind the cut")
+	if at[cl5Stopped] > at[cl5Starting] { // the stop was reported, and no start took its note away
+		s.cl5Noted(marks)
+	}
 	cut := s.cl5AllCutEnds()
 	if peek {
 		t.Logf("LOOK last mark %q, cut ends %s, only a peek", last, cl5Ends(cut))
@@ -389,6 +400,7 @@ func cl5Look(t *testing.T, dir string, marks []cl5Mark, peek bool) {
 	refused := s.cl5RepairAll(cut, at[cl5Settled] != 0, at[cl5Starting] > at[cl5Started])
 	s.cl5Kept(marks)
 	s.cl5StartAgain(marks)
+	s.cl5Kept(marks)
 	t.Logf("LOOK last mark %q, cut ends %s, refused %q", last, cl5Ends(cut), refused)
 }
 
@@ -465,6 +477,27 @@ func (s *catchUpCluster) cl5NothingWasLost(when string) {
 		}
 		if s.rcl6Trace(m) {
 			s.t.Errorf("%s, daemon %d has the trace of a loss, and nothing was lost", when, m)
+		}
+	}
+}
+
+// cl5Noted asks behind a clean stop for each daemon's note, and that it names the last frame that was reported as noted.
+func (s *catchUpCluster) cl5Noted(marks []cl5Mark) {
+	s.t.Helper()
+	for m, c := range s.configs {
+		var note endsNote
+		raw, err := os.ReadFile(filepath.Join(c.ControlDir, endsFile))
+		if err == nil {
+			err = json.Unmarshal(raw, &note)
+		}
+		if err != nil {
+			s.t.Errorf("daemon %d reported a clean stop and has no note of the ends: %v", m, err)
+			continue
+		}
+		for _, k := range marks {
+			if k.Do == cl5Noted && k.Node == m && note.Ends[segment.OriginDirectory(cl5StreamOf(s.t, k))] < k.Seq {
+				s.t.Errorf("daemon %d: frame %d was reported as noted, and the note has %v", m, k.Seq, note.Ends)
+			}
 		}
 	}
 }
@@ -548,7 +581,8 @@ func (s *catchUpCluster) cl5RepairAll(cut []cl5Found, settled, starting bool) (r
 			}
 		case !settled && strings.Contains(said, "the power went in the first seconds after the record was made"):
 			refused = "Z1"
-		case starting && strings.Contains(said, "is not in the record"), starting && !settled && strings.Contains(said, "birth record"):
+		case starting && strings.Contains(said, "is not in the record"),
+			starting && !settled && (strings.Contains(said, "was cut off") || strings.Contains(said, tornwitness.NoBirth)):
 			refused = "a start that did not note itself"
 		default:
 			s.t.Errorf("daemon %d: the cut end %+v is refused, and nothing was lost:\n%s", f.node, f.end.CutEnd, said)
@@ -557,9 +591,9 @@ func (s *catchUpCluster) cl5RepairAll(cut []cl5Found, settled, starting bool) (r
 	return refused
 }
 
-// These frames of a journal have to arrive after a cut: of a daemon's own journal those of its first life and more, and of the one of
-// 64 MiB only the first frames, since an emulated VM needs minutes for the rest.
-const cl5Enough, cl5EnoughOfTheSealed = 13, 3
+// cl5EnoughOfTheSealed frames of the journal of 64 MiB have to arrive after a cut, since an emulated VM needs minutes
+// for the rest. Of every other journal all have to.
+const cl5EnoughOfTheSealed = 3
 
 // cl5Delivered waits until both other nodes have stream up to frame through. It is converged for one journal.
 func (s *catchUpCluster) cl5Delivered(m int, stream record.OriginStream, through uint64) {
@@ -596,11 +630,11 @@ func (s *catchUpCluster) cl5StartAgain(marks []cl5Mark) {
 		}
 	}
 	for _, k := range last {
-		stream, enough := cl5StreamOf(s.t, k), uint64(cl5Enough)
+		stream, through := cl5StreamOf(s.t, k), k.Seq
 		if stream == s.stream(1, uuidN(202)) {
-			enough = cl5EnoughOfTheSealed
+			through = min(through, cl5EnoughOfTheSealed)
 		}
-		s.cl5Delivered(k.Node, stream, min(k.Seq, enough))
+		s.cl5Delivered(k.Node, stream, through)
 	}
 	s.stop()
 	s.cl5NothingWasLost("behind the next stop")

@@ -9,7 +9,7 @@ reviewed**, and the repair stays for disposable data only.
 > **Summary (not normative; the text below decides).** What: the one rule by which
 > `journal-repair-tail` cuts a half frame, and why every other disk is refused.
 > When: before a change to the scan, the notes of a loss, the birth record or the plan.
-> Sections: the rule; the table of what a disk can hold; the loss without a trace (five
+> Sections: the rule; the table of what a disk can hold; the loss without a trace (six
 > cases for the owner, the note of the ends, the price); the birth record; the places
 > that learn of a loss or of damage
 > (one table, checked against the program text); the checks; the runs on FreeBSD's ZFS
@@ -166,7 +166,9 @@ same list):
    ends is there, the disk looks clean. A copy that stays closed with no command to
    help (a last file of other content, above) tempts a person to.
 
-This was tried on FreeBSD's ZFS in test VMs only, not on the disks of this node.
+On FreeBSD's ZFS only this was tried, in test VMs: power cuts on a disk that keeps
+every flush, and a journal alone that was rolled back, cloned, sent or copied. The other
+cases were not, and nothing was tried on the disks of this node.
 [What was tried](#on-freebsds-zfs), 2026-12-27.
 
 Closed by the birth record, and no loss without a trace any more: an older version of

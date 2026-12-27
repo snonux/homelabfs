@@ -17,7 +17,8 @@ import (
 //	zfs create hfsdata0/cl5
 //	HFS_CL5_ZFS=hfsdata0/cl5 ./daemoncli.test -test.run '^TestCl5OnRealZFS$' -test.v
 //
-// A's journal ends in half of frame 6, which B had synced. Then something happens to B's dataset. Where a sign is left the
+// A's journal ends in half of frame 6, which B had synced (the test puts the frame there, and a kill is a stop whose
+// note is taken away). Then something happens to B's dataset. Where a sign is left the
 // repair must refuse. Where none is left, the plan is made, and that is the loss that case 3 of the list names
 // (docs/spec/Checkpoints-W3-noted-disks.md): such a row is no wish, it says that the list must keep it.
 func TestCl5OnRealZFS(t *testing.T) {

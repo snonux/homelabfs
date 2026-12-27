@@ -24,6 +24,7 @@ It touches no lab. Files: HFS_CL5_CUTS (default ~/hfs-cl5-cuts). The disk of a r
 import argparse
 import collections
 import concurrent.futures
+import fcntl
 import json
 import os
 import pathlib
@@ -31,6 +32,7 @@ import random
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from disk_log import Disks, DiskLog
@@ -43,6 +45,8 @@ SIZE = 4 << 30
 RECORDED, CUT, POOL = "vtbd2", "vtbd3", "hfscut"
 TEST = "/root/daemoncli.test -test.run '^TestCl5CutDisk$' -test.v -test.timeout 20m"
 ADDRESSES = "for a in 127.0.0.2 127.0.1.20 127.0.1.21 127.0.1.22; do ifconfig lo0 alias $a/32; done"
+LOCK = threading.Lock()  # of the counts
+LOCKS = []  # of the VMs, held until the end
 # Where most of what can go wrong is: within a write, a repair, a start and a stop.
 WEIGHTS = {"writing": 5, "starting": 4, "fixing": 5, "stopping": 3, "stopped": 2, "torn": 1, "fixed": 1, "written": 1, "started": 1,
            "noting": 4, "noted": 2}
@@ -64,7 +68,8 @@ def disk(name):
 
 
 def prepare(names):
-    HERE.mkdir(parents=True, exist_ok=True)
+    if up := set(names) & {line.split()[0] for line in vm("list").stdout.splitlines() if "running" in line}:
+        raise SystemExit(f"stop first (vm.sh stop), their disks are in use: {', '.join(sorted(up))}")
     for name in names:
         for f in (HERE / f"{name}.rec.img", disk(name)):
             with open(f, "wb") as out:
@@ -81,9 +86,19 @@ def prepare(names):
         print(f"{name} is up")
 
 
+def lock(names):
+    """One campaign at a time for each VM: its disks are written from here."""
+    held = [open(HERE / f"{name}.lock", "w") for name in names]
+    for name, f in zip(names, held):
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"{name} is in use by another run of this script") from None
+    return held
+
+
 def install(names):
-    HERE.mkdir(parents=True, exist_ok=True)
-    binary = HERE / "daemoncli.test"
+    binary = HERE / f"{names[0]}.daemoncli.test"
     subprocess.run(["go", "test", "-c", "-o", str(binary), "./internal/daemoncli"], cwd=ROOT, check=True,
                    env={**os.environ, "GOOS": "freebsd", "GOARCH": "amd64", "CGO_ENABLED": "0"})
     for name in names:
@@ -134,22 +149,35 @@ def look(name, log, disks, cut, mode, v):
               stdin=marks, check=False)
     said = done.stdout + done.stderr
     line = next((text.split("LOOK ")[1] for text in said.splitlines() if "LOOK " in text), "no answer")
-    return done.returncode == 0, f"{cut} {mode}, {lost} writes lost: {line}", said
+    before = log.marks_before(cut)
+    whole = line.startswith(f'last mark "{before[-1]["do"]}"') if before else line == "before the beginning"
+    return done.returncode == 0 and whole, f"{cut} {mode}, {lost} writes lost: {line}", said
 
 
-def share(name, cuts, v):
+def outcome(line):
+    """What a green cut has shown: not every one had a repair."""
+    for text in ("before the beginning", "only a peek", 'refused "Z1"', 'refused "a start that did not note itself"'):
+        if text in line:
+            return text
+    return "repaired" if "{" in line else "nothing to repair"
+
+
+def share(name, cuts, v, found):
     log = DiskLog(HERE / f"{v.run}.log")
-    disks, red = Disks(log, HERE / f"{name}.base.img", SIZE), 0
+    disks = Disks(log, HERE / f"{name}.base.img", SIZE)
     # All VMs take from one list, in its order: a disk is built from the one before it.
-    while cuts:
-        cut, mode = cuts.popleft()
+    while True:
+        try:
+            cut, mode = cuts.popleft()
+        except IndexError:
+            return
         green, line, said = look(name, log, disks, cut, mode, v)
         print("ok " if green else "RED", name, line, flush=True)
+        with LOCK:
+            found[outcome(line) if green else "red"] += 1
         if not green:
-            red += 1
             (HERE / f"red-{v.run}-{cut}-{mode}.txt").write_text(said)
             subprocess.run(["cp", "--sparse=always", disk(name), HERE / f"red-{v.run}-{cut}-{mode}.img"], check=True)
-    return red
 
 
 def main():
@@ -166,6 +194,10 @@ def main():
     v = p.parse_args()
     if v.do != "prepare" and not v.run:
         p.error("--run is missing")
+    if wrong := set(v.steps.split(",") if v.steps else ()) - set(WEIGHTS):
+        p.error(f"no such steps: {', '.join(sorted(wrong))}")
+    HERE.mkdir(parents=True, exist_ok=True)
+    LOCKS.extend(lock(v.args if v.do in ("prepare", "look") else v.args[:1]))
     if v.do == "prepare":
         prepare(v.args)
     elif v.do == "record":
@@ -181,11 +213,13 @@ def main():
         install(v.args)
         log = DiskLog(HERE / f"{v.run}.log")
         cuts = collections.deque(c for c in choose(log, v.cuts, v.seed, v.steps) if c[0] >= v.first)
-        count = len(cuts)
+        if not cuts:
+            p.error("no cuts to look at")
+        found = collections.Counter()
         with concurrent.futures.ThreadPoolExecutor(len(v.args)) as pool:
-            red = sum(pool.map(lambda name: share(name, cuts, v), v.args))
-        print(f"{count} cuts, {red} red")
-        return 1 if red else 0
+            list(pool.map(lambda name: share(name, cuts, v, found), v.args))
+        print(f"{sum(found.values())} cuts, {found['red']} red: {dict(found)}")
+        return 1 if found["red"] else 0
     return 0
 
 
