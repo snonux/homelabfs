@@ -63,7 +63,7 @@ What is missing, beyond the interfaces above:
 7. **The first authority is not in etcd** (F3). `authority-install` writes a file; no daemon and no command writes a policy, grant or activation for it. And
    `Reserve` takes its epoch from etcd alone: seen in the review, with policy epoch 1 and an authority file at epoch 7 it gave 2, which the promise refused at `C1`.
 8. **Nothing puts a second authority on disk** (F7). `InstallAuthorityFile` refuses to replace, so after a takeover each restart would read the old
-   authority. The promise floor refuses that one: safe, but no node would serve again.
+   authority. The promise floor refuses that one: safe, but no node would serve again. Since T18 a library can; no daemon calls it.
 9. **Nothing joins the launch that the guard names to the daemon's incarnation** (F4). `hfs-fence launch` prints a random or typed one, the daemon draws its own at
    each start, and the verifier compares the two. So a real proof does not cover the authority's A unless a person typed the right UUID.
 
@@ -259,7 +259,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T9 | `takeover-start` up to `D2` and `D5`, with its own etcd rights | T3, T17; outside a test T13 | then | etcd restored from an old copy: refused before anything opens (F12); two commands at once; etcd killed around the transaction |
 | T10 | `C3`: ask for the stop, fetch and verify the proof, keep the close record; [duties 1 to 6](#what-the-node-owes-the-brokers-answers) | `mb5` steps 3 to 5; T2 for F4 to F6 | after them | fake broker: a second attempt after the stop, unknown, late, wrong launch, old revision; FreeBSD VM for the exit |
 | T11 | `M1` to `M4` through receiver and segments | T4, T7, T8 | then | kill at each sync; another byte in one copy is found (N5) |
-| T18 | The successor authority on disk (F7): written beside the old one and synced at `I3`; a start uses it only if etcd's activation names it, else it keeps the old one, which the promise floor refuses, and waits | T2 | before T12, as a library | kill before and after each sync, and between `I3` and `I4`; etcd gone at the restart; the activation names a third one |
+| T18 | The successor authority on disk (F7): written beside the old one and synced at `I3`; a start uses it only if etcd's activation names it, else it keeps the old one, which the promise floor refuses, and waits | T2 | before T12, as a library | kill before and after each sync, and between `I3` and `I4`; etcd gone at the restart; the activation names a third one. **Built as a library** (`normalnode.SuccessorFiles`, 2026-12-27): [the rules](../spec/Takeover/06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). Open, for T12: the call at `I3` and at a start, and `repair-journal`, which does not know the names; before T14: who removes old ones |
 | T12 | `I1` to `I5`, `V1` in one piece: 6a lets exactly the attempt's successor through, the node says that it looked, B starts from the view (`6e`, second half); [duties 1 to 7](#what-the-node-owes-the-brokers-answers) | T10, T11, T18 | last | **three daemons: write, kill A, take over, read all, write.** R10 with the real participants |
 | T13 | The etcd gate closes at once (P7), and opens again by its three conditions; **the controller that records the withdrawal in normal operation** (F11), without which a short etcd outage closes the volume for good | T1 | before a daemon that can reserve an attempt runs outside a test | F04 with real daemons; a short outage ends open again |
 | T14 | A returns as replica; writes after a takeover; a second takeover | T12, `internal/recovery/rejoin` | then | the open part of R07 |
@@ -267,7 +267,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T16 | Lab: stop of A's guest, of all guests; a hung guest must block | T14, T15; `mb5` step 6, a lab window | last | rows F01, F02, F04, R01, R09 of the [test matrix](../Integration-tests.md) |
 
 T12 may only be merged with a fake broker that a test build alone can choose. In a daemon the missing proof is a wait, whatever the keys say.
-T1 to T5 and T7 change no running path; T7 touches `logicalview` and needs to be agreed with whoever works on `9d5`.
+T1 to T5, T7 and T18 change no running path; T7 touches `logicalview` and needs to be agreed with whoever works on `9d5`.
 
 ### What the node owes the broker's answers
 
