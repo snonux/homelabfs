@@ -25,7 +25,7 @@
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
-- [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (S): Building once and distributing kernel, module and daemon artifacts.
+- [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (M): Building once and distributing kernel, module and daemon artifacts.
 - [docs/Live-smoke-tests.md](Live-smoke-tests.md) (M): Stage 2: live end-to-end smoke tests from real Rocky guests.
 
 ## Understand: design
@@ -95,7 +95,7 @@
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
-  - [docs/spec/Backup-policy/](spec/Backup-policy/) (4 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Backup-policy/](spec/Backup-policy/) (5 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 
 ## Specs: local core and operations
 - [docs/spec/Filesystem-service.md](spec/Filesystem-service.md) (M): Single-volume filesystem service.

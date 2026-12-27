@@ -388,7 +388,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | baseline, archives, predecessor, promise | yes; the promise from the caller | no producer runs |
 | the manifest, durable before CUT | yes, on A's disk only | no |
 | B's copy of each barrier record, and B's decision | not its part: bb5 | yes, with the key |
-| one hold-ack for each dataset | not its part: the hold tool | yes, over the socket |
+| one hold-ack for each dataset | not its part: [the hold tool](Backup-policy/05-hold-tool.md) | yes, over the socket |
 
 **Main forbids it in `replication-serve`.** The first refusal hides the others:
 
@@ -404,7 +404,7 @@ The set holds every dataset including A's checkpoint. Distributing that checkpoi
 
 **Coverage.** `snapshotServe` takes `Node.CheckpointCapturer` when a gated producer
 runs. Only tests start one through `serveOptions.assemble`. Three daemons use their sockets, journals, promise floors, producer, barrier and record books.
-Most tests supply the plan, trust and grant answers. Storage hold acknowledgements are fixtures.
+Most tests supply the plan, trust and grant answers, and hold acknowledgements as fixtures. `TestSnapshotHoldCommand` takes them from the hold tool, `TestZFSHoldBarrier` from real ZFS.
 `TestSnapshotEvidenceEndToEnd` populates A's copies by hand for `restore.Validate`.
 `TestSnapshotFromDeliveredJournals` uses bulk delivery and checks both A's and B's
 cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery debt.

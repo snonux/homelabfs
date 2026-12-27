@@ -18,6 +18,13 @@ rcvar=homelabfs_enable
 load_rc_config "$name"
 : "${homelabfs_enable:=NO}"
 
+# rc.subr skips the stop of a service that is not enabled, unless it finds the process by
+# itself, and still reports success. After `onestart` neither `stop` nor a host shutdown
+# would then end the export in order. The supervisor knows its process: ask it always.
+case $1 in
+*stop) rcvar= ;;
+esac
+
 gate=/usr/local/libexec/homelabfs-boot-check
 supervisor=/usr/local/libexec/homelabfs_supervise
 start_cmd=homelabfs_start
