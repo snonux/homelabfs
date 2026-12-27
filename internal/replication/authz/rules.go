@@ -52,6 +52,8 @@ func (a *Authorizer) check(peer cluster.Identity, f transport.Frame, d transport
 		return err
 	}
 	switch f.Kind {
+	case transport.Frontend:
+		return v.frontend(f)
 	case transport.NormalControl:
 		return v.control(f)
 	case transport.Data:
@@ -136,6 +138,9 @@ func (v view) controlRoles(payload any) error {
 	case record.StageChunk:
 		return v.stage(v.receiver, Sequencer, Origin)
 	case record.Request, record.Cancel:
+		if v.session.frontend && !frontendPair(v.auth.authority, v.sender, v.receiver) {
+			return fmt.Errorf("only C accepts lab mutations")
+		}
 		return v.need(Origin, Sequencer)
 	case record.RequestReply, record.CancelReply, record.Published:
 		return v.need(Sequencer, Origin)

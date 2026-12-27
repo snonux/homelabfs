@@ -208,11 +208,15 @@ func (s *SessionCarrier) send(ctx context.Context, l carrierLink, kind transport
 // envelope frames body for l as the exact 3.0 envelope and checks it with the
 // Authorizer as the socket Endpoint would (Outgoing).
 func (s *SessionCarrier) envelope(l carrierLink, kind transport.Kind, class transport.Class, body []byte) ([]byte, error) {
-	conn, err := l.link.Connection(class)
+	correlation, err := newCorrelation()
 	if err != nil {
 		return nil, err
 	}
-	correlation, err := newCorrelation()
+	return s.correlated(l, kind, class, body, correlation)
+}
+
+func (s *SessionCarrier) correlated(l carrierLink, kind transport.Kind, class transport.Class, body []byte, correlation record.UUID) ([]byte, error) {
+	conn, err := l.link.Connection(class)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +226,7 @@ func (s *SessionCarrier) envelope(l carrierLink, kind transport.Kind, class tran
 	if err := s.repl.auth.Check(l.peer, f, transport.Outgoing); err != nil {
 		return nil, fmt.Errorf("normalnode: outbound refused: %w", err)
 	}
-	return transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
+	return transport.EncodeNormalFrame(f, transport.MaxMessage, s.capability())
 }
 
 // controlClass is the transport class fixed by control kind (Transport.md,

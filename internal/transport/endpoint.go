@@ -548,7 +548,7 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 			hook.Emit(e.securityEvent(secevent.TransportStreamDenied, c, f.Kind, d))
 			return err
 		}
-	} else if f.Kind >= OpenStream && f.Kind <= StatusReply || f.Kind == NormalControl {
+	} else if f.Kind >= OpenStream && f.Kind <= StatusReply || f.Kind == NormalControl || f.Kind == Frontend {
 		if a == nil {
 			hook.Emit(e.securityEvent(secevent.TransportStreamDenied, c, f.Kind, d))
 			return fmt.Errorf("stream authorization unavailable")

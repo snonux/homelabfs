@@ -57,6 +57,7 @@ type takeProgress func(from record.Launch, session record.UUID, frame []byte) er
 //     and a full inbox closes the session the message arrived on.
 type SessionCarrier struct {
 	repl    *Replication
+	lab     *labRoute // fixed at client startup before the first session
 	planner Planner
 	observe func(record.NormalControl)
 	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
@@ -124,7 +125,7 @@ type CarrierConfig struct {
 // maxInbox bounds the queued inbound messages of one carrier.
 const maxInbox = 1024
 
-// runtimeCapability is the widest normal capability of a carried envelope; its
+// runtimeCapability is the widest ordinary capability before lab opt-in. Its
 // bytes do not name it. What a session negotiated is checked per message, by
 // the Authorizer in both directions and by a socket's Conn.
 var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 15}
