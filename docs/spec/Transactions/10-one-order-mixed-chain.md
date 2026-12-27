@@ -194,10 +194,20 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      write of any origin under a later authority behind a transaction without a COMMIT
      decision stands, including A's own write mixed with C's after a take-back;
      behind a COMMIT decision without a result, or under the authority of the claim, it is
-     refused by name. B1 holds as it did (`runStart.base`). No keeper is built: only tests
-     keep, a recovery with the reading and without a keeper is refused by name, and the
-     keeper that comes owes a test with a power cut between each two of its writes and a
+     refused by name. B1 holds as it did (`runStart.base`). A
+     recovery with the reading and without a keeper is refused by name, and the
+     keeper owed a test with a power cut between each two of its writes and a
      reader in between (V1 of the review of slice 5b1), before any daemon sets `Retain`.
+     Built (2026-12-27, off, no caller): `keepstore.Store`, one directory of one disk. Each
+     record is a file of its own whose name has its number and the hash of its bytes; the
+     next is begun once the one before is durable. So a cut leaves a beginning, a missing
+     or changed record refuses the store, and nothing is replaced or removed. A and B each
+     keep on their own disk, before their install (`runEvidence.Keep`). What is left to
+     whoever wires it: the store's place is not under the journals' root, whose look
+     refuses unknown files; the evidence has the records of every node's store that can be
+     read; A serves nothing, also no read, before B has kept too, or A's disk is again
+     the only one; and `ErrFull` (4096 records, 256 MiB) ends the takeovers until a trim
+     below a start (part 11) can remove records.
      V1's history runs on real disks
      (`TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead`): a successor without B's
      word has its first run taken back, a write of C that waited behind it and one more

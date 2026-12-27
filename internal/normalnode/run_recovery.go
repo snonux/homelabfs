@@ -45,8 +45,9 @@ type runEvidence struct {
 	Copies []origintxn.Equivalent
 	// Ended are the launches that are positively ended.
 	Ended []record.Launch
-	// Keep makes copies durable where the next recovery finds them. Only A asks for it,
-	// before it serves. It may be asked for the same ones again.
+	// Keep makes copies durable where the next recovery finds them (keepstore.Store.Keep). A
+	// and B ask for it, each for its own disk and before its install, so that the loss of
+	// one disk does not take the only copy. It may be asked for the same ones again.
 	Keep func(context.Context, []origintxn.Equivalent) error
 }
 
@@ -263,7 +264,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 		return nil, err
 	}
 	keep := e.Keep
-	if s.local != a.Sequencer {
+	if s.local != a.Sequencer && s.local != a.OwnerPartner {
 		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
 	}
 	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: []storage.Snapshot{image}, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep})
