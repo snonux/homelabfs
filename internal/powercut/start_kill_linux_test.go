@@ -15,7 +15,7 @@ func killStarts(t *testing.T, c, rounds, files int, between func(n int, j Job)) 
 	t.Helper()
 	root := shortDir(t)
 	if c == startRemoval {
-		limited(t, filepath.Join(root, "starts"))
+		limited(t, filepath.Join(root, "starts", "c4"))
 	}
 	var before *RoundEvidence
 	for n := 1; n <= rounds; n++ {
@@ -137,5 +137,32 @@ func oldIndex(t *testing.T, j Job) {
 		if err = errors.Join(err, private(filepath.Dir(to))); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestAFullLogKeepsTheReason: the log of a start case lies outside the dataset with the quota, and
+// what a daemon says last is known even if its log takes nothing any more.
+func TestAFullLogKeepsTheReason(t *testing.T) {
+	if !inOwnNet(t) {
+		return
+	}
+	r, err := PlanStart("rehearsal", shortDir(t), startRemoval, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := r.Jobs[0]
+	j.Start.Past[0].N = 4
+	if err := Init(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(j.Dir, "daemon.log")
+	if at, err := filepath.EvalSymlinks(log); err != nil || filepath.Dir(at) != filepath.Dir(filepath.Dir(j.Dir)) {
+		t.Fatalf("the log is at %s: %v", at, err)
+	}
+	if err := errors.Join(os.Remove(log), os.Symlink("/dev/full", log), os.WriteFile(daemonConfig(j.Dir), []byte("{"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := serveDaemonWith(j.Dir, false, startReady, nil); err == nil || !strings.Contains(err.Error(), "homelabfs: ") {
+		t.Errorf("the reason is lost: %v", err)
 	}
 }

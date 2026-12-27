@@ -152,7 +152,7 @@ func serveDaemonWith(dir string, trim bool, limit time.Duration, started func(*s
 	tail := &lastBytes{}
 	d := &served{exited: make(chan struct{})}
 	d.cmd = exec.Command(env.program, "nfs-serve", "--config", daemonConfig(dir), "--disposable-validation")
-	d.cmd.Stderr = io.MultiWriter(log, tail)
+	d.cmd.Stderr = io.MultiWriter(tail, log) // in this order: a log that is full takes no reason away
 	out, err := d.cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

@@ -648,6 +648,9 @@ func initStart(ctx context.Context, round int, j Job) error {
 	if err := initDaemonWith(ctx, j.Dir, startBudget, keys); err != nil {
 		return err
 	}
+	if err := os.Symlink(logBeside(j.Dir), filepath.Join(j.Dir, "daemon.log")); err != nil {
+		return err
+	}
 	p := *j.Start
 	files, tail := p.Past[:len(p.Past)-1], p.Past[len(p.Past)-1]
 	p.Past = nil
@@ -671,6 +674,10 @@ func initStart(ctx context.Context, round int, j Job) error {
 	}
 	return runDaemon(j.Dir, func(d *served) error { return s.tail(j, d, tail) })
 }
+
+// logBeside is where the daemon's log lies: outside the dataset whose quota a round lowers. On that
+// one the log ended where the daemon met the quota, and why it was refused was lost (run r3).
+func logBeside(dir string) string { return filepath.Dir(dir) + ".log" }
 
 // runDaemon runs a daemon without trim for use, and stops it cleanly.
 func runDaemon(dir string, use func(*served) error) error {
