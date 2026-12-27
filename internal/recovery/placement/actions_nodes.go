@@ -25,8 +25,15 @@ func (a *Actions) participant(ctx context.Context, r transition.Request, pred re
 	if err != nil {
 		return transition.Outcome{}, err
 	}
-	if ends, err := a.endsBeforeQuiesce(ctx, code, pred, v); err != nil || ends {
-		return transition.Outcome{Superseded: ends}, err
+	switch {
+	case code == codeP1:
+		if ends, err := a.endsBeforeQuiesce(ctx, pred, v); err != nil || ends {
+			return transition.Outcome{Superseded: ends}, err
+		}
+	case code == codeI6 && !pairContinuous(pred, v):
+		// The INTENT is written: A may have shut its gate, so an attempt that
+		// just ended here would leave nobody whose V1 opens it.
+		return waiting(code), nil
 	}
 	if code == codeI8 || code == codeI2 || code == codeI3 {
 		if hold, err := a.voided(ctx); err != nil || hold.Hold != transition.Running {
@@ -63,15 +70,38 @@ func (a *Actions) participant(ctx context.Context, r transition.Request, pred re
 	return transition.Outcome{Evidence: ev}, err
 }
 
-// endsBeforeQuiesce: before I6 a crash path or PARTNER attempt has priority,
-// so without a continuous pair the attempt ends. From A's quiesce on it only
-// rolls forward or is superseded.
-func (a *Actions) endsBeforeQuiesce(ctx context.Context, code uint16, pred record.NormalAuthority, v View) (bool, error) {
-	if code != codeP1 && code != codeI6 {
+// BeforeIntent asks once more, right before the INTENT of I6, what can only
+// fail after it. From the INTENT on the attempt only rolls forward or is
+// superseded.
+func (a *Actions) BeforeIntent(ctx context.Context, r transition.Request) (bool, error) {
+	if r.Step.Code != codeI6 {
 		return false, nil
 	}
-	_, past, err := a.cfg.Nodes.Answer(ctx, a.key(codeI6, pred.Sequencer.Node), pred.Sequencer.Node)
-	return err == nil && !past && !pairContinuous(pred, v), err
+	pred, err := a.pred(ctx)
+	if err != nil {
+		return false, err
+	}
+	if lost, err := a.lost(ctx, pred); err != nil || lost {
+		return lost, err
+	}
+	v, err := a.cfg.View(ctx)
+	if err != nil {
+		return false, err
+	}
+	return a.endsBeforeQuiesce(ctx, pred, v)
+}
+
+// endsBeforeQuiesce: before the INTENT of I6 the attempt ends by itself, with
+// the volume serving, when it could not finish. A crash path or PARTNER
+// attempt has priority over it, so it needs a continuous pair; the records of
+// I8 and I2 need a slot of every member under the predecessor; I4 needs the
+// policy of the reservation.
+func (a *Actions) endsBeforeQuiesce(ctx context.Context, pred record.NormalAuthority, v View) (bool, error) {
+	hash, err := record.NormalAuthorityHash(v.Authority)
+	if err != nil || hash != a.cfg.Plan.Authority || !pairContinuous(pred, v) || !v.published() {
+		return true, nil
+	}
+	return a.policyChanged(ctx, pred)
 }
 
 func pairContinuous(pred record.NormalAuthority, v View) bool {
@@ -162,18 +192,20 @@ func (a *Actions) boundary(ctx context.Context, pred record.NormalAuthority) (Qu
 	return q, checkBoundary(q, pred, a.cfg.Plan.Authority)
 }
 
-// checkBoundary: one cut per member, all under the predecessor and A, none
-// above the issued frontier.
+// checkBoundary: one cut per member, all under the predecessor and A, and the
+// highest is the issued frontier. Slots are numbered over the whole closure and
+// a slot without effect has a selection too, so a lower cut means a slot that
+// is still open: a write that A may yet acknowledge would be missing in b.
 func checkBoundary(q Quiesced, pred record.NormalAuthority, hash record.Hash) error {
-	ok := q.IssuedThrough >= 1 && len(q.Boundary) == len(pred.Volumes)
+	ok := q.IssuedThrough >= 1 && len(q.Boundary) == len(pred.Volumes) && highest(q.Boundary) == q.IssuedThrough
 	for i, c := range q.Boundary {
 		s := c.Selected.Slot
-		ok = ok && s.Authority == hash && s.Sequencer == pred.Sequencer && s.Serial <= q.IssuedThrough
+		ok = ok && s.Authority == hash && s.Sequencer == pred.Sequencer
 		ok = ok && slices.ContainsFunc(pred.Volumes, func(v record.NormalVolume) bool { return v.Volume == c.Volume })
 		ok = ok && (i == 0 || q.Boundary[i-1].Volume != c.Volume)
 	}
 	if !ok {
-		return fmt.Errorf("placement: boundary is not one predecessor cut per member below the issued frontier")
+		return fmt.Errorf("placement: boundary is not one predecessor cut per member up to the issued frontier")
 	}
 	return nil
 }

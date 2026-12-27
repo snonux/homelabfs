@@ -44,7 +44,7 @@ type fixture struct {
 	t        *testing.T
 	ctx      context.Context
 	mem      *coord.Memory
-	ctl      *coord.MemoryClient
+	op, ctl  *coord.MemoryClient
 	policy   int64
 	disk     *vfs.Simulator
 	store    *transition.Store
@@ -62,18 +62,23 @@ type fixture struct {
 	registry uint64
 	coord    Coordination
 	tamper   func(k transition.Key, a *Answer)
+	// hook runs at every controller failpoint. unwritten names the
+	// authorities under which A has published no slot. loseQuiesce: A shuts
+	// its gate for I6, and stores and answers nothing.
+	hook        func(point string)
+	unwritten   map[record.Hash]bool
+	loseQuiesce bool
 }
 
 func newFixture(t *testing.T, s []record.UUID, volumes ...record.UUID) *fixture {
 	t.Helper()
 	f := &fixture{t: t, ctx: t.Context(), nodes: map[record.UUID]*memLocal{}, auths: map[record.Hash]record.NormalAuthority{},
-		logs: map[record.UUID]*transition.Log{}, down: map[record.UUID]bool{}, admitted: sorted(nA, nB, nC, nD)}
+		logs: map[record.UUID]*transition.Log{}, down: map[record.UUID]bool{}, unwritten: map[record.Hash]bool{}, admitted: sorted(nA, nB, nC, nD)}
 	var err error
 	if f.mem, err = coord.NewMemory(uid(1)); err != nil {
 		t.Fatal(err)
 	}
-	op, err := f.mem.Connect(coord.Operator)
-	if err != nil {
+	if f.op, err = f.mem.Connect(coord.Operator); err != nil {
 		t.Fatal(err)
 	}
 	if f.ctl, err = f.mem.Connect(coord.Controller); err != nil {
@@ -94,7 +99,7 @@ func newFixture(t *testing.T, s []record.UUID, volumes ...record.UUID) *fixture 
 		f.nodes[n] = &memLocal{f: f, launch: record.Launch{Node: n, Incarnation: uid(byte(0x51 + i))}, answers: map[transition.Key]Answer{}, effects: map[transition.Key]int{}}
 	}
 	a.Sequencer, a.OwnerPartner = f.nodes[nA].launch, f.nodes[nB].launch
-	snap, err := op.PutPolicy(f.ctx, 0, coord.Policy{Format: 1, Mode: coord.Normal, Registry: cfg})
+	snap, err := f.op.PutPolicy(f.ctx, 0, coord.Policy{Format: 1, Mode: coord.Normal, Registry: cfg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,9 +132,28 @@ func (f *fixture) activated() (record.NormalAuthority, record.Hash) {
 	return record.NormalAuthority{}, record.Hash{}
 }
 
+// changePolicy writes the policy again with the next registry revision. The
+// observed registry revision of the view stays (f.registry), so that a test
+// sees what the policy revision alone does.
+func (f *fixture) changePolicy() {
+	f.t.Helper()
+	snap, err := f.ctl.GetPolicy(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	snap.Policy.Registry.Revision++
+	if snap, err = f.op.PutPolicy(f.ctx, snap.Revision, snap.Policy); err != nil {
+		f.t.Fatal(err)
+	}
+	f.policy = snap.Revision
+}
+
 func (f *fixture) view(context.Context) (View, error) {
-	a, _ := f.activated()
+	a, h := f.activated()
 	v := View{Authority: a, RegistryRevision: 1 + f.registry, Admitted: f.admitted}
+	if !f.unwritten[h] {
+		v.Published = members(a)
+	}
 	for n, l := range f.nodes {
 		if !f.down[n] {
 			v.Alive = append(v.Alive, l.launch)
@@ -199,6 +223,9 @@ func (f *fixture) controller(cfg Config, log *transition.Log) *transition.Contro
 	}
 	tc := a.Controller(log, instantClock{}, testBackoff)
 	tc.Failpoint = func(point string) error {
+		if f.hook != nil {
+			f.hook(point)
+		}
 		if point == f.crashAt {
 			f.crashAt = ""
 			return errCrash
@@ -264,6 +291,10 @@ func (n fixtureNodes) Send(ctx context.Context, k transition.Key, to record.Laun
 	if l == nil || n.f.down[to.Node] {
 		return Answer{}, ErrUnreachable
 	}
+	if r.Quiesce != nil && n.f.loseQuiesce {
+		_, err := l.Quiesce(ctx, *r.Quiesce)
+		return Answer{}, errors.Join(ErrUnreachable, err)
+	}
 	a, err := (&Participant{Local: l}).Handle(ctx, k, to, r)
 	if err == nil && n.f.tamper != nil {
 		n.f.tamper(k, &a)
@@ -296,6 +327,10 @@ type memLocal struct {
 	// overFrontier: I6 reports a boundary above the issued frontier.
 	// otherThrough: P2 records another cut than the requested boundary.
 	overFrontier, otherThrough bool
+	// open edits what A reports at I6 while a slot of its own is open.
+	open func(*Quiesced)
+	// closed is what I7 at this node makes of A's answer to I6.
+	closed func(*Quiesced)
 }
 
 func (l *memLocal) Launch() record.Launch { return l.launch }
@@ -342,11 +377,20 @@ func (l *memLocal) Quiesce(_ context.Context, q Quiesce) (Quiesced, error) {
 			Sequence: 100, Creator: l.launch, Kind: record.NormalSelectionKind, SHA256: sha256.Sum256(v.Volume[:])}
 		out.Boundary = append(out.Boundary, record.NormalCut{Volume: v.Volume, Selected: record.SelectedRef{Slot: record.OrderedSlot{Authority: q.Predecessor, Sequencer: l.launch, Serial: 9}, Certificate: cert}})
 	}
+	if l.open != nil {
+		l.open(&out)
+	}
 	return out, nil
 }
 
-func (l *memLocal) CloseOrigin(context.Context, OriginClose) (record.NormalRef, []record.NormalCut, bool, error) {
-	return record.NormalRef{}, nil, false, errors.New("memLocal: no head slot")
+func (l *memLocal) CloseOrigin(_ context.Context, c OriginClose) (record.NormalRef, []record.NormalCut, bool, error) {
+	if l.closed == nil {
+		return record.NormalRef{}, nil, false, errors.New("memLocal: no head slot")
+	}
+	q := *l.f.nodes[nA].answers[transition.Key{Attempt: c.Attempt, Code: codeI6, Instance: nA}].Quiesced
+	q.Boundary = slices.Clone(q.Boundary)
+	l.closed(&q)
+	return q.Boundary[0].Selected.Certificate, q.Boundary, true, nil
 }
 
 func (l *memLocal) Catchup(_ context.Context, c Catchup) (Receipt, bool, error) {

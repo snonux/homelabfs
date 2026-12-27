@@ -46,12 +46,14 @@ const (
 	ReasonInstall    = "install"
 	ReasonActivation = "activation"
 	ReasonServe      = "serve"
+	ReasonPolicy     = "policy-changed"
 	reasonSuccessor  = "successor-authority"
 )
 
 // Coordination is the RC10 closure reservation and activation;
 // *coord.Client implements it.
 type Coordination interface {
+	GetPolicy(ctx context.Context) (coord.Snapshot, error)
 	GetAttempt(ctx context.Context, attempt record.UUID) (coord.AttemptRecord, error)
 	GetReservation(ctx context.Context, volume record.UUID) (coord.ReservationRecord, error)
 	GetActivation(ctx context.Context, volume record.UUID) (coord.ActivationRecord, error)
@@ -81,8 +83,9 @@ type Config struct {
 type Actions struct{ cfg Config }
 
 var (
-	_ transition.Discoverer = (*Actions)(nil)
-	_ transition.Installer  = (*Actions)(nil)
+	_ transition.Discoverer  = (*Actions)(nil)
+	_ transition.Installer   = (*Actions)(nil)
+	_ transition.IntentGuard = (*Actions)(nil)
 )
 
 // New validates the configuration.
@@ -123,24 +126,20 @@ func (unused) Verify(context.Context, transition.Request, []transition.Evidence)
 	return false, errUnused
 }
 
-// PastQuiesce reports a completed I6 in an attempt log: the point of no return.
-func PastQuiesce(log transition.Recorded) bool { return len(completed(log, codeI6)) != 0 }
+// PastQuiesce reports the INTENT of I6 in an attempt log: the point of no
+// return (Takeover, part 17). The answer can be late or lost while A has
+// stopped granting.
+func PastQuiesce(log transition.Recorded) bool {
+	return slices.ContainsFunc(log.Records(), func(r transition.Record) bool {
+		return r.Type == transition.TypeIntent && r.Step == codeI6
+	})
+}
 
 // Ended reports a terminal controller record.
 func Ended(log transition.Recorded) bool {
 	recs := log.Records()
 	t := recs[len(recs)-1].Type
 	return t == transition.TypeFinished || t == transition.TypeSuperseded
-}
-
-func completed(log transition.Recorded, code uint16) [][]transition.Evidence {
-	var out [][]transition.Evidence
-	for _, r := range log.Records() {
-		if r.Type == transition.TypeComplete && r.Step == code {
-			out = append(out, r.Evidence)
-		}
-	}
-	return out
 }
 
 func (a *Actions) attempt() record.UUID { return a.cfg.Plan.Attempt }
@@ -193,7 +192,8 @@ func (a *Actions) Participants(ctx context.Context, r transition.Request) ([]rec
 }
 
 // Perform runs one step. After D2 every step first reads the closure
-// reservation: an attempt that lost it to a superseding attempt ends.
+// reservation: an attempt that lost it to a superseding attempt ends. From I6
+// to I4 a changed policy then needs a person.
 func (a *Actions) Perform(ctx context.Context, r transition.Request) (transition.Outcome, error) {
 	pred, err := a.pred(ctx)
 	if err != nil {
@@ -201,16 +201,21 @@ func (a *Actions) Perform(ctx context.Context, r transition.Request) (transition
 	}
 	switch r.Step.Code {
 	case codeD1:
-		return a.discover(ctx, pred)
+		return a.discover(ctx, pred, false)
 	case codeD2:
 		return a.reserve(ctx, pred)
 	}
 	if lost, err := a.lost(ctx, pred); err != nil || lost {
 		return transition.Outcome{Superseded: lost}, err
 	}
+	if untilActivation(r.Step.Code) {
+		if hold, err := a.policyHold(ctx, pred); err != nil || hold.Hold != transition.Running {
+			return hold, err
+		}
+	}
 	switch {
 	case r.Step.Code == codeD5:
-		return a.discover(ctx, pred)
+		return a.discover(ctx, pred, true)
 	case r.Step.Code == codeI1:
 		return a.successorStep(ctx, pred)
 	case r.Step.Code == codeI4:
@@ -242,9 +247,46 @@ func (a *Actions) activated(ctx context.Context, pred record.NormalAuthority) (c
 	return act, err == nil && act.Activation.Attempt == a.attempt(), err
 }
 
-// discover is D1 and D5: the plan preconditions against the current view.
-// A refusal ends the attempt; after its own I4 the check is moot.
-func (a *Actions) discover(ctx context.Context, pred record.NormalAuthority) (transition.Outcome, error) {
+// untilActivation reports the steps from the INTENT of I6 to I4.
+func untilActivation(code uint16) bool {
+	switch code {
+	case codeI6, codeI7, codeP2, codeI8, codeI1, codeI2, codeI3, codeI4:
+		return true
+	}
+	return false
+}
+
+// policyChanged reports that I4 did not commit and never can: it commits
+// under the policy revision of the reservation only, and that one is over. The
+// policy is read before the activation, so an I4 that committed just before
+// the change is seen.
+func (a *Actions) policyChanged(ctx context.Context, pred record.NormalAuthority) (bool, error) {
+	rec, err := a.cfg.Coord.GetAttempt(ctx, a.attempt())
+	if err != nil {
+		return false, err
+	}
+	policy, err := a.cfg.Coord.GetPolicy(ctx)
+	if err != nil || policy.Revision == rec.Attempt.PolicyRevision {
+		return false, err
+	}
+	_, done, err := a.activated(ctx, pred)
+	return err == nil && !done, err
+}
+
+// policyHold is NEEDS_OPERATOR(policy-changed) of an attempt that can no
+// longer end by itself: only a re-install (or a takeover) goes on from here.
+func (a *Actions) policyHold(ctx context.Context, pred record.NormalAuthority) (transition.Outcome, error) {
+	changed, err := a.policyChanged(ctx, pred)
+	if err != nil || !changed {
+		return transition.Outcome{}, err
+	}
+	return transition.Outcome{Hold: transition.NeedsOperator, Reason: ReasonPolicy}, nil
+}
+
+// discover is D1 and D5: the plan preconditions against the current view, and
+// at D5 (reserved) the policy of the reservation. A refusal ends the attempt;
+// after its own I4 the check is moot.
+func (a *Actions) discover(ctx context.Context, pred record.NormalAuthority, reserved bool) (transition.Outcome, error) {
 	if _, done, err := a.activated(ctx, pred); err != nil {
 		return transition.Outcome{}, err
 	} else if !done {
@@ -254,6 +296,11 @@ func (a *Actions) discover(ctx context.Context, pred record.NormalAuthority) (tr
 		}
 		if err := check(a.cfg.Plan, v, true); err != nil {
 			return transition.Outcome{Superseded: true}, nil
+		}
+		if reserved {
+			if changed, err := a.policyChanged(ctx, pred); err != nil || changed {
+				return transition.Outcome{Superseded: changed}, err
+			}
 		}
 	}
 	return transition.Outcome{Evidence: authorityEvidence(a.cfg.Plan.Authority), Members: members(pred)}, nil
@@ -390,7 +437,8 @@ func (a *Actions) successorStep(ctx context.Context, pred record.NormalAuthority
 
 // activate is I4, the commit point: one activation transaction for every
 // member with the pair unchanged. A linearizable read of the activation
-// decides an unknown outcome.
+// decides an unknown outcome. A policy that changed since the last look is no
+// wait: nothing would ever end it.
 func (a *Actions) activate(ctx context.Context, pred record.NormalAuthority) (transition.Outcome, error) {
 	act, done, err := a.activated(ctx, pred)
 	if err != nil {
@@ -411,6 +459,9 @@ func (a *Actions) activate(ctx context.Context, pred record.NormalAuthority) (tr
 		if !done {
 			if lost, lerr := a.lost(ctx, pred); lerr == nil && lost {
 				return transition.Outcome{Superseded: true}, nil
+			}
+			if hold, err := a.policyHold(ctx, pred); err != nil || hold.Hold != transition.Running {
+				return hold, err
 			}
 			if aerr != nil && !errors.Is(aerr, coord.ErrConflict) {
 				return transition.Outcome{}, aerr

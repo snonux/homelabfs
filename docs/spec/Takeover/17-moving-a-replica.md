@@ -4,7 +4,7 @@
 > **When:** before wiring a `PLACEMENT` or `ADMIT` attempt (`n15`), or changing the right `SequencerGate`, the point of no return or a re-install. Roles as there: A sequencer, B its partner, X the node that leaves R(V), D the one that joins.
 > **Sections:** What replaces what; What `I6` stops; The point of no return (and what is asked before it); Who runs the attempt; A restart of A; Between `I3` and `I4`; After `I4`; Transactions; What the model shows; Conditions for `n15`. This summary is not normative; the text below decides.
 
-Specification and model, 2026-12-27, with the findings of an independent review of the same day. **Nothing here is built;** `internal/recovery/placement` is still as part 3 describes it, and nothing in a daemon calls it. *Decided 2026-12-27 under the owner's delegation; the owner may override.*
+Specification and model, 2026-12-27, with the findings of an independent review of the same day. **Nothing in a daemon does this.** The unwired `internal/recovery/placement` keeps N2, N7 and N8 since the same day; else it is still as part 3 describes it. *Decided 2026-12-27 under the owner's delegation; the owner may override.*
 
 ## What replaces what
 
@@ -27,7 +27,7 @@ Where the two differ, this part decides. All else in part 3 stands.
 2. **All else of A goes on** under its rights: acceptance, selection, publication, the repeats, answers and reads. A slot that has its grant so comes to its end. A request without a grant waits or hears `Unavailable`, never that it is done.
 3. **The answer comes when A's own open slot has ended too.** A step that is granting when the stop comes ends first. If the slot at the head is then one of A's own, A answers after it is published or resolved, not before: `I7` asks another origin only, and a move has no `L2`. So the answer names the [issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier) by the rules there, and at most a head slot of another origin. After a grant with an uncertain end there is no frontier and no answer. Only a restart of A ends that, and so the crash path.
 4. **b is fixed when nothing is open:** every granted slot is published or resolved. No slot is published under the old authority after b.
-5. **The controller checks that.** The highest serial over the cuts of all member volumes must be the issued frontier (slots are numbered over the whole closure, so no other cut is higher), unless `I7` proved that the slots between have no effect. Without this check a write that A acknowledged after its answer would be missing on D and in the successor's base, and its serial could be given out again.
+5. **The controller checks that.** The highest serial over the cuts of all member volumes must be the issued frontier (slots are numbered over the whole closure, so no other cut is higher). That holds after `I7` too: a slot without effect has a selection as well, and b names it. Without this check a write that A acknowledged after its answer would be missing on D and in the successor's base, and its serial could be given out again.
    **At `PARTNER` one slot is excepted from rules 3 and 5: an unretained head of A's own.** B can be lost with it open, and it is published only at the `V1` of `PARTNER`, so an A that waited for it would wait for ever. A answers with it still open; `L2` has settled it before, as [part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b) says. All else in them holds there too, also that an uncertain grant gives no answer.
 6. **The old rights end at `I8`,** when A keeps the promise: its floor closes the old authority, with reads and choices. From there until A has installed the successor (`I3`) and `V1` has come, the volume answers nobody. This is the pause that users notice. In an attempt that goes well nothing slow stands in it, for `P1` and `P2` are over by then.
    **If B is lost in it, the pause is long:** `PARTNER` copies the history to a new B before its own `I6`, and it counts on an A that serves meanwhile ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)). This A does not, and its normal sessions are over. No text says yet over which session the new B is filled then (N5).
@@ -44,7 +44,7 @@ Where the two differ, this part decides. All else in part 3 stands.
 - **A re-install is admitted from the INTENT on,** against a `PLACEMENT` or an `ADMIT` attempt, whether D is lost or well.
 - **`PARTNER` and a re-install each run their own `I6`.** It finds the gate shut or shuts it, and each takes b from its own `I6` and `I7`, never from the older attempt. The crash path has no `I6`: `D3` stops everything, also at an A that is only suspected.
 
-*In the code, both wrong today* (N2): `placement.PastQuiesce` and `Live.Quiesced` count a completed `I6` only, so a re-install after a lost answer is refused. And `endsBeforeQuiesce` ends an attempt that has no answer yet as soon as **one look** does not see A or B alive. The review showed it with a test: A had shut its gate, B was away for that look and came back in the same launch. The attempt was over, the gate stayed shut with all four nodes well, and a re-install was refused.
+*In the code* (N2): `placement.PastQuiesce` and `Live.Quiesced` go by the INTENT. After it an attempt that does not see A or B alive waits (`WAITING(quiesce)`). Until 2026-12-27 both were wrong: **one look** without B, after A had shut its gate, ended the attempt, the gate stayed shut with all four nodes well, and a re-install was refused.
 
 ### What is asked before the INTENT
 
@@ -53,6 +53,8 @@ What can only fail later must be known before it, or a healthy volume stops:
 - **A has published a slot of every member volume under the present authority.** The records of a move ([kinds 28 and 29](../Normal-format/03-placement-and-transaction-kinds.md#placement-transition-kinds-28-and-29-em20-addendum)) want a frontier of 1 or more and a cut of the predecessor itself. Right after an admission, a move or a re-install there is none until somebody writes. The review saw a move right after an admission stop past its `I6`, and the re-install refused too. So the attempt ends before the INTENT with `volume-without-slot`. Once it holds it stays true for this authority. A later version of the records may allow 0 and an older cut.
 - **The policy revision is still that of the reservation.** `I4` commits under no other. **Any** change of the policy during a move stops it, also one about another node. From the INTENT until `I4` has committed such a change is `NEEDS_OPERATOR(policy-changed)`, which names the re-install, and not a wait. The controller first reads whether `I4` did commit: after it a change of the policy holds back nothing.
 - A and B run in the launches that the authority names, as before.
+
+*In the code* (N8): `placement.Check` refuses a plan with `volume-without-slot`; `D5`, each try of `P1` and a last look right before the INTENT (`transition.IntentGuard`) ask all of it again. An attempt that ends there says `superseded` and no reason; the next plan is refused with one. A change between the last look and the INTENT is `policy-changed`. From `I6` to `I4` each step asks for the policy first, so a change is mostly found before `I8`, while A still answers reads. The policy is read *before* the activation: in the other order an `I4` that commits between the two reads would be missed.
 
 ## Who runs the attempt
 
@@ -119,13 +121,13 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 | # | Condition | Before |
 | --- | --- | --- |
 | N1 | The stop of new grants is a stop of its own, asked at each place where A grants, phase grants of runs included; `TestWhoAsksTheStreamOfA` names it | `I6` has a caller |
-| N2 | `PastQuiesce`, `Live.Quiesced` and the end before `I6` go by the INTENT; a test loses the answer of `I6` and re-installs, and one has a B that is away for one look only | an operator's command exists |
+| N2 | `PastQuiesce`, `Live.Quiesced` and the end before `I6` go by the INTENT; a test loses the answer of `I6` and re-installs, and one has a B that is away for one look only. **Done in the unwired code, 2026-12-27** | an operator's command exists |
 | N3 | A plan is refused at every node but A, and for a closure that can have runs | the same |
 | N4 | A node answers a takeover for the activated predecessor while an unactivated successor is installed, **only after the read of [this section](#between-i3-and-i4)**, and closes the rights under both; a test lets `I4` commit between `D1` and `D2` | `I3` of any attempt has a caller |
 | N5 | Messages for `P1`, `P2`, `I6`, `I7` and `I8`. The takeover session knows four steps and the triggers 1 and 3 only. At `ADMIT` D is not in S, so it has no normal session with A; after `I8` A has none with a new B. Answers to `P1` and `P2` stop no right, so [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) must not take them for a hold | the first message |
 | N6 | The pause from `I8` to `V1` is measured, with D slow, D gone and B lost in it | a lab window |
-| N7 | `I6` answers after A's own open slot, and the controller refuses cuts whose highest serial is below the issued frontier (rules 3 and 5; at `PARTNER` but for an unretained head of A's own); a test has a write of A open at `I6` | `I6` has a caller |
-| N8 | The questions before the INTENT, and `NEEDS_OPERATOR(policy-changed)` after it | an operator's command exists |
+| N7 | `I6` answers after A's own open slot, and the controller refuses cuts whose highest serial is below the issued frontier (rules 3 and 5; at `PARTNER` but for an unretained head of A's own); a test has a write of A open at `I6`. **Done in the unwired code, 2026-12-27.** Left: A's own node, which must say `ErrNotReady` until its slot has ended, and the same test there | `I6` has a caller |
+| N8 | The questions before the INTENT, and `NEEDS_OPERATOR(policy-changed)` after it. **Done in the unwired code, 2026-12-27.** Left: the source of `View.Published`, the volumes with a slot that A published under the present authority | an operator's command exists |
 | N9 | The offer of `I3` is repeated, and the status says who has not installed; a crash attempt can give a node the activated authority that it lacks, with a test in which A is lost right after `I4` | `I4` has a caller |
 
 Open from part 3, unchanged: a receiver that stages outside R(V) while it checks against the predecessor, and the cuts of the streams in the request of `P2`.

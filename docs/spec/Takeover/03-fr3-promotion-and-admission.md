@@ -484,7 +484,7 @@ format 2 is still not read from coordination. Every decision below is
   policy, another live attempt, X = A or B, X not in R(V), D in R(V), D
   registry-pending, D outside S (move) or inside S (admit), D or the pair
   unreachable. A re-install is admitted only against exactly one live
-  `PLACEMENT` or `ADMIT` attempt past its `I6` (review round 1: an `ADMIT`
+  `PLACEMENT` or `ADMIT` attempt past the INTENT of its `I6` (review round 1: an `ADMIT`
   attempt stuck there holds A's gate closed the same way, so the re-install
   covers both; S stays unchanged and the admission is started again). An
   attempt of any other trigger is never superseded by a re-install. `D1` and
@@ -497,10 +497,11 @@ format 2 is still not read from coordination. Every decision below is
   attempt as soon as the reservation names another attempt, including after
   `I4`: a completed `I4` whose activation a superseding attempt has replaced
   stays valid evidence, and the next step ends the attempt.
-- **Before `I6`.** `P1` and `I6` end the attempt when A or B is not
-  reachable in its installed launch, so the crash path or `PARTNER` goes
-  first. From A's `I6` answer on the attempt only rolls forward or is
-  superseded.
+- **Before `I6`.** `P1` and a look right before the INTENT of `I6` end the
+  attempt when A or B is not reachable in its installed launch, so the crash
+  path or `PARTNER` goes first. From that INTENT on the attempt only rolls
+  forward or is superseded
+  ([part 17](17-moving-a-replica.md#the-point-of-no-return), 2026-12-27).
 - **Staging view.** The R15 receiver opens only at a member of R(V). D
   therefore opens its catch-up receiver under `placement.StagingView`: the
   predecessor with D added to R(V). The view is private to D, never installed
@@ -541,8 +542,8 @@ format 2 is still not read from coordination. Every decision below is
   D's readiness record names.
 - **Gate.** `placement.Gate` is A's quiesce gate: `I6` closes it for an
   attempt at its reserved epoch, a higher epoch adopts it, and only the
-  holder's `V1` reopens it. It is in memory only; a wiring must persist it
-  across a restart of A.
+  holder's `V1` reopens it. It is in memory only and
+  [need not be more](17-moving-a-replica.md#a-restart-of-a).
 - **Fence of X.** X is no `I8` instance and holds no promise of the attempt.
   After `I4` it is fenced by what the others refuse: A, B and D cannot
   install the predecessor again (promise floor), and a receiver under the
