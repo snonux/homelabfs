@@ -93,7 +93,8 @@ func typedDeps(payload any) []record.NormalRef {
 
 // CaptureMixed builds a 5c checkpoint of a mixed chain: the manifest of
 // Capture, and what item 5 says it carries beside the image of today.
-// facts is the recovered history at K; History in facts or meta must match.
+// facts is the recovered history at K; History in facts or meta must match. The highest
+// serials of earlier authorities are in no stream of v and come from facts.
 func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosureCheckpoint, error) {
 	m, err := capture(v, meta, true)
 	if err != nil {
@@ -119,8 +120,21 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 		return record.MixedClosureCheckpoint{}, refuse(RuleDigest, "a mixed checkpoint needs the history digest at its place")
 	}
 	facts.Place = m.Cut
-	facts.Highest = highestSerials(v)
+	facts.Highest = withEarlier(highestSerials(v), facts.Highest)
 	return record.MixedClosureCheckpoint{Manifest: m, Mixed: facts}, nil
+}
+
+// withEarlier adds the serials of the authorities that no frame of the view is of. The
+// view's own is what its frames say; the recovery refuses facts that say another one.
+func withEarlier(seen, facts []record.AuthoritySerial) []record.AuthoritySerial {
+	out := slices.Clone(seen)
+	for _, f := range facts {
+		if !slices.ContainsFunc(seen, func(s record.AuthoritySerial) bool { return s.Authority == f.Authority }) {
+			out = append(out, f)
+		}
+	}
+	slices.SortFunc(out, func(a, b record.AuthoritySerial) int { return bytes.Compare(a.Authority[:], b.Authority[:]) })
+	return out
 }
 
 func highestSerials(v View) []record.AuthoritySerial {

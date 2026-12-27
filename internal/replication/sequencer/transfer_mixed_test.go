@@ -117,23 +117,36 @@ func newHandover(t *testing.T, lastIsWrite bool, own ...int) *handover {
 		w.rename(w.nodes[inO1], 8)
 		w.settle()
 	}
-	h := &handover{w: w, frames: w.f.frames}
+	h := &handover{w: w}
+	h.export()
+	return h
+}
+
+// export is the end of the present A.
+func (h *handover) export() {
+	w := h.w
+	w.t.Helper()
+	h.frames = w.f.frames
 	var err error
-	if h.transfer, err = w.machine.ExportTransfer(t.Context()); err != nil {
-		t.Fatal(err)
+	if h.transfer, err = w.machine.ExportTransfer(w.t.Context()); err != nil {
+		w.t.Fatal(err)
 	}
 	// Old A's launch ends with its authority. The harness's writes do not pass its memory
 	// role, so what that seals would lack them; A's journal has them.
-	w.crash(w.nodes[inA])
-	return h
+	w.crash(w.node(w.authority.Sequencer))
 }
 
 // view is every journal of the exporting authority as its disk has it.
 func (h *handover) view(a record.NormalAuthority) closure.View {
-	t := h.w.t
+	h.w.t.Helper()
+	return h.w.view(a, h.transfer.Cut)
+}
+
+func (w *crashWorld) view(a record.NormalAuthority, cut record.SelectedRef) closure.View {
+	t := w.t
 	t.Helper()
-	v := closure.View{Authority: a, Cut: h.transfer.Cut}
-	for _, n := range h.w.nodes {
+	v := closure.View{Authority: a, Cut: cut}
+	for _, n := range w.nodes {
 		all, err := n.frames()
 		if err != nil {
 			t.Fatal(err)
@@ -154,9 +167,13 @@ func (h *handover) view(a record.NormalAuthority) closure.View {
 }
 
 func (h *handover) capture(v closure.View, r *origintxn.Recovered) (record.MixedClosureCheckpoint, error) {
-	return closure.CaptureMixed(v, closure.Meta{Checkpoint: uid(70),
+	return closure.CaptureMixed(v, mixedMeta(), r.CheckpointFacts(h.transfer.Cut))
+}
+
+func mixedMeta() closure.Meta {
+	return closure.Meta{Checkpoint: uid(70),
 		Baseline: record.ArtifactRef{Name: "baseline", Length: 1, SHA256: record.Hash{0xb0}, ChunkSize: record.ClosureChunkSize, ChunkRoot: record.Hash{0xb1}},
-		Catalog:  record.Hash{0xc0}, Payload: record.Hash{0xd0}, Ledgers: record.Hash{0xe0}}, r.CheckpointFacts(h.transfer.Cut))
+		Catalog:  record.Hash{0xc0}, Payload: record.Hash{0xd0}, Ledgers: record.Hash{0xe0}}
 }
 
 // input captures the mixed checkpoint at the exported cut and binds both verifiers: the
@@ -206,14 +223,19 @@ func (h *handover) fetch() {
 	}
 }
 
-// take lets another launch be A' and gives do its fresh Machine and the input.
+// take lets C be A' and gives do its fresh Machine and the input.
 func (h *handover) take(do func(*sequencer.Machine) error) {
+	h.w.t.Helper()
+	h.takeAt(inC, inB, do)
+}
+
+func (h *handover) takeAt(a, b int, do func(*sequencer.Machine) error) {
 	h.w.t.Helper()
 	h.w.fresh = func(m *sequencer.Machine, evidence origintxn.RecoverInput, r *origintxn.Recovered) error {
 		h.in = h.input(evidence, r)
 		return do(m)
 	}
-	if err := h.w.takeover(inC, inB); err != nil {
+	if err := h.w.takeover(a, b); err != nil {
 		h.w.t.Fatal(err)
 	}
 	h.w.fresh = nil

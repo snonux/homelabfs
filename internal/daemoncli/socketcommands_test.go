@@ -54,6 +54,9 @@ var socketCommands = map[string]struct{ does, args string }{
 	"health":              {sockAsks, "--config FILE"},
 	"nfs-csi-claim":       {sockAsks, "--config FILE"},
 	"nfs-csi-end-refused": {sockAsks, "--config FILE --stage 1"},
+	// They ask the running daemons for their launches.
+	"authority-first":          {sockAsks, "--disposable-validation --a FILE --b FILE --c FILE --output DIR"},
+	"authority-first-identity": {sockAsks, "--disposable-validation --config FILE --output DIR"},
 }
 
 // daemonCommands are the commands that cli.go dispatches: the names that Run

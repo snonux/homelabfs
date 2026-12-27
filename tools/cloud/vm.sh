@@ -8,6 +8,7 @@
 #   vm.sh ssh NAME [COMMAND...]          root on the VM
 #   vm.sh stop NAME                      a clean shutdown; nothing is forced
 #   vm.sh cut NAME                       power off without warning (SIGKILL of QEMU), for crash tests
+#   vm.sh address NAME                   its address on the private wire
 #   vm.sh list                           all VMs and whether they run
 #
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
@@ -100,18 +101,25 @@ seed() {
 	genisoimage -quiet -o "$1/seed.iso" -V cidata -J -r "$1/seed/user-data" "$1/seed/meta-data"
 }
 
+address() { echo "10.77.0.$(($1 % 200 + 10))"; } # PORT
+
 make_vm() {
 	local kind=$1 name=$2 port=$3 dir=$VMS/$2 base
 	[[ $name =~ ^[a-z][a-z0-9-]{0,20}$ ]] || die "NAME: a letter, then letters, digits and -"
 	[[ $port =~ ^[0-9]{4,5}$ ]] && [ "$port" -gt 1024 ] || die "PORT: 1025 to 65535"
 	[ ! -e "$dir" ] || die "$dir is there already"
+	# A missing tool half way would leave a folder that stands in the way of the next try.
+	local tool
+	for tool in curl xz qemu-img genisoimage ssh-keygen; do
+		command -v "$tool" >/dev/null || die "$tool is missing; tools/cloud/setup.sh installs it"
+	done
 	base=$(base_image "$kind")
 	mkdir -p "$dir"
-	echo "$port" >"$dir/port"
 	ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/key"
 	qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/root.qcow2" 20G
 	truncate -s 8G "$dir/data.img"
-	seed "$dir" "$kind" "$name" "10.77.0.$((port % 200 + 10))"
+	seed "$dir" "$kind" "$name" "$(address "$port")"
+	echo "$port" >"$dir/port" # last: without it no command takes the folder for a VM
 	echo "made $dir; next: vm.sh start $name"
 }
 
@@ -121,11 +129,16 @@ runs() {
 		tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | grep -qxF "$VMS/$1/vm.pid"
 }
 
-on_vm() {
-	local dir=$VMS/$1
+on_vm() { # NAME [COMMAND...]
+	ssh_to "$1"
 	shift
-	ssh -i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -p "$(cat "$dir/port")" -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR \
-		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1 "$@"
+	ssh "${SSH[@]}" "$@"
+}
+
+ssh_to() { # NAME: sets SSH, the arguments of ssh for this VM
+	local dir=$VMS/$1
+	SSH=(-i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -p "$(cat "$dir/port")" -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR \
+		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1)
 }
 
 # Emulated without AVX: with it FreeBSD 15.1's ZFS panicked at each start under QEMU 8.2.2, in its AVX2 checksum code.
@@ -189,10 +202,14 @@ list() {
 case $1 in
 make) [ $# = 4 ] || die "make freebsd|rocky NAME PORT"; make_vm "$2" "$3" "$4" ;;
 start | stop) [ $# = 2 ] || die "$1 NAME"; "$1" "$2" ;;
-ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; shift; on_vm "$@" ;;
+ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; ssh_to "$2"; shift 2; exec ssh "${SSH[@]}" "$@" ;; # exec: who kills this ends the ssh
 cut)
 	{ [ $# = 2 ] && runs "$2"; } || die "${2:-NAME} does not run"
 	kill -9 "$(cat "$VMS/$2/vm.pid")"
+	;;
+address)
+	{ [ $# = 2 ] && [ -e "$VMS/$2/port" ]; } || die "no VM ${2:-NAME}"
+	address "$(cat "$VMS/$2/port")"
 	;;
 list) list ;;
 *) die "unknown command $1" ;;
