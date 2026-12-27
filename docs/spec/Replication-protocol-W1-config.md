@@ -468,8 +468,8 @@ Defaults (fail closed, smallest scope, feature deferred):
     Only the matching seal digest in reply and a final activation check let C
     report SERVING. Both sides recheck coordination before writes and activation.
     No frontend exists. Disconnects stop the pass. A separate in-process test
-    permits a full first prefix with all choices published. A compares every
-    retained frame, coverage and seal tip before installation. No CLI enables it.
+    permits fully published first prefixes from C and optionally B. A rechecks
+    each retained frame, coverage and the exact seal tip. No CLI enables it.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

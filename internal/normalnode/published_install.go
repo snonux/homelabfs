@@ -73,7 +73,7 @@ func (t *RestartSeal) publishedTip(ctx context.Context, cl *closure, j *SharedJo
 	if err != nil {
 		return zero, err
 	}
-	if !cl.retainedReport(h, &sub.Reports[0]) {
+	if !cl.publishedEvidence(&h, &sub.Reports[0]) {
 		return zero, ErrNotReady
 	}
 	out, err := cl.replayTip(ctx, h, sub)
@@ -86,7 +86,7 @@ func (t *RestartSeal) publishedTip(ctx context.Context, cl *closure, j *SharedJo
 	f, err := record.DecodeNormal(out.Seal)
 	p, ok := f.Payload.(record.LifetimeSeal)
 	if err != nil || !ok || p.State != 2 || len(p.Reports) != 1 || p.Reports[0] != t.report || len(p.Unresolved) != 0 ||
-		len(p.Grants) == 0 || len(p.Retained) != 3*len(p.Grants) || uint64(len(p.Grants)) != p.IssuedThrough {
+		len(p.Grants) == 0 || len(p.Retained) != 3*len(p.Grants) || uint64(len(p.Grants)+len(h.Partner)/3) != p.IssuedThrough {
 		return zero, ErrNotReady
 	}
 	return p, nil

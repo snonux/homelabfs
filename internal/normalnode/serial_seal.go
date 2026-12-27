@@ -70,7 +70,7 @@ func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.
 			reply, err = c.replayTip(ctx, h, s)
 			return err
 		}
-		if mode == sealPublished && (len(s.Reports) != 1 || !c.retainedReport(h, &s.Reports[0])) {
+		if mode == sealPublished && (len(s.Reports) != 1 || !c.publishedEvidence(&h, &s.Reports[0])) {
 			reply = wait
 			return nil
 		}
@@ -79,7 +79,7 @@ func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.
 			reply = recovery.Sealed{Hold: decision.Hold, Reason: decision.Reason}
 			return nil
 		}
-		if mode == sealPublished && !onlyPublished(decision) || !c.retainedHistory(h, s) {
+		if mode == sealPublished && !onlyPublished(decision, h.Partner) || !c.retainedHistory(h, s) {
 			reply = recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-retention"}
 			return nil
 		}
@@ -139,6 +139,13 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 func (c *closure) retainedHistory(h recovery.SerialHistory, s recovery.Submission) bool {
 	seen := make(map[record.NormalRef]bool)
 	for _, f := range h.Frames {
+		held, ok := c.frames.Frame(f.Ref)
+		if !ok || !bytes.Equal(held, f.Raw) {
+			return false
+		}
+		seen[f.Ref] = true
+	}
+	for _, f := range h.Partner {
 		held, ok := c.frames.Frame(f.Ref)
 		if !ok || !bytes.Equal(held, f.Raw) {
 			return false
