@@ -571,7 +571,7 @@ func TestACloudVMIsReachedOnlyThroughVMSh(t *testing.T) {
 	for name, lines := range map[string][]string{
 		"tools/lab/cl5_cuts.py":     {`VM = ROOT / "tools/cloud/vm.sh"`, "return subprocess.run([str(VM), *args], text=True, capture_output=True, **kw)"},
 		"tools/cloud/package-vm.sh": {`on() { tools/cloud/vm.sh ssh "$@"; }`, `bsd() { on "$F" "$@"; }`},
-		"tools/cloud/vm.sh":         {`-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1 "$@"`},
+		"tools/cloud/vm.sh":         {`-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1)`, `ssh "${SSH[@]}" "$@"`},
 	} {
 		b, err := os.ReadFile(filepath.Join(root, name))
 		must(t, err)
