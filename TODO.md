@@ -78,8 +78,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, and the proof of a checkpoint of any authority (handoffs in a row); no caller. No daemon sets `runs`.
-- Next: A recovery that starts at a proven checkpoint instead of the first baseline (part 10, item 5), then the trim below it. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), and a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)); no caller. No daemon sets `runs`.
+- Next: The keeper for `TransactionRecovery.Retain` with its power cut test (part 10, item 7, 5b), then what a trim below a start needs (part 11, item 6). The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -151,8 +151,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cl5.md)
 
-- State: Slices A and B on `main`. For disposable data only until Paul accepts its six named losses in writing.
-- Next: S1, S3, Z1 and a whole repair on FreeBSD's ZFS; power cuts X2, Z1, half frame and seal, clean stop. All in a VM.
+- State: Slices A and B on `main`. Tried on FreeBSD's ZFS in VMs, with power cuts ([results](docs/spec/Checkpoints-W3-noted-disks.md#on-freebsds-zfs)). For disposable data only until Paul accepts its six named losses in writing.
+- Next: Paul's answer. Without it nothing is left to do here.
 
 ### qc5: Release for guest VMs (`guestVMReleased`)
 

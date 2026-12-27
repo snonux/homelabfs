@@ -85,7 +85,7 @@ func (m *Machine) checkMixedImage(in TransferInput) error {
 		return reject(fsapi.Invalid, "no verifier for the mixed checkpoint of the transfer")
 	}
 	c := record.MixedClosureCheckpoint{Manifest: in.Image, Mixed: *in.Mixed}
-	// The digest exists only for a version 1 object whose place is the manifest's cut.
+	// The digest exists only for a valid object whose place is the manifest's cut.
 	if d, err := record.MixedClosureCheckpointDigest(c); err != nil || d != in.Projection {
 		return reject(fsapi.Invalid, "mixed checkpoint does not hash to the projection")
 	}
