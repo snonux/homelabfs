@@ -221,18 +221,24 @@ func (c *Client) watchHolder() { c.repl.watchHolder(c.ctx, c.now, c.holder) }
 // with A, the node stops all the same, as if it were killed.
 func (c *Client) drain() {
 	c.stopAdmission()
+	c.repl.drainOrigin(c.idle)
+}
+
+// drainOrigin is drain once nobody new submits: idle is closed when the last submitter is
+// done. The snapshot planner has no Client, and calls it alone.
+func (r *Replication) drainOrigin(idle <-chan struct{}) {
 	for end := time.Now().Add(clientDrainWait); time.Now().Before(end); time.Sleep(drainPoll) {
-		o, err := c.repl.Origin()
+		o, err := r.Origin()
 		if err != nil {
 			return
 		}
 		// Asked again each time: a call may still be on its way to Submit.
-		left, err := o.Drain(context.WithoutCancel(c.ctx))
+		left, err := o.Drain(context.Background())
 		if errors.Is(err, origin.ErrBlocked) {
 			return
 		}
 		select {
-		case <-c.idle:
+		case <-idle:
 			if left == 0 {
 				return
 			}

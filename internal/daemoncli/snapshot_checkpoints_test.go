@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -245,7 +246,30 @@ func TestSnapshotCheckpointsKeyAbsent(t *testing.T) {
 	}
 }
 
-// C stops for good between its grant and its result. Its slot stays, as no clock proves that
+// C stops cleanly between its grant and its result: it ends its write first, so no slot
+// stays open. It could never end it later, since no authority takes a disk with data.
+func TestSnapshotCheckpointsCleanStopEndsTheWrite(t *testing.T) {
+	e := checkpointingCluster(t, time.Hour, func(int, *Config) {})
+	e.buildAllowlist()
+	for i := range 3 {
+		e.written(1, fmt.Sprintf("kept%d", i), byte(0xa0+i), []byte("acknowledged"))
+	}
+	o, op := e.reviewSubmit(2, "from-c", 0xc1)
+	untilGranted(e, o, op)
+	e.stopOne(2)
+	e.written(1, "next", 0xb2, []byte("C's write had ended"))
+}
+
+func untilGranted(e *evidenceCluster, o *origin.Origin, op record.UUID) {
+	for end := time.Now().Add(e.patience); time.Now().Before(end); { // the slot is open for a moment only
+		if st, _ := o.Status(op); st.Grant != nil {
+			return
+		}
+	}
+	e.t.Fatal("no grant")
+}
+
+// C loses its sockets for good between its grant and its result, as in a crash. Its slot stays, as no clock proves that
 // the write did not happen, but A says who has it, and refuses the others instead of letting
 // them wait. No barrier gets a cut then.
 func TestSnapshotCheckpointsHolderStopsForGood(t *testing.T) {
@@ -254,10 +278,9 @@ func TestSnapshotCheckpointsHolderStopsForGood(t *testing.T) {
 		e.buildAllowlist()
 		e.written(1, "kept", 0xb1, []byte("acknowledged"))
 		o, op := e.reviewSubmit(2, "from-c", 0xc1)
-		for end := time.Now().Add(e.patience); time.Now().Before(end); { // the slot is open for a moment only
-			if st, _ := o.Status(op); st.Grant != nil {
-				break
-			}
+		untilGranted(e, o, op)
+		if err := e.serves[2].node.Transport().Close(); err != nil {
+			t.Fatal(err)
 		}
 		e.stopOne(2)
 		time.Sleep(6 * time.Second) // longer than slotHolderWait and one look

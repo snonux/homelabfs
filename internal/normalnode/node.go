@@ -477,8 +477,14 @@ func (n *Node) close() error {
 	n.closed = true // Attach adds nothing from here on
 	services := n.services
 	n.mu.Unlock()
-	if n.client != nil && n.endpoint != nil {
-		n.client.drain() // needs the sessions, which the endpoint closes
+	switch { // needs the sessions, which the endpoint closes
+	case n.endpoint == nil:
+	case n.client != nil:
+		n.client.drain()
+	case n.repl != nil && n.repl.resumes(): // the snapshot planner
+		idle := make(chan struct{})
+		close(idle)
+		n.repl.drainOrigin(idle)
 	}
 	var err error
 	if n.endpoint != nil {
