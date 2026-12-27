@@ -53,6 +53,9 @@ type ClientOptions struct {
 	// Numbered enables an in-process session for retries of one-step
 	// mutations at a remote origin. No daemon enables it.
 	Numbered bool
+	// LabNFS reserves client dispatch for one uncached lab frontend on C.
+	// All three peers must opt into numbered operations and remote Sync.
+	LabNFS bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -101,6 +104,7 @@ type Client struct {
 	forgets      bool // ClientOptions.Retirement
 	barriers     bool
 	numbers      *requestSeries
+	lab          *LabOrigin
 	syncs        int // run only, one call at a time
 	replies      clientReplies
 
@@ -138,6 +142,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.ReplyTimeout < 0 {
 		return c, fmt.Errorf("a mutation reply timeout must be nonnegative")
 	}
+	if c.Client.LabNFS && (!c.Client.Barriers || !c.Client.Numbered || c.Client.ReplyTimeout == 0) {
+		return c, fmt.Errorf("lab NFS needs Sync, numbered requests and a bounded reply wait")
+	}
 	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
 		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
 	}
@@ -152,6 +159,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	}
 	if c.Client.Numbered {
 		k.numbers = &requestSeries{}
+	}
+	if c.Client.LabNFS {
+		k.lab = &LabOrigin{client: k}
 	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
@@ -289,6 +299,9 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 // else except optional Sync is Unsupported, as is every call on A.
 // Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
+	if c.lab != nil {
+		return fsapi.Unsupported
+	}
 	return c.dispatch(ctx, r, command, record.RequestID{})
 }
 
