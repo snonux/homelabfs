@@ -212,8 +212,18 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      the history digest, sessions, floors, affinity, answers, identities and open
      transactions. A 3.0 reader refuses 3.5 as a version. A recovery offered a 3.0
      checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
-     from the first baseline. The checkpoint must cover the first authority
+     from the first baseline. The checkpoint must cover its authority
      through its last selection with a sealed ledger and the final result.
+     That authority may be any one before the successor (2026-12-27; until then only the
+     first). The proof is made at its end, before a later one is read: the manifest against
+     its own sealed journals, and the facts against the history from the first baseline, so
+     also what earlier authorities left: sessions, answers, identities, open transactions and
+     their highest serials. A serial counts there also if nobody chose its slot. Those
+     are in no frame of the manifest and only `CheckpointFacts` of a recovery has them. A
+     recovery that no longer has the disk with such a slot refuses the checkpoint.
+     `fsservice` compares offered images at that authority too. Captured images of an
+     authority that is not the first are refused by name: which of its receipts are its own
+     publications and which of the replay it began from is not told apart yet.
      A chain with work of A's own is captured too (2026-12-27). Its memory is B, whose
      acceptances are only in B's RAM, so no journal has them. A writes a certificate only
      after B accepted the choice, a choice with `Prepared` only after B accepted the grant,
@@ -298,10 +308,11 @@ stays behind `RoleConfig.runs`, which no daemon sets.
        (`UNSUPPORTED`), so also after a first run that was taken back. What that authority left
        is in no image of this one.
 
-     Limits. The proof of 5c covers the closure's first authority, so there is no
-     second handoff in a row: the import refuses it, and the way on is a takeover.
-     Only `VerifyMixed` sees that old A answered more after its export, so whoever wires this
-     binds it to the sealed journals and to nothing less. The kind-20
+     Handoffs may follow each other, also behind a takeover (2026-12-27): the proof of 5c
+     then covers each authority before the cut.
+
+     Limits. Only `VerifyMixed` sees that old A answered more after its export, so whoever
+     wires this binds it to the sealed journals and to nothing less. The kind-20
      manifest still wants an image without `Decisions` and has no 3.5 image, so nothing here
      goes over the wire.
    The key (part 6, item 8, 4d-6) needs 5a to 5c.

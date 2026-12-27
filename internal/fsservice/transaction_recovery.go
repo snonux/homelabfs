@@ -200,13 +200,19 @@ func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionReco
 	if len(in.Offered) != len(h.images) {
 		return fmt.Errorf("%w: an offered base of another closure", fsapi.Stale)
 	}
-	if in.Captured != nil || len(in.Evidence.Predecessors) > 1 {
+	at := h.recovered.CheckpointAuthority()
+	if in.Captured != nil && at > 0 {
+		// Its images mix the receipts of the replay it began from with those of its own
+		// publications. No rule tells an adopted COMMIT from one that it planned.
+		return fmt.Errorf("%w: captured images of an authority that is not the first", fsapi.Unsupported)
+	}
+	if in.Captured != nil || at+1 < len(in.Evidence.Predecessors) {
 		mode := successorReplay
 		if in.Captured != nil {
 			mode = publishedReplay
-			in.Evidence.Successor = in.Evidence.Predecessors[0]
+			in.Evidence.Successor = in.Evidence.Predecessors[at]
 		} else {
-			in.Evidence.Successor = in.Evidence.Predecessors[1]
+			in.Evidence.Successor = in.Evidence.Predecessors[at+1]
 		}
 		images, err := successorImages(ctx, in)
 		if err != nil {
@@ -216,15 +222,16 @@ func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionReco
 		if err := original.replayEffects(ctx, in, prefix, mode); err != nil {
 			return err
 		}
-		return original.compareOffered(ctx, in)
+		return original.compareOffered(ctx, in, at)
 	}
-	return h.compareOffered(ctx, in)
+	return h.compareOffered(ctx, in, at)
 }
 
-func (h *TransactionHistory) compareOffered(ctx context.Context, in TransactionRecovery) error {
-	first, next := in.Evidence.Predecessors[0], in.Evidence.Successor
+// compareOffered takes the offered images for those of predecessor at.
+func (h *TransactionHistory) compareOffered(ctx context.Context, in TransactionRecovery, at int) error {
+	old, next := in.Evidence.Predecessors[at], in.Evidence.Successor
 	for i, want := range h.images {
-		got, err := offeredMember(ctx, in, first, next, want)
+		got, err := offeredMember(ctx, in, old, next, want)
 		if err != nil {
 			return err
 		}
@@ -236,15 +243,15 @@ func (h *TransactionHistory) compareOffered(ctx context.Context, in TransactionR
 	return nil
 }
 
-func offeredMember(ctx context.Context, in TransactionRecovery, first, next record.NormalAuthority, want storage.Snapshot) (storage.Snapshot, error) {
+func offeredMember(ctx context.Context, in TransactionRecovery, old, next record.NormalAuthority, want storage.Snapshot) (storage.Snapshot, error) {
 	at := slices.IndexFunc(in.Offered, func(s storage.Snapshot) bool { return s.Image.Volume == want.Image.Volume })
-	i := slices.IndexFunc(first.Volumes, func(v record.NormalVolume) bool { return v.Volume == want.Image.Volume })
+	i := slices.IndexFunc(old.Volumes, func(v record.NormalVolume) bool { return v.Volume == want.Image.Volume })
 	if at < 0 || i < 0 {
 		return storage.Snapshot{}, fmt.Errorf("%w: the offered checkpoint image is not the recovered state", fsapi.Stale)
 	}
 	got, p := in.Offered[at], in.Offered[at].Image.Position
-	if p.Volume != first.Volumes[i].Volume || p.Epoch != first.Volumes[i].Epoch || p.Generation != first.Volumes[i].Generation || p.Configuration != first.Volumes[i].Configuration {
-		return storage.Snapshot{}, fmt.Errorf("%w: an offered image that the first authority was not over", fsapi.Stale)
+	if p.Volume != old.Volumes[i].Volume || p.Epoch != old.Volumes[i].Epoch || p.Generation != old.Volumes[i].Generation || p.Configuration != old.Volumes[i].Configuration {
+		return storage.Snapshot{}, fmt.Errorf("%w: an offered image that the authority of the checkpoint was not over", fsapi.Stale)
 	}
 	got.Image.Position.Generation, got.Image.Position.Configuration, got.Image.Position.Epoch = next.Volumes[i].Generation, next.Volumes[i].Configuration, next.Volumes[i].Epoch
 	return storage.Project(ctx, got, nil, in.Limits, in.MaxBytes)
