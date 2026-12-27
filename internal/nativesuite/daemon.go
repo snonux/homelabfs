@@ -117,7 +117,7 @@ func (g Guest) StartDaemon(part, build string) error {
 		}
 	}
 	if build != "" {
-		if err := g.noteBuild(part, build, argv[0]); err != nil {
+		if err := g.noteBuild(part, build, argv); err != nil {
 			return err
 		}
 	}

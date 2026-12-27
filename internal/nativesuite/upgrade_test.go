@@ -31,7 +31,11 @@ func goodUpgrade() *story {
 			if slices.Contains(stage.upgraded, n) {
 				build = NewBuild
 			}
-			s.event(n, Event{What: "build", Name: build, Text: "hash of " + build})
+			args := " replication-serve"
+			if build == NewBuild {
+				args += " --version-gate"
+			}
+			s.event(n, Event{What: "build", Name: build, Text: "hash-" + build + args})
 		}
 		s.daemons(all...)
 		for n := range Nodes {
@@ -49,13 +53,20 @@ func goodUpgrade() *story {
 		if stage.name == "all-new" {
 			s.now++
 			s.event(2, Event{What: "probe", Name: "0", OK: true})
-			s.p.Nodes[0].Refused = []versionRefusal{{Time: at(s.now), Outcome: "UNSUPPORTED_VERSION", Reason: "disjoint"}}
+			s.p.Nodes[0].Refused = []versionRefusal{{Time: at(s.now), Outcome: "UNSUPPORTED_VERSION", Reason: "capability refused: disjoint family (local 3:3.0/3, peer 4:4.0/0)"}}
+			s.stage("greeted")
+			for n := range Nodes {
+				v := s.p.Nodes[n].Samples[k]
+				v.T = at(s.now)
+				s.p.Nodes[n].Samples = append(s.p.Nodes[n].Samples, v)
+			}
 		}
 		s.halt(all...)
 	}
 	for n := range Nodes {
-		for _, c := range refusals {
-			s.p.Nodes[n].Refusals = append(s.p.Nodes[n].Refusals, Refusal{Case: c.name, Ended: true, Code: 1, Text: "version inventory: x " + c.word})
+		for i, text := range []string{"cluster.json S27 family=0 version=17.0 UNSUPPORTED_VERSION: control binding version 17",
+			"normal-journal/origin-v3/x S6 family=3 version=4.0 UNSUPPORTED_VERSION: frame 0", "normal-journal/origin-v3/x S6 family=3 version=3.0 FOREIGN: frame 0"} {
+			s.p.Nodes[n].Refusals = append(s.p.Nodes[n].Refusals, Refusal{Case: refusals[i].name, Ended: true, Code: 1, Text: "homelabfs: version inventory: " + text})
 		}
 	}
 	return s
@@ -86,7 +97,8 @@ func TestJudgeUpgrade(t *testing.T) {
 			for n := range Nodes {
 				for i, e := range s.p.Nodes[n].Events {
 					if e.What == "build" {
-						s.p.Nodes[n].Events[i].Text = "same"
+						_, args, _ := strings.Cut(e.Text, " ")
+						s.p.Nodes[n].Events[i].Text = "same " + args
 					}
 				}
 			}
@@ -103,7 +115,13 @@ func TestJudgeUpgrade(t *testing.T) {
 			s.p.Nodes[2].Refused = []versionRefusal{{Time: s.p.Nodes[0].Refused[0].Time, Outcome: "UNSUPPORTED_VERSION"}}
 		}, Failed, "node 2 refused a session"},
 		{"a spoiled state is taken", func(s *story) { s.p.Nodes[1].Refusals[0].Ended = false }, Failed, "was not refused"},
-		{"refused for another reason", func(s *story) { s.p.Nodes[1].Refusals[1].Text = "version inventory: CORRUPT" }, Failed, "did not say UNSUPPORTED_VERSION"},
+		{"refused for another reason", func(s *story) { s.p.Nodes[1].Refusals[1].Text = "version inventory: CORRUPT" }, Failed, "did not refuse what was spoiled"},
+		{"the new build without its gate", func(s *story) {
+			for i, e := range s.p.Nodes[2].Events {
+				s.p.Nodes[2].Events[i].Text = strings.TrimSuffix(e.Text, " --version-gate")
+			}
+		}, Inconclusive, "the new build was started with"},
+		{"not delivered after the greeting", func(s *story) { s.p.Nodes[1].Samples = s.p.Nodes[1].Samples[:4] }, Failed, "node 1, greeted: not seen: all it owes"},
 		{"refused with status 0", func(s *story) { s.p.Nodes[1].Refusals[2].Code = 0 }, Failed, "ended with status 0"},
 		{"the refusal rewrote a file", func(s *story) { s.p.Nodes[1].Refusals[1].Changed = []string{"/cluster.json"} }, Failed, "the refused start changed"},
 		{"a case was not tried", func(s *story) { s.p.Nodes[0].Refusals = s.p.Nodes[0].Refusals[1:] }, Inconclusive, "cluster-format was not tried"},
@@ -191,7 +209,7 @@ func TestRefuseRecordsWhatHappened(t *testing.T) {
 		if r.Case != refusals[i].name || !r.Ended || r.Code != 3 || !strings.Contains(r.Text, "--version-gate") {
 			t.Errorf("%+v", r)
 		}
-		if changed := slices.Equal(r.Changed, []string{"/node.json"}); changed != (r.Case == "cluster-format") {
+		if changed := slices.Equal(r.Changed, []string{"/control/node.json"}); changed != (r.Case == "cluster-format") {
 			t.Errorf("%s changed %v", r.Case, r.Changed)
 		}
 	}

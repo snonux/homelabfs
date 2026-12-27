@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,20 +46,24 @@ func (g Guest) daemon(part, build string) ([]string, error) {
 	case OldBuild:
 		argv[0] = g.bin("homelabfs.old")
 	case NewBuild:
-		argv = append(argv, "--version-gate")
+		argv = append(argv, gateFlag)
 	default:
 		return nil, fmt.Errorf("no build %q", build)
 	}
 	return argv, nil
 }
 
-// noteBuild records which program the next start runs, by its SHA-256.
-func (g Guest) noteBuild(part, build, program string) error {
-	raw, err := os.ReadFile(program)
+// gateFlag is what a daemon of the new build is started with, and one of the old build
+// does not know.
+const gateFlag = "--version-gate"
+
+// noteBuild records what the next start runs: the program's SHA-256 and the arguments.
+func (g Guest) noteBuild(part, build string, argv []string) error {
+	raw, err := os.ReadFile(argv[0])
 	if err != nil {
 		return err
 	}
-	return g.event(part, Event{What: "build", Name: build, Text: fmt.Sprintf("%x", sha256.Sum256(raw))})
+	return g.event(part, Event{What: "build", Name: build, Text: fmt.Sprintf("%x %s", sha256.Sum256(raw), strings.Join(argv[1:], " "))})
 }
 
 // Refusal is one start of the new build over a spoiled copy of this node's state.
@@ -72,15 +76,17 @@ type Refusal struct {
 	Changed []string  `json:"changed"` // files that differ afterwards
 }
 
-// refusals are the cases with the word that the refusal has to have.
+// refusals are the cases. says is what the refusal has to say: just what was spoiled, since
+// a state can be refused for something else.
 var refusals = []struct {
-	name, word string
-	spoil      func(g Guest, part, control string) error
-	volume     func(g Guest) string // nil: this run's
+	name   string
+	says   *regexp.Regexp
+	spoil  func(g Guest, part, control string) error
+	volume func(g Guest) string // nil: this run's
 }{
-	{name: "cluster-format", word: "UNSUPPORTED_VERSION", spoil: spoilClusterFormat},
-	{name: "journal-format", word: "UNSUPPORTED_VERSION", spoil: spoilJournalFormat},
-	{name: "other-volume", word: "FOREIGN", volume: func(g Guest) string { return derived("another volume", g.Run).String() }},
+	{name: "cluster-format", says: regexp.MustCompile(`version inventory: cluster\.json .*version=17\.0 UNSUPPORTED_VERSION`), spoil: spoilClusterFormat},
+	{name: "journal-format", says: regexp.MustCompile(`version inventory: normal-journal/origin-v3/.* version=4\.0 UNSUPPORTED_VERSION`), spoil: spoilJournalFormat},
+	{name: "other-volume", says: regexp.MustCompile(`version inventory: normal-journal/.* FOREIGN: `), volume: func(g Guest) string { return derived("another volume", g.Run).String() }},
 }
 
 func spoilClusterFormat(_ Guest, _, control string) error {
@@ -115,6 +121,8 @@ const refuseWait = time.Minute
 
 // Refuse starts the new build over a copy of this node's state for each case and records
 // how it ended and what it changed. The state itself is not touched, and the copies stay.
+// These starts have no supervisor: if this process is killed hard while a start goes on
+// that should have been refused, that daemon stays, and undo finds its port in use.
 func (g Guest) Refuse(ctx context.Context, part string) ([]Refusal, error) {
 	if err := g.gone("daemon"); err != nil {
 		return nil, fmt.Errorf("refuse: %w", err)
@@ -126,7 +134,7 @@ func (g Guest) Refuse(ctx context.Context, part string) ([]Refusal, error) {
 		if err := os.Mkdir(root, 0o700); err != nil {
 			return out, err
 		}
-		if err := os.CopyFS(control, os.DirFS(g.control(part))); err != nil {
+		if err := copyTree(control, g.control(part)); err != nil {
 			return out, err
 		}
 		if c.spoil != nil {
@@ -136,6 +144,7 @@ func (g Guest) Refuse(ctx context.Context, part string) ([]Refusal, error) {
 		}
 		config := g.daemonConfig(part)
 		config.ControlDir, config.AllOriginAuthority = control, filepath.Join(root, "authority")
+		config.VolumeDir, config.Mountpoint = filepath.Join(root, "volume"), filepath.Join(root, "mnt")
 		if c.volume != nil {
 			config.VolumeID = c.volume(g)
 		}
@@ -143,7 +152,7 @@ func (g Guest) Refuse(ctx context.Context, part string) ([]Refusal, error) {
 		if err := writeJSON(name, config); err != nil {
 			return out, err
 		}
-		r, err := g.refused(ctx, control, name)
+		r, err := g.refused(ctx, root, name)
 		if err != nil {
 			return out, err
 		}
@@ -156,15 +165,33 @@ func (g Guest) Refuse(ctx context.Context, part string) ([]Refusal, error) {
 	return out, nil
 }
 
-func (g Guest) refused(ctx context.Context, control, config string) (Refusal, error) {
+// copyTree copies files and folders with their modes, which the daemon looks at.
+func copyTree(to, from string) error {
+	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
+		return err
+	}
+	return filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chmod(filepath.Join(to, strings.TrimPrefix(p, from)), info.Mode().Perm())
+	})
+}
+
+// refused starts the new build with config and looks at everything below root.
+func (g Guest) refused(ctx context.Context, root, config string) (Refusal, error) {
 	r := Refusal{T: time.Now().UTC(), Changed: []string{}}
-	before, err := treeHashes(control)
+	before, err := treeHashes(root)
 	if err != nil {
 		return r, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, refuseWait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, g.bin("homelabfs"), "replication-serve", "--config", config, "--version-gate")
+	cmd := exec.CommandContext(ctx, g.bin("homelabfs"), "replication-serve", "--config", config, gateFlag)
 	cmd.Dir = "/"
 	text, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
@@ -173,7 +200,7 @@ func (g Guest) refused(ctx context.Context, control, config string) (Refusal, er
 	}
 	r.Ended, r.Code = cmd.ProcessState.Exited() && ctx.Err() == nil, cmd.ProcessState.ExitCode()
 	r.Text = string(bytes.TrimSpace(text[max(0, len(text)-2000):]))
-	after, err := treeHashes(control)
+	after, err := treeHashes(root)
 	if err != nil {
 		return r, err
 	}
@@ -191,21 +218,28 @@ func (g Guest) refused(ctx context.Context, control, config string) (Refusal, er
 	return r, nil
 }
 
-// treeHashes has every file below dir with its SHA-256, and every folder.
+// treeHashes has everything below dir with its mode and the time of its last change, and a
+// file's SHA-256. A file that is written anew with the same bytes differs too.
 func treeHashes(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == dir {
 			return err
 		}
-		if !d.Type().IsRegular() {
-			out[strings.TrimPrefix(p, dir)] = d.Type().String()
-			return nil
+		info, err := d.Info()
+		if err != nil {
+			return err
 		}
-		raw, err := os.ReadFile(p)
-		sum := sha256.Sum256(raw)
-		out[strings.TrimPrefix(p, dir)] = hex.EncodeToString(sum[:])
-		return err
+		is := fmt.Sprintf("%v %d", info.Mode(), info.ModTime().UnixNano())
+		if info.Mode().IsRegular() {
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			is += fmt.Sprintf(" %x", sha256.Sum256(raw))
+		}
+		out[strings.TrimPrefix(p, dir)] = is
+		return nil
 	})
 	return out, err
 }
@@ -283,7 +317,7 @@ var upgradeStages = []struct {
 }{{"all-old", nil}, {"new-C", []int{2}}, {"new-B-C", []int{1, 2}}, {"all-new", []int{0, 1, 2}}}
 
 // checkUpgrade: one node after the other gets the new build, and in each step every node
-// gets a new journal that all others must have at the step's end. Then the new build
+// gets a new journal that all others must have acknowledged at the step's end. Then the new build
 // refuses what it does not know, on disk and on the wire, and leaves it as it is.
 func checkUpgrade(c *Check) {
 	programs := map[string]map[string]bool{OldBuild: {}, NewBuild: {}}
@@ -298,6 +332,7 @@ func checkUpgrade(c *Check) {
 				continue
 			}
 			c.sees(n, stage.name, "all it owes is delivered", func(s Sample) bool { return s.delivered(n, seeds[:k+1]) })
+			c.newIn(n, stage.name, seeds[:k+1])
 			want := OldBuild
 			if slices.Contains(stage.upgraded, n) {
 				want = NewBuild
@@ -314,11 +349,32 @@ func checkUpgrade(c *Check) {
 		}
 	}
 	c.wire()
+	c.allGood("greeted")
+	for n := range Nodes {
+		c.steady(n)
+	}
 	c.refusals()
 	c.frames()
 }
 
-// build: just this build was started on node n in the stage.
+// newIn: the last of seeds is another journal than those before, and nobody had it before
+// the stage.
+func (c *Check) newIn(n int, stage string, seeds []Seed) {
+	s, ok := c.span(n, stage)
+	if !ok {
+		return
+	}
+	last := seeds[len(seeds)-1]
+	old := slices.ContainsFunc(seeds[:len(seeds)-1], func(v Seed) bool { return v.Journal == last.Journal })
+	for _, v := range c.Nodes[n].Samples {
+		old = old || v.T.Before(s.from) && slices.ContainsFunc(v.Copies, func(p Copy) bool { return p.Origin == n && p.Journal == last.Journal && p.Through > 0 })
+	}
+	if old {
+		c.unproven("node %d, %s: its journal is not new in this step", n, stage)
+	}
+}
+
+// build: just this build was started on node n in the stage, the new one with its gate.
 func (c *Check) build(n int, stage, want string, programs map[string]map[string]bool) {
 	s, ok := c.span(n, stage)
 	if !ok {
@@ -334,7 +390,11 @@ func (c *Check) build(n int, stage, want string, programs map[string]map[string]
 			c.unproven("node %d, %s: the %s build was started, not the %s one", n, stage, e.Name, want)
 			continue
 		}
-		programs[want][e.Text] = true
+		program, args, _ := strings.Cut(e.Text, " ")
+		if strings.Contains(args, gateFlag) != (want == NewBuild) {
+			c.unproven("node %d, %s: the %s build was started with %q", n, stage, want, args)
+		}
+		programs[want][program] = true
 	}
 	if !started && c.complete() {
 		c.unproven("node %d, %s: which build ran is not on record", n, stage)
@@ -342,32 +402,59 @@ func (c *Check) build(n int, stage, want string, programs map[string]map[string]
 }
 
 // wire: node 0 refused the greeting in a later version, which node 2 sent, by that
-// reason, and no daemon refused anything else: old and new talk to each other.
+// version, and no daemon refused anything else: old and new talk to each other. A record
+// that is not there says nothing about either.
 func (c *Check) wire() {
-	var probed []time.Time
+	probes, refused := 0, 0
 	for _, e := range c.Nodes[2].Events {
 		if e.What == "probe" && e.Name == "0" {
-			probed = append(probed, e.T)
+			probes++
 			if !e.OK {
 				c.fail("node 0 did not end a connection of a later wire version: %s", e.Text)
 			}
 		}
 	}
-	if len(probed) == 0 && c.complete() {
-		c.unproven("nobody tried a later wire version")
-	}
-	clear := 0
 	for n, r := range c.Nodes {
 		for _, l := range r.Refused {
-			if n == 0 && clear < len(probed) && strings.Contains(l.Outcome, "UNSUPPORTED_VERSION") && r.during("all-new", l.Time) {
-				clear++
+			if n == 0 && l.Outcome == "UNSUPPORTED_VERSION" && strings.Contains(l.Reason, fmt.Sprintf("peer %d:%d.0", laterMajor, laterMajor)) && r.during("all-new", l.Time) {
+				refused++
 				continue
 			}
 			c.fail("node %d refused a session at %s: %s, %s", n, l.Time.Format(time.TimeOnly), l.Outcome, l.Reason)
 		}
 	}
-	if clear < len(probed) {
+	switch {
+	case !c.Nodes[0].Present || !c.Nodes[2].Present:
+	case refused < probes:
 		c.fail("node 0's log does not say that it refused a later wire version")
+	case c.complete() && probes == 0:
+		c.unproven("nobody tried a later wire version")
+	case c.complete() && refused > probes:
+		c.unproven("node 0 refused %d greetings of a later wire version, and %d were sent", refused, probes)
+	}
+}
+
+// steady: once READY after its start in all-new, node n was not without it for longer than
+// a blink until the end of the stage after the greeting.
+func (c *Check) steady(n int) {
+	from, ok := c.span(n, "all-new")
+	to, ok2 := c.span(n, "greeted")
+	if !ok || !ok2 {
+		return
+	}
+	var lost time.Time
+	for _, l := range c.Nodes[n].Ready {
+		if !(span{from.from, to.to}).holds(l.Time) {
+			continue
+		}
+		if !l.Ready {
+			lost = l.Time
+			continue
+		}
+		if !lost.IsZero() && l.Time.Sub(lost) > blink {
+			c.fail("node %d lost READY for %.0f s around the greeting", n, l.Time.Sub(lost).Seconds())
+		}
+		lost = time.Time{}
 	}
 }
 
@@ -393,8 +480,8 @@ func (c *Check) refusals() {
 			switch {
 			case !v.Ended:
 				c.fail("node %d, %s: the start was not refused in %v", n, want.name, refuseWait)
-			case v.Code == 0 || !strings.Contains(v.Text, "version inventory") || !strings.Contains(v.Text, want.word):
-				c.fail("node %d, %s: it ended with status %d and did not say %s: %s", n, want.name, v.Code, want.word, v.Text)
+			case v.Code == 0 || !want.says.MatchString(v.Text):
+				c.fail("node %d, %s: it ended with status %d and did not refuse what was spoiled: %s", n, want.name, v.Code, v.Text)
 			}
 			if len(v.Changed) > 0 {
 				c.fail("node %d, %s: the refused start changed %v", n, want.name, v.Changed)
