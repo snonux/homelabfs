@@ -2,14 +2,16 @@
 # labtests.sh [MODULE...]: each test of the lab tools (tools/lab/test_*.py) in a process of its
 # own, several at a time (JOBS, default three quarters of the CPUs). They touch no lab. A test
 # may use 4 GB where systemd can limit it: one that ran away once took 62 GB and the suite
-# with it. Prints the red ones with their last lines, then the count; exit 0 without a red one.
+# with it. LIMIT is the seconds for one test (600): a machine with few cores needs more, since
+# test_nfs7_way_out.Sweep starts as many parts at once as there are CPUs. Prints the red ones
+# with their last lines, then the count; exit 0 without a red one.
 set -u
 cd "$(dirname "$0")/../lab" || exit 2
 [ $# -gt 0 ] || mapfile -t mods < <(ls test_*.py)
 [ $# = 0 ] || mods=("$@")
 mods=("${mods[@]%.py}")
 JOBS=${JOBS:-$(($(nproc) * 3 / 4 + 1))}
-export L CAP=
+export L CAP='' LIMIT=${LIMIT:-600}
 L=$(mktemp -d "${TMPDIR:-/tmp}/labtests.XXXX")
 if systemd-run --user --scope -q -p MemoryMax=4G true 2>/dev/null; then
 	CAP='systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=kill'
@@ -21,7 +23,7 @@ one() {
 	local out rc
 	# python3 is started with the default action for SIGINT: some tests send it and look at the exit.
 	# shellcheck disable=SC2086 # CAP is a command with its arguments, or nothing
-	out=$($CAP timeout 600 python3 -c 'import signal,subprocess,sys
+	out=$($CAP timeout "$LIMIT" python3 -c 'import signal,subprocess,sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 p = subprocess.run([sys.executable, "-m", "unittest", sys.argv[1]], capture_output=True, text=True)
 print("\n".join(p.stderr.strip().splitlines()[-25:])[:3000])

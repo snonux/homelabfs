@@ -6,6 +6,7 @@
 # and a skipped test looks green. The last lines say what this machine cannot do.
 set -euo pipefail
 readonly LINT=v2.16.0 LEAKS=v8.30.1
+readonly SHELLCHECK=0.11.0 SHELLCHECK_SUM=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
@@ -33,6 +34,21 @@ go_tools() {
 	go mod download
 }
 
+# The lab tools are clean under 0.11.0. The 0.9.0 of Debian and Ubuntu calls correct
+# lines of them wrong, and their lint tests are red with it. /usr/local/bin comes before /usr/bin.
+shell_lint() {
+	case $(shellcheck --version 2>/dev/null) in *"version: $SHELLCHECK"*) return ;; esac
+	[ "$(uname -m)" = x86_64 ] || { echo "NOTE shellcheck $SHELLCHECK is fetched for x86_64 only"; return; }
+	local d
+	d=$(mktemp -d)
+	curl -fsSL -o "$d/sc.tar.xz" \
+		"https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK/shellcheck-v$SHELLCHECK.linux.x86_64.tar.xz"
+	echo "$SHELLCHECK_SUM  $d/sc.tar.xz" | sha256sum -c --quiet -
+	tar -xJf "$d/sc.tar.xz" -C "$d"
+	as_root install -m 755 "$d/shellcheck-v$SHELLCHECK/shellcheck" /usr/local/bin/shellcheck
+	rm -rf "$d"
+}
+
 report() {
 	echo "== this machine: $(nproc) CPUs, $(free -g | awk '/^Mem/ {print $2}') GiB, $(df -h --output=avail . | tail -1 | tr -d ' ') free here"
 	if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -55,5 +71,6 @@ packages
 bin=$(go env GOPATH)/bin
 export PATH=$PATH:$bin
 go_tools
+shell_lint
 report
 echo "Add to PATH: $bin"
