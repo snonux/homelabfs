@@ -133,8 +133,9 @@ type RecoverInput struct {
 	// needs at least one stream, Checkpoint and Archives. Nil leaves gaps
 	// allowed between the listed archives and makes no coverage claim.
 	ArchiveThrough map[record.OriginStream]uint64
-	// ReplayArchive takes one prefix from Archives instead of Journal.Frames.
-	// Requires one ArchiveThrough entry, the full original own-disk witness
+	// ReplayArchive supplies prefixes from Archives instead of Journal.Frames.
+	// Requires one ArchiveThrough entry per requested origin (up to 32),
+	// 4096 frames in 64 MiB total, the full original own-disk witnesses
 	// and every frame above the prefix through that end. No trim authority.
 	ReplayArchive bool
 }

@@ -9,36 +9,57 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
-// Reconstruct one journal input before reading the lineages. This does
+// Reconstruct independent journal inputs before reading the lineages. This does
 // not change a witness, stand for a missing disk or permit a trimmed end.
 // The existing checkpoint proof still checks the full list of artifacts,
 // ledger, source cuts, mappings and results against the replayed history.
 func (in RecoverInput) replayArchive() ([]Journal, error) {
-	if in.Checkpoint == nil || in.Archives == nil || len(in.ArchiveThrough) != 1 {
-		return nil, fmt.Errorf("%w: archive replay needs one prefix and a mixed checkpoint", ErrContradiction)
+	if in.Checkpoint == nil || in.Archives == nil || len(in.ArchiveThrough) == 0 || len(in.ArchiveThrough) > 32 {
+		return nil, fmt.Errorf("%w: archive replay needs 1 to 32 prefixes and a mixed checkpoint", ErrContradiction)
 	}
+	targets := make(map[record.UUID]record.OriginStream)
+	remaining := uint64(4096)
 	for stream, through := range in.ArchiveThrough {
+		if _, duplicate := targets[stream.Origin]; duplicate || through == 0 || through > remaining {
+			return nil, fmt.Errorf("%w: duplicate origin or invalid total archive replay length", ErrContradiction)
+		}
+		remaining -= through
+		targets[stream.Origin] = stream
+	}
+	out := slices.Clone(in.Journals)
+	room := 64 << 20
+	seen := make(map[record.UUID]bool)
+	for i, j := range out {
+		stream, requested := targets[j.Node]
+		if !requested {
+			continue
+		}
+		if seen[j.Node] {
+			return nil, fmt.Errorf("%w: duplicate origin journal during archive replay", ErrContradiction)
+		}
+		seen[j.Node] = true
+		through := in.ArchiveThrough[stream]
 		end, err := in.replayEnd(stream, through)
 		if err != nil {
 			return nil, err
 		}
-		prefix, err := in.replayPrefix(end, through)
+		prefix, err := in.replayPrefix(end, through, &room)
 		if err != nil {
 			return nil, err
 		}
-		out := slices.Clone(in.Journals)
-		for i, j := range out {
-			if j.Node == stream.Origin {
-				out[i].Frames, err = joinArchive(end, prefix, j.Frames)
-				return out, err
-			}
+		out[i].Frames, err = joinArchive(end, prefix, j.Frames)
+		if err != nil {
+			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("%w: archive replay without the origin journal", ErrContradiction)
+	if len(seen) != len(targets) {
+		return nil, fmt.Errorf("%w: archive replay without the origin journal", ErrContradiction)
+	}
+	return out, nil
 }
 
 // Require the original sealed own-disk inventory, independent of both
-// byte sources. Only this stream may be reconstructed. Neither a copy
+// byte sources. Only one stream per origin may be reconstructed. Neither a copy
 // nor a later authority can supply a missing or ambiguous end.
 func (in RecoverInput) replayEnd(stream record.OriginStream, through uint64) (selection.End, error) {
 	var end selection.End
@@ -67,22 +88,21 @@ func (in RecoverInput) replayEnd(stream record.OriginStream, through uint64) (se
 	return end, nil
 }
 
-func (in RecoverInput) replayPrefix(end selection.End, through uint64) ([][]byte, error) {
+func (in RecoverInput) replayPrefix(end selection.End, through uint64, room *int) ([][]byte, error) {
 	list := in.Checkpoint.Manifest.Archive
-	if err := (sealedEnds{end.Stream: end}).checkArchiveThrough(list, in.ArchiveThrough); err != nil {
+	if err := (sealedEnds{end.Stream: end}).checkArchiveThrough(list, map[record.OriginStream]uint64{end.Stream: through}); err != nil {
 		return nil, err
 	}
 	var prefix [][]byte
-	room := 64 << 20
 	for _, a := range list {
 		if a.Stream != end.Stream || a.First > through {
 			continue
 		}
 		raw, ok := in.Archives[a.Artifact]
-		if !ok || len(raw) > room || closurestore.Reference(raw) != a.Artifact {
+		if !ok || len(raw) > *room || closurestore.Reference(raw) != a.Artifact {
 			return nil, fmt.Errorf("%w: missing, changed or oversized archive prefix", ErrContradiction)
 		}
-		room -= len(raw)
+		*room -= len(raw)
 		stream, part, err := closurestore.ArchiveFrames(raw, func(ref record.NormalRef, frame []byte) error {
 			if ref.Sequence != uint64(len(prefix))+1 || ref.Sequence > through || ref != end.Frames[ref.Sequence] {
 				return fmt.Errorf("%w: archive prefix differs from sealed journal", ErrContradiction)
