@@ -62,7 +62,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: Before any caller: one journal for each publication or lifetime instead of one for the whole suffix (condition 2 of the review of `7783812a`); today a node that ever restarted is refused. Before the first trim: the code half of R2, see the notes.
+- Next: The bootstrap takes a history in which nodes restarted (condition 2 of the review of `7783812a`, done 2026-12-27). Before any caller: live sources for claims, frames, policy and frontier, and a write that a successor finished (DECLINE, or the result of an old COMMIT), which is refused. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -75,8 +75,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5c on `main`; archives of several nodes are replayed within one budget. No daemon sets `runs`.
-- Next: Repeat the race runs of the last merges, then slice 5d (publication).
+- State: Slices up to 5c on `main`, 5d (the handoff after a run, `ExportTransfer`) built with small tests; no caller. No daemon sets `runs`.
+- Next: The mixed capture of a chain with A's own work, which lacks B's acceptances (they are only in RAM); then the proof of a checkpoint of a later authority. Both before a daemon hands over or trims a mixed chain. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -133,8 +133,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/8m5.md)
 
-- State: The "File exists" fault after a kill is fixed on `main`.
-- Next: Kill test K2: branch `mc5-kill-inside` (`9d1106c8`), adapt it to the fix, review conditions C1 to C4, then run it on a FreeBSD and a Rocky VM: at least 20 kills in each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
+- State: The "File exists" fault after a kill is fixed on `main`. Kill test K2 is on `main` too, reviewed twice, with `restart_pair_total.py` to add up runs.
+- Next: Runs of K2 on a FreeBSD and a Rocky VM until the total has 20 kills inside each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
 
 ### rc5: Trim: give back the space of the journal
 

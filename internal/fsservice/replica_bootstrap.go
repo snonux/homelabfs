@@ -16,11 +16,14 @@ import (
 // CheckReplicaPublications validates the ordering of ordinary writes.
 // No unresolved grant straddles the checkpoint in this path. Each journal
 // position used in a later slot must be beyond all earlier phases, and
-// each node writes all its phases to one journal: the one the cut names
-// for it, or else the first one it uses after the cut. A second journal
-// would start with no earlier cut and could reuse a position. So a node
-// that restarted before the cut or in the suffix is refused for now: the
-// daemon opens a new journal at every start. Lift this before any caller.
+// each daemon lifetime writes all its phases to one journal (lifetimes).
+// A node may have restarted before the cut or in the suffix. A write that
+// a successor finished, with its DECLINE or with the result of its
+// predecessor's COMMIT, is no ordinary one and is refused.
+//
+// One exception: B's receipts in a stream of their own exist in RAM only
+// (KeptPartners.For), so no cut has that stream. Their positions are
+// checked within the suffix, not against receipts before the cut.
 //
 // The check serves one restore. It advances its positions before the last
 // checks, so after an error it refuses even the genuine publication.
@@ -36,13 +39,9 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 	if err != nil {
 		return nil, err
 	}
-	pos := positions{ends: make(map[record.OriginStream]uint64), journals: make(map[record.UUID]record.UUID)}
-	for _, sc := range m.Sources {
-		pos.ends[sc.Stream] = sc.Through
-		if j, ok := pos.journals[sc.Stream.Origin]; ok && j != sc.Stream.Journal {
-			return nil, fsapi.Unsupported // one node with two journals: refuse
-		}
-		pos.journals[sc.Stream.Origin] = sc.Stream.Journal
+	pos, err := cutPositions(m)
+	if err != nil {
+		return nil, err
 	}
 	return func(ctx context.Context, before storage.Image, claim logicalview.Claim) error {
 		if !ordinaryPublication(claim, frames, pos) {
@@ -137,13 +136,6 @@ func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos position
 	return ok && value.Grant == p.Grant && value.Selected == e.Selected
 }
 
-// positions holds the last used sequence per stream and the one journal
-// per node. Both start from the cut and advance with each publication.
-type positions struct {
-	ends     map[record.OriginStream]uint64
-	journals map[record.UUID]record.UUID
-}
-
 func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, result, last record.NormalRef, frames verify.Frames, pos positions) bool {
 	if p.Acceptance.Creator != g.Recipient || last.Creator != g.Recipient || last.Kind != record.NormalAcceptanceKind || last.Stream != p.Acceptance.Stream || last.Sequence <= p.Acceptance.Sequence {
 		return false
@@ -155,13 +147,9 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 	for _, ref := range append(refs, p.Choice, p.Acceptance, cert, result, last) {
 		want := g.Origin
 		want.Origin, want.Journal = ref.Creator.Node, ref.Stream.Journal
-		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() || ref.Sequence <= pos.ends[ref.Stream] {
+		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() || !pos.take(ref) {
 			return false
 		}
-		if j, ok := pos.journals[want.Origin]; ok && j != want.Journal {
-			return false
-		}
-		pos.ends[ref.Stream], pos.journals[want.Origin] = ref.Sequence, want.Journal
 	}
 	return true
 }
