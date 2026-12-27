@@ -30,7 +30,7 @@ func TestReviewMb5SamePathAndLaunchWords(t *testing.T) {
 		if validLaunchKind(edited, c.label) {
 			t.Errorf("accepted changed line in %s", c.path)
 		}
-		for _, k := range []kind{viaSwitch, theGuard, otherVM, aClient, onlyText, proof, open} {
+		for _, k := range []kind{viaSwitch, theGuard, otherVM, aClient, cloudVM, onlyText, proof, open} {
 			if validLaunchKind(original, k) != (k == c.label) {
 				t.Errorf("wrong result for kind %d in %s", k, c.path)
 			}
