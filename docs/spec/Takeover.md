@@ -7,7 +7,7 @@
 > (RC02), promise persistence and domain close (RC01), and the scoped
 > fixed-owner v1 appendix. **When:** before touching internal/recovery,
 > internal/fencebroker, internal/coord reservations, promotion or accept-loss; load
-> only the part that holds your section. **Parts:** 14, in the table below;
+> only the part that holds your section. **Parts:** 17, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -56,6 +56,7 @@ other, are marked in place; most are in
 | [14. The rights of a serving node](Takeover/14-the-rights-of-a-serving-node.md) | The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The transaction service | new |
 | [15. The status of a takeover at a node](Takeover/15-the-status-of-a-takeover.md) | Why a node holds; An answer that cannot be read; Attempts; What a refusal needs; What ends an uncertain write | new |
 | [16. The steps at a serving node](Takeover/16-the-steps-at-a-serving-node.md) | What an asker can do here; An ask and its time; The place, and who goes first; The session at the node; The door of a serving node; Conditions; The cut | new |
+| [17. Moving a replica beside a takeover](Takeover/17-moving-a-replica.md) | What replaces what; What `I6` stops; The point of no return; Who runs the attempt; A restart of A; Between `I3` and `I4`; After `I4`; Transactions; What the model shows; Conditions for `n15` | new |
 
 ## Section map
 
