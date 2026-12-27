@@ -21,6 +21,12 @@ type TransferInput struct {
 	Projection  record.Hash
 	Image       record.ClosureCheckpoint
 	VerifyImage func(record.ClosureCheckpoint) error
+	// Mixed is what the image carries beside its manifest Image after a run, and
+	// VerifyMixed the required proof of it against the journals: the caller binds it to
+	// origintxn.Recover with the checkpoint in RecoverInput.Checkpoint. Projection is then
+	// the digest of the whole mixed checkpoint. Both are nil for an ordinary chain.
+	Mixed       *record.MixedChain
+	VerifyMixed func(record.MixedClosureCheckpoint) error
 }
 
 // imported is the transfer A' accepted.
@@ -28,6 +34,9 @@ type imported struct {
 	transfer Transfer
 	claims   map[record.UUID]TransferClaim
 	results  map[record.UUID]TransferResult
+
+	projection record.Hash
+	mixed      []byte // the encoded mixed checkpoint, after a run
 }
 
 // ImportTransfer installs old A's exported RAM view at A' after verifying it
@@ -40,7 +49,9 @@ type imported struct {
 //     and every member's history and R, raises every member epoch, and has a
 //     sequencer on another node, with A' and B' both in every member's R;
 //   - the image hashes to Projection, passes the E6 verifier, is bound to the
-//     predecessor and carries Cut, IssuedThrough and no Decisions;
+//     predecessor and carries Cut, IssuedThrough and no Decisions; after a run it is
+//     a mixed checkpoint, which may have Decisions and which this Machine must be
+//     able to go on from (checkMixedImage);
 //   - the claims are exactly the image's Unresolved grants, one per issued
 //     serial above K, each grant's retained bytes naming the claim's
 //     operation and origin, each known choice's retained bytes choosing that
@@ -59,19 +70,20 @@ type imported struct {
 // successor authority) is the SN17 controller's work, not this machine's.
 func (m *Machine) ImportTransfer(in TransferInput) error {
 	if m.transfer != nil {
-		if equalTransfers(m.transfer.transfer, in.Transfer) {
+		if equalTransfers(m.transfer.transfer, in.Transfer) && (in.Transfer.Runs == nil || m.transfer.projection == in.Projection) {
 			return nil
 		}
 		return reject(fsapi.Stale, "a different transfer was already imported")
 	}
-	if m.replaced != nil || m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || len(m.covered) != 0 || m.config.Ledger.Next() != 1 || m.runs.any() || m.runs.gave() {
+	if m.replaced != nil || m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || len(m.covered) != 0 || m.config.Ledger.Next() != 1 || !m.runs.fresh() {
 		return reject(fsapi.Stale, "transfer import into a machine that already has history")
 	}
 	t := in.Transfer
 	if err := m.checkSuccession(in.Predecessor, t); err != nil {
 		return err
 	}
-	if err := checkImage(in); err != nil {
+	mixed, err := m.checkImage(in)
+	if err != nil {
 		return err
 	}
 	if err := m.checkClaims(t, in.Image); err != nil {
@@ -89,6 +101,7 @@ func (m *Machine) ImportTransfer(in TransferInput) error {
 		return err
 	}
 	m.transfer = newImported(t)
+	m.transfer.projection, m.transfer.mixed = in.Projection, mixed
 	return nil
 }
 
@@ -145,14 +158,36 @@ func (m *Machine) checkSuccession(p record.NormalAuthority, t Transfer) error {
 	return nil
 }
 
-// checkImage binds the E6 transfer image to the projection and the transfer.
-func checkImage(in TransferInput) error {
+// checkImage binds the transfer image to the projection and the transfer. For a chain
+// with phase slots it returns the encoded mixed checkpoint.
+func (m *Machine) checkImage(in TransferInput) ([]byte, error) {
+	if in.Transfer.Runs != nil || in.Mixed != nil {
+		if err := m.checkMixedImage(in); err != nil {
+			return nil, err
+		}
+		return record.EncodeMixedClosureCheckpoint(record.MixedClosureCheckpoint{Manifest: in.Image, Mixed: *in.Mixed})
+	}
 	d, err := record.ClosureCheckpointDigest(in.Image)
 	if err != nil || d != in.Projection {
-		return reject(fsapi.Invalid, "transfer image does not hash to the projection")
+		return nil, reject(fsapi.Invalid, "transfer image does not hash to the projection")
 	}
+	if len(in.Image.Decisions) != 0 {
+		return nil, reject(fsapi.Invalid, "transfer image with open transactions and no mixed checkpoint")
+	}
+	// The manifest of a mixed checkpoint alone would lose the sessions and answers.
+	if slices.ContainsFunc(in.Image.Slots, func(s record.SlotMapping) bool { return s.Grant.Kind != record.NormalGrantKind }) {
+		return nil, reject(fsapi.Unsupported, "transfer image with phase slots and no mixed checkpoint")
+	}
+	if m.runs != nil && m.runs.base < in.Transfer.IssuedThrough {
+		return nil, reject(fsapi.Invalid, "the machine's base is below a generation of the transferred chain")
+	}
+	return nil, bindImage(in)
+}
+
+// bindImage binds the E6 manifest to the transfer and runs the caller's E6 verifier.
+func bindImage(in TransferInput) error {
 	m, t := in.Image, in.Transfer
-	if m.Authority != t.Authority || m.Cut != t.Cut || m.IssuedThrough != t.IssuedThrough || len(m.Decisions) != 0 {
+	if m.Authority != t.Authority || m.Cut != t.Cut || m.IssuedThrough != t.IssuedThrough {
 		return reject(fsapi.Invalid, "transfer image is not bound to the exported cut and frontier")
 	}
 	if in.VerifyImage == nil {
@@ -295,12 +330,16 @@ func cloneTransfer(t Transfer) Transfer {
 		h.Dependencies = slices.Clone(h.Dependencies)
 		holders = append(holders, h)
 	}
+	if t.Runs != nil {
+		runs := *t.Runs
+		t.Runs = &runs
+	}
 	t.Claims, t.Results, t.Holders = claims, slices.Clone(t.Results), holders
 	return t
 }
 
 func equalTransfers(a, b Transfer) bool {
-	return a.Authority == b.Authority && a.Source == b.Source && a.Cut == b.Cut && a.IssuedThrough == b.IssuedThrough &&
+	return a.Authority == b.Authority && a.Source == b.Source && a.Cut == b.Cut && a.IssuedThrough == b.IssuedThrough && equalRuns(a.Runs, b.Runs) &&
 		slices.EqualFunc(a.Claims, b.Claims, func(x, y TransferClaim) bool {
 			return x.Operation == y.Operation && x.Origin == y.Origin && x.Grant == y.Grant && (x.Choice == nil) == (y.Choice == nil) && (x.Choice == nil || *x.Choice == *y.Choice)
 		}) && slices.Equal(a.Results, b.Results) && slices.EqualFunc(a.Holders, b.Holders, sameCoverage)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""restart-pair-rocky.py (task mc5): the Rocky side of the steps M1 to M8 on a local pair of VMs.
+"""restart-pair-rocky.py (tasks mc5, 8m5): the Rocky side of the steps M1 to M8 and K2 on a local pair of VMs.
 
 docs/lab/Restart-pair.md binds. Runs as root on Rocky, on stdin, called by restart-pair-drive.py:
 
@@ -17,6 +17,9 @@ docs/lab/Restart-pair.md binds. Runs as root on Rocky, on stdin, called by resta
   finish RUN NAME V      ask it to stop, wait until it has ended, and say what it did. It first makes a few
                          calls more, so that a call that waited for the server is not its last; may be asked again
   verify RUN NAME V      read back what it wrote, with O_DIRECT where it wrote bytes
+  burst RUN N V          K2: writers of all kinds in INSIDE, without a pause, until the connection breaks and each has
+                         gone on after it; what they saw. It must have begun before the kill, and ends by itself
+  audit RUN V            K2: the volume against the logs of all bursts
   io RUN V               one new call must get EIO
   works RUN V            a file is made, synced, read and removed
   clock RUN              what time it is here, the load, and the CPU time that was stolen from this VM
@@ -33,6 +36,7 @@ Exit: 0 done, 1 a check failed or STOP, 2 refused.
 import contextlib
 import errno
 import hashlib
+import itertools
 import json
 import mmap
 import os
@@ -58,6 +62,10 @@ KINDS = {
     'flood': (32768, False, 0.1, 512, 1 << 20),      # M6, M8: a backlog of dirty pages, 16 MiB
     'names': (0, False, 0.02, 0, 100000),            # M3: O_EXCL, O_CREAT and mkdir in turn
 }
+INSIDE = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # K2: so many writers of each kind at every kill
+SIZE = 512    # K2: a record of "sync"
+STOCK = 4     # K2: so many files a writer of rm finds, made after the kill before: else it mostly waits in its own CREATE
+OPS = 400     # K2: a writer that sees no kill ends after so many: each start reads all that was ever done
 FINISH_S, CALL_S = 300, 120
 AFTER = 3  # so many calls a writer begins after it was asked to stop
 PIECE = 1 << 20
@@ -416,6 +424,229 @@ def verify_names(p, name, v):
     say('READ wrong', len(set(there) - want))
 
 
+# --- K2: writers for one kill ------------------------------------------------------------------------
+
+def connected(v):
+    """Whether a connection to the server's port stands, from the kernel's table."""
+    there = '%s:%04X' % (bytes(map(int, reversed(SERVER.split('.')))).hex().upper(), PORTS[v])
+    with open('/proc/net/tcp') as f:
+        return any(line.split()[2:4] == [there, '01'] for line in f)
+
+
+def content(p, n, v, name):
+    head = (name + ' ').encode()
+    return head + hashlib.shake_128(('%s %d %s %s' % (p.run, n, v, name)).encode()).digest(SIZE - len(head))
+
+
+class Inside:
+    """One writer of kill n, in a directory of its own. Each call has a name of its own, which is on the wire too, and
+    a line in the log on Rocky's own disk: KIND NAME, when it began, how long it took, what came, the inode. The first
+    file of a writer with fsync has no name of its own; its line begins with "first", and it is no call of the writer."""
+
+    def __init__(self, p, n, v, writer, broken):
+        self.p, self.n, self.v, self.writer, self.broken = p, n, v, writer, broken
+        self.dir = '%s/k2-%02d/%s' % (p.mnt(v), n, writer)
+        path, self.fd = p.file('k2-%02d-%s' % (n, writer), v, 'log'), None
+        self.stock = len(entries(p, n, v, writer)) if os.path.exists(path) else 0
+        self.log = open(path, 'a' if self.stock else 'x', buffering=1)
+
+    def name(self, i):
+        return '%s-%06d' % (self.writer, i)
+
+    def note(self, kind, name, call, path=None):
+        after, begun, said, inode = self.broken[0], time.time(), 'ok', '-'
+        try:
+            call()
+        except OSError as e:
+            said = name_of(e)
+        took = time.time() - begun
+        if path:
+            try:
+                inode = os.stat(path).st_ino
+            except OSError as e:
+                inode = name_of(e)
+        self.log.write('%s %s %.6f %.6f %s %s %d\n' % (kind, name, begun, took, said, inode, after))
+
+    def first(self):
+        self.fd = os.open(self.dir + '/data', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+    def make(self, i):
+        path = self.dir + '/' + self.name(i)
+        self.note('excl', self.name(i), lambda: os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)), path)
+
+    def one(self, kind, i):
+        path, name = self.dir + '/' + self.name(i), self.name(i)
+        if kind == 'sync':
+            self.note('fsync', name, lambda: self.write(name, i))
+        elif kind == 'mkdir':
+            self.note('mkdir', name, lambda: os.mkdir(path), path)
+        elif kind == 'mv':
+            self.note('mv', name, lambda: os.rename(path, self.dir + '/' + self.name(i + 1)), self.dir + '/' + self.name(i + 1))
+        else:
+            if i >= self.stock:
+                self.make(i)
+            if kind == 'rm':
+                self.note('rm', name, lambda: os.unlink(path))
+
+    def write(self, name, i):
+        if os.pwrite(self.fd, content(self.p, self.n, self.v, name), i * SIZE) != SIZE:
+            raise OSError(errno.ENOSPC, 'short')
+        os.fsync(self.fd)
+
+    def run(self):
+        """Until the connection broke, and once more after that."""
+        with self.log:
+            self.rounds()
+
+    def rounds(self):
+        kind = self.writer.split('-')[0]
+        if kind == 'sync':
+            self.note('first', 'data', self.first)
+            if self.fd is None:  # "exists": it is this writer's own all the same. What that means is for the judge
+                self.again = open(self.dir + '/data', 'wb', buffering=0)
+                self.fd = self.again.fileno()
+        if kind == 'mv':
+            self.make(0)
+        for i in range(OPS):
+            last = self.broken[0]
+            self.one(kind, i)
+            if last:
+                return
+
+
+def entries(p, n, v, writer):
+    """[(kind, name, what came, inode, whether it began after the kill)] of a writer's log, without its first file."""
+    return [x for x in lines_of(p, n, v, writer) if x[0] != 'first']
+
+
+def lines_of(p, n, v, writer):
+    with open(p.file('k2-%02d-%s' % (n, writer), v, 'log')) as f:
+        return [(x[0], x[1], x[4], x[5], x[6] == '1') for x in map(str.split, f)]
+
+
+def inside_writers():
+    return ['%s-%d' % (kind, k) for kind, many in INSIDE.items() for k in range(1, many + 1)]
+
+
+def start_writers(p, n, v, broken):
+    pids = []
+    sys.stdout.flush()
+    for writer in inside_writers():
+        pid = os.fork()
+        if pid == 0:
+            status = 1
+            try:
+                Inside(p, n, v, writer, broken).run()
+                status = 0
+            finally:
+                os._exit(status)
+        pids.append(pid)
+    return pids
+
+
+def folders(p, n, v, writers):
+    """How many it made: of kill n, those that are not there yet."""
+    want = ['%s/k2-%02d' % (p.mnt(v), n), *('%s/k2-%02d/%s' % (p.mnt(v), n, w) for w in writers)]
+    new = [path for path in want if not os.path.isdir(path)]
+    for path in new:
+        os.mkdir(path)
+    return len(new)
+
+
+def stock(p, n, v):
+    """Files that the writers of rm find at kill n: made while no kill comes, in their own folders and logs."""
+    writers = [w for w in inside_writers() if w.startswith('rm-')]
+    new = folders(p, n, v, writers)
+    for writer in writers:
+        one = Inside(p, n, v, writer, b'\0')
+        with one.log:
+            for i in range(STOCK):
+                one.make(i)
+    return new, len(writers) * STOCK
+
+
+def made(p, n, v, had, new):
+    """Every call of this turn, by its kind, for the comparison with the wire. had: the lines that were there before."""
+    count = {'fsync': 0, 'excl': 0, 'mkdir': new, 'rm': 0, 'mv': 0}
+    for writer in inside_writers():
+        for kind, *_ in lines_of(p, n, v, writer)[had.get(writer, 0):]:
+            count['excl' if kind == 'first' else kind] += 1
+    return count
+
+
+def burst(p, n, v):
+    n = int(n)
+    had = {w: len(entries(p, n, v, w)) for w in inside_writers() if os.path.exists(p.file('k2-%02d-%s' % (n, w), v, 'log'))}
+    new = folders(p, n, v, inside_writers())
+    if not connected(v):
+        raise Stop('no connection to the server is seen')
+    broken = mmap.mmap(-1, 1)  # shared with the writers: 1 once the connection was lost
+    pids, bad, end = start_writers(p, n, v, broken), 0, time.monotonic() + FINISH_S
+    while pids:
+        if not broken[0] and not connected(v):
+            broken[0] = 1
+            say('READ broken %.3f' % time.time())
+        pid, status = os.waitpid(-1, os.WNOHANG)
+        if pid:
+            pids.remove(pid)
+            bad += status != 0
+        elif time.monotonic() > end:
+            raise Stop('%d writers have not ended after %d s; they end by themselves once the server answers' % (len(pids), FINISH_S))
+        else:
+            time.sleep(0.002)
+    if not broken[0]:
+        raise Stop('no kill came while they wrote')
+    say('READ ended', 'no' if bad else 'yes')
+    for writer in inside_writers():
+        all_ = entries(p, n, v, writer)
+        for kind, name, said, *_ in lines_of(p, n, v, writer):
+            if kind == 'first' and said != 'ok':
+                say('FIRST', name, said)
+        say('WROTE %s %d %d %d' % (writer, len(all_), sum(x[2] == 'ok' for x in all_), sum(x[4] for x in all_)))
+        for kind, name, said, _, _ in all_:
+            if said != 'ok':
+                say('ODD', kind, name, said)
+    count = made(p, n, v, had, new)
+    more, files = stock(p, n + 1, v)
+    count['mkdir'], count['excl'] = count['mkdir'] + more, count['excl'] + files
+    say('MADE', *('%s %d' % x for x in count.items()))
+
+
+def listing(path):
+    return {name: str(os.stat(path + '/' + name).st_ino) for name in os.listdir(path)}
+
+
+def compare(want, there):
+    """(acknowledged and not there, there and should not be, another file under the name: it was made twice)."""
+    return (len(want.keys() - there.keys()), len(there.keys() - want.keys()), sum(there[k] != want[k] for k in want.keys() & there.keys()))
+
+
+def audit_one(p, n, v, writer):
+    """What the volume must have after a writer's calls. "Exists" for its own mkdir and "no such file" for its own rm
+    or mv count as done here: whether they were right is for the judge, who has the wire."""
+    path, all_ = '%s/k2-%02d/%s' % (p.mnt(v), n, writer), entries(p, n, v, writer)
+    kind = writer.split('-')[0]
+    done = [x for x in all_ if x[2] == 'ok' or (x[0], x[2]) in (('mkdir', 'EEXIST'), ('rm', 'ENOENT'), ('mv', 'ENOENT'))]
+    if kind == 'sync':
+        data = b''.join(read_direct(path + '/data'))
+        good = {i for i in range(len(data) // SIZE) if data[i * SIZE:(i + 1) * SIZE] == content(p, n, v, '%s-%06d' % (writer, i))}
+        want = {int(x[1].split('-')[2]) for x in done}
+        return len(all_), len(want - good), len(set(range(-(-len(data) // SIZE))) - {int(x[1].split('-')[2]) for x in all_}), 0
+    if kind == 'mv':
+        first, last = all_[0], '%s-%06d' % (writer, len([x for x in done if x[0] == 'mv']))
+        return (len(all_), *compare({last: first[3]}, listing(path)))
+    gone = {x[1] for x in done if x[0] == 'rm'}
+    return (len(all_), *compare({x[1]: x[3] for x in done if x[0] != 'rm' and x[1] not in gone}, listing(path)))
+
+
+def audit(p, v):
+    for n in itertools.count(1):
+        if not os.path.exists(p.file('k2-%02d-%s' % (n, inside_writers()[0]), v, 'log')):
+            return
+        for writer in inside_writers():
+            say('AUDIT %d %s %d %d %d %d' % (n, writer, *audit_one(p, n, v, writer)))
+
+
 # --- M8 ---------------------------------------------------------------------------------------------
 
 def leave(p):
@@ -530,6 +761,7 @@ KIND, VOLUME, SHA = 'm[0-9a-z]{1,3}-(?:%s)' % '|'.join(KINDS), '|'.join(PORTS), 
 # action: (function, a pattern for each argument)
 ACTIONS = {
     'setup': (setup,), 'clock': (clock,), 'ready': (ready, SHA), 'leave': (leave,), 'back': (back,),
+    'burst': (burst, '[1-9][0-9]?', VOLUME), 'audit': (audit, VOLUME),
     'mount': (mount, VOLUME), 'umount': (umount, VOLUME), 'io': (io, VOLUME), 'works': (works, VOLUME),
     'begin': (begin, KIND, VOLUME), 'finish': (finish, KIND, VOLUME), 'verify': (verify, KIND, VOLUME),
     **{name: (lambda p, v, name=name: role(p, name, v), VOLUME) for name in ('stage', 'unstage', 'unstage-booted')},
