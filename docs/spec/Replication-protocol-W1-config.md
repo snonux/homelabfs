@@ -463,11 +463,11 @@ Defaults (fail closed, smallest scope, feature deferred):
     first launch. A must already be serving. Only C’s first restart with one
     empty stream, no copies and an empty ledger at A can finish. On the same
     session, status tag 1 carries proof and report, then the synced seal.
-    C appends and reads back the planned report. Tag 2 carries its digest.
-    A checks its seal again, seeds coverage and installs both expectations.
-    Only the matching seal digest in reply and a final activation check let C
-    report SERVING. Both sides recheck coordination before writes and activation.
-    No frontend exists. Disconnects stop the pass. A separate in-process test
+    C appends its report. Before sending its digest (tag 2) and after the
+    matching seal digest reply, C rechecks coordination, all four private
+    records and the exact prefix plus report. A checks coordination and its seal,
+    seeds coverage and installs both expectations. Any failure holds C, even
+    after A switches. No frontend or activation retry. A separate in-process test
     permits a full first prefix with all choices published. A compares every
     retained frame, coverage and seal tip before installation. No CLI enables it.
   - **Receiver inspection.** Before the final local scan returns, the

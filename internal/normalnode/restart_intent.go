@@ -215,12 +215,14 @@ func verifyIntent(ctx context.Context, d vfs.FS, name string, want []byte) (retE
 // predecessor record and resync the identical plan at the intent boundary.
 type replicaPlan struct {
 	restartIntent
-	pending *recovery.InstallPlan
-	saved   bool // stays true after consumption, including on a failed step
+	pending  *recovery.InstallPlan
+	consumed *recovery.InstallPlan
+	activate func(context.Context, record.Launch, func() error) error
+	saved    bool // stays true after consumption, including on a failed step
 }
 
 func (p *replicaPlan) save(ctx context.Context, plan recovery.InstallPlan) error {
-	p.pending = nil
+	p.pending, p.consumed = nil, nil
 	if plan.Reports.Count != 1 || plan.Seals != 1 || plan.Resend != 0 || plan.Declines != 0 {
 		return ErrNotReady
 	}
@@ -237,9 +239,26 @@ func (p *replicaPlan) Intent(ctx context.Context, closure record.UUID, phase rec
 		return p.restartIntent.Intent(ctx, closure, phase)
 	}
 	plan := p.pending
-	p.pending = nil
+	p.pending, p.consumed = nil, nil
 	if plan == nil || closure != p.closure {
 		return ErrNotReady
 	}
-	return p.installPlan(ctx, *plan, true)
+	if err := p.installPlan(ctx, *plan, true); err != nil {
+		return err
+	}
+	p.consumed = plan
+	return nil
+}
+
+// Register runs after the report append. Only the consumed intent can
+// support activation. Never repeat an activation with an uncertain outcome.
+func (p *replicaPlan) Register(ctx context.Context, next record.Launch) error {
+	plan := p.consumed
+	p.consumed = nil
+	if plan == nil || p.activate == nil || next != p.successor {
+		return ErrNotReady
+	}
+	return p.activate(ctx, next, func() error {
+		return p.installPlan(ctx, *plan, true)
+	})
 }

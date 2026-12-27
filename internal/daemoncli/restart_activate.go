@@ -190,11 +190,20 @@ func (d *installReplica) Append(ctx context.Context, stream record.OriginStream,
 
 // There is no frontend in this deployment. A must acknowledge the
 // installed successor and its exact report before the gate may open.
-func (d *installReplica) Register(ctx context.Context, next record.Launch) error {
+func (d *installReplica) activate(ctx context.Context, next record.Launch, verifyPlan func() error) error {
 	if !d.appended || next != d.report.Creator {
 		return normalnode.ErrNotReady
 	}
-	if err := d.stillCurrent(ctx); err != nil {
+	check := func() error {
+		if err := d.stillCurrent(ctx); err != nil {
+			return err
+		}
+		if err := verifyPlan(); err != nil {
+			return err
+		}
+		return d.checkInstalledReport(ctx)
+	}
+	if err := check(); err != nil {
 		return err
 	}
 	ack, err := d.exchange.roundTrip(ctx, transport.RestartActivate, d.report.SHA256[:])
@@ -204,7 +213,35 @@ func (d *installReplica) Register(ctx context.Context, next record.Launch) error
 	if !bytes.Equal(ack, d.seal[:]) {
 		return normalnode.ErrNotReady
 	}
-	return d.stillCurrent(ctx)
+	return check()
+}
+
+// Check the sole inspected prefix plus exactly the successor's report
+// with the same read-only inventory and copy limits. Never repair a tip.
+func (d *installReplica) checkInstalledReport(ctx context.Context) error {
+	check := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
+	streams, err := check.list(ctx, d.copies.a, d.copies.previous)
+	if err != nil {
+		return err
+	}
+	if len(streams) != 1 || streams[0] != d.report.Stream || len(d.origins) != 1 {
+		return errRestartInventory
+	}
+	scan, err := check.Scan(ctx, streams[0])
+	if err != nil {
+		return err
+	}
+	n := len(scan.Frames)
+	if check.copies.present || scan.Inspection.Torn != nil || n == 0 || scan.Frames[n-1].Ref != d.report {
+		return errRestartInventory
+	}
+	// Compare the old bytes separately from the appended report.
+	scan.Frames = scan.Frames[:n-1]
+	scan.Inspection.VerifiedThrough = uint64(n - 1)
+	if scan.Prefix() != d.origins[0] {
+		return errRestartInventory
+	}
+	return ctx.Err()
 }
 
 func (d *installReplica) stillCurrent(ctx context.Context) error {
