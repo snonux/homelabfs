@@ -23,6 +23,11 @@ type Config struct {
 	Enabled bool
 	// Service is the filesystem the front end calls; it owns all state.
 	Service fsapi.Filesystem
+	// ObjectMode selects the whole-volume M1 subset (object.go). The
+	// service must support operations by object, without open handles or
+	// references, and a successful Sync must cover the published change.
+	// Serve refuses this mode until replies have an observation barrier.
+	ObjectMode bool
 	// FinalRefusal tells a refusal that cannot end by itself (a blocked
 	// volume) from one that ends by itself (task 565); pass the
 	// *fsservice.Service. It is a field, not found by type assertion on
@@ -154,6 +159,10 @@ func New(c Config) (*Server, error) {
 	if c.FinalRefusal == nil && !finalRefusalOptional() {
 		return nil, fmt.Errorf("nfsfront: %w: no final refusal reporter (a blocked volume would answer JUKEBOX forever)", fsapi.Invalid)
 	}
+	if c.ObjectMode && (c.Authority == nil || c.FinalRefusal == nil || c.View != (View{}) || c.Claim != nil ||
+		c.UnpinnedReads || c.References != 0 || c.IdleRelease != 0 || c.OpenHandles > 0) {
+		return nil, fmt.Errorf("nfsfront: %w: object mode requires explicit authority and refusal, whole volume and no reference settings", fsapi.Invalid)
+	}
 	if c.MaxConnections == 0 {
 		c.MaxConnections = 4
 	}
@@ -191,6 +200,10 @@ func New(c Config) (*Server, error) {
 
 // Serve accepts connections on l until Close. It returns nil after Close.
 func (s *Server) Serve(l net.Listener) error {
+	if s.c.ObjectMode {
+		_ = l.Close()
+		return fmt.Errorf("nfsfront: %w: object mode needs acknowledged observations", fsapi.Unsupported)
+	}
 	s.mu.Lock()
 	if s.closed {
 		// Close ran first: this listener was never served, so close it here.
@@ -495,6 +508,9 @@ func (s *Server) dispatch(c *call) []byte {
 	case progMount:
 		if c.vers != versMount {
 			return mismatch(c.xid, versMount)
+		}
+		if s.c.ObjectMode && c.proc != mountNull && c.proc != mountMnt {
+			return accepted(c.xid, acceptProcUnavail).b
 		}
 		return s.mount(c)
 	default:

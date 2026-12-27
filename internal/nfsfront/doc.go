@@ -17,4 +17,11 @@
 // ViewSet runs one Server per view (task oa5, view.go), each gated by its
 // own claim source (task pa5, claim.go). All are unused by the daemon; the
 // zero View is the whole volume, read-write, and no claim source is no gate.
+//
+// ObjectMode is the separate whole-volume M1 subset for a fresh disposable
+// volume. Only NULL, MNT, GETATTR, unreferenced LOOKUP, guarded CREATE,
+// READ, WRITE and COMMIT are implemented. The service receives object IDs
+// and the caller's credentials without local references or opens. Serve
+// refuses this mode pending an uncached client with acknowledged replies
+// and one observation gate shared by both endpoints.
 package nfsfront
