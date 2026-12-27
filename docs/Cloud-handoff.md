@@ -63,8 +63,8 @@ Paul can paste this into a new session:
 Point `TMPDIR` at a folder in memory (tmpfs, 10 GB or more). On a slow or busy
 disk tests with a time limit fail: `TestReviewSmallDiskKeepsTheFloor` did on
 2026-12-27 on a laptop's disk, with "not full after 109 writes", and passed in
-memory. A machine with fewer cores takes accordingly longer; `WIDTH` and `JOBS` set how
-much runs at once, `LIMIT` how many seconds a part of the mount tests may take; 61 GB of memory was enough for 32 cores. Tests
+memory; that limit of 60 s is ten minutes since then. A machine with fewer cores takes accordingly longer; `WIDTH` and `JOBS` set how
+much runs at once, `LIMIT` how many seconds a part of the mount tests may take, `PART_LIMIT` how long a part of a large package may (a Go duration such as `6h`; without it 60m, below 16 CPUs 6h); 61 GB of memory was enough for 32 cores. Tests
 that depend on time can fail under load: repeat such a test alone, on `main` and
 on the branch, before you blame either. No test is deleted or weakened.
 Rules and reasons: [Test automation](Test-automation.md), "Which tests run when".

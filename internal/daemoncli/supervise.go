@@ -50,6 +50,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -79,13 +80,19 @@ var (
 	// superviseReminder repeats the log line while the export is not served.
 	superviseReminder = time.Minute
 	superviseChild    = func(config string) (*exec.Cmd, error) {
-		self, err := os.Executable()
+		self, err := ownProgram()
 		if err != nil {
 			return nil, err
 		}
 		return exec.Command(self, "nfs-serve", "--config", config, "--disposable-validation"), nil
 	}
 )
+
+// ownProgram is the name of this program's file as it was when the supervisor started, so SIGHUP
+// starts what is installed under that name by then. A symbolic link is resolved: the name is that
+// of the file behind it. FreeBSD must be asked before a package replaces the file: once the old
+// one is unlinked it knows no name for it (ENOENT), and no daemon could be started.
+var ownProgram = sync.OnceValues(os.Executable)
 
 // superviseState is the line on standard output for every change of state.
 type superviseState struct {
@@ -317,6 +324,7 @@ func superviseSignals() (<-chan os.Signal, func()) {
 // which may be refused, so only its state before the start counts. Only a main file
 // that does not name the export, or another supervisor, ends it with an error.
 func runNFSSupervise(ctx context.Context, config, textfile string, output, stderr io.Writer) error {
+	_, _ = ownProgram() // now, while the file is still the one that was started; a start tells the error
 	out, log := newOutbox(output), newOutbox(stderr)
 	defer out.flush()
 	defer log.flush()
@@ -704,6 +712,8 @@ func (s *supervisor) prepare(ctx context.Context) error {
 			if err := s.asStarted(c); err != nil {
 				return c, err
 			}
+		} else if err := canStart(s.config); err != nil {
+			return c, err // while refusing, before the listener is given up for nothing
 		}
 		return c, removeStaleSocket(c.Config)
 	}, nil)

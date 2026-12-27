@@ -2,6 +2,11 @@
 
 [Architecture](Architecture.md) · [PoC runbook](PoC-runbook.md)
 
+> **What:** how the FreeBSD package is built, started, upgraded and tested, and the rules for
+> releases (summary; the text below decides). **When:** before building, installing or publishing it.
+> **Sections:** FreeBSD daemon build (boot order, upgrade and removal, the test in VMs), agreed
+> direction, repository, kernel gate, artifact contract, rollout, bootstrap, status.
+
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
@@ -47,16 +52,49 @@ None is supplied. Missing checks or nonzero exits refuse readiness.
 3. `authority` must confirm reconciled authority and complete source coverage.
 4. Start the supervisor, or check its process for `status`.
 5. `mount-session-volume` must verify the live mount, session and volume for
-   this supervisor and configuration. Failure leaves the supervisor for
+   this supervisor and configuration. It is called one second after the supervisor
+   started, so it must wait for the daemon itself, with a limit. At a boot the
+   services after this one wait too. Failure leaves the supervisor for
    inspection. Stop still goes through its staged-volume protection.
 
 Keep bhyve autostart and publication disabled. RC ordering alone cannot inhibit
 a guest after a failed check. A future launcher must independently enforce
 [the recovery rules](Recovery.md#bootstrap-checkpoints-and-safe-publication)
 at publication time. A PID, directory or previous successful check cannot
-release a guest. Test the service with `python3 -B deploy/freebsd/test_package.py`
+release a guest.
+
+`stop` also works on a service that `rc.conf` does not enable, as after `onestart`.
+A host shutdown stops it in the same way and waits for it, so set
+[both limits](spec/CSI-supervisor.md#the-service-files) on every host that starts it.
+
+Test the service with `python3 -B deploy/freebsd/test_package.py`
 and `shellcheck deploy/freebsd/homelabfs`. The unit tests substitute rc.subr and
-the helpers. Native boot and guest publication remain unvalidated.
+the helpers. Guest publication remains unvalidated.
+
+### Upgrade and removal
+
+The package has no installation scripts: `pkg upgrade` and `pkg delete` neither stop
+nor start anything. The site's check, `rc.conf`, configuration and volume stay.
+
+- **In order:** unmount and unstage, `service homelabfs onestop`, `pkg upgrade`,
+  `service homelabfs onestart`. Only this also replaces the supervisor.
+- **With a mount:** after `pkg upgrade` the old programs go on. The new daemon starts with
+  `/usr/local/libexec/homelabfs_supervise onereload`; first
+  [look at the claim](spec/CSI-records.md#lost-claim-answers). The supervisor stays the
+  old one until the next stop and start. A package from before 2026-12-27 cannot do this: its
+  supervisor finds no program after the upgrade, and the guest gets `NFS3ERR_IO`.
+- **Removal:** stop first. After `pkg delete` the export still runs, but its script is
+  gone; install the same version again and stop it.
+- Keep pkg's `HANDLE_RC_SCRIPTS` at its default, NO. With YES pkg itself stops the
+  service at an upgrade, and starts only an enabled one again.
+
+### The test in VMs
+
+[`tools/cloud/package-vm.sh`](../tools/cloud/package-vm.sh) does all of the above with
+real packages from a local repository, on a FreeBSD VM and with Rocky's kernel as the
+NFS client. It also covers each refusal, reboots with the service enabled and not, a
+check that fails at the boot, and a power cut below a mounted volume. The site's checks
+and the claim store in it are made for the test.
 
 ## Agreed direction
 
@@ -116,7 +154,8 @@ The package service stays on its existing Kubernetes/NFS storage in this project
 
 ## Status
 
-The FreeBSD lab package is build-only. Nothing has been installed or published.
+The FreeBSD lab package passed its [test in VMs](#the-test-in-vms) on 2026-12-27, without KVM.
+It is installed on no host and not published.
 The daemon's `nfs-serve` passed the guest gate on 2026-12-23. That run did
 not validate the package. Lab work on f3 is suspended while it carries production.
 
