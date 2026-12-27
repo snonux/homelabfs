@@ -135,8 +135,8 @@ private, mode 0700. This replaces R15's single-blob `StageGatedBase`. Files:
 3. Per artifact named in the manifest: `<name>.chunks` (the chunk hash table,
    verified against the artifact's `ChunkRoot`) and `<name>/<index20>.chunk`.
    Chunk i covers bytes `[i*C, min((i+1)*C, Length))`, C = the artifact's
-   `ChunkSize` (4 MiB; at most 8 MiB minus header so one chunk fits one Bulk
-   frame).
+   `ChunkSize` (4 MiB). It travels in pieces that fit the connection's
+   message limit (Normal format, "Staging control bodies").
 4. A chunk is written to `tmp-<uuid>`, synced, verified against its table hash,
    linked to its final name without replacing, and the directory synced. A
    final name therefore exists only with verified, synced bytes. Leftover

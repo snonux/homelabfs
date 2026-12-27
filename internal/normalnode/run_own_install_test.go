@@ -30,7 +30,7 @@ func (r *runWorld) installAgain(t *testing.T) {
 	r.net.settle()
 	a.selfChecked(a.hash)
 	for _, role := range []int{roleB, roleC} {
-		if err := a.peerChecked(r.net.open(roleA, role)); err != nil {
+		if err := a.peerChecked(r.net.open(roleA, role), earlierRuleClients); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -72,7 +72,7 @@ func TestReview4m5NilHolderOnAnEmptyDisk(t *testing.T) {
 		t.Fatalf("empty disk holder is %#v, want a nil interface", h)
 	}
 	tr := &catchUpTransport{ctx: t.Context(), catchUp: &CatchUp{roles: RoleConfig{runs: &runsConfig{}}, journals: NewSharedJournals(empty, trimLimits), repl: w.nodes[roleA].r}}
-	got := tr.holdStage(record.StageRequest{Checkpoint: record.Hash{1}, Part: 1, Count: 1})
+	got := tr.holdStage(t.Context(), record.StageRequest{Checkpoint: record.Hash{1}, Part: 1, Count: 1})
 	if len(got) != 1 || got[0].Code != receiver.StageNotHeld {
 		t.Fatalf("empty disk served %+v", got)
 	}
@@ -89,7 +89,7 @@ func TestReview4m5WithoutRunsHoldStageReturnsNotHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := &catchUpTransport{ctx: t.Context(), catchUp: &CatchUp{roles: RoleConfig{}, journals: NewSharedJournals(w.disk, trimLimits), repl: w.nodes[roleA].r}}
-	got := tr.holdStage(record.StageRequest{Checkpoint: d, Part: 1, Count: 1})
+	got := tr.holdStage(t.Context(), record.StageRequest{Checkpoint: d, Part: 1, Count: 1})
 	if len(got) != 1 || got[0].Code != receiver.StageNotHeld {
 		t.Fatalf("without runs the holder served %+v", got)
 	}

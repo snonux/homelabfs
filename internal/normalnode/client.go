@@ -211,22 +211,8 @@ func (n *Node) startClient() {
 }
 
 // watchHolder checks the age of an open slot and, with BoundRoomWait,
-// of a request waiting for journal room on A. An error is
-// that of one message or one plan, which the next look or A's next step repeats;
-// the carrier has ended the session that lost a message. The time of a tick is not
-// used: it can be old by the time the look starts (checkHolder).
-func (c *Client) watchHolder() {
-	t := time.NewTicker(max(c.holder/10, time.Millisecond))
-	defer t.Stop()
-	for {
-		select {
-		case <-t.C:
-			_ = c.repl.checkSlotHolder(c.now, c.holder)
-		case <-c.ctx.Done():
-			return
-		}
-	}
-}
+// of a request waiting for journal room on A.
+func (c *Client) watchHolder() { c.repl.watchHolder(c.ctx, c.now, c.holder) }
 
 // drain ends this node's writes while it still has its sessions, so that a node
 // that stops leaves no open slot behind. No call is admitted any more, those that
@@ -235,18 +221,25 @@ func (c *Client) watchHolder() {
 // with A, the node stops all the same, as if it were killed.
 func (c *Client) drain() {
 	c.stopAdmission()
+	c.repl.drainOrigin(c.idle)
+}
+
+// drainOrigin is drain once nobody new submits: idle is closed when the last submitter is
+// done. The snapshot planner has no Client, and calls it alone. Nothing stops submissions
+// there: whoever adds a writer to that path must stop it first.
+func (r *Replication) drainOrigin(idle <-chan struct{}) {
 	for end := time.Now().Add(clientDrainWait); time.Now().Before(end); time.Sleep(drainPoll) {
-		o, err := c.repl.Origin()
+		o, err := r.Origin()
 		if err != nil {
 			return
 		}
 		// Asked again each time: a call may still be on its way to Submit.
-		left, err := o.Drain(context.WithoutCancel(c.ctx))
+		left, err := o.Drain(context.Background())
 		if errors.Is(err, origin.ErrBlocked) {
 			return
 		}
 		select {
-		case <-c.idle:
+		case <-idle:
 			if left == 0 {
 				return
 			}
