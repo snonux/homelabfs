@@ -136,6 +136,18 @@ def choose(log, count, seed, only):
     return sorted(out)
 
 
+def choose_before_sync(log):
+    """One cut in each write of a frame, before the last write of its sync. The log of the pool does not have the
+    frame yet, so what is there of it was taken along by a transaction group that ended within the write."""
+    out = []
+    for (i, m), (j, _) in zip(log.marks, log.marks[1:]):
+        flushes = [f for f in log.flushes if i < f < j]
+        if m["do"] == "writing" and flushes:
+            writes = [e for e in range(i + 1, flushes[-1]) if log.entries[e].size]
+            out += [(writes[-1], "kept")] if writes else []
+    return out
+
+
 def look(name, log, disks, cut, mode, v):
     """One cut. Returns whether it is green, one line, and all that the test said."""
     target = os.open(disk(name), os.O_RDWR)
@@ -189,6 +201,8 @@ def main():
     p.add_argument("--run", help="the name of a recorded run")
     p.add_argument("--steps", help="only these steps, with commas between them")
     p.add_argument("--first", type=int, default=0, help="only the cuts at this entry and behind it, to go on with a campaign")
+    p.add_argument("--last", type=int, default=sys.maxsize, help="only the cuts at this entry and before it")
+    p.add_argument("--before-sync", action="store_true", help="in place of --cuts: one cut in each write of a frame, just before it is synced")
     p.add_argument("--peek", action="store_true")
     p.add_argument("--storm", action="store_true")
     v = p.parse_args()
@@ -212,7 +226,7 @@ def main():
     else:
         install(v.args)
         log = DiskLog(HERE / f"{v.run}.log")
-        cuts = collections.deque(c for c in choose(log, v.cuts, v.seed, v.steps) if c[0] >= v.first)
+        cuts = collections.deque(c for c in (choose_before_sync(log) if v.before_sync else choose(log, v.cuts, v.seed, v.steps)) if v.first <= c[0] <= v.last)
         if not cuts:
             p.error("no cuts to look at")
         found = collections.Counter()

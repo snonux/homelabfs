@@ -436,11 +436,11 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
 
 ## On FreeBSD's ZFS
 
-Copies, rollbacks and power cuts of a node's real file system, 2026-12-27. **It ran in emulated FreeBSD 15.1 VMs in the cloud (ZFS 2.4.2), not on the lab and not on
-Paul's disks.** A VM's disk that keeps every flush says nothing about a disk that lies. The tool
-stays for disposable data until Paul accepts its six named losses in writing.
+What copies, rollbacks and power cuts do to these records on real ZFS, 2026-12-27. **All of it
+ran in emulated FreeBSD 15.1 VMs in the cloud (ZFS 2.4.2), not on the lab's disks.** The tool
+stays for disposable data until the owner accepts its six named losses in writing.
 
-RESULTS
+@RESULTS@
 
 ### Copies and rollbacks
 
@@ -459,13 +459,13 @@ One run of three real daemons is recorded with every write and every flush of it
 `blklogwrites`). Any number of power cuts is then taken from that one record, each at one entry:
 
 - `kept`: the disk kept every write before the cut;
-- `dropped`: it kept what the last flush covers, and of the later writes a random part, one of
-  them torn at a sector.
+- `dropped`: it kept what the last flush covers, and of each later write nothing, all of it or
+  its first sectors.
 
 The run writes a mark to a raw partition of the same disk before and after each step, so a cut
-knows what the program had already reported as done. The two halves of the test and the five
-things that must hold are in `internal/daemoncli/cl5_cut_disk_test.go`; the building of the
-disks is in `tools/lab/disk_log.py`, with its own unit tests.
+knows what the program had already reported as done. The two halves of the test, and the five
+things that must hold, are in `internal/daemoncli/cl5_cut_disk_test.go`; the disks are built by
+`tools/lab/disk_log.py`, which has its own unit tests.
 
 ```text
 tools/cloud/vm.sh make freebsd n0 2401 && tools/cloud/vm.sh make freebsd n1 2411
@@ -474,14 +474,19 @@ python3 tools/lab/cl5_cuts.py record n0 --run r1
 python3 tools/lab/cl5_cuts.py look n0 n1 --run r1 --cuts 60 --seed 2
 ```
 
-`record` takes about 2 minutes. A cut takes 20 s to 2 minutes, because the VM is emulated.
-The same `--seed` takes the same cuts. A red cut keeps its disk and all that the test said in
-`~/hfs-cl5-cuts`; `one VM ENTRY kept|dropped --run r1` runs it again. For another recorded run,
-stop the VM first (`vm.sh stop`), then `prepare` it again. The same test without a VM runs both
-halves behind each other in every normal suite, without a cut between them.
+`record` takes 2 to 3 minutes. A cut takes 10 s to 2 minutes, since the VM is emulated. The
+same `--seed` takes the same cuts. A red cut keeps its disk and all that the test said in
+`~/hfs-cl5-cuts`; `one VM ENTRY kept|dropped --run r1` does it again. For another record stop
+the VM (`vm.sh stop`) and `prepare` it again. Every normal suite runs both halves behind each
+other, without a cut between them.
 
 ### What this does not show
 
-- A disk or host that reports a flush and does not do it (loss 1 of the list in the spec).
-- A pool of several disks, a log device, or a pool that was rewound at its import.
-- A cut while a repair runs on a journal of the size of a real volume.
+- A disk or a host that reports a flush and does not do it (loss 1 above).
+- Journal and control directory set back together, a pool rewound at its import, or the disk of
+  a VM set back by its host (the rest of loss 3); losses 4 and 5.
+- A pool of several disks or with a log device, and a control directory in another pool than
+  the journal.
+- The record is a little softer than a disk: a write in flight at the cut is missing from it,
+  and one that was completed while a flush ran counts as covered by that flush.
+- Within a write only its first sectors are kept, never a later part alone.

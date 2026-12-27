@@ -28,6 +28,7 @@ const (
 	theGuard              // the guard's own start
 	otherVM               // starts a VM that is no fence target, by its literal name
 	aClient               // reboots an NFS client from inside: no fence target, and the script refuses lab hosts
+	cloudVM               // starts a throwaway VM by tools/cloud/vm.sh, which knows no lab host and reaches none
 	onlyText              // prints or matches the words
 	proof                 // a person types it once to see it fail
 	open                  // starts an enrolled guest without the guard, until its configuration on f3 is closed
@@ -51,6 +52,8 @@ var inventory = map[string]kind{
 	`tools/lab/canary_rehearse.py: if host == 'f3' and re.search(r'\b(vm|zrepl|swapinfo|bhyvectl|shutdown|reboot)\b(?! *=)', re.sub(r'/\S+', '', cmd)):`:                               onlyText,
 	// Step M8 of mc5: Rocky, in a VM on the laptop, restarts while nobody serves its mount.
 	`tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`: aClient,
+	// Task cl5: a FreeBSD VM under QEMU outside the lab, whose disk writes are recorded.
+	`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`: cloudVM,
 	// The person's proof that a typed start ends without a guest.
 	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
 	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the
@@ -514,6 +517,8 @@ func validLaunchKind(line string, k kind) bool {
 	switch line {
 	case `tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`:
 		return k == aClient
+	case `tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`:
+		return k == cloudVM
 	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,
 		`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`,
 		`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`,
@@ -522,7 +527,7 @@ func validLaunchKind(line string, k kind) bool {
 		`tools/lab/canary_rehearse.py: if host == 'f3' and re.search(r'\b(vm|zrepl|swapinfo|bhyvectl|shutdown|reboot)\b(?! *=)', re.sub(r'/\S+', '', cmd)):`:
 		return k == onlyText
 	default:
-		if k == aClient || k == onlyText {
+		if k == aClient || k == cloudVM || k == onlyText {
 			return false
 		}
 		_, text, _ := strings.Cut(line, ": ")
@@ -535,12 +540,12 @@ func TestInventoryExceptionsNeedTheirOwnPathAndLine(t *testing.T) {
 		if !validLaunchKind(line, k) {
 			t.Errorf("rejected registered kind %d: %s", k, line)
 		}
-		for _, exception := range []kind{aClient, onlyText} {
+		for _, exception := range []kind{aClient, cloudVM, onlyText} {
 			if k != exception && validLaunchKind(line, exception) {
 				t.Errorf("kind %d relabelled as exception %d: %s", k, exception, line)
 			}
 		}
-		if k == aClient || k == onlyText {
+		if k == aClient || k == cloudVM || k == onlyText {
 			_, text, _ := strings.Cut(line, ": ")
 			if validLaunchKind("elsewhere: "+text, k) || validLaunchKind(line+"; other operation", k) {
 				t.Errorf("exception %d covers a different file or line", k)
