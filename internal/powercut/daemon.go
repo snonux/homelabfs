@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -70,6 +71,11 @@ func daemonVolume(dir string) string { return filepath.Join(dir, "volume") }
 
 // initDaemon makes node, configuration and volume with the daemon's own commands.
 func initDaemon(ctx context.Context, dir string) error {
+	return initDaemonWith(ctx, dir, daemonBudget, map[string]any{"trim": true})
+}
+
+// initDaemonWith is initDaemon with another budget and other keys.
+func initDaemonWith(ctx context.Context, dir string, budget int, keys map[string]any) error {
 	env, err := daemonHere()
 	if err != nil {
 		return err
@@ -92,7 +98,8 @@ func initDaemon(ctx context.Context, dir string) error {
 	id[6], id[8] = id[6]&15|64, id[8]&63|128
 	config := map[string]any{"format_version": 1, "node_id": node.ID, "volume_id": fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
 		"control_dir": filepath.Join(dir, "control"), "volume_dir": daemonVolume(dir), "mountpoint": filepath.Join(dir, "mount"),
-		"nfs_listen": env.listen, "nfs_client": env.client, "nfs_logical_bytes": daemonBudget, "trim": true}
+		"nfs_listen": env.listen, "nfs_client": env.client, "nfs_logical_bytes": budget}
+	maps.Copy(config, keys)
 	if err := WriteJSON(daemonConfig(dir), config); err != nil {
 		return err
 	}
@@ -125,6 +132,11 @@ type served struct {
 // serveDaemon starts nfs-serve and returns when it serves. What it logs goes to
 // daemon.log in dir; if it ends early, its last lines are the error.
 func serveDaemon(dir string, started func(*served)) (*served, error) {
+	return serveDaemonWith(dir, true, started)
+}
+
+// serveDaemonWith is serveDaemon for a configuration with the key trim or without.
+func serveDaemonWith(dir string, trim bool, started func(*served)) (*served, error) {
 	env, err := daemonHere()
 	if err != nil {
 		return nil, err
@@ -152,7 +164,7 @@ func serveDaemon(dir string, started func(*served)) (*served, error) {
 	if started != nil {
 		started(d)
 	}
-	if err := d.wait(ready, tail); err != nil {
+	if err := d.wait(ready, tail, trim); err != nil {
 		return nil, err
 	}
 	if d.client, err = dialNFS(env.listen, netip.MustParseAddr(env.client), env.reserved); err != nil {
@@ -174,8 +186,8 @@ func (d *served) follow(out io.Reader, log io.WriteCloser, ready chan<- string) 
 	close(d.exited)
 }
 
-// wait returns when the daemon has said that it serves and trims.
-func (d *served) wait(ready <-chan string, tail *lastBytes) error {
+// wait returns when the daemon has said that it serves, and that it trims or not.
+func (d *served) wait(ready <-chan string, tail *lastBytes, trim bool) error {
 	select {
 	case line := <-ready:
 		var r struct {
@@ -185,9 +197,9 @@ func (d *served) wait(ready <-chan string, tail *lastBytes) error {
 			<-d.exited
 			return fmt.Errorf("the daemon did not start: %v: %s", d.err, tail)
 		}
-		if err := json.Unmarshal([]byte(line), &r); err != nil || !r.Trim {
+		if err := json.Unmarshal([]byte(line), &r); err != nil || r.Trim != trim {
 			d.kill()
-			return fmt.Errorf("the daemon's ready line does not say that it trims: %q", line)
+			return fmt.Errorf("the daemon's ready line does not say that it trims (want %v): %q", trim, line)
 		}
 	case <-time.After(daemonReady):
 		d.kill()
@@ -270,8 +282,17 @@ func (w *writer) endDaemons() {
 
 // serve starts the daemon of the job and tells the recorder when.
 func (w *writer) serve(j Job) (*served, error) {
+	return w.serveWith(j, true, nil)
+}
+
+// serveWith is serve for a configuration with the key trim or without. began gets the
+// process as soon as it runs.
+func (w *writer) serveWith(j Job, trim bool, began func(*served)) (*served, error) {
 	w.say("D %s %s", j.Name, stateStarts)
-	d, err := serveDaemon(j.Dir, func(d *served) {
+	d, err := serveDaemonWith(j.Dir, trim, func(d *served) {
+		if began != nil {
+			defer began(d)
+		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if w.served == nil {

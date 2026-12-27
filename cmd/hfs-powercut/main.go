@@ -3,11 +3,11 @@
 // no daemon. docs/lab/Power-cut.md says how tools/lab/power-cut-window.sh
 // drives it.
 //
-//	workstation: plan, record, logged, flush-count, judge
+//	workstation: plan, plan-start, record, logged, flush-count, judge, judge-start
 //	guest:       init, volumes, write, verify, verify-left, appends, fill-init, fill,
 //	             fill-verify, bench-init, bench, j0
 //
-// Exit status of judge: 0 PASS, 1 FAIL, 4 INCONCLUSIVE. Every other error is 2.
+// Exit status of judge and judge-start: 0 PASS, 1 FAIL, 4 INCONCLUSIVE. Every other error is 2.
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,8 @@ type options struct {
 	run, root, round, acks, out, dir, kind, attempt, syncedTrace, controlTrace string
 	number, logged, n, segments, repeats, syncedDone, controlDone, seed        int
 	fd, bytes                                                                  int64
+	before, startCases                                                         string
+	start                                                                      int
 	trim, undo, trimmed, daemon, nosync, drop, syncedLate, controlLate         bool
 	within                                                                     time.Duration
 	args                                                                       []string
@@ -40,7 +43,7 @@ type options struct {
 type command func(context.Context, options) error
 
 var commands = map[string]command{
-	"plan": plan, "record": record, "logged": logged, "flush-count": flushCount, "judge": judge,
+	"plan": plan, "plan-start": planStart, "judge-start": judgeStart, "record": record, "logged": logged, "flush-count": flushCount, "judge": judge,
 	"init": initRound, "volumes": volumes, "write": write, "verify": verify, "verify-left": verifyLeft, "appends": appends,
 	"fill-init": fillInit, "fill": fill, "fill-verify": fillVerify, "bench-init": benchInit, "bench": bench, "j0": j0,
 }
@@ -73,6 +76,9 @@ func parse(name string, args []string) (options, error) {
 	f.StringVar(&o.attempt, "attempt", "", "attempt.json of fill")
 	f.StringVar(&o.syncedTrace, "synced", "", "kdump text of the appends with fsync")
 	f.StringVar(&o.controlTrace, "control", "", "kdump text of the appends without")
+	f.StringVar(&o.before, "before", "", "folder of the round before, for plan-start; empty for the first")
+	f.StringVar(&o.startCases, "cases", "", "start cases that judge-start must find, as 1,2; empty: those that are there")
+	f.IntVar(&o.start, "case", 0, "start case, 1 to 5; 6 is the counter-test")
 	f.IntVar(&o.number, "number", 0, "round number, from 1")
 	f.IntVar(&o.logged, "logged", 0, "what the round before acknowledged for its left volume")
 	f.IntVar(&o.n, "n", 0, "how many")
@@ -119,6 +125,22 @@ func (o options) cases() powercut.Options {
 func plan(_ context.Context, o options) error {
 	r := powercut.PlanRound(o.run, o.root, o.number, o.logged, o.cases())
 	if err := errors.Join(r.Validate(), r.Supported()); err != nil {
+		return err
+	}
+	return show(r)
+}
+
+// planStart plans a round of a start case behind what the round before found.
+func planStart(_ context.Context, o options) error {
+	var before *powercut.RoundEvidence
+	if o.before != "" {
+		var err error
+		if before, err = powercut.ReadStartRound(o.before); err != nil {
+			return err
+		}
+	}
+	r, err := powercut.PlanStart(o.run, o.root, o.start, o.number, before)
+	if err = errors.Join(err, r.Validate()); err != nil {
 		return err
 	}
 	return show(r)
@@ -220,6 +242,30 @@ func judge(_ context.Context, o options) error {
 	if len(o.args) == 0 {
 		return fmt.Errorf("judge needs a folder of evidence")
 	}
+	return tell(vs)
+}
+
+func judgeStart(_ context.Context, o options) error {
+	if len(o.args) != 1 {
+		return fmt.Errorf("judge-start needs the folder of one run")
+	}
+	var asked []int
+	for _, c := range strings.FieldsFunc(o.startCases, func(r rune) bool { return r == ',' }) {
+		n, err := strconv.Atoi(c)
+		if err != nil {
+			return err
+		}
+		asked = append(asked, n)
+	}
+	vs, err := powercut.JudgeStartRun(o.args[0], asked)
+	if err != nil {
+		return err
+	}
+	return tell(vs)
+}
+
+// tell prints the verdicts and ends with the status of the last one.
+func tell(vs []powercut.Verdict) error {
 	for _, v := range vs {
 		fmt.Printf("%s %s\n", v.Verdict, v.Name)
 		for _, w := range v.Why {
