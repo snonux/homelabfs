@@ -177,7 +177,7 @@ class World:
 class Run:
     """One run of the driver over a played world, in this process."""
 
-    def __init__(self, test, steps=tuple(verdict.STEPS), fault=None):
+    def __init__(self, test, steps=verdict.USUAL, fault=None):
         self.t = Path(tempfile.mkdtemp(prefix='hfs-restart-pair-'))
         test.addClassCleanup(shutil.rmtree, self.t, ignore_errors=True)
         for name in drive.BINARIES:
@@ -215,16 +215,16 @@ class Passes(unittest.TestCase):
         self.assertEqual(self.status, 0, self.run_.said)
         self.assertIn('RESULT PASS %s, a local pair, not f3' % RUN, self.run_.said)
         found = verdict.judge(self.run_.evidence)
-        self.assertEqual({k: v for k, (v, _, _) in found.items()}, {s: 'INCONCLUSIVE' if s == 'm7' else 'PASS' for s in verdict.STEPS})
+        self.assertEqual({k: v for k, (v, _, _) in found.items()}, {s: 'INCONCLUSIVE' if s == 'm7' else 'PASS' for s in verdict.USUAL})
         readme = (self.run_.evidence / 'README.md').read_text()
         for text in ('Local pair, not f3', 'M7 needs a kubelet', 'stays off by', '| M4a | PASS |', 'c0ffee'):
             self.assertIn(text, readme)
 
     def test_the_order_and_the_pauses(self):
-        turns = [t for t in verdict.plan(verdict.STEPS) if t.who != 'driver']
+        turns = [t for t in verdict.plan(verdict.USUAL) if t.who != 'driver']
         sent = [s for s in self.run_.world.sent if s[1] not in ('facts', 'config', 'guest-files', 'log', 'setup', 'install', 'begin', 'ready', 'end')]
         self.assertEqual(sent, [(t.who, t.action) for t in turns if t.action != 'begin'])
-        self.assertEqual(sum(self.run_.slept), sum(t.args[0] for t in verdict.plan(verdict.STEPS) if t.who == 'driver'))
+        self.assertEqual(sum(self.run_.slept), sum(t.args[0] for t in verdict.plan(verdict.USUAL) if t.who == 'driver'))
         self.assertEqual(turns[-1].label.split('-')[0], 'm8', 'the step that reboots Rocky is the last')
         self.assertEqual(self.run_.world.sent.count(('freebsd', 'gap')), 12)
 
@@ -240,7 +240,7 @@ class Passes(unittest.TestCase):
 
     def test_a_missing_file_or_turn_is_a_fail(self):
         to = self.copy()
-        for name in verdict.STEPS:
+        for name in verdict.USUAL:
             label = [t.label for t in verdict.plan([name]) if t.who != 'driver'][2]
             with self.subTest(label=label):
                 path, turns = to / (label + '.txt'), to / 'turns.txt'
@@ -287,15 +287,15 @@ class Passes(unittest.TestCase):
         return got[turn.label.split('-')[0]]
 
     def test_every_umount_has_to_be_quick(self):
-        to, all_ = self.copy(), [t for t in verdict.plan(verdict.STEPS) if t.action == 'umount']
-        self.assertEqual({t.label.split('-')[0] for t in all_}, set(verdict.STEPS))
+        to, all_ = self.copy(), [t for t in verdict.plan(verdict.USUAL) if t.action == 'umount']
+        self.assertEqual({t.label.split('-')[0] for t in all_}, set(verdict.USUAL))
         for t in all_:
             with self.subTest(label=t.label):
                 found = self.planted(to, t, r'^READ umount \S+', 'READ umount 15.01')
                 self.assertEqual((found[0], '%s: the umount took 15.0 s' % t.label in found[1]), ('FAIL', True), found)
 
     def test_every_writer_has_to_write_across_its_gap(self):
-        to, all_ = self.copy(), [t for t in verdict.plan(verdict.STEPS) if t.action == 'finish']
+        to, all_ = self.copy(), [t for t in verdict.plan(verdict.USUAL) if t.action == 'finish']
         self.assertEqual({t.label.split('-')[0] for t in all_}, {'m1', 'm2', 'm3', 'm6', 'm7'})
         for t in all_:
             for pattern, new in ((r'^READ first \S+', 'READ first 99999'), (r'^READ last \S+', 'READ last 5')):
@@ -311,7 +311,7 @@ class Passes(unittest.TestCase):
         to = self.copy()
         path = to / 'clocks.txt'
         text = path.read_text()
-        self.assertEqual([x.split()[0] for x in text.splitlines()], [*verdict.STEPS, 'end'])
+        self.assertEqual([x.split()[0] for x in text.splitlines()], [*verdict.USUAL, 'end'])
         for new in ('m5 2.10\n', 'm5 nan\n', ''):  # before M5 and so after M4a
             path.write_text(text.replace('m5 0.00\n', new))
             got = verdict.judge(to)
@@ -337,7 +337,7 @@ class Passes(unittest.TestCase):
         """Also of a step that failed, and what nobody could read is unknown and no fault."""
         to = self.copy()
         path = to / 'load.txt'
-        self.assertEqual([x.split()[0] for x in path.read_text().splitlines()], [*verdict.STEPS, 'end'])
+        self.assertEqual([x.split()[0] for x in path.read_text().splitlines()], [*verdict.USUAL, 'end'])
         path.write_text('m2 laptop.load=1.00 laptop.vms_waited=5.00 freebsd.load=0.10 rocky.load=0.20 rocky.stolen=1.00\n'
                         'm3 laptop.load=9.00 laptop.vms_waited=45.00 freebsd.load=3.10 rocky.load=2.20 rocky.stolen=31.00\nend rocky.stolen=3\n')
         t = next(t for t in verdict.plan(['m2']) if t.action == 'umount')
@@ -353,7 +353,7 @@ class Passes(unittest.TestCase):
 
     def test_every_reading_is_needed(self):
         to = self.copy()
-        for step in verdict.STEPS:
+        for step in verdict.USUAL:
             for t in verdict.plan([step]):
                 path = to / (t.label + '.txt')
                 if t.who == 'driver' or step == 'm4' and t.label > 'm4-008':
@@ -920,6 +920,21 @@ class FreeBSD(unittest.TestCase):
         self.assertIn("the jail is not this run's", self.said)
         self.assertFalse(did.exists())
 
+    def test_the_end_leaves_the_claim_store_to_a_supervisor(self):
+        """Without it the stage could not be given back, and the supervisor would refuse its stop: seen on 2026-12-26."""
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        (d / 'etcd-a.pid').write_text('4100005\n')
+        sent = self.t / 'signals'
+        self.preamble = 'kill() { echo "$@" >>%s; }\n' % sent
+        plays = {'jls': 'case "$*" in *path) echo %s ;; *) echo 7 ;; esac' % (d / 'root'), 'pgrep': 'case "$*" in *homelabfs*) echo 4100001 ;; *) exit 1 ;; esac',
+                 'ps': 'case "$*" in *-J*) echo 4100001 /bin/homelabfs nfs-supervise ;; *) [ -e %s ] || echo 4100005 1 7 0 /bin/hfs-lab x ;; esac' % sent}
+        self.assertEqual(self.script('do', RUN, 'end', 'end', '-', **plays), 1, self.said)
+        self.assertIn('LEFT 4100001 /bin/homelabfs nfs-supervise\nRESULT STOP end: something is left', self.said)
+        self.assertFalse(sent.exists())
+        self.assertEqual(self.script('do', RUN, 'end', 'end', '-', **{**plays, 'pgrep': 'exit 1'}), 0, self.said)
+        self.assertEqual(sent.read_text(), '-TERM 4100005\n')
+
     def test_no_signal_to_a_process_that_is_not_ours(self):
         d = self.made()
         (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
@@ -983,7 +998,7 @@ class Static(unittest.TestCase):
                 self.assertRegex(t.label, r'^[a-z][a-z0-9-]{0,30}$')
             elif t.who == 'rocky':
                 want = rocky.ACTIONS[t.action][1:]
-                self.assertTrue(len(want) == len(t.args) and all(map(re.fullmatch, want, t.args)) if t.args != ('a',) or want else True, t)
+                self.assertTrue(len(want) == len(t.args) and all(map(re.fullmatch, want, map(str, t.args))) if t.args != ('a',) or want else True, t)
         labels = [t.label for t in verdict.plan(verdict.STEPS)]
         self.assertEqual(len(labels), len(set(labels)))
 
@@ -996,7 +1011,7 @@ class Static(unittest.TestCase):
     def test_the_sheet_has_the_steps_and_the_limits(self):
         sheet = (REPO / 'docs/lab/Restart-pair.md').read_text()
         for step in verdict.STEPS:
-            self.assertRegex(sheet, r'(?m)^\| %s \|' % step.replace('m', 'M', 1))
+            self.assertRegex(sheet, r'(?m)^\| %s \|' % verdict.title(step))
         for number in (verdict.CALL_S, verdict.UMOUNT_S, verdict.HELD_S, verdict.ENDED_S, verdict.ROUNDS):
             self.assertRegex(sheet, r'\b%d\b' % number)
 
