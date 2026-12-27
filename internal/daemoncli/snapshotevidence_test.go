@@ -176,6 +176,15 @@ func newEvidenceCluster(t *testing.T, bounded int, edits ...func(*serveOptions))
 
 func newRoomCluster(t *testing.T, bounded int, reserve bool, edits ...func(*serveOptions)) *evidenceCluster {
 	t.Helper()
+	e := preparedRoomCluster(t, bounded, reserve, edits...)
+	e.begin(nil)
+	e.awaitAdmission(0)
+	return e
+}
+
+// preparedRoomCluster is newRoomCluster before its daemons start.
+func preparedRoomCluster(t *testing.T, bounded int, reserve bool, edits ...func(*serveOptions)) *evidenceCluster {
+	t.Helper()
 	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)}, data: make([]byte, 5000), bounded: bounded, reserve: reserve,
 		plans: map[record.UUID]normalnode.Planning{}, replies: map[record.UUID]record.RequestReply{}, copies: map[record.OriginStream]*segment.OriginSource{}}
 	e.published, e.patience = true, 20*time.Second
@@ -188,8 +197,6 @@ func newRoomCluster(t *testing.T, bounded int, reserve bool, edits ...func(*serv
 			edit(o)
 		}
 	}
-	e.begin(nil)
-	e.awaitAdmission(0)
 	return e
 }
 
@@ -466,14 +473,18 @@ func (e *evidenceCluster) daemonOf(node string) int {
 
 func entryDir(x admin.SnapshotAllowlistEntry) string { return x.Node + "-" + x.Role }
 
+// roleDir is the directory that a daemon keeps a role's data in.
+func roleDir(c Config, role string) string {
+	return map[string]string{"control": c.ControlDir, "journal": filepath.Join(c.ControlDir, "normal-journal"), "data": c.VolumeDir}[role]
+}
+
 // take snapshots one dataset, as the hold tool does under HELD, and returns its
 // hold-ack.
 func (s *evidenceSet) take(x admin.SnapshotAllowlistEntry) []byte {
 	t := s.e.t
 	t.Helper()
 	c := s.e.configs[s.e.daemonOf(x.Node)]
-	src := map[string]string{"control": c.ControlDir, "journal": filepath.Join(c.ControlDir, "normal-journal"), "data": c.VolumeDir}[x.Role]
-	size := copyTree(t, src, filepath.Join(s.dir, entryDir(x)), x.Role == "control")
+	size := copyTree(t, roleDir(c, x.Role), filepath.Join(s.dir, entryDir(x)), x.Role == "control")
 	tag := s.e.allow.HoldPrefix + s.id.String()
 	guid, _ := strconv.Atoi(x.DatasetGUID)
 	entry := &snapshot.StorageEntry{Node: x.Node, Host: x.Host, Role: x.Role, Volume: x.Volume, Dataset: x.Dataset, DatasetGUID: x.DatasetGUID, Snapshot: x.Dataset + "@" + tag,
