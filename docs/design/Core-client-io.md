@@ -2,18 +2,15 @@
 
 > **What:** how a client's write and read go through the distributed core inside
 > `replication-serve`: the rule by the existing specs, which code does each step,
-> what is missing, what is refused, and the slices. It invents no protocol.
+> what is missing, what is refused, and the slices.
 > **When:** before changing the client path of `internal/normalnode`, a REQUEST
 > planner, or a refusal of `all_origin`. **Sections:** A write; A read; What a
 > client sees; A holder that stops, goes away or is slow; What is lost when; Who does
-> each step; The glue; Without takeover; Restart and retirement; Remaining slices (with
-> what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
-> specs, decide.
+> each step; The glue; Without takeover; Restart and retirement; M1; Remaining slices (with
+> what is still open); Refusals; Defaults taken. The specs and the text below decide.
 
 2026-12-27. Slices 1, 2a, 6a, 6b and 2b run on loopback with explicit options.
-6d has a replica-only path. The earlier descriptions of "today" refer to the code
-before slice 1, then to 6a from "What is lost when" and to 2026-12-24 in "Who does
-each step today". The client key there is `all_origin_client_io`.
+6d has a replica-only path. The earlier descriptions of "today" refer to the code before slice 1, then to 6a from "What is lost when" and to 2026-12-24 in "Who does each step today". The client key there is `all_origin_client_io`.
 **After a restart of A or of all three nodes the data is kept, but not served until `ad5`.**
 Roles: **A** is the sequencer (preferred owner), **B** the owner partner, **O** the
 node whose daemon got the call, **M** the memory recipient: A when O is not A, B
@@ -531,22 +528,25 @@ baseline is K's alone.
 6a and 6b serve nothing. The goal of slice 6, data after a restart of A or of all nodes, is
 reached only with 6e. The seeded simulation with stop, kill and restart at each step belongs to 6d and 6e.
 
+## M1 for one disposable volume
+
+M1 takes priority over further restart work. Use an uncached NFSv3 RPC client with no kernel mount, writeback or retained data. The daemon must enforce that profile and the G-08 gate, including positive completion of earlier observations. A kernel mount needs its own proven cache barrier.
+A is the sequencer. Both daemons serve NFS, but C accepts the origin operation for both. C commits to disk and A retains and publishes. This keeps both directions available without B. A's own origin still requires B. No partner replacement, restart with data, takeover, retirement, trim or snapshot.
+
+1. Give three fresh `replication-serve` processes a common authority from their live identities, real startup promise checks and one empty volume, and refuse a second start or any existing history.
+2. Add a bounded object mode to `nfsfront` for unreferenced LOOKUP, GETATTR, guarded CREATE, READ, WRITE and COMMIT without local handles or a second filesystem.
+3. Bind C's client to this install, enable numbered mutations and remote Sync, and require publication plus the matching file or directory barrier before NFS reports success.
+4. Route A's frontend calls to C before origin admission on the bound A–C session, preserving credentials and identity and failing an uncertain call without resubmitting it.
+5. Serialize fresh observations and mutations across both endpoints at C, drain prior replies before a conflicting write, and keep a lost or unconfirmed reader closed to further publication.
+6. Connect the A and C NFS listeners to replication readiness behind `all_origin_nfs_lab`, default false, with explicit refusal, shutdown and drain before releasing the authority.
+7. Run three configured programs on EC2 and compare actual NFSv3 bytes for C to A and A to C, then stop B cleanly and repeat both directions.
+8. Repeat the same exchanges across three disposable VMs with separate disks, checking the same authority, journal evidence and refusal to rejoin.
+
 ## Remaining slices
 
-Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by object ID on O other than A), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and 2b (`tg5` and READDIR) are built.
+Beyond M1, slice 3 needs A's loopback and B's memory role, slice 4 needs barrier retirement and recovery, slice 5 needs mounted handles and references, and slice 7 needs FUSE with G-08. Slice 2b covers READDIR with kind and revision, UNLINK, RMDIR and RENAME.
 
-| # | Content | Proof |
-|---|---|---|
-| 2b | READDIR with kind and revision, built (`client_readdir_test.go`; UNLINK, RMDIR, RENAME `client_names_test.go`) | every entry; a directory over one page |
-| 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
-| 4 | [Remote Sync](../spec/Replication-protocol/02-reads-and-daemon-wiring.md#remote-sync-9d5), test option only | covers other origins' writes, requires A's attestation |
-| 6 | 6c to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
-| 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
-| 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
-
-**Still open**, in this order
-
-1. *Serving data after restart* (slice 6 before 5). Start with 6c, then `ad5` with 6e. Work on 6d can proceed in parallel.
+1. *Serving data after restart* still needs 6c, then `ad5` with 6e.
    **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps every ID and object for good (6c3); and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
    **For 6e:** first [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim): what a copy may be said to hold. A transition asks 6a too (`installChanging`), so over data it is refused; a node that it installed does not tell A that it looked (`selfChecked`), so A would grant nothing. Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
@@ -568,7 +568,6 @@ Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by ob
    after `HolderWait` from its first look at the same ungranted head, A drops any
    unwritten candidate, answers that write BUSY and those behind it UNAVAILABLE.
    A grant starts a separate holder wait. Runs keep their own rule. No daemon opts in.
-9. Slices 3, 5 and 7. Slice 4 needs barrier retirement, recovery and front-end drain.
 
 Without 6c5 the view retires nothing. Each authority takes at most 63 mutations, 64 KiB per volume and 16 KiB per write before `NoSpace`. After publishing, A exits with `Busy` because its view still holds claims.
 
