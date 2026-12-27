@@ -65,7 +65,7 @@ func validateClosureCheckpoint(m ClosureCheckpoint) error {
 		return failure("closure promise kind")
 	}
 	// SN24: Decisions name typed transaction phase grants only. Their
-	// meaning is checked by the closure verifier through VerifyTxnGraph.
+	// meaning is checked by the closure verifier through VerifyJournalTxnGraph.
 	for _, d := range m.Decisions {
 		if !txnKind(d.Kind) {
 			return failure("closure decision is not a transaction phase grant")

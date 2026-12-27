@@ -214,6 +214,15 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
      from the first baseline. The checkpoint must cover the first authority
      through its last selection with a sealed ledger and the final result.
+     A chain with work of A's own is captured too (2026-12-27). Its memory is B, whose
+     acceptances are only in B's RAM, so no journal has them. A writes a certificate only
+     after B accepted the choice, a choice with `Prepared` only after B accepted the grant,
+     and the next grant only after B accepted the result. So `record.VerifyJournalTxnGraph`
+     takes such an acceptance as given where that frame of A is there. It is not taken for
+     another origin's work, where A is the memory and its journal has the acceptance, nor for
+     the result at the end of the chain, which stays unprotected to the graph. A result of
+     A's own below a later grant must be there. The bound of 4096 graph nodes counts the
+     absent acceptances, two for each slot of A's own; above it the capture is refused.
      Two ends for the same own stream are refused, even if one says empty.
      At that cut archive ranges must lie within the listed source cuts and
      pins must name listed streams. With `Archives` nil, only this metadata
@@ -290,9 +299,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
        is in no image of this one.
 
      Limits. The proof of 5c covers the closure's first authority, so there is no
-     second handoff in a row: the import refuses it. `CaptureMixed` refuses a chain with work of A's own:
-     its memory is B, whose acceptances are only in RAM, and the typed graph lacks them
-     (`TestACaptureLacksTheWordOfB`). The first run of a successor is such work too. In both cases the way on is a takeover.
+     second handoff in a row: the import refuses it, and the way on is a takeover.
      Only `VerifyMixed` sees that old A answered more after its export, so whoever wires this
      binds it to the sealed journals and to nothing less. The kind-20
      manifest still wants an image without `Decisions` and has no 3.5 image, so nothing here
