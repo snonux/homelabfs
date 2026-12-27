@@ -375,7 +375,9 @@ class Looks(Offline):
         self.assertRaises(cases.Failed, look)
         self.world(claim={'Worker': 'csi-w0', 'Stage': 5}, status={'Stage': None}, mounts=[])
         self.assertTrue(look())
-        for wrong in ({'status': {'Stage': {'Generation': 4}}, 'mounts': []}, {'status': {'Stage': None}, 'mounts': ['m']}):
+        self.world(status={'Stage': {'Generation': 4, 'State': 'releasing'}})
+        self.assertTrue(look())
+        for wrong in ({'status': {'Stage': {'Generation': 4, 'State': 'staged'}}, 'mounts': []}, {'status': {'Stage': None}, 'mounts': ['m']}):
             self.world(**wrong)
             self.assertRaises(cases.Failed, look)
 
@@ -597,10 +599,10 @@ class Runs(Offline):
 class Verdict(Offline):
     """one() with a case that ends in each way."""
 
-    def verdict(self, case, clean=''):
+    def verdict(self, case, clean='', moves=None):
         with mock.patch.dict(cases.ORDER, {'K01-pod': case}), mock.patch.object(cases, 'clean', side_effect=clean if callable(clean) else lambda c: clean), \
                 mock.patch.object(cases, 'wait_clean', side_effect=lambda c, t: cases.clean(c)), mock.patch.object(cases, 'end_pods'), mock.patch.object(cases, 'collect'), \
-                mock.patch.object(cases, 'moves_only_when_free'), mock.patch.object(self.lab, 'claim_at', return_value=({}, 1)), \
+                mock.patch.object(cases, 'moves_only_when_free', side_effect=moves), mock.patch.object(self.lab, 'claim_at', return_value=({}, 1)), \
                 mock.patch('builtins.print'):
             return cases.one(self.lab, 'K01-pod', self.tmp / str(time.monotonic_ns()))
 
@@ -618,6 +620,13 @@ class Verdict(Offline):
         self.assertTrue(self.verdict(self.raises(KeyError('x'))).startswith('FAIL'))
         self.assertTrue(self.verdict(self.raises(cases.Untested('x'))).startswith('UNTESTED'))
         self.assertTrue(self.verdict(lambda c: None, 'a claim is held').startswith('SKIP'))
+
+    def test_a_claim_that_was_never_free_fails(self):
+        for name in ('rwo-a', 'rwo-b'):
+            def moved(c, volume, since, name=name):
+                if volume.name == name:
+                    raise cases.Failed('moved')
+            self.assertTrue(self.verdict(lambda c: None, moves=moved).startswith('FAIL'), name)
 
     def test_something_left_behind_fails(self):
         answers = iter(['', 'a mount is left'])

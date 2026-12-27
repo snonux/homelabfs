@@ -151,9 +151,9 @@ class Case:
         self.no_mount(what, worker, volume)
         self.want(f'{what}: blocked for {int(took)} s', True, f'{new} times {reason}; in all {counts}')
 
-    def not_started(self, what, name, quiet=False):
+    def not_started(self, what, name, quiet=False, pod=None):
         """The pod exists and none of its containers ever ran, not even one that ended again."""
-        pod = self.lab.pod(name)
+        pod = pod or self.lab.pod(name)
         have = pods.container(pod)
         ran = [k for part in ('state', 'lastState') for k in have.get(part, {}) if k in ('running', 'terminated')]
         good = pod is not None and not ran and have.get('restartCount', 0) == 0
@@ -336,14 +336,16 @@ def join_wire(c, worker, net):
 def handed_over(c, volume, waiting, old, stage):
     """True once the claim names the other worker. Until then the waiting pod has not started, and then nothing
     may be left of the old stage. Moves between two looks are in the claim's history (moves_only_when_free)."""
+    pod = c.lab.pod(waiting)  # before the claim: a pod that starts between the two looks is no early start
     claim = c.lab.claim(volume)
     if claim['Worker'] in ('', old):
-        c.not_started(f'before the claim of {volume.name} moved', waiting, quiet=True)
+        c.not_started(f'before the claim of {volume.name} moved', waiting, quiet=True, pod=pod)
         if claim['Worker'] and claim['Stage'] != stage:
             raise Failed(f'{old} has a new stage of {volume.name}: {claim["Stage"]}, not {stage}')
         return False
     left, mounts = c.lab.status(old, volume)['Stage'], c.lab.mounts(old, volume)
-    c.want(f'when the claim of {volume.name} named {claim["Worker"]}, nothing was left at {old} and {host_of(old)}', left is None and not mounts, left or mounts or '')
+    ended = left is None or left['State'] == 'releasing'  # the host frees the claim, then removes its record
+    c.want(f'when the claim of {volume.name} named {claim["Worker"]}, nothing was left at {old} and {host_of(old)}', ended and not mounts, left or mounts or '')
     return True
 
 
@@ -672,6 +674,8 @@ def restart_driver(c, starts=None):
     c.lab.kubectl('-n', DRIVER_NS, 'delete', 'pod', *c.driver_pod(W1), '--wait=true', '--timeout=300s', timeout=320)
     if starts is None:
         c.new_driver(W1, old)
+        # an active unit is not yet registered; a pod before that gets kubelet's answer, not the driver's
+        until(f'the driver at {W1} is registered', lambda: csi_vms.driver_ready(c.lab, [W1]), 900, 5)
         return
     journal = lambda: c.lab.ssh(W1, f"journalctl --since=@{since} --no-pager -o cat -u 'homelabfs-csi-node-*'")
     try:
