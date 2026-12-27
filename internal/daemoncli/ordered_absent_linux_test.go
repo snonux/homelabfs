@@ -3,11 +3,12 @@
 package daemoncli
 
 import (
+	"testing"
+	"time"
+
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
-	"testing"
-	"time"
 )
 
 // B keeps its old binding but has no part in C's publications. Losing
@@ -15,9 +16,7 @@ import (
 func TestOrderedSuccessorWithoutPartner(t *testing.T) {
 	s, o, a, stream := orderedPublishedOrigin(t)
 	r := s.serves[0].node.Replication()
-	if err := r.OwnerOriginReady(); err != nil {
-		t.Fatal(err)
-	}
+	s.await("owner previously ready", func() bool { return r.OwnerOriginReady() == nil })
 	s.stopOne(1)
 	s.await("B disconnected", func() bool { _, up := r.SessionWith(a.OwnerPartner.Node); return !up })
 	check := func() {
