@@ -380,8 +380,35 @@ func TestReviewT3TextOfOthers(t *testing.T) {
 	}
 }
 
-// Finding 8. For a frame that was not read D1 waits, and the plan over the same facts has no block.
-func TestReviewT3ShowsThePlanPassesWhatD1Refuses(t *testing.T) {
+// Finding 8. For a frame that was not read D1 waits, and so does the plan over the same facts. The same
+// goes for everything else that D1 can refuse.
+func TestReviewT3ThePlanBlocksWhatD1Refuses(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		set    func(*planFacts)
+		reason string
+	}{
+		{"nothing", func(*planFacts) {}, ""},
+		{"late", func(f *planFacts) { f.disk.streams[0].err = errPlanTime }, "discovery"},
+		{"bad", func(f *planFacts) { f.disk.streams[0].err = syscall.EIO }, "discovery"},
+		{"no stream", func(f *planFacts) { f.disk.streams = nil }, "discovery"},
+		{"unknown", func(f *planFacts) { f.disk.unknown = errOwnUnknown }, "discovery"},
+		{"hangs", func(f *planFacts) { f.disk = planDisk{hangs: ErrPlanHangs, unknown: ErrPlanHangs} }, "discovery"},
+		{"no slot", func(f *planFacts) { f.disk.slot, f.disk.selected, f.disk.checkpoint = 0, 0, nil }, "no-selected-slot"},
+		{"alone", func(f *planFacts) { f.sessions, f.peers = nil, nil }, "partner-unavailable"},
+		{"not ready", func(f *planFacts) { f.sessions[0].Ready = false }, "partner-unavailable"},
+		{"B restarted", func(f *planFacts) { f.self.Incarnation = planID(99) }, "partner-unavailable"},
+		{"on A", func(f *planFacts) { f.self = f.authority.Sequencer }, "partner-unavailable"},
+	} {
+		f := planGood(t)
+		c.set(&f)
+		d := closureDiscoverer{look: func(context.Context) (planFacts, error) { return f, nil }}
+		out, err := d.Perform(t.Context(), transition.Request{Step: transition.Step{ID: "D1"}, Header: transition.AttemptHeader{Predecessors: []record.Hash{f.hash}}})
+		p := f.plan(time.Now())
+		if err != nil || out.Reason != c.reason || (p.Verdict == admin.PlanNoBlock) != (c.reason == "") {
+			t.Errorf("%s: D1 %+v %v, the plan %s %+v", c.what, out, err, p.Verdict, p.Blocks)
+		}
+	}
 	f := planGood(t)
 	f.disk.streams[0].err = errPlanTime
 	d := closureDiscoverer{look: func(context.Context) (planFacts, error) { return f, nil }}
@@ -389,7 +416,7 @@ func TestReviewT3ShowsThePlanPassesWhatD1Refuses(t *testing.T) {
 	if err != nil || out.Hold != transition.Waiting || out.Reason != "discovery" {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if p := f.plan(time.Now()); p.Verdict != admin.PlanNoBlock {
-		t.Fatalf("finding 8 is cured, turn this test: %+v", p.Blocks)
+	if p := f.plan(time.Now()); p.Verdict != admin.PlanBlocked || !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) {
+		t.Fatalf("%+v", p.Blocks)
 	}
 }

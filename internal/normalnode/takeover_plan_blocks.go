@@ -236,15 +236,16 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if d.transaction != "" {
 		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
 	}
-	switch out := transition.Discover(d.discovery(f.authority)); {
-	case d.onlyLate(): // no frame is known to be bad; notKnown has it
-	case out.Hold == transition.Waiting:
+	switch out := f.discover(); {
+	case out.Reason == "discovery" && d.onlyLate():
+		l.add(BlockDiscovery, needsMoreTime, "%v: at least %d frames here were not", errPlanTime, d.left())
+	case out.Reason == "discovery":
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "not all frames here are known: %v", d.doubt())
-	case len(f.authority.Volumes) == 1 && len(out.Members) > 1:
-		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(out.Members))
-	}
-	if d.all() && d.selected == 0 && d.base() == 0 {
+	case out.Reason == noSelectedSlot:
 		l.add(BlockNoSlot, "nothing was ever selected as far as this node knows: with no write in the volume, begin with a new authority in empty directories", "no journal here, and no checkpoint, has a selected slot")
+	}
+	if tied := transition.Discover(d.discovery(f.authority)).Members; len(f.authority.Volumes) == 1 && len(tied) > 1 {
+		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(tied))
 	}
 	if n := d.after(); n > planSlots {
 		l.add(BlockSlots, "a newer checkpoint that this node has", "%d slots follow slot %d, the last one of a checkpoint here that can be used; one takeover takes %d", n, d.base(), planSlots)

@@ -43,7 +43,7 @@ func (f planFacts) notKnown() []admin.PlanLine {
 		return l
 	}
 	if f.disk.onlyLate() {
-		l.add(UnknownFrames, "make the plan again when the disk is less busy", "slots and transactions here, as %v", errPlanTime)
+		l.add(UnknownFrames, needsMoreTime, "the slots and transactions in at least %d frames here, as %v", f.disk.left(), errPlanTime)
 	}
 	if f.disk.checkpoint != nil {
 		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read: the plan reads its baseline only")
@@ -70,6 +70,37 @@ func (d planDisk) discovery(a record.NormalAuthority) transition.Discovery {
 	}
 	return in
 }
+
+// needsMoreTime is for a plan that had too little of it.
+const needsMoreTime = "make the plan again when the disk is less busy. If as many frames stay unread then, the journals here are too long for a plan, and only a release behind a checkpoint makes them shorter"
+
+// left is how many frames were certainly not read. There can be more in a stream of which none was.
+func (d planDisk) left() (n uint64) {
+	for _, s := range d.streams {
+		if s.err != nil && s.seen > s.first {
+			n += s.seen - s.first
+		}
+	}
+	return n
+}
+
+// discover is what D1 says for these facts. The plan and D1 both take it from here, so that neither
+// passes what the other one refuses. The pair is no matter of the disk: without one D1 waits, and a plan has a block of its own.
+func (f planFacts) discover() transition.Outcome {
+	out := transition.Discover(f.disk.discovery(f.authority))
+	switch _, err := f.pair(); {
+	case out.Hold != transition.Running:
+	case f.disk.selected == 0 && f.disk.base() == 0:
+		return transition.Outcome{Hold: transition.NeedsOperator, Reason: noSelectedSlot}
+	case err != nil:
+		return transition.Outcome{Hold: transition.Waiting, Reason: "partner-unavailable"}
+	default:
+		out.Evidence = []transition.Evidence{{Class: transition.ClassAuthority, Digest: f.hash}}
+	}
+	return out
+}
+
+const noSelectedSlot = "no-selected-slot"
 
 // doubt is why not every frame is known.
 func (d planDisk) doubt() error {

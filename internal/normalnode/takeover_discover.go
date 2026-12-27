@@ -56,18 +56,7 @@ func (c closureDiscoverer) Perform(ctx context.Context, r transition.Request) (t
 	if len(r.Header.Predecessors) != 1 || r.Header.Predecessors[0] != f.hash {
 		return transition.Outcome{}, fmt.Errorf("normalnode: the attempt is not about authority %x, which is installed", f.hash[:8])
 	}
-	out := transition.Discover(f.disk.discovery(f.authority))
-	if out.Hold != transition.Running {
-		return out, nil
-	}
-	if f.disk.selected == 0 && f.disk.base() == 0 {
-		return transition.Outcome{Hold: transition.NeedsOperator, Reason: "no-selected-slot"}, nil
-	}
-	if _, err := f.pair(); err != nil {
-		return transition.Outcome{Hold: transition.Waiting, Reason: "partner-unavailable"}, nil
-	}
-	out.Evidence = []transition.Evidence{{Class: transition.ClassAuthority, Digest: f.hash}}
-	return out, nil
+	return f.discover(), nil
 }
 
 // Verify looks again, and is false for anything but the same answer.

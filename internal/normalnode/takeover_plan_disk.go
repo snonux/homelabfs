@@ -38,6 +38,7 @@ type planStream struct {
 	src            *segment.OriginSource // nil: there is no way to read it
 	first, through uint64
 	slot           uint64
+	seen           uint64 // the lowest frame read, as they come from the end; 0 for none
 	err            error
 }
 
@@ -141,7 +142,7 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 		return
 	}
 	first, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
-		s.through = max(s.through, ref.Sequence)
+		s.through, s.seen = max(s.through, ref.Sequence), ref.Sequence
 		named, err := d.frame(s, raw, ref, hash)
 		return !(slotOnly && named), err
 	})

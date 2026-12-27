@@ -181,12 +181,12 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 	}
 }
 
-// Too little time is no block, but it is said.
+// Too little time is a block, as nobody knows what is in the frames, and it says how many they are.
 func TestPlanOutOfTime(t *testing.T) {
 	f := planGood(t)
-	f.disk.streams[0].err = errPlanTime
+	f.disk.streams[0].err, f.disk.streams[0].seen = errPlanTime, 8
 	p := f.plan(time.Unix(0, 0))
-	if len(p.Blocks) != 0 || !slices.Contains(planNames(p.NotKnown), UnknownFrames) || p.Found.Slots.All || p.Found.Slots.Streams[0].Unknown == "" {
+	if !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) || p.Verdict != admin.PlanBlocked || !strings.Contains(p.Blocks[0].Reason, "at least 7 frames") || !slices.Contains(planNames(p.NotKnown), UnknownFrames) || p.Found.Slots.All || p.Found.Slots.Streams[0].Unknown == "" {
 		t.Fatalf("%+v", p)
 	}
 }
