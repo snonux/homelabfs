@@ -63,7 +63,7 @@ func checkPublishedRedo(ctx context.Context, before storage.Image, c logicalview
 		return err
 	}
 	result, ok := r.Payload.(record.NormalResult)
-	if !ok || before.Position.Sequence == math.MaxUint64 {
+	if !ok {
 		return fsapi.Stale
 	}
 	raw, ok := frames.Frame(result.Grant)
@@ -86,16 +86,28 @@ func checkPublishedRedo(ctx context.Context, before storage.Image, c logicalview
 	if err != nil || hash != c.Stage.Slot.Authority {
 		return fsapi.Stale
 	}
+	op, err := publishedOperation(ctx, before, g)
+	if err != nil {
+		return err
+	}
+	c.Stage.Operations = []storage.Operation{op}
+	return c.CheckResolved()
+}
+
+// publishedOperation is what the view of A staged for g over before.
+func publishedOperation(ctx context.Context, before storage.Image, g record.NormalGrant) (storage.Operation, error) {
+	if before.Position.Sequence == math.MaxUint64 {
+		return storage.Operation{}, fsapi.Stale
+	}
 	at := before.Position
 	at.Sequence++
 	catalog := newClosureCatalog([]storage.Image{before})
 	op, err := apply.MutationOperation(ctx, catalog, g.Operation, at, g.Mutation)
 	if err != nil {
-		return err
+		return storage.Operation{}, err
 	}
 	restorePublishedText(catalog, op.Objects)
-	c.Stage.Operations = []storage.Operation{op}
-	return c.CheckResolved()
+	return op, nil
 }
 
 // Require the sequencer's actual certificate and the origin's result.

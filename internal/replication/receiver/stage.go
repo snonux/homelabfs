@@ -159,6 +159,8 @@ type StageHolder struct {
 	d         record.Hash
 	manifest  []byte
 	artifacts map[string]holderArtifact
+	previous  []byte // the manifest that D names as its predecessor, or nil
+	previousD record.Hash
 }
 
 type holderArtifact struct{ data, table []byte }
@@ -193,6 +195,29 @@ func NewStageHolder(manifest []byte, artifacts map[string][]byte) (*StageHolder,
 // Checkpoint is the digest D this holder serves.
 func (h *StageHolder) Checkpoint() record.Hash { return h.d }
 
+// KeepPredecessor adds the manifest that D names as its predecessor. A
+// replica that missed that checkpoint needs it to verify D's first slot, and
+// nothing else of it. Other bytes are refused.
+func (h *StageHolder) KeepPredecessor(manifest []byte) error {
+	m, err := record.DecodeClosureCheckpoint(h.manifest)
+	if err != nil {
+		return err
+	}
+	prev, err := record.DecodeClosureCheckpoint(manifest)
+	if err != nil {
+		return err
+	}
+	d, err := record.ClosureCheckpointDigest(prev)
+	if err != nil {
+		return err
+	}
+	if m.Predecessor == nil || *m.Predecessor != d {
+		return fmt.Errorf("receiver: checkpoint %x does not name %x as its predecessor", h.d, d)
+	}
+	h.previous, h.previousD = bytes.Clone(manifest), d
+	return nil
+}
+
 // Fetch returns one reply per requested piece; an unknown checkpoint,
 // artifact or piece index is NOT_HELD.
 func (h *StageHolder) Fetch(_ context.Context, req StageRequest) ([]StageChunk, error) {
@@ -217,6 +242,9 @@ func (h *StageHolder) Fetch(_ context.Context, req StageRequest) ([]StageChunk, 
 }
 
 func (h *StageHolder) part(req StageRequest) ([]byte, bool) {
+	if h.previous != nil && req.Checkpoint == h.previousD {
+		return h.previous, req.Part == PartManifest && req.Artifact == ""
+	}
 	if req.Checkpoint != h.d {
 		return nil, false
 	}
