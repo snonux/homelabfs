@@ -134,15 +134,18 @@ func TestLabExportsLostReceipt(t *testing.T) {
 	}
 }
 
-// A loses its session with C while the client is idle: both exports are over
-// and say so, and the next call gets an error, not a wait.
+// A and C lose their session while the client is idle, because one of them
+// stops: the other says that the run is over, and its next call gets an error,
+// not a wait.
 func TestLabExportsSessionLost(t *testing.T) {
-	x := startLabExports(t)
-	x.stopOne(0)
-	x.await("C's word", func() bool { return strings.Contains(x.logs[2].String(), labOver) })
-	err := m1client.Exercise(x.conn[2], x.conn[2], uuidN(7), io.Discard, nil)
-	if err == nil {
-		t.Fatal("C serves without A")
+	for _, stopped := range []int{0, 2} {
+		x := startLabExports(t)
+		left := 2 - stopped
+		x.stopOne(stopped)
+		x.await("the other's word", func() bool { return strings.Contains(x.logs[left].String(), labOver) })
+		if err := m1client.Exercise(x.conn[left], x.conn[left], uuidN(7), io.Discard, nil); err == nil {
+			t.Fatalf("node %d serves without node %d", left, stopped)
+		}
 	}
 }
 
@@ -182,6 +185,32 @@ func TestLabNFSTakesOnlyAFirstStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	again("without its journal")
+}
+
+func TestLabNFSRefusesTheReplicationAddress(t *testing.T) {
+	c := newLabCluster(t).configs[0]
+	at := netip.MustParseAddrPort(c.AllOriginNFSLabListen)
+	if l, err := openLabNFS(c, true, at); l != nil || err == nil || !strings.Contains(err.Error(), "replication address") {
+		t.Fatalf("%v, %v", l, err)
+	}
+	if l, err := openLabNFS(c, true, netip.AddrPortFrom(at.Addr(), at.Port()+1)); l == nil || err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A front end whose listener fails is noticed while the daemon runs, and close
+// still gets the same result.
+func TestLabNFSNoticesAStoppedListener(t *testing.T) {
+	l := &labNFS{served: make(chan error, 1)}
+	if err := l.stopped(); err != nil {
+		t.Fatal(err)
+	}
+	l.served <- net.ErrClosed
+	for range 2 {
+		if err := l.stopped(); !errors.Is(err, net.ErrClosed) {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestLabNFSKeys(t *testing.T) {
@@ -227,7 +256,7 @@ func TestLabNFSOffByDefault(t *testing.T) {
 	c := newServeCluster(t).configs[0]
 	withRetention(&c)
 	c.AllOriginClientIO = true
-	if l, err := openLabNFS(c, false); l != nil || err != nil {
+	if l, err := openLabNFS(c, false, netip.AddrPort{}); l != nil || err != nil {
 		t.Fatalf("%v, %v", l, err)
 	}
 	r := serveReplication(c, nil, nil)

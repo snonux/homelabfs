@@ -97,6 +97,14 @@ func (l *LabOrigin) ended() bool {
 	return !l.current()
 }
 
+// close ends the gate for good and returns the session it was bound to.
+func (l *LabOrigin) close() record.UUID {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.failed = true
+	return l.header.Session
+}
+
 // Call never abandons an admitted command, even after disconnection.
 // Only Observe can finish the RPC and admit the next one.
 func (l *LabOrigin) Call(ctx context.Context, at LabStep, cred fsapi.Cred, q fsapi.Command) fsapi.Result {

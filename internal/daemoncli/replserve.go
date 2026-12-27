@@ -259,7 +259,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		err = s.beginFormation(ctx, newRoot)
 	}
 	if err == nil {
-		s.lab, err = openLabNFS(c, newRoot)
+		s.lab, err = openLabNFS(c, newRoot, local)
 	}
 	if err != nil {
 		return nil, s.closeJournal(err)
