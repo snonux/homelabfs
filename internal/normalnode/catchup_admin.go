@@ -42,6 +42,7 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 		return admin.ReplicationLag{}, fmt.Errorf("%w: no catch-up without an installed authority", ErrNotReady)
 	}
 	lag := boundedLag(r.delivery.observe())
+	c.unmet(&lag, r)
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
 	lag.AdmissionFull = c.repl.AdmissionDenied()
 	if r.receiver != nil {
@@ -53,6 +54,21 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	}
 	FitLag(&lag)
 	return lag, nil
+}
+
+// unmet lists the replicas of the volume that never had a session with this lifetime as
+// disconnected. The delivery does not know which launch of them to send to, so it owes them
+// nothing in its own list and calls itself converged, although they may have no frame at all.
+func (c *CatchUp) unmet(lag *admin.ReplicationLag, r *catchUpRound) {
+	for _, node := range r.volume.Replicas {
+		if _, known := c.repl.auth.Expected(node); known || node == c.self.Node {
+			continue
+		}
+		lag.Converged = false
+		if name := node.String(); !slices.Contains(lag.Disconnected, name) {
+			lag.Disconnected = append(lag.Disconnected, name)
+		}
+	}
 }
 
 // FitLag makes l fit one admin frame, whatever its texts are: a byte of an error can take six

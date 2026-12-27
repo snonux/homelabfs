@@ -32,7 +32,8 @@ It takes no control fields; the reply carries `replication_lag` with
 the entries are from an earlier pass), `converged`, `stopped` (only when the
 loop stopped; a stopped loop is never converged), `disconnected` (replica
 node IDs whose session failed or could not be opened in the last uncut
-pass), `throttled`, `released` and one entry per
+pass; `replication-serve` also lists a replica of the volume that this lifetime
+has never met, and is then not converged), `throttled`, `released` and one entry per
 (replica lifetime, held stream): replica node and incarnation, stream origin
 and journal, `owed_tail`, `through`, `received`, `first_hole`,
 `frames_behind`, `bytes_behind`, `state` (UNKNOWN, BEHIND, CURRENT, HOLE,
