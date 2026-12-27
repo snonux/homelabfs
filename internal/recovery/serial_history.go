@@ -19,8 +19,8 @@ type SerialFrontiers struct {
 // SerialHistory covers the first reconciliation of one remote origin
 // under continuous A. The caller supplies the complete synced journal
 // from position one, plus every other durable assertion known to A. This
-// path has no prior seals, trim, owner writes, transactions or other
-// origins' grants. A report cannot establish continuity or publication.
+// path has no prior seals, trim, owner writes or transactions. A report
+// cannot establish continuity or publication.
 type SerialHistory struct {
 	Authority  record.NormalAuthority
 	Stream     record.OriginStream
@@ -29,6 +29,10 @@ type SerialHistory struct {
 	Frontiers  *SerialFrontiers
 	Frames     []Frame
 	Assertions []segment.DurableAssertion
+	// Partner optionally supplies B's entire original stream as retained
+	// by A, in position order. Only fully published B and C histories
+	// can use it. Nil preserves the single-origin restriction.
+	Partner []Frame
 }
 
 // Reconcile derives grant decisions from the bytes A would have to
@@ -55,7 +59,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	}
 	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Assertions: slices.Clone(h.Assertions),
 		RetainedFrames: make(map[record.NormalRef][]byte)}
-	b := serialBuilder{l: &l, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
+	b := serialBuilder{l: &l, partner: h.Partner, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {
 		if reason == "ledger-scope" {
 			return stop(Waiting, reason)
@@ -64,6 +68,13 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	}
 	if l.IssuedThrough != b.front.Issued || !sameSelected(b.published, b.front.Published) {
 		return stop(Quarantined, "ledger-frontiers")
+	}
+	if h.Partner != nil {
+		old, ok := b.oldLedger(s)
+		if !ok {
+			return stop(Quarantined, "ledger-partner")
+		}
+		l = old
 	}
 	out := Reconcile(l, s)
 	if out.Hold == Running && !b.matches(h.Frames, s) {
@@ -79,11 +90,17 @@ func (h SerialHistory) fits(s Submission) bool {
 		return false
 	}
 	left, room := 4096-len(h.Frames), 64<<20
-	for _, f := range h.Frames {
-		if len(f.Raw) > room {
-			return false
+	if len(h.Partner) > left {
+		return false
+	}
+	left -= len(h.Partner)
+	for _, frames := range [][]Frame{h.Frames, h.Partner} {
+		for _, f := range frames {
+			if len(f.Raw) > room {
+				return false
+			}
+			room -= len(f.Raw)
 		}
-		room -= len(f.Raw)
 	}
 	for _, r := range s.Reports {
 		if len(r.Prior) != 0 || len(r.Frames) > left || len(r.Raw) > room {
@@ -102,6 +119,7 @@ func (h SerialHistory) fits(s Submission) bool {
 }
 
 type serialBuilder struct {
+	partner   []Frame
 	l         *Ledger
 	hash      record.Hash
 	front     SerialFrontiers
@@ -133,7 +151,7 @@ func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string 
 		}
 		switch p := r.Payload.(type) {
 		case record.NormalGrant:
-			if p.OriginLaunch != b.l.Old {
+			if p.OriginLaunch != b.l.Old && (b.partner == nil || p.OriginLaunch != b.l.Authority.OwnerPartner) {
 				return "ledger-scope"
 			}
 			if !b.grant(ref, r.Operation, p) {
@@ -182,14 +200,14 @@ func (b *serialBuilder) accept(f Frame, op record.UUID, p record.MemoryAcceptanc
 		}
 		c.prepared = f.Ref
 	case 2:
-		if g.Choice != nil || p.Target.Creator != l.Old {
+		if g.Choice != nil || p.Target.Creator != c.grant.OriginLaunch {
 			return false
 		}
 		c.accepted = f.Ref
 		c.choice = p.Target
 		g.Choice = &p.Target
 	case 3:
-		if c.selection == nil || g.ResultProtected == Yes || p.Target.Creator != l.Old || p.Target.Sequence <= g.Choice.Sequence {
+		if c.selection == nil || g.ResultProtected == Yes || p.Target.Creator != c.grant.OriginLaunch || p.Target.Sequence <= g.Choice.Sequence {
 			return false
 		}
 		g.ResultProtected = Yes
@@ -226,6 +244,9 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 	graph := record.NormalRecovery{Authority: b.l.Authority, IssuedThrough: b.l.IssuedThrough, Selected: b.published}
 	frames := make(map[record.NormalRef][]byte)
 	for _, f := range own {
+		frames[f.Ref] = f.Raw
+	}
+	for _, f := range b.partner {
 		frames[f.Ref] = f.Raw
 	}
 	for _, r := range s.Reports {

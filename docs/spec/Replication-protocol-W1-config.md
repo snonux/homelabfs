@@ -445,9 +445,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     A follows Last links through proposed reports to the actual prefix.
     Only reports on disk count. Even a clean end must cover all known
     durable lengths (T2). This cannot prove completeness of witnesses.
-    On first restart `SerialHistory.Reconcile` checks continuous A and one remote
-    origin together (4096 frames, 64 MiB). Require every frame through Last, no
-    previous seal or trim. Only tests exercise nonempty origin installation.
+    `SerialHistory.Reconcile` checks continuous A and C from frame one, no prior
+    seal or trim. Tests can include B's full stream if both origins published every
+    slot. Joint limit 4096 frames, 64 MiB. Only C's grants and acceptances enter its seal.
     Under A's right and stream lock, `firstSerialSeal` checks the next position,
     issued frontier, visible cut and unretired frames, then syncs and reads back
     the seal. A later error can leave it on disk. A lost reply requires continuous
