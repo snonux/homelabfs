@@ -111,7 +111,7 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 	var configs [3]Config
 	var members cluster.Config
 	for i, name := range names {
-		c, err := loadStatusConfig(ctx, name)
+		c, err := withSockets(loadStatusConfig(ctx, name))
 		if err != nil {
 			return zero, err
 		}

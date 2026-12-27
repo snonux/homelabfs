@@ -72,7 +72,7 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 // own host. What the nodes must share is left to the reader of the three files.
 func identifyFirst(ctx context.Context, name, dst string) (firstIdentity, error) {
 	var zero firstIdentity
-	c, err := loadStatusConfig(ctx, name)
+	c, err := withSockets(loadStatusConfig(ctx, name))
 	if err != nil {
 		return zero, err
 	}
