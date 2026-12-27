@@ -910,8 +910,13 @@ def run_cases(lab, names):
 
 
 def tidy(lab):
-    """After somebody has looked at a failure: the normal end of all pods, so that the next run can begin."""
+    """After somebody has looked at a failure: the operator's SIGHUP where a supervisor refuses, and the normal end of
+    all pods, so that the next run can begin."""
     c = Case(lab, 'tidy', lab.dir / 'runs' / time.strftime('tidy-%Y%m%dT%H%M%SZ', time.gmtime()))
+    for w in WORKERS:
+        for v in lab.volumes.values():
+            if c.supervisor_states(w, v)[-1:] == ['refusing']:
+                c.hangup(w, v)
     end_pods(c)
     wrong = wait_clean(c, 600)
     c.step(wrong or 'clean')

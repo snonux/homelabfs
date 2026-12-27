@@ -593,6 +593,14 @@ class Runs(Offline):
         self.assertEqual(words, ['PASS'] * 6 + ['FAIL'] + ['SKIP'] * 10)
         self.assertIn('total: 6 PASS, 1 FAIL, 10 SKIP, 0 UNTESTED, of 17 cases', text)
 
+    def test_tidy_says_when_something_is_left(self):
+        for wrong, code in (('', 0), ('a mount is left', 1)):
+            with mock.patch.object(cases, 'end_pods') as end, mock.patch.object(cases, 'wait_clean', return_value=wrong), mock.patch.object(self.lab, 'supervisor', side_effect=lambda h, v: [{'supervisor': 'refusing' if v.name == 'rwo-b' else 'serving'}]), \
+                    mock.patch.object(cases.Case, 'hangup') as up, mock.patch('builtins.print'), mock.patch('time.strftime', return_value=f't{code}'):
+                self.assertEqual(cases.tidy(self.lab), code)
+            self.assertEqual([x.args[1].name for x in up.call_args_list], ['rwo-b'] * 2)
+            end.assert_called_once()
+
     def test_only_all_passes_are_a_success(self):
         self.assertEqual(self.run_them({}), 0)
 
