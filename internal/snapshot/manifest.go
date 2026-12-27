@@ -245,13 +245,34 @@ func validateStorage(e StorageEntry) error {
 	return nil
 }
 
+// EncodeStorageEntry validates the entry and returns its canonical bytes.
+func EncodeStorageEntry(e StorageEntry) ([]byte, error) {
+	if err := validateStorage(e); err != nil {
+		return nil, err
+	}
+	return canonical(e)
+}
+
+// DecodeStorageEntry accepts only exact canonical entry bytes.
+func DecodeStorageEntry(b []byte) (StorageEntry, error) {
+	var e StorageEntry
+	if err := strictDecode(b, &e); err != nil {
+		return StorageEntry{}, err
+	}
+	again, err := EncodeStorageEntry(e)
+	if err != nil {
+		return StorageEntry{}, err
+	}
+	if !bytes.Equal(again, b) {
+		return StorageEntry{}, bad("noncanonical storage entry")
+	}
+	return e, nil
+}
+
 // StorageEntryDigest is the SHA-256 of the entry's canonical bytes, the
 // value a hold-ack carries as entry_sha256.
 func StorageEntryDigest(e StorageEntry) ([32]byte, error) {
-	if err := validateStorage(e); err != nil {
-		return [32]byte{}, err
-	}
-	b, err := canonical(e)
+	b, err := EncodeStorageEntry(e)
 	if err != nil {
 		return [32]byte{}, err
 	}

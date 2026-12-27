@@ -75,15 +75,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5c on `main`, 5d (the handoff after a run, `ExportTransfer`) built with small tests; no caller. No daemon sets `runs`.
-- Next: The mixed capture of a chain with A's own work, which lacks B's acceptances (they are only in RAM); then the proof of a checkpoint of a later authority. Both before a daemon hands over or trims a mixed chain. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, and the mixed capture of a chain with A's own work; no caller. No daemon sets `runs`.
+- Next: The proof of a checkpoint of a later authority, before a daemon hands over or trims a mixed chain. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
 [notes](docs/todo-notes/9b5.md)
 
-- State: Started. Coordinated captures and the refusal while held are tested; the holds are fixtures.
-- Next: Real acknowledgement by the storage, then wire it behind its off-by-default key.
+- State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
+- Next: The checkpoint producer in `replication-serve`, behind its own off-by-default key; until then A refuses every barrier. It needs the open points under "FromCatchUp" in [the producer's spec](docs/spec/Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 

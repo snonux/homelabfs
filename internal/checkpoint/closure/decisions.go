@@ -8,14 +8,15 @@ import (
 )
 
 // RuleDecisions: a transaction ref (kinds 40-53) without the typed graph, a
-// typed graph that record.VerifyTxnGraph refuses or that is of another
+// typed graph that record.VerifyJournalTxnGraph refuses or that is of another
 // authority, or Decisions that are not exactly the selected phase grants of
 // the open transactions at K.
 const RuleDecisions Rule = "decisions"
 
 // TxnGraph is the typed transaction graph of the committed view: the only
 // input through which a manifest may name transaction frames (task SN24).
-// Verify runs record.VerifyTxnGraph on it; like every graph check that
+// Verify runs record.VerifyJournalTxnGraph on it, since a view of journals
+// lacks what B accepted in RAM for A's own work. Like every graph check it
 // proves byte-graph consistency only.
 type TxnGraph struct {
 	Recovery record.NormalRecovery
@@ -110,7 +111,7 @@ func transactionRefs(m record.ClosureCheckpoint) []record.NormalRef {
 
 // checkTransactions admits transaction frames only through the typed graph:
 // without it any transaction ref is refused; with it the graph must be of
-// the manifest's authority and pass VerifyTxnGraph, every transaction ref
+// the manifest's authority and pass VerifyJournalTxnGraph, every transaction ref
 // must be one of its frames, and Decisions must equal Decisions(graph, K)
 // and lie inside the listed source cuts.
 func checkTransactions(m record.ClosureCheckpoint, cuts sourceIndex, g *TxnGraph) error {
@@ -124,7 +125,7 @@ func checkTransactions(m record.ClosureCheckpoint, cuts sourceIndex, g *TxnGraph
 	if h, err := record.NormalAuthorityHash(g.Recovery.Authority); err != nil || h != m.Authority {
 		return refuse(RuleDecisions, "typed graph is not of the manifest's authority")
 	}
-	if err := record.VerifyTxnGraph(g.Recovery, g.Frames); err != nil {
+	if err := record.VerifyJournalTxnGraph(g.Recovery, g.Frames); err != nil {
 		return refuse(RuleDecisions, "typed graph: %v", err)
 	}
 	for _, r := range refs {
