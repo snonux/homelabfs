@@ -32,6 +32,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if args[0] == "authority-install" {
 		return runAuthorityInstall(ctx, args[1:], stdout, stderr)
 	}
+	if args[0] == "authority-first" {
+		return runAuthorityFirst(ctx, args[1:], stdout, stderr)
+	}
 	if args[0] == "authority-replace" { // switched off (authorityReplaceOn)
 		return runAuthorityReplace(ctx, args[1:], stdout, stderr)
 	}
