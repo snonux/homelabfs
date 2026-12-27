@@ -51,10 +51,11 @@ type serveOptions struct {
 	versionGate bool
 	// orderLaunches enables local restart ordering from the first launch.
 	// restartPort selects the separate recovery listener on ordered launches.
-	formationDir  string // explicit first-start exchange only
-	orderLaunches bool
-	restartPort   int
-	activations   normalnode.ActivationReader // in-process coordination fixture only
+	formationDir    string // explicit first-start exchange only
+	orderLaunches   bool
+	restartPort     int
+	orderedRequests bool                        // internal requests on fresh unmounted test replicas only
+	activations     normalnode.ActivationReader // in-process coordination fixture only
 	// Test substitute for the kernel boot ID on ordered launches only.
 	replicaBoot func() string
 	// etcdWatch is the pause between two rounds of the etcd watch
@@ -218,6 +219,9 @@ func (opts *serveOptions) checkStart(c Config) error {
 	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
 		return errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
+	if opts.orderedRequests && (opts.formationDir == "" || opts.activations == nil || opts.grants == nil) {
+		return errors.New("ordered requests require an in-process first formation")
+	}
 	if opts.formationDir != "" {
 		return checkFormationDir(c, *opts)
 	}
@@ -308,6 +312,12 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	r := serveReplication(c, s.roles, s.grantSource())
 	r.OrderedReplica = s.opts.restartPort != 0 && r.Promises != nil
+	if s.opts.orderedRequests {
+		volume, _ := fsapi.ParseUUID(c.VolumeID) // checked by loadConfig
+		clientRoles(r.Roles, s.registry.Cluster())
+		r.Roles.ExactRequests = true
+		r.Carrier.Planner = normalnode.InternalPlanner(volume, r.Roles.PermissionView)
+	}
 	if r.Client != nil {
 		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
 		s.clientCheckpoints(r.Client.Checkpoints)
