@@ -33,15 +33,15 @@ only for V1, the moved volume.
 | Admission into S with no serving rights; D pending holds nothing | `AdmitReserve`, `Quiesce`, `Advance` (I8, I3 at A, B, D), `I4` adds D to S and binds D's stream; `Write` needs `o \in act.S` |
 | Plan preconditions: D in S, X in R(v), X not A or B, D not in R(v), \|R\| kept | `PlaceReserve` |
 | One live attempt per closure; plans refused, never merged | `Free` (`live = {}`), the RC10 reservation `maxE` |
-| Catch-up into private staging; staging is no recovery source | `Stage`, `Sync`, `Source` (only origins, members of the activated R, B's RAM) |
+| Catch-up into private staging; staging is no recovery source | `Stage`, `Sync`, `Source` (only origins, members of the activated R, the RAM of a living A or B) |
 | I6: the INTENT is the point of no return, A stops new grants, b = last published slot | `AskI6`, `CloseGate`, `Quiesce` (the answer); only a `V1` reopens the gate |
 | An attempt may end before the INTENT | `End`, which costs one of `Faults` |
-| A superseder with a living A runs its own I6 and takes its own cut | `TakeGate`, `Cut` |
+| `PARTNER` and a re-install run their own I6 and take their own cut | `TakeGate`, `Cut` |
 | The predecessor is the authority activated under the reservation (`D5`) | `Preds` |
 | Readiness: D's current-incarnation durable receipt through b | `Ready`, `Holds`; a new D incarnation `Void`s readiness |
 | Commit point I4: one etcd activation whose epoch exceeds the old | `I4`, `acts` |
 | Fenced switch: X's replica role ends at I4, bytes kept until release | `Deliver` accepts a receipt only from the activated R(V1) and stamps it with that epoch (`h.rcpt`), checked by `FenceSafety`; `Release` only with no live attempt and never X's own origin fragments |
-| Crash path and `PARTNER` take priority: end before I6, supersede after | `CrashReserve`, `PartnerReserve` (`Supersede`: higher epoch, gate closed, own `V1`) |
+| Crash path and `PARTNER` take priority: end before I6, supersede after | `CrashReserve`, `PartnerReserve` (`Supersede`: higher epoch, own `V1`; the crash path shuts the gate at once) |
 | Re-install of a move or an admission past the INTENT, D lost or well | `ReinstallReserve` (R and S unchanged, A and B only); with D well it costs one of `Faults` |
 | Pair from the installed R of every member; no arbitrary pair | `PairPool = Eligible`; `Wait` when no eligible live pair exists |
 | kz3 handoff refused while an attempt is live and to a node not in every R | `Handoff` (atomic, one per run) |
@@ -143,6 +143,7 @@ file's history.
 | PlacementLiveMove | 25,426 | 13,227 | 27 | 0 | 4.083 |
 | PlacementMove | 12,339,312 | 4,066,450 | 41 | 0 | 199.073 |
 | PlacementPair | 436,618 | 194,770 | 38 | 0 | 10.002 |
+| PlacementRace | 137,264,178 | 47,178,360 | 50 | 0 | 1098.04 |
 | PlacementTwo | 421,349 | 232,188 | 37 | 0 | 12.321 |
 | PlacementNegativeDropOrigin | 595,786 | 176,374 | 11 | 12 | 7.805 |
 | PlacementNegativeEmptyD | 1,022,739 | 290,515 | 13 | 12 | 12.721 |
@@ -218,7 +219,8 @@ Decided 2026-12-13 under the owner's delegation; the owner may override.
 - The re-install's "only past the INTENT" guard is not checked: an earlier one
   collapses to states that the crash and partner paths reach anyway.
 - "Staging is no recovery source" (`Source`) is structural only. With
-  `Source == TRUE` the Race graph is identical: the fault bound always leaves
+  `Source == TRUE` the Race graph was identical on the module of 2026-12-13
+  (not repeated since): the fault bound always leaves
   a live origin, replica or B-RAM source, and `PairInstall` copies the whole
   cut, so no reachable state has D's staging as the only copy.
 - That a superseder keeps the gate shut until its own I6 is not checked, and
@@ -238,4 +240,5 @@ Decided 2026-12-13 under the owner's delegation; the owner may override.
   before D is a replica and only when D holds no unique origin fragment.
 - One closure, one moved replica per transition, at most one handoff. No
   replication-factor change, no removal from S, no emergency-mode move, no
-  liveness and no byte format (EM20).
+  byte format (EM20), and no liveness but `GateReopens` (the comment at the top
+  of the module still says "no liveness").
