@@ -74,7 +74,15 @@ class Wire:
     def inside(self, kind):
         """The calls that count: begun by the server, no answer before the kill, and sent again with the same XID. One that
         waited behind another counts only if it had been carried out all the same: its answer was written and never sent."""
-        return [a for a in self.again if a['kind'] == kind and (a['was'] == 'begun' or a['was'] == 'behind' and a['done'] in ('yes', 'half'))]
+        never = self.out_of_order()
+        return [a for a in self.again if a['kind'] == kind and a not in never and (a['was'] == 'begun' or a['was'] == 'behind' and a['done'] in ('yes', 'half'))]
+
+    def out_of_order(self):
+        """Calls that seem to have been carried out, although an older one that waited was not. The server works on a connection
+        in order, and Rocky has one, so it never had them: "no such file" then says that the file was lost, not that rm worked."""
+        waited = sorted((a for a in self.again if a['was'] in ('begun', 'behind')), key=lambda a: float(a['at']))
+        undone = next((i for i, a in enumerate(waited) if a['done'] == 'no'), len(waited))
+        return [a for a in waited[undone:] if a['done'] in ('yes', 'half')]
 
     def waited(self, kind):
         return sum(a['kind'] == kind and a['was'] == 'behind' for a in self.again) - sum(a['was'] == 'behind' for a in self.inside(kind))
@@ -154,11 +162,14 @@ def as_the_spec_says(kind, burst, wire):
             continue
         if a['done'] == 'half':
             want[a['name'], 'EEXIST'] += 1
-            yield '%s: %s got "exists" for its own O_EXCL file: made before the kill, but without its verifier' % (wire.label, a['name'])
+            yield '%s: %s got "exists" for its own O_EXCL file: it was there, but not as the one of this call' % (wire.label, a['name'])
         elif a['status'] not in ANSWERS[kind]:
             yield '%s: %s %s, sent again, was answered with %s' % (wire.label, kind, a['name'], a['status'])
         elif ANSWERS[kind][a['status']]:
             want[a['name'], ANSWERS[kind][a['status']]] += 1
+    for a in wire.out_of_order():
+        if a['kind'] == kind:
+            yield '%s: %s of %s was answered with %s, but a call before it had not been carried out, so this one had not either' % (wire.label, kind, a['name'], a['status'])
     said = Counter(o[1:] for o in burst.odd + burst.first if o[0] == kind)
     for name, word in sorted(said - want):
         yield '%s: %s of %s got %s, and the wire does not say why' % (burst.label, kind, name, word)
@@ -205,7 +216,7 @@ def verdict_of(kind, wires, wrong):
         facts.append('%d of them had been carried out' % done + ('' if done else ': WHAT A REPEATED ONE GETS IS NOT SHOWN'))
     half = sum(a['done'] == 'half' for a in calls)
     if half:
-        facts.append('%d by half: the file was there, its verifier not (createExclusive in internal/nfsfront/durability.go)' % half)
+        facts.append('%d by half: the file was there, and not as its own (a server of before task 8m5 stored the verifier later)' % half)
     seen = sum(bool(ANSWERS[kind].get(a['status'])) for w in wires for a in w.again if a['kind'] == kind)
     if kind not in ('fsync', 'excl'):
         facts.append('%s %d times' % (SAYS[kind], seen))

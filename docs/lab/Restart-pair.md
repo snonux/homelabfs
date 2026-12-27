@@ -119,7 +119,7 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 
 [The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. The first whole run on the pair, `r3` of 2026-12-26, was a FAIL of `O_EXCL` (below). 40 kills. At each one
 12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 2 with `O_EXCL`, 2 with `mkdir`, 3 that `rm` files, 3 with `mv`.
-The files for `rm` are made after the kill before, 4 for each writer; then it makes one for each `rm`. In `r3` it made each one itself, and mostly waited for that. **So each kill is a kill under all five kinds**, which is why 40 are enough and the run is short.
+The files for `rm` are made after the kill before, 4 for each writer; then it makes one for each `rm`. In `r3` it made each one itself, and mostly waited for that. **So each kill is a kill under all five kinds**, which keeps the run short; but it comes inside one call of one kind, so [several runs](#k2-over-several-runs) are needed.
 
 | Turn | |
 |---|---|
@@ -131,8 +131,10 @@ The files for `rm` are made after the kill before, 4 for each writer; then it ma
 **A call counts only if** the server had begun it before the time read just before SIGKILL, no answer to it is in the capture, and the same call came again with the same XID on a
 later connection. The server reads the calls of one connection one after the other, and Rocky has one connection. So **at most one call is hit at a kill**: the oldest without an answer, of whatever
 procedure. One that waited behind it counts only if it had been carried out all the same: then its answer was written and never sent. The table says how many waited. A call of a connection that had ended before the kill does not count. `CREATE` counts only in its exclusive form, for `fsync` a `WRITE` or a `COMMIT`. **Whether it had been carried out** is told by the server's second answer: "exists" for
-`MKDIR`, "no such file" for `REMOVE` and `RENAME`, and for `CREATE` a file whose change time is before the kill. For `fsync` nobody can tell. "Exists" for `CREATE` means **by half**: the file was made, its verifier not yet stored. If the server says "later" (`JUKEBOX`), the client asks again with
+`MKDIR`, "no such file" for `REMOVE` and `RENAME`, and for `CREATE` a file whose change time is before the end of the connection. For `fsync` nobody can tell. "Exists" for `CREATE` means **by half**: the file is there, and not as this call's own. If the server says "later" (`JUKEBOX`), the client asks again with
 a new XID and the same arguments, and that answer counts; but "exists" or "no such file" then does not show that it had been carried out before the kill, since the server can do a thing and then say "later".
+
+**The order must fit too:** if an older call that waited was not carried out, the server never had those behind it. "No such file" for a `rm` behind it then means that the file was lost: a FAIL.
 
 **The table has a line for K2 and one for each kind.** K2 is what every kill needs: one restart, one daemon, `restarted` and the alarm, a capture without a gap and without a dropped packet (also none at the end: the server's FIN or RST has the number of its last byte), no call that never came back,
 and writers that all wrote after it. One that had not begun before it is no fault: kills that came under no call of a kind are not counted for it, and the folders and first files that each writer makes do not count. The wire and the writers must also agree: Rocky lost its connection at the time of the kill, and as many calls of each
@@ -142,7 +144,7 @@ kind but `fsync` are on the wire as the programs made. So a call that was sent t
   `mv`, where the wire does not show that this very call had come before; any other error. Or if the volume differs from the logs: something acknowledged is not there, a name is there that should be gone,
   or a file has another inode than the program was told, so it was made twice;
 - **NOT SHOWN**, never PASS, if the run stopped before the volume was read back, if no kill came inside a call of that kind, if fewer than 20 kills came while it was being written, or, but for `fsync`, if none of the calls had been carried out: then nothing says what a repeated one gets. The run
-  then ends with `RESULT NOT SHOWN` and exit 3. It is no fault. Run it once more, with a new name; the kinds that were shown stay shown;
+  then ends with `RESULT NOT SHOWN` and exit 3. It is no fault: run it once more, with a new name, and [add the runs up](#k2-over-several-runs);
 - **PASS** else. The line has how many kills came inside a call, how many calls that were, how many of them had been carried out, and what the programs saw.
 
 **When a start comes near 120 s** the supervisor would give up and refuse. So after a SIGHUP or a gap of 60 s or more the driver makes no more kills, reads the volume back and ends the run by plan. The verdict is
@@ -167,7 +169,7 @@ python3 tools/lab/restart_pair_total.py docs/lab/results/20270101-restart-pair-r
 ```
 
 It judges each run anew, counts the kills inside a call of each kind over all of them, and says PASS (exit 0), NOT SHOWN (3: too few, or none that had been carried out) or FAIL (1). A FAIL of one run is a FAIL of the whole,
-and so is a run that stopped. Name every run that was made; one that is left out is told in the report, with the reason. Runs of two builds are refused.
+and so is a run that stopped. It prints the names of the runs, and of those of the same build that lie beside them and were not given: say in the report why one was left out. Runs of two builds are refused.
 
 ### To judge a run again
 

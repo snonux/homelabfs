@@ -38,7 +38,7 @@ KINDS = ('fsync', 'excl', 'mkdir', 'rm', 'mv')
 KIND_OF = {WRITE: 'fsync', COMMIT: 'fsync', MKDIR: 'mkdir', REMOVE: 'rm', RENAME: 'mv'}
 EXCLUSIVE = 2
 CARRIED_OUT = {'mkdir': 17, 'rm': 2, 'mv': 2}  # the answer to a repeated call that says that the first one had worked
-OWN = re.compile(r'[a-z]+-\d-\d{6}')           # what the writers call the files and folders of their rounds
+OWN = re.compile(r'[a-z]+-\d-\d{6}')           # what the writers call the files and folders of their rounds; a writer of mv only makes its first
 RECORD = re.compile(rb'([a-z]+-\d-\d{6}) ')     # how each record of the writer with fsync begins
 CTIME = 76                                     # where it is in an fattr3
 MOST = 1 << 26                                 # no record is as large: a length above it is no RPC
@@ -295,7 +295,9 @@ def second(calls, first):
     return again, answer, any(c.status == JUKEBOX and (not answer or c.at < answer.at) for c in after)
 
 
-def carried_out(call, answer, later, killed):
+def carried_out(call, answer, later, gone):
+    """gone: when the server's side of the connection ended. A file that was made after the time was read and before that
+    was still made by the killed server, and called undone it would make the calls behind it a contradiction."""
     if answer is None or call.kind == 'fsync':
         return 'unknown'  # a WRITE that is repeated looks like the first one
     if later and call.kind != 'excl' and answer.status == CARRIED_OUT[call.kind]:
@@ -303,7 +305,7 @@ def carried_out(call, answer, later, killed):
     if call.kind == 'excl':
         if answer.status == 17:
             return 'half'  # no name is used twice, so this call made the file, and the kill came before its verifier was stored
-        return 'unknown' if answer.ctime is None else 'yes' if answer.ctime < killed else 'no'
+        return 'unknown' if answer.ctime is None else 'yes' if answer.ctime < gone else 'no'
     return {CARRIED_OUT[call.kind]: 'yes', 0: 'no'}.get(answer.status, 'unknown')
 
 
@@ -321,16 +323,16 @@ def told(data, port, killed):
             if x.kind == kind:
                 of.setdefault((x.xid, x.args), x)
         before = [x for x in of.values() if x.at < killed]
-        own = sum(kind == 'fsync' or bool(OWN.fullmatch(x.name)) for x in before)
+        own = sum(kind == 'fsync' or bool(OWN.fullmatch(x.name)) and not (kind == 'excl' and x.name.startswith('mv-')) for x in before)
         lines.append('CALLS %s before %d after %d later %d own %d' % (kind, len(before), len(of) - len(before), len(later), own))
     copies = {}
     for x in ours:
         if x.at < killed:
             copies.setdefault((x.xid, x.args), []).append(x)
-    return '\n'.join(lines + [line for some in copies.values() for line in fate(c.calls, some, killed)]) + '\n'
+    return '\n'.join(lines + [line for some in copies.values() for line in fate(c.calls, some, killed, killed if closed is None else closed)]) + '\n'
 
 
-def fate(calls, copies, killed):
+def fate(calls, copies, killed, gone):
     """The line of a call that came before the kill, for the last time that it did, or none if nothing happened to it."""
     first, last = copies[0], copies[-1]
     done_before = len(copies) > 1 and last.answered is not None  # lost with an earlier connection, and answered before this kill
@@ -338,6 +340,6 @@ def fate(calls, copies, killed):
     words = '%s %s %s %08x %.6f' % (last.kind, NAMES[last.proc], last.name, last.xid, last.at - killed)
     if again:
         yield 'AGAIN %s %s %s %s %s' % (words, 'earlier' if done_before else last.was, 'none' if answer is None else answer.status,
-                                        carried_out(last, answer, later, killed), 'later' if later else '-')
+                                        carried_out(last, answer, later, gone), 'later' if later else '-')
     elif last.answered is None:
         yield 'LOST ' + words

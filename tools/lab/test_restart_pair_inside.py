@@ -265,8 +265,9 @@ class Played(World):
 
     MADE = {'fsync': 8, 'excl': 19, 'mkdir': 21, 'rm': 6, 'mv': 9}  # by twelve writers with four calls each
 
-    def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv'), says=True, starts=lambda n: 3):
+    def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv'), says=True, starts=lambda n: 3, order=inside.KINDS):
         super().__init__(fault)
+        self.order = order  # in which the calls wait: one that was not carried out must be behind those that were
         self.hit, self.carried, self.wrote, self.lock = hit, carried, threading.Event(), threading.Lock()
         self.odd, self.n, self.says, self.starts, self.arms = [], 0, says, starts, 0
 
@@ -311,7 +312,7 @@ class Played(World):
     def net(self):
         net, killed = Net(), self.gaps[-1][0]
         net.connect(killed - 9)
-        for i, kind in enumerate(inside.KINDS):
+        for i, kind in enumerate(self.order):
             name = ('sync' if kind == 'fsync' else kind) + '-1-000001'
             for n in range(self.MADE[kind] - (kind in self.hit)):
                 net.call(killed - 1, 1000 * i + n, kind, '%s-9-%06d' % (kind, n))
@@ -320,7 +321,7 @@ class Played(World):
                 net.call(killed - 0.5, 90000 + i, kind, name)
         net.packet(killed + 0.01, False, 4)
         net.connect(killed + 3, (9, 9))
-        for i, kind in enumerate(inside.KINDS):
+        for i, kind in enumerate(self.order):
             if kind in self.hit:
                 name = ('sync' if kind == 'fsync' else kind) + '-1-000001'
                 done = kind in self.carried
@@ -386,7 +387,7 @@ class Judged(unittest.TestCase):
 
     def test_a_kind_that_no_kill_hit_is_not_shown(self):
         """Never PASS, whatever else was right; and too few kills under a kind are not enough either."""
-        run = run_of(type(self), hit=('fsync', 'excl', 'rm', 'mv'), carried=('excl', 'mv'))
+        run = run_of(type(self), hit=('fsync', 'excl', 'rm', 'mv'), carried=('excl', 'mv'), order=('fsync', 'excl', 'mv', 'mkdir', 'rm'))
         self.assertEqual(run.go(), 3, run.said)
         self.assertIn('RESULT NOT SHOWN %s: K2 mkdir, K2 rm; no FAIL' % RUN, run.said)
         found = verdict.judge(run.evidence)
@@ -692,7 +693,7 @@ class Writers(unittest.TestCase):
         net.answer(1003.2, 1, 17)
         said = list(inside.as_the_spec_says('excl', burst, inside.Wire('x', '\n'.join(net.told()))))
         self.assertEqual(len(said), 1, said)
-        self.assertIn('without its verifier', said[0])
+        self.assertIn('not as the one of this call', said[0])
 
     def test_burst_without_a_kill_stops(self):
         with mock.patch.object(rocky, 'connected', lambda _: True), mock.patch.object(rocky, 'OPS', 3), self.assertRaisesRegex(rocky.Stop, 'no kill came'):

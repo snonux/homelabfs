@@ -45,13 +45,15 @@ class Together(unittest.TestCase):
         return status, out.getvalue()
 
     def test_runs_that_have_too_few_each(self):
-        two = [self.named(self.short, n) for n in (1, 2)]
+        other = author.run_of(type(self), starts=lambda n: 61 if n == 11 else 3)
+        other.go()
+        two = [self.named(self.short, 1), self.named(other, 2)]
         self.assertEqual(self.ask(two[0])[0], 3)
         status, said = self.ask(*two)
         self.assertEqual(status, 0, said)
-        self.assertIn('2 runs, 24 kills', said)
-        self.assertIn('| mkdir | PASS | 24 | 24 | - |', said)
-        self.assertIn('| fsync | PASS | 24 | nobody can tell | - |', said)
+        self.assertIn('2 runs, 23 kills', said)
+        self.assertIn('| mkdir | PASS | 23 | 23 | - |', said)
+        self.assertIn('| fsync | PASS | 23 | nobody can tell | - |', said)
 
     def test_a_pass_of_one_run_is_not_enough(self):
         """The judge says PASS for a kind with one kill inside; 19 are still too few here, and 20 are not."""
@@ -84,6 +86,13 @@ class Together(unittest.TestCase):
         status, said = self.ask(self.named(self.long, 1), self.named(stopped, 2))
         self.assertEqual(status, 1)
         self.assertEqual(said.count('| FAIL |'), len(inside.KINDS), said)
+
+    def test_a_run_beside_them_that_was_not_named(self):
+        for n, run in ((1, self.long), (2, self.short), (3, self.short)):
+            shutil.copytree(self.named(run, n), self.t / 'beside' / str(n))
+        (self.t / 'beside/none').mkdir()
+        self.assertRegex(self.ask(str(self.t / 'beside/1'), str(self.t / 'beside/2'))[1], r'LEFT OUT, .*: \S+-r3\n')
+        self.assertNotIn('LEFT OUT', self.ask(self.named(self.long, 1))[1])
 
     def test_what_does_not_fit_together(self):
         one = self.named(self.long, 1)

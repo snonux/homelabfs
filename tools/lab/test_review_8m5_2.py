@@ -1,12 +1,12 @@
 """Attacks of the second look at 8m5 (K2, kills that land inside a call, and its total over several runs) on 589e9fa8.
 
-A test with expectedFailure shows an open finding of docs/reviews/20261227-8m5-second-look.md; its name begins with
-the finding. Once that is cured it is an "unexpected success": then the decorator goes. The others are attacks that failed.
+A test whose name begins with d1 to d3 or small showed that finding of docs/reviews/20261227-8m5-second-look.md; all are
+cured, so it passes now. The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5_2.py' -v
 """
 from pathlib import Path
-from unittest import expectedFailure, mock
+from unittest import mock
 import contextlib
 import io
 import os
@@ -52,12 +52,10 @@ def ask(*directories):
 class Order(unittest.TestCase):
     """The server reads the calls of a connection one after the other, so one behind was not carried out before the one ahead."""
 
-    @expectedFailure
     def test_d1_carried_out_behind_one_that_was_not(self):
         """"No such file" for the rm behind a mkdir that was not carried out: the server never had the rm, so its file was lost."""
         self.assertEqual(two_waiting(('mkdir', 0), ('rm', 2)).inside('rm'), [])
 
-    @expectedFailure
     def test_d1_a_run_of_it_and_the_total_say_pass(self):
         """At each of 40 kills an acknowledged file is lost before its rm; the evidence shows it, and rm is a PASS with 40 of 20."""
         run = author.run_of(type(self), hit=('mkdir', 'rm'), carried=('rm',))
@@ -102,7 +100,6 @@ class Order(unittest.TestCase):
         net.answer(1003.2, 0xabc, 0)
         self.assertEqual(told_of(net).inside('fsync'), [])
 
-    @expectedFailure
     def test_small_the_first_file_of_mv_is_a_kill_under_excl(self):
         """The sheet: "the folders and first files that each writer makes do not count". This one has a name like a round's."""
         net = Net()
@@ -131,7 +128,6 @@ class Total(unittest.TestCase):
             path.write_text(path.read_text().replace(RUN, RUN.rsplit('-', 1)[0] + '-r%d' % n))
         return to
 
-    @expectedFailure
     def test_d2_a_run_that_stopped_at_its_end(self):
         """"end" finds a process in the jail that nobody knows: the driver says RESULT STOP and 1, and the total PASS and 0."""
         run = author.run_of(type(self), fault={'end': lambda lines: (1, ['LEFT 77 /bin/homelabfs nfs-serve', *lines])})
@@ -139,13 +135,11 @@ class Total(unittest.TestCase):
         self.assertIn('RESULT STOP', run.said)
         self.assertEqual(ask(run.evidence)[0], 1)
 
-    @expectedFailure
     def test_d3_the_table_says_which_runs(self):
         """r2 is left out, by mistake or because it was a FAIL: the table must let a reader see that."""
-        said = ask(self.named(self.long, 1), self.named(self.long, 3))[1]
+        said = ask(self.named(self.long, 1), self.named(self.short, 3))[1]
         self.assertRegex(said, r'-r1\b.*-r3\b')
 
-    @expectedFailure
     def test_small_the_same_kills_under_another_name(self):
         """12 kills, twice: the times of all kills are the same, so it is one run, and 12 are not 20."""
         self.assertNotEqual(ask(self.named(self.short, 1), self.named(self.short, 2))[0], 0)
