@@ -94,6 +94,8 @@ older test instructions in tasks and prompts:
   not the whole suite.
   This includes storage-critical changes; those keep their independent review.
 - Review: the reviewer's own attacks; do not repeat the author's runs.
+- Batch the runs (Paul, 2026-12-27): about one test run for ten changes. Until then
+  only the new tests of a change; the quick set runs once over the whole batch.
 - After every 10 merges: the full race suite once. Collect all failures, fix them
   together, find the cause with `git bisect --first-parent`.
   While it runs, go on with the next changes in separate branches; merges to
