@@ -43,6 +43,10 @@ Paul can paste this into a new session:
   of `TODO.md`, with the date and the commit.
 - The EC2 test machine is deleted. Scripts called `hfsb`, `hfsb-push`,
   `fullsuite.sh` or "on EC2" in older notes are replaced by `tools/cloud/`.
+- The branches are cleaned up. The ones worth keeping are listed in
+  [Handoff state](Handoff-state.md); every other one is in the history of
+  `archive/branches-20261227`. `docs/todo-notes/branches.md` says how to read a
+  report that an old note names, such as "REVIEW-cc5.md on cc5-review-1".
 - Claude may start VMs in its own environment, Linux and FreeBSD, to test (Paul,
   2026-12-27). That is not the lab, so the lab's rules on windows do not apply
   to them.

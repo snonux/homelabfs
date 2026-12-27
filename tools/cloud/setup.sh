@@ -13,7 +13,7 @@ packages() {
 	if command -v apt-get >/dev/null; then
 		as_root apt-get update -q
 		as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-			git gcc libc6-dev libssl-dev make python3 shellcheck strace dash tmux rsync jq curl xz-utils \
+			ca-certificates git gcc libc6-dev libssl-dev make python3 shellcheck strace dash tmux rsync jq curl xz-utils \
 			nfs-common nftables iproute2 util-linux procps psmisc socat fuse3 openssh-client \
 			qemu-system-x86 qemu-utils genisoimage prometheus golang-go
 	else

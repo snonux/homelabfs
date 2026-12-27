@@ -10,13 +10,21 @@
 Kept by the observer session; driven by worker/reviewer completion events, checked
 every 30 minutes during an active lab window and less often otherwise; committed
 when it changes.
-Last update: 2026-12-26 08:15Z (about six lines of work in parallel). Sources:
+Last update: 2026-12-27 10:35Z, at the handover to the cloud ([Start here](Cloud-handoff.md)). Sources:
 README, `docs/Direction.md`, the run records, task notes and git. Run results
 are as recorded there, not re-verified by the observer. For r8 the observer also
 read the step results in the operator's logs, and for the gate r9 it counted the verdicts. Parts not named in the newest Check
 log row still describe 2026-12-20.
 
 ## Verdict
+
+**Handover (Paul, 2026-12-27):** the project goes on in a cloud environment from this
+repository alone; the open tasks are in [TODO.md](../TODO.md). About 100 merges since
+noon of 12-26 brought much of client access, restart and resync between servers (`9d5`,
+`hb5`), all off by default and proven in tests with real connections only. The last full
+suite was green on `43ebcad4`; the merges after it had smaller checks. **What is still
+missing for all to see: three servers as normal programs that serve one client.** That is
+milestone M1 and comes first.
 
 **Change of course (Paul, 2026-12-17): the way into the VM moves from 9p with a
 custom kernel to a [local NFS mount](NFS-guest-path.md) with the stock kernel.
@@ -71,9 +79,9 @@ This gives up finished 9p work to avoid more of it.**
 
 ## Overall estimate
 
-About **47%** of the whole project, give or take 10 points. This is the
+About **49%** of the whole project, give or take 10 points. This is the
 observer's judgement, not a measurement. Raised to 43% on 2026-12-23 (guest gate), to 44%
-on 12-24, to 45% on 12-25 (power-cut tests, canary tools) and to 47% on 12-26 (rehearsal).
+on 12-24, to 45% on 12-25 (power-cut tests, canary tools) to 47% on 12-26 (rehearsal) and to 49% on 12-27 (restart with data, reads and writes in tests).
 
 | Part | Done, roughly | Why |
 |---|---|---|

@@ -115,6 +115,10 @@ completed on this stack. Repeat those checks in the new environment.
 
 ## Superseded branches and local state
 
+Later on 27 December the observer deleted all branches not listed above. Each is on
+main or in the history of `archive/branches-20261227`; `docs/todo-notes/branches.md`
+names every one with its commit.
+
 The 418 origin tips outside this code's ancestry include 364 with review in the name.
 Keep historical reviews and their tests as evidence. Many changes landed under
 other hashes. Reports, task audits, old reproductions and plan reports are archival.
