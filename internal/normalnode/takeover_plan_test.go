@@ -346,3 +346,16 @@ func TestPlanReadsStreams(t *testing.T) {
 		t.Fatalf("%+v", trimmed)
 	}
 }
+
+// Whoever has the answer of one look may begin the next one at once: a healthy disk is never
+// said to hang because the look before was a moment behind its own answer (finding 11).
+func TestPlanLookAfterLook(t *testing.T) {
+	var p planLooks
+	for i := range 20_000 {
+		out, err := p.begin(func() planDisk { return planDisk{} })
+		if err != nil {
+			t.Fatalf("look %d: %v", i, err)
+		}
+		<-out
+	}
+}

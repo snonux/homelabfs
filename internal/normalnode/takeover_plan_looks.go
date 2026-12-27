@@ -48,7 +48,11 @@ func (p *planLooks) begin(look func() planDisk) (<-chan planDisk, error) {
 	}
 	done, out := make(chan struct{}), make(chan planDisk, 1)
 	p.since, p.done = time.Now(), done
-	go func() { defer close(done); out <- look() }()
+	go func() {
+		disk := look()
+		close(done) // first: who has the answer may begin the next look at once
+		out <- disk
+	}()
 	return out, nil
 }
 
