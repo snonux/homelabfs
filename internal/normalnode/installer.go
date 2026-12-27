@@ -62,11 +62,17 @@ func installAuthorityFile(name string, authority record.NormalAuthority, syncDir
 
 // writePrivateTemp creates, fills and syncs a new 0600 file in dir.
 func writePrivateTemp(dir string, raw []byte) (string, error) {
+	return writePrivateTempAs(filepath.Join(dir, ".authority-install-"), raw, (*os.File).Sync)
+}
+
+// writePrivateTempAs is writePrivateTemp with the path before the random part of the name,
+// and with the sync, which a test can cut.
+func writePrivateTempAs(prefix string, raw []byte, sync func(*os.File) error) (string, error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", err
 	}
-	name := filepath.Join(dir, ".authority-install-"+hex.EncodeToString(suffix[:]))
+	name := prefix + hex.EncodeToString(suffix[:])
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("installed authority: %w", err)
@@ -76,7 +82,7 @@ func writePrivateTemp(dir string, raw []byte) (string, error) {
 		_, err = f.Write(raw)
 	}
 	if err == nil {
-		err = f.Sync()
+		err = sync(f)
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
