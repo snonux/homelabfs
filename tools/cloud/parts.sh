@@ -2,7 +2,12 @@
 # parts.sh PACKAGE K [GO TEST FLAG...]: one large package in K processes at once, each with a
 # TMPDIR of its own. The parts together must run exactly the names of -test.list; the line it
 # prints says how many did not. Exit 0 only if every part is green and none is missing.
+#
+# PART_LIMIT is Go's time limit for one part, for a hang only: 60m, and below 16 CPUs 6h.
+# On 4 CPUs normalnode in two parts had run a third of its tests after an hour.
 set -u
+if [ "$(nproc)" -ge 16 ]; then limit=60m; else limit=6h; fi
+limit=${PART_LIMIT:-$limit}
 p=$1 k=$2
 shift 2
 D=$(mktemp -d "${TMPDIR:-/tmp}/parts.XXXX")
@@ -15,7 +20,7 @@ run() {
 	names=$(awk -v i="$1" -v k="$k" 'NR%k==i' "$D/list" | paste -sd'|')
 	mkdir "$D/$1"
 	[ -n "$names" ] || { echo 'part exit 0' >"$D/$1.log"; return; }
-	TMPDIR=$D/$1 "$D/t" -test.v -test.count=1 -test.timeout 60m -test.run "^($names)\$" >"$D/$1.log" 2>&1
+	TMPDIR=$D/$1 "$D/t" -test.v -test.count=1 -test.timeout "$limit" -test.run "^($names)\$" >"$D/$1.log" 2>&1
 	echo "part exit $?" >>"$D/$1.log"
 }
 
