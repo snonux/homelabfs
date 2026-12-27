@@ -4,17 +4,17 @@
 > durable node lifetimes in internal/cluster. **When:** Before changing
 > cluster configuration or node identity. **Sections:** Configuration version
 > 1; Configuration version 2 (EM20 addendum); Exclusive durable local
-> lifetime; Local verification and remaining gates. This summary is not
+> lifetime, including first formation on one host, and Local verification and remaining gates. This summary is not
 > normative; the text below decides.
 
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
 a separate static JSON configuration loader, and a durable exclusive local node
 lifetime API. This is configuration and identity admission, not replication,
 serving authority, a fence, readiness, emergency admission or a normal daemon.
-The existing [local CLI configuration](Configuration.md) remains a disposable
-validation profile with labelled fixture peers. It does not load this schema or
-start a normal cluster node. Its immutable source creator incarnation remains
-fixture history; it is not a transport lifetime.
+The [local CLI configuration](Configuration.md) remains a disposable
+validation profile. With `all_origin`, `replication-serve` uses the separate
+static cluster file. A fixture's immutable source creator incarnation remains
+fixture history, separate from a transport lifetime.
 
 ## Configuration version 1
 
@@ -182,6 +182,33 @@ is separate from those immutable bytes. Catch-up must validate original history
 and creator authority as well as the current forwarder's permitted transfer;
 it must not compare them for unconditional equality, rewrite an old header or
 turn a historical ACCEPT into fresh current-incarnation retention evidence.
+
+### First formation on one host (M1)
+
+For a disposable validation run, start three fresh `replication-serve`
+processes under one UID. Use one format 1 registry with three admitted
+nodes, distinct addresses and an empty `volumes` array. Use the same
+replication port, new volume ID and promise generation in all three configs.
+Enable `all_origin_client_io` and its prerequisites. Leave readiness,
+checkpoints, emergency operations, accept-loss and trim off. Start without
+an installed authority or a populated local volume. Keep the processes
+running and the private administrative trees unchanged during formation.
+
+Run `homelabfs authority-first --disposable-validation --a CONFIG_A --b CONFIG_B --c CONFIG_C --output FILE`.
+Use an absolute new file in a private directory (0700) outside all three
+trees. The command checks each local replication admin socket's node ID,
+the sole incarnation manifest and the journal birth record. Earlier journal
+entries or another start refuse formation. It writes one canonical source
+with A as sequencer, B as owner partner and all three as admitted replicas
+of one fresh volume at epoch 1. The first lineage hash binds the three
+launches. This gives no evidence of fencing an earlier owner.
+
+For each config run `homelabfs authority-install --config CONFIG --authority FILE --cluster UUID`
+using that same file and the printed `cluster_id`. Compare the three
+`authority_hash` results with the builder's. Installation on disk leaves
+the startup promise checks to the running daemons. Without reachable
+coordination the install waits. A also needs all three earlier-data reports
+before the first write. This procedure provides no restart or replacement.
 
 ## Local verification and remaining gates
 
