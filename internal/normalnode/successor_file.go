@@ -36,6 +36,7 @@ const (
 	// once an operator's attempt came as far as I3. Nothing is removed to make room: only
 	// etcd knows which of them it will name, and here it is not asked.
 	maxSuccessorFiles = 16
+	maxFileName       = 255 // of Linux, and of UFS and ZFS on FreeBSD
 )
 
 var (
@@ -46,8 +47,10 @@ var (
 	ErrNotSuccessor = errors.New("normalnode: the authority is no successor of the installed one at this node")
 	// ErrSuccessorRoom refuses one more successor beside maxSuccessorFiles others.
 	ErrSuccessorRoom = errors.New("normalnode: too many stored successor authorities; an operator must look which can go")
-	// ErrSuccessorUnsynced reports a sync that failed. Nothing more is stored or chosen until
-	// the next start: the system may answer the next sync of what it lost with success.
+	// ErrSuccessorUnsynced reports a failed sync of the directory or of a file that has its
+	// name. Nothing more is stored or chosen until the next start: the system may answer the
+	// next sync of what it lost with success. A new file whose bytes fail to sync is no such
+	// case: it is removed before it has a name, and the next try writes another one.
 	ErrSuccessorUnsynced = errors.New("normalnode: an authority file may not be durable")
 )
 
@@ -71,6 +74,10 @@ type SuccessorFiles struct {
 func NewSuccessorFiles(name string, local record.UUID) (*SuccessorFiles, error) {
 	if !filepath.IsAbs(name) || filepath.Clean(name) != name || name == "/" || !local.Valid() {
 		return nil, fmt.Errorf("normalnode: successor authorities need a clean absolute authority file and a node")
+	}
+	// Found here and not at I3, when the old authority is closed already.
+	if longer := len(successorInfix) + 2*len(record.Hash{}); len(filepath.Base(name))+longer > maxFileName || len(name)+longer >= unix.PathMax {
+		return nil, fmt.Errorf("normalnode: %s leaves no room for the names of its successors: %w", name, unix.ENAMETOOLONG)
 	}
 	return &SuccessorFiles{name: name, local: local, syncFile: (*os.File).Sync, syncDir: syncDirectory, rename: os.Rename}, nil
 }

@@ -112,8 +112,9 @@ its own beside the installed authority file, `<file>.successor-<SHA-256 of the
 authority, hex>`; the installed file is not written, renamed, linked or removed. The
 bytes are synced under a temporary name, renamed, then file and directory are synced.
 The same authority again is answered after the same syncs, for the process that
-wrote it may have ended before its own. After a sync that failed this process stores
-and chooses nothing more.
+wrote it may have ended before its own. After a failed sync of the directory, or of a file that has
+its name, this process stores and chooses nothing more. A new file whose bytes fail to sync never gets a name; the next try writes another.
+A name that leaves no room for the successors' (75 bytes more) is refused before anything is asked.
 
 - **One file per authority, up to 16.** An attempt that ends between `I3` and `I4` leaves a
   successor that nobody activates; the next attempt stores its own beside it. One name for
@@ -121,9 +122,10 @@ and chooses nothing more.
   make room: at the bound `I3` is refused by name, and an operator looks.
 - **Refused before `I4` is what a start could not choose:** another cluster, registry, closure,
   recovery generation or set of volumes (or a volume of another generation), an older registry
-  revision, an epoch that is not higher for every volume, a node that is not admitted, or
+  revision or manifest version, a [fence](../Transactions/03-sn20-schemas-sn23-phases.md) of the predecessor that is missing, an epoch that is not higher for every volume, a node that is not admitted, or
   predecessors of which this disk has none. A predecessor is the installed authority or a
-  stored successor, which must be followed too.
+  stored successor, which must be followed too. *Open:* no spec says whether a takeover raises the
+  manifest version, so an equal one is accepted.
 - **Leftovers.** At most one temporary file is left by a write that was cut; the next one removes it.
 
 **Choosing at a start** depends on the installed file, the stored ones and etcd's activation, read
@@ -133,10 +135,11 @@ for every volume of the installed authority:
 | --- | --- |
 | names the installed authority | keeps it; after `C1` the promise floor refuses it, and the node waits |
 | names a stored successor | takes that one, after the checks above, with the activation's lineage as predecessors |
+| names a stored one that does not follow, or that descends from none that this disk has | no authority: refused (`ErrNotSuccessor`), the `QUARANTINED` of [G-06](01-recovery-unit-and-restart.md#owner-and-authority-discovery-g-06) |
 | names one that is not on this disk | no authority: waits (`ErrSuccessorAbsent`) |
 | none for any volume | no authority: waits (`ErrNoActivation`) |
 | cannot be read: unreachable, denied, invalid | no authority: waits (`ErrActivationUnread`) |
-| differs between the volumes, or some have none | no authority: refused (`ErrActivationMixed`) |
+| differs between the volumes, or some have none | no authority: not used, but **looked at again** (`ErrActivationMixed`): `I4` may lie between two of the reads |
 | names other launches than its authority as sequencer or partner | no authority: refused (`ErrActivationRoles`) |
 
 **The old authority is never the answer to a question that etcd did not answer.** The choice gives no
@@ -148,8 +151,17 @@ lineage names. So a damaged leftover of another attempt holds nothing: etcd's ha
 leads to exact bytes, and what lies beside them says nothing about them. A damaged
 *predecessor* does hold the node, since the descent (G-06) cannot be shown without it.
 
+**The way out of a damaged file,** for an operator, whether etcd names it or its successor's lineage does.
+Repeating `I3` does not help, as nothing is replaced.
+
+1. Move the file out of the directory and keep it. Remove no other: without the predecessor of the active authority the node waits too.
+2. Store the same bytes again under the same name, from another node that has the file of that name: regular, mode 0600, of the
+   daemon's user. The hash in the name proves them, so it does not matter who brought them.
+3. Start the node. It checks the file like any other, syncs it and chooses again.
+
 **Open:** who removes stored successors, and who puts the chosen one in the place of the installed
-file. Until then the installed file stays the first authority, and each start chooses again.
+file. Until then the installed file stays the first authority, and each start chooses again. What must be built
+before anything calls this: [the conditions of T9 and T12](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18).
 
 ### Partner-trigger step scoping (RC02b)
 

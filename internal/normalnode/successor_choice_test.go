@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -181,6 +182,30 @@ func TestChooseChecksTheStoredOne(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
+}
+
+// The operator's way out of a damaged file: it is moved out, and a copy of another node's file of that name is put
+// there by hand.
+func TestChooseTakesACopyFromAnotherNode(t *testing.T) {
+	b, other := newBeside(t), newBeside(t)
+	next := nextPair(b.old, 2)
+	other.store(next)
+	writeRaw(t, b.path(next), "torn", 0o600)
+	etcd := activationOf(t, next, b.old)
+	if _, err := b.process().Choose(t.Context(), etcd); !errors.Is(err, ErrSuccessorFile) {
+		t.Fatal(err)
+	}
+	if err := os.Rename(b.path(next), filepath.Join(t.TempDir(), "kept")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(other.path(next))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, b.path(next), string(raw), 0o600)
+	b.chosen(0, next)
+	b.disk.powerCut(false) // the start that chose it synced it
+	b.chosen(0, next)
 }
 
 // Without a usable installed file nothing can be compared and nothing is chosen.

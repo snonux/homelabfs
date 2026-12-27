@@ -11,8 +11,10 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Why a start has no authority to use. Each is a wait for whoever calls: no authority is
-// installed, and none of them ever means "take the old one".
+// Why a start has no authority to use. No authority is installed then, and none of them ever
+// means "take the old one". The first four can pass by themselves, so the caller looks again:
+// a mixed vector too, for an I4 may lie between two reads. ErrActivationRoles, ErrSuccessorFile
+// and ErrNotSuccessor (which G-06 calls QUARANTINED) need a person.
 var (
 	// ErrNoActivation: etcd answered, and it names no authority for this closure.
 	ErrNoActivation = errors.New("normalnode: etcd has no activation for the installed authority's volumes")
@@ -165,9 +167,10 @@ func (s *SuccessorFiles) descends(old record.NormalAuthority, oldHash record.Has
 }
 
 // follows compares what two authorities can show: one cluster, registry, recovery
-// generation and closure, no older registry revision, the same volumes, each of the same
-// generation and in a later epoch, and this node admitted. A takeover changes none of the
-// former; a loss record, which starts another recovery generation, has its own way.
+// generation and closure, no older registry revision or manifest version, every fence of the
+// one before, the same volumes, each of the same generation and in a later epoch, and this node
+// admitted. A loss record, which starts another recovery generation, has its own way. Whether a
+// takeover must raise the manifest version is open in the specs, so an equal one is let through.
 func (s *SuccessorFiles) follows(old, next record.NormalAuthority) error {
 	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrNotSuccessor, why) }
 	switch {
@@ -175,8 +178,10 @@ func (s *SuccessorFiles) follows(old, next record.NormalAuthority) error {
 		return refuse("another cluster, registry or closure")
 	case next.RecoveryGeneration != old.RecoveryGeneration:
 		return refuse("another recovery generation")
-	case next.RegistryRevision < old.RegistryRevision:
-		return refuse("an older registry revision")
+	case next.RegistryRevision < old.RegistryRevision || next.ManifestVersion < old.ManifestVersion:
+		return refuse("an older registry revision or manifest version")
+	case !record.InheritsFences(next, old):
+		return refuse("it lost a fence of the one before")
 	case !slices.Contains(next.Admitted, s.local):
 		return refuse("this node is not admitted")
 	case len(next.Volumes) != len(old.Volumes):

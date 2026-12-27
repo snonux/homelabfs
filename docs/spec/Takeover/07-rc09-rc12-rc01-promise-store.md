@@ -126,8 +126,8 @@ under the owner's delegation; the owner may override.**
 - **`M4` digests.** The second member to complete must report the digest
   the first recorded; otherwise `QUARANTINED(view-mismatch)`.
 - **`I1`.** The successor input (built by the caller from the `D2`
-  reservation with `M1`'s pair) must name `M1`'s A and B, keep the cluster
-  and recovery generation, list exactly the header's predecessors, have a
+  reservation with `M1`'s pair) must name `M1`'s A and B, keep the cluster,
+  recovery generation and every fence of its predecessors, list exactly the header's predecessors, have a
   promise closing one of them, and pass the epoch rule above; otherwise
   `NEEDS_OPERATOR(successor-authority)`.
 - **`I2` manifest content.** `Transition` is the promise's transition;

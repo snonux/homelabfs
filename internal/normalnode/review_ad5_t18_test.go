@@ -235,8 +235,8 @@ func TestReviewAd5T18ALostNameBehindAFailedSync(t *testing.T) {
 	b.chooses(activationOf(t, next, b.old), next)
 }
 
-// Finding 5. The text says that after a sync that failed this process stores nothing more. After the sync of a new
-// file's bytes it does. That is safe, as the next try writes another file.
+// Finding 5, cured in the text: after a failed sync this process stores nothing more, except after that of a new
+// file's bytes. That is safe, as the next try writes another file.
 func TestReviewAd5T18AFailedSyncOfNewBytesIsNotKept(t *testing.T) {
 	b := newBeside(t)
 	s := b.process()
@@ -268,9 +268,10 @@ func TestReviewAd5T18ARenameCutInTwo(t *testing.T) {
 	b.chooses(activationOf(t, next, b.old), next)
 }
 
-// Finding 6. A successor that lost the fences of its predecessor and has its manifest version is stored and chosen.
-// origintxn relies on it that each successor inherits them all (lineage.fencedBefore).
-func TestReviewAd5T18TheFencesAreNotCompared(t *testing.T) {
+// Finding 6, cured: a successor that lost a fence of its predecessor is neither stored nor chosen. origintxn relies
+// on it that each successor inherits them all (lineage.fencedBefore). One with another fence more is stored, and so is
+// one of the same manifest version: no spec says that a takeover raises it.
+func TestReviewAd5T18TheFencesAreCompared(t *testing.T) {
 	b := newBeside(t)
 	next := nextPair(b.old, 2)
 	next.ManifestVersion = b.old.ManifestVersion
@@ -278,6 +279,18 @@ func TestReviewAd5T18TheFencesAreNotCompared(t *testing.T) {
 	if slices.Contains(b.old.FenceLineage, next.FenceLineage[0]) {
 		t.Fatal("the same fence")
 	}
+	if err := b.process().Store(next, b.preds()); !errors.Is(err, ErrNotSuccessor) {
+		t.Fatal(err)
+	}
+	raw, err := record.EncodeNormalAuthority(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, b.path(next), string(raw), 0o600) // by other hands
+	if _, err := b.process().Choose(t.Context(), activationOf(t, next, b.old)); !errors.Is(err, ErrNotSuccessor) {
+		t.Fatal(err)
+	}
+	next.FenceLineage = append(slices.Clone(b.old.FenceLineage), record.Hash{0xee})
 	b.store(next)
 	b.chooses(activationOf(t, next, b.old), next)
 }
@@ -297,16 +310,26 @@ func TestReviewAd5T18ANodeThatMissedOne(t *testing.T) {
 	}
 }
 
-// Finding 8. The names are 75 bytes longer than the authority file's. Where they do not fit, only I3 finds out.
+// Finding 8, cured: the names are 75 bytes longer than the authority file's. Where they do not fit, there is no
+// SuccessorFiles, and I3 need not find out. The longest name that fits works.
 func TestReviewAd5T18AFileNameThatIsTooLong(t *testing.T) {
 	b := newBeside(t)
-	long := filepath.Join(filepath.Dir(b.name), strings.Repeat("a", 190))
-	writeRaw(t, long, b.raw, 0o600)
-	s, err := NewSuccessorFiles(long, id(2))
+	for _, n := range []int{181, 190} {
+		if _, err := NewSuccessorFiles(filepath.Join(filepath.Dir(b.name), strings.Repeat("a", n)), id(2)); !errors.Is(err, syscall.ENAMETOOLONG) {
+			t.Fatal(n, err)
+		}
+	}
+	deep := "/" + strings.Repeat("directory/", 500) + "authority"
+	if _, err := NewSuccessorFiles(deep, id(2)); !errors.Is(err, syscall.ENAMETOOLONG) {
+		t.Fatal("a long path: ", err)
+	}
+	fits := filepath.Join(filepath.Dir(b.name), strings.Repeat("a", 180))
+	writeRaw(t, fits, b.raw, 0o600)
+	s, err := NewSuccessorFiles(fits, id(2))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Store(nextPair(b.old, 2), b.preds()); !errors.Is(err, syscall.ENAMETOOLONG) {
+	if err := s.Store(nextPair(b.old, 2), b.preds()); err != nil {
 		t.Fatal(err)
 	}
 }

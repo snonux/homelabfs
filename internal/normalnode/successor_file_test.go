@@ -47,7 +47,8 @@ func newBeside(t *testing.T) *besideFiles {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old.RegistryRevision = 3
+	old.RegistryRevision, old.ManifestVersion = 3, 3
+	old.FenceLineage = []record.Hash{{1}, {2}}
 	if raw, err = record.EncodeNormalAuthority(old); err != nil {
 		t.Fatal(err)
 	}
@@ -578,6 +579,8 @@ var notSuccessors = map[string]func(next *record.NormalAuthority, preds *[]recor
 	"another closure":             func(n *record.NormalAuthority, _ *[]record.Hash) { n.Closure = id(90) },
 	"another recovery generation": func(n *record.NormalAuthority, _ *[]record.Hash) { n.RecoveryGeneration = id(90) },
 	"an older registry":           func(n *record.NormalAuthority, _ *[]record.Hash) { n.RegistryRevision = 2 },
+	"an older manifest":           func(n *record.NormalAuthority, _ *[]record.Hash) { n.ManifestVersion = 2 },
+	"a fence lost":                func(n *record.NormalAuthority, _ *[]record.Hash) { n.FenceLineage = []record.Hash{{2}, {3}} },
 	"another volume":              func(n *record.NormalAuthority, _ *[]record.Hash) { n.Volumes[0].Volume = id(90) },
 	"another volume generation":   func(n *record.NormalAuthority, _ *[]record.Hash) { n.Volumes[0].Generation = id(90) },
 	"one volume more": func(n *record.NormalAuthority, _ *[]record.Hash) {
