@@ -51,7 +51,7 @@ func planEtcdGood(a record.NormalAuthority, hash record.Hash) planEtcd {
 		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: n, Admission: cluster.Admitted})
 		p.Registry.Volumes[0].Members = append(p.Registry.Volumes[0].Members, cluster.Member{Node: n})
 	}
-	return planEtcd{policy: &coord.Snapshot{Policy: p, Revision: 3}, grant: &coord.Allocation{Grant: coord.Grant{History: history}, Revision: 4},
+	return planEtcd{policy: &coord.Snapshot{Policy: p, Revision: 3}, grant: &coord.Allocation{Grant: coord.Grant{Owner: a.Sequencer.Node, Incarnation: a.Sequencer.Incarnation, History: history}, Revision: 4},
 		activation: &coord.ActivationRecord{Revision: 4, Activation: coord.Activation{Authority: hex.EncodeToString(hash[:]), Attempt: planID(60), Sequencer: coord.Launch(a.Sequencer), Partner: coord.Launch(a.OwnerPartner)}}}
 }
 
@@ -215,6 +215,8 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockNotFirst, BlockNoActivation}},
 		{"grant of another configuration", func(f *planFacts) { f.etcd.grant.Grant.History.Configuration = planID(91) }, []string{BlockGrant}},
 		{"grant of a later epoch", func(f *planFacts) { f.etcd.grant.Grant.History.Epoch = 2 }, []string{BlockGrant}},
+		{"grant of another node", func(f *planFacts) { f.etcd.grant.Grant.Owner = planID(3) }, []string{BlockGrant}},
+		{"grant of another launch of A", func(f *planFacts) { f.etcd.grant.Grant.Incarnation = planID(93) }, []string{BlockGrant}},
 		{"another authority is active", func(f *planFacts) { f.etcd.activation.Activation.Authority = strings.Repeat("0", 64) }, []string{BlockActivation}},
 		{"another A is active", func(f *planFacts) { f.etcd.activation.Activation.Sequencer.Incarnation = planID(92) }, []string{BlockActivation}},
 		{"another B is active", func(f *planFacts) { f.etcd.activation.Activation.Partner.Incarnation = planID(92) }, []string{BlockActivation}},

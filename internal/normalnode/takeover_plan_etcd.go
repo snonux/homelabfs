@@ -101,6 +101,8 @@ func (f planFacts) recordBlocks(l *planLines) {
 	}
 	if g == nil {
 		l.add(BlockNoGrant, needs, "etcd has no grant for volume %s", v.Volume)
+	} else if to := (record.Launch{Node: g.Grant.Owner, Incarnation: g.Grant.Incarnation}); to != f.authority.Sequencer {
+		l.add(BlockGrant, needsPerson, "the grant is for node %s, launch %s, and A of the authority is node %s, launch %s", to.Node, to.Incarnation, f.authority.Sequencer.Node, f.authority.Sequencer.Incarnation)
 	} else if h := g.Grant.History; h.Epoch != v.Epoch || h.Configuration != v.Configuration || h.Generation != f.authority.RecoveryGeneration {
 		l.add(BlockGrant, needsPerson, "the grant has epoch %d and configuration %s, the authority epoch %d and configuration %s", h.Epoch, h.Configuration, v.Epoch, v.Configuration)
 	}

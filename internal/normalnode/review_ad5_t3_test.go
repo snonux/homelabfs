@@ -202,12 +202,12 @@ func TestReviewT3ANodeEndsBesideAPlan(t *testing.T) {
 	<-out
 }
 
-// Finding 3. The grant of another node and launch passes as that of the authority.
-func TestReviewT3ShowsAGrantOfAnotherOwnerPasses(t *testing.T) {
+// Finding 3. The grant of another node and launch is not that of the authority.
+func TestReviewT3AGrantOfAnotherOwnerBlocks(t *testing.T) {
 	f := planGood(t)
 	f.etcd.grant.Grant.Owner, f.etcd.grant.Grant.Incarnation = planID(3), planID(13)
-	if b := f.blocks(); len(b) != 0 {
-		t.Fatalf("finding 3 is cured, turn this test: %+v", b)
+	if b := f.blocks(); !slices.Equal(planNames(b), []string{BlockGrant}) || !strings.Contains(b[0].Reason, planID(3).String()) {
+		t.Fatalf("%+v", b)
 	}
 }
 

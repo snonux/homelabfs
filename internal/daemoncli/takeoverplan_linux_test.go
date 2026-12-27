@@ -282,6 +282,8 @@ func (l *planLab) refusedByEtcd(policy int64) {
 	if p := l.blocks("a later grant", 1, l.named(), nameless, normalnode.BlockGrant); p.Found.Etcd.NextEpoch != 6 {
 		l.t.Fatalf("%+v", p.Found.Etcd)
 	}
+	l.put(map[string]any{grantKey: grant(func(g *coord.Grant) { g.Owner = l.auth.OwnerPartner.Node }), activationKey: a})
+	l.blocks("the grant of B", 1, l.named(), nameless, normalnode.BlockGrant)
 	l.put(map[string]any{grantKey: g, activationKey: active(func(a *coord.Activation) { a.Authority = strings.Repeat("0", 64) })})
 	l.blocks("another authority is active", 1, l.named(), nameless, normalnode.BlockActivation)
 	l.put(map[string]any{grantKey: "no grant", activationKey: a})
