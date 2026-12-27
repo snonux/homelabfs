@@ -65,7 +65,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: The bootstrap takes a history in which nodes restarted (condition 2 of the review of `7783812a`, done 2026-12-27). Before any caller: live sources for claims, frames, policy and frontier, and a write that a successor finished (DECLINE, or the result of an old COMMIT), which is refused. Before the first trim: see the notes.
+- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. Before one: a test over a whole view with A's own writes, checkpoints read once per transfer and not per request, a deadline for a stalled fetch, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -86,7 +86,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9b5.md)
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
-- Next: The checkpoint producer in `replication-serve`, behind its own off-by-default key; until then A refuses every barrier. It needs the open points under "FromCatchUp" in [the producer's spec](docs/spec/Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
+- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). Nothing in the daemon writes beside it yet, so every barrier is still refused.
+- Next: The barrier beside `all_origin_client_io`: a guest's write waits at the frontend while the gate is closed (item 7 of "Not done" there). A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -150,8 +151,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cl5.md)
 
-- State: Slices A and B on `main`. For disposable data only until Paul accepts its six named losses in writing.
-- Next: S1, S3, Z1 and a whole repair on FreeBSD's ZFS; power cuts X2, Z1, half frame and seal, clean stop. All in a VM.
+- State: Slices A and B on `main`. Tried on FreeBSD's ZFS in VMs, with power cuts ([results](docs/spec/Checkpoints-W3-noted-disks.md#on-freebsds-zfs)). For disposable data only until Paul accepts its six named losses in writing.
+- Next: Paul's answer. Without it nothing is left to do here.
 
 ### qc5: Release for guest VMs (`guestVMReleased`)
 

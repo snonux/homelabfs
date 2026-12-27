@@ -96,6 +96,9 @@ type RoleConfig struct {
 	// exactWrites lets the snapshot or ordered planner ask for room before a grant
 	// and open a temporary local handle for WRITE. It creates no Client.
 	exactWrites *diskRoom
+	// snapshotRequests: the snapshot planner takes the requests
+	// (ReplicationConfig.PlanSnapshotRequests).
+	snapshotRequests bool
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only
@@ -111,6 +114,12 @@ type RoleConfig struct {
 	// of A's checkpoint to B's disk, without which B's pin ends with its authority only.
 	runs *runsConfig
 }
+
+// resumes reports whether requests outlive their session, as every writer that is not a test
+// needs: an origin sends again what is in doubt or takes it back, A answers repeats and
+// CANCEL, refuses before a grant what its memory role could not take, and does not let
+// others wait for a slot without a bound. The daemon's planners have it.
+func (c RoleConfig) resumes() bool { return c.planner != nil || c.snapshotRequests }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
 // StoreBaseline is the production implementation over the real store.
