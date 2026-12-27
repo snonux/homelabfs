@@ -63,8 +63,8 @@ func TestReviewAd5T17DocumentedOrder(t *testing.T) {
 	checkOrderedFloors(t, s, e.client(coord.Daemon))
 }
 
-// Finding 2. This node promised a takeover (C1), or saw a grant of a later epoch, and etcd was set
-// up anew. Its control root says so, but the command asks only for a stored successor, which comes later (I3).
+// Finding 2, cured. This node promised a takeover (C1), or saw a grant of a later epoch, and etcd was set
+// up anew. Its control root says so; a stored successor comes only later (I3).
 func TestReviewAd5T17APromiseOnThisDisk(t *testing.T) {
 	r := newRegistrar(t, closedEndpoint(t), newEtcdPKI(t))
 	c, v := r.s.configs[0], r.a.Volumes[0]
@@ -94,18 +94,18 @@ func TestReviewAd5T17APromiseOnThisDisk(t *testing.T) {
 	if store.Shut(r.a) == nil {
 		t.Fatal("the promise does not close the first authority")
 	}
-	if _, _, err := firstInEtcd(t.Context(), c, registerArgs{source: writeSource(t, r.a, nil), cluster: fsapi.UUID(r.a.Cluster)}); err != nil {
-		t.Fatalf("cured: %v", err)
+	if _, _, err := firstInEtcd(t.Context(), c, registerArgs{source: writeSource(t, r.a, nil), cluster: fsapi.UUID(r.a.Cluster)}); err == nil || !strings.Contains(err.Error(), "this node's promises close it") {
+		t.Fatal(err)
 	}
 }
 
-// Finding 5. An authority of another recovery generation than the node's: every install refuses it,
+// Finding 5, cured. An authority of another recovery generation than the node's: every install refuses it,
 // and etcd would name it for good.
 func TestReviewAd5T17AnotherGeneration(t *testing.T) {
 	r := newRegistrar(t, closedEndpoint(t), newEtcdPKI(t))
 	r.a.RecoveryGeneration = uuidN(90)
-	if _, _, err := firstInEtcd(t.Context(), r.s.configs[0], registerArgs{source: writeSource(t, r.a, nil), cluster: fsapi.UUID(r.a.Cluster)}); err != nil {
-		t.Fatalf("cured: %v", err)
+	if _, _, err := firstInEtcd(t.Context(), r.s.configs[0], registerArgs{source: writeSource(t, r.a, nil), cluster: fsapi.UUID(r.a.Cluster)}); err == nil || !strings.Contains(err.Error(), "all_origin_promise_generation") {
+		t.Fatal(err)
 	}
 }
 

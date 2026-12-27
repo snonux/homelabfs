@@ -21,6 +21,8 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 type registerArgs struct {
@@ -86,6 +88,9 @@ func firstInEtcd(ctx context.Context, c Config, o registerArgs) (coord.Policy, c
 	if err == nil {
 		err = checkFirstOfVolume(c, a)
 	}
+	if err == nil {
+		err = checkOwnPromise(ctx, c, a)
+	}
 	if err != nil {
 		return coord.Policy{}, coord.First{}, err
 	}
@@ -133,6 +138,27 @@ func checkFirstOfVolume(c Config, a record.NormalAuthority) error {
 	}
 	if !bytes.Equal(have, want) {
 		return fmt.Errorf("another authority is installed at %s", c.AllOriginAuthority)
+	}
+	return nil
+}
+
+// checkOwnPromise asks the promise floors in the control root: from C1 on they close the first
+// authority, long before a successor is stored. It only reads, beside a running daemon too.
+func checkOwnPromise(ctx context.Context, c Config, a record.NormalAuthority) (retErr error) {
+	if a.RecoveryGeneration.String() != c.AllOriginPromiseGeneration {
+		return fmt.Errorf("the authority has recovery generation %s, not this node's all_origin_promise_generation", a.RecoveryGeneration)
+	}
+	root, err := vfs.NewOS(ctx, c.ControlDir)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, root.Close()) }()
+	store, err := promise.Open(ctx, root, promise.Config{Cluster: a.Cluster, Generation: a.RecoveryGeneration})
+	if err == nil {
+		err = store.Shut(a)
+	}
+	if err != nil {
+		return fmt.Errorf("this node's promises close it, or cannot be read: %w", err)
 	}
 	return nil
 }

@@ -22,7 +22,7 @@ import (
 
 var (
 	// ErrOtherAuthority means that the store has another authority, a grant or an attempt
-	// for the volume. Nothing was written: only a transition changes these.
+	// for the volume. Nothing of the volume was written: only a transition changes these.
 	ErrOtherAuthority = errors.New("coordination already has another history for this volume")
 	// ErrOtherPolicy means that the stored policy does not hold this registry and volume.
 	ErrOtherPolicy = errors.New("the stored coordination policy is another one")
@@ -164,7 +164,7 @@ func (c *Client) first(ctx context.Context, g Grant, a Activation) (Observation,
 		return Observation{}, err
 	}
 	if values[2].revision != 0 {
-		return Observation{}, fmt.Errorf("%w: an attempt has reserved it", ErrOtherAuthority)
+		return Observation{}, fmt.Errorf("%w: an attempt of a takeover has reserved it", ErrOtherAuthority)
 	}
 	if values[0].revision == 0 && values[1].revision == 0 {
 		return Observation{}, ErrNotFound

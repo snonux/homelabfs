@@ -119,10 +119,9 @@ func TestReviewAd5T17LateTransactionInsideReserve(t *testing.T) {
 	}
 }
 
-// Finding 1. A volume with an activation had a reservation until now, which closes the per-volume
-// Allocate. A registered first authority has none, so Allocate puts a grant of epoch 2 above an
-// activated authority of epoch 1 without a transition. A node that starts then writes the floor
-// 2 and closes the authority that etcd names, and there is no successor.
+// Finding 1, cured. A volume with an activation had a reservation before T17, which closes the
+// per-volume Allocate. A registered first authority has none. A grant of epoch 2 above it, without
+// a transition, would close the authority that etcd names at each node that starts, without a successor.
 func TestReviewAd5T17AllocateOverTheFirstAuthority(t *testing.T) {
 	_, op, ctl := firstMemory(t)
 	p := policy(id(1))
@@ -131,18 +130,15 @@ func TestReviewAd5T17AllocateOverTheFirstAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := ctl.Allocate(t.Context(), Request{Volume: id(5), Owner: id(3), Incarnation: id(9), PolicyRevision: o.Grant.Grant.PolicyRevision, ExpectedGrant: o.Grant.Revision})
-	if err != nil {
-		t.Fatalf("cured: Allocate refuses a volume with an activation: %v", err)
-	}
-	if a.Grant.History.Epoch != 2 {
-		t.Fatalf("%+v", a)
+	_, err = ctl.Allocate(t.Context(), Request{Volume: id(5), Owner: id(3), Incarnation: id(9), PolicyRevision: o.Grant.Grant.PolicyRevision, ExpectedGrant: o.Grant.Revision})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("Allocate over an activated authority: %v", err)
 	}
 	now, err := ctl.Observe(t.Context(), id(5))
-	if err != nil || now.Activation.Activation.Authority != x.Authority || now.Grant.Revision == now.Activation.Revision {
+	if err != nil || now.Activation.Activation.Authority != x.Authority || now.Grant.Revision != now.Activation.Revision {
 		t.Fatalf("%+v, %v", now, err)
 	}
-	if _, err := RegisterFirst(t.Context(), op.Client, ctl.Client, p, x); !errors.Is(err, ErrOtherAuthority) {
+	if _, err := RegisterFirst(t.Context(), op.Client, ctl.Client, p, x); err != nil {
 		t.Fatal(err)
 	}
 }

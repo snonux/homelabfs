@@ -253,8 +253,8 @@ etcd's default 128 operations per branch (3 × 32 + 2 compares, 2 × 32 + 1
 writes); a larger closure is `NEEDS_OPERATOR(closure-too-large)`.
 
 **Allocate while reserved.** The per-volume `Allocate` additionally compares
-`reservations/<volume>` absent. A volume that has ever had a closure
-reservation can therefore only change through closure transitions, and no
+`reservations/<volume>` and `activations/<volume>` absent. A volume that has ever had a closure
+reservation, or a registered [first authority](#the-first-authority), can therefore only change through closure transitions, and no
 per-volume allocation can interleave an epoch between reserve and activation.
 
 **Supersession.** Before building the transaction, the client reads, for every
@@ -364,7 +364,8 @@ No attempt makes the first authority of a volume, so neither `Allocate` nor `Act
 4. It reads again as in 1. An error then leaves the outcome open, and the same call may be made again.
 
 A crash between 2 and 3 leaves a policy without an authority. That gives nobody a right, and the same call goes
-on from there; another file for this volume is refused by the policy it left.
+on from there. **The policy takes one file of a volume, for good:** another build of the same formation has another
+configuration and is refused, and so is a volume that the policy does not hold. No command changes a policy today.
 
 The history is the file's own: epoch 1, its configuration and its recovery generation, with coordinator term 1.
 `Lineage` is the authority's `FenceLineage`. There was no attempt and is no manifest, so `Attempt` (a version 8
@@ -373,8 +374,8 @@ such attempt. The call uses a client with each capability, for step 2 the operat
 controller's; one etcd user may have both roles. A daemon's certificate has neither.
 
 **An etcd that was set up anew does not know that the volume has gone on.** It would take the first authority
-again. The command refuses this where the node's disk shows a stored successor or another installed authority; the
-promises of the nodes refuse the old authority too. It is no repair for an etcd that lost its data.
+again. The command refuses this where the node's disk shows a promise that closes the authority, a stored successor or another
+installed authority; a node that missed the takeover shows none of them, and there the promises of the others refuse the old authority. It is no repair for an etcd that lost its data.
 
 ## Publication claims (qa5)
 
