@@ -235,7 +235,7 @@ def fill(lab, worker, fixture):
     options = 'vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,nosuid,nodev'
     upload(lab, worker, fixture, '/root/fixture.tar')
     for v in lab.volumes.values():
-        what = f'tar -C /mnt -xf /root/fixture.tar --no-same-owner' if v.read_only else f'mkdir /mnt/data && chown {USER}:{USER} /mnt/data'
+        what = 'tar -C /mnt -xf /root/fixture.tar --no-same-owner' if v.read_only else f'mkdir /mnt/data && chown {USER}:{USER} /mnt/data'
         lab.ssh(worker, f'set -e; mount -t nfs -o {options},port={v.port},mountport={v.port} {wire(host_of(worker))}:/ /mnt; {what}; chmod 755 /mnt; sync -f /mnt; umount /mnt', timeout=600)
         lab.ssh(host_of(worker), f'kill -TERM $(cat {v.dir}/pid); while kill -0 $(cat {v.dir}/pid) 2>/dev/null; do sleep 1; done', timeout=300)
 
@@ -452,7 +452,7 @@ def main(argv):
         return csi_cases.run_cases(lab.load(), argv[1:])
     elif argv == ['tidy']:
         import csi_cases
-        csi_cases.tidy(lab.load())
+        return csi_cases.tidy(lab.load())
     elif argv == ['down', '--delete']:
         down(lab)
     else:

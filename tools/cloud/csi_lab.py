@@ -203,16 +203,28 @@ class Lab:
 
     # --- the claim store ---
 
-    def claim(self, volume):
-        """The claim's bytes in etcd, read only."""
+    def claim_at(self, volume, revision=0):
+        """(claim, the revision that wrote it) in etcd, now or as it was at a revision. Read only."""
         key = f'/homelabfs/v1/clusters/{self.state["cluster"]}/claims/{volume.uuid}'
         tls = self.dir / 'etcd-tls'
         out = json.loads(run([self.dir / 'bin/etcdctl', '--endpoints=https://127.0.0.1:2379', f'--cacert={tls}/ca.crt', f'--cert={tls}/reader.crt',
-                              f'--key={tls}/reader.key', 'get', key, '-w', 'json']))
+                              f'--key={tls}/reader.key', 'get', key, '-w', 'json', f'--rev={revision}']))
         kvs = out.get('kvs', [])
         if len(kvs) != 1:
             raise LabError(f'{volume.name} has no claim')
-        return json.loads(base64.b64decode(kvs[0]['value']))
+        return json.loads(base64.b64decode(kvs[0]['value'])), kvs[0]['mod_revision']
+
+    def claim(self, volume):
+        return self.claim_at(volume)[0]
+
+    def claim_history(self, volume, since):
+        """Every claim that was written, from the one at revision since to the present one."""
+        value, revision = self.claim_at(volume)
+        out = [value]
+        while revision > since:
+            value, revision = self.claim_at(volume, revision - 1)
+            out.append(value)
+        return out[::-1]
 
     # --- the cluster ---
 
@@ -257,8 +269,10 @@ class Lab:
     def driver_unit(self, worker):
         """(unit, main PID) of the node service, or (None, 0). Two at once are never waited away."""
         out = self.ssh(worker, "systemctl list-units --plain --no-legend --state=active 'homelabfs-csi-node-*' | awk '{print $1}'").split()
-        if len(out) > 1:
-            raise TwoDrivers(f'{worker} has {out}')
+        # A unit that is "deactivating" can still have its process. A child that is about to run mount.nfs is no driver.
+        alive = self.ssh(worker, "pgrep -P 1 -f '^/usr/local/libexec/homelabfs-csi/[^ ]* node '", check=False).stdout.split()
+        if len(out) > 1 or len(alive) > 1:
+            raise TwoDrivers(f'{worker} has {out}, processes {alive}')
         if not out:
             return None, 0
         return out[0], int(self.ssh(worker, f'systemctl show -p MainPID --value {out[0]}'))

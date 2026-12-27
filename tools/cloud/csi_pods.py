@@ -15,11 +15,14 @@ if [ -z "$bad" ]; then echo "ok $i"; else echo "ERR $i" $bad; fi; i=$((i+1)); sl
 READER = '''cd $DIRS; while :; do if sha256sum -c SHA256SUMS >/tmp/sums 2>&1; then echo "ok $(grep -c ": OK$" /tmp/sums) $(sha256sum <SHA256SUMS | cut -d" " -f1)"
 else echo "ERR" $(grep -v ": OK$" /tmp/sums | head -n 3); fi; sleep 2; done'''
 IDLE = 'echo "ok 0"; while :; do sleep 1; done'
-REFUSAL = re.compile(r'code = (\w+) desc = ([a-z0-9-]+)')
+# The driver's form is "reason: text". What gRPC says by itself has spaces before any colon.
+REFUSAL = re.compile(r'code = (\w+) desc = ([a-z0-9]+(?:-[a-z0-9]+)*)(?::|$)')
+OWN_LIMIT = re.compile(r'code = DeadlineExceeded desc = (?:context deadline exceeded|stream terminated)')
 FOR_VOLUME = re.compile(r'for volume "([^"]+)"')
 # What a slow, emulated machine can answer in between (the plan, "What the VMs cannot show"). Kubelet's
 # own time limit has no reason of the driver. The last answer must still be the expected one.
-TRANSIENT = {'host-unreachable', 'host-deadline', 'call-running'}
+NO_ANSWER = "kubelet's own time limit"
+TRANSIENT = {'host-unreachable', 'host-deadline', 'call-running', NO_ANSWER}
 
 
 class WrongOutput(Exception):
@@ -77,8 +80,8 @@ def start(lab, name, worker, claims, script=WRITER):
     return running(lab, name, first=fixture_line(lab) if script == READER else 'ok ')['metadata']['uid']
 
 
-def delete(lab, *names):
-    lab.kubectl('-n', lab.state['namespace'], 'delete', 'pod', *names, '--ignore-not-found', '--wait=true', '--timeout=400s', timeout=420)
+def delete(lab, *names, wait=True):
+    lab.kubectl('-n', lab.state['namespace'], 'delete', 'pod', *names, '--ignore-not-found', *(['--wait=true', '--timeout=400s'] if wait else ['--wait=false']), timeout=420)
 
 
 def execute(lab, name, script, timeout=120):
@@ -102,8 +105,8 @@ def refusals(lab, uid, pv):
             continue
         found = REFUSAL.search(message)
         answer = found.groups() if found else ('?', message[:200])
-        if answer[0] == 'DeadlineExceeded' or 'DeadlineExceeded' in message or 'deadline exceeded' in message:
-            answer = ('DeadlineExceeded', 'call-running')
+        if OWN_LIMIT.search(message):  # kubelet gave up waiting; the driver said nothing. mount-running, say, stays what it is
+            answer = ('DeadlineExceeded', NO_ANSWER)
         counts[answer] = counts.get(answer, 0) + count
         newest = max(newest, (at, answer), key=lambda x: x[0])
     return counts, newest[1]

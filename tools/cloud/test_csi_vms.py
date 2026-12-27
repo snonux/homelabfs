@@ -142,6 +142,17 @@ class Read(Offline):
         self.assertEqual([k[0] for k in counts], ['?'])
         self.assertEqual(newest[0], '?')
 
+    def test_only_kubelets_own_time_limit_is_no_answer(self):
+        pv = self.lab.pv('rwo-a')
+        head = f'MountVolume.MountDevice failed for volume "{pv}" : rpc error: code = '
+        for text, answer in (('DeadlineExceeded desc = context deadline exceeded', ('DeadlineExceeded', pods.NO_ANSWER)),
+                             ('DeadlineExceeded desc = mount-running: the mount still runs', ('DeadlineExceeded', 'mount-running')),
+                             ('Internal desc = records-failed: context deadline exceeded', ('Internal', 'records-failed')),
+                             ('Unavailable desc = connection error: desc = x', ('?', (head + 'Unavailable desc = connection error: desc = x')[:200]))):
+            with mock.patch.object(self.lab, 'refusals', return_value=[(1, head + text, '1')]):
+                self.assertEqual(pods.refusals(self.lab, 'u', pv)[1], answer)
+        self.assertNotIn('mount-running', pods.TRANSIENT)
+
     def test_a_reader_must_begin_with_the_fixture(self):
         pod = {'metadata': {'uid': 'u'}, 'spec': {'nodeName': 'csi-w0'}, 'status': {'containerStatuses': [{'state': {'running': {'startedAt': 'x'}}}]}}
         with mock.patch.object(self.lab, 'pod', return_value=pod), mock.patch.object(self.lab, 'pod_log', return_value=['ok 3 aa']):
@@ -150,8 +161,51 @@ class Read(Offline):
                 pods.running(self.lab, 'p', first='ok 4 bb')
 
     def test_two_drivers_are_never_waited_away(self):
-        with mock.patch.object(self.lab, 'ssh', return_value='homelabfs-csi-node-a.service\nhomelabfs-csi-node-b.service\n'), self.assertRaises(csi_lab.TwoDrivers):
+        with mock.patch.object(self.lab, 'ssh', side_effect=lambda vm, command, check=True: 'a\nb\n' if 'list-units' in command else done('1\n')), self.assertRaises(csi_lab.TwoDrivers):
             csi_lab.until('x', lambda: self.lab.driver_unit('csi-w1'))
+        with mock.patch.object(self.lab, 'ssh', side_effect=lambda vm, command, check=True: 'a\n' if 'list-units' in command else done('1\n2\n')), self.assertRaises(csi_lab.TwoDrivers):
+            self.lab.driver_unit('csi-w1')
+
+    def test_the_log_after_a_size(self):
+        with mock.patch.object(csi_lab, 'run', side_effect=lambda argv, *a: subprocess.run(['sh', '-c', argv[-1]], capture_output=True, text=True, check=True).stdout):
+            v = csi_lab.Volume('x', 'u', 'w', 1, 2)
+            with mock.patch.object(csi_lab.Volume, 'dir', str(self.tmp)):
+                (self.tmp / 'log').write_text('stop refused\n')
+                size = self.lab.log_size('csi-h0', v)
+                with open(self.tmp / 'log', 'a', encoding='utf-8') as f:
+                    f.write('new\n')
+                self.assertEqual(self.lab.log_since('csi-h0', v, size), 'new\n')
+
+    def test_the_claims_history(self):
+        kept = {3: 'a', 5: '', 9: 'b'}
+
+        def at(volume, revision=0):
+            key = max(k for k in kept if k <= (revision or 99))
+            return kept[key], key
+        with mock.patch.object(self.lab, 'claim_at', side_effect=at):
+            self.assertEqual(self.lab.claim_history(None, 3), ['a', '', 'b'])
+
+    def test_the_writer_syncs_and_says_what_failed(self):
+        good, bad = self.tmp / 'good', self.tmp / 'none'
+        good.mkdir()
+        script = pods.WRITER.replace('while :;', 'while [ $i -lt 2 ];').replace('sleep 0.3', 'true')
+        for dirs, begins in ((good, 'ok '), (f'{good} {bad}', 'ERR ')):
+            out = csi_lab.run(['env', f'DIRS={dirs}', 'NAME=n', 'sh', '-c', script]).splitlines()
+            self.assertEqual([x.startswith(begins) for x in out], [True, True], out)
+        self.assertEqual((good / 'n.log').read_text(), '0\n1\n0\n1\n')
+        self.assertIn('fsync', pods.WRITER)
+
+    def test_the_reader_shows_a_short_or_wrong_fixture(self):
+        (self.tmp / 'f').write_text('x')
+        script = pods.READER.replace('while :;', 'for i in 1;').replace('sleep 2', 'true')
+        look = lambda: csi_lab.run(['env', f'DIRS={self.tmp}', 'sh', '-c', script]).strip()
+        (self.tmp / 'SHA256SUMS').write_text(csi_lab.run(['sha256sum', self.tmp / 'f']))
+        right = look()
+        self.assertRegex(right, '^ok 1 [0-9a-f]{64}$')
+        (self.tmp / 'f').write_text('y')
+        self.assertTrue(look().startswith('ERR'))
+        (self.tmp / 'SHA256SUMS').write_text('')
+        self.assertNotEqual(look(), right)
 
     def test_a_failed_command_never_shows_its_output(self):
         with self.assertRaises(csi_lab.LabError) as seen:
@@ -170,6 +224,10 @@ class Read(Offline):
         for other in (json.dumps([proc.pid, ['etcd']]), str(proc.pid), ''):
             note.write_text(other)
             self.assertEqual(csi_vms.own_pid(self.lab, 'x'), 0)
+
+
+def done(text, code=0):
+    return subprocess.CompletedProcess([], code, text, '')
 
 
 def event(pv, code, reason):
@@ -246,11 +304,17 @@ class Looks(Offline):
         self.world(pod=self.waiting, mounts=[], refusals=self.refusing(reason='host-unreachable'))
         self.assertRaises(cases.Failed, self.blocked)
 
+    def test_blocked_only_if_the_last_answer_is_the_expected_one(self):
+        self.world(pod=self.waiting, mounts=[], refusals=lambda u: self.refusing()(u) + [(1, event(self.lab.pv('rwo-a'), 'Unavailable', 'host-unreachable'), '9')])
+        self.assertRaises(cases.Failed, self.blocked)
+        with self.assertRaises(cases.Failed):
+            self.c.refused('x', 'u', self.a, 'Unavailable', 'claim-held')
+
     def test_refused(self):
         look = lambda: self.c.refused('x', 'u', self.a, 'FailedPrecondition', 'mount-gone')
         self.world(refusals=self.refusing('FailedPrecondition', 'mount-gone'))
         look()
-        for answers in (self.refusing('Unavailable', 'mount-gone'), self.refusing('FailedPrecondition', 'other-stage'), self.refusing('FailedPrecondition', 'mount-gone', 10**6, 5)):
+        for answers in (self.refusing('Unavailable', 'mount-gone'), self.refusing('FailedPrecondition', 'other-stage'), lambda u: self.refusing('FailedPrecondition', 'mount-gone')(u) + [(1, event(self.lab.pv('rwo-a'), 'Internal', 'records-failed'), '0')]):
             self.world(refusals=answers)
             self.assertRaises(cases.Failed, look)
 
@@ -283,7 +347,7 @@ class Looks(Offline):
 
     def test_confirmed_lines_are_there_once(self):
         for text, good in (('0\n1\n2\n', True), ('0\n2\n', False), ('0\n1\n1\n2\n', False), ('', False)):
-            self.world(ssh='', kubectl=csi_lab.subprocess.CompletedProcess([], 0, text, ''))
+            self.world(ssh='', kubectl=done(text))
             if good:
                 self.c.all_there('csi-w1', 'p', [0, 1, 2])
             else:
@@ -301,13 +365,71 @@ class Looks(Offline):
                     self.assertRaises(cases.Failed, cases.reads_on, self.c, 'csi-w0', 'u')
 
     def test_handed_over_before_the_old_worker_ended(self):
-        self.world(claim={'Worker': 'csi-w1', 'Stage': 4}, pod=self.waiting)
-        self.assertFalse(cases.handed_over(self.c, 4))
+        look = lambda: cases.handed_over(self.c, self.a, 'p', 'csi-w1', 4)
+        for claim in ({'Worker': 'csi-w1', 'Stage': 4}, {'Worker': '', 'Stage': 0}):
+            self.world(claim=claim, pod=self.waiting)
+            self.assertFalse(look())
+        self.world(claim={'Worker': 'csi-w1', 'Stage': 5})
+        self.assertRaises(cases.Failed, look)
+        self.world(claim={'Worker': '', 'Stage': 0}, pod={'status': {'containerStatuses': [{'state': {'running': {}}}]}})
+        self.assertRaises(cases.Failed, look)
         self.world(claim={'Worker': 'csi-w0', 'Stage': 5}, status={'Stage': None}, mounts=[])
-        self.assertTrue(cases.handed_over(self.c, 4))
+        self.assertTrue(look())
         for wrong in ({'status': {'Stage': {'Generation': 4}}, 'mounts': []}, {'status': {'Stage': None}, 'mounts': ['m']}):
             self.world(**wrong)
-            self.assertRaises(cases.Failed, cases.handed_over, self.c, 4)
+            self.assertRaises(cases.Failed, look)
+
+    def test_a_claim_that_moved_without_being_free(self):
+        w0, w1, free = {'Worker': 'csi-w0', 'Stage': 5}, {'Worker': 'csi-w1', 'Stage': 4}, {'Worker': '', 'Stage': 0}
+        self.world(claim_history=[free, w1, w1, free, w0])
+        cases.moves_only_when_free(self.c, self.a, 1)
+        for wrong in ([free, w1, w0], [w1, {'Worker': 'csi-w1', 'Stage': 5}]):
+            self.world(claim_history=wrong)
+            self.assertRaises(cases.Failed, cases.moves_only_when_free, self.c, self.a, 1)
+
+    staged = {'Ready': True, 'Stage': {'State': 'staged', 'Generation': 4, 'Publications': [{'Pod': 'u', 'Generation': 7}]}}
+    mount = {'id': '1', 'device': '0:5', 'target': '/t'}
+
+    def test_the_same_generations_and_mounts(self):
+        self.world(status=self.staged, mounts=[self.mount])
+        before = self.c.generations('csi-w1', self.a)
+        self.c.same('x', 'csi-w1', self.a, before)
+        stage = self.staged['Stage']
+        for wrong in ({'status': {'Stage': {**stage, 'Generation': 5}}}, {'status': {'Stage': {**stage, 'Publications': [{'Pod': 'u', 'Generation': 8}]}}}, {'status': {'Stage': None}},
+                      {'status': {'Stage': {**stage, 'State': 'unstaging'}}}, {'status': self.staged, 'mounts': [{**self.mount, 'id': '2'}]}, {'mounts': []}):
+            self.world(**wrong)
+            self.assertRaises(cases.Failed, self.c.same, 'x', 'csi-w1', self.a, before)
+
+    def test_free_and_clean(self):
+        free = {'Worker': '', 'Readers': [], 'Unproven': []}
+        right = {'claim': free, 'supervisor': [{'supervisor': 'serving'}], 'status': {'Stage': None}, 'mounts': []}
+        self.world(**right)
+        self.assertEqual(cases.clean(self.c), '')
+        for wrong in ({'claim': {**free, 'Worker': 'csi-w0'}}, {'claim': {**free, 'Readers': [{}]}}, {'claim': {**free, 'Unproven': [{}]}}, {'supervisor': [{'supervisor': 'refusing'}]},
+                      {'supervisor': []}, {'status': self.staged}, {'mounts': [self.mount]}):
+            self.world(**{**right, **wrong})
+            self.assertNotEqual(cases.clean(self.c), '', wrong)
+
+    def test_a_reader_that_can_write(self):
+        names = ('mkdir', 'create', 'append', 'remove', 'rename', 'chmod')
+        right = [f'{n} Read-only file system' for n in names]
+        self.world(ssh='\n'.join(right))
+        cases.refuses_writes(self.c, 'x', '/m')
+        for wrong in (right[:-1], [*right[:-1], 'chmod WORKED'], [*right[:-1], 'chmod Stale file handle'], []):
+            self.world(ssh='\n'.join(wrong))
+            self.assertRaises(cases.Failed, cases.refuses_writes, self.c, 'x', '/m')
+
+    def test_what_lies_below_a_mount(self):
+        self.world(ssh='/mnt/t/left\n')
+        self.assertEqual(self.lab.below('csi-w1', '/t'), ['/mnt/t/left'])
+        self.world(ssh='')
+        self.assertEqual(self.lab.below('csi-w1', '/t'), [])
+
+    def test_a_file_is_read_past_the_page_cache(self):
+        sent = []
+        self.world(ssh=lambda vm, command: sent.append(command) or '', kubectl=done('x'))
+        self.c.from_the_server('csi-w1', 'p', 'f')
+        self.assertIn('drop_caches', sent[0])
 
     def test_a_driver_that_must_not_start(self):
         systemd = 'Started homelabfs-csi-node-a.service - HomelabFS CSI node service.\nserver CA already used\n'
@@ -318,6 +440,137 @@ class Looks(Offline):
                     cases.restart_driver(self.c, 'server CA already used')
                 else:
                     self.assertRaises(cases.Failed, cases.restart_driver, self.c, 'server CA already used')
+
+
+class Bodies(Offline):
+    """Whole cases against a product in memory: right once, and then wrong in one way each."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.wrong = ''
+        self.w = csi_lab.WORKERS
+        self.claims = {v: {'Worker': '', 'Stage': 0, 'Highest': 3} for v in self.lab.volumes}
+        self.stages, self.uids, self.gone, self.cut, self.late = {}, {}, set(), set(), {}
+        for target in (mock.patch('builtins.print'), mock.patch('time.monotonic', lambda: self.clock.now), mock.patch('time.sleep', self.clock.sleep), mock.patch.multiple(self.lab,
+                       claim=lambda v: self.settle() or dict(self.claims[v.name]), status=self.status, mounts=self.mounts, pod=self.pod, pod_log=self.log, container_starts=lambda w, u: 1, ssh=self.ssh, kubectl=self.kubectl),
+                       mock.patch.object(pods, 'create', self.create), mock.patch.multiple(pods, refusals=self.refusals, delete=self.delete, start=self.start, running=lambda lab, name, *a: self.settle() or self.clock.sleep(10) or self.settle())):
+            target.start()
+            self.addCleanup(target.stop)
+        self.c = cases.Case(self.lab, 'x', self.tmp / 'run')
+        self.addCleanup(self.c.log.close)
+
+    def stage(self, worker, volume):
+        self.claims[volume].update(Worker=worker, Stage=self.claims[volume]['Highest'] + 1, Highest=self.claims[volume]['Highest'] + 1)
+        self.stages[worker, volume] = self.claims[volume]['Stage']
+
+    def unstage(self, worker, volume):
+        self.stages.pop((worker, volume))
+        if self.claims[volume]['Worker'] == worker:
+            self.claims[volume].update(Worker='', Stage=0)
+
+    def status(self, worker, v):
+        g = self.stages.get((worker, v.name))
+        return {'Ready': True, 'Stage': g and {'State': 'staged', 'Generation': g, 'Publications': []}}
+
+    def mounts(self, worker, v=None):
+        return [{'id': '1', 'device': '0', 'target': '/t'}] if (worker, v.name) in self.stages else []
+
+    def create(self, lab, name, worker, claims, script=None):
+        self.uids[name] = (worker, claims)
+        return name
+
+    def start(self, lab, name, worker, claims, script=None):
+        self.create(lab, name, worker, claims)
+        self.settle()
+        return name
+
+    def settle(self):
+        """What the two kubelets do: end what was deleted, unless cut off, then start what can start."""
+        for (worker, v), when in self.late.items():
+            if self.clock.now >= when:  # the old stage ends too late, and then everything looks right
+                self.stages.pop((worker, v), None)
+        for name in list(self.gone):
+            worker, claims = self.uids[name]
+            if worker in self.cut:
+                continue
+            for v in claims:
+                if self.wrong == 'moved at once' and self.claims[v]['Worker'] == worker and self.waits(v, worker):
+                    self.stage(self.waits(v, worker), v)
+                    self.late[worker, v] = self.clock.now + 5
+                elif (worker, v) in self.stages and (worker, v) not in self.late and not any(v in c for n, (w, c) in self.uids.items() if w == worker and n not in self.gone and self.runs(n)):
+                    self.unstage(worker, v)
+            self.gone.discard(name)
+            self.uids.pop(name)
+        for worker, claims in self.uids.values():
+            for v in claims:
+                if (worker, v) not in self.stages and (not self.claims[v]['Worker'] or (self.wrong == 'taken' and self.cut)):
+                    self.stage(worker, v)
+
+    def waits(self, v, but):
+        return next((w for n, (w, c) in self.uids.items() if v in c and w != but), None)
+
+    def runs(self, name):
+        worker, claims = self.uids[name]
+        return all((worker, v) in self.stages for v in claims)
+
+    def delete(self, lab, *names, wait=True):
+        self.gone.update(names)
+        self.settle()
+
+    def pod(self, name):
+        self.settle()
+        if name not in self.uids or name in self.gone:
+            return None
+        return {'status': {'containerStatuses': [{'state': {'running': {'startedAt': 'x'}} if self.runs(name) else {'waiting': {}}, 'restartCount': 0}]}}
+
+    def refusals(self, lab, uid, pv):
+        return {('Unavailable', 'claim-held'): int(self.clock.now // 20)}, ('Unavailable', 'claim-held')
+
+    def log(self, worker, uid):
+        self.settle()
+        if 77 in self.cut:
+            return self.frozen + (['ERR 7 x: I/O error'] if self.wrong == 'an error' else [])
+        self.frozen = [f'ok {n}' for n in range(int(self.clock.now) + 1)]
+        return self.frozen
+
+    def ssh(self, vm, command, text=None, **more):
+        for net in (77, 78):
+            if text and f'cut{net}' in text:
+                self.cut |= {net, vm}
+            elif f'delete table inet cut{net}' in command:
+                self.cut.discard(net)
+        if not self.cut & {77, 78}:
+            self.cut.clear()
+        return ''
+
+    def kubectl(self, *args, **more):
+        if 'node' in args:
+            return json.dumps({'status': {'conditions': [{'type': 'Ready', 'status': 'Unknown'}]}})
+        self.gone.add('k02')
+        return ''
+
+    def failed(self, case, wrong):
+        self.wrong = wrong
+        self.assertRaises(cases.Failed, case, self.c)
+
+    def test_partition(self):
+        cases.k02_partition(self.c)
+
+    def test_partition_ends_early(self):
+        self.failed(cases.k02_partition, 'taken')
+
+    def test_partition_gives_an_error(self):
+        self.failed(cases.k02_partition, 'an error')
+
+    def test_partition_moves_before_the_unstage(self):
+        self.failed(cases.k02_partition, 'moved at once')
+
+    def test_crosswise(self):
+        cases.k05_crosswise(self.c)
+
+    def test_crosswise_moves_before_the_unstage(self):
+        self.failed(cases.k05_crosswise, 'moved at once')
 
 
 class Runs(Offline):
@@ -347,6 +600,7 @@ class Verdict(Offline):
     def verdict(self, case, clean=''):
         with mock.patch.dict(cases.ORDER, {'K01-pod': case}), mock.patch.object(cases, 'clean', side_effect=clean if callable(clean) else lambda c: clean), \
                 mock.patch.object(cases, 'wait_clean', side_effect=lambda c, t: cases.clean(c)), mock.patch.object(cases, 'end_pods'), mock.patch.object(cases, 'collect'), \
+                mock.patch.object(cases, 'moves_only_when_free'), mock.patch.object(self.lab, 'claim_at', return_value=({}, 1)), \
                 mock.patch('builtins.print'):
             return cases.one(self.lab, 'K01-pod', self.tmp / str(time.monotonic_ns()))
 
