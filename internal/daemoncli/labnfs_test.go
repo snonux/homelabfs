@@ -2,71 +2,82 @@ package daemoncli
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/m1client"
 	"git.buetow.org/homelabfs/internal/nfsfront"
-	"git.buetow.org/homelabfs/internal/normalnode"
-	"git.buetow.org/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
-// labExports are the exports of A and C over three daemons in this process:
-// real sessions, journals and NFS sockets. Only the configuration key is missing.
+const (
+	labReady = "lab NFS export ready"
+	labIsB   = "lab NFS: this node is B and has no export"
+	labOver  = "lab NFS: the run is over"
+)
+
+// labExports are three daemons in this process that serve the lab export from
+// their configuration, over real sessions, journals and NFS sockets, and a
+// client's connection to A (0) and to C (2).
 type labExports struct {
 	*catchUpCluster
 	conn [3]net.Conn
-	auth [3]*nfsfront.Authority
-	srv  [3]*nfsfront.Server
+}
+
+func withLabNFS(c *Config, listen string) {
+	withRetention(c)
+	c.AllOriginClientIO, c.AllOriginNFSLab, c.AllOriginNFSLabListen, c.AllOriginNFSLabClient = true, true, listen, "127.0.0.1"
+}
+
+func newLabCluster(t *testing.T) *catchUpCluster {
+	t.Helper()
+	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
+	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
+	s := &catchUpCluster{serveCluster: newServeCluster(t)}
+	s.published = true
+	for m := range s.configs {
+		withLabNFS(&s.configs[m], "127.0.0.1:"+itoa(testport.Reserve(t)))
+		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
+	}
+	return s
 }
 
 func startLabExports(t *testing.T) *labExports {
 	t.Helper()
-	s := newClientCluster(t)
-	opts := retentionServeOptions
-	opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
-		r.Client.Numbered, r.Client.Barriers, r.Client.LabNFS = true, true, true
-		r.Client.ReplyTimeout = 12 * time.Second
-	}
-	s.run(opts)
-	x := &labExports{catchUpCluster: s}
-	loopback := netip.MustParseAddr("127.0.0.1")
-	if _, err := newLabNFS(s.serves[1].node.Client(), loopback, true, nfsfront.NewAuthority()); !errors.Is(err, fsapi.Unsupported) {
-		t.Fatalf("B has an export: %v", err)
-	}
+	x := &labExports{catchUpCluster: newLabCluster(t)}
+	x.run(retentionServeOptions)
 	for _, m := range []int{0, 2} {
-		x.auth[m] = nfsfront.NewAuthority()
-		srv, err := newLabNFS(s.serves[m].node.Client(), loopback, true, x.auth[m])
-		if err == nil {
-			err = x.auth[m].Grant(1)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		served := make(chan error, 1)
-		go func() { served <- srv.Serve(l) }()
-		t.Cleanup(func() {
-			_ = srv.Close()
-			if err := <-served; err != nil {
-				t.Errorf("export %d: %v", m, err)
-			}
-		})
-		if x.conn[m], err = net.Dial("tcp4", l.Addr().String()); err != nil {
+		x.await("an export", func() bool { return strings.Contains(x.logs[m].String(), labReady) })
+		var err error
+		if x.conn[m], err = net.Dial("tcp4", x.configs[m].AllOriginNFSLabListen); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = x.conn[m].Close() })
-		x.srv[m] = srv
+	}
+	x.await("B's word", func() bool { return strings.Contains(x.logs[1].String(), labIsB) })
+	if c, err := net.Dial("tcp4", x.configs[1].AllOriginNFSLabListen); err == nil {
+		_ = c.Close()
+		t.Fatal("B listens")
 	}
 	return x
+}
+
+// end stops daemon m and returns what it closed with.
+func (x *labExports) end(m int) error {
+	x.t.Helper()
+	x.cancels[m]()
+	err := <-x.done[m]
+	x.done[m] = nil
+	return err
 }
 
 // What milestone M1 asks for, inside one process: a client reads at A what it
@@ -77,7 +88,7 @@ func TestLabExportsBothDirectionsWithoutB(t *testing.T) {
 	stopB := func() error {
 		x.stopOne(1)
 		a := x.serves[0].node.Replication()
-		x.await("B gone", func() bool { _, ok := a.SessionWith(x.catchUpCluster.auth.OwnerPartner.Node); return !ok })
+		x.await("B gone", func() bool { _, ok := a.SessionWith(x.auth.OwnerPartner.Node); return !ok })
 		return nil
 	}
 	if err := m1client.Exercise(x.conn[0], x.conn[2], uuidN(7), &out, stopB); err != nil {
@@ -86,47 +97,52 @@ func TestLabExportsBothDirectionsWithoutB(t *testing.T) {
 	if n := strings.Count(out.String(), "verified="); n != 4 || strings.Count(out.String(), "WAIT_B_STOP") != 1 {
 		t.Fatalf("output:\n%s", out.String())
 	}
-	// Every answer was confirmed, so both exports close as quiescent.
-	for _, m := range []int{0, 2} {
-		if err := errors.Join(x.srv[m].Close(), x.auth[m].Revoke(t.Context())); err != nil {
-			t.Errorf("export %d: %v", m, err)
+	for _, m := range []int{0, 2} { // every answer was confirmed
+		if err := x.end(m); errors.Is(err, nfsfront.ErrNotClosed) {
+			t.Errorf("daemon %d: %v", m, err)
+		}
+		if strings.Contains(x.logs[m].String(), labOver) {
+			t.Errorf("daemon %d calls a good run over", m)
 		}
 	}
 }
 
 // The client of one export goes away with an answer it never confirmed. That
-// export never closes as quiescent, and the other one gives no success any more.
+// daemon says so when it stops, and the other export gives no success any more.
 func TestLabExportsLostReceipt(t *testing.T) {
 	for _, lost := range []int{0, 2} {
 		x := startLabExports(t)
-		other := 2 - lost
-		// The third record is the confirmation of the CREATE: hello, MOUNT, its
-		// confirmation and CREATE come before it.
+		// Before the confirmation of the CREATE come the hello, MOUNT, its
+		// confirmation and the CREATE. The exercise creates at its second argument.
 		cut := &cutConn{Conn: x.conn[lost], after: 4}
-		conns := [2]m1client.Stream{x.conn[0], x.conn[2]}
-		conns[lost/2] = cut
-		var out bytes.Buffer
-		a, c := conns[0], conns[1]
-		if lost == 0 { // the exercise creates at its second argument
-			a, c = c, a
+		cause := m1client.Exercise(x.conn[2-lost], cut, uuidN(7), io.Discard, nil)
+		if cause == nil || !strings.Contains(cause.Error(), "receipt for RPC 3") {
+			t.Fatalf("lost at %d: %v", lost, cause)
 		}
-		cause := m1client.Exercise(a, c, uuidN(7), &out, func() error { return errors.New("not reached") })
-		if cause == nil || out.Len() != 0 {
-			t.Fatalf("lost at %d: %v, %s", lost, cause, out.String())
+		e, err := x.serves[2-lost].node.Client().LabEndpoint()
+		if err == nil {
+			root := x.root(2 - lost)
+			q := createCommand(root, "later")
+			q.Mount = root.Home
+			if got := e.Call(t.Context(), 1000, clientRoot, q); got.Code == fsapi.OK {
+				t.Fatalf("export %d changed the volume past an unconfirmed answer", 2-lost)
+			}
 		}
-		if err := x.srv[lost].Close(); !errors.Is(err, nfsfront.ErrNotClosed) {
-			t.Fatalf("export %d closed as quiescent: %v; the client: %v", lost, err, cause)
+		if err := x.end(lost); !errors.Is(err, nfsfront.ErrNotClosed) {
+			t.Fatalf("daemon %d stopped without a word: %v; the client: %v", lost, err, cause)
 		}
-		root := x.root(other)
-		e, err := x.serves[other].node.Client().LabEndpoint()
-		if err != nil {
-			continue // it has ended already
-		}
-		q := createCommand(root, "later")
-		q.Mount = root.Home
-		if got := e.Call(t.Context(), 1000, clientRoot, q); got.Code == fsapi.OK {
-			t.Fatalf("export %d changed the volume past an unconfirmed answer", other)
-		}
+	}
+}
+
+// A loses its session with C while the client is idle: both exports are over
+// and say so, and the next call gets an error, not a wait.
+func TestLabExportsSessionLost(t *testing.T) {
+	x := startLabExports(t)
+	x.stopOne(0)
+	x.await("C's word", func() bool { return strings.Contains(x.logs[2].String(), labOver) })
+	err := m1client.Exercise(x.conn[2], x.conn[2], uuidN(7), io.Discard, nil)
+	if err == nil {
+		t.Fatal("C serves without A")
 	}
 }
 
@@ -143,4 +159,84 @@ func (c *cutConn) Write(b []byte) (int, error) {
 	}
 	c.after--
 	return c.Conn.Write(b)
+}
+
+// A node that ran before stays out, whether or not it wrote anything, and with
+// or without its journal. Its files stay as they are.
+func TestLabNFSTakesOnlyAFirstStart(t *testing.T) {
+	s := newLabCluster(t)
+	s.start(retentionServeOptions)
+	s.stop()
+	again := func(why string) {
+		t.Helper()
+		_, err := startReplicationServe(t.Context(), s.configs[2], slog.New(slog.DiscardHandler), retentionServeOptions)
+		if err == nil || !strings.Contains(err.Error(), "stays out") {
+			t.Fatalf("%s: %v", why, err)
+		}
+	}
+	again("a second start")
+	if ids, err := incarnations(s.configs[2].ControlDir); err != nil || len(ids) != 1 {
+		t.Fatalf("the refused start left %v, %v", ids, err)
+	}
+	if err := os.RemoveAll(filepath.Join(s.configs[2].ControlDir, "normal-journal")); err != nil {
+		t.Fatal(err)
+	}
+	again("without its journal")
+}
+
+func TestLabNFSKeys(t *testing.T) {
+	good := func(c *Config) { withLabNFS(c, "127.0.0.1:20490") }
+	with := func(change func(*Config)) func(*Config) { return func(c *Config) { good(c); change(c) } }
+	refusedConfigs(t, map[string]func(*Config){
+		"without all_origin":    with(func(c *Config) { c.AllOrigin, c.AllOriginAuthority = false, "" }),
+		"without client io":     with(func(c *Config) { c.AllOriginClientIO = false }),
+		"addresses alone":       with(func(c *Config) { c.AllOriginNFSLab = false }),
+		"no listen address":     with(func(c *Config) { c.AllOriginNFSLabListen = "" }),
+		"no client":             with(func(c *Config) { c.AllOriginNFSLabClient = "" }),
+		"with checkpoints":      with(func(c *Config) { c.AllOriginCheckpoints = true }),
+		"with readiness":        with(func(c *Config) { c.AllOriginReadiness = true }),
+		"with accept loss":      with(func(c *Config) { c.AllOriginAcceptLoss = true }),
+		"every address":         with(func(c *Config) { c.AllOriginNFSLabListen = "0.0.0.0:20490" }),
+		"a public address":      with(func(c *Config) { c.AllOriginNFSLabListen, c.AllOriginNFSLabClient = "8.8.8.8:20490", "8.8.4.4" }),
+		"a name":                with(func(c *Config) { c.AllOriginNFSLabListen = "localhost:20490" }),
+		"the NFS port":          with(func(c *Config) { c.AllOriginNFSLabListen = "127.0.0.1:2049" }),
+		"a reserved port":       with(func(c *Config) { c.AllOriginNFSLabListen = "127.0.0.1:900" }),
+		"a client net":          with(func(c *Config) { c.AllOriginNFSLabClient = "127.0.0.0/8" }),
+		"loopback and private":  with(func(c *Config) { c.AllOriginNFSLabClient = "10.77.0.14" }),
+		"two address families":  with(func(c *Config) { c.AllOriginNFSLabClient = "::1" }),
+		"a mapped IPv4 address": with(func(c *Config) { c.AllOriginNFSLabClient = "::ffff:127.0.0.1" }),
+	})
+	for _, x := range [][2]string{{"127.0.0.1:20490", "127.0.0.1"}, {"10.77.0.11:20490", "10.77.0.14"}} {
+		c := newServeCluster(t).configs[0]
+		withLabNFS(&c, x[0])
+		c.AllOriginNFSLabClient = x[1]
+		writeAllOrigin(t, configName(c), c)
+		loaded, err := loadConfig(t.Context(), configName(c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := labNFSSettingsOf(loaded)
+		if err != nil || n.listen != netip.MustParseAddrPort(x[0]) || n.client != netip.MustParseAddr(x[1]) {
+			t.Fatalf("%v: %+v, %v", x, n, err)
+		}
+	}
+}
+
+// Without the key there is no export, no listener and no change of the client path.
+func TestLabNFSOffByDefault(t *testing.T) {
+	c := newServeCluster(t).configs[0]
+	withRetention(&c)
+	c.AllOriginClientIO = true
+	if l, err := openLabNFS(c, false); l != nil || err != nil {
+		t.Fatalf("%v, %v", l, err)
+	}
+	r := serveReplication(c, nil, nil)
+	if o := r.Client; o.LabNFS || o.Numbered || o.Barriers || o.ReplyTimeout != 0 {
+		t.Fatalf("%+v", o)
+	}
+	var none *labNFS
+	none.run(context.Background(), nil)
+	if err := none.close(); err != nil {
+		t.Fatal(err)
+	}
 }

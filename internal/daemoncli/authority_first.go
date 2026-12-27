@@ -110,6 +110,9 @@ func checkFirstConfig(c, first Config, prior []Config, dst string) error {
 		c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
 		return errors.New("authority-first needs all_origin_client_io with a static cluster and port, without readiness, checkpoints, emergency, accept-loss or trim")
 	}
+	if c.AllOriginNFSLab != first.AllOriginNFSLab {
+		return errors.New("authority-first needs all_origin_nfs_lab on every node or on none")
+	}
 	if c.VolumeID != first.VolumeID || c.AllOriginPromiseGeneration != first.AllOriginPromiseGeneration || c.AllOriginPort != first.AllOriginPort {
 		return errors.New("authority-first needs a common volume, promise generation and replication port")
 	}
