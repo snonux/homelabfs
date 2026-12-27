@@ -205,3 +205,21 @@ func TestInventoryChain(t *testing.T) {
 		t.Fatal("an unknown state encoded")
 	}
 }
+
+// A saved entry is read back only in its exact bytes: its digest is in an ack.
+func TestStorageEntryBytes(t *testing.T) {
+	e := StorageEntry{Node: "11111111-1111-4111-8111-111111111111", Host: "h", Role: "control", Dataset: "p/control/hfs-run-7/x", DatasetGUID: "1", Snapshot: "p/control/hfs-run-7/x@t",
+		SnapshotGUID: "2", CreateTXG: "3", HoldTag: "t", Children: []StorageChild{}, EncryptionRoot: "-", KeyID: "k", ReferencedBytes: "4", WrittenBytes: "5"}
+	raw, err := EncodeStorageEntry(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeStorageEntry(raw); err != nil || got.WrittenBytes != "5" || got.Volume != nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for _, bad := range []string{"", "{}", string(raw) + "\n", string(raw) + "{}", strings.Replace(string(raw), `"5"`, `"05"`, 1), strings.Replace(string(raw), `{`, `{"more":1,`, 1)} {
+		if _, err := DecodeStorageEntry([]byte(bad)); err == nil {
+			t.Errorf("%q was read", bad)
+		}
+	}
+}

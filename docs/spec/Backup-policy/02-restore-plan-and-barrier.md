@@ -320,7 +320,7 @@ published first, and A then opens the gate, with retries.
 
 ### External hold-acknowledgement record (kind 25)
 
-External tooling sends `homelabfs.snapshot-hold-ack/1` for each allowlist
+External tooling ([the hold tool](05-hold-tool.md), 9b5) sends `homelabfs.snapshot-hold-ack/1` for each allowlist
 entry, after creating the snapshot and its hold:
 
 | Field | Rule |

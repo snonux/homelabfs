@@ -320,6 +320,20 @@ func EncodeSnapshotBarrierStatus(s SnapshotBarrierStatus) ([]byte, error) {
 	return canonicalDocument(s)
 }
 
+// DecodeSnapshotBarrierStatus reads what "homelabfs snapshot status" printed.
+// Those bytes are not canonical, but every field is checked as there.
+func DecodeSnapshotBarrierStatus(data []byte) (SnapshotBarrierStatus, error) {
+	var s SnapshotBarrierStatus
+	if len(data) > maxSnapshotDocument {
+		return s, errors.New("admin: snapshot status too large")
+	}
+	if err := strictDecode(data, &s); err != nil {
+		return s, err
+	}
+	_, err := EncodeSnapshotBarrierStatus(s)
+	return s, err
+}
+
 func decodeCanonical(data []byte, limit int, v any, encode func() ([]byte, error)) error {
 	if len(data) > limit {
 		return errors.New("admin: snapshot document too large")
