@@ -72,7 +72,7 @@ func checkCaptureBytes(t *testing.T, m record.ClosureCheckpoint, raw []byte, fil
 	}
 }
 
-// Re-read both captures after the second publication. A's checkpoint and
+// Decode both saved captures after the second publication. A's checkpoint and
 // both CUT records must describe only the operations through their own cut.
 func TestCoordinatedDeliveredCapture(t *testing.T) {
 	e, reader := coordinatedCapture(t)
