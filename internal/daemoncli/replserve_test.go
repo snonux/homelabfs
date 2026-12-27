@@ -110,6 +110,10 @@ func (s *serveCluster) start(opts serveOptions) {
 
 // startOne starts daemon m through loadConfig and runs its loops.
 func (s *serveCluster) startOne(m int, opts serveOptions) {
+	s.startOneLogging(m, opts, nil)
+}
+
+func (s *serveCluster) startOneLogging(m int, opts serveOptions, observe io.Writer) {
 	t := s.t
 	ctx, cancel := context.WithCancel(t.Context())
 	s.cancels[m] = cancel
@@ -118,7 +122,11 @@ func (s *serveCluster) startOne(m int, opts serveOptions) {
 		t.Fatal(err)
 	}
 	s.logs[m] = &syncBuffer{}
-	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewJSONHandler(s.logs[m], nil)), opts)
+	var sink io.Writer = s.logs[m]
+	if observe != nil {
+		sink = io.MultiWriter(sink, observe)
+	}
+	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewJSONHandler(sink, nil)), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
