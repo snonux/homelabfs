@@ -94,8 +94,7 @@ type handover struct {
 }
 
 // newHandover runs ordinary writes and transactions and exports. The last slot is a write
-// whose PUBLISHED nobody heard, or that of a transaction. The transactions come from the
-// origins, and from A too only if own is set: see TestACaptureLacksTheWordOfB.
+// whose PUBLISHED nobody heard, or that of a transaction. own adds origins of transactions.
 func newHandover(t *testing.T, lastIsWrite bool, own ...int) *handover {
 	t.Helper()
 	w := newCrashWorld(t, simulated(t, 7, vfs.Lose))
@@ -223,9 +222,19 @@ func (h *handover) take(do func(*sequencer.Machine) error) {
 // Another launch takes a mixed chain with its sessions, answers and order, and goes on:
 // what was answered is answered the same, and new transactions and writes follow.
 func TestHandoffOfAMixedChain(t *testing.T) {
-	for name, lastIsWrite := range map[string]bool{"a write is last": true, "a transaction is last": false} {
+	for name, c := range map[string]struct {
+		lastIsWrite bool
+		own         []int
+	}{
+		"a write is last":       {true, nil},
+		"a transaction is last": {false, nil},
+		// For work of A's own the memory is B, whose acceptances are in no journal.
+		"with transactions of A's own":                 {true, []int{inA, inA}},
+		"a transaction is last, behind one of A's own": {false, []int{inO2, inA}},
+	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHandover(t, lastIsWrite)
+			lastIsWrite := c.lastIsWrite
+			h := newHandover(t, lastIsWrite, c.own...)
 			w := h.w
 			h.take(func(m *sequencer.Machine) error {
 				h.fetch()
@@ -340,23 +349,6 @@ func TestRefusedHandoffsOfAMixedChain(t *testing.T) {
 		}
 		return m.ImportTransfer(h.in)
 	})
-}
-
-// A limit of the capture (5c), not of the export: for work of A's own the memory is B,
-// whose acceptances are only in its RAM. A's frames name them, so the journals alone are
-// no complete graph, and the capture refuses. Then there is no handoff, only a takeover.
-func TestACaptureLacksTheWordOfB(t *testing.T) {
-	h := newHandover(t, false, inA)
-	h.w.fresh = func(_ *sequencer.Machine, in origintxn.RecoverInput, r *origintxn.Recovered) error {
-		var refusal *closure.Refusal
-		if _, err := h.capture(h.view(in.Predecessors[0]), r); !errors.As(err, &refusal) || refusal.Rule != closure.RuleDecisions {
-			t.Fatalf("capture of a chain with a transaction of A's own: %v", err)
-		}
-		return nil
-	}
-	if err := h.w.takeover(inC, inB); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // A' without runs has nowhere to keep the sessions of a mixed chain.

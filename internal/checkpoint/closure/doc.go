@@ -18,7 +18,7 @@
 //
 //   - Decisions (task SN24, decisions.go): a manifest names transaction
 //     frames (kinds 40-53) only when Inputs.Transactions carries the typed
-//     graph that record.VerifyTxnGraph accepts; Decisions must then be
+//     graph that record.VerifyJournalTxnGraph accepts; Decisions must then be
 //     exactly the selected phase grants of the open transactions at K.
 //     Capture refuses phase grants. CaptureMixed maps a mixed chain as
 //     HFSNOBJ 3.5.
