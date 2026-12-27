@@ -445,9 +445,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     A follows Last links through proposed reports to the actual prefix.
     Only reports on disk count. Even a clean end must cover all known
     durable lengths (T2). This cannot prove completeness of witnesses.
-    On first restart `SerialHistory.Reconcile` checks continuous A and one remote
-    origin together (4096 frames, 64 MiB). Require every frame through Last, no
-    previous seal or trim. Only tests exercise nonempty origin installation.
+    `SerialHistory.Reconcile` checks continuous A and C from frame one, no prior
+    seal or trim. Tests can include B's full stream if both origins published every
+    slot. Joint limit 4096 frames, 64 MiB. Only C's grants and acceptances enter its seal.
     Under A's right and stream lock, `firstSerialSeal` checks the next position,
     issued frontier, visible cut and unretired frames, then syncs and reads back
     the seal. A later error can leave it on disk. A lost reply requires continuous
@@ -463,13 +463,13 @@ Defaults (fail closed, smallest scope, feature deferred):
     first launch. A must already be serving. Only C’s first restart with one
     empty stream, no copies and an empty ledger at A can finish. On the same
     session, status tag 1 carries proof and report, then the synced seal.
-    C appends and reads back the planned report. Tag 2 carries its digest.
-    A checks its seal again, seeds coverage and installs both expectations.
-    Only the matching seal digest in reply and a final activation check let C
-    report SERVING. Both sides recheck coordination before writes and activation.
-    No frontend exists. Disconnects stop the pass. A separate in-process test
-    permits a full first prefix with all choices published. A compares every
-    retained frame, coverage and seal tip before installation. No CLI enables it.
+    C appends its report. Before sending its digest (tag 2) and after the
+    matching seal digest reply, C rechecks coordination, all four private
+    records and the exact prefix plus report. A checks coordination and its seal,
+    seeds coverage and installs both expectations. Any failure holds C, even
+    after A switches. No frontend or activation retry. A separate in-process test
+    permits fully published first prefixes from C and optionally B. A rechecks
+    each retained frame, coverage and the exact seal tip. No CLI enables it.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

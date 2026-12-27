@@ -163,7 +163,8 @@ later write of the same client.
 A reports `WAITING(slot-holder)` with the node and the slot, in the daemon's log, from
 `slotHolderWait` until the slot ends. It is the condition for which a transition has
 `WAITING(origin-close)`, seen without a transition. The way out is the transition of `ad5`
-(6a refuses a new authority over this data); the holder's own restart (`7r3`) needs its predecessor's launch, which only ordered test starts know.
+(6a refuses a new authority over this data). The ordered restart of C below
+requires a known predecessor and cannot resolve this outstanding grant.
 Also blocked: an origin with an uncertain sync, or whose A lost a cut it acknowledged
 (`origin: gated`), and a holder that installs the authority again while its slot is open,
 because the new origin object does not know the old one's operations.
@@ -351,9 +352,9 @@ B writes nothing before the reply; O = A is not built.
 | 9 | copies of all streams (`replica-v3`), some time later | A, B, C | `normalnode/catchup.go` |
 
 **Ordered restart of C (6d).** The [daemon settings](../spec/Replication-protocol-W1-config.md)
-require a new boot, continuous A and B, no frontend and one empty stream on C.
-Only a first successor can finish. A excludes C’s old launch before sealing.
-C syncs its report and A rechecks the seal before admitting the successor.
+require a new boot, continuous A, unchanged B binding, no frontend and one empty stream on C.
+Only a first successor can finish. A drains and excludes C’s old launch before sealing.
+C checks the saved plan and appended report before requesting activation and after A replies.
 
 | Part | State |
 |---|---|
@@ -372,9 +373,9 @@ C syncs its report and A rechecks the seal before admitting the successor.
 | A | on the disks, served by nobody | `Unavailable` everywhere; `WAITING(sequencer-transition)` |
 | All three | the same | the same; `BLOCKED` with `exclusion-unproven` or `missing-report` if a proof is missing |
 
-`TestOrderedPublishedWrite` and `TestOrderedSuccessorReadSession` go further only in process.
-With modeled boot IDs and in-memory coordination, A retains a fully published prefix.
-C rejoins over real sessions, reads and writes again. The CLI still refuses this history.
+In process only, `TestOrderedSuccessorReadSession` uses real sessions, modeled boots and in-memory coordination.
+`TestOrderedSuccessorWithoutPartner` stops B. C can still read and write through A while A’s own origin is gated.
+`TestOrderedPartnerPublications` checks that C sees B’s later overwrite after rejoining. The CLI refuses nonempty histories.
 
 **Each crash point.** The table gives the spec decisions. Client restart stays closed.
 

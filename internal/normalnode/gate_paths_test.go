@@ -109,6 +109,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"published_seal.go closure.retainedReport: machine.Between",
 			"published_seal.go closure.retainedReport: machine.Quiescent",
 			"published_seal.go closure.retainedReport: machine.Coverage",
+			"published_seal.go closure.publishedEvidence: machine.Coverage",
 			"published_install.go RestartSeal.applyPublished: cl.serial",
 			"published_install.go RestartSeal.applyPublished: serial.Sequence",
 			"published_install.go RestartSeal.applyPublished: serial.gate",
@@ -308,6 +309,7 @@ func TestWhoShowsACut(t *testing.T) {
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
+			"published_seal.go closure.publishedEvidence: machine.Coverage",
 		},
 		"nobody: seed the successor report under Sequence": {
 			"published_install.go RestartSeal.applyPublished: recovery.Coverage",
