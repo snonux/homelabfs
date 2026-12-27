@@ -530,7 +530,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 
 ## M1 for one disposable volume
 
-**Works as three processes on one Linux host since 2026-12-27; three VMs are still open.** The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. Mounted clients still need a proven G-08 cache barrier.
+**Works since 2026-12-27, as three processes on one Linux host and in three FreeBSD VMs.** The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. Mounted clients still need a proven G-08 cache barrier.
 A orders, retains and publishes. C admits calls for both endpoints and commits to disk. A's own origin still needs B. A lost A–C session ends the lab run. No partner replacement, restart with data, takeover, retirement, trim or snapshot.
 
 1. **First start.** `authority-first --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE` builds one source from three live daemons of one host. Across hosts each node writes its own `authority-first-identity`, and `authority-first --from-identities` reads the three files ([how](../spec/Static-cluster.md#first-formation-across-three-hosts-m1)). Then `authority-install` on each node. The startup promise checks need a reachable etcd. With the lab key a node that ran before refuses to start and keeps its files (`openLabNFS`).
@@ -540,7 +540,7 @@ A orders, retains and publishes. C admits calls for both endpoints and commits t
 5. **Observation.** The listener has a private hello and reply receipt; the receipt releases the RPC at C, for A's calls through the returned confirmation. The XIDs increase across both endpoints. An unconfirmed answer closes the gate and the session for good, so both ends say that the run is over.
 6. **Daemon.** `all_origin_nfs_lab` with `all_origin_nfs_lab_listen` and `_client`, off by default, the same on all three nodes (`internal/daemoncli/labnfs.go`). A listens once every node said that its disk is empty, C once it is READY, B never. The log says `lab NFS export ready`, or `lab NFS: the run is over`. A stop ends the export before the sessions, and returns an error if an answer was never confirmed.
 7. **One Linux host.** `TestLabNFSThreeProcesses` runs the three programs with an etcd and `cmd/hfs-m1-client`, stops B half way, checks C's journal and that C does not start again. It needs reserved ports: root, or `unshare -rn` with `lo` up.
-8. **Three VMs.** The identity exchange across hosts (step 1) is built, and `hfs-m1-client` also takes private IPv4 addresses: all four, with A and C on two hosts. Still open: the same run with separate disks.
+8. **Three VMs.** The identity exchange across hosts (step 1) is built, and `hfs-m1-client` also takes private IPv4 addresses: all four, with A and C on two hosts. `tools/cloud/three-nodes.sh` runs `TestLabNFSThreeVMs`: each daemon on its own FreeBSD VM and pool, the client on a Rocky VM, the etcd on the host. It checks what step 7 checks, and that all three nodes stay out when they start again.
 
 ## Remaining slices
 

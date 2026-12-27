@@ -12,7 +12,7 @@ Read [AGENTS.md](../AGENTS.md) and [the M1 plan](design/Core-client-io.md#m1-for
 Use disposable data only. Keep the distributed path off by default. Keep off f0 through f3.
 Leave the 24-hour canary until the end. No production migration or NFS retirement is authorized.
 
-**Since the handoff:** three programs serve the M1 client on one Linux host; what is
+**Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.

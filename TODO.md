@@ -25,7 +25,8 @@
 daemons run as normal programs from their configuration files and share one
 disposable volume:
 
-**Reached on one Linux machine on 2026-12-27** (`TestLabNFSThreeProcesses`). Open: the three FreeBSD VMs.
+**Reached on 2026-12-27**, on one Linux machine (`TestLabNFSThreeProcesses`) and in three
+FreeBSD VMs with a Rocky VM as the client (`tools/cloud/three-nodes.sh`).
 
 1. What a client writes through node C, it reads through node A, and the other way round.
 2. Node B stops, and both directions still work.
@@ -56,8 +57,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/9d5.md)
 
-- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped.
-- Next: Step 8 of [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume): the same run in three FreeBSD VMs. `authority-first` across hosts and a client for private addresses are built; the run in VMs is open. Then the kernel mount. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
+- Next: The kernel mount instead of the test client. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
