@@ -38,7 +38,7 @@ func (n *catchUpNet) known(checkpoints []receiver.Checkpoint) int {
 // pushingPair is C with a bulk connection to B, so that B may push to it.
 func pushingPair(t *testing.T, seed uint64) (*catchUpNet, record.UUID) {
 	t.Helper()
-	n := newCatchUpNet(t, seed)
+	n := catchUpOver(t, newSocketNetWith(t, seed, true, anySilence)) // a push may take longer than 10 s
 	id, _ := n.open(roleC, roleB)
 	n.deliver(n.dialB(roleC), n.frame(n.stream(roleC, "c"), roleC, 1))
 	n.await("the frame", func() bool { return n.ingested() == 1 })

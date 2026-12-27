@@ -63,12 +63,9 @@ func TestReviewNoStreamStarvesBehindBusyOnes(t *testing.T) {
 				tr.push(t.Context(), now)
 				got := sent()
 				if maps.Equal(before, got) || got == nil {
-					// This test's network ends a session that says nothing for 10 s, and
-					// nobody dials again. With one, more than a push is always due.
-					if n.w.nodes[roleB].r.SessionReady(session) {
-						t.Fatal("a push on a live session sent nothing")
-					}
-					break
+					// The session lives however slow the machine is (anySilence), and more
+					// than a push is always due.
+					t.Fatalf("a push sent nothing, session ready: %v", n.w.nodes[roleB].r.SessionReady(session))
 				}
 				pushes++
 				for _, c := range now {

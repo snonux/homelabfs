@@ -63,6 +63,11 @@ func (n silentNetwork) Dial(ctx context.Context, local, remote netip.AddrPort) (
 	return silentConn{c}, nil
 }
 
+// anySilence is the edit of newSocketNetWith for a test in which nobody dials again.
+func anySilence(_ int, c *transport.Config) {
+	c.Network, c.Timeout = silentNetwork{c.Network}, time.Minute // the maximum
+}
+
 type silentListener struct{ net.Listener }
 
 func (l silentListener) Accept() (net.Conn, error) {
@@ -98,9 +103,7 @@ func newCatchUpWorldWith(t *testing.T, seed uint64, o CatchUpOptions, limits seg
 		c.disks[m].inTrim.Store(true) // every mutating step runs the hook
 		rc.Journals = NewSharedJournals(c.disks[m], limits)
 	})
-	c.socketNet = newSocketNetOver(t, w, mem, true, func(_ int, tc *transport.Config) {
-		tc.Network, tc.Timeout = silentNetwork{tc.Network}, time.Minute // the maximum
-	})
+	c.socketNet = newSocketNetOver(t, w, mem, true, anySilence)
 	before(c)
 	for m := range w.nodes {
 		c.startService(m)
