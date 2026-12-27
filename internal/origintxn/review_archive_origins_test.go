@@ -130,6 +130,7 @@ func TestReviewArchiveOriginsLimits(t *testing.T) {
 	in.ArchiveThrough[record.OriginStream{Origin: id(33)}] = 1
 	check("1 to 32 prefixes")
 	delete(in.ArchiveThrough, s)
+	delete(in.ArchiveThrough, record.OriginStream{Origin: id(33)})
 	in.ArchiveThrough[record.OriginStream{Origin: id(1), Journal: id(77)}] = 1
 	check("duplicate origin")
 }
