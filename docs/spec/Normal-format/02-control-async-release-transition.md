@@ -443,8 +443,24 @@ identities, open transactions). A 3.0 reader refuses 3.5 as a version.
 
 | Kind | Body | Rules |
 | ---: | --- | --- |
-| 32 `StageRequest` | `Checkpoint Hash`; `Part u8 enum=1:3` (MANIFEST=1, TABLE=2, CHUNK=3); `Artifact string` (empty for MANIFEST); `Index u64`; `Count u32 min=1 max=16` | Receiver must hold a durable BASELINE_REQUIRED policy naming `Checkpoint` |
-| 33 `StageChunk` | `Checkpoint Hash`; `Part u8 enum=1:3`; `Artifact string`; `Index u64`; `Length u64` (whole part length); `Code u16 enum=0:2` (OK=0, NOT_HELD=1, BUSY=2); `Data bytes max=4194304` | `Data` empty unless OK. MANIFEST and TABLE parts are cut into 4 MiB pieces like artifacts; the assembled manifest must hash to D and the table to `ChunkRoot`; a CHUNK must hash to its table entry. Replies are idempotent and carry no holder state |
+| 32 `StageRequest` | `Checkpoint Hash`; `Part u8 enum=1:3` (MANIFEST=1, TABLE=2, CHUNK=3); `Artifact string` (empty for MANIFEST); `Index u64` (first chunk); `Count u32 min=1 max=16` (chunks) | Receiver must hold a durable BASELINE_REQUIRED policy naming `Checkpoint` |
+| 33 `StageChunk` | `Checkpoint Hash`; `Part u8 enum=1:3`; `Artifact string`; `Index u64`; `Offset u32` (of `Data` in chunk `Index`); `Length u64` (whole part length); `Code u16 enum=0:2` (OK=0, NOT_HELD=1, BUSY=2); `Data bytes max=4194304` | `Data` is empty and `Offset` 0 unless OK; `Offset` plus the size of `Data` is at most 4 MiB, and `Data` is not empty when `Offset` is not 0. MANIFEST and TABLE parts are cut into 4 MiB chunks like artifacts; the assembled manifest must hash to D and the table to `ChunkRoot`; a CHUNK must hash to its table entry. Replies are idempotent and carry no holder state |
+
+`Index` and `Count` name chunks of 4 MiB, the last of a part shorter. A chunk
+travels as one or more `StageChunk` bodies, its **pieces**: the holder makes each
+as large as the connection's negotiated message limit takes beside the envelope,
+the header and the other fields, and at most the whole chunk. A reply has the
+chunks in the order of `Index` and the pieces of each in the order of `Offset`,
+without a gap or an overlap. A chunk that is not OK is one body, and so is the
+chunk of an empty part.
+
+The fetcher takes only pieces with the correlation of its running request. It
+refuses the whole reply at the first piece that does not continue where the last
+one ended, that changes `Length`, that has data behind `Length` or none before
+it, or whose `Code` is not OK in the middle of a chunk. So it holds at most
+`Count` chunks, and memory for one only once the chunk before it is whole. A
+fetcher has one request at a time on a connection: a new one makes the holder
+drop the one before, also in the middle of its reply.
 
 ## Transition kinds 17 and 18 (RC02 addendum)
 

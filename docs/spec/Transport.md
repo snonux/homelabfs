@@ -308,9 +308,11 @@ Ordering:
   sequencer (`StageRequest`, kind 32). The sequencer returns `StageChunk`
   (kind 33) on that bulk connection with the request correlation. Without
   a configured holder it answers `NOT_HELD`. Only tests configure staging.
-  Full 4 MiB chunks need larger explicit transport budgets on both ends
-  (tests use 8 MiB messages and 16 MiB queued bytes). The daemon keeps its
-  1 MiB message limit and does not start resync.
+  A 4 MiB chunk travels in pieces that fit the message limit, 1 MiB in the
+  daemon, one queued at a time
+  ([Staging control bodies](Normal-format/02-control-async-release-transition.md#release-anchor-policy-and-staging-rc05-addendum)).
+  The holder replies beside its reader, so a reply holds up no frame. The
+  daemon does not start resync.
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:

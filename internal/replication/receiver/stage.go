@@ -78,8 +78,9 @@ type StageChunk struct {
 	Data       []byte
 }
 
-// StageSource is one holder that may serve pieces of D. Task 4m5 encodes the
-// same bodies as HFSNCTL kinds 32 and 33 on a bulk connection.
+// StageSource is one holder that may serve pieces of D. Task 4m5 sends them as
+// HFSNCTL kinds 32 and 33 on a bulk connection, where a StageChunk of here is cut
+// further to fit a message.
 type StageSource interface {
 	Fetch(context.Context, StageRequest) ([]StageChunk, error)
 }
