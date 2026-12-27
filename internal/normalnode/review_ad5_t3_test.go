@@ -100,8 +100,8 @@ func reviewT3Stream(t *testing.T, f planFacts, look func(string) error) planStre
 }
 
 // Finding 1. A disk that fails takes its time: the read of a frame ends with an error of the disk after
-// the time of the plan. That error is thrown away, and the plan says that no block was found.
-func TestReviewT3ShowsALateDiskErrorIsTakenForBusy(t *testing.T) {
+// the time of the plan. It is a block like the same error in time, and it is named.
+func TestReviewT3ALateDiskErrorIsNamed(t *testing.T) {
 	f := planGood(t)
 	eio := &fs.PathError{Op: "read", Path: "frame", Err: syscall.EIO}
 	s := reviewT3Stream(t, f, func(string) error { time.Sleep(60 * time.Millisecond); return eio })
@@ -110,13 +110,20 @@ func TestReviewT3ShowsALateDiskErrorIsTakenForBusy(t *testing.T) {
 	f.disk.streams = []planStream{s}
 	f.disk.readAll(ctx, f.hash)
 	p := f.plan(time.Now())
-	if errors.Is(f.disk.streams[0].err, syscall.EIO) || p.Verdict != admin.PlanNoBlock {
-		t.Fatalf("finding 1 is cured, turn this test: %s %+v", p.Verdict, p.Blocks)
+	if !errors.Is(f.disk.streams[0].err, syscall.EIO) || f.disk.onlyLate() || !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) {
+		t.Fatalf("%s %+v", p.Verdict, p.Blocks)
 	}
-	if raw, _ := json.Marshal(p); strings.Contains(string(raw), "input/output") {
-		t.Fatalf("the plan names the error now: %s", raw)
+	if !strings.Contains(p.Blocks[0].Reason, "input/output") {
+		t.Fatalf("the plan does not name the error: %+v", p.Blocks)
 	}
-	// The same error in time is a block, so nobody meant this.
+	for _, c := range []struct {
+		err  error
+		late bool
+	}{{context.Canceled, true}, {fmt.Errorf("x: %w", context.DeadlineExceeded), true}, {errors.Join(context.Canceled, eio), false}, {fmt.Errorf("%w: %w", segment.ErrCorrupt, context.Canceled), false}, {eio, false}} {
+		if onlyTheEnd(c.err) != c.late {
+			t.Errorf("%v: late %t", c.err, !c.late)
+		}
+	}
 	f.disk.streams = []planStream{reviewT3Stream(t, f, func(string) error { return eio })}
 	f.disk.readAll(t.Context(), f.hash)
 	if got := planNames(f.blocks()); !slices.Equal(got, []string{BlockDiscovery}) {

@@ -142,11 +142,24 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 	s.first = first
 	switch {
 	case err == nil:
-	case ctx.Err() != nil:
+	case onlyTheEnd(err):
 		s.err = errors.Join(s.err, errPlanTime)
 	default:
 		s.err, s.src = errors.Join(s.err, fmt.Errorf("a frame cannot be read: %w", err)), nil
 	}
+}
+
+// onlyTheEnd reports whether err is the end of a context and nothing else. A disk that fails takes its
+// time, so that its error comes behind the time of the plan: it counts all the same.
+func onlyTheEnd(err error) bool {
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		all := e.Unwrap()
+		return len(all) > 0 && !slices.ContainsFunc(all, func(err error) bool { return !onlyTheEnd(err) })
+	case interface{ Unwrap() error }:
+		return onlyTheEnd(e.Unwrap())
+	}
+	return err == context.Canceled || err == context.DeadlineExceeded
 }
 
 // frame notes what one frame says, and whether it names a slot of the authority hash.
