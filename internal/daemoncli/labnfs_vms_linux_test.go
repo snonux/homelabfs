@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
 // vmStep limits one command on a VM, and the wait for one line of a daemon's log
@@ -254,47 +252,36 @@ func TestLabNFSThreeVMs(t *testing.T) {
 	}
 }
 
-// form makes the one authority of the three live daemons and installs it. It is a
-// stand-in: authority-first reads three local nodes, so until it takes nodes on
-// other hosts this test reads the launches over ssh and writes the source itself.
+// form makes the one authority of the three live daemons and installs it. Each
+// node writes its public identity; A's VM makes the source from the three files.
 func (v *labVMs) form() record.NormalAuthority {
 	v.t.Helper()
-	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1,
-		FenceLineage: []record.Hash{{1}}}
-	var ids []record.UUID
-	for m := range v.configs {
-		inc := v.launched(m)
-		l := record.Launch{Node: nodeOf(v.t, v.configs[m]), Incarnation: inc}
-		ids = append(ids, l.Node)
-		switch m {
-		case 0:
-			auth.Sequencer = l
-		case 1:
-			auth.OwnerPartner = l
+	var from string
+	for m, node := range []string{"a", "b", "c"} {
+		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
+		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange")
+		file := "exchange/" + node + ".identity"
+		v.homelabfs(m, "authority-first-identity --disposable-validation --config "+v.dir+"/config.json --output "+v.dir+"/"+file)
+		if m != 0 {
+			v.put(0, file, bytes.NewReader(v.on(m, nil, "cat "+v.dir+"/"+file)))
 		}
+		from += " --" + node + " " + v.dir + "/" + file
 	}
-	ids = sortedIDs(ids...)
-	auth.Admitted = ids
-	auth.Volumes = []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: ids}}
-	src := filepath.Join(v.t.TempDir(), "source")
-	if err := normalnode.InstallAuthorityFile(src, auth); err != nil {
+	v.homelabfs(0, "authority-first --disposable-validation --from-identities"+from+" --output "+v.dir+"/exchange/source")
+	raw := v.on(0, nil, "cat "+v.dir+"/exchange/source")
+	for m := range v.configs {
+		if m != 0 {
+			v.put(m, "exchange/source", bytes.NewReader(raw))
+		}
+		v.homelabfs(m, "authority-install --config "+v.dir+"/config.json --authority "+v.dir+"/exchange/source --cluster "+uuidN(1).String())
+	}
+	local := filepath.Join(v.t.TempDir(), "source")
+	if err := os.WriteFile(local, raw, 0o600); err != nil {
 		v.t.Fatal(err)
 	}
-	for m := range v.configs {
-		v.putFile(m, "source", src)
-		v.homelabfs(m, "authority-install --config "+v.dir+"/config.json --authority "+v.dir+"/source --cluster "+uuidN(1).String())
-	}
-	return auth
-}
-
-// launched waits for the admin socket of daemon m and returns its one launch.
-func (v *labVMs) launched(m int) record.UUID {
-	v.t.Helper()
-	v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
-	name := strings.TrimSpace(string(v.on(m, nil, "ls "+v.dir+"/control/incarnations")))
-	id, err := fsapi.ParseUUID(strings.TrimSuffix(name, ".json"))
+	a, err := readAuthority(local)
 	if err != nil {
-		v.t.Fatalf("launches of %s: %q: %v", v.names[m], name, err)
+		v.t.Fatal(err)
 	}
-	return id
+	return a
 }
