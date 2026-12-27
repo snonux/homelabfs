@@ -383,11 +383,13 @@ return and the I4 fenced switch, crashes during catch-up and at the switch,
 and the F05 races (promotion, partner replacement, re-install, admission, a
 second plan, kz3 handoff) serialized on the closure reservation. It is a
 separate module; `AllOrigin.tla` is unchanged. Run
-`python3 spec/tla/check_placement.py --group all --seconds 1800` (pinned jar; `PlacementRace` takes about 16 minutes) or with
-`--unpinned-jar <jar>` for development evidence. 5 safety graphs, 8 negatives
+`python3 spec/tla/check_placement.py --group all --seconds 1800` (pinned jar; `PlacementRace` takes 20 minutes or more, also with `--workers 3`) or with
+`--unpinned-jar <jar>` for development evidence. 5 safety graphs, 2 liveness graphs, 12 negatives
 (arbitrary pair, empty D as replica, activation before D durably holds the
 cut, dropped outside-origin stream, two live attempts, no I6 quiesce, replica
-receipts accepted outside R, moved X keeping its replica role) and 12
-witnesses all pass under an unpinned TLC build; the pinned re-run is owed. Model,
+receipts accepted outside R, moved X keeping its replica role, a gate lifted by
+a superseded attempt, an attempt that ends after its I6 was asked, a late I6, a
+stale predecessor) and 14 witnesses all pass under an unpinned TLC build; the
+pinned re-run is owed. Model,
 bounds, receipts and limits: [Placement-results.md](../Placement-results.md).
 

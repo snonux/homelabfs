@@ -15,9 +15,9 @@ func (n *Node) bindGatedInventory(c ReplicationConfig) (CheckpointOptions, error
 	if !o.FromCatchUp {
 		return o, nil
 	}
-	if !c.SnapshotGate || c.Promises == nil || n.promises == nil || c.Client != nil || c.Retention != nil ||
+	if !c.SnapshotGate || c.Promises == nil || n.promises == nil || c.Retention != nil ||
 		o.Streams != nil || o.Promise != nil || o.Leaser != nil {
-		return CheckpointOptions{}, errors.New("normalnode: catch-up inventory needs snapshot gate and promise floor alone, without supplied callbacks, clients or trimming")
+		return CheckpointOptions{}, errors.New("normalnode: catch-up inventory needs snapshot gate and promise floor alone, without supplied callbacks or trimming")
 	}
 	o.Streams, o.Promise = n.gatedInventory, n.unpromised
 	return o, nil
