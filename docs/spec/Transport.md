@@ -248,7 +248,9 @@ and the A and C roles in the indicated direction.
 
 - A sends a call to C before origin admission. C sends the reply. A sends
   positive observation only for the final reply of that RPC. Absence of
-  confirmation never releases a reader. C remains the sole origin for the
+  confirmation never releases a reader. C echoes the same ID and digest with the
+  header reversed only after releasing the RPC. A must check that echo before
+  reporting completion to the lab client. C remains the sole origin for the
   call. A transport ID confers no right to repeat an uncertain mutation.
 - Each body starts with `HFSNFWD1`, a one-byte subtype (1 call, 2 reply,
   3 observed), a normal control header and a nonzero call UUID. Session

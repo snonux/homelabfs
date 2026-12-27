@@ -530,17 +530,17 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 
 ## M1 for one disposable volume
 
-M1 takes priority over further restart work. Use an uncached NFSv3 RPC client with no kernel mount, writeback or retained data. The daemon must enforce that profile and the G-08 gate, including positive completion of earlier observations. A kernel mount needs its own proven cache barrier.
-A is the sequencer. Both daemons serve NFS, but C accepts the origin operation for both. C commits to disk and A retains and publishes. This keeps both directions available without B. A's own origin still requires B. No partner replacement, restart with data, takeover, retirement, trim or snapshot.
+**Partial at handoff, 2026-12-27.** No daemon exports distributed NFS. The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. Mounted clients still need a proven G-08 cache barrier.
+A orders, retains and publishes. C admits calls for both endpoints and commits to disk. A's own origin still needs B. A lost A–C session ends the lab run. No partner replacement, restart with data, takeover, retirement, trim or snapshot.
 
-1. Give three fresh `replication-serve` processes a common authority from their live identities, real startup promise checks and one empty volume, and refuse a second start or any existing history.
-2. Add a bounded object mode to `nfsfront` for unreferenced LOOKUP, GETATTR, guarded CREATE, READ, WRITE and COMMIT without local handles or a second filesystem.
-3. Bind C's client to this install, enable numbered mutations and remote Sync, and require publication plus the matching file or directory barrier before NFS reports success.
-4. Route A's frontend calls to C before origin admission on the bound A–C session, preserving credentials and identity and failing an uncertain call without resubmitting it.
-5. Serialize fresh observations and mutations across both endpoints at C, drain prior replies before a conflicting write, and keep a lost or unconfirmed reader closed to further publication.
-6. Connect the A and C NFS listeners to replication readiness behind `all_origin_nfs_lab`, default false, with explicit refusal, shutdown and drain before releasing the authority.
-7. Run three configured programs on EC2 and compare actual NFSv3 bytes for C to A and A to C, then stop B cleanly and repeat both directions.
-8. Repeat the same exchanges across three disposable VMs with separate disks, checking the same authority, journal evidence and refusal to rejoin.
+1. **First start.** `authority-first --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE` builds one source from three local live identities. Use the existing `authority-install` per node. Still need real startup promise checks against reachable coordination and a daemon check for one fresh lifetime on every node, including C.
+2. **NFS operations.** `nfsfront.Config.ObjectMode` implements GETATTR, unreferenced LOOKUP, guarded CREATE, READ, WRITE and COMMIT by object ID. Use mode-only guarded CREATE for the first publication. GETATTR cannot name a cut before that.
+3. **Durability.** `ClientOptions.LabNFS` reserves dispatch for C's `LabOrigin`. It needs Numbered, Barriers and a positive ReplyTimeout. Retain the 32-operation and 32-barrier bounds. Require the exact file or directory Sync after publication, then positive observation. Test the wired service before any use.
+4. **Forwarding.** Feature 67 and tag 23 carry calls and replies on one READY session. C handles requests off the carrier worker. Finish A's caller of `labRoute.exchange`, including exact reply matching, confirmation echo and terminal failure on uncertainty. Never resubmit a lost mutation.
+5. **Observation.** The listener has a private hello and reply receipt. Connect `ObjectXID` and `ObjectObserver.Observed` to C's gate for local and forwarded calls, preserving credentials and increasing XIDs across both endpoints. Review and test lost receipts, duplicate replies and shutdown.
+6. **Daemon.** The proposed `all_origin_nfs_lab` key does not exist. Keep it off by default. Validate the first install, wait for every empty-disk report, bind A and C only, report permanent refusals and drain both listeners before releasing the authority.
+7. **One Linux host.** The loopback driver `cmd/hfs-m1-client` still needs tests, review and a real three-process run. Compare C to A and A to C. At `WAIT_B_STOP`, stop B cleanly, verify its absence, then send `B_STOPPED` and repeat both directions. Check the actual journal and barrier cuts.
+8. **Three VMs.** Still need public identity exchange across hosts, a VM client profile and the same run with separate disks and refusal to rejoin. Use only disposable hosts.
 
 ## Remaining slices
 

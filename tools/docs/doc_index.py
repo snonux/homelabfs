@@ -40,9 +40,10 @@ PARTS_LINE = "pick one part from the doc's Parts table; never load the folder wh
 
 LIVE = [
     ("Get started", [
-        ("README.md", "Project pitch, the one status paragraph, architecture sketch and quick start."),
-        ("AGENTS.md", "Agent handoff: scope, hard safety rules, standing approval and the documentation rule."),
-        ("docs/Direction.md", "Current project direction and priorities (Paul's decisions)."),
+        ("README.md", "Status, architecture and quick start."),
+        ("AGENTS.md", "Scope, safety, approvals and documentation rules."),
+        ("docs/Direction.md", "Project direction and priorities."),
+        ("docs/Handoff-state.md", "27 Dec handoff, tests, branches and gaps."),
         ("docs/Progress-report.md", "Observer's progress report: milestones, estimate and what is next."),
         ("docs/Motivation-and-goals.md", "Why HomelabFS exists and why other filesystems do not fit."),
     ]),
@@ -80,7 +81,7 @@ LIVE = [
         ("docs/design/Storage-core-S6b-plan.md", "Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper."),
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon."),
-        ("docs/design/Core-client-io.md", "Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals."),
+        ("docs/design/Core-client-io.md", "Distributed client reads and writes, M1 plan, refusals and remaining work (9d5)."),
         ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write."),
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),

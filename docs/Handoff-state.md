@@ -1,0 +1,132 @@
+# HomelabFS handoff, 27 December 2026
+
+The code on main is `97f4a3a4e174a6e6368cbb1b53cb648eb4175642`.
+The commit adding this note changes documentation and its index only.
+The last complete green suite was **43ebcad4**, finished at 11:35 Sofia time today.
+It passed the Go race suite, 3,087 lab tool tests and the namespace mount checks.
+The EC2 builder and its disk are gone. Its old start and test scripts no longer work.
+
+## Start here
+
+Read [AGENTS.md](../AGENTS.md) and [the M1 plan](design/Core-client-io.md#m1-for-one-disposable-volume).
+Use disposable data only. Keep the distributed path off by default. Keep off f0 through f3.
+Leave the 24-hour canary until the end. No production migration or NFS retirement is authorized.
+
+M1 is incomplete. Three normal programs have never served a distributed NFS client.
+A is the sequencer. Route both endpoints' writes to C before admission, since
+A would need B to commit an owner-origin write. Stopping B must leave A and C usable.
+The first target is a clean empty volume, one uncached client and no rejoin.
+The proposed `all_origin_nfs_lab` option has no parser or daemon caller.
+Finish the A-side exchange, connect both listeners to the common gate at C,
+check all three first lifetimes and real startup promises, and test shutdown.
+Review the carrier, listener and driver before use. Then prove both directions
+before and after a clean B stop, first on Linux, then on three disposable VMs.
+
+## Merges since the last green suite
+
+These are the first-parent merges on main. The hashes in parentheses identify
+the changes or nested merges when several went in together.
+
+### Through eb747de5
+
+- `e5f66b6d` sends real internal requests on fresh ordered replicas.
+- `3e927542` seals and admits C's first fully published prefix with dispatch drained.
+- `c44ea8a4` continues publication after C rejoins in the private fixture.
+- `d6c34f8e` verifies archive prefixes from multiple original nodes within one budget.
+- `8e6ab973` adds file writes to the internal path and checks cross-block bytes.
+- `416649ca` synchronizes the CSI lost-claim test with the end of the first turn.
+- `e7632fda` checks wire reads against earlier and current publication cuts.
+- `a5cad260` records the limits of the ordered proof.
+- `f782a1f6` handles a clean disconnect before the first status on a draining session.
+- `eb747de5` requires the existing synced plan on readback.
+
+The stack ending at `eb747de5` passed 50 focused cases and 11 selected race tests 200 times each.
+The unchanged quick set, mount checks, docs, scan and reverse dependencies passed
+on the exact commit. All 959 daemoncli and 1,595 normalnode names were accounted for.
+
+### Final handoff stack
+
+- `345aebd3` includes the ten staged merges ending at `3a9f3123` listed below.
+  - `ef22dd88` checks plan, report and prefix on both sides of activation.
+  - `f676f9fe` tests C with B offline, while A's owner origin stays closed.
+  - `b50e3bba` reads bounded mixed archives from the open store for full replay.
+  - `ee2fb130` checks a staged checkpoint's file reference and payload digest.
+  - `92a8db0f` tests consecutive coordinated captures after delivered writes.
+  - `acb0c013` checks refusal at both origins while the barrier is held.
+  - `a5ed9b08` verifies complete mixed B and C histories and exact dependencies.
+  - `eeb1a0b5` checks retained B coverage through C's seal and activation.
+  - `29a8c295` records the rejoin limits and capture evidence.
+  - `3a9f3123` accounts for five reviewed partner reads in the test inventory.
+- `6d3189b6` records the M1 plan.
+- `880dee7b` adds the local three-process authority builder and its review tests.
+- `39cc12f8` adds object-based NFS operations and their review tests.
+- `b4396b43` joins C's numbered writes, remote Sync and the feature 67 carrier.
+- `e74ddaa4` adds the origin review tests, including replacement during dispatch.
+- `e333e455` adds independent wire format and reply binding tests.
+- `aaabff30` adds the opt-in lab handshake and receipt listener.
+- `b30e60d2` adds the standalone loopback client `cmd/hfs-m1-client`.
+- `97f4a3a4` updates the generated design index.
+
+Paul authorized this last stack with lighter checks for handoff. On that exact code,
+`go build ./...`, `go vet ./...` and 88 focused tests passed with an 8 GiB cap,
+two Go workers and no race detector. The tests covered every changed library package,
+including activation, both histories, archives, holds, first authority, C's numbered
+operations, object RPCs, feature negotiation, codecs and review cases.
+The standalone client has no tests. The new receipt listener has no direct test.
+No full suite, 200-run race check or usual premerge and reverse dependency runs
+completed on this stack. Repeat those checks in the new environment.
+
+## Failures and gaps
+
+- On `eb747de5`, `TestReviewGl5bTrimWithTheFlagThenAKill/kill_false_first_true`
+  once failed on the second clean reopen at `gl5_review_2_test.go:118`.
+  The exclusive volume lock was temporarily unavailable with 11,216 KiB free.
+  A concurrent child briefly inheriting the descriptor is possible but unproven.
+  Paired namespace race runs passed on both `43ebcad4` and `eb747de5`.
+  Unchanged premerge passed on rerun. The fl5 evidence log was a passing test.
+- The full run on `eb747de5` was interrupted by instance deletion. Before that,
+  `TestNativeNetworkAppliesBothFlowRolesAndCleansWithEvidence` and
+  `TestFaultSupervisorOwnedSignals` reported failures in `internal/labrunner`.
+  The logs were lost. Repeat under equal load on both commits before attributing a cause.
+  If reproducible, bisect the first-parent merges. Never count that run as green.
+- The initial partner inventory failure at `29a8c295` passed after `788a83c2`.
+  The replacement-session issue in `693822be` is addressed by `1523aa1f`.
+  `TestReviewLabOriginDispatchBinding` passed. The new profile refuses A–C reconnect.
+- Before enabling data restarts, recheck coordination after slow plan and prefix reads.
+  Before any hb5 slot-prefix caller, resolve journal identity across node lifetimes.
+
+## Unmerged origin work worth retaining
+
+- `205-native-suite` at `b018fdff` needs the rest of the native driver, rehearsal and review on a disposable lab.
+- `mc5-kill-inside` at `9d1106c8` is parked K2 work. Reconcile the exclusive-create fix and review conditions C1–C4 before use.
+- `mc5-kill-inside-review` holds the earlier K2 review. Check it against the later fixes.
+- `mc5-kill-inside-review-tests` holds the independent K2 cases. Compare with the final driver before porting them.
+- `power-cut-start-zfs` at `563911aa` is parked. Missing test, run sheet, investigation of an earlier failure and review.
+- `claude/a45-lab-tests-parallel-lsaixp` needs another review of timing-sensitive module isolation before adoption.
+- `claude/a45-review-1-052svd` records the earlier blocking review. Compare with `916b51b8`.
+- `hb5-design` holds earlier lease-holder design and simulations. Compare with current retention before reusing any part.
+- `bb5-model` preserves an independent snapshot fault model. Check it against current book rules before reuse.
+- `bb5-room-probe` preserves a no-space reproducer. Confirm relevance before promoting it to a regression.
+- `probe-close-any-step-before` preserves the old trim reproducer for comparison only.
+- `probe-close-any-step` preserves the later version. Recheck against current retention before use.
+- `probe-logs-1` holds the corresponding historical failure notes. Reproduce before relying on them.
+- `ib5-probes` holds journal and replication fixtures. Check current coverage first.
+- `vb5-probes` holds storage fixtures. Check current coverage first.
+
+## Superseded branches and local state
+
+The 418 origin tips outside this code's ancestry include 364 with review in the name.
+Keep historical reviews and their tests as evidence. Many changes landed under
+other hashes. Reports, task audits, old reproductions and plan reports are archival.
+- `merge/ordered75`, `merge/replica77`, `merge/proof81`, `merge/proof90`, `merge/proof90b` were superseded by later integrations.
+- `integration/canary-f2fb`, `9b5-proof-index`, `9d5-reply-timeout`, `review/9d5-restart-sync` and `review/9d5-serial-seal` have counterparts on main.
+- `r15-unique-source`, `r15-v1-ordinary` and `r15-5c-independent` are represented by later code or tests on main.
+- `ad5-t5-steps-draft`, `mc5-design`, `b55-stack` and `2c5-remove-when-full` predate later implementations.
+- `mb5-5c-on` is permanently parked. Keep the launch guard off.
+- The old 9p observer, transport timing and T5 branches under `claude/` belong to the retired path. See tag `last-9p`.
+- The old S4a, reservation and NFS6 worker branches predate the integrated storage and NFS work.
+
+All handoff code and review branches are pushed. Older local worktrees still
+contain original fence, guest-gate, restart and power-cut evidence, an old staged
+documentation change and retired 9p trials. Leave these untouched. The observer
+owns the separate cloud export. No project task was closed for this handoff.
