@@ -90,6 +90,8 @@ tools/lab/power-cut-vm.sh --vm /DIR/drive --bin /DIR/bin --run power-cut-YYYYMMD
 - **Without KVM add `--files 300`.** A start, a removal and a boot take ten times as long there, and with 3500 files a round would take most of an hour. The replay of 300 files lasts 17 s, longer than that of 3500 on a real
   processor (4 s), so the cuts lie as well in it. What gets smaller is the index: see section 5.
 - Run the driver from a checkout that nobody edits meanwhile: bash reads a script while it runs.
+- The daemon's log and its `control_dir` lie beside the dataset whose quota case 4 lowers (`starts/cN.log`, `starts/cN.control`), as a lab guest has a dataset of its own for the `control_dir`. On the full dataset the log
+  lost the reason of a refusal (r3), and the daemon found no room for its admin socket, so it was refused before the removal began (r5).
 - The verdict is `verdict.txt`. To judge again later: `hfs-powercut judge-start -cases 1,2 /DIR/rN`.
 - Keep the VM's disk after a FAIL. Its datasets have a snapshot of each round from before the first start.
 

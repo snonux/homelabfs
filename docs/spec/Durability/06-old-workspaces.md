@@ -244,7 +244,7 @@ What a start does not sync:
 - `TestAStartWithReuseSyncsEachObject`, `TestAStartWithoutReuseSyncsNoObject` (`internal/fsservice`): the exact syncs.
 
 These run in a simulator or on hand-built disks. `internal/storage/storagecrash` ends processes and not the power, so it says nothing about these syncs.
-The power cut runs of `internal/powercut` on a VM were not repeated with this change.
+Real power cuts in a VM came after it: the [run sheet](../../lab/Power-cut-starts.md) of `internal/powercut` for a start, a stop and a removal.
 
 ## Run on ZFS
 
