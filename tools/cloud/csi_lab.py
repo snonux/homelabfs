@@ -31,6 +31,10 @@ class LabError(Exception):
     """Something of the rehearsal itself failed: no answer about HomelabFS."""
 
 
+class TwoDrivers(Exception):
+    """Two node services at one worker."""
+
+
 @dataclasses.dataclass(frozen=True)
 class Volume:
     """One disposable volume, served at both hosts under the same UUID."""
@@ -66,13 +70,14 @@ def host_of(worker):
 
 
 def run(argv, text=None, timeout=120, check=True):
-    """One local command. Returns its output; a failure is a LabError with the end of both outputs."""
+    """One local command. Returns its output; a failure is a LabError with the end of the error output only:
+    what a command printed before it broke off can be a key."""
     try:
         done = subprocess.run([str(a) for a in argv], input=text, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as err:
         raise LabError(f'{argv[0]}: no end after {timeout} s: {str(argv[-1])[:200]}') from err
     if check and done.returncode != 0:
-        raise LabError(f'{argv[0]}: exit {done.returncode}: {str(argv[-1])[:200]}: {(done.stdout + done.stderr)[-600:]}')
+        raise LabError(f'{argv[0]}: exit {done.returncode}: {str(argv[-1])[:200]}: {done.stderr[-600:]}')
     return done.stdout if check else done
 
 
@@ -185,6 +190,17 @@ class Lab:
             raise LabError(f'Status of {volume.name} for {worker}: {answer["Error"]}')
         return answer['Result']
 
+    def servers(self, host, volume):
+        """The PIDs of the daemons of one volume; more than one would be two servers."""
+        return self.ssh(host, f"pgrep -f '[n]fs-serve --config {volume.dir}/config.json'", check=False).stdout.split()
+
+    def log_size(self, host, volume):
+        return int(self.ssh(host, f'wc -c <{volume.dir}/log'))
+
+    def log_since(self, host, volume, size):
+        """What the supervisor and its daemon logged after the log had this size."""
+        return self.ssh(host, f'tail -c +{size + 1} {volume.dir}/log')
+
     # --- the claim store ---
 
     def claim(self, volume):
@@ -212,15 +228,26 @@ class Lab:
         return json.loads(done.stdout)
 
     def refusals(self, pod_uid):
-        """The mount errors that kubelet reported for one pod: a list of (count, message)."""
+        """The mount errors that kubelet reported for one pod: a list of (count, message, time of the last)."""
         out = json.loads(self.kubectl('-n', self.state['namespace'], 'get', 'events', '-o', 'json',
                                       '--field-selector', f'involvedObject.uid={pod_uid},reason=FailedMount'))
-        return [(e.get('count') or (e.get('series') or {}).get('count') or 1, e['message']) for e in out['items']]
+        return [((e.get('series') or {}).get('count') or e.get('count') or 1, e['message'],
+                 (e.get('series') or {}).get('lastObservedTime') or e.get('lastTimestamp') or e.get('eventTime') or '') for e in out['items']]
+
+    def pv(self, claim):
+        return f'{self.state["namespace"]}-{claim}'
 
     def mounts(self, worker, volume=None):
         """The worker's NFS mounts, of one volume if it is given: each has a port of its own."""
         found = [m for m in parse_mounts(self.ssh(worker, 'cat /proc/1/mountinfo')) if m['fstype'].startswith('nfs')]
         return [m for m in found if volume is None or m['port'] == volume.port]
+
+    def below(self, worker, target):
+        """What lies in the directory under a mount: a pod that wrote without its mount left it there."""
+        return self.ssh(worker, f"unshare -m sh -c 'mount --bind / /mnt && find /mnt{target} -mindepth 1'").split('\n')[:-1]
+
+    def container_starts(self, worker, uid):
+        return int(self.ssh(worker, f'ls /var/log/pods/*_{uid}/c/ | wc -l'))
 
     def pod_log(self, worker, uid):
         """What a pod's container printed, from the worker's disk: also while the cluster cannot be reached."""
@@ -228,9 +255,11 @@ class Lab:
         return [line.split(' ', 3)[3] for line in text.splitlines() if line.count(' ') >= 3]
 
     def driver_unit(self, worker):
-        """(unit, main PID) of the node service, or (None, 0)."""
+        """(unit, main PID) of the node service, or (None, 0). Two at once are never waited away."""
         out = self.ssh(worker, "systemctl list-units --plain --no-legend --state=active 'homelabfs-csi-node-*' | awk '{print $1}'").split()
-        if len(out) != 1:
+        if len(out) > 1:
+            raise TwoDrivers(f'{worker} has {out}')
+        if not out:
             return None, 0
         return out[0], int(self.ssh(worker, f'systemctl show -p MainPID --value {out[0]}'))
 

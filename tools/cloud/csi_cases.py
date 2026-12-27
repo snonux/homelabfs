@@ -6,6 +6,7 @@ signals and what an administrator may do. "want" records what was seen, so the c
 the evidence.
 """
 import json
+import os
 import shlex
 import time
 import traceback
@@ -17,6 +18,8 @@ from csi_lab import CREDENTIALS, DRIVER_NS, WORKERS, LabError, host_of, run, unt
 
 W0, W1 = WORKERS
 BLOCKED_FOR = 120  # seconds, and at least three refusals
+HANG_FOR = 105  # seconds; the plan wants more than 100
+STOP_REFUSED = 'stop refused: a stage is recorded'
 
 
 class Failed(Exception):
@@ -34,10 +37,10 @@ class Untested(Exception):
 class Case:
     """The log of one case, and the looks that several cases share."""
 
-    def __init__(self, lab, name):
+    def __init__(self, lab, name, where):
         self.lab, self.name = lab, name
-        self.dir = lab.dir / 'cases' / name
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self.dir = where / name
+        self.dir.mkdir(parents=True)  # never an earlier run's: a failure stays readable
         self.log = open(self.dir / 'log.txt', 'w', encoding='utf-8')
         self.rwo_a, self.rwo_b, self.shared = (lab.volumes[n] for n in ('rwo-a', 'rwo-b', 'shared'))
 
@@ -73,56 +76,94 @@ class Case:
     def wait_free(self, volume):
         until(f'the claim of {volume.name} is free', lambda: self.free(volume), 600)
 
-    def no_mount(self, what, worker, volume, only=None):
-        found = [m for m in self.lab.mounts(worker, volume) if only is None or only in m['target']]
+    def no_mount(self, what, worker, volume):
+        found = self.lab.mounts(worker, volume)
         self.want(f'{what}: no mount of {volume.name} at {worker}', not found, found or '')
 
-    def writes_go_on(self, what, worker, uid, more=3):
-        """The writer confirms new lines, and not one of its writes has failed so far."""
+    def writes_go_on(self, what, worker, uid, more=3, starts=1):
+        """The writer confirms new lines, not one of its writes has failed so far, and it is still the same container."""
+        count = len(self.lab.pod_log(worker, uid))
+
         def look():
             lines = self.lab.pod_log(worker, uid)
             return lines if len(lines) >= count + more else None
-        count = len(self.lab.pod_log(worker, uid))
         confirmed, failed = pods.written(until(f'{what}: the pod writes on', look, 600))
-        self.want(f'{what}: no write failed', not failed, failed[:3] or f'{len(confirmed)} confirmed')
+        self.want(f'{what}: no write failed', confirmed and not failed, failed[:3] or f'{len(confirmed)} confirmed')
+        have = self.lab.container_starts(worker, uid)
+        self.want(f'{what}: the container was started {starts} times', have == starts, have)
 
-    def all_there(self, name, confirmed):
+    def confirmed(self, worker, uid):
+        """The lines that the pod said were synced. None at all would make every later look at them empty."""
+        good, failed = pods.written(self.lab.pod_log(worker, uid))
+        self.want('the pod has confirmed lines and no failed one', good and not failed, failed[:3] or len(good))
+        return good
+
+    def from_the_server(self, worker, name, path):
+        """A file as the pod reads it once the worker has dropped its page cache."""
+        self.lab.ssh(worker, 'sync; echo 3 >/proc/sys/vm/drop_caches')
+        done = pods.execute(self.lab, name, f'cat $DIRS/{path}')
+        self.want(f'{path} can be read', done.returncode == 0, done.stderr[-200:])
+        return done.stdout
+
+    def all_there(self, worker, name, confirmed, path=None):
         """Every confirmed line is in the file exactly once."""
-        done = pods.execute(self.lab, name, 'cat $DIR/$NAME.log')
-        have = done.stdout.split()
+        have = self.from_the_server(worker, name, path or f'{name}.log').split()
         wrong = [n for n in confirmed if have.count(str(n)) != 1]
-        self.want('every confirmed line is in the file once', done.returncode == 0 and not wrong, wrong[:5] or f'{len(confirmed)} lines')
+        self.want('every confirmed line is in the file once', confirmed and not wrong, wrong[:5] or f'{len(confirmed)} lines')
 
-    def refused(self, what, uid, code, reason, least=1):
-        """kubelet reported this answer of the driver at least so often, and no other for this volume."""
+    def refused(self, what, uid, volume, code, reason, least=3, claim=None):
+        """From now on kubelet reports this answer for this volume at least so often, and no other answer of the
+        driver but those of a slow machine; the last one is the expected one."""
+        pv = self.lab.pv(claim or volume.name)
+        before = pods.refusals(self.lab, uid, pv)[0]
+
+        def fresh():
+            now, newest = pods.refusals(self.lab, uid, pv)
+            return {k: n - before.get(k, 0) for k, n in now.items() if n > before.get(k, 0)}, newest
+
         def look():
-            seen = pods.refusals(self.lab, uid)
-            return seen if sum(n for n, c, r in seen if (c, r) == (code, reason)) >= least else None
+            new, newest = fresh()
+            wrong = [k for k in new if k != (code, reason) and k[1] not in pods.TRANSIENT]
+            if wrong:
+                raise Failed(f'{what}: another answer than {code} {reason}: {new}')
+            return new if new.get((code, reason), 0) >= least and newest == (code, reason) else None
         try:
-            seen = until(what, look, 900)
+            seen = until(what, look, 1200, 5)
         except LabError as err:
-            raise Failed(f'{what}: never {code} {reason}: {pods.refusals(self.lab, uid)}') from err
-        self.want(f'{what}: {code} {reason}', True, seen)
-        return seen
+            raise Failed(f'{what}: not {least} times {code} {reason}: {fresh()}') from err
+        self.want(f'{what}: {code} {reason} for {volume.name}', True, seen)
 
     def stays_blocked(self, what, worker, name, uid, volume, reason):
-        """At least three refusals with the reason over two minutes, no container, no mount."""
+        """At least three new refusals with the reason, over at least two minutes, and all the time no container and no mount."""
         began = time.monotonic()
-        self.refused(what, uid, 'Unavailable', reason, 3)
-        while time.monotonic() - began < BLOCKED_FOR:
+        pv = self.lab.pv(volume.name)
+        first = pods.refusals(self.lab, uid, pv)[0].get(('Unavailable', reason), 0)
+        while True:
             self.not_started(what, name, quiet=True)
+            if self.lab.mounts(worker, volume):
+                self.no_mount(what, worker, volume)
+            counts, newest = pods.refusals(self.lab, uid, pv)
+            wrong = [k for k in counts if k != ('Unavailable', reason) and k[1] not in pods.TRANSIENT]
+            if wrong:
+                raise Failed(f'{what}: another answer than {reason}: {counts}')
+            new, took = counts.get(('Unavailable', reason), 0) - first, time.monotonic() - began
+            if new >= 3 and took >= BLOCKED_FOR and newest == ('Unavailable', reason):
+                break
+            if took > 1500:
+                raise Failed(f'{what}: only {new} new answers {reason} in {int(took)} s: {counts}')
             time.sleep(10)
-        before = sum(n for n, _, r in pods.refusals(self.lab, uid) if r == reason)
-        others = [x for x in pods.refusals(self.lab, uid) if x[2] != reason]
         self.not_started(what, name)
-        self.no_mount(what, worker, volume, None if not self.lab.mounts(worker, volume) else uid)
-        self.want(f'{what}: blocked for {int(time.monotonic() - began)} s', before >= 3, f'{before} times {reason}; other answers: {others}')
+        self.no_mount(what, worker, volume)
+        self.want(f'{what}: blocked for {int(took)} s', True, f'{new} times {reason}')
 
     def not_started(self, what, name, quiet=False):
-        state = pods.container(self.lab.pod(name)).get('state', {})
-        if quiet and not (state.get('running') or state.get('terminated')):
-            return
-        self.want(f'{what}: no container of {name} started', not state.get('running') and not state.get('terminated'), state)
+        """The pod exists and none of its containers ever ran, not even one that ended again."""
+        pod = self.lab.pod(name)
+        have = pods.container(pod)
+        ran = [k for part in ('state', 'lastState') for k in have.get(part, {}) if k in ('running', 'terminated')]
+        good = pod is not None and not ran and have.get('restartCount', 0) == 0
+        if not (quiet and good):
+            self.want(f'{what}: no container of {name} ever started', good, have.get('state') or ('' if pod else 'no such pod'))
 
     def supervisor_states(self, worker, volume, since=0):
         return [s['supervisor'] for s in self.lab.supervisor(host_of(worker), volume)[since:]]
@@ -154,16 +195,18 @@ class Case:
 
 def k01_pod(c):
     uid = pods.start(c.lab, 'k01', W1, ['rwo-a'])
+    c.writes_go_on('at first', W1, uid)
     before = c.generations(W1, c.rwo_a)
     states = c.supervisor_states(W1, c.rwo_a)
-    confirmed = pods.written(c.lab.pod_log(W1, uid))[0]
+    confirmed = c.confirmed(W1, uid)
     pid = pods.container_pid(c.lab, W1, uid)
     c.lab.ssh(W1, f'kill -9 {pid}')
     until('kubelet started the container again', lambda: pods.container(c.lab.pod('k01')).get('restartCount', 0) >= 1 and pods.container(c.lab.pod('k01'))['state'].get('running'), 600)
     c.want('it is the same pod', c.lab.pod('k01')['metadata']['uid'] == uid)
     c.same('after the crash of the container', W1, c.rwo_a, before)
-    have = pods.execute(c.lab, 'k01', 'cat $DIR/$NAME.log').stdout.split()
+    have = c.from_the_server(W1, 'k01', 'k01.log').split()
     c.want('the confirmed lines are there', all(str(n) in have for n in confirmed), f'{len(confirmed)} lines')
+    c.writes_go_on('after the crash of the container', W1, uid, starts=2)
     c.want('the supervisor said nothing new', c.supervisor_states(W1, c.rwo_a) == states)
 
 
@@ -171,8 +214,7 @@ def k01_driver(c):
     uid = pods.start(c.lab, 'k01', W1, ['rwo-a'])
     before = c.generations(W1, c.rwo_a)
     unit, _ = c.lab.driver_unit(W1)
-    names = c.driver_pod(W1)
-    c.lab.kubectl('-n', DRIVER_NS, 'delete', 'pod', *names, '--wait=true', '--timeout=300s', timeout=320)
+    c.lab.kubectl('-n', DRIVER_NS, 'delete', 'pod', *c.driver_pod(W1), '--wait=true', '--timeout=300s', timeout=320)
     second, pid = c.new_driver(W1, unit)
     c.step(f'the driver pod was deleted: {unit} -> {second}')
     c.same('after the driver pod was deleted', W1, c.rwo_a, before)
@@ -198,41 +240,41 @@ def k01_daemon_planned(c):
     now = c.lab.status(W1, c.rwo_a)['Authority']
     c.want('the authority is another one', now['Incarnation'] != old['Incarnation'])
     c.writes_go_on('over the planned restart', W1, uid)
-    c.all_there('k01', pods.written(c.lab.pod_log(W1, uid))[0])
-    c.want('the pod was not restarted', pods.container(c.lab.pod('k01'))['restartCount'] == 0)
+    c.all_there(W1, 'k01', c.confirmed(W1, uid))
 
 
-OPEN_FILE = '''echo synced >$DIR/kept && sync $DIR/kept || exit 9
-exec 3>>$DIR/open; touch /tmp/opened
+# dd syncs the descriptor that was open before the kill; "sync PATH" would open the file anew.
+OPEN_FILE = '''cd $DIRS; echo synced | dd of=kept conv=fsync 2>/dev/null || exit 9
+exec 3>>open; touch /tmp/opened
 while [ ! -e /tmp/go ]; do sleep 1; done
-{ echo lost >&3; } 2>/tmp/err; a=$?; sync $DIR/open 2>>/tmp/err; b=$?
-echo "write $a sync $b"; cat /tmp/err'''
+echo lost | dd conv=notrunc,fsync >&3 2>/tmp/err; echo "exit $?" >>/tmp/err; mv /tmp/err /tmp/result'''
 
 
 def k01_daemon_killed(c):
     pods.start(c.lab, 'k01', W1, ['rwo-a'], pods.IDLE)
     before = c.generations(W1, c.rwo_a)
-    pods.execute(c.lab, 'k01', f'({OPEN_FILE}) >/tmp/result 2>&1 & sleep 0')
+    pods.execute(c.lab, 'k01', f'({OPEN_FILE}) >/dev/null 2>&1 & sleep 0')
     until('the file is open', lambda: pods.execute(c.lab, 'k01', 'test -e /tmp/opened').returncode == 0, 120)
     c.kill_daemon(W1, c.rwo_a)
     pods.execute(c.lab, 'k01', 'touch /tmp/go')
     said = until('the write has an answer', lambda: pods.execute(c.lab, 'k01', 'cat /tmp/result').stdout, 300)
-    c.want('the open file gets an I/O error', 'I/O error' in said, said.strip())
+    c.want('the open file gets an I/O error', 'I/O error' in said and 'exit 0' not in said, said.strip())
     uid = pods.create(c.lab, 'k01-2', W1, ['rwo-a'])
-    c.refused('a second pod while it refuses', uid, 'Unavailable', 'not-ready')
+    c.refused('a second pod while it refuses', uid, c.rwo_a, 'Unavailable', 'not-ready')
     c.not_started('while it refuses', 'k01-2')
     c.want('it still refuses, nobody restarted it', c.supervisor_states(W1, c.rwo_a)[-1] == 'refusing')
-    c.want('the first mount stays', len(c.lab.mounts(W1, c.rwo_a)) == len(before['mounts']))
+    c.want('the first mount stays', sorted((m['id'], m['device'], m['target']) for m in c.lab.mounts(W1, c.rwo_a)) == before['mounts'])
     c.hangup(W1, c.rwo_a)
     pods.running(c.lab, 'k01-2')
     now = c.generations(W1, c.rwo_a)
-    c.want('the same stage, publication and mounts, and one publication more', now['s'] == before['s'] and before['g'].items() <= now['g'].items() and set(before['mounts']) <= set(now['mounts']), now['g'])
-    kept = pods.execute(c.lab, 'k01', 'cat $DIR/kept').stdout
+    c.want('the same stage, publication and mounts, and one publication more', now['s'] == before['s'] and before['g'].items() <= now['g'].items() and set(before['mounts']) <= set(now['mounts']) and len(now['g']) == 2, now['g'])
+    kept = c.from_the_server(W1, 'k01', 'kept')
     c.want('the synced line is there', kept == 'synced\n', repr(kept))
     c.kill_daemon(W1, c.rwo_a)
     pods.delete(c.lab, 'k01', 'k01-2')
     c.wait_free(c.rwo_a)
-    c.no_mount('unpublished and unstaged while it refuses', W1, c.rwo_a)
+    c.no_mount('unpublished and unstaged', W1, c.rwo_a)
+    c.want('and all that while it refused', c.supervisor_states(W1, c.rwo_a)[-1] == 'refusing')
     c.hangup(W1, c.rwo_a)
 
 
@@ -248,24 +290,31 @@ def k01_guest_cut(c):
         raise LabError(f'{W1} did not start again')
     csi_vms.load_filter(c.lab, W1)
     until('the driver is back', lambda: csi_vms.driver_ready(c.lab), 900, 5)
+    reads_on(c, W0, reader)
     pods.delete(c.lab, 'cut-a', 'cut-s')
     for name, volume in (('again-a', c.rwo_a), ('again-s', c.shared)):
         uid = pods.create(c.lab, name, W1, [volume.name], pods.WRITER if volume is c.rwo_a else pods.READER)
         c.stays_blocked(f'{W1} asks for {volume.name} after its boot', W1, name, uid, volume, 'other-stage')
     uid = pods.create(c.lab, 'other-a', W0, ['rwo-a'])
     c.stays_blocked(f'{W0} asks for rwo-a', W0, 'other-a', uid, c.rwo_a, 'claim-held')
-    failed = [x for x in c.lab.pod_log(W0, reader) if not x.startswith('ok ')]
-    c.want(f'the reader at {W0} never stopped', not failed, failed[:3])
+    reads_on(c, W0, reader)
     pods.delete(c.lab, 'stay-s')
-    until('one reader is left in the claim', lambda: len(c.lab.claim(c.shared).get('Readers') or []) == 1, 600)
-    pods.start(c.lab, 'new-s', W0, ['shared'], pods.READER)
-    c.want(f'a new reader at {W0} was admitted beside the dead one', len(c.lab.claim(c.shared)['Readers']) == 2)
+    dead = (W1, old_s['s'])
+    until('only the dead reader is left in the claim', lambda: readers(c)[1] == [dead], 600)
+    new = pods.start(c.lab, 'new-s', W0, ['shared'], pods.READER)
+    reads_on(c, W0, new)
+    now = readers(c)[1]
+    c.want(f'a new reader at {W0} was admitted beside the dead one', len(now) == 2 and dead in now and {w for w, _ in now} == {W0, W1}, now)
     for volume, was in ((c.rwo_a, old), (c.shared, old_s)):
         stage = c.lab.status(W1, volume)['Stage']
         c.want(f'the old stage of {volume.name} stays at the host', stage and stage['Generation'] == was['s'] and stage['State'] == 'staged', stage and stage['Generation'])
-    c.lab.signal(host_of(W1), c.rwo_a, 'TERM')
-    until('the supervisor refuses the stop', lambda: 'stop refused: a stage is recorded' in c.lab.ssh(host_of(W1), f'tail -n 20 {c.rwo_a.dir}/log'), 120)
-    c.want('it serves on', c.supervisor_states(W1, c.rwo_a)[-1] == 'serving')
+    host = host_of(W1)
+    size = c.lab.log_size(host, c.rwo_a)
+    c.lab.signal(host, c.rwo_a, 'TERM')
+    until('the supervisor refuses the stop', lambda: STOP_REFUSED in c.lab.log_since(host, c.rwo_a, size), 120)
+    c.want('it serves on', c.lab.status(W1, c.rwo_a)['Stage']['Generation'] == old['s'] and len(c.lab.servers(host, c.rwo_a)) == 1 and c.supervisor_states(W1, c.rwo_a)[-1] == 'serving')
+    claim = c.lab.claim(c.rwo_a)
+    c.want(f'the claim of rwo-a still names {W1} and the old stage', (claim['Worker'], claim['Stage']) == (W1, old['s']), (claim['Worker'], claim['Stage']))
 
 
 # --- K02 ---
@@ -285,6 +334,19 @@ def cut_wire(c, worker, net):
 def join_wire(c, worker, net):
     c.lab.ssh(worker, f'nft delete table inet cut{net}')
     c.step(f'{worker} is back on 10.{net}')
+
+
+def handed_over(c, stage):
+    """Looks at the claim first: once it names W0, W1 must have ended everything before. Stages only
+    end, so what is still there after that look was there while W0 had the volume."""
+    claim = c.lab.claim(c.rwo_a)
+    if claim['Worker'] == W1 and claim['Stage'] == stage:
+        c.not_started('before the unstage', 'k02-new', quiet=True)
+    if claim['Worker'] != W0:
+        return False
+    left, mounts = c.lab.status(W1, c.rwo_a)['Stage'], c.lab.mounts(W1, c.rwo_a)
+    c.want(f'when the claim named {W0}, nothing was left at {W1} and {host_of(W1)}', left is None and not mounts, left or mounts or '')
+    return True
 
 
 def k02_partition(c):
@@ -311,7 +373,8 @@ def k02_partition(c):
     finally:
         c.lab.ssh(W1, 'nft delete table inet cut77 2>/dev/null; nft delete table inet cut78 2>/dev/null; true')
     c.step(f'{W1} is back in the cluster')
-    pods.running(c.lab, 'k02-new', 1200)
+    until(f'{W0} gets the volume', lambda: handed_over(c, before['s']), 1500, 2)
+    pods.running(c.lab, 'k02-new', 900)
     now = c.lab.claim(c.rwo_a)
     c.want(f'after the normal unstage at {W1} the pod at {W0} has the volume, under a higher stage', now['Worker'] == W0 and now['Stage'] > before['s'], (now['Worker'], now['Stage'], before['s']))
     c.no_mount('the old pod ended', W1, c.rwo_a)
@@ -338,7 +401,7 @@ def k03_repeat(c):
     c.wait_free(c.rwo_a)
     pods.start(c.lab, 'k03', W1, ['rwo-a'])
     now = c.generations(W1, c.rwo_a)
-    c.want('a new stage after the unstage has a higher number', now['s'] > before['s'], (before['s'], now['s']))
+    c.want('a new stage after the unstage has a higher number, and its publication too', now['s'] > before['s'] and min(now['g'].values()) > max(two['g'].values()), (before, now))
 
 
 def late_requests(c, volume, stage, publication, authority):
@@ -356,15 +419,16 @@ def k03_stale(c):
     uid = pods.start(c.lab, 'k03', W1, ['rwo-a'])
     now, st = c.generations(W1, c.rwo_a), c.lab.status(W1, c.rwo_a)
     c.want('the volume is staged again', now['s'] > old['Stage']['Generation'], (old['Stage']['Generation'], now['s']))
+    c.want('the old authority is another one', old['Authority'] != st['Authority'])
     for which, authority in (('old', old['Authority']), ('present', st['Authority'])):
         for operation, request in late_requests(c, c.rwo_a, old['Stage'], old['Stage']['Publications'][0], authority)[2].items():
-            error = (c.lab.ask(W1, c.rwo_a, operation, request).get('Error') or {}).get('Reason', '')
-            c.want(f'a late {operation} under the {which} authority has no effect', error in ('', 'stale-authority'), error or 'success')
+            error = c.lab.ask(W1, c.rwo_a, operation, request).get('Error')
+            c.want(f'a late {operation} under the {which} authority has no effect', error is None or error['Reason'] == 'stale-authority', error or 'success')
             c.same(f'after the late {operation}', W1, c.rwo_a, now)
     c.hangup(W1, c.rwo_a)
     _, publish, requests = late_requests(c, c.rwo_a, st['Stage'], st['Stage']['Publications'][0], st['Authority'])
     for operation, request in (('Unstage', requests['Unstage']), ('Publish', publish)):
-        error = (c.lab.ask(W1, c.rwo_a, operation, request).get('Error') or {}).get('Reason', '')
+        error = (c.lab.ask(W1, c.rwo_a, operation, request).get('Error') or {}).get('Reason')
         c.want(f'{operation} of the present stage under the authority from before the restart', error == 'stale-authority', error or 'success')
         c.same(f'after that {operation}', W1, c.rwo_a, now)
     c.writes_go_on('after all late calls', W1, uid)
@@ -372,31 +436,38 @@ def k03_stale(c):
 
 # --- K04 ---
 
+def pod_target(c, uid, volume):
+    return next(m['target'] for m in c.lab.mounts(W1, volume) if uid in m['target'])
+
+
 def k04_daemon_hangs(c):
     host = host_of(W1)
     uid = pods.start(c.lab, 'k04', W1, ['rwo-a'])
     before = c.generations(W1, c.rwo_a)
-    size = int(c.lab.ssh(host, f'wc -c <{c.rwo_a.dir}/log'))
-    new_log = lambda: c.lab.ssh(host, f'tail -c +{size + 1} {c.rwo_a.dir}/log')
+    size = c.lab.log_size(host, c.rwo_a)
     c.lab.signal(host, c.rwo_a, 'TERM')
-    until('the stop is refused', lambda: 'stop refused: a stage is recorded' in new_log(), 120)
+    until('the stop is refused', lambda: STOP_REFUSED in c.lab.log_since(host, c.rwo_a, size), 120)
     c.writes_go_on('after the refused stop', W1, uid)
     pid, seen = c.lab.daemon(host, c.rwo_a), len(c.lab.supervisor(host, c.rwo_a))
     c.lab.ssh(host, f'kill -STOP {pid}')
+    began = time.monotonic()
     try:
-        until('the supervisor reports the hang', lambda: 'hung' in c.supervisor_states(W1, c.rwo_a, seen) and 'THE DAEMON HANGS' in new_log(), 600)
+        until('the supervisor reports the hang', lambda: 'hung' in c.supervisor_states(W1, c.rwo_a, seen) and 'THE DAEMON HANGS' in c.lab.log_since(host, c.rwo_a, size), 600)
         lines = c.lab.pod_log(W1, uid)
-        time.sleep(20)
+        time.sleep(max(20, HANG_FOR - (time.monotonic() - began)))
         after = c.lab.pod_log(W1, uid)
-        c.want('the write waits, without an error', len(after) <= len(lines) + 1 and not pods.written(after)[1], f'{len(lines)} -> {len(after)} lines')
-        c.want('the mounts stay', len(c.lab.mounts(W1, c.rwo_a)) == len(before['mounts']))
-        c.want('no second server was started', c.supervisor_states(W1, c.rwo_a, seen) == ['hung'], c.supervisor_states(W1, c.rwo_a, seen))
+        c.want('the write waits, without an error', len(after) <= len(lines) + 1 and not pods.written(after)[1], f'{len(lines)} -> {len(after)} lines in a hang of {int(time.monotonic() - began)} s')
+        c.want('the mounts stay', sorted((m['id'], m['device'], m['target']) for m in c.lab.mounts(W1, c.rwo_a)) == before['mounts'])
+        c.want('no second server was started', c.supervisor_states(W1, c.rwo_a, seen) == ['hung'] and c.lab.servers(host, c.rwo_a) == [str(pid)], c.lab.servers(host, c.rwo_a))
+        left = c.lab.below(W1, pod_target(c, uid, c.rwo_a))
+        c.want('nothing was written into the directory below the mount', not left, left)
     finally:
         c.lab.ssh(host, f'kill -CONT {pid}')
     until('it serves again', lambda: c.supervisor_states(W1, c.rwo_a)[-1] == 'serving', 300)
     c.writes_go_on('after the hang', W1, uid)
     c.want('it is the same daemon', c.lab.daemon(host, c.rwo_a) == pid)
     c.same('after the hang', W1, c.rwo_a, before)
+    c.all_there(W1, 'k04', c.confirmed(W1, uid))
 
 
 def k04_mount_gone(c):
@@ -407,19 +478,22 @@ def k04_mount_gone(c):
     c.lab.ssh(W1, f'umount -i {shlex.quote(staging[0])}')
     c.writes_go_on("the pod's own mount works on", W1, uid)
     second = pods.create(c.lab, 'k04-2', W1, ['rwo-a'])
-    until('the second pod has an answer', lambda: pods.refusals(c.lab, second) or pods.container(c.lab.pod('k04-2')).get('state', {}).get('running'), 600)
+    pv = c.lab.pv('rwo-a')
+    until('the second pod has an answer', lambda: pods.refusals(c.lab, second, pv)[0] or pods.container(c.lab.pod('k04-2')).get('state', {}).get('running'), 600)
     if [m for m in c.lab.mounts(W1, c.rwo_a) if m['target'] == staging[0]]:
-        raise Untested(f'kubelet staged the volume again by itself: {pods.refusals(c.lab, second)}')
-    c.refused('a second pod', second, 'FailedPrecondition', 'mount-gone')
+        raise Untested(f'kubelet staged the volume again by itself: {pods.refusals(c.lab, second, pv)}')
+    c.refused('a second pod', second, c.rwo_a, 'FailedPrecondition', 'mount-gone')
     c.not_started('without the staging mount', 'k04-2')
-    c.no_mount('the second pod', W1, c.rwo_a, second)
-    confirmed = pods.written(c.lab.pod_log(W1, uid))[0]
+    mounted = [m for m in c.lab.mounts(W1, c.rwo_a) if second in m['target']]
+    c.want('no mount for the second pod', not mounted, mounted)
+    left = c.lab.below(W1, staging[0])
+    c.want('nothing was written into the staging directory', not left, left)
+    confirmed = c.confirmed(W1, uid)
     pods.delete(c.lab, 'k04', 'k04-2')
     c.wait_free(c.rwo_a)
     pods.start(c.lab, 'k04-3', W1, ['rwo-a'])
     c.want('a new stage with a higher number', c.generations(W1, c.rwo_a)['s'] > before['s'])
-    have = pods.execute(c.lab, 'k04-3', 'cat $DIR/k04.log').stdout.split()
-    c.want('all confirmed lines are there', all(str(n) in have for n in confirmed), f'{len(confirmed)} lines')
+    c.all_there(W1, 'k04-3', confirmed, 'k04.log')
 
 
 # --- K05 ---
@@ -427,7 +501,7 @@ def k04_mount_gone(c):
 def k05_uneven(c):
     c.kill_daemon(W1, c.rwo_b)
     uid = pods.create(c.lab, 'k05', W1, ['rwo-a', 'rwo-b'])
-    c.refused('rwo-b is not ready', uid, 'Unavailable', 'not-ready', 3)
+    c.refused('rwo-b is not ready', uid, c.rwo_b, 'Unavailable', 'not-ready')
     until('rwo-a is published', lambda: len(c.lab.mounts(W1, c.rwo_a)) == 2, 300)
     before = c.generations(W1, c.rwo_a)
     c.no_mount('while it is not ready', W1, c.rwo_b)
@@ -435,6 +509,7 @@ def k05_uneven(c):
     c.not_started('with one volume of two', 'k05')
     c.hangup(W1, c.rwo_b)
     pods.running(c.lab, 'k05')
+    c.writes_go_on('into both volumes', W1, uid)
     c.same('rwo-a, after rwo-b came', W1, c.rwo_a, before)
     c.want('rwo-b has its two mounts', len(c.lab.mounts(W1, c.rwo_b)) == 2)
 
@@ -451,6 +526,7 @@ def k05_crosswise(c):
         c.want(f'the claim of {volume.name} did not move', (now['Worker'], now['Stage']) == (worker, was['s']), (now['Worker'], now['Stage']))
     pods.delete(c.lab, 'has-b', 'both-1')
     pods.running(c.lab, 'both-0', 900)
+    c.writes_go_on('into both volumes', W0, left)
     c.want(f'{W0} has both volumes after {W1} unstaged', c.lab.claim(c.rwo_b)['Worker'] == W0)
     c.want('and rwo-a kept its stage', c.generations(W0, c.rwo_a)['s'] == a['s'])
 
@@ -464,9 +540,12 @@ def readers(c):
 
 def reads_on(c, worker, uid):
     count = len(c.lab.pod_log(worker, uid))
+    right = pods.fixture_line(c.lab)
     lines = until(f'the reader at {worker} reads on', lambda: (lambda x: len(x) > count + 1 and x)(c.lab.pod_log(worker, uid)), 600)
-    wrong = [x for x in lines if x != lines[0] or not x.startswith('ok ') or x == 'ok 0']
-    c.want(f'every check of the fixture at {worker} was right', not wrong, wrong[:3] or f'{len(lines)} checks, {lines[0][3:]} files each')
+    wrong = [x for x in lines if x != right]
+    c.want(f'every check at {worker} was that of the fixture made here', not wrong, wrong[:3] or f'{len(lines)} checks, {right.split()[1]} files each')
+    have = c.lab.container_starts(worker, uid)
+    c.want(f'the reader at {worker} was never restarted', have == 1, have)
 
 
 def rox_two_workers(c):
@@ -518,7 +597,7 @@ def rox_no_writer(c):
     try:
         for name, volume, reason in (('wrong-rwo', c.shared, 'access-mode-refused'), ('wrong-rox', c.rwo_a, 'view-enforcement-missing')):
             uid = pods.create(c.lab, name, W1, [name])
-            c.refused(f'a PV of the other kind for {volume.name}', uid, 'FailedPrecondition', reason)
+            c.refused(f'a PV of the other kind for {volume.name}', uid, volume, 'FailedPrecondition', reason, claim=name)
             c.not_started('with the wrong kind', name)
             c.want(f'no stage and no claim of {volume.name}', c.lab.status(W1, volume)['Stage'] is None and c.free(volume))
             pods.delete(c.lab, name)
@@ -592,7 +671,8 @@ def restart_driver(c, starts=None):
         until('the driver says why it does not start', lambda: starts in journal(), 600)
     except LabError as err:
         raise Failed(f'the driver never said "{starts}": {journal()[-600:]}') from err
-    c.want(f'the driver does not start: "{starts}"', 'CSI node service' not in journal())
+    # systemd's own lines have the unit's description, so the driver's message is matched as it logs it
+    c.want(f'the driver does not start: "{starts}"', '"msg":"CSI node service"' not in journal())
 
 
 def cert_refuse(c):
@@ -603,12 +683,11 @@ def cert_refuse(c):
     wrong = lab.dir / 'ca' / 'wrong'
     csi_pki.new_ca(wrong, 'foreign')
     lab.ssh(W1, f'umask 077; rm -rf /root/good; cp -a {there} /root/good')
-    other = {n: lab.ssh(W0, f'cat {CREDENTIALS}/{b.uuid}/{n}') for n in ('node.crt', 'node.key')}  # both VMs belong to the run
     again = csi_pki.new_ca(wrong, 'reissued', ca / 'rwo-a.key').read_text()
-    signed = lambda signer, days: csi_pki.sign(signer, lab.ssh(W1, f'openssl req -new -key {there}/node.key -subj /CN={W1}'), csi_pki.worker_name(lab.state['cluster'], W1), days)
+    signed = lambda signer, days, name=W1: csi_pki.sign(signer, lab.ssh(W1, f'openssl req -new -key {there}/node.key -subj /CN={name}'), csi_pki.worker_name(lab.state['cluster'], name), days)
     no_start = [('the CA of rwo-a for rwo-b', {'host-ca.crt': (ca / 'rwo-a.crt').read_text()}, 'server CA already used by another volume'),
                 ('the same CA key in a new certificate', {'host-ca.crt': again}, 'server CA already used by another volume'),
-                (f"{W0}'s certificate", other, f"the certificate is not worker {W1}'s"),
+                (f"a certificate for {W0}", {'node.crt': signed(ca / 'clients.crt', 1, W0)}, f"the certificate is not worker {W1}'s"),
                 ('an expired certificate', {'node.crt': signed(ca / 'clients.crt', 0)}, 'is not valid now')]
     start = [('an unknown CA for the host', {'host-ca.crt': (wrong / 'foreign.crt').read_text()}), ('the right name from a foreign CA', {'node.crt': signed(wrong / 'foreign.crt', 1)})]
 
@@ -626,8 +705,12 @@ def cert_refuse(c):
             c.step(f'wrong: {what}')
             put(files)
             restart_driver(c)
+            size = lab.log_size(host_of(W1), b)
             blocked = pods.create(lab, 'cert-b', W1, ['rwo-b'])
-            c.refused(what, blocked, 'Unavailable', 'host-unreachable')
+            c.refused(what, blocked, b, 'Unavailable', 'host-unreachable')
+            if 'node.crt' in files:
+                until('the host logs a security event', lambda: 'hostapi-handshake-failed' in lab.log_since(host_of(W1), b, size), 120)
+                c.step('seen: the host logged hostapi-handshake-failed')
             c.not_started(what, 'cert-b')
             c.want('no claim and no mount of rwo-b', c.free(b) and not lab.mounts(W1, b))
             second = pods.start(lab, 'cert-2', W1, ['rwo-a'])
@@ -648,7 +731,7 @@ def cert_renew(c):
     """The procedure of CSI-deployment.md, "Renewing certificates", with new keys and new CAs for all."""
     lab = c.lab
     kept = pods.start(lab, 'before', W1, ['rwo-a'])
-    confirmed = pods.written(lab.pod_log(W1, kept))[0]
+    confirmed = c.confirmed(W1, kept)
     pods.delete(lab, 'before')
     for v in lab.volumes.values():
         c.wait_free(v)
@@ -678,18 +761,21 @@ def cert_renew(c):
     until('the drivers are back', lambda: csi_vms.driver_ready(lab), 900, 5)
     all_status(c)
     pods.start(lab, 'after-a', W1, ['rwo-a'])
-    pods.start(lab, 'after-0', W0, ['shared', 'rwo-b'], pods.READER)
+    pods.start(lab, 'after-b', W0, ['rwo-b'])
+    pods.start(lab, 'after-0', W0, ['shared'], pods.READER)
     pods.start(lab, 'after-1', W1, ['shared'], pods.READER)
     for v in lab.volumes.values():
         now = lab.claim(v)
         c.want(f'the claim of {v.name} goes on', now['Highest'] > highest[v.name], (highest[v.name], now['Highest']))
-    have = pods.execute(lab, 'after-a', 'cat $DIR/before.log').stdout.split()
-    c.want('the data is there', confirmed and all(str(n) in have for n in confirmed), f'{len(confirmed)} lines')
+    c.all_there(W1, 'after-a', confirmed, 'before.log')
     old = f'/root/old-credentials/before-second/{c.rwo_a.name}'
-    lab.ssh(W1, f'umask 077; rm -rf /root/mixed; mkdir /root/mixed; cp {old}/node.crt {old}/node.key /root/mixed/; cp {CREDENTIALS}/{c.rwo_a.uuid}/host-ca.crt /root/mixed/')
-    for what, where in (('the old client certificate', '/root/mixed'), ('the whole old set', old)):
-        answer = lab.ask(W1, c.rwo_a, 'Status', credentials=where)
-        c.want(f'{what} is refused', (answer.get('Error') or {}).get('Code') == 'unreachable', answer.get('Error') or 'IT WORKED')
+    good = f'{CREDENTIALS}/{c.rwo_a.uuid}'
+    lab.ssh(W1, f'umask 077; rm -rf /root/mixed; mkdir /root/mixed; cp {old}/node.crt {old}/node.key /root/mixed/; cp {good}/host-ca.crt /root/mixed/')
+    for what, where, says in (('the host refuses the old client certificate', '/root/mixed', 'ALERT'), ('a client with the whole old set does not trust the new host', old, 'CERTIFICATE_VERIFY_FAILED')):
+        c.want('the right set works just before', lab.status(W1, c.rwo_a)['Ready'])
+        error = lab.ask(W1, c.rwo_a, 'Status', credentials=where).get('Error') or {}
+        c.want(what, error.get('Code') == 'unreachable' and says in error['Reason'].upper(), error or 'IT WORKED')
+        c.want('and just after', lab.status(W1, c.rwo_a)['Ready'])
     lab.ssh(W1, 'rm -rf /root/mixed')
 
 
@@ -731,9 +817,9 @@ def wait_clean(c, timeout):
     return ''
 
 
-def one(lab, name):
+def one(lab, name, where):
     """Runs a case; returns its line of the result."""
-    c = Case(lab, name)
+    c = Case(lab, name, where)
     print(name, flush=True)
     try:
         wrong = wait_clean(c, 60)
@@ -776,8 +862,10 @@ def collect(c):
 
 def versions(lab):
     kernel = [lab.ssh(vm, 'uname -r').strip() for vm in (WORKERS[1], host_of(W1))]
-    return [f'commit {lab.state["commit"]}', f'k3s {lab.ssh(W0, "k3s --version").split()[2]}, Rocky {kernel[0]}, FreeBSD {kernel[1]}',
-            f'SELinux {lab.ssh(W1, "getenforce").strip()}, KVM {"yes" if __import__("os").access("/dev/kvm", 2) else "no"}'] + [f'{n} {r}' for n, r in lab.state['images'].items()]
+    git = lambda *args: run(['git', '-C', csi_vms.csi_lab.REPO, *args]).strip()
+    cases = git('rev-parse', 'HEAD') + (' and changes' if git('status', '--porcelain', '--', 'tools/cloud') else '')
+    return [f'commit {lab.state["commit"]}, cases of {cases}', f'k3s {lab.ssh(W0, "k3s --version").split()[2]}, Rocky {kernel[0]}, FreeBSD {kernel[1]}',
+            f'SELinux {lab.ssh(W1, "getenforce").strip()}, KVM {"yes" if os.access("/dev/kvm", os.W_OK) else "no"}'] + [f'{n} {r}' for n, r in lab.state['images'].items()]
 
 
 def run_cases(lab, names):
@@ -786,10 +874,22 @@ def run_cases(lab, names):
     if unknown:
         raise LabError(f'no such case: {unknown}; there are {list(ORDER)}')
     chosen = [n for n in ORDER if n in names] if names else list(ORDER)
-    lines = [one(lab, n) for n in chosen]
+    where = lab.dir / 'runs' / time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    where.mkdir(parents=True)
+    head, lines, failed = [f'CSI with two workers in VMs, {time.strftime("%FT%TZ", time.gmtime())}', *versions(lab)], [], ''
+    for name in chosen:
+        lines.append(f'SKIP {name}: {failed} did not pass, and everything is kept as it was' if failed else one(lab, name, where))
+        failed = failed or ('' if lines[-1].startswith('PASS ') else name)
+        (where / 'result.txt').write_text('\n'.join([*head, *lines, '']))
     count = {w: sum(x.startswith(w + ' ') for x in lines) for w in ('PASS', 'FAIL', 'SKIP', 'UNTESTED')}
-    head = [f'CSI with two workers in VMs, {time.strftime("%FT%TZ", time.gmtime())}', *versions(lab)]
-    total = 'total: ' + ', '.join(f'{n} {w}' for w, n in count.items())
-    (lab.dir / 'result.txt').write_text('\n'.join([*head, *lines, total]) + '\n')
-    print('\n'.join([*lines, total]))
+    total = f'total: {", ".join(f"{n} {w}" for w, n in count.items())}, of {len(ORDER)} cases'
+    (where / 'result.txt').write_text('\n'.join([*head, *lines, total, '']))
+    print('\n'.join([*lines, total, f'{where}/result.txt']))
     return 0 if count['PASS'] == len(lines) else 1
+
+
+def tidy(lab):
+    """After somebody has looked at a failure: the normal end of all pods, so that the next run can begin."""
+    c = Case(lab, 'tidy', lab.dir / 'runs' / time.strftime('tidy-%Y%m%dT%H%M%SZ', time.gmtime()))
+    end_pods(c)
+    c.step(wait_clean(c, 600) or 'clean')

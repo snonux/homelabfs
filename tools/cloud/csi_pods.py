@@ -1,27 +1,48 @@
 """The pods of the CSI cases, and what is read from them."""
+import hashlib
 import json
 import re
+import tarfile
 
 from csi_lab import LabError, until
 
 UID = 65532
-# One line after another, each synced; "ok N" is printed only after the sync, so N is confirmed.
-WRITER = 'f=$DIR/$NAME.log; i=0; while :; do if echo "$i" >>$f && sync $f; then echo "ok $i"; else echo "ERR $i"; fi; i=$((i+1)); sleep 0.3; done'
-READER = 'cd $DIR; while :; do if sha256sum -c SHA256SUMS >/tmp/sums 2>&1; then echo "ok $(grep -c OK /tmp/sums)"; else echo "ERR"; tail -n 3 /tmp/sums; fi; sleep 2; done'
+# One line after another into every volume of the pod. dd writes and syncs through one open file, so
+# "ok N" is printed only after fsync confirmed N everywhere. Its error text goes with the failed line.
+WRITER = '''i=0; while :; do bad=; for d in $DIRS; do echo "$i" | dd of=$d/$NAME.log oflag=append conv=notrunc,fsync 2>/tmp/err || bad="$bad $d: $(cat /tmp/err)"; done
+if [ -z "$bad" ]; then echo "ok $i"; else echo "ERR $i" $bad; fi; i=$((i+1)); sleep 0.3; done'''
+# The number of files that were right, and the hash of the list itself: a short list is another line.
+READER = '''cd $DIRS; while :; do if sha256sum -c SHA256SUMS >/tmp/sums 2>&1; then echo "ok $(grep -c ": OK$" /tmp/sums) $(sha256sum <SHA256SUMS | cut -d" " -f1)"
+else echo "ERR" $(grep -v ": OK$" /tmp/sums | head -n 3); fi; sleep 2; done'''
 IDLE = 'echo "ok 0"; while :; do sleep 1; done'
 REFUSAL = re.compile(r'code = (\w+) desc = ([a-z0-9-]+)')
+FOR_VOLUME = re.compile(r'for volume "([^"]+)"')
+# What a slow, emulated machine can answer in between (the plan, "What the VMs cannot show"). Kubelet's
+# own time limit has no reason of the driver. The last answer must still be the expected one.
+TRANSIENT = {'host-unreachable', 'host-deadline', 'call-running'}
+
+
+class WrongOutput(Exception):
+    """A pod started and its volume did not do what it had to. No LabError: nothing waits this away."""
+
+
+def fixture_line(lab):
+    """What a reader prints for the fixture that this run made, and nothing else is right."""
+    with tarfile.open(lab.dir / 'fixture.tar') as t:
+        sums = t.extractfile('SHA256SUMS').read()
+    return f'ok {len(sums.splitlines())} {hashlib.sha256(sums).hexdigest()}'
 
 
 def spec(lab, name, worker, claims, script):
-    """One pod on one worker. DIR is the first volume's directory that the pod may write, or its root to read."""
-    read_only = script == READER
+    """One pod on one worker. DIRS has each volume's directory that the pod may write, or its root to read."""
+    sub = '' if script == READER else '/data'
     return {'apiVersion': 'v1', 'kind': 'Pod', 'metadata': {'name': name, 'namespace': lab.state['namespace']},
             'spec': {'nodeName': worker, 'terminationGracePeriodSeconds': 2, 'automountServiceAccountToken': False, 'enableServiceLinks': False,
                      'tolerations': [{'operator': 'Exists'}],  # a partition must not end the pod before the case does
                      'securityContext': {'runAsNonRoot': True, 'runAsUser': UID, 'runAsGroup': UID, 'seccompProfile': {'type': 'RuntimeDefault'}},
                      'volumes': [{'name': c, 'persistentVolumeClaim': {'claimName': c}} for c in claims],
                      'containers': [{'name': 'c', 'image': lab.state['images']['busybox'], 'command': ['sh', '-c', script],
-                                     'env': [{'name': 'NAME', 'value': name}, {'name': 'DIR', 'value': f'/v/{claims[0]}' + ('' if read_only else '/data')}],
+                                     'env': [{'name': 'NAME', 'value': name}, {'name': 'DIRS', 'value': ' '.join(f'/v/{c}{sub}' for c in claims)}],
                                      'securityContext': {'allowPrivilegeEscalation': False, 'capabilities': {'drop': ['ALL']}},
                                      'volumeMounts': [{'name': c, 'mountPath': f'/v/{c}'} for c in claims]}]}}
 
@@ -37,17 +58,23 @@ def container(pod):
     return found[0]
 
 
-def running(lab, name, timeout=600):
-    """Waits until the container runs and has printed its first line; returns the pod."""
+def running(lab, name, timeout=600, first='ok '):
+    """Waits until the container runs and has printed its first line, which must be a right one; returns the pod."""
     def look():
         pod = lab.pod(name)
-        return pod and container(pod).get('state', {}).get('running') and lab.pod_log(pod['spec']['nodeName'], pod['metadata']['uid']) and pod
-    return until(f'{name} runs', look, timeout)
+        if not pod or not container(pod).get('state', {}).get('running'):
+            return None
+        lines = lab.pod_log(pod['spec']['nodeName'], pod['metadata']['uid'])
+        return (pod, lines) if lines else None
+    pod, lines = until(f'{name} runs', look, timeout)
+    if not lines[0].startswith(first):
+        raise WrongOutput(f'{name} began with {lines[0][:300]!r}, not with {first!r}')
+    return pod
 
 
 def start(lab, name, worker, claims, script=WRITER):
     create(lab, name, worker, claims, script)
-    return running(lab, name)['metadata']['uid']
+    return running(lab, name, first=fixture_line(lab) if script == READER else 'ok ')['metadata']['uid']
 
 
 def delete(lab, *names):
@@ -65,14 +92,21 @@ def written(lines):
     return confirmed, [x for x in lines if not x.startswith('ok ')]
 
 
-def refusals(lab, uid):
-    """[(count, code, reason)] of the driver's answers that kubelet reported for the pod. An event that has none
-    of the driver's codes counts with its text as the reason, so it can never look like an expected one."""
-    out = []
-    for count, message in lab.refusals(uid):
+def refusals(lab, uid, pv):
+    """The driver's answers that kubelet reported for this pod and this PV: {(code, reason): count}, and the
+    newest one. A text without the driver's form is kept as a reason, so it never looks like an expected one."""
+    counts, newest = {}, ('', None)
+    for count, message, at in lab.refusals(uid):
+        volume = FOR_VOLUME.search(message)
+        if not volume or volume.group(1) != pv:
+            continue
         found = REFUSAL.search(message)
-        out.append((count, *found.groups()) if found else (count, '?', message[:200]))
-    return out
+        answer = found.groups() if found else ('?', message[:200])
+        if answer[0] == 'DeadlineExceeded' or 'DeadlineExceeded' in message or 'deadline exceeded' in message:
+            answer = ('DeadlineExceeded', 'call-running')
+        counts[answer] = counts.get(answer, 0) + count
+        newest = max(newest, (at, answer), key=lambda x: x[0])
+    return counts, newest[1]
 
 
 def container_pid(lab, worker, uid):

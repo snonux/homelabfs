@@ -4,7 +4,9 @@ certificates. Plan and expected answers: docs/design/Canary-plan/10-csi-cases.md
 
   csi_vms.py up               make and start two FreeBSD hosts and two Rocky workers (vm.sh)
   csi_vms.py deploy           keys, volumes, supervisors, k3s and the driver, all new
-  csi_vms.py run [CASE...]    the cases in the plan's order, or only these; csi-run/result.txt
+  csi_vms.py run [CASE...]    the cases in the plan's order, or only these; the first that does not pass is
+                              the last. Results and logs: csi-run/runs/TIME, never written twice
+  csi_vms.py tidy             end all pods normally after a failure was looked at
   csi_vms.py services         start the claim store, registry and tunnel again (after a restart here)
   csi_vms.py down --delete    delete the four VMs and the run, with every key
 
@@ -80,18 +82,25 @@ def build(lab):
 
 # --- the services outside the VMs ---
 
+def own_pid(lab, name):
+    """The PID of a service that this run started and that still runs, or 0. A PID alone can be anybody's later."""
+    try:
+        pid, argv = json.loads((lab.dir / f'{name}.pid').read_text())
+        return pid if pathlib.Path(f'/proc/{pid}/cmdline').read_bytes().decode().split('\0')[:-1] == argv else 0
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
 def local_service(lab, name, argv, env=None):
     """Starts a process here unless it runs; its PID and log are in the run's directory."""
-    pid_file = lab.dir / f'{name}.pid'
-    try:
-        pid = int(pid_file.read_text())
-        if pathlib.Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')[0].decode() == str(argv[0]):
-            return
-    except (OSError, ValueError):
-        pass
+    if own_pid(lab, name):
+        return
     with open(lab.dir / f'{name}.log', 'a', encoding='utf-8') as log:
         p = subprocess.Popen([str(a) for a in argv], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env={**os.environ, **(env or {})})
-    pid_file.write_text(str(p.pid))
+    (lab.dir / f'{name}.pid').write_text(json.dumps([p.pid, [str(a) for a in argv]]))
+    time.sleep(1)
+    if p.poll() is not None:  # for example another program has its port
+        raise LabError(f'{name} ended at once; see {lab.dir}/{name}.log')
 
 
 def services(lab):
@@ -420,10 +429,9 @@ def both(f):
 def down(lab):
     """Deletes the run. A supervisor may refuse to stop (K01-guest-cut), so the VMs are switched off, not shut down."""
     for name in ('tunnel', 'registry', 'etcd'):
-        try:
-            os.kill(int((lab.dir / f'{name}.pid').read_text()), signal.SIGTERM)
-        except (OSError, ValueError):
-            pass
+        pid = own_pid(lab, name)
+        if pid:
+            os.kill(pid, signal.SIGTERM)
     for vm in csi_lab.SSH_PORTS:
         subprocess.run([csi_lab.VM_SH, 'cut', vm], env={**os.environ, 'HFS_VMS': str(VMS)}, check=False)
         shutil.rmtree(lab.vms / vm, ignore_errors=True)
@@ -442,6 +450,9 @@ def main(argv):
     elif argv and argv[0] == 'run':
         import csi_cases
         return csi_cases.run_cases(lab.load(), argv[1:])
+    elif argv == ['tidy']:
+        import csi_cases
+        csi_cases.tidy(lab.load())
     elif argv == ['down', '--delete']:
         down(lab)
     else:
