@@ -391,11 +391,16 @@ func (c *rpcClient) fsstatBytes(t *testing.T, root []byte) uint64 {
 // returns the ready line and a stop function returning Run's error.
 func startNFSServe(t *testing.T, file string) (map[string]any, func() error) {
 	t.Helper()
+	return startNFSServeLogged(t, file, io.Discard)
+}
+
+func startNFSServeLogged(t *testing.T, file string, stderr io.Writer) (map[string]any, func() error) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := Run(ctx, []string{"nfs-serve", "--config", file, "--disposable-validation"}, pw, io.Discard)
+		err := Run(ctx, []string{"nfs-serve", "--config", file, "--disposable-validation"}, pw, stderr)
 		_ = pw.CloseWithError(io.EOF)
 		done <- err
 	}()
