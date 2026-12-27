@@ -144,7 +144,7 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 	first, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		s.through, s.seen = max(s.through, ref.Sequence), ref.Sequence
 		named, err := d.frame(s, raw, ref, hash)
-		return !(slotOnly && named), err
+		return !slotOnly || !named, err
 	})
 	s.first = first
 	switch {

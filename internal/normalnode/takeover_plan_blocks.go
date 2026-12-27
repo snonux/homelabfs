@@ -236,7 +236,7 @@ func (f planFacts) pair() ([2]record.Launch, error) {
 	case launch == f.authority.OwnerPartner:
 		return [2]record.Launch{launch, f.self}, nil
 	}
-	return [2]record.Launch{}, errors.New("B is not in the launch that the authority names")
+	return [2]record.Launch{}, errors.New("the launch of B is not the one that the authority names")
 }
 
 // diskBlocks are about the history, as far as it is on this node.

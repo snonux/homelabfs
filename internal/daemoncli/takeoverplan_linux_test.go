@@ -205,7 +205,6 @@ func TestTakeoverPlanRefusals(t *testing.T) {
 		}
 	}
 	l.refusedRequests()
-	l.readsOnly()
 	l.refusedByEtcd(policy)
 	l.refusedByState()
 }
@@ -221,10 +220,14 @@ func (l *planLab) refusedRequests() {
 	l.blocks("on A", 0, l.named(), normalnode.BlockOnA, nameless)
 }
 
-// readsOnly is the proof of "read only": the trees of all three nodes and the revision of etcd are the
-// same before and after plans on both nodes, blocked ones and others.
-func (l *planLab) readsOnly() {
-	l.t.Helper()
+// The proof of "read only": the trees of all three nodes and the revision of etcd are the same before the
+// first plan that these daemons ever make and after plans on each, blocked ones and others.
+func TestTakeoverPlanWritesNothing(t *testing.T) {
+	l := newPlanLab(t, nil)
+	policy := livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
+	l.up(planOptions())
+	l.writes(6)
+	l.register(policy)
 	trees := func() (out [3]map[string]string) {
 		for m := range out {
 			out[m] = l.controlFiles(m)
