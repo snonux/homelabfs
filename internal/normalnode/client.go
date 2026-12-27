@@ -154,8 +154,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer")
 	}
-	if gated := c.Checkpoints != nil && c.Checkpoints.FromCatchUp; c.SnapshotGate != gated || gated && (c.Client.Checkpoints != nil || c.Client.Retirement || c.Roles.runs != nil || c.PlanSnapshotRequests) {
-		return c, fmt.Errorf("the client path beside the snapshot gate needs the gated producer over the catch-up's copies, without another producer, planner, retirement or runs")
+	if gated := c.Checkpoints != nil && c.Checkpoints.FromCatchUp; c.SnapshotGate != gated || gated && (c.Client.Checkpoints != nil || c.Client.Retirement || c.Client.Numbered || c.Roles.runs != nil || c.PlanSnapshotRequests) {
+		return c, fmt.Errorf("the client path beside the snapshot gate needs the gated producer over the catch-up's copies, without another producer, planner, numbers, retirement or runs")
 	}
 	l := c.Roles.Limits
 	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait), forgets: c.Client.Retirement,

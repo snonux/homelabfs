@@ -38,7 +38,7 @@ func clientsBesideSnapshots(t *testing.T, interval time.Duration, syncs bool) sn
 	}
 	opts := checkpointingOptions(interval)
 	opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
-		r.Client.Barriers, r.Client.Numbered = syncs, syncs
+		r.Client.Barriers = syncs
 	}
 	e.start(opts)
 	e.auth = e.install(0, 1)
