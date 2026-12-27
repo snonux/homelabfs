@@ -451,9 +451,9 @@ stays for disposable data until the owner accepts its six named losses in writin
 | S3: copied with `cp -a` or `tar` | Refused, by the file number of `born` or by its change time. |
 | Z1: the power goes in the first seconds after the birth record | The disk is refused for good, and the refusal names it. Behind those seconds no cut did this. |
 | X2: a note that names a frame nobody had synced yet | Wherever the note was there, so was the frame that it names. Without the sync in `noteEnds` 8 of 11 cuts within that step were red, so the test can tell. |
-| Cuts anywhere in a run of three daemons: starts, writes, stops, repairs | @FINAL@ |
+| Cuts anywhere in a run of three daemons: starts, writes, stops, repairs | 57 cuts, half of each kind, none red: 50 disks were repaired, 4 had nothing to repair (cut in the first start), 3 were refused by Z1. All started again and delivered. No frame and no repair that had been reported as done was lost. |
 | What ZFS leaves of a frame that was cut while it was written | No file, an empty one, or its first 128 or 256 KiB, which is whole records of the file; never zeros. |
-| A whole repair of such ends, and of half a frame and half a seal made by hand | Done at the first try, also where the cut fell into the repair. |
+| A whole repair of such ends, and of half a frame and half a seal made by hand | Done at the first try, also in the 10 cuts that fell into a repair. |
 
 Half a frame is rare on ZFS: a write of a frame larger than a record must meet the end of a
 transaction group. So one run had `zpool sync` going all the time, and it was cut just before
