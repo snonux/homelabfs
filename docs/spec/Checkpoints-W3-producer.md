@@ -403,9 +403,8 @@ The set holds every dataset including A's checkpoint. Distributing that checkpoi
 (3) still limits trims and what can be restored without A's part.
 
 **Coverage.** `snapshotServe` takes `Node.CheckpointCapturer` when a gated producer
-runs. Only tests start one through `serveOptions.assemble`. Three daemons use
-their sockets, journals, promise floors, producer, barrier and record books.
-Trust, grant answers and storage holds are fixtures. Most tests supply the plan.
+runs. Only tests start one through `serveOptions.assemble`. Three daemons use their sockets, journals, promise floors, producer, barrier and record books.
+Most tests supply the plan, trust and grant answers. Storage hold acknowledgements are fixtures.
 `TestSnapshotEvidenceEndToEnd` populates A's copies by hand for `restore.Validate`.
 `TestSnapshotFromDeliveredJournals` uses bulk delivery and checks both A's and B's
 cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery debt.
@@ -413,6 +412,7 @@ cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery deb
 views, checking the predecessor digest, symlinks, file bytes and both truncations.
 `TestDeliveredBarrierInternalRequests` uses `InternalPlanner` on B and C's class 2 documents. With `PlanSnapshotRequests` the carrier checks the admitted session and stream against A's installed volume and uses the role's permission view (test only).
 `ExactRequests` denies a changed plan before grant. No client or storage snapshot runs here. With the installed planner A checks space and opens and releases its own temporary handle for each WRITE. `TestDeliveredBarrierWrite` checks the resulting bytes from two origins with the shared empty baseline and unmounted client trust.
+`TestCoordinatedDeliveredCapture` uses an in-memory coordinator, installed authority and journal disk space. `TestCoordinatedHoldDeniesWrites` checks final BUSY for B and C during HELD and the next publication after release.
 
 **Found on the way, fixed for every all-origin daemon.** A session was closed, and
 its origin gated until the next install, when a `DURABLE` overtook its DATA or
