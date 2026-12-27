@@ -135,6 +135,11 @@ func (h *handoff) image(t *testing.T, x sequencer.Transfer) (record.ClosureCheck
 // A' sequencer, B partner, every member epoch raised.
 func (h *handoff) successor(t *testing.T) (*sequencer.Machine, *sequencer.FrameStore) {
 	t.Helper()
+	return h.successorOver(t, &ledger{})
+}
+
+func (h *handoff) successorOver(t *testing.T, own sequencer.Ledger) (*sequencer.Machine, *sequencer.FrameStore) {
+	t.Helper()
 	a := newAuthority()
 	a.Sequencer, a.OwnerPartner = launchAp, launchB
 	a.Volumes[0].Epoch = 2
@@ -169,7 +174,7 @@ func (h *handoff) successor(t *testing.T) (*sequencer.Machine, *sequencer.FrameS
 	stream := h.f.stream(launchAp.Node)
 	stream.Epoch = 2
 	m, err := sequencer.New(sequencer.Config{Authority: a, Closure: "closure", Stream: stream, Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: planner, View: view, Verifier: verifier, Ledger: &ledger{}, Frames: frames, Network: &network{}, Budget: budget})
+		Planner: planner, View: view, Verifier: verifier, Ledger: own, Frames: frames, Network: &network{}, Budget: budget})
 	if err != nil {
 		t.Fatal(err)
 	}

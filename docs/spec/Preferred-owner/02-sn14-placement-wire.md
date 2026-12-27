@@ -381,6 +381,10 @@ owner may override.*
   `UNAVAILABLE`, never read as absence. A' must be fresh. Resolving a
   transferred claim under the successor authority, and refusing a fresh
   `Submit` of a transferred operation ID, belong to SN17.
+- After a run of the transaction phases both follow
+  [the mixed chain](../Transactions/10-one-order-mixed-chain.md), item 7, 5d: the cut is
+  the last slot of the one order and the image a 3.5 checkpoint. Go only, off; the kind-20
+  rules here do not take such an image.
 - `memory.PlacementVerifier` is the protected-transfer verifier of
   `Recipient.Transfer`. It releases old A's obligation only when each of M's
   acceptances for the grant is a manifest obligation from M to the target,

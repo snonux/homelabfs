@@ -141,10 +141,10 @@ ssh_to() { # NAME: sets SSH, the arguments of ssh for this VM
 		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1)
 }
 
+# Emulated without AVX: with it FreeBSD 15.1's ZFS panicked at each start under QEMU 8.2.2, in its AVX2 checksum code.
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
-	# Emulated AVX2 (QEMU 8.2) breaks FreeBSD's SHA-256: it reads past its buffer, and loading ZFS panics.
-	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max,avx2=off) tries=300
+	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu "max,-avx,-avx2") tries=300
 	shift
 	port=$(cat "$dir/port")
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi
