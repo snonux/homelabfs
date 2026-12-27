@@ -78,6 +78,10 @@ type RoleConfig struct {
 	// ExactRequests asks A to compare each plan with the internal request
 	// before granting it, even without a Client. Only tests set this field.
 	ExactRequests bool
+	// OrderedRequestSpace lets the exact ordered test planner open a
+	// temporary WRITE handle after checking the journal's free space.
+	// Nil keeps the ordinary logical planner.
+	OrderedRequestSpace SpaceSource
 
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.
@@ -89,9 +93,9 @@ type RoleConfig struct {
 	// reserveSnapshots counts room for a complete set in A's stream
 	// before the gated producer can receive a capture request.
 	reserveSnapshots bool
-	// snapshotWrites lets the installed planner ask for room before a grant
+	// exactWrites lets the snapshot or ordered planner ask for room before a grant
 	// and open a temporary local handle for WRITE. It creates no Client.
-	snapshotWrites *diskRoom
+	exactWrites *diskRoom
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only

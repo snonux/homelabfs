@@ -36,6 +36,12 @@ func orderedPublishedOrigin(t *testing.T) (*serveCluster, serveOptions, record.N
 			t.Fatalf("C create %s: %+v", name, st)
 		}
 	}
+	return stopOrderedOrigin(t, e, m, o)
+}
+
+func stopOrderedOrigin(t *testing.T, e *evidenceCluster, m *coord.Memory, o serveOptions) (*serveCluster, serveOptions, record.NormalAuthority, record.OriginStream) {
+	t.Helper()
+	s := e.serveCluster
 	stream := e.streamOf(2)
 	old := s.serves[2].node.Identity()
 	s.stopOne(2)
@@ -45,7 +51,7 @@ func orderedPublishedOrigin(t *testing.T) (*serveCluster, serveOptions, record.N
 	d := orderedConnection(t, m, coord.Daemon)
 	o.grants, o.activations, o.restart = d, d, true
 	o.replicaBoot = func() string { return fmt.Sprintf("%032x", 8) }
-	return s, o, a, stream
+	return s, o, e.auth, stream
 }
 
 // The default ordered exchange still admits only the empty report. Check
