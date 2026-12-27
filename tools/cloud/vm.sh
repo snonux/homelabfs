@@ -8,6 +8,7 @@
 #   vm.sh ssh NAME [COMMAND...]          root on the VM
 #   vm.sh stop NAME                      a clean shutdown; nothing is forced
 #   vm.sh cut NAME                       power off without warning (SIGKILL of QEMU), for crash tests
+#   vm.sh address NAME                   its address on the private wire
 #   vm.sh list                           all VMs and whether they run
 #
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
@@ -100,18 +101,25 @@ seed() {
 	genisoimage -quiet -o "$1/seed.iso" -V cidata -J -r "$1/seed/user-data" "$1/seed/meta-data"
 }
 
+address() { echo "10.77.0.$(($1 % 200 + 10))"; } # PORT
+
 make_vm() {
 	local kind=$1 name=$2 port=$3 dir=$VMS/$2 base
 	[[ $name =~ ^[a-z][a-z0-9-]{0,20}$ ]] || die "NAME: a letter, then letters, digits and -"
 	[[ $port =~ ^[0-9]{4,5}$ ]] && [ "$port" -gt 1024 ] || die "PORT: 1025 to 65535"
 	[ ! -e "$dir" ] || die "$dir is there already"
+	# A missing tool half way would leave a folder that stands in the way of the next try.
+	local tool
+	for tool in curl xz qemu-img genisoimage ssh-keygen; do
+		command -v "$tool" >/dev/null || die "$tool is missing; tools/cloud/setup.sh installs it"
+	done
 	base=$(base_image "$kind")
 	mkdir -p "$dir"
 	echo "$port" >"$dir/port"
 	ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/key"
 	qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/root.qcow2" 20G
 	truncate -s 8G "$dir/data.img"
-	seed "$dir" "$kind" "$name" "10.77.0.$((port % 200 + 10))"
+	seed "$dir" "$kind" "$name" "$(address "$port")"
 	echo "made $dir; next: vm.sh start $name"
 }
 
@@ -130,7 +138,7 @@ on_vm() {
 
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
-	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max) tries=300
+	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max,avx2=off) tries=300
 	shift
 	port=$(cat "$dir/port")
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi
@@ -192,6 +200,10 @@ ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; shift; on_vm "$@" ;;
 cut)
 	{ [ $# = 2 ] && runs "$2"; } || die "${2:-NAME} does not run"
 	kill -9 "$(cat "$VMS/$2/vm.pid")"
+	;;
+address)
+	{ [ $# = 2 ] && [ -e "$VMS/$2/port" ]; } || die "no VM ${2:-NAME}"
+	address "$(cat "$VMS/$2/port")"
 	;;
 list) list ;;
 *) die "unknown command $1" ;;
