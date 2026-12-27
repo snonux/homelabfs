@@ -101,8 +101,9 @@ type Config struct {
 	// by default.
 	UnpinnedReads bool
 	// Shared says that clients of another node change this volume too. Then no
-	// reply may let a client's cache keep what such a change made old: a WRITE's
-	// has no attributes, and a READ's are not newer than its data. Off by
+	// reply may let a client's cache keep what such a change made old: that of
+	// a change has no attributes of the file or directory that it changed (wcc),
+	// and a READ's are not newer than its data. Off by
 	// default; the client then reads again more often.
 	Shared bool
 }

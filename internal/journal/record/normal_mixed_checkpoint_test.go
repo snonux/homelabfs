@@ -42,3 +42,46 @@ func TestMixedClosureCheckpointRoundTrip(t *testing.T) {
 		t.Fatalf("digest: %v", err)
 	}
 }
+
+func startFixture() MixedClosureCheckpoint {
+	c := mixedFixture()
+	c.Mixed.Version = 2
+	c.Mixed.Start = &MixedStart{Generation: 4,
+		Alive:  []MixedAlive{{Authority: c.Manifest.Authority, Nodes: []UUID{{1}, {2}}}},
+		Images: []MixedImage{{Volume: UUID{1}, SHA256: Hash{1}}, {Volume: UUID{2}, SHA256: Hash{2}}}}
+	return c
+}
+
+// Version 2 adds what a recovery starts from; the bytes of version 1 stay as they were.
+func TestMixedClosureCheckpointWithAStart(t *testing.T) {
+	want := startFixture()
+	raw, err := EncodeMixedClosureCheckpoint(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeMixedClosureCheckpoint(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := EncodeMixedClosureCheckpoint(got); err != nil || !bytes.Equal(again, raw) || got.Mixed.Start == nil || got.Mixed.Start.Generation != 4 {
+		t.Fatalf("round trip: %v", err)
+	}
+	for name, edit := range map[string]func(*MixedChain){
+		"version 1 with a start":    func(m *MixedChain) { m.Version = 1 },
+		"version 2 without a start": func(m *MixedChain) { m.Start = nil },
+		"version 3":                 func(m *MixedChain) { m.Version = 3 },
+		"no images":                 func(m *MixedChain) { m.Start.Images = nil },
+		"images out of order":       func(m *MixedChain) { m.Start.Images[0], m.Start.Images[1] = m.Start.Images[1], m.Start.Images[0] },
+		"a volume twice":            func(m *MixedChain) { m.Start.Images[1].Volume = m.Start.Images[0].Volume },
+		"nobody known alive":        func(m *MixedChain) { m.Start.Alive = nil },
+		"evidence without an answer": func(m *MixedChain) {
+			m.Start.Evidence = []MixedEvidence{{Claim: []byte{1}, Result: []byte{1}}}
+		},
+	} {
+		c := startFixture()
+		edit(&c.Mixed)
+		if _, err := EncodeMixedClosureCheckpoint(c); err == nil {
+			t.Errorf("%s: encoded", name)
+		}
+	}
+}

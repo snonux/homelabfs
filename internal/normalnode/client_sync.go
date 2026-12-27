@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"reflect"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -51,7 +52,7 @@ func (c *Client) syncCall(call clientCall) fsapi.Result {
 	case fsapi.DirectoryDurability:
 		scope = origin.DirectorySync
 	}
-	return c.syncBarrier(ctx, scope)
+	return c.throughGate(fsapi.Unavailable, func() fsapi.Result { return c.syncBarrier(ctx, scope) })
 }
 
 func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope) fsapi.Result {
@@ -77,6 +78,9 @@ func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope) fsa
 		return failed(err)
 	}
 	st, err := o.WaitBarrier(ctx, id)
+	if errors.Is(err, origin.ErrBarrierRefused) && errors.Is(err, fsapi.Unavailable) && o.ForgetBarrier(id) {
+		c.syncs-- // at the closed gate; neither side keeps anything of it
+	}
 	if err != nil || st.State != origin.BarrierDone {
 		return failed(err)
 	}

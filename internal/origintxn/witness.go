@@ -91,6 +91,7 @@ func (c *lineage) fencedBefore(in RecoverInput, node record.UUID) bool {
 	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool {
 		return e.Missing == node && e.Authority == c.hash && len(e.Frames) == 0 && e.Fence != (record.Hash{}) &&
 			slices.Contains(c.authority.FenceLineage, e.Fence) &&
+			!in.Start.alive(in.skipped, e.Fence, node) &&
 			!slices.ContainsFunc(c.all, func(x *lineage) bool {
 				return slices.Contains(x.authority.FenceLineage, e.Fence) && x.alive(node)
 			})

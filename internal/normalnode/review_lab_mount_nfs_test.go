@@ -394,3 +394,22 @@ func TestReviewLabMountLargestAnswers(t *testing.T) {
 		}
 	}
 }
+
+// The answer to a change says nothing about the object that it changed: a client
+// would take that for its own work, and another node's change can be in it.
+func TestLabMountChangesCarryNoAttributes(t *testing.T) {
+	x := newReviewNFS(t, 91009)
+	file := x.nfsFile("file", 0o644)
+	st, body := x.call(true, fsapi.Cred{}, revWrite, reviewWrite(file, 0, []byte("x")))
+	if st != 0 || binary.BigEndian.Uint64(body) != 0 {
+		t.Fatalf("WRITE: %d, wcc_data %x", st, body[:8])
+	}
+	st, body = x.call(true, fsapi.Cred{}, revCreate, reviewCreate(x.rootH, "other", 1, 0o644))
+	if n := len(body); st != 0 || n < 8 || binary.BigEndian.Uint64(body[n-8:]) != 0 {
+		t.Fatalf("CREATE: %d, wcc_data of the directory in %x", st, body)
+	}
+	st, body = x.call(true, fsapi.Cred{}, revRemove, (&reviewArgs{}).op(x.rootH).op([]byte("file")))
+	if st != 0 || len(body) != 8 || binary.BigEndian.Uint64(body) != 0 {
+		t.Fatalf("REMOVE: %d, wcc_data of the directory %x", st, body)
+	}
+}

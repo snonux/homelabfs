@@ -47,15 +47,16 @@ JUKEBOX, because a hard mount would hang on that. Nothing is sent twice.
 
 ## What a client sees of the other one
 
-- After an answer, a new open at the other mount finds the change (close-to-open).
+- After an answer, a new open at the other mount finds the change (close-to-open). This
+  needs `noac` and `lookupcache=none`; without them an old answer can last some seconds.
 - **A client that keeps a file open for writing can go on reading its old pages**, also
   with `noac`: measured on Rocky 5.14.0-741. NFS promises no more. The page cache of a
   guest is outside the guarantee
   ([cache domain rule](../NFS-guest-path.md#cache-domain-rule)). Two clients that write
   one file at the same time need locks, and there are none.
-- `nfsfront.Config.Shared` keeps the server from making this worse. A WRITE's answer has
-  no attributes: Linux would take them for its own change and could keep an old page
-  after the next open too. The attributes of a READ are taken before its data.
+- `nfsfront.Config.Shared` keeps the server from making this worse. The answer to a change
+  has no attributes of the file or directory that it changed: Linux would take them for
+  its own change and could keep an old page or name after the next open too. The attributes of a READ are taken before its data.
   Both are proven by tests of the answers. The VM test passes without `Shared` too, so
   it does not prove the need for it.
 
@@ -65,7 +66,7 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 
 | What | Limit |
 | --- | --- |
-| Changes in the life of the volume | 64, then `NFS3ERR_NOSPC`; 64 barriers |
+| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers |
 | Volume | 64 KiB; [removed files keep their space](Core-client-io.md#defaults-taken) |
 | One READ or WRITE | 16 KiB |
 | Clients | one address |

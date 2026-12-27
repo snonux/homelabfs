@@ -482,15 +482,7 @@ func (s *Server) write(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	e.uint32(nfs3OK)
-	if s.c.Shared {
-		// Linux takes the attributes of a WRITE's reply for those that its own
-		// write made, and keeps its other pages. Another node's change that came
-		// before would stay hidden behind them. Without attributes it asks.
-		e.bool(false)
-		e.bool(false)
-	} else {
-		s.wcc(ctx, e, c.cred, id)
-	}
+	s.wcc(ctx, e, c.cred, id)
 	e.uint32(uint32(written))
 	e.uint32(stableFileSync)
 	e.fixed(s.verifier[:])
@@ -750,8 +742,16 @@ func (s *Server) postAttr(ctx context.Context, e *encoder, cred fsapi.Cred, id f
 
 // wcc writes wcc_data without pre-operation attributes, so clients
 // revalidate their caches instead of trusting a guessed before-image.
+//
+// With Config.Shared there are no attributes at all. Linux takes those of a WRITE
+// or a REMOVE for what its own call made, and keeps its other pages and names.
+// Another node's change just before the reply would stay hidden behind them.
 func (s *Server) wcc(ctx context.Context, e *encoder, cred fsapi.Cred, id fsapi.ObjectID) {
 	e.bool(false)
+	if s.c.Shared {
+		e.bool(false)
+		return
+	}
 	s.postAttr(ctx, e, cred, id)
 }
 

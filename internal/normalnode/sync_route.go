@@ -106,6 +106,9 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 		if wait || s.request.Operation.Valid() || s.count >= r.roles.cfg.barrierLimit {
 			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Busy)}})
 		}
+		if r.snapshot.closed() { // the client asks again (client_gate.go)
+			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Unavailable)}})
+		}
 		req := sequencer.BarrierRequest{Operation: q.Operation, Origin: q.Origin, Launch: h.Sender, Scope: sequencer.BarrierScope(q.Scope)}
 		if err := c.machine.SubmitBarrier(req); err != nil {
 			return err
