@@ -252,7 +252,7 @@ class Cures(unittest.TestCase):
 
     def test_the_kill_is_at_another_moment_each_time(self):
         at = [author.inside.bytes_before(n) for n in range(1, author.inside.KILLS + 1)]
-        self.assertEqual((len(set(at)), min(at) >= 70000, max(at) < 110000), (author.inside.KILLS, True, True))
+        self.assertEqual((len(set(at)), min(at) >= 20000, max(at) < 65000), (author.inside.KILLS, True, True))
 
     def test_exists_behind_a_write_is_proof(self):
         """No name is used twice, so only the server can have made the folder or the file: these may count."""
