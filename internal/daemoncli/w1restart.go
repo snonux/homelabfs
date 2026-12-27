@@ -79,7 +79,7 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 	cfg.Activations = s.restartReader()
 	if peer, ok := cfg.Excluder.(*restartExchange); ok && cfg.Activations != nil && s.node.Promises() != nil {
 		d := &installReplica{restartDisk: cfg.Disk.(*restartDisk), exchange: peer, reader: cfg.Activations}
-		cfg.Sequencer, cfg.Frontend, cfg.Disk, cfg.InstallReplica = d, d, d, true
+		cfg.Sequencer, cfg.Disk, cfg.InstallReplica = d, d, d.activate
 	}
 	return cfg
 }

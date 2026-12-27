@@ -79,9 +79,9 @@ type RestartConfig struct {
 	// the seals. It excludes StartCatchUp for this
 	// lifetime. No record grants serving rights.
 	RecordExclusion bool
-	// InstallReplica permits one clean first restart under the promise floor.
-	// The durable plan is the intent. Every other shape still refuses.
-	InstallReplica bool
+	// InstallReplica opts into one clean first restart under the promise
+	// floor. Check the consumed plan before activation and after its reply.
+	InstallReplica func(ctx context.Context, next record.Launch, verifyPlan func() error) error
 	// SyncReports confirms the immutable origin prefixes before the
 	// ordered driver hands any reports to the sequencer.
 	SyncReports func(context.Context, []recovery.ReportPrefix) error
@@ -151,34 +151,8 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		Attempt: attempt, Admitted: a.Admitted, Hints: recovery.Hints{Candidate: &a},
 		Observed: c.Observed, Excluder: c.Excluder, Discovery: c.Discovery, Disk: c.Disk, Sequencer: c.Sequencer, Frontend: c.Frontend, Store: c.Store}
 	if c.RecordExclusion {
-		prior, known, err := n.PreviousLaunch(ctx)
-		if err != nil {
+		if err := n.recordRestart(ctx, c, a, &cfg); err != nil {
 			return nil, err
-		}
-		if !known || previous != prior || n.formation == nil || !c.ListAfterExclusion || c.Store != nil {
-			return nil, errors.New("normalnode: recording exclusion requires ordered launches, deferred streams and no other intent store")
-		}
-		hash, err := record.NormalAuthorityHash(a)
-		if err != nil {
-			return nil, err
-		}
-		intent := restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
-		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
-		if c.Activations != nil {
-			cfg.SaveReportIntent = intent.saveReports
-			cfg.SyncReports = c.syncReports
-			cfg.SaveInstallPlan = intent.saveInstallPlan
-			if c.InstallReplica {
-				if n.promises == nil || len(n.priorLaunches()) != 1 {
-					return nil, ErrNotReady
-				}
-				plan := &replicaPlan{restartIntent: intent}
-				cfg.Store, cfg.SaveInstallPlan = plan, plan.save
-			}
-		}
-		cfg.PriorOrder = n.priorLaunches()
-		if c.Disk != nil {
-			cfg.Disk = orderedLocalDisk{Disk: c.Disk, order: cfg.PriorOrder}
 		}
 	}
 	if c.Activations != nil {
@@ -204,6 +178,40 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		cfg.Streams = streams
 	}
 	return recovery.New(cfg)
+}
+
+func (n *Node) recordRestart(ctx context.Context, c RestartConfig, a record.NormalAuthority, cfg *recovery.Config) error {
+	prior, known, err := n.PreviousLaunch(ctx)
+	if err != nil {
+		return err
+	}
+	if !known || cfg.Previous != prior || n.formation == nil || !c.ListAfterExclusion || c.Store != nil {
+		return errors.New("normalnode: recording exclusion requires ordered launches, deferred streams and no other intent store")
+	}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	intent := restartIntent{node: n, prior: prior, successor: cfg.Successor, authority: hash, closure: a.Closure, attempt: cfg.Attempt}
+	cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
+	if c.Activations != nil {
+		cfg.SaveReportIntent = intent.saveReports
+		cfg.SyncReports = c.syncReports
+		cfg.SaveInstallPlan = intent.saveInstallPlan
+		if c.InstallReplica != nil {
+			if n.promises == nil || len(n.priorLaunches()) != 1 {
+				return ErrNotReady
+			}
+			plan := &replicaPlan{restartIntent: intent, activate: c.InstallReplica}
+			cfg.Frontend = plan
+			cfg.Store, cfg.SaveInstallPlan = plan, plan.save
+		}
+	}
+	cfg.PriorOrder = n.priorLaunches()
+	if c.Disk != nil {
+		cfg.Disk = orderedLocalDisk{Disk: c.Disk, order: cfg.PriorOrder}
+	}
+	return nil
 }
 
 func (c RestartConfig) syncReports(ctx context.Context, expected []recovery.ReportPrefix) error {
