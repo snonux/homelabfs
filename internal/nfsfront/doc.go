@@ -22,6 +22,8 @@
 // volume. Only NULL, MNT, GETATTR, unreferenced LOOKUP, guarded CREATE,
 // READ, WRITE and COMMIT are implemented. The service receives object IDs
 // and the caller's credentials without local references or opens. Serve
-// refuses this mode pending an uncached client with acknowledged replies
-// and one observation gate shared by both endpoints.
+// requires an explicit ObjectObserver and a private uncached lab handshake
+// with a positive receipt for each reply. A missing receipt after dispatch
+// prevents handover. The daemon must supply one observation gate shared
+// by both endpoints. A kernel client cannot use this listener.
 package nfsfront

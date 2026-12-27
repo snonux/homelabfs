@@ -47,6 +47,12 @@ func (s *Server) objectCall(ctx context.Context, c *call) []byte {
 }
 
 func (s *Server) objectDo(ctx context.Context, c *call, cmd fsapi.Command) (fsapi.Result, error) {
+	if rpc, ok := ctx.Value(objectKey{}).(*objectObservation); ok {
+		if err := ctx.Err(); err != nil {
+			return fsapi.Result{}, err
+		}
+		rpc.dispatched = true
+	}
 	r, err := s.do(ctx, c.cred, cmd)
 	if err == nil && (r.Handle != 0 || r.Generation.Valid()) {
 		return fsapi.Result{}, fsapi.IO

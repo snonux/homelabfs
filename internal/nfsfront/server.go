@@ -26,8 +26,12 @@ type Config struct {
 	// ObjectMode selects the whole-volume M1 subset (object.go). The
 	// service must support operations by object, without open handles or
 	// references, and a successful Sync must cover the published change.
-	// Serve refuses this mode until replies have an observation barrier.
+	// Serve refuses this mode unless ObjectObserver is also set.
 	ObjectMode bool
+	// ObjectObserver opts into the single-connection, uncached M1 lab RPC
+	// protocol (object_observe.go). It must share the publication gate with
+	// the service. Only that gate can confirm release of a whole RPC.
+	ObjectObserver ObjectObserver
 	// FinalRefusal tells a refusal that cannot end by itself (a blocked
 	// volume) from one that ends by itself (task 565); pass the
 	// *fsservice.Service. It is a field, not found by type assertion on
@@ -42,10 +46,11 @@ type Config struct {
 	IOBytes int
 	// Clients lists the only source addresses admitted. It must not be empty.
 	Clients []netip.Addr
-	// AllowUnreservedPorts admits client source ports of 1024 and above. It
-	// is for in-process tests only; kernel clients use reserved ports.
+	// AllowUnreservedPorts admits client source ports of 1024 and above
+	// for tests and the M1 lab client. Kernel clients use reserved ports.
 	AllowUnreservedPorts bool
-	// MaxConnections bounds concurrent client connections (default 4).
+	// MaxConnections bounds concurrent client connections (default 4,
+	// exactly one with ObjectObserver).
 	MaxConnections int
 	// IdleTimeout closes a connection that starts no call for this long
 	// (default DefaultIdleTimeout). A kernel client reconnects on its own.
@@ -55,7 +60,8 @@ type Config struct {
 	// IdleTimeout, stalled admitted connections cannot hold every slot.
 	RecordTimeout time.Duration
 	// DuplicateCacheEntries bounds the duplicate request cache (drc.go);
-	// zero means DefaultDuplicateCacheEntries.
+	// zero means DefaultDuplicateCacheEntries. The observed lab profile
+	// requires zero and disables the cache.
 	DuplicateCacheEntries int
 	// Trace, if set, receives one JSON line per connection, call and reply
 	// (trace.go). For debugging only; nil logs nothing.
@@ -114,17 +120,18 @@ type Server struct {
 	moves    *sync.RWMutex // shared by a ViewSet with a subtree view, else nil (confine.go)
 	idleOnce sync.Once
 
-	mu       sync.Mutex
-	closed   bool
-	ports    []*port // port.go
-	renewed  bool    // renew ran once
-	conns    map[*served]bool
-	wg       sync.WaitGroup // Serve loops
-	connWG   sync.WaitGroup // connections
-	drc      *drc
-	trace    *tracer
-	stop     chan struct{} // closed by Close
-	nextConn uint64
+	mu            sync.Mutex
+	closed        bool
+	ports         []*port // port.go
+	renewed       bool    // renew ran once
+	conns         map[*served]bool
+	wg            sync.WaitGroup // Serve loops
+	connWG        sync.WaitGroup // connections
+	drc           *drc
+	trace         *tracer
+	stop          chan struct{} // closed by Close
+	nextConn      uint64
+	objectSession bool // a successful lab handshake is never replaced
 	// hook, set only by tests before Serve, runs at each hookPoint.
 	hook func(hookPoint, *served)
 }
@@ -163,6 +170,9 @@ func New(c Config) (*Server, error) {
 		c.UnpinnedReads || c.References != 0 || c.IdleRelease != 0 || c.OpenHandles > 0) {
 		return nil, fmt.Errorf("nfsfront: %w: object mode requires explicit authority and refusal, whole volume and no reference settings", fsapi.Invalid)
 	}
+	if err := c.checkObjectObserver(); err != nil {
+		return nil, err
+	}
 	if c.MaxConnections == 0 {
 		c.MaxConnections = 4
 	}
@@ -188,6 +198,9 @@ func New(c Config) (*Server, error) {
 	}
 	s := &Server{c: c, auth: auth, slots: make(chan struct{}, c.MaxConnections), conns: make(map[*served]bool), drc: newDRC(c.DuplicateCacheEntries), trace: newTracer(c.Trace), stop: make(chan struct{}), refs: newRefTable(c.IdleRelease, c.References, time.Now)}
 	s.refs.openLimit = c.OpenHandles
+	if c.ObjectObserver != nil {
+		s.drc = nil
+	}
 	// The write verifier changes with every server instance (RFC 1813 WRITE).
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
@@ -200,7 +213,7 @@ func New(c Config) (*Server, error) {
 
 // Serve accepts connections on l until Close. It returns nil after Close.
 func (s *Server) Serve(l net.Listener) error {
-	if s.c.ObjectMode {
+	if s.c.ObjectMode && s.c.ObjectObserver == nil {
 		_ = l.Close()
 		return fmt.Errorf("nfsfront: %w: object mode needs acknowledged observations", fsapi.Unsupported)
 	}
@@ -211,6 +224,11 @@ func (s *Server) Serve(l net.Listener) error {
 		_ = l.Close()
 		return nil
 	}
+	if s.c.ObjectMode && len(s.ports) != 0 {
+		s.mu.Unlock()
+		_ = l.Close()
+		return fmt.Errorf("nfsfront: %w: only one observed listener", fsapi.Invalid)
+	}
 	p := newPort(l)
 	if s.renewed { // l can have collected connections from before RevokeAll
 		if err := p.reopen(); err != nil {
@@ -220,7 +238,9 @@ func (s *Server) Serve(l net.Listener) error {
 	}
 	s.ports = append(s.ports, p)
 	s.wg.Add(1)
-	s.idleOnce.Do(func() { s.wg.Add(1); go s.idleLoop() })
+	if !s.c.ObjectMode {
+		s.idleOnce.Do(func() { s.wg.Add(1); go s.idleLoop() })
+	}
 	s.mu.Unlock()
 	defer s.wg.Done()
 	for {
@@ -261,13 +281,16 @@ func (s *Server) Serve(l net.Listener) error {
 			<-s.slots
 			return nil
 		}
-		if p.l != l {
+		if p.l != l || s.objectSession {
 			s.mu.Unlock()
 			(&served{conn: conn}).close(closeRefused) // of before RevokeAll, unread
 			<-s.slots
 			continue
 		}
 		c := &served{conn: conn, gone: make(chan struct{})}
+		if s.c.ObjectMode {
+			c.objectContext, c.objectCancel = context.WithCancel(context.Background())
+		}
 		s.conns[c] = true
 		s.connWG.Add(1)
 		s.counters.accepted.Add(1)
@@ -300,8 +323,13 @@ func (s *Server) admit(a net.Addr) bool {
 // while the authority holds, then the listeners close. Calls not yet read
 // are not run; the client sends them again after it reconnects. An
 // admitted fsapi request still completes inside the service. Close only
-// signals the connections; each owner closes its own (conn.go).
+// signals the connections; each owner closes its own (conn.go). For
+// ObjectObserver, Close interrupts the lab session and returns ErrNotClosed
+// on an outstanding unconfirmed observation or unfinished drain.
 func (s *Server) Close() error {
+	if s.c.ObjectObserver != nil {
+		return s.closeObserved()
+	}
 	s.mu.Lock()
 	if !s.closed {
 		close(s.stop)
@@ -352,6 +380,11 @@ func (s *Server) serveConn(c *served) {
 	ct.event(TraceEvent{Event: "open"})
 	var why error
 	defer func() { s.endConn(c, ct, why) }()
+	if s.c.ObjectMode {
+		defer c.objectCancel()
+		why = s.serveObserved(c)
+		return
+	}
 	var peer netip.Addr
 	if tcp, ok := c.conn.RemoteAddr().(*net.TCPAddr); ok {
 		peer = tcp.AddrPort().Addr()
@@ -423,7 +456,7 @@ func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 // close and frees its slot.
 func (s *Server) endConn(c *served, ct connTrace, why error) {
 	mode := closeReset
-	if ending, reset := c.ending(); ending && !reset {
+	if ending, reset := c.ending(); (ending || s.c.ObjectMode && errors.Is(why, io.EOF)) && !reset {
 		if _, serving := s.auth.Serving(); serving {
 			mode = closeClean
 		}
