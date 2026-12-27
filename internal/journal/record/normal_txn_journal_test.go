@@ -49,8 +49,9 @@ func TestJournalGraphWithoutTheWordOfB(t *testing.T) {
 	}
 }
 
-// Nothing else may be absent: no acceptance of A as the holder of another origin, and no
-// frame of any other kind.
+// No other frame that one names may be absent: no acceptance of A as the holder of another
+// origin, and none of any other kind. For a result, which only B's acceptance names, see
+// TestReviewAnOwnResultBelowALaterGrantIsWanted.
 func TestJournalGraphStillWantsEveryOtherFrame(t *testing.T) {
 	w := newTxnWorld(t)
 	buildTxn(t, w, nil)

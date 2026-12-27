@@ -1,6 +1,9 @@
 package record
 
-import "slices"
+import (
+	"bytes"
+	"slices"
+)
 
 // VerifyJournalTxnGraph is VerifyTxnGraph over the frames that journals can hold. For work
 // of the sequencer A's own the memory holder is its partner B, and B's acceptances are only
@@ -13,9 +16,11 @@ import "slices"
 //     since A grants the next slot only behind a protected one.
 //
 // Such an acceptance may be absent, and the rules then see it as those frames state it.
-// Nothing else may be: not an acceptance of A as the holder of another origin, which is in
-// A's journal, and not the result at the end of the chain as a protected one. A frame of B
-// that is there counts by its own bytes.
+// Nothing else that a frame names may be: not an acceptance of A as the holder of another
+// origin, which is in A's journal. A result of A's own below a later grant is wanted too,
+// though only B's acceptance names it. The result at the end of the chain does not count as
+// protected. A frame of B that is there counts by its own bytes. The bound of a graph's
+// nodes counts the absent ones as well.
 func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error {
 	decoded, err := decodeNormalGraph(recovery, frames)
 	if err != nil {
@@ -24,6 +29,13 @@ func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte)
 	absent, err := impliedAcceptances(recovery.Authority, decoded)
 	if err != nil {
 		return err
+	}
+	if !slices.IsSortedFunc(recovery.Graph, func(m, n RecoveryNode) int {
+		a, _ := sortKey(m)
+		b, _ := sortKey(n)
+		return bytes.Compare(a, b)
+	}) {
+		return failure("unsorted set key") // the sort below must not mend it
 	}
 	recovery.Graph = slices.Clone(recovery.Graph)
 	for ref, r := range absent {
@@ -38,7 +50,9 @@ func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte)
 		return err
 	}
 	x := newTxnIndex(decoded)
-	x.acceptedBefore(recovery.Authority)
+	if err := x.acceptedBefore(recovery.Authority); err != nil {
+		return err
+	}
 	return verifyTxnRules(x)
 }
 
@@ -89,17 +103,25 @@ func impliedAcceptances(a NormalAuthority, graph map[NormalRef]NormalRecord) (ma
 }
 
 // acceptedBefore counts the result of each slot of A's own as accepted by B if the same
-// authority has a later grant.
-func (x txnIndex) acceptedBefore(a NormalAuthority) {
+// authority has a later grant. Without that result the graph is no journal of A: A synced
+// it before B accepted it.
+func (x txnIndex) acceptedBefore(a NormalAuthority) error {
 	last := map[Hash]uint64{}
 	for ref, r := range x.graph {
 		if g, ok := grantOf(r); ok && ref.Creator == a.Sequencer && g.Slot.Sequencer == a.Sequencer {
 			last[g.Slot.Authority] = max(last[g.Slot.Authority], g.Slot.Serial)
 		}
 	}
-	for grant, result := range x.result {
-		if g, own := ownGrant(a, x.graph, grant); own && g.Slot.Serial < last[g.Slot.Authority] {
-			x.accepted[result] = true
+	for ref := range x.graph {
+		g, own := ownGrant(a, x.graph, ref)
+		if !own || g.Slot.Serial >= last[g.Slot.Authority] {
+			continue
 		}
+		result, ok := x.result[ref]
+		if !ok {
+			return failure("normal graph lacks a result of the sequencer below a later grant")
+		}
+		x.accepted[result] = true
 	}
+	return nil
 }

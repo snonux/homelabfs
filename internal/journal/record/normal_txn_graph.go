@@ -1,9 +1,10 @@
 package record
 
-// VerifyTxnGraph and, for frames out of journals, VerifyJournalTxnGraph are the
-// only graph entry points that accept the transaction kinds 40-53. It applies every VerifyNormalGraph rule (exact creator bytes,
-// declared acyclic dependencies, typed references, the kinds 4-7/11 links,
-// uniqueness) to kind 3 grants and phase grants alike, then the graph rules
+// VerifyTxnGraph accepts the transaction kinds 40-53, which no other graph entry
+// point does but VerifyJournalTxnGraph, the same check for frames out of journals.
+// It applies every VerifyNormalGraph rule (exact creator bytes, declared acyclic
+// dependencies, typed references, the kinds 4-7/11 links, uniqueness) to kind 3
+// grants and phase grants alike, then the graph rules
 // G-T1..G-T11 of Normal-format.md. "Protected" means the complete P1-P7
 // exchange of the phase rule is in the graph. Like every graph check it
 // proves byte-graph consistency only, not sync, retention, authentication,

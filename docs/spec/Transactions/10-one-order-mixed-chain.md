@@ -220,7 +220,9 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      and the next grant only after B accepted the result. So `record.VerifyJournalTxnGraph`
      takes such an acceptance as given where that frame of A is there. It is not taken for
      another origin's work, where A is the memory and its journal has the acceptance, nor for
-     the result at the end of the chain, which stays unprotected to the graph.
+     the result at the end of the chain, which stays unprotected to the graph. A result of
+     A's own below a later grant must be there. The bound of 4096 graph nodes counts the
+     absent acceptances, two for each slot of A's own; above it the capture is refused.
      Two ends for the same own stream are refused, even if one says empty.
      At that cut archive ranges must lie within the listed source cuts and
      pins must name listed streams. With `Archives` nil, only this metadata
