@@ -3,7 +3,7 @@
 A test whose name begins with d1 to d3 or small showed that finding of docs/reviews/20261227-8m5-second-look.md; all are
 cured, so it passes now. "Cures" attacks those cures, on b4a1a5140; its tests e1 showed the finding of the
 report's section "The cures", which is cured too. The test f1 showed one more on 2c1f9430b, cured as well.
-The others are attacks that failed.
+"Stock" attacks 16385cf0f, where all folders and first files are made before the kill. The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5_2.py' -v
 """
@@ -20,10 +20,11 @@ import unittest
 
 import evidence_scrub
 import restart_pair_inside as inside
+import restart_pair_judge as verdict
 import restart_pair_total as total
 import restart_pair_wire as wire
 import test_restart_pair_inside as author  # not its classes by name: unittest would run them here once more
-from test_restart_pair import RUN
+from test_restart_pair import RUN, rocky
 from test_restart_pair_inside import Net
 
 
@@ -335,8 +336,121 @@ class Script(author.Capturing):
         self.assertIn('RESULT OK k2-005-strike', (d / 'evidence/k2-005-strike.txt').read_text())
 
 
-for _name in [n for n in dir(author.Capturing) if n.startswith('test_')]:
-    setattr(Script, _name, None)
+class Stock(author.Writers):
+    """The real writers on a folder, after a turn "stock". The author's own tests do not run again here."""
+
+    def said(self, action, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            action(self.p, *args)
+        return verdict.Part(verdict.Turn('k2-000-x', 'rocky', 'x', ()), out.getvalue())
+
+    def test_every_call_is_counted_once(self):
+        """MADE against a count of the system calls themselves, in all processes: nothing of the stock is in two bursts or in none."""
+        tally, real = Path(self.p.dir) / 'tally', {name: getattr(os, name) for name in ('mkdir', 'open', 'rename', 'unlink')}
+
+        def counting(name, kind):
+            def call(*args, **more):
+                if kind != 'excl' or args[1] & os.O_EXCL:
+                    fd = real['open'](tally, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+                    os.write(fd, kind.encode() + b' ')
+                    os.close(fd)
+                return real[name](*args, **more)
+            return mock.patch.object(rocky.os, name, call)
+
+        def patches():
+            return [counting(*x) for x in (('mkdir', 'mkdir'), ('open', 'excl'), ('rename', 'mv'), ('unlink', 'rm'))]
+        with contextlib.ExitStack() as stack:
+            for patch in patches():
+                stack.enter_context(patch)
+            rocky.stock(self.p, 1, 'a')
+        first = tally.read_text().split()
+        self.assertEqual((first.count('mkdir'), first.count('excl'), len(first)), (13, 17, 30))
+        bursts = self.two_bursts(*patches())
+        every = tally.read_text().split()
+        for kind in inside.KINDS[1:]:
+            self.assertEqual(sum(b.made[kind] for b in bursts), every.count(kind) - first.count(kind), kind)
+
+    def test_a_burst_that_the_audit_passes_over(self):
+        """Without the log of excl-1 it stops there. The judge knows how many bursts ran, and takes nothing from such an audit."""
+        rocky.stock(self.p, 1, 'a')
+        bursts = self.two_bursts()
+        self.assertEqual(inside.audited(self.said(rocky.audit, 'a'), bursts), {kind: [] for kind in inside.KINDS})
+        for n in (2, 1):
+            os.unlink(self.p.file('k2-%02d-excl-1' % n, 'a', 'log'))
+            with self.assertRaisesRegex(ValueError, 'did not look at all'):
+                inside.audited(self.said(rocky.audit, 'a'), bursts)
+
+    def failing(self, end, error, made):
+        """The stock's creation of this file fails; made: the file is there all the same."""
+        real = os.open
+
+        def call(path, flags, *more, **words):
+            if str(path).endswith(end) and flags & os.O_EXCL:
+                if made:
+                    os.close(real(path, flags, *more, **words))
+                raise OSError(error, 'played')
+            return real(path, flags, *more, **words)
+        with mock.patch.object(rocky.os, 'open', call):
+            rocky.stock(self.p, 1, 'a')
+        with contextlib.redirect_stderr(io.StringIO()):
+            burst, _ = self.two_bursts()
+        quiet = Net()
+        quiet.connect(990)
+        found = told_of(quiet)
+        return bool(list(inside.writers_ran(burst))), [kind for kind in inside.KINDS if list(inside.as_the_spec_says(kind, burst, found))]
+
+    def test_a_file_that_the_stock_could_not_make(self):
+        """It is told by the burst that uses it, and never passed over: a FAIL of the kinds."""
+        for end, error, made, want in (('k2-01/sync-1/data', 17, True, (False, ['excl'])), ('k2-01/rm-2/rm-2-000001', 17, True, (False, ['excl'])),
+                                       ('k2-01/rm-2/rm-2-000001', 5, False, (False, ['excl', 'rm'])), ('k2-01/mv-1/mv-1-000000', 5, False, (False, ['excl', 'mv']))):
+            with self.subTest(end=end, error=error):
+                self.p = author.Folder(self)
+                self.assertEqual(self.failing(end, error, made), want)
+
+    def test_a_first_file_of_fsync_that_is_not_there(self):
+        """The writer opens it and does not make it anew, so it dies: "ended no", and all of K2 is a FAIL."""
+        rocky.stock(self.p, 1, 'a')
+        self.path(1, 'sync-1', 'data').unlink()
+        with self.assertRaises(FileNotFoundError):
+            rocky.Inside(self.p, 1, 'a', 'sync-1', author.Breaks(3)).run()
+
+    def test_a_file_of_the_stock_that_is_lost_before_its_burst(self):
+        """Acknowledged, and gone after the SIGHUP: no call of this kill explains what the writer gets."""
+        rocky.stock(self.p, 1, 'a')
+        self.path(1, 'rm-1', 'rm-1-000002').unlink()
+        self.path(1, 'mv-2', 'mv-2-000000').unlink()
+        burst, _ = self.two_bursts()
+        quiet = Net()
+        quiet.connect(990)
+        self.assertEqual([kind for kind in inside.KINDS if list(inside.as_the_spec_says(kind, burst, told_of(quiet)))], ['rm', 'mv'])
+
+    def test_the_stock_for_the_next_kill_is_no_kill_under_a_kind(self):
+        """It is in the capture of the kill before, after that kill."""
+        net = Net()
+        net.connect(990)
+        net.packet(1000.01, False, 4)
+        net.connect(1003, (55, 66))
+        for i, (kind, name) in enumerate((('mkdir', 'mkdir-1'), ('excl', 'rm-1-000000'), ('excl', 'data'))):
+            net.call(1004, i, kind, name)
+            net.answer(1004.1, i, 0, *([1004] if kind == 'excl' else []))
+        found = told_of(net)
+        self.assertEqual((set(found.calls.values()), found.made['excl'], found.made['mkdir'], found.again), ({0}, 2, 1, []))
+
+    def test_a_run_whose_stock_stopped_or_is_not_there(self):
+        run = author.run_of(type(self), fault={'stock': lambda lines: (1, lines)})
+        self.assertEqual(run.go(), 1)
+        self.assertEqual(ask(run.evidence)[0], 1)
+        run = author.run_of(type(self))
+        self.assertEqual(run.go(), 0, run.said)
+        turns = run.evidence / 'turns.txt'
+        turns.write_text(re.sub(r'(?m)^k2-\d+-stock .*\n', '', turns.read_text()))
+        self.assertEqual(ask(run.evidence)[0], 1)
+
+
+for _class, _base in ((Script, author.Capturing), (Stock, author.Writers)):
+    for _name in [n for n in dir(_base) if n.startswith('test_')]:
+        setattr(_class, _name, None)
+del _class, _base  # else unittest would find both once more under these names
 
 if __name__ == '__main__':
     unittest.main()
