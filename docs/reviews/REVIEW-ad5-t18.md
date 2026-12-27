@@ -69,3 +69,46 @@ directories at the names; a successor that names itself; two `Store` at once.
 My 14 tests, once plain and once with `-race`; `go vet` for Linux and FreeBSD. Not run: the author's tests, any whole package, a FreeBSD
 VM, a real power cut, a real etcd. Not judged: who brings the bytes to a node, the recovery of `repair-journal`, which refuses the new names today (the author says so, and
 `journal_control.go` shows it), and a full disk at `I3`.
+
+## Part T17: the first authority in etcd
+
+A second independent review, of 2026-12-27, commit c69cd1a1 (`authority-register`) alone. It stands here because the index is full.
+Report only. My tests: `review_ad5_t17_test.go` and `review_ad5_t17_linux_test.go` in `internal/coord` and `internal/daemoncli`. Where one names a finding it
+holds what the code does today.
+
+**Verdict: PASS with conditions.** Before the merge: the text of findings 3 and 4. Before T9: findings 1 and 2. I found no way in which the command
+replaces anything in etcd, and none in which two authorities act through it.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 1 | **Medium** | **`Allocate` can now go over an activated authority.** A volume with an activation always had a reservation, and that closes the per-volume `Allocate`. A registered first authority has none. `Allocate` then writes a grant of epoch 2 beside the activation of epoch 1 (tested). By the rule of the floor, each node that starts later closes the only authority there is, without a successor. Only the simulator calls `Allocate` today | before T9, the first process with the controller's rights | `Allocate` compares `activations/<volume>` absent too; the text "Allocate while reserved" says so |
+| 2 | **Medium** | **The command does not ask the node's own promise.** It looks for a stored successor, which comes at `I3`. From `C1` on, the control root of B and C holds a promise that closes the first authority. With an etcd that was set up anew the command still accepts there (tested), and etcd names a closed authority as the active one. Nobody serves by it, but the next attempt gets counters that were used before | before T9 | read the floor in `control_dir` and refuse if it is above epoch 1 or cannot be read; also a grant of a later epoch is found so |
+| 3 | **Medium** (a trap) | **One cluster ID takes one file, for good.** After a crash behind the policy, or a registration whose formation then failed (A started again before the installs), a file that was built again is refused, as each build draws a new configuration. A second volume of the same cluster is refused too (both tested). No command changes the policy. "Run once for each formation" and "it may hold more volumes" sound like more | text: before the merge | say it, with the way out: a new formation needs a new cluster ID, so new control directories. A second volume needs a command that does not exist |
+| 4 | **Medium** | **The wrong order costs the formation, not only "the ordered restart of C".** With the installs first, no floor has the grant while the daemons run, `CheckActivation` refuses at each step, and an ordered formation never even attests (tested). It is for a first launch only, and a new launch of A is not the A of the file, so "the next start" does not help. Then finding 3 holds. **And no tool makes the file for it:** `authority-first` wants client I/O and refuses readiness; an ordered formation and `all_origin_takeover` need readiness. "With it an ordered formation reaches `SERVING`" is true for the test's own file only | text: before the merge; the tool: before T9 is used outside a test | correct both texts; name the missing builder as an open item |
+| 5 | Low | A file of another recovery generation than `all_origin_promise_generation` is registered (tested), though every daemon refuses to install it. Only a file made by hand has one | with 2 | one comparison in `firstInEtcd` |
+| 6 | Low | The text does not say who runs it. The key check of the configuration wants the daemon's UID, so the key with both rights has to be readable for the daemon | with 3 | say it, and that the key leaves the node afterwards |
+| 7 | Low | `ErrOtherAuthority` says "Nothing was written". The call may have made the policy just before. After a lost answer and then an attempt it also says "another history" of what is exactly this authority | with 1 | the comment; name the attempt in the error and say whether the activation is this file's |
+
+### The questions
+
+- **Can etcd name a wrong authority?** Not in an etcd that kept its data: grant, activation and reservation are compared in the transaction. *Late commit:* behind a
+  reservation, a whole takeover, a repeat or another policy it fails; inside a `Reserve` that saw no grant, that `Reserve` fails. *An attempt in between:* it wins, with epoch 2,
+  and the command is refused. *Two operators:* one policy is created, and one transaction wins. *An etcd set up anew or an old copy:* yes, see finding 2. The node that missed the
+  takeover cannot know it, and there the command accepts. It is safe since B and C hold promises, and since a new launch of A is not the one in the file. After it the next
+  `Reserve` gives used counters, and `C1` answers `CONFLICT`: a person.
+- **The policy left alone:** gives no right. It is a trap (finding 3).
+- **The readers:** the floor, `restart_hint.go`, `restart_activate.go`, `successor_choice.go`, the etcd watch, handoff, placement, the simulator and the emergency exit take
+  the records. Each compares `Attempt` only with its own attempt, or volumes with each other; none looks up `transitions/` or a manifest from an activation. So the invented names
+  mislead nobody today. `Lineage` holds a seed and no authority; `Choose` reads it only for a successor. A future reader has to know this; the text says it.
+- **A node that ran before the registration:** now nothing changes for it. At its next start the first try writes the floor (1, 1) and is refused, and the
+  next try installs, as 1 is not below 1 (tested with C). Term 1 lets a takeover promise (2, 2). The floor keeps the grant's revision: if etcd is set up anew
+  and the file registered again, the floors do not match and the ordered restart of C stays refused. Safe.
+- **Certificates:** with a real etcd and RBAC one user with both roles succeeds; daemon, controller or operator alone is refused, and the operator alone
+  leaves the policy, which the right certificate then uses. A link, another owner and an open mode of the key are refused by the check. No error printed a secret: key
+  given as authority, as certificate, swapped, or of another pair.
+- **The documented order:** works with the real commands, three daemons with client I/O in one process and a real etcd, up to A's first write; registered from A and again from C.
+
+### What ran, what did not
+
+My 11 tests, once with `-race`; `go vet` for Linux and FreeBSD. Not run: the author's tests, any whole package, daemons as processes of their own, FreeBSD, etcd killed around
+the transaction, a real restore of an etcd snapshot. By reading only: the links and owners of the key file, two operators, the readers, the floor after finding 1.
