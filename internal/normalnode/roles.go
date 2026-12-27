@@ -78,6 +78,10 @@ type RoleConfig struct {
 	// ExactRequests asks A to compare each plan with the internal request
 	// before granting it, even without a Client. Only tests set this field.
 	ExactRequests bool
+	// OrderedRequestSpace lets the exact ordered test planner open a
+	// temporary WRITE handle after checking the journal's free space.
+	// Nil keeps the ordinary logical planner.
+	OrderedRequestSpace SpaceSource
 
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.

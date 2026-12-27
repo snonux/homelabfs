@@ -400,8 +400,8 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 	roles.Carrier = carrier
 	if c.PlanSnapshotRequests {
 		roles.exactWrites = newDiskRoom(c.Checkpoints.Space, roles.Limits)
-	} else if c.OrderedRequestSpace != nil {
-		roles.exactWrites = newDiskRoom(c.OrderedRequestSpace, roles.Limits)
+	} else if c.Roles.OrderedRequestSpace != nil {
+		roles.exactWrites = newDiskRoom(c.Roles.OrderedRequestSpace, roles.Limits)
 	}
 	c.Roles = &roles
 	return c, nil

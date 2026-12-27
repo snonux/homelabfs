@@ -92,13 +92,9 @@ type ReplicationConfig struct {
 	// PlanSnapshotRequests enables class 2 planning against the installed
 	// single-volume authority on a gated producer. No daemon selects it.
 	PlanSnapshotRequests bool
-	// OrderedRequestSpace lets the exact ordered test planner open a
-	// temporary WRITE handle after checking the journal's free space.
-	// Nil keeps the ordinary logical planner.
-	OrderedRequestSpace SpaceSource
-	Checkpoints         *CheckpointOptions
-	Client              *ClientOptions
-	Takeover            *TakeoverOptions
+	Checkpoints          *CheckpointOptions
+	Client               *ClientOptions
+	Takeover             *TakeoverOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
