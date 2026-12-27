@@ -23,6 +23,7 @@ type Server struct {
 	once     sync.Once
 	closeErr error
 	control  sync.Mutex
+	planning sync.Mutex // one takeover plan at a time
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved.
@@ -123,6 +124,9 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
+	if s.serveTakeoverPlan(c, peer, raw) {
+		return
+	}
 	if response, ok := s.serveClaim(peer, raw); ok {
 		_ = writeFrame(c, response)
 		return
@@ -173,6 +177,9 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 	}
 	if len(raw) > limit {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
+		return
+	}
+	if s.serveTakeoverPlan(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {

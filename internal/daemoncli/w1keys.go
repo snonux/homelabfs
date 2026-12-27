@@ -239,6 +239,9 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
 	addServeHooks(&config, c, node, snapshot, catchUp, watch)
+	if c.AllOriginTakeover {
+		config.TakeoverPlan = takeoverPlanHook(ctx, c, node)
+	}
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
 	}

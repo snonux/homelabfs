@@ -120,8 +120,9 @@ type takeoverStart struct {
 	at    string                   // what installOrHold does now, for the end of the daemon
 	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
 
-	started time.Time
-	reader  *attemptWatch
+	started  time.Time
+	reader   *attemptWatch
+	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
@@ -158,6 +159,7 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	t.door.KeepMarks(2 * t.pause) // a held node may come to the door once in each pause only
+	t.attempts = attempts
 	n.takeover = t
 	t.reader = n.watchAttempts(attempts)
 	n.services = append(n.services, t.reader)
