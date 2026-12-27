@@ -10,10 +10,10 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-26. **Slices 1, 2a, 6a, 6b and 2b are built**, off by default, and have run on loopback
-only; the other slices are design. "Today" below means main before slice 1, and from
-"What is lost when" on the state with 6a; "Who does each step today" is of
-2026-12-24, and "key" there is `all_origin_client_io`.
+2026-12-27. Slices 1, 2a, 6a, 6b and 2b run on loopback with explicit options.
+6d has a replica-only path. The earlier descriptions of "today" refer to the code
+before slice 1, then to 6a from "What is lost when" and to 2026-12-24 in "Who does
+each step today". The client key there is `all_origin_client_io`.
 **After a restart of A or of all three nodes the data is kept, but not served until `ad5`.**
 Roles: **A** is the sequencer (preferred owner), **B** the owner partner, **O** the
 node whose daemon got the call, **M** the memory recipient: A when O is not A, B
@@ -320,9 +320,9 @@ like files that never were. An A of older software ends the session of a node th
 
 ### The design of the rest
 
-**Decision.** The spec forbids a small way for a restart of A, of B, or of all three.
-Serving their data again *is* the full transition (`er3`, `fr3`, `gr3`: task `ad5`). So
-slice 6 builds no restart of its own; nothing from here on is code yet. [Scope](../spec/Takeover/01-recovery-unit-and-restart.md#restart-scope-for-7r3-g-12):
+A restart of A, B or the whole unit still needs the full transition
+(`er3`, `fr3`, `gr3` in `ad5`). Only C can use the narrower 7r3 path.
+See [restart scope](../spec/Takeover/01-recovery-unit-and-restart.md#restart-scope-for-7r3-g-12).
 
 > A (sequencer): `WAITING(sequencer-transition)` ... Resume only through the full crash
 > transition above (`er3`). [...] Whole cluster, or A and the origin together: `gr3`, or
@@ -350,17 +350,16 @@ B writes nothing before the reply; O = A is not built.
 | 8 | RESULT_ACCEPT; then publication and reply, both only in memory | A | `accept`, then `Protect` |
 | 9 | copies of all streams (`replica-v3`), some time later | A, B, C | `normalnode/catchup.go` |
 
-**What a restart reads of it.** Nothing for service. Each start draws a new journal ID
-(`serveRoles`), A's view starts from `EmptyBaseline`, and `SharedJournals.Earlier` opens
-older streams of the same epoch only to deliver them. `--restart` only reports `WAITING`.
-
-**What exists and is to be used, not built again**
+**Ordered restart of C (6d).** The [daemon settings](../spec/Replication-protocol-W1-config.md)
+require a new boot, continuous A and B, no frontend and one empty stream on C.
+Only a first successor can finish. A excludes C’s old launch before sealing.
+C syncs its report and A rechecks the seal before admitting the successor.
 
 | Part | State |
 |---|---|
 | `checkpoint/closurestore`, `checkpoint/baseline` (`Restore`), producer `normalnode/checkpoint.go` (W3) | built; no key starts it; it refuses to continue another authority's checkpoint |
 | `CatchUp` and `receiver` | in the daemon; A's durable copy of the others' streams |
-| `recovery` (`7r3`), `recovery/transition`, `fence`, `selection`, `fullrestart` | libraries, proven in simulation; the daemon has none of it but the `WAITING` report |
+| `recovery` (`7r3`), `recovery/transition`, `fence`, `selection`, `fullrestart` | the daemon uses 7r3 for C under the restrictions above. Full transition remains separate |
 | `StoreBaseline`, the storage core | holds no history of the distributed core |
 | the authority file | names the authority only, and is never replaced |
 
@@ -373,11 +372,11 @@ older streams of the same epoch only to deliver them. `--restart` only reports `
 | A | on the disks, served by nobody | `Unavailable` everywhere; `WAITING(sequencer-transition)` |
 | All three | the same | the same; `BLOCKED` with `exclusion-unproven` or `missing-report` if a proof is missing |
 
-These are the names of the spec. Under the old authority only A and B report theirs, and
-only with `--restart`; C is just not READY. Under a new one 6a reports on every node.
+`TestOrderedPublishedWrite` and `TestOrderedSuccessorReadSession` go further only in process.
+With modeled boot IDs and in-memory coordination, A retains a fully published prefix.
+C rejoins over real sessions, reads and writes again. The CLI still refuses this history.
 
-**Each crash point.** "What the spec makes of it" is done by the transition or `7r3`, never
-by the start itself. Today every row ends in the refusal above, and nothing is decided.
+**Each crash point.** The table gives the spec decisions. Client restart stays closed.
 
 | Last frame on disk | Acknowledged? | What the spec makes of it |
 |---|---|---|
@@ -422,7 +421,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 | 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
 | 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
 | 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls. Designed in [Core-client-retirement.md](Core-client-retirement.md), eight parts | 6b |
-| 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
+| 6d | C rejoins under the same A and B in the restricted case above | client enrollment and nonempty histories remain outside the CLI |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b; [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) |
 
 ### The checkpoint producer beside the clients (6b)
