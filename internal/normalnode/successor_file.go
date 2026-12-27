@@ -261,3 +261,12 @@ func (s *SuccessorFiles) each(infix string, digits int, do func(os.DirEntry) err
 	}
 	return nil
 }
+
+// HasSuccessorFiles says whether a takeover stored a successor beside the authority file
+// name, whole or not. It reads names only, so a damaged one counts.
+func HasSuccessorFiles(name string) (bool, error) {
+	found := false
+	s := &SuccessorFiles{name: name}
+	err := s.each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { found = true; return nil })
+	return found, err
+}

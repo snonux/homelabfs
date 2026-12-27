@@ -5,7 +5,7 @@
 > by default. **When:** Before changing
 > internal/coordination or its etcd use. **Sections:** Principal capabilities
 > and namespace; Policy and manual emergency admission; Allocation and
-> uncertain outcomes; Closure reservation (RC02 addendum);
+> uncertain outcomes; Closure reservation (RC02 addendum); The first authority;
 > Publication claims (qa5); Reads, notifications and simulation; Validation
 > scope and dependencies. This
 > summary is not normative; the text below decides.
@@ -27,7 +27,8 @@ default: with
 [`all_origin_etcd_endpoints`](Replication-protocol-W1-config.md) a node **reads** the
 grants once at its start, for its promise floor (until 2026-12-24 this text said that no
 backend is connected to a node's start). Filesystem operations and automatic takeover use
-neither backend, and no daemon allocates, reserves or activates. Normal I/O
+neither backend, and no daemon allocates, reserves or activates. An operator's command writes
+[the first authority](#the-first-authority) of a volume. Normal I/O
 must use locally installed validated authority without an etcd query per operation.
 
 An allocation authorizes **starting takeover only**. It provides no serving
@@ -344,6 +345,36 @@ value layout.
   no change.
 - **Model.** `spec/tla/Coordination.tla` still models only the per-volume
   grant CAS; the closure race is covered by the contract test, not a model.
+
+## The first authority
+
+Status: implemented by slice T17 of `ad5` (`RegisterFirst` in `internal/coord/first.go`), used by one operator's
+command, [`authority-register`](Static-cluster.md#the-first-authority-in-etcd). No daemon calls it.
+
+No attempt makes the first authority of a volume, so neither `Allocate` nor `Activate` can write it. Without it
+`Reserve` knows neither the authority's epoch nor a predecessor's grant. `RegisterFirst` only creates:
+
+1. It reads the volume's grant, activation and reservation at one revision. Exactly this authority there, both
+   keys from one write: done, nothing is written. Anything else there: `ErrOtherAuthority`, nothing is written.
+2. The policy is created if there is none. A stored one has to be normal and to have the same registry
+   revision and nodes, and this volume with the same history and members; it may hold more volumes. Else
+   `ErrOtherPolicy`. No stored policy is changed.
+3. One transaction compares the policy revision and the absence of the grant, activation, reservation and
+   configuration keys, and writes the grant, the activation and `configurations/<uuid>`.
+4. It reads again as in 1. An error then leaves the outcome open, and the same call may be made again.
+
+A crash between 2 and 3 leaves a policy without an authority. That gives nobody a right, and the same call goes
+on from there; another file for this volume is refused by the policy it left.
+
+The history is the file's own: epoch 1, its configuration and its recovery generation, with coordinator term 1.
+`Lineage` is the authority's `FenceLineage`. There was no attempt and is no manifest, so `Attempt` (a version 8
+UUID) and `Manifest` are made of the authority's hash: the same file gives the same bytes. `transitions/` has no
+such attempt. The call uses a client with each capability, for step 2 the operator's and for the rest the
+controller's; one etcd user may have both roles. A daemon's certificate has neither.
+
+**An etcd that was set up anew does not know that the volume has gone on.** It would take the first authority
+again. The command refuses this where the node's disk shows a stored successor or another installed authority; the
+promises of the nodes refuse the old authority too. It is no repair for an etcd that lost its data.
 
 ## Publication claims (qa5)
 

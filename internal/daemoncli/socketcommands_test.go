@@ -38,6 +38,8 @@ var socketCommands = map[string]struct{ does, args string }{
 	"journal-repair-tail": {sockReads, "--config FILE --disposable-validation"},
 	"journal-witness":     {sockReads, "--config FILE --disposable-validation --stream STREAM --sequence 1 --end MARK --origin-starts MARK"},
 	"authority-install":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333"},
+	// It asks etcd and no daemon.
+	"authority-register": {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333 --etcd-cert FILE --etcd-key FILE"},
 	// Offline as authority-install. Off by default; the test switches it on.
 	"authority-replace":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333 --replaces " + strings.Repeat("0", 64)},
 	"nfs-csi-init":        {sockReads, "--config FILE --disposable-validation"},
