@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 
 // The holder of A's one slot stops, goes away or is slow (task 9d5, slice 2a;
 // docs/design/Core-client-io.md, "A holder that stops, goes away or is slow").
-// Only the client path has any of this. The holder alone ends its grant; here A
+// The client path and the snapshot planner have this (RoleConfig.resumes). The holder alone ends its grant; here A
 // answers what it sends again, and does not let the others wait for it without a
 // bound.
 
@@ -206,6 +207,43 @@ func (r *Replication) checkSlotHolder(clock func() time.Time, limit time.Duratio
 	return nil
 }
 
+// watchHolder calls checkSlotHolder ten times in limit until ctx ends. An error is that of
+// one message or one plan, which the next look or A's next step repeats; the carrier has
+// ended the session that lost a message. The time of a tick is not used: it can be old by
+// the time the look starts (checkHolder).
+func (r *Replication) watchHolder(ctx context.Context, clock func() time.Time, limit time.Duration) {
+	t := time.NewTicker(max(limit/10, time.Millisecond))
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			_ = r.checkSlotHolder(clock, limit)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// holderWatch is watchHolder as a service of the node, for the snapshot planner: there is
+// no Client that would run it.
+type holderWatch struct {
+	stop context.CancelFunc
+	done sync.WaitGroup
+}
+
+func startHolderWatch(r *Replication) *holderWatch {
+	ctx, stop := context.WithCancel(context.Background())
+	w := &holderWatch{stop: stop}
+	w.done.Go(func() { r.watchHolder(ctx, time.Now, slotHolderWait) })
+	return w
+}
+
+func (w *holderWatch) Close() error {
+	w.stop()
+	w.done.Wait()
+	return nil
+}
+
 // SlotWait reports on A that a takeover stopped it, or that one node has held the
 // closure's slot for longer than slotHolderWait, so that writes are refused, or that a
 // decided transaction of an earlier authority is not finished yet, or nil. It takes no lock
@@ -242,7 +280,7 @@ func (r *Replication) AnswersFault() error {
 }
 
 // clientClosure is A's closure for the installed authority, or nil on another
-// node or without the client path.
+// node or where nothing resumes.
 func (r *Replication) clientClosure() *closure {
 	_, hash, _, ok := r.installedAt()
 	if !ok || !r.resumes() {
@@ -255,12 +293,12 @@ func (r *Replication) clientClosure() *closure {
 	return cl
 }
 
-// resumes reports whether this node has the client path, whose origins resume
-// after a lost session. Every node of a cluster has it, or none (ClientOptions).
+// resumes reports whether this node's origins resume after a lost session: with the client
+// path, and with the snapshot planner. Every node of a cluster has the same one, or none.
 func (r *Replication) resumes() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.roles != nil && r.roles.cfg.planner != nil
+	return r.roles != nil && r.roles.cfg.resumes()
 }
 
 // resumeOrigin sends again what this node's origin has in doubt, once session,

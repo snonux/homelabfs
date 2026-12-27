@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -80,6 +80,9 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_snapshot_holder requires all_origin_admin and 1 to 255 printable ASCII bytes")
 	case c.AllOriginSnapshotSigner != "" && (c.AllOriginSnapshotHolder == "" || snapshotSigner(c.AllOriginSnapshotSigner) == nil):
 		return fmt.Errorf("all_origin_snapshot_signer requires all_origin_snapshot_holder and an Ed25519 public key in 64 lowercase hex digits")
+	case c.AllOriginSnapshotCheckpoints && (c.AllOriginSnapshotHolder == "" || !c.AllOriginRetention || c.AllOriginTransition):
+		// A new authority over a volume with data is refused, so a transition could only stop it.
+		return fmt.Errorf("all_origin_snapshot_checkpoints requires all_origin_snapshot_holder and all_origin_retention and excludes all_origin_transition")
 	case c.AllOriginRetention && (!c.AllOriginPromises || !c.AllOriginAdmin):
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
 	case c.AllOriginClientIO && (!c.AllOriginRetention || c.AllOriginSnapshotHolder != ""):
@@ -173,6 +176,9 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
+	}
+	if c.AllOriginSnapshotCheckpoints {
+		r.Checkpoints, r.PlanSnapshotRequests = &normalnode.CheckpointOptions{FromCatchUp: true}, true // 9b5
 	}
 	if c.AllOriginClientIO {
 		r.Client = &normalnode.ClientOptions{Retirement: c.AllOriginRetirement} // 9d5

@@ -129,7 +129,7 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
-	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
+	journal       segment.Backend // the journal root (takeJournal), or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
 	// phaseLook lets the look for earlier data read the whole disk for phase slots, and
@@ -294,7 +294,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.authorityFile = c.AuthorityFile
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
-	if err := n.takeJournal(c.Client); err != nil {
+	if err := n.takeJournal(c); err != nil {
 		return err
 	}
 	if c, err = n.prepareClient(c); err != nil {
@@ -329,6 +329,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	if err := n.startCheckpoints(c); err != nil {
 		return err
+	}
+	if c.PlanSnapshotRequests {
+		n.services = append(n.services, startHolderWatch(r))
 	}
 	n.startPlacementExchange()
 	if n.emergencyActive {
@@ -399,7 +402,8 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 	roles := *c.Roles
 	roles.Carrier = carrier
 	if c.PlanSnapshotRequests {
-		roles.exactWrites = newDiskRoom(c.Checkpoints.Space, roles.Limits)
+		roles.exactWrites, roles.snapshotRequests = newDiskRoom(c.Checkpoints.Space, roles.Limits), true
+		carrier.limit = slotHolderWait // as on the client path: a send may hold A's stream lock
 	} else if c.Roles.OrderedRequestSpace != nil {
 		roles.exactWrites = newDiskRoom(c.Roles.OrderedRequestSpace, roles.Limits)
 	}
@@ -415,9 +419,8 @@ func attachConfigured(r *Replication, c ReplicationConfig) error {
 	case c.Roles != nil:
 		roles := *c.Roles
 		if c.Checkpoints != nil && c.Checkpoints.FromCatchUp {
-			js, ok := roles.Journals.(*SharedJournals)
-			if !ok || js == nil {
-				return fmt.Errorf("normalnode: catch-up checkpoints need shared journals")
+			if _, err := sharedJournals(c); err != nil {
+				return err
 			}
 			roles.reserveSnapshots = true
 		}
@@ -474,8 +477,14 @@ func (n *Node) close() error {
 	n.closed = true // Attach adds nothing from here on
 	services := n.services
 	n.mu.Unlock()
-	if n.client != nil && n.endpoint != nil {
-		n.client.drain() // needs the sessions, which the endpoint closes
+	switch { // needs the sessions, which the endpoint closes
+	case n.endpoint == nil:
+	case n.client != nil:
+		n.client.drain()
+	case n.repl != nil && n.repl.resumes(): // the snapshot planner
+		idle := make(chan struct{})
+		close(idle)
+		n.repl.drainOrigin(idle)
 	}
 	var err error
 	if n.endpoint != nil {
