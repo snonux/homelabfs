@@ -41,8 +41,12 @@ type crashWorld struct {
 	t         *testing.T
 	authority record.NormalAuthority
 	base      uint64
-	recovered *origintxn.Recovered // of the present authority, or nil
-	ownWrites bool                 // RecoverInput.OwnWrites of the next takeover
+	recovered *origintxn.Recovered                                                         // of the present authority, or nil
+	ownWrites bool                                                                         // RecoverInput.OwnWrites of the next takeover
+	unheard   bool                                                                         // PUBLISHED of the next ordinary writes does not go out
+	others    bool                                                                         // and its OthersWrites
+	fresh     func(*sequencer.Machine, origintxn.RecoverInput, *origintxn.Recovered) error // before anything is submitted to a successor's Machine
+	evidence  origintxn.RecoverInput                                                       // of the last takeover
 	nodes     [5]*crashNode
 	f         *fixture // of the present authority: view, planner, budget, frames
 	machine   *sequencer.Machine
@@ -330,6 +334,11 @@ func (w *crashWorld) tryInstall(a record.NormalAuthority, r *origintxn.Recovered
 		Planner: w.f.planner, View: view, Verifier: allow{}, Ledger: ledgers[volume], Frames: w.f.flaky, Network: w.f.net, Budget: w.f.budget}, sequencer.RunInputs{Ledgers: map[record.UUID]sequencer.Ledger{second: ledgers[second]}, Base: w.base, Certificates: n, Stop: func(map[record.UUID]uint64) {}, Now: w.now},
 		func(m *sequencer.Machine) error {
 			w.machine = m
+			if w.fresh != nil && r != nil {
+				if err := w.fresh(m, w.evidence, r); err != nil {
+					return err
+				}
+			}
 			return w.over(a, r, n, b)
 		})
 	if err != nil {
@@ -741,7 +750,10 @@ func (w *crashWorld) ordinary() {
 		w.t.Fatal(err)
 	}
 	result, raw := put(o, record.NormalResult{Grant: ref, Selected: record.SelectedRef{Slot: g.Slot, Certificate: cut}, Value: g.Result})
-	if err := w.machine.Protect(w.t.Context(), sequencer.Protected{Result: raw, ResultAccept: accept(3, result), Sources: covers(result)}); err != nil {
+	protected := sequencer.Protected{Result: raw, ResultAccept: accept(3, result), Sources: covers(result)}
+	w.f.net.fail = w.unheard
+	err = w.machine.Protect(w.t.Context(), protected)
+	if w.f.net.fail = false; (err != nil) != w.unheard {
 		w.t.Fatal(err)
 	}
 }
@@ -836,7 +848,7 @@ func (w *crashWorld) takeover(a, b int) error {
 		}
 		n.failed = nil
 	}
-	in := origintxn.RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: w.next(a, b), Baseline: sha256.Sum256([]byte("baseline")), Equivalents: slices.Clone(w.equiv), Gone: slices.Clone(w.ended), OwnWrites: w.ownWrites}
+	in := origintxn.RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: w.next(a, b), Baseline: sha256.Sum256([]byte("baseline")), Equivalents: slices.Clone(w.equiv), Gone: slices.Clone(w.ended), OwnWrites: w.ownWrites, OthersWrites: w.others}
 	disks, highest := map[int][][]byte{}, uint64(0)
 	for i, n := range w.nodes {
 		if n.refused != nil {
@@ -870,7 +882,7 @@ func (w *crashWorld) takeover(a, b int) error {
 		return err
 	}
 	w.base = max(w.base+highest, r.Generation()) // of any kind, resolved or not: never one too low, also without A's disk
-	w.baseline = r.Baseline()
+	w.baseline, w.evidence = r.Baseline(), in
 	return w.tryInstall(in.Successor, r)
 }
 
