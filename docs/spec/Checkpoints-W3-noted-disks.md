@@ -457,7 +457,7 @@ stays for disposable data until the owner accepts its six named losses in writin
 Half a frame is rare on ZFS: a write of a frame larger than a record must meet the end of a
 transaction group. So one run had `zpool sync` going all the time, and it was cut just before
 the sync of a frame (`--storm`, `--before-sync`): 3 half frames and 2 empty ones in 42 cuts.
-The 3 and an empty one were then repaired. Half a seal was never left: it is 100 bytes long.
+The 3 and an empty one were then repaired. Half a seal was never left: it is 80 bytes long.
 A daemon that lost its power leaves its admin socket, and its next start is refused until that
 file is removed ([Administration](Administration.md)); that is known and costs the disk nothing.
 

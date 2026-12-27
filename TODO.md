@@ -82,8 +82,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/9b5.md)
 
-- State: Started. Coordinated captures and the refusal while held are tested; the holds are fixtures.
-- Next: Real acknowledgement by the storage, then wire it behind its off-by-default key.
+- State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
+- Next: The checkpoint producer in `replication-serve`, behind its own off-by-default key; until then A refuses every barrier. It needs the open points under "FromCatchUp" in [the producer's spec](docs/spec/Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -175,8 +175,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/tr3.md) · needs `aw3`
 
-- State: Package, manifest and tests on `main`.
-- Next: Install, start, stop and upgrade it in a FreeBSD VM. Publishing it is Paul's step.
+- State: Done in VMs: install, start, stop, upgrade, reboot, power cut and removal pass (`tools/cloud/package-vm.sh`).
+- Next: Publishing it is Paul's step. A host needs its own boot check first.
 
 ### ya5: CSI acceptance K01 to K05 with disposable volumes
 

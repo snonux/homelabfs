@@ -379,7 +379,7 @@ prints the barrier's state as JSON. `barrier` also takes `--closure`,
 `--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
 optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
 `release` takes `--abort` and then fails unless the set is `ABORTED`; `status`
-nothing more. No command waits. `rollback-preview` takes only `--config` and
+nothing more. No command waits. `hold` runs on each storage host and snapshots and holds its datasets ([the hold tool](Backup-policy/05-hold-tool.md)). `rollback-preview` takes only `--config` and
 [always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today),
 naming what a preview still lacks. There is no client for `backup-release`.
 
