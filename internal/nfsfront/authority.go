@@ -254,6 +254,9 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 	if !gated(c) {
 		return s.nfs(ctx, c)
 	}
+	if s.c.ObjectMode {
+		return s.objectCall(ctx, c)
+	}
 	if s.c.View.ReadOnly && mutates(c.proc) {
 		return refused(c, nfs3ErrROFS)
 	}
