@@ -2,9 +2,9 @@
 
 > **What:** what the rules of a takeover (parts 12 to 16, task `ad5`) mean for the admission of a node and the move of a replica (`nr3`). It completes the [nr3 section of part 3](03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3) of 2026-12-13, which is older than they are.
 > **When:** before wiring a `PLACEMENT` or `ADMIT` attempt (`n15`), or changing the right `SequencerGate`, the point of no return or a re-install. Roles as there: A sequencer, B its partner, X the node that leaves R(V), D the one that joins.
-> **Sections:** What replaces what; What `I6` stops; The point of no return; Who runs the attempt; A restart of A; Between `I3` and `I4`; Transactions; What the model shows; Conditions for `n15`. This summary is not normative; the text below decides.
+> **Sections:** What replaces what; What `I6` stops; The point of no return (and what is asked before it); Who runs the attempt; A restart of A; Between `I3` and `I4`; After `I4`; Transactions; What the model shows; Conditions for `n15`. This summary is not normative; the text below decides.
 
-Specification and model, 2026-12-27. **Nothing here is built;** `internal/recovery/placement` is still as part 3 describes it, and nothing in a daemon calls it. *Decided 2026-12-27 under the owner's delegation; the owner may override.*
+Specification and model, 2026-12-27, with the findings of an independent review of the same day. **Nothing here is built;** `internal/recovery/placement` is still as part 3 describes it, and nothing in a daemon calls it. *Decided 2026-12-27 under the owner's delegation; the owner may override.*
 
 ## What replaces what
 
@@ -14,6 +14,8 @@ Specification and model, 2026-12-27. **Nothing here is built;** `internal/recove
 | "From A's `I6` answer on the attempt only rolls forward"; a re-install only past a completed `I6` | [The point of no return](#the-point-of-no-return) is the INTENT of `I6` |
 | "A controller crash at any step resumes by the failpoint table" | [Who runs the attempt](#who-runs-the-attempt): a restarted controller does not go on |
 | `placement.Gate` "is in memory only; a wiring must persist it across a restart of A" | [A restart of A](#a-restart-of-a): it need not |
+| "only the holder's `V1` reopens it", of A's gate | [What `I6` stops](#what-i6-stops), rule 7: nothing opens a stop. It ends with the authority that it belongs to |
+| "`I3` is also offered, best effort, to every other reachable node" | [After `I4`](#after-i4): the offer is repeated |
 
 Where the two differ, this part decides. All else in part 3 stands.
 
@@ -23,12 +25,14 @@ Where the two differ, this part decides. All else in part 3 stands.
 
 1. **`I6` stops one thing: a new grant.** From then on A reserves no slot and writes no grant, for no origin, its own included. It is a stop of its own beside `SequencerGate`, and it is asked in the same place: inside the stream lock, before the reservation.
 2. **All else of A goes on** under its rights: acceptance, selection, publication, the repeats, answers and reads. A slot that has its grant so comes to its end. A request without a grant waits or hears `Unavailable`, never that it is done.
-3. **The answer comes after the last grant.** A step that is granting when the stop comes ends first. Then A names its [issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier) by the rules there, and the head slot. After a grant with an uncertain end there is no frontier and no answer. Only a restart of A ends that, and so the crash path.
+3. **The answer comes when A's own open slot has ended too.** A step that is granting when the stop comes ends first. If the slot at the head is then one of A's own, A answers after it is published or resolved, not before: `I7` asks another origin only, and a move has no `L2`. So the answer names the [issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier) by the rules there, and at most a head slot of another origin. After a grant with an uncertain end there is no frontier and no answer. Only a restart of A ends that, and so the crash path.
 4. **b is fixed when nothing is open:** every granted slot is published or resolved. No slot is published under the old authority after b.
-5. **The old rights end at `I8`,** when A keeps the promise: its floor closes the old authority, with reads and choices. From there until A has installed the successor (`I3`) and `V1` has come, the volume answers nobody. This is the pause that users notice, so nothing slow may stand in it. `P1` and `P2` are over by then.
-6. **`V1` lifts no stop.** The stop belongs to the old authority and ends with it. The successor has [rights of its own](14-the-rights-of-a-serving-node.md#the-rights-are-made-at-the-install), made at its install, and `V1` lets A grant under them. That holds for a re-install too: same R and S, but another authority. So nobody can lift a gate by a late message of an attempt that is over.
+5. **The controller checks that.** It takes no b below the issued frontier, unless `I7` proved that the slots between have no effect. Without this check a write that A acknowledged after its answer would be missing on D and in the successor's base, and its serial could be given out again.
+6. **The old rights end at `I8`,** when A keeps the promise: its floor closes the old authority, with reads and choices. From there until A has installed the successor (`I3`) and `V1` has come, the volume answers nobody. This is the pause that users notice. In an attempt that goes well nothing slow stands in it, for `P1` and `P2` are over by then.
+   **If B is lost in it, the pause is long:** `PARTNER` copies the history to a new B before its own `I6`, and it counts on an A that serves meanwhile ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)). This A does not, and its normal sessions are over. No text says yet over which session the new B is filled then (N5).
+7. **`V1` lifts no stop.** The stop belongs to the authority that the message of `I6` names, and ends with it. The successor has [rights of its own](14-the-rights-of-a-serving-node.md#the-rights-are-made-at-the-install), made at its install, and `V1` lets A grant under them. That holds for a re-install too: same R and S, but another authority. So a late message of an attempt that is over can neither lift a stop nor shut the gate of the successor.
 
-*Not chosen:* `D3` with a way back. It would break "nothing but a successor opens a gate" for each takeover, to spare one check here.
+*Not chosen:* `D3` with a way back. It would break the rule of part 12 that nothing but a successor opens a stopped gate, for each takeover, to spare one check here.
 
 ## The point of no return
 
@@ -39,7 +43,15 @@ Where the two differ, this part decides. All else in part 3 stands.
 - **A re-install is admitted from the INTENT on,** against a `PLACEMENT` or an `ADMIT` attempt, whether D is lost or well.
 - **Each superseder with a living A runs its own `I6`.** It finds the gate shut or shuts it, and takes its own b from A's answer to *it*, never from the older attempt.
 
-*In the code:* `placement.PastQuiesce` and `Live.Quiesced` count a completed `I6` only, so a re-install after a lost answer is refused. `endsBeforeQuiesce` ends an attempt that has no answer yet. That one is harmless: it does so only if A or B is gone, and what follows then takes the gate over.
+*In the code, both wrong today* (N2): `placement.PastQuiesce` and `Live.Quiesced` count a completed `I6` only, so a re-install after a lost answer is refused. And `endsBeforeQuiesce` ends an attempt that has no answer yet as soon as **one look** does not see A or B alive. The review showed it with a test: A had shut its gate, B was away for that look and came back in the same launch. The attempt was over, the gate stayed shut with all four nodes well, and a re-install was refused.
+
+### What is asked before the INTENT
+
+What can only fail later must be known before it, or a healthy volume stops:
+
+- **A has published a slot of every member volume under the present authority.** The records of a move ([kinds 28 and 29](../Normal-format/03-placement-and-transaction-kinds.md#placement-transition-kinds-28-and-29-em20-addendum)) want a frontier of 1 or more and a cut of the predecessor itself. Right after an admission, a move or a re-install there is none until somebody writes. The review saw a move right after an admission stop past its `I6`, and the re-install refused too. So the attempt ends before the INTENT with `volume-without-slot`. Once it holds it stays true for this authority. A later version of the records may allow 0 and an older cut.
+- **The policy revision is still that of the reservation.** `I4` commits under no other. **Any** change of the policy during a move stops it, also one about another node. Past the INTENT such a change is `NEEDS_OPERATOR(policy-changed)`, which names the re-install, and not a wait.
+- A and B run in the launches that the authority names, as before.
 
 ## Who runs the attempt
 
@@ -60,17 +72,25 @@ Where the two differ, this part decides. All else in part 3 stands.
 | after `I4` | the new one | with D, without X; X still has its bytes |
 | `I4` unknown | what a linearizable read of `activations/<volume>` says | as above |
 
-`I4` and the reservation of a crash attempt cannot both win: `I4` commits only while the reservation still names its own attempt.
+**Once a crash attempt has the reservation, the older `I4` cannot commit** (it compares the reservation). Before that it can, also after the crash attempt's `D1`: a reservation does not compare `activations/<volume>`. So that attempt can hold the closure with a predecessor that is already replaced. **`D5` therefore reads the activation again,** and another predecessor than at `D1` ends the attempt before `D3`. `placement` does so; for a takeover [part 6](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) asks only for the same members, and the comparison belongs to T9.
 
 ## Between `I3` and `I4`
 
 A, B, D and others may have the successor installed while etcd still names the old authority. Such a successor gives nobody a right to be served, for A grants nothing under it before `V1`. But the node made rights for it.
 
 - **A takeover that comes now names the old authority as predecessor,** since that is the activated one. A node must be able to answer for it although another one is installed. [Rule 3 of the door](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node) speaks of the installed authority only, so today it could not.
+- **That rule protects something, and is not simply lifted.** It also stops an attempt whose predecessor was replaced before its `D2` (above). So the node answers for the old authority only after a linearizable read of `activations/<volume>`, made **after** it saw the reservation of the asking attempt, and only if that names the old authority. From then on no older `I4` can commit, so one read is enough. If it names the installed successor, the answer stays `PERSON(unknown-predecessor)`. If it cannot be read, nothing is stopped: `NOT_YET(coordination)`.
 - **Its stop and its close cover both:** the rights under the old authority, and those under every successor that this node installed and that was never activated. Counting only the first would leave the choice right under the other one open.
 - **On disk the successor stands beside the old one** and is used at a start only if etcd's activation names it. That is slice T18 of the [design](../../design/Takeover-in-the-daemon.md#slices), for moves too.
 
 A takeover of its own meets the same if its second attempt comes between `I3` and `I4`.
+
+## After `I4`
+
+`I3` is needed at A, B and D only, so that one node that is away does not hold A up. But a node that runs on under the old authority is refused by A, and nothing makes it restart: its clients would stay stopped while all nodes are well.
+
+- **The offer of `I3` is repeated** until each node of S' has installed the successor or has another launch, also after `V1`. The controller's status names who has not. After a restart of A the crash path installs at them anyway.
+- **D after a re-install is such a node:** `I8` closed the old authority there, and the re-install does not wait for D.
 
 ## Transactions
 
@@ -82,22 +102,28 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 
 [`Placement.tla`](../../../spec/tla/Placement-results.md) has these rules since 2026-12-27: `I6` in three steps (asked, shut, answered), attempts that end before it, a re-install with D lost or well, and `PARTNER` with a cut of its own.
 
-| Rule | Invariant | Without it |
+| Rule | Checked by | Without it |
 | --- | --- | --- |
 | No slot under the old authority after b | `CutSafety` | `NegativeReopen`: a superseded attempt lifts the gate, C writes, and the slot is missing in the successor's cut |
-| A shut gate has a live attempt | `GateSafety` | `NegativeEndAsked`: an attempt ends after A shut the gate and before the answer |
+| A shut gate has an attempt that can bring its `V1` | `GateSafety` | `NegativeEndAsked`: an attempt ends after A shut the gate and before the answer |
+| A late `I6` does not shut the successor's gate | `GateSafety` | `NegativeLateGate` |
+| The predecessor is the one activated under the reservation | `ObligationSafety` and others | `NegativeStale`: a write of the admitted D is no longer bound |
+| A shut gate opens again, after one fault and without a person | `GateReopens` (`LiveMove`, `LiveAdmit`) | the first version, in which `PARTNER` did not count A's RAM as a source, failed it |
 
-The model has one step for a slot, so it does not show rules 2 and 3 of `I6`. It has no transactions, no restart of A, and no rights under an authority that was installed and not activated.
+**It does not show:** rules 2, 3 and 5 of `I6`, for a slot is one step there; a suspected A that still lives, or a B that is away for a moment; what the records of a move allow; the policy; a node that has not installed the successor; transactions; rights under an authority that was installed and not activated. For the crash path `CutSafety` is true by construction. That B and D are needed at `I8` and `I3` is not checked either.
 
 ## Conditions for `n15`
 
 | # | Condition | Before |
 | --- | --- | --- |
 | N1 | The stop of new grants is a stop of its own, asked at each place where A grants, phase grants of runs included; `TestWhoAsksTheStreamOfA` names it | `I6` has a caller |
-| N2 | `PastQuiesce`, `Live.Quiesced` and the end before `I6` go by the INTENT; a test loses the answer of `I6` and re-installs | an operator's command exists |
+| N2 | `PastQuiesce`, `Live.Quiesced` and the end before `I6` go by the INTENT; a test loses the answer of `I6` and re-installs, and one has a B that is away for one look only | an operator's command exists |
 | N3 | A plan is refused at every node but A, and for a closure that can have runs | the same |
-| N4 | A node answers a takeover for the activated predecessor while an unactivated successor is installed, and closes the rights under both | `I3` of any attempt has a caller |
-| N5 | Messages for `P1`, `P2`, `I6`, `I7` and `I8`. The takeover session knows four steps and the triggers 1 and 3 only. At `ADMIT` D is not in S, so it has no normal session with A | the first message |
-| N6 | The pause from `I8` to `V1` is measured, with D slow and D gone | a lab window |
+| N4 | A node answers a takeover for the activated predecessor while an unactivated successor is installed, **only after the read of [this section](#between-i3-and-i4)**, and closes the rights under both; a test lets `I4` commit between `D1` and `D2` | `I3` of any attempt has a caller |
+| N5 | Messages for `P1`, `P2`, `I6`, `I7` and `I8`. The takeover session knows four steps and the triggers 1 and 3 only. At `ADMIT` D is not in S, so it has no normal session with A; after `I8` A has none with a new B. Answers to `P1` and `P2` stop no right, so [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) must not take them for a hold | the first message |
+| N6 | The pause from `I8` to `V1` is measured, with D slow, D gone and B lost in it | a lab window |
+| N7 | `I6` answers after A's own open slot, and the controller refuses a b below the issued frontier (rules 3 and 5); a test has a write of A open at `I6` | `I6` has a caller |
+| N8 | The questions before the INTENT, and `NEEDS_OPERATOR(policy-changed)` after it | an operator's command exists |
+| N9 | The offer of `I3` is repeated, and the status says who has not installed | `I4` has a caller |
 
 Open from part 3, unchanged: a receiver that stages outside R(V) while it checks against the predecessor, and the cuts of the streams in the request of `P2`.

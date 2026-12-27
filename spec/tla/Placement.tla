@@ -13,7 +13,7 @@ EXTENDS Integers, FiniteSets, TLC
 
 CONSTANTS Mode,      \* "admit" | "move" | "race" | "pair" | "two"
           Mutation,  \* "none" | "pair" | "emptyD" | "unsynced" | "dropOrigin" | "race" | "quiesce"
-                     \* | "fence" | "fenceX" | "reopen" | "endAsked"
+                     \* | "fence" | "fenceX" | "reopen" | "endAsked" | "lateI6" | "stale"
           Witness,   \* "none" or a witness name, see WitnessAbsent
           Faults,    \* budget of crashes, losses and attempts stopped by hand
           MaxSlot    \* published slots of the moved volume V1
@@ -304,11 +304,21 @@ Supersede(kind) ==
  /\ maxE' = maxE + 1
  /\ quiesced' = (quiesced \/ kind = "crash")
 
+\* A late I6 of an attempt that is over.  The stop belongs to the authority
+\* that the message names, so A ignores it once a successor is installed (no
+\* step here); the mutation shuts the gate of whatever is installed.
+LateI6 ==
+ /\ Mutation = "lateI6" /\ live = {} /\ ~quiesced /\ alive[A]
+ /\ h.partnerSup \/ h.reinstalled      \* an attempt was superseded after its I6
+ /\ quiesced' = TRUE
+ /\ UNCHANGED <<act, acts, maxE, live, alive, inc, disk, stage, ram, pub, orig, joined, faults, h>>
+
 \* Recovery sources: an origin's own durable stream, a durable copy on a
-\* member of the activated R(V1), or B's RAM tail.  D outside R is no source.
+\* member of the activated R(V1), or the RAM of a living A or B.  D outside
+\* R is no source.
 Source(i) == \E n \in Nodes :
    alive[n] /\ (\/ i \in disk[n] /\ (n = orig[i] \/ n \in act.R["V1"])
-                \/ i \in ram[n] /\ n = B)
+                \/ i \in ram[n] /\ n \in {A, B})
 
 CrashReserve ==
  /\ ~alive[A] /\ \A a \in live : a.kind # "crash" \/ a.phase = "activated"
@@ -334,6 +344,9 @@ ReinstallReserve ==
 \* Materialize and activate a pair from the installed R.  PARTNER's cut is
 \* the one of its I6, so A's gate must hold from there on.  With A gone the
 \* crash path selects here (nobody can publish).
+\* The predecessor is the authority that is activated once the reservation
+\* stands (D5); the mutation takes one that was read before the last I4.
+Preds == IF Mutation = "stale" THEN acts ELSE {act}
 Cut(a) == IF a.kind = "partner" THEN a.b ELSE pub
 PairInstall(a, p1, p2) ==
  /\ a \in live /\ a.kind \in {"crash", "partner"}
@@ -342,7 +355,7 @@ PairInstall(a, p1, p2) ==
  /\ a.kind = "partner" => p1 = A
  /\ \A i \in 1..Cut(a) : Source(i)
  /\ disk' = [disk EXCEPT ![p1] = @ \cup 1..Cut(a), ![p2] = @ \cup 1..Cut(a)]
- /\ Activate([act EXCEPT !.epoch = a.epoch, !.pair = <<p1, p2>>, !.b = Cut(a)])
+ /\ \E p \in Preds : Activate([p EXCEPT !.epoch = a.epoch, !.pair = <<p1, p2>>, !.b = Cut(a)])
  /\ Replace(a, [a EXCEPT !.phase = "activated"])
  /\ h' = [h EXCEPT !.late = @ \/ pub > Cut(a)]
  /\ UNCHANGED <<maxE, quiesced, alive, inc, stage, ram, pub, orig, joined, faults>>
@@ -374,7 +387,7 @@ Next ==
  \/ RestartD \/ LoseD \/ Sync
  \/ AdmitReserve
  \/ \E v \in Vols, x \in Nodes : PlaceReserve(v, x)
- \/ LiftSuperseded
+ \/ LiftSuperseded \/ LateI6
  \/ \E a \in live : Stage(a) \/ AskI6(a) \/ CloseGate(a) \/ Quiesce(a) \/ TakeGate(a) \/ End(a) \/ Ready(a) \/ Void(a) \/ Advance(a)
                     \/ I4(a) \/ V1(a)
  \/ CrashReserve \/ PartnerReserve \/ ReinstallReserve \/ Wait
@@ -426,11 +439,24 @@ FenceSafety ==
 \* under an authority after the cut that its successor binds.
 CutSafety == ~h.late
 
-\* A closed gate always has a live attempt whose V1 can reopen it.
-GateSafety == quiesced => live # {}
+\* A closed gate always has a live attempt that can bring the V1 which ends
+\* it: one past the INTENT of its I6, or a superseder.
+GateSafety == quiesced => \E a \in live : PastI6(a) \/ a.kind \in {"crash", "partner", "reinstall"}
 
 Safety == SerialSafety /\ PairSafety /\ ReplicaSafety /\ ObligationSafety /\ AdmissionSafety
           /\ FenceSafety /\ CutSafety /\ GateSafety
+
+(* ------------------------------ liveness ------------------------------- *)
+\* What goes on without a person and without a further fault: the attempts'
+\* steps, the return of D, the crash path and PARTNER.  Delivery to a replica
+\* is not among them: no gate may need it to open again.
+Progress ==
+ \/ RestartD \/ Sync \/ CrashReserve \/ PartnerReserve
+ \/ \E a \in live : Stage(a) \/ AskI6(a) \/ CloseGate(a) \/ Quiesce(a) \/ TakeGate(a)
+                    \/ Ready(a) \/ Void(a) \/ Advance(a) \/ I4(a) \/ V1(a)
+ \/ \E a \in live, p1, p2 \in Nodes : PairInstall(a, p1, p2)
+FairSpec == Spec /\ WF_vars(Progress)
+GateReopens == quiesced ~> ~quiesced
 
 (* --------------------------- reachability ------------------------------ *)
 Idle == live = {} /\ ~quiesced
