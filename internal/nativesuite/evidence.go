@@ -129,13 +129,29 @@ func (r NodeRecord) ready(at time.Time) bool {
 	return readyAt(r.Events, r.Ready, at)
 }
 
-func readyAt(events []Event, lines []daemonLine, at time.Time) bool {
-	var born time.Time
+// readySince: the daemon that runs at the end was READY at some time from then on.
+func (r NodeRecord) readySince(from, to time.Time) bool {
+	born := bornBefore(r.Events, to)
+	if born.After(from) {
+		from = born
+	}
+	if r.ready(from) {
+		return true
+	}
+	return slices.ContainsFunc(r.Ready, func(l daemonLine) bool { return l.Ready && l.Time.After(from) && l.Time.Before(to) })
+}
+
+func bornBefore(events []Event, at time.Time) (born time.Time) {
 	for _, e := range events {
 		if e.What == "start" && e.Name == "daemon" && e.T.Before(at) {
 			born = e.T
 		}
 	}
+	return born
+}
+
+func readyAt(events []Event, lines []daemonLine, at time.Time) bool {
+	born := bornBefore(events, at)
 	ready := false
 	for _, l := range lines {
 		if l.Time.After(born) && l.Time.Before(at) {

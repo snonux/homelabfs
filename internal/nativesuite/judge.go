@@ -197,9 +197,25 @@ func (c *Check) sees(n int, stage, what string, ok func(Sample) bool) {
 	}
 }
 
+// blink is how long READY may be away when nothing is wrong: the transport ends a
+// connection on which nothing was said for 30 s, and dials again within a second or
+// two.
+const blink = 5 * time.Second
+
+// ready: at the end of the stage node n was READY, but for a blink. Not READY has
+// no such room: a daemon that a fault cuts off must not be READY at that moment.
 func (c *Check) ready(n int, stage string, want bool) {
 	s, begun := c.span(n, stage)
-	if begun && c.Nodes[n].ready(s.to) != want {
+	if !begun {
+		return
+	}
+	r := c.Nodes[n]
+	is := r.ready(s.to)
+	if want && !is && r.readySince(s.to.Add(-blink), s.to) {
+		c.note("node %d, %s: READY was away for a moment at its end", n, stage)
+		return
+	}
+	if is != want {
 		c.absent(n, stage, fmt.Sprintf("READY %v at its end", want))
 	}
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +142,61 @@ func TestSeedAndInspectAgree(t *testing.T) {
 	want := OnDisk{Origin: 1, Journal: seed.Journal, Frames: 7, SHA256: seed.SHA256}
 	if len(held) != 1 || held[0] != want {
 		t.Errorf("on disk %v, want %v", held, want)
+	}
+}
+
+// A node keeps the streams of others in a tree of its own beside its stream's. The copy
+// here is the seed of node 1, moved the way the receiver lays it out.
+func TestInspectListsTheCopies(t *testing.T) {
+	g := guests(t)
+	var seeds [2]Seed
+	for n := range seeds {
+		if err := g[n].Prepare("delivery"); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if seeds[n], err = g[n].Seed(t.Context(), "delivery", 1, uint64(3+n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(filepath.Join(g[1].journals("delivery"), "origin-v3"), filepath.Join(g[0].journals("delivery"), "replica-v3")); err != nil {
+		t.Fatal(err)
+	}
+	held, err := g[0].Inspect(t.Context(), "delivery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []OnDisk{{Origin: 0, Journal: seeds[0].Journal, Frames: 3, SHA256: seeds[0].SHA256}, {Origin: 1, Journal: seeds[1].Journal, Frames: 4, SHA256: seeds[1].SHA256}}
+	if !slices.Equal(held, want) {
+		t.Errorf("on disk %v, want %v", held, want)
+	}
+	if err := (copies{}).Unlink(t.Context(), "origin-v3/x"); err == nil {
+		t.Error("the copies can be written")
+	}
+	if _, err := (copies{}).Open(t.Context(), "origin-v3/x", os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		t.Error("the copies can be written")
+	}
+}
+
+// The driver goes on right after the look that satisfied a wait, so the judge has to find
+// that look in the record.
+func TestWaitLeavesItsLooks(t *testing.T) {
+	g := guests(t)[0]
+	t.Cleanup(func() { _ = g.EndAll() })
+	if err := g.Prepare("sessions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Start("sessions", "daemon", []string{"/bin/sleep", "60"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := g.Wait(ctx, "sessions", "delivered"); !errors.Is(err, errNotSeen) {
+		t.Fatalf("wait: %v", err)
+	}
+	looks, err := readLines[Sample](filepath.Join(g.partDir("sessions"), "observe.jsonl"))
+	if err != nil || len(looks) == 0 || looks[0].Err == "" {
+		t.Errorf("the record has %v (%v), want the look at a daemon that does not answer", looks, err)
 	}
 }
 

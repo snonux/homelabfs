@@ -283,6 +283,9 @@ func TestJudgeFaults(t *testing.T) {
 		}, Failed, "does not end"},
 		{"not ready", "delivery", func(s *story) { s.p.Nodes[1].Ready = nil }, Failed, "node 1, first: not seen: READY true"},
 		{"ready of the lifetime before", "delivery", func(s *story) { s.p.Nodes[1].Ready = s.p.Nodes[1].Ready[:1] }, Failed, "node 1, second: not seen: READY true"},
+		{"ready went away before the end", "delivery", func(s *story) {
+			s.p.Nodes[1].Ready = append(s.p.Nodes[1].Ready, daemonLine{Time: s.p.Nodes[1].Events[len(s.p.Nodes[1].Events)-2].T.Add(-blink - time.Second)})
+		}, Failed, "node 1, second: not seen: READY true"},
 		{"not delivered", "delivery", func(s *story) { last(0)(s).Copies[0].Through = 9 }, Failed, "node 0, second: not seen: all it owes"},
 		{"delivery stopped", "delivery", func(s *story) { last(0)(s).Stopped = "sync failed" }, Failed, "the delivery stopped: sync failed"},
 		{"frames missing", "catch-up", func(s *story) { s.p.Nodes[2].Frames[0].Frames = 9 }, Failed, "has 9 frames of 10"},
@@ -303,6 +306,28 @@ func TestJudgeFaults(t *testing.T) {
 		if v.Word != c.word || !strings.Contains(strings.Join(v.Why, "\n"), c.why) {
 			t.Errorf("%s: %s %q, want %s with %q", c.name, v.Word, v.Why, c.word, c.why)
 		}
+	}
+}
+
+// The transport drops a silent connection every 30 s and dials again, so READY blinks. That
+// is no fault where READY is wanted, and it does not excuse a READY that has to be away.
+func TestJudgeReadyMayBlink(t *testing.T) {
+	s := goodDelivery()
+	r := &s.p.Nodes[1]
+	end := r.Events[len(r.Events)-2] // the stage "ending" of the second lifetime
+	if end.Name != "ending" {
+		t.Fatalf("the story changed: %+v", end)
+	}
+	r.Ready = append(r.Ready, daemonLine{Time: end.T.Add(-time.Second)})
+	if v := Judge(partNamed(t, "delivery"), s.p, goodServices()); v.Word != Held || !strings.Contains(strings.Join(v.Why, "\n"), "READY was away for a moment") {
+		t.Errorf("%s %q", v.Word, v.Why)
+	}
+	s = goodPause()
+	r = &s.p.Nodes[1]
+	resumed, _ := r.stage("resumed")
+	r.Ready = append(r.Ready[:2:2], daemonLine{Time: resumed.from.Add(-time.Second), Ready: true}, r.Ready[2])
+	if v := Judge(partNamed(t, "pause"), s.p, goodServices()); v.Word != Failed {
+		t.Errorf("READY beside a frozen A: %s %q", v.Word, v.Why)
 	}
 }
 

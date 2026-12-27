@@ -324,7 +324,9 @@ var errNotSeen = errors.New("not seen in time")
 
 // Wait looks once a second until want holds: ready, delivered, or owes-N (all
 // but node N have this node's seeds). It only paces the run; the judge decides
-// from the record. A daemon that ended is no reason to wait on.
+// from the record. So each look goes into it beside those of observe: the driver
+// goes on at once after the look that satisfied it, and the stage can be over
+// before observe looks again. A daemon that ended is no reason to wait on.
 func (g Guest) Wait(ctx context.Context, part, want string) (string, error) {
 	seeds, err := readLines[Seed](filepath.Join(g.partDir(part), "seeds.jsonl"))
 	if err != nil {
@@ -336,6 +338,9 @@ func (g Guest) Wait(ctx context.Context, part, want string) (string, error) {
 			return "", fmt.Errorf("%w: %s: %w", errNotSeen, want, err)
 		}
 		s := g.look(ctx, part)
+		if err := appendLine(filepath.Join(g.partDir(part), "observe.jsonl"), s); err != nil {
+			return "", err
+		}
 		ok, err := g.holds(part, want, s, seeds)
 		if err != nil {
 			return "", err

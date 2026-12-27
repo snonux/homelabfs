@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -93,8 +95,8 @@ func seedFrame(stream record.OriginStream, n uint64) ([]byte, error) {
 	return record.EncodeNormal(r)
 }
 
-// Inspect lists every stream on this node's disk, read-only, into frames.json.
-// The daemon must have ended.
+// Inspect lists every stream on this node's disk, its own and its copies of the
+// other nodes', read-only, into frames.json. The daemon must have ended.
 func (g Guest) Inspect(ctx context.Context, part string) ([]OnDisk, error) {
 	if _, err := g.ask("daemon", "status"); err == nil {
 		return nil, errors.New("inspect: the daemon runs")
@@ -106,22 +108,65 @@ func (g Guest) Inspect(ctx context.Context, part string) ([]OnDisk, error) {
 	defer func() { _ = disk.Close() }()
 	held := []OnDisk{}
 	for origin := range Nodes {
-		streams, err := segment.OriginStreams(ctx, disk, g.uuid(g.Cluster), g.uuid(g.Volume), g.uuid(g.Nodes[origin].ID))
+		var tree segment.Backend = copies{disk}
+		if origin == g.Self {
+			tree = disk
+		}
+		streams, err := segment.OriginStreams(ctx, tree, g.uuid(g.Cluster), g.uuid(g.Volume), g.uuid(g.Nodes[origin].ID))
 		if err != nil {
 			return nil, err
 		}
 		for _, s := range streams {
-			d := newDigest()
-			err := segment.ScanOriginSource(ctx, disk, s, segment.OriginLimits{}, func(_ record.NormalRef, frame []byte) error {
-				d.add(frame)
-				return nil
-			})
-			h := OnDisk{Origin: origin, Journal: s.Journal.String(), Frames: d.n, SHA256: d.sum()}
-			if err != nil {
-				h.Err = err.Error()
-			}
-			held = append(held, h)
+			held = append(held, onDisk(ctx, tree, origin, s))
 		}
 	}
 	return held, writeJSON(filepath.Join(g.partDir(part), "frames.json"), held)
 }
+
+func onDisk(ctx context.Context, tree segment.Backend, origin int, s record.OriginStream) OnDisk {
+	d := newDigest()
+	err := segment.ScanOriginSource(ctx, tree, s, segment.OriginLimits{}, func(_ record.NormalRef, frame []byte) error {
+		d.add(frame)
+		return nil
+	})
+	h := OnDisk{Origin: origin, Journal: s.Journal.String(), Frames: d.n, SHA256: d.sum()}
+	if err != nil {
+		h.Err = err.Error()
+	}
+	return h
+}
+
+// copies reads the tree in which a node keeps the streams of others. It has the
+// form of the node's own tree, under another name (replicaBackend in
+// internal/replication/receiver). A scan opens and reads; everything else would
+// change the evidence and is refused.
+type copies struct{ segment.Backend }
+
+var errReadOnly = errors.New("inspect: the copies are only read")
+
+func (copies) path(name string) string {
+	if rest, ok := strings.CutPrefix(name, "origin-v3"); ok && (rest == "" || rest[0] == '/') {
+		return "replica-v3" + rest
+	}
+	return name
+}
+
+func (c copies) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
+	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND) != 0 {
+		return nil, errReadOnly
+	}
+	return c.Backend.Open(ctx, c.path(name), flag, perm)
+}
+
+func (c copies) Stat(ctx context.Context, name string) (vfs.Info, error) {
+	return c.Backend.Stat(ctx, c.path(name))
+}
+
+func (c copies) OpenDir(ctx context.Context, name string) (vfs.Dir, error) {
+	return c.Backend.OpenDir(ctx, c.path(name))
+}
+
+func (copies) Rename(context.Context, string, string) error     { return errReadOnly }
+func (copies) Unlink(context.Context, string) error             { return errReadOnly }
+func (copies) Mkdir(context.Context, string, fs.FileMode) error { return errReadOnly }
+func (copies) SyncDir(context.Context, string) error            { return errReadOnly }
