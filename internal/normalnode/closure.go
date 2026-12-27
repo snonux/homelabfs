@@ -222,8 +222,8 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	var planner sequencer.Planner = c.planner
 	if s.cfg.planner != nil {
 		planner = s.cfg.planner(c.planner)
-	} else if s.cfg.snapshotWrites != nil {
-		planner = clientWrites{c.planner, s.cfg.snapshotWrites}
+	} else if s.cfg.exactWrites != nil {
+		planner = clientWrites{c.planner, s.cfg.exactWrites}
 	}
 	view := publishingView{View: c.view, log: c.published}
 	if c.trust != nil {

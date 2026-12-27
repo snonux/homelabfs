@@ -8,6 +8,18 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
+// Only the ordered test origin uses the temporary handle outside a
+// client or snapshot producer. Keep the two opt-ins disjoint.
+func (c ReplicationConfig) checkOrderedPlanner() error {
+	if c.OrderedRequestSpace != nil && (!c.OrderedReplica || c.Promises == nil || c.Readiness == nil ||
+		c.Roles == nil || !c.Roles.ExactRequests || c.Roles.runs != nil || c.Roles.planner != nil ||
+		c.Carrier == nil || c.Carrier.Planner == nil || c.Client != nil || c.Takeover != nil ||
+		c.SnapshotGate || c.Checkpoints != nil || c.Delivery != nil || c.Retention != nil) {
+		return fmt.Errorf("normalnode: ordered write planning requires exact replica requests without clients, takeover, checkpoints or retention")
+	}
+	return nil
+}
+
 // Only a gated catch-up producer can opt in. Keep its observer and
 // require the independent exact comparison at the sequencer.
 func (c ReplicationConfig) checkSnapshotPlanner() error {

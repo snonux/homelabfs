@@ -320,6 +320,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 		volume, _ := fsapi.ParseUUID(c.VolumeID) // checked by loadConfig
 		clientRoles(r.Roles, s.registry.Cluster())
 		r.Roles.ExactRequests = true
+		r.OrderedRequestSpace = s.journal.Space
 		r.Carrier.Planner = normalnode.InternalPlanner(volume, r.Roles.PermissionView)
 	}
 	if r.Client != nil {
