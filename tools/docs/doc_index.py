@@ -43,17 +43,16 @@ LIVE = [
         ("README.md", "Status, architecture and quick start."),
         ("AGENTS.md", "Scope, safety, approvals and documentation rules."),
         ("docs/Direction.md", "Project direction and priorities."),
+        ("docs/Cloud-handoff.md", "First steps in a new environment: checks, VMs."),
+        ("TODO.md", "All open tasks; M1 first."),
         ("docs/Handoff-state.md", "27 Dec handoff, tests, branches and gaps."),
-        ("docs/Progress-report.md", "Observer's progress report: milestones, estimate and what is next."),
+        ("docs/Progress-report.md", "Milestones and estimate."),
         ("docs/Motivation-and-goals.md", "Why HomelabFS exists and why other filesystems do not fit."),
     ]),
     ("Use: guest access and canaries", [
         ("docs/NFS-guest-path.md", "Plan for the local NFS guest mount, its gate G1-G10 and its tasks."),
         ("docs/Trim-runbook.md", "Operator runbook: a volume full of its own history, and the off-by-default key trim (task rc5)."),
         ("docs/NFS11-result.md", "Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3."),
-        ("docs/NFS12-result.md", "Result of NFS12, the bounded open-handle cache of the NFS front end (task h55)."),
-        ("docs/NFS5-result.md", "Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855)."),
-        ("docs/NFS6-result.md", "NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955)."),
         ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
         ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
         ("docs/Canary-patterns.md", "Five representative synthetic canary workload patterns."),
@@ -258,16 +257,17 @@ FROZEN_DESIGNS = [
 # name starts with a date YYYYMMDD on or before FROZEN_ON (recursive); any
 # other pattern is a glob matched per path segment.
 HISTORY = [
+    ("docs/todo-notes/", ["docs/todo-notes/", "CLAUDE.md"], "Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)"),
     ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
      "README status entries up to 2026-12-17, moved unchanged."),
     # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
     # r5's network; r8 (live) passed.
-    # The first four NFS slices are finished; what still holds is in NFS-guest-path.md
+    # These NFS slices are finished; what still holds is in NFS-guest-path.md
     # and the specs. The PoC used the 9p guest path, removed on 2026-12-17.
     # The lab was set up once and must not be again (AGENTS.md).
     # One line for all of them keeps the index under INDEX_MAX_LINES.
-    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md", "docs/reviews/"],
-     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). "
+    ("docs/", [f"docs/NFS{n}-result.md" for n in (1, 2, 3, 4, 5, 6, 12)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md", "docs/reviews/"],
+     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). "
      "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). "
      "In `docs/reviews/`: reports of reviews."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261226-old-workspaces-pair-r1/", "docs/lab/results/20261226-old-workspaces-pair-r2/", "docs/lab/results/20261226-old-workspaces-pair-r3/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],

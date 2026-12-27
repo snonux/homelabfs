@@ -1,0 +1,392 @@
+# Open tasks
+
+> **Summary (not normative; the text below decides).** What: every open task of
+> HomelabFS, exported from the task database on 2026-12-27; from now on this
+> file is the task list. When: to choose the next piece of work. Sections: How to
+> use it, Milestone M1, Questions only Paul can answer, 1 to 5 the tasks by
+> group, Done.
+
+## How to use it
+
+- Work from the top. "Needs" names open tasks that come first; tasks without it
+  can run side by side.
+- Each task has its whole history in `docs/todo-notes/ID.md`. Read the newest
+  notes there before you start it; `docs/todo-notes/9d5.md` is long, begin at its end.
+- **lab** marks tasks whose last step only Paul's hosts can do. Everything before it
+  is done in VMs ([Start here](docs/Cloud-handoff.md)).
+- Change a task's state and next step here, in the commit that changes them. Add
+  longer notes at the end of its notes file. A finished task moves to Done.
+- A new finding gets a line on the task of its area. It becomes a task of its own
+  only if it can lose data, or if it blocks other work.
+
+## Milestone M1: three servers, one volume, one client
+
+**This comes first** (Paul, 2026-12-27: progress was too slow). Three `homelabfs`
+daemons run as normal programs from their configuration files and share one
+disposable volume:
+
+1. What a client writes through node C, it reads through node A, and the other way round.
+2. Node B stops, and both directions still work.
+3. First as three processes on one Linux machine, then in three FreeBSD VMs.
+
+A clean start with an empty volume is enough. No restart with data, no takeover,
+no trim, no snapshots. A node that cannot rejoin stays out and says so. The key
+is off by default. After M1, in this order: a kernel mount instead of the test
+client, restart with data, takeover (`ad5`), resync (`hb5`), the suite `205`.
+
+Before new work: `tools/cloud/suite.sh` on `main`, see
+[Handoff state](docs/Handoff-state.md).
+
+## Questions only Paul can answer
+
+None of them blocks M1. Do not wait for an answer; take the default.
+
+| Question | Default until then |
+|---|---|
+| How does lab work on f3 go on, now that it carries production? | No lab work. VMs instead. |
+| May transactions across volumes (`8w3`, `9w3`), moving the preferred owner (`lz3`) and the emergency mode (`lr3`, `mr3`, `rw3`, `e65`) wait for a later version? The observer suggested it on 2026-12-27. | They stay in the scope, but come last. |
+| `qc5`: is a limit of 128 VM restarts for each volume acceptable? Suggested: yes for test volumes. | The flag stays off. |
+| `cl5`: does he accept the six named losses of the repair tool? | Disposable data only. |
+
+## 1. The distributed core: M1 and what it opens
+
+### 9d5: Client reads and writes through the distributed core in the real daemon (M1, then the rest)
+
+[notes](docs/todo-notes/9d5.md)
+
+- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. No normal daemon serves a client yet. The M1 parts of 27 December (authority builder, object operations, numbered writes, carrier, receipt listener, `cmd/hfs-m1-client`) are merged with small tests only; client and listener have no direct test.
+- Next: Milestone M1 above, by the eight steps in [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume): first A's caller of `labRoute.exchange`, then the observer at C, the off-by-default key, then the run with three processes. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+
+### hb5: Resync: a node that fell behind starts from a snapshot and catches up
+
+[notes](docs/todo-notes/hb5.md)
+
+- State: Started, most slices on `main`, no caller yet.
+- Next: Before any caller: one journal for each publication or lifetime instead of one for the whole suffix (condition 2 of the review of `7783812a`); today a node that ever restarted is refused. Before the first trim: the code half of R2, see the notes.
+
+### ad5: Takeover: another node takes over when the owner fails
+
+[notes](docs/todo-notes/ad5.md) · needs `9d5`
+
+- State: Steps up to T6 step 7 on `main` as libraries and with one held node; no daemon selects a successor or asks for a fence.
+- Next: After M1: T6 step 8, the controller's log (T9), then real dispatch. C89 and C90 before the key, C91 in T9, T17. Fail closed without proof of a fence.
+
+### r15: Transactions, permissions, locks and handles in the file service
+
+[notes](docs/todo-notes/r15.md)
+
+- State: Slices up to 5c on `main`; archives of several nodes are replayed within one budget. No daemon sets `runs`.
+- Next: Repeat the race runs of the last merges, then slice 5d (publication).
+
+### 9b5: Snapshot barrier in the daemon
+
+[notes](docs/todo-notes/9b5.md)
+
+- State: Started. Coordinated captures and the refusal while held are tested; the holds are fixtures.
+- Next: Real acknowledgement by the storage, then wire it behind its off-by-default key.
+
+### 8r3: Journal retention that respects every replica, and resync of lagging ones
+
+[notes](docs/todo-notes/8r3.md) · needs `hb5`
+
+- State: Its parts are the tasks `hb5` and `rc5`.
+- Next: Close it when `hb5` is done; check its goal in the notes first.
+
+### mb5: Launch guard: a VM starts only where its volume is allowed
+
+[notes](docs/todo-notes/mb5.md)
+
+- State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
+- Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller.
+
+### lz3: Move a volume's preferred owner to the node that uses it most
+
+[notes](docs/todo-notes/lz3.md) · needs `205`
+
+- State: Not started. Five facts it needs have no source yet (branch `gap-qr3-lz3`).
+- Next: After `205`. Candidate for a later version, see Questions.
+
+### 205: Native suite: failures, recovery and durability with three real nodes
+
+**lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
+
+- State: Branch `205-native-suite` (`b018fdff`) builds, about half works in rehearsal.
+- Next: After M1: finish the driver and rehearse on three FreeBSD VMs (`tools/cloud/vm.sh`). The last step is the lab.
+
+## 2. One server: features that are built and wait for their last proof
+
+### 6m5: Start of a volume with data is slow
+
+[notes](docs/todo-notes/6m5.md)
+
+- State: Fixed on `main` (3,500 files: 16.5 s to 3.8 s).
+- Next: D2 and D3: real power cuts at a start, stop and removal, on ZFS. Branch `power-cut-start-zfs` (`563911aa`) is unfinished: a test of the shell path, the run sheet, the whole `internal/powercut` run, review; then the run in a FreeBSD VM.
+
+### 7m5: Before `remove_old_workspaces` may be set
+
+**lab** · [notes](docs/todo-notes/7m5.md)
+
+- State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged.
+- Next: D2 of `6m5`, then E6 on the real host. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
+
+### 8m5: Before `nfs_restart_after_kill` may be set
+
+**lab** · [notes](docs/todo-notes/8m5.md)
+
+- State: The "File exists" fault after a kill is fixed on `main`.
+- Next: Kill test K2: branch `mc5-kill-inside` (`9d1106c8`), adapt it to the fix, review conditions C1 to C4, then run it on a FreeBSD and a Rocky VM: at least 20 kills in each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
+
+### rc5: Trim: give back the space of the journal
+
+**lab** · [notes](docs/todo-notes/rc5.md)
+
+- State: Conditions 1 and 2 of five are met; the key stays off.
+- Next: D3 of `6m5`. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+
+### cl5: Repair tool `journal-repair-tail`
+
+[notes](docs/todo-notes/cl5.md)
+
+- State: Slices A and B on `main`. For disposable data only until Paul accepts its six named losses in writing.
+- Next: S1, S3, Z1 and a whole repair on FreeBSD's ZFS; power cuts X2, Z1, half frame and seal, clean stop. All in a VM.
+
+### qc5: Release for guest VMs (`guestVMReleased`)
+
+**lab** · [notes](docs/todo-notes/qc5.md)
+
+- State: Ten of twelve conditions met. One lab tool test failed once and never again.
+- Next: Condition 11 is a question for Paul (below); 12 is the review of the change that sets the flag.
+
+### zb5: CSI: read-only views, several volumes and workers
+
+[notes](docs/todo-notes/zb5.md)
+
+- State: All code done.
+- Next: Try it with several workers in disposable VMs, with the issue and renewal of certificates.
+
+### cw3: Adapter for the live smoke test
+
+[notes](docs/todo-notes/cw3.md)
+
+- State: Checks of saved results done and reviewed.
+- Next: Needs distributed NFS (M1), live inspection of replicas and check A6.
+
+### tr3: FreeBSD package with rc script and boot order
+
+[notes](docs/todo-notes/tr3.md) · needs `aw3`
+
+- State: Package, manifest and tests on `main`.
+- Next: Install, start, stop and upgrade it in a FreeBSD VM. Publishing it is Paul's step.
+
+### ya5: CSI acceptance K01 to K05 with disposable volumes
+
+**lab** · [notes](docs/todo-notes/ya5.md)
+
+- State: Not started; all code it needs is there.
+- Next: Write the plan and rehearse it in VMs with k3s. K02 must end blocked.
+
+### e65: Emergency mode: local writes, boot gate and controllers in the daemon
+
+[notes](docs/todo-notes/e65.md) · needs `205`
+
+- State: C1 to C5 merged, off by default.
+- Next: C6 to C9 after `205`.
+
+## 3. Later phases, each waits for the core
+
+### m15: Rolling upgrade: version negotiation and refusal of unknown formats
+
+**lab** · [notes](docs/todo-notes/m15.md) · needs `205`
+
+- State: Code done, opt-in.
+- Next: Mixed versions with three nodes (M03), after `205`; VMs will do for a first pass.
+
+### rr3: Format and protocol versions with clear rules
+
+[notes](docs/todo-notes/rr3.md) · needs `m15`
+
+- State: Its code is `m15`.
+- Next: Check its goal in the notes, close it with `m15`.
+
+### n15: Move a volume's replica to another node: wiring
+
+**lab** · [notes](docs/todo-notes/n15.md) · needs `205`
+
+- State: Not started.
+- Next: After `205`.
+
+### nr3: Admit a new node and change a replica set
+
+[notes](docs/todo-notes/nr3.md) · needs `n15`
+
+- State: Not started.
+- Next: First a short section in `docs/spec/Takeover.md` and a model, then the code; with `n15`.
+
+### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
+
+[notes](docs/todo-notes/o15.md) · needs `205`
+
+- State: Not started.
+- Next: After `205`.
+
+### pr3: Harden replication and admin access, SEC01 to SEC10
+
+[notes](docs/todo-notes/pr3.md) · needs `o15`
+
+- State: Not started.
+- Next: With `o15`.
+
+### rw3: Emergency mode: record formats
+
+[notes](docs/todo-notes/rw3.md) · needs `rr3`
+
+- State: The parts EM01 to EM06 are done.
+- Next: Reader and upgrade gates on top of `m15`.
+
+### lr3: Emergency mode: switch it on when most nodes are gone
+
+[notes](docs/todo-notes/lr3.md) · needs `rw3`
+
+- State: Not started as a command.
+- Next: After `rw3`. Never without proof of a fence, never by itself.
+
+### mr3: Emergency mode: let nodes back in and leave it
+
+[notes](docs/todo-notes/mr3.md) · needs `lr3`
+
+- State: Not started.
+- Next: After `lr3`.
+
+### 8w3: Transactions across volumes
+
+[notes](docs/todo-notes/8w3.md) · needs `r15`
+
+- State: Not started.
+- Next: After `r15`. Candidate for a later version, see Questions.
+
+### u15: Transaction tests on real FUSE with several mounts
+
+**lab** · [notes](docs/todo-notes/u15.md) · needs `r15`
+
+- State: Not started.
+- Next: After `r15`; Linux first (CI or a VM), then FreeBSD.
+
+### 9w3: Suite for transactions and aliases over several mounts
+
+[notes](docs/todo-notes/9w3.md) · needs `8w3`, `u15`
+
+- State: Not started.
+- Next: After `8w3` and `u15`.
+
+### or3: Snapshot from outside: barrier, checked restore, rollback
+
+[notes](docs/todo-notes/or3.md) · needs `8r3`
+
+- State: Not started; its base is `9b5`.
+- Next: After `8r3`.
+
+### nv3: Snapshot, restore and recovery bundle for the canary
+
+[notes](docs/todo-notes/nv3.md) · needs `or3`, `tr3`
+
+- State: Not started.
+- Next: After `or3` and `tr3`.
+
+### lv3: Fencing, for test targets only
+
+[notes](docs/todo-notes/lv3.md) · needs `mb5`
+
+- State: Not started; its broker is `mb5`.
+- Next: After `mb5`.
+
+### mv3: Power-off and start of the whole cluster in order
+
+[notes](docs/todo-notes/mv3.md) · needs `lv3`, `tr3`
+
+- State: Not started.
+- Next: After `lv3` and `tr3`; three VMs will do for the harness.
+
+### ov3: Scripts for canary deployment, fencing, power and restore
+
+[notes](docs/todo-notes/ov3.md) · needs `cw3`, `lv3`, `lz3`, `mv3`, `nv3`
+
+- State: Not started.
+- Next: After the five tasks it needs.
+
+## 4. Runs in Paul's lab
+
+### br3: Replication with fixed owners
+
+**lab** · [notes](docs/todo-notes/br3.md) · needs `8r3`
+
+- State: Not started.
+- Next: After `8r3`. Rehearse on three VMs.
+
+### jr3: Protocol and recovery suites
+
+**lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
+
+- State: Not started.
+- Next: After `br3` and `205`.
+
+### aw3: Transactions
+
+**lab** · [notes](docs/todo-notes/aw3.md) · needs `9w3`, `jr3`
+
+- State: Not started.
+- Next: After `9w3` and `jr3`.
+
+### cb5: Snapshot barrier S01 and S02
+
+**lab** · [notes](docs/todo-notes/cb5.md)
+
+- State: Not started.
+- Next: After `9b5`; first in VMs.
+
+### sr3: Emergency, membership, snapshot, security and operations
+
+**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `lz3`, `mr3`, `nr3`, `or3`, `pr3`, `rr3`
+
+- State: Not started.
+- Next: After the tasks it needs.
+
+### zk5: First canary on f3 with Rocky, 24 hours, synthetic data
+
+**lab** · [notes](docs/todo-notes/zk5.md)
+
+- State: All code done; the one-hour rehearsal passed on an older commit.
+- Next: At the very end, when all code is complete: final commit, full suite, one-hour rehearsal again. Only Paul starts the 24 hours.
+
+### pv3: Later canary with fencing, power, restore and takeover
+
+**lab** · [notes](docs/todo-notes/pv3.md) · needs `lz3`, `ov3`, `sr3`, `zk5`
+
+- State: Not started.
+- Next: Last of all runs.
+
+## 5. Closing
+
+### mz3: Check that every finding of the audit of 30 October is repaired
+
+[notes](docs/todo-notes/mz3.md) · needs `lz3`
+
+- State: Not started.
+- Next: Go through [the review](docs/reviews/20261030-multiwriter-review.md) finding by finding against the final code.
+
+### nz3: Set the audit marker after `mz3`
+
+[notes](docs/todo-notes/nz3.md) · needs `mz3`
+
+- State: Not started.
+- Next: Start tag `audit/2026-10-30`; ask Paul before the tag is pushed.
+
+### u35: Reminder for Paul: undo the temporary hold of package updates
+
+**lab** · [notes](docs/todo-notes/u35.md)
+
+- State: Waits for the end of the project.
+- Next: Only Paul can do it, in his own configuration repository; the reminder also stays in his task list.
+
+## Done
+
+766 tasks were finished before 2026-12-27; the Git history and `docs/` have their results.

@@ -6,17 +6,16 @@
 - [README.md](../README.md) (S): Status, architecture and quick start.
 - [AGENTS.md](../AGENTS.md) (S): Scope, safety, approvals and documentation rules.
 - [docs/Direction.md](Direction.md) (M): Project direction and priorities.
+- [docs/Cloud-handoff.md](Cloud-handoff.md) (S): First steps in a new environment: checks, VMs.
+- [TODO.md](../TODO.md) (M): All open tasks; M1 first.
 - [docs/Handoff-state.md](Handoff-state.md) (S): 27 Dec handoff, tests, branches and gaps.
-- [docs/Progress-report.md](Progress-report.md) (M): Observer's progress report: milestones, estimate and what is next.
+- [docs/Progress-report.md](Progress-report.md) (M): Milestones and estimate.
 - [docs/Motivation-and-goals.md](Motivation-and-goals.md) (S): Why HomelabFS exists and why other filesystems do not fit.
 
 ## Use: guest access and canaries
 - [docs/NFS-guest-path.md](NFS-guest-path.md) (M): Plan for the local NFS guest mount, its gate G1-G10 and its tasks.
 - [docs/Trim-runbook.md](Trim-runbook.md) (M): Operator runbook: a volume full of its own history, and the off-by-default key trim (task rc5).
 - [docs/NFS11-result.md](NFS11-result.md) (M): Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3.
-- [docs/NFS12-result.md](NFS12-result.md) (S): Result of NFS12, the bounded open-handle cache of the NFS front end (task h55).
-- [docs/NFS5-result.md](NFS5-result.md) (M): Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855).
-- [docs/NFS6-result.md](NFS6-result.md) (M): NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955).
 - [docs/Kubernetes-and-migration.md](Kubernetes-and-migration.md) (S): Canary volume publication on k3s, pod placement and scope limits.
 - [docs/Filesystem-semantics.md](Filesystem-semantics.md) (S): File operations, permissions and f3s workload compatibility.
 - [docs/Canary-patterns.md](Canary-patterns.md) (M): Five representative synthetic canary workload patterns.
@@ -193,8 +192,9 @@
 ## History: do not load unless needed
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
+- [docs/todo-notes/](todo-notes/) (49 files): Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/](./) (15 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
+- [docs/](./) (18 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
 - [docs/lab/results/](lab/results/) (194 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
