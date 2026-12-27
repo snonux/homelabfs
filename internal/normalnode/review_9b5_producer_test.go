@@ -176,15 +176,15 @@ func TestReviewDrainTakesBackAnEndedSession(t *testing.T) {
 	session := g.sessions[[2]int{roleA, roleC}]
 	q, p := reviewClaim(g, "queued")
 	cl.serial.mu.Lock() // a step of A runs
-	entered := make(chan error, 1)
+	ended := make(chan struct{})
 	leaveStep(t, g.gate, g.id) // the gate is closed, its drain step waits
-	go func() { g.a.CloseSession(session); entered <- nil }()
+	go func() { g.a.CloseSession(session); close(ended) }()
 	if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: w.nodes[roleC].launch, Session: session, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond) // the session is noted as ended without the stream lock
 	cl.serial.mu.Unlock()
-	<-entered
+	<-ended
 	g.a.StopSnapshots()
 	if err := g.gate.Close(t.Context(), g.id); err != nil {
 		t.Fatal(err)
