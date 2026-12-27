@@ -210,7 +210,13 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      - A's `Keep` puts the same records on B's disk too, before it returns, or A's disk is
        again the only one. B does not keep what it read itself: from other evidence that can
        be another place, and of two the lower one stands without an error;
-     - the evidence has the records of every store that can be read;
+     - the evidence has the records of every store that ever got some, joined by
+       `keepstore.Join`. A store counts like the sealed disk of its node: if it cannot be
+       read, the recovery waits. Left out, it can have the place of a recovery that was cut
+       between the two stores, and the next one reads another history. `Join` refuses two
+       different places for one authority; `Recover` alone takes the lower one;
+     - an install whose look began before a later look is refused (`errOldLook`): the later
+       one may have kept the place where the earlier authority ended;
      - `ErrFull` (4096 records, 256 MiB) ends the takeovers until a
        trim below a start (part 11) can remove records.
 

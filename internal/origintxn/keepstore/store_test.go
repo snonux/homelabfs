@@ -317,6 +317,26 @@ func TestLimitsAndBadRecordsWriteNothing(t *testing.T) {
 	}
 }
 
+func TestJoinOfStores(t *testing.T) {
+	want := evidence()
+	nine := uint64(9)
+	want[2].EndsAt = &nine // a recovery ends an authority at one place
+	got, err := Join(want[:2], want, nil, want[1:])
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("joined %+v: %v", got, err)
+	}
+	other := want[3]
+	ten := uint64(10)
+	other.EndsAt = &ten
+	if _, err := Join(want, []origintxn.Equivalent{other}); !errors.Is(err, ErrDiffer) {
+		t.Fatalf("another place: %v", err)
+	}
+	other.Authority = record.Hash{8}
+	if _, err := Join(want, []origintxn.Equivalent{other}); err != nil {
+		t.Fatalf("a place of another authority: %v", err)
+	}
+}
+
 func TestKeepsOnARealDisk(t *testing.T) {
 	root, err := vfs.NewOS(t.Context(), t.TempDir())
 	if err != nil {

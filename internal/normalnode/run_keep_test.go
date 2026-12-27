@@ -126,10 +126,15 @@ func TestLivesOverKeptEvidence(t *testing.T) {
 					if err != nil {
 						return e, err
 					}
-					e.Copies = slices.Clone(w.sealed)
+					var kept [][]origintxn.Equivalent
 					for _, i := range stores {
-						e.Copies = append(e.Copies, readKept(t, disks[i])...)
+						kept = append(kept, readKept(t, disks[i]))
 					}
+					joined, err := keepstore.Join(kept...)
+					if err != nil {
+						return e, err
+					}
+					e.Copies = append(slices.Clone(w.sealed), joined...)
 					e.Keep = func(ctx context.Context, c []origintxn.Equivalent) error {
 						if role != roleA {
 							t.Error("B keeps by itself")

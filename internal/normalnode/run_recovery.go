@@ -41,7 +41,9 @@ type runEvidence struct {
 	// unless Copies replace it (origintxn.RecoverInput).
 	Disks []sealedDisk
 	// Copies are what the memory holders that still live had sealed (KeptPartners.Seal),
-	// and what an earlier recovery kept.
+	// and what an earlier recovery kept: the stores of all nodes that ever got records,
+	// joined by keepstore.Join. A store that cannot be read is no empty one: without it the
+	// evidence is not whole, and there is an error instead.
 	Copies []origintxn.Equivalent
 	// Ended are the launches that are positively ended.
 	Ended []record.Launch
@@ -198,7 +200,8 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 	r.authority, r.reads, r.confirmed = nil, nil, nil
 	r.auth.Uninstall()
 	r.resetRolesLocked(record.Hash{})
-	look := runLook{generation: r.generation} // behind the release: nothing writes from here on
+	r.looks++
+	look := runLook{generation: r.generation, number: r.looks} // behind the release: nothing writes from here on
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	var err error
@@ -214,12 +217,18 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 type runLook struct {
 	begins     *runStart
 	generation uint64
+	number     uint64 // Replication.looks
 }
 
 // stillHoldsLocked compares the look with what was installed since, under the lock of the
 // Replication, where the install goes on (E2 of the review of 4d-4d). The look read the
 // disk without the lock. Roles that were installed since may have written behind it, and
 // answered clients: a history without that would lose it, and no error would say so.
+//
+// A look that began later refuses too, also if its install has not come to the lock yet. It
+// may have kept the place where this authority ended for it (runEvidence.Keep). If this one
+// were installed then and answered a client, that place would refuse the later authority for
+// good.
 //
 // Every install that gets the lock makes a new generation, so the same generation means
 // that the node had no roles in between. If the very same authority is installed now, by a
@@ -230,7 +239,7 @@ func (l runLook) stillHoldsLocked(r *Replication, hash record.Hash) (*runStart, 
 	switch {
 	case r.authority != nil && r.hash == hash:
 		return nil, nil
-	case l.begins != nil && l.generation == r.generation:
+	case l.begins != nil && l.generation == r.generation && l.number == r.looks:
 		return l.begins, nil
 	}
 	return nil, fmt.Errorf("normalnode: %w. Nothing was changed: what is installed now stays. Install this authority again, and its look is new", errOldLook)

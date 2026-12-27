@@ -42,6 +42,9 @@ var (
 	// contract": a sync that failed is not forgotten by the next one.
 	ErrUncertain = errors.New("the kept recovery evidence is uncertain until it is opened again")
 
+	// ErrDiffer refuses stores that hold different places for one authority.
+	ErrDiffer = errors.New("two recoveries kept different ends of one authority")
+
 	errClosed = errors.New("the store of recovery evidence is closed")
 )
 

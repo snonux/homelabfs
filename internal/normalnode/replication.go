@@ -160,6 +160,7 @@ type Replication struct {
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
 	generation uint64
+	looks      uint64        // of beginRuns; a later one ends every earlier one (runLook)
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh       bool          // sessions with every admitted node (joinMesh)
 	clients    bool          // the client path runs (startClient)
