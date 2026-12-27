@@ -156,8 +156,10 @@ func TestAFullLogKeepsTheReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := filepath.Join(j.Dir, "daemon.log")
-	if at, err := filepath.EvalSymlinks(log); err != nil || filepath.Dir(at) != filepath.Dir(filepath.Dir(j.Dir)) {
-		t.Fatalf("the log is at %s: %v", at, err)
+	for _, name := range []string{log, filepath.Join(j.Dir, "control")} {
+		if at, err := filepath.EvalSymlinks(name); err != nil || filepath.Dir(at) != filepath.Dir(filepath.Dir(j.Dir)) {
+			t.Fatalf("%s is at %s: %v", name, at, err)
+		}
 	}
 	if err := errors.Join(os.Remove(log), os.Symlink("/dev/full", log), os.WriteFile(daemonConfig(j.Dir), []byte("{"), 0o600)); err != nil {
 		t.Fatal(err)

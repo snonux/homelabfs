@@ -160,6 +160,7 @@ startverify() {
 	# A round of the removal may have left it full.
 	zfs set quota=none "$SET/starts/c$1"
 	zfs snapshot "$SET/starts/c$1@r$2"
+	zfs snapshot "$SET/starts@c$1-r$2" # the daemon's log and control_dir, which lie beside it
 	"$TOOL" verify -round "$ROOT/rs$1-$2.json" -acks "$ROOT/acks-s$1-$2.json" -drop-clean-frames
 }
 left() {

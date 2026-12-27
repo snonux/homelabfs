@@ -645,10 +645,10 @@ func initStart(ctx context.Context, round int, j Job) error {
 	if j.Start.removes() {
 		keys["remove_old_workspaces"] = true
 	}
-	if err := initDaemonWith(ctx, j.Dir, startBudget, keys); err != nil {
+	if err := initDaemonWith(ctx, j.Dir, beside(j.Dir, "control"), startBudget, keys); err != nil {
 		return err
 	}
-	if err := os.Symlink(logBeside(j.Dir), filepath.Join(j.Dir, "daemon.log")); err != nil {
+	if err := os.Symlink(beside(j.Dir, "log"), filepath.Join(j.Dir, "daemon.log")); err != nil {
 		return err
 	}
 	p := *j.Start
@@ -675,9 +675,11 @@ func initStart(ctx context.Context, round int, j Job) error {
 	return runDaemon(j.Dir, func(d *served) error { return s.tail(j, d, tail) })
 }
 
-// logBeside is where the daemon's log lies: outside the dataset whose quota a round lowers. On that
-// one the log ended where the daemon met the quota, and why it was refused was lost (run r3).
-func logBeside(dir string) string { return filepath.Dir(dir) + ".log" }
+// beside is where the daemon's log and its control_dir lie: outside the dataset whose quota a round
+// lowers, as the lab guests have a dataset for the control_dir too. On that one the log ended where the
+// daemon met the quota, and why it was refused was lost (run r3); and the daemon found no room for its
+// admin socket, so the start was refused before the removal, which the round had to cut, began (r5).
+func beside(dir, what string) string { return filepath.Dir(dir) + "." + what }
 
 // runDaemon runs a daemon without trim for use, and stops it cleanly.
 func runDaemon(dir string, use func(*served) error) error {

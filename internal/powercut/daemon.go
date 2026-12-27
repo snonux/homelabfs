@@ -71,11 +71,12 @@ func daemonVolume(dir string) string { return filepath.Join(dir, "volume") }
 
 // initDaemon makes node, configuration and volume with the daemon's own commands.
 func initDaemon(ctx context.Context, dir string) error {
-	return initDaemonWith(ctx, dir, daemonBudget, map[string]any{"trim": true})
+	return initDaemonWith(ctx, dir, filepath.Join(dir, "control"), daemonBudget, map[string]any{"trim": true})
 }
 
-// initDaemonWith is initDaemon with another budget and other keys.
-func initDaemonWith(ctx context.Context, dir string, budget int, keys map[string]any) error {
+// initDaemonWith is initDaemon with another budget and other keys. control is the daemon's
+// control_dir; if it is not in dir, a link there leads to it.
+func initDaemonWith(ctx context.Context, dir, control string, budget int, keys map[string]any) error {
 	env, err := daemonHere()
 	if err != nil {
 		return err
@@ -83,7 +84,12 @@ func initDaemonWith(ctx context.Context, dir string, budget int, keys map[string
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
-	out, err := env.run(ctx, "node-init", "--control", filepath.Join(dir, "control"))
+	if inside := filepath.Join(dir, "control"); inside != control {
+		if err := os.Symlink(control, inside); err != nil {
+			return err
+		}
+	}
+	out, err := env.run(ctx, "node-init", "--control", control)
 	if err != nil {
 		return err
 	}
@@ -97,7 +103,7 @@ func initDaemonWith(ctx context.Context, dir string, budget int, keys map[string
 	_, _ = rand.Read(id[:])
 	id[6], id[8] = id[6]&15|64, id[8]&63|128
 	config := map[string]any{"format_version": 1, "node_id": node.ID, "volume_id": fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
-		"control_dir": filepath.Join(dir, "control"), "volume_dir": daemonVolume(dir), "mountpoint": filepath.Join(dir, "mount"),
+		"control_dir": control, "volume_dir": daemonVolume(dir), "mountpoint": filepath.Join(dir, "mount"),
 		"nfs_listen": env.listen, "nfs_client": env.client, "nfs_logical_bytes": budget}
 	maps.Copy(config, keys)
 	if err := WriteJSON(daemonConfig(dir), config); err != nil {

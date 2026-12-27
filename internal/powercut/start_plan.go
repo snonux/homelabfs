@@ -139,7 +139,8 @@ func startPlanOf(c, n int, past []Stretch) (p StartPlan, point string) {
 	case startRemoval:
 		point, p.Part, files = pointRemoval, (n-1)*7%12*8, someFiles
 		if n%2 == 0 {
-			p.Quota, p.Slack = quotaRemoval, []int64{0, 128 << 10, 512 << 10}[n/4%3]
+			// 64 KiB, so that the quota refuses the first step too.
+			p.Quota, p.Slack = quotaRemoval, []int64{0, 64 << 10, 0}[n/4%3]
 			if n%4 == 0 {
 				p.Quota, p.Slack = quotaReplay, []int64{4 << 20, 256 << 10, 1 << 20}[n/4%3]
 			}

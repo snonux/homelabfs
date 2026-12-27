@@ -299,10 +299,10 @@ class VM(unittest.TestCase):
         self.assertEqual(first, [{'mode': 'base', 'n': 80}, {'mode': 'change', 'n': 4}])
         self.assertEqual(second, first + [{'mode': 'make', 'n': 5}, {'mode': 'change', 'n': 4}])
         # One dataset for a case, and only that of the counter-test takes syncs for nothing.
-        zfs = [c.replace('hfsdata0/pc-%s/' % RUN, '') for c in self.calls('zfs-calls') if 'starts/' in c]
-        self.assertEqual(zfs, ['zfs create -p -o sync=disabled starts/c6', 'zfs set quota=none starts/c6', 'zfs snapshot starts/c6@r01',
-                               'zfs create -p -o sync=standard starts/c2', 'zfs set quota=none starts/c2', 'zfs snapshot starts/c2@r01',
-                               'zfs set quota=none starts/c2', 'zfs snapshot starts/c2@r02'])
+        zfs = [c.replace('hfsdata0/pc-%s/' % RUN, '') for c in self.calls('zfs-calls') if 'starts/' in c or 'starts@' in c]
+        self.assertEqual(zfs, ['zfs create -p -o sync=disabled starts/c6', 'zfs set quota=none starts/c6', 'zfs snapshot starts/c6@r01', 'zfs snapshot starts@c6-r01',
+                               'zfs create -p -o sync=standard starts/c2', 'zfs set quota=none starts/c2', 'zfs snapshot starts/c2@r01', 'zfs snapshot starts@c2-r01',
+                               'zfs set quota=none starts/c2', 'zfs snapshot starts/c2@r02', 'zfs snapshot starts@c2-r02'])
         self.assertEqual(self.calls('addresses'), ['lo0 10.254.254.1', 'lo0 10.254.254.2'])
         self.assertIn('  homelabfs.freebsd\n', (self.t / 'e/plan.sha256sums').read_text())
         cuts = [json.loads((self.t / ('e/start-2/cut-0%d/cut.json' % n)).read_text()) for n in (1, 2)]
