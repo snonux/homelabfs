@@ -181,7 +181,7 @@ python3 tools/lab/restart-pair-drive.py --run restart-pair-20261226-r3 --freebsd
     --read-again docs/lab/results/20261226-restart-pair-r3 --evidence /tmp/pair-r3-again
 ```
 
-The checkout must have the plan that the run had: for `r3` and all before 2026-12-27 that is commit `2f2889d7`. It copies the evidence and makes each `*.calls` anew; `read-again.txt` has the hashes of the tools that did it. **`r3` stopped at "k2-147-wire: no reading dropped"**: the turn looked before `tcpdump`'s last words had come. The
+The checkout must have the plan that the run had: for `r3` and all before 2026-12-27 that is commit `2f2889d7`, as for `r1` to `r3` of that day. It copies the evidence and makes each `*.calls` anew; `read-again.txt` has the hashes of the tools that did it. **`r3` stopped at "k2-147-wire: no reading dropped"**: the turn looked before `tcpdump`'s last words had come. The
 same command asks for that number and keeps it in `k2-147-wire.dropped`. By hand: `F dropped $N k2-144-arm`, with the label of the `arm` before that `wire`; its answer is the whole content of that file.
 **A copy of the run's folder in the VM takes the captures along,** with hardware addresses and names: never into the repository.
 
