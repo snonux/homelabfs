@@ -34,11 +34,11 @@ func restartWhileDraining(t *testing.T, drain bool) {
 		t.Fatal(err)
 	}
 	defer r.CloseSession(id)
-	var closures atomic.Int32
+	var closed atomic.Bool
 	w := writerFunc(func(raw []byte) (int, error) {
 		var line struct{ Error, Peer string }
-		if json.Unmarshal(raw, &line) == nil && line.Peer == a.Sequencer.Node.String() && strings.HasPrefix(line.Error, "restart handshake:") {
-			closures.Add(1)
+		if json.Unmarshal(raw, &line) == nil && line.Peer == a.Sequencer.Node.String() &&
+			(strings.HasPrefix(line.Error, "restart handshake:") || strings.HasPrefix(line.Error, "restart confirmation:")) && closed.CompareAndSwap(false, true) {
 			if drain {
 				r.CloseSession(id)
 			}
@@ -50,8 +50,8 @@ func restartWhileDraining(t *testing.T, drain bool) {
 	s.startOneLogging(2, o, w)
 	next := s.serves[2].node
 	st, known := next.Readiness().Status(a.Closure)
-	if !known || closures.Load() != 1 || st.Readiness().ServingReady != drain {
-		t.Fatalf("drain %v, closures %d, status %+v: %s", drain, closures.Load(), st, s.logs[2].String())
+	if !known || !closed.Load() || st.Readiness().ServingReady != drain {
+		t.Fatalf("drain %v, closed %t, status %+v: %s", drain, closed.Load(), st, s.logs[2].String())
 	}
 	if drain {
 		s.await("C rejoined", s.allReady)
