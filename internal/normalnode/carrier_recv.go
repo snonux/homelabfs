@@ -21,7 +21,7 @@ import (
 // session is refused, so a link holds what it reads until Open returned (as
 // a socket reader started after Open does).
 func (s *SessionCarrier) Deliver(class transport.Class, wire []byte) error {
-	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, runtimeCapability)
+	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, s.capability())
 	if err != nil {
 		return err
 	}
@@ -146,6 +146,9 @@ func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
 	}
 	if err := s.repl.auth.Check(l.peer, m.frame, transport.Incoming); err != nil {
 		return fmt.Errorf("normalnode: inbound refused: %w", err)
+	}
+	if m.frame.Kind == transport.Frontend {
+		return s.lab.receive(l, m.frame)
 	}
 	if m.frame.Kind == transport.NormalControl {
 		return s.control(ctx, *l, m.frame.Body)

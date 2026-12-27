@@ -136,7 +136,7 @@ func (s *SessionCarrier) readSocket(c *transport.Conn) error {
 		if err != nil {
 			return err
 		}
-		wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
+		wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, s.capability())
 		if err == nil {
 			err = s.Deliver(class, wire)
 		}

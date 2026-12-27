@@ -66,6 +66,7 @@ type binding struct {
 	declared, ready       bool
 	transactions          bool // negotiated with the transaction feature
 	order                 bool // negotiated with the one order's
+	frontend              bool // negotiated with the uncached lab frontend
 }
 
 // Authorizer is a concurrency-safe normal-role transport.Authorizer and
@@ -89,6 +90,9 @@ type Authorizer struct {
 	snapshots bool
 	// barriers admits remote client sync under A as memory recipient.
 	barriers bool
+	// A replacement session may never carry an earlier queued call.
+	frontend      bool
+	boundFrontend fsapi.UUID
 	// placement admits outgoing PlacementSummary and all PlacementAck frames
 	// (W6, q15); false by default.
 	placement bool
@@ -170,6 +174,11 @@ func (a *Authorizer) AdmitOneOrder() {
 }
 
 func (a *Authorizer) capabilityLocked() transport.NormalCapability {
+	if a.frontend {
+		c := runtimeCapability
+		c.Features = transport.FrontendFeatures
+		return c
+	}
 	if a.order {
 		return orderCapability
 	}
@@ -199,6 +208,10 @@ func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	defer a.mu.Unlock()
 	if err := a.closedLocked(auth); err != nil {
 		return err
+	}
+	if a.frontend && (a.boundFrontend.Valid() || len(auth.Admitted) != 3 || len(auth.Volumes) != 1 ||
+		!slices.Equal(auth.Admitted, auth.Volumes[0].Replicas)) {
+		return fmt.Errorf("lab frontend requires one fresh authority with three replicas")
 	}
 	a.auth = &installed{auth, h}
 	a.sessions = map[fsapi.UUID]*binding{}
@@ -327,7 +340,7 @@ func memoryFor(in *installed, o record.Launch) record.Launch {
 }
 
 // Advertise returns the exact runtime HFSNCAP descriptor (features 3, or 7
-// or 15 after the switches of r15). Without installed authority nothing is
+// or 15 for transactions, or 67 in the lab). Without installed authority nothing is
 // offered.
 func (a *Authorizer) Advertise() ([]byte, error) {
 	a.mu.Lock()
@@ -392,6 +405,8 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return fmt.Errorf("no installed normal authority")
 	case peer.Cluster != a.auth.authority.Cluster || !session.Valid():
 		return fmt.Errorf("foreign cluster or invalid session")
+	case a.boundFrontend == peer.Node || a.frontend && a.transactions:
+		return fmt.Errorf("lab frontend has no replacement session or transaction mode")
 	case a.admitted(a.local) == 0 || l.Node == a.local.Node:
 		return fmt.Errorf("local launch not admitted by installed authority")
 	case a.admitted(l) == 0:
@@ -402,7 +417,7 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return nil // the same launch repeats an undeclared session's binding
 	}
 	a.dropNodeLocked(l.Node)
-	a.sessions[session] = &binding{peer: l, transactions: a.transactions, order: a.order}
+	a.sessions[session] = &binding{peer: l, transactions: a.transactions, order: a.order, frontend: a.frontend}
 	return nil
 }
 
@@ -430,6 +445,9 @@ func (a *Authorizer) MarkReady(session fsapi.UUID) error {
 	b := a.sessions[session]
 	if b == nil || !b.declared {
 		return fmt.Errorf("session has no declared manifests")
+	}
+	if b.frontend && frontendPair(a.auth.authority, a.local, b.peer) {
+		a.boundFrontend = b.peer.Node
 	}
 	b.ready = true
 	return nil

@@ -170,6 +170,13 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if k.barriers {
 		n.repl.auth.AdmitClientBarriers()
 	}
+	if k.lab != nil {
+		if err := n.repl.auth.AdmitLabFrontend(); err != nil {
+			k.halt()
+			k.cancel()
+			return c, err
+		}
+	}
 	roles.boundRoomWait = c.Client.BoundRoomWait
 	roles.isolateRetries = c.Client.IsolateDispatchRetries
 	roles.room = newDiskRoom(c.Client.Space, l)
@@ -190,6 +197,9 @@ func (n *Node) startClient() {
 	}
 	k.carrier = n.carrier
 	k.carrier.limit = k.holder
+	if k.lab != nil {
+		k.startLab()
+	}
 	n.repl.mu.Lock()
 	n.repl.clients = true // A serves the other origins without B
 	n.repl.mu.Unlock()

@@ -101,7 +101,7 @@ func (l *memLink) Connection(class transport.Class) (fsapi.UUID, error) {
 }
 
 func (l *memLink) Send(ctx context.Context, class transport.Class, wire []byte) error {
-	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, runtimeCapability)
+	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, l.net.carriers[l.from].capability())
 	if err != nil {
 		return err
 	}
