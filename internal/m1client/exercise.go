@@ -27,7 +27,7 @@ func Exercise(a, c Stream, volume fsapi.UUID, out io.Writer, pause func() error)
 		}
 	}
 	if first.root != second.root {
-		return errors.New("A and C mounted different roots")
+		return errors.New("the roots of A and C differ")
 	}
 	// No observation of an empty baseline. The first NFS operation
 	// publishes the file. Keep its identity solely to check fresh LOOKUPs.
