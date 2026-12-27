@@ -27,7 +27,8 @@ Where the two differ, this part decides. All else in part 3 stands.
 2. **All else of A goes on** under its rights: acceptance, selection, publication, the repeats, answers and reads. A slot that has its grant so comes to its end. A request without a grant waits or hears `Unavailable`, never that it is done.
 3. **The answer comes when A's own open slot has ended too.** A step that is granting when the stop comes ends first. If the slot at the head is then one of A's own, A answers after it is published or resolved, not before: `I7` asks another origin only, and a move has no `L2`. So the answer names the [issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier) by the rules there, and at most a head slot of another origin. After a grant with an uncertain end there is no frontier and no answer. Only a restart of A ends that, and so the crash path.
 4. **b is fixed when nothing is open:** every granted slot is published or resolved. No slot is published under the old authority after b.
-5. **The controller checks that.** It takes no b below the issued frontier, unless `I7` proved that the slots between have no effect. Without this check a write that A acknowledged after its answer would be missing on D and in the successor's base, and its serial could be given out again.
+5. **The controller checks that.** The highest serial over the cuts of all member volumes must be the issued frontier (slots are numbered over the whole closure, so the other cuts are lower), unless `I7` proved that the slots between have no effect. Without this check a write that A acknowledged after its answer would be missing on D and in the successor's base, and its serial could be given out again.
+   **Rules 3 and 5 are for `PLACEMENT` and `ADMIT`, a re-install included, and not for `PARTNER`.** There B can be lost with a slot of A's own open, which is published only at the `V1` of `PARTNER`. An A that waited for it would wait for ever. It answers with that head, and `L2` settles it, as [part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b) says.
 6. **The old rights end at `I8`,** when A keeps the promise: its floor closes the old authority, with reads and choices. From there until A has installed the successor (`I3`) and `V1` has come, the volume answers nobody. This is the pause that users notice. In an attempt that goes well nothing slow stands in it, for `P1` and `P2` are over by then.
    **If B is lost in it, the pause is long:** `PARTNER` copies the history to a new B before its own `I6`, and it counts on an A that serves meanwhile ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)). This A does not, and its normal sessions are over. No text says yet over which session the new B is filled then (N5).
 7. **`V1` lifts no stop.** The stop belongs to the authority that the message of `I6` names, and ends with it. The successor has [rights of its own](14-the-rights-of-a-serving-node.md#the-rights-are-made-at-the-install), made at its install, and `V1` lets A grant under them. That holds for a re-install too: same R and S, but another authority. So a late message of an attempt that is over can neither lift a stop nor shut the gate of the successor.
@@ -50,7 +51,7 @@ Where the two differ, this part decides. All else in part 3 stands.
 What can only fail later must be known before it, or a healthy volume stops:
 
 - **A has published a slot of every member volume under the present authority.** The records of a move ([kinds 28 and 29](../Normal-format/03-placement-and-transaction-kinds.md#placement-transition-kinds-28-and-29-em20-addendum)) want a frontier of 1 or more and a cut of the predecessor itself. Right after an admission, a move or a re-install there is none until somebody writes. The review saw a move right after an admission stop past its `I6`, and the re-install refused too. So the attempt ends before the INTENT with `volume-without-slot`. Once it holds it stays true for this authority. A later version of the records may allow 0 and an older cut.
-- **The policy revision is still that of the reservation.** `I4` commits under no other. **Any** change of the policy during a move stops it, also one about another node. Past the INTENT such a change is `NEEDS_OPERATOR(policy-changed)`, which names the re-install, and not a wait.
+- **The policy revision is still that of the reservation.** `I4` commits under no other. **Any** change of the policy during a move stops it, also one about another node. From the INTENT until `I4` has committed such a change is `NEEDS_OPERATOR(policy-changed)`, which names the re-install, and not a wait. The controller first reads whether `I4` did commit: after it a change of the policy holds back nothing.
 - A and B run in the launches that the authority names, as before.
 
 ## Who runs the attempt
@@ -72,7 +73,7 @@ What can only fail later must be known before it, or a healthy volume stops:
 | after `I4` | the new one | with D, without X; X still has its bytes |
 | `I4` unknown | what a linearizable read of `activations/<volume>` says | as above |
 
-**Once a crash attempt has the reservation, the older `I4` cannot commit** (it compares the reservation). Before that it can, also after the crash attempt's `D1`: a reservation does not compare `activations/<volume>`. So that attempt can hold the closure with a predecessor that is already replaced. **`D5` therefore reads the activation again,** and another predecessor than at `D1` ends the attempt before `D3`. `placement` does so; for a takeover [part 6](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) asks only for the same members, and the comparison belongs to T9.
+**Once a crash attempt has the reservation, the older `I4` cannot commit** (it compares the reservation). Before that it can, also after the crash attempt's `D1`: a reservation does not compare `activations/<volume>`. So that attempt can hold the closure with a predecessor that is already replaced. **`D5` therefore reads the activation again,** and another predecessor than at `D1` ends the attempt. `placement` does so. For a takeover [part 6](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) asks only for the same members, and `D5` comes after `D3` and `D4`, so a stop may have gone out for nothing. There T9 should read the activation once more between `D2` and `D3`; `D5` stays the check before `C1`.
 
 ## Between `I3` and `I4`
 
@@ -89,7 +90,8 @@ A takeover of its own meets the same if its second attempt comes between `I3` an
 
 `I3` is needed at A, B and D only, so that one node that is away does not hold A up. But a node that runs on under the old authority is refused by A, and nothing makes it restart: its clients would stay stopped while all nodes are well.
 
-- **The offer of `I3` is repeated** until each node of S' has installed the successor or has another launch, also after `V1`. The controller's status names who has not. After a restart of A the crash path installs at them anyway.
+- **The offer of `I3` is repeated** until each node of S' has installed the successor or has another launch, also after `V1`. The controller's status names who has not.
+- **If A is lost before that, the crash path is stuck today.** It names the new authority as predecessor and needs the answers of the node that was left behind (C, say) to `C1`, `C2` and `S1`. C has only the old authority, so it answers `PERSON(unknown-predecessor)`, and the attempt holds with B, C and D well. The crash attempt must be able to hand C the activated authority first. [Part 7](07-rc09-rc12-rc01-promise-store.md) lets a close request carry it, but the message of `D3` to `C2` has no field for it.
 - **D after a re-install is such a node:** `I8` closed the old authority there, and the re-install does not wait for D.
 
 ## Transactions
@@ -122,8 +124,8 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 | N4 | A node answers a takeover for the activated predecessor while an unactivated successor is installed, **only after the read of [this section](#between-i3-and-i4)**, and closes the rights under both; a test lets `I4` commit between `D1` and `D2` | `I3` of any attempt has a caller |
 | N5 | Messages for `P1`, `P2`, `I6`, `I7` and `I8`. The takeover session knows four steps and the triggers 1 and 3 only. At `ADMIT` D is not in S, so it has no normal session with A; after `I8` A has none with a new B. Answers to `P1` and `P2` stop no right, so [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) must not take them for a hold | the first message |
 | N6 | The pause from `I8` to `V1` is measured, with D slow, D gone and B lost in it | a lab window |
-| N7 | `I6` answers after A's own open slot, and the controller refuses a b below the issued frontier (rules 3 and 5); a test has a write of A open at `I6` | `I6` has a caller |
+| N7 | `I6` answers after A's own open slot, and the controller refuses cuts whose highest serial is below the issued frontier (rules 3 and 5, not at `PARTNER`); a test has a write of A open at `I6` | `I6` has a caller |
 | N8 | The questions before the INTENT, and `NEEDS_OPERATOR(policy-changed)` after it | an operator's command exists |
-| N9 | The offer of `I3` is repeated, and the status says who has not installed | `I4` has a caller |
+| N9 | The offer of `I3` is repeated, and the status says who has not installed; a crash attempt can give a node the activated authority that it lacks, with a test in which A is lost right after `I4` | `I4` has a caller |
 
 Open from part 3, unchanged: a receiver that stages outside R(V) while it checks against the predecessor, and the cuts of the streams in the request of `P2`.
