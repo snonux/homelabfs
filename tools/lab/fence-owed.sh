@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # fence-owed.sh (task 7b5): which run may have left Rocky down. Sourced by
 # fence-window.sh and nfs7-window.sh, and so by every driver that sources one
-# of them (o55's power-cut-window.sh, qc5's guest-vm-window.sh, guestgate.sh);
+# of them (o55's power-cut-window.sh, qc5's guest-vm-window.sh, 205's
+# native-suite-window.sh, guestgate.sh);
 # it is the one place for this, and for the lock (vc5). A driver that brings its
 # own kind of run adds it to RUN_NAME and names its script tools/lab/KIND-window.sh.
 #
@@ -36,7 +37,7 @@
 LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
 # shellcheck disable=SC2088 # written into the evidence as it is
 TILDE='~/'
-RUN_NAME='(fence|power-cut|guest-vm)-([0-9]{8})-r([0-9]{1,2})'
+RUN_NAME='(fence|power-cut|guest-vm|native-suite)-([0-9]{8})-r([0-9]{1,2})'
 # No group: LOCK_LINE's groups keep their numbers. Both stand inside one there.
 OTHER_RUN='nfs7-[0-9]{8}-r[0-9]{1,3}|canary-[0-9]{8}-r[0-9]{1,3}'
 # Groups: 2 run, 6 action, 7 dry run, 8 what is owed, 9 its run, 13 owes nothing, 14 folder.
@@ -223,7 +224,7 @@ run_of() {
 	[ ! -f "$1/run" ] || IFS= read -r run <"$1/run"
 	if [[ $run =~ ^$RUN_NAME$ ]]; then
 		echo "$run"
-	elif [[ $name =~ ^([0-9]{8})-(fence|power-cut|guest-vm)-(r[0-9]{1,2})$ ]]; then
+	elif [[ $name =~ ^([0-9]{8})-(fence|power-cut|guest-vm|native-suite)-(r[0-9]{1,2})$ ]]; then
 		echo "${BASH_REMATCH[2]}-${BASH_REMATCH[1]}-${BASH_REMATCH[3]}"
 	fi
 }
@@ -339,7 +340,7 @@ owing() {
 	done
 	lock_read | awk -F '\t' '$2 != "nothing" && !seen[$1, $3, $2 == "unread"]++' | while IFS=$'\t' read -r run why d; do
 		if [ "$why" = unread ]; then
-			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r*, *-power-cut-r* or *-guest-vm-r*, on another branch, in git stash list and in another checkout"
+			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r*, *-power-cut-r*, *-guest-vm-r* or *-native-suite-r*, on another branch, in git stash list and in another checkout"
 		elif [[ $why =~ ^(rollback|w9|undo-w3|cleanup|(cleanup-)?(look|close\ [0-9]+))$ ]]; then
 			if ! own_line "$run" "$d"; then
 				why=${why#cleanup-}

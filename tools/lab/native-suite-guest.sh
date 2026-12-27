@@ -1,0 +1,163 @@
+#!/bin/sh
+# native-suite-guest.sh (task 205): the guest side of the native suite
+# (docs/lab/Native-suite.md). Runs as root in hfs-test0 to hfs-test2, always on
+# stdin:
+#     ssh GUEST '/bin/sh -s -- ACTION RUN ARGS' < tools/lab/native-suite-guest.sh
+#
+#   facts RUN              read-only: what a window needs here; exit 1 on any BAD
+#   setup RUN              the run's own dataset hfsdataN/ns-DATE-rN, which must be
+#                          new, and the second address of this guest
+#   enable RUN SHA SHA     check the uploaded homelabfs and hfs-native, enable them
+#   cut RUN PEER           a blackhole route to guest PEER's second address
+#   heal RUN PEER          take exactly that route away
+#   tool RUN COMMAND ARGS  hfs-native COMMAND -root DIR ARGS
+#   keep RUN PART          a snapshot of the run's dataset, and PART's record as
+#                          a tar on stdout
+#   undo RUN               end what the run started, take its routes and the
+#                          second address away; repeatable
+# It loads no module and no packet filter, touches no other dataset, destroys
+# none, and signals a process only through the supervisor that started it.
+# Exit: 0 done, 1 a check failed or an answer that was not wanted, 2 refused.
+set -eu
+umask 077
+LC_ALL=C TZ=UTC
+export LC_ALL TZ
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+P=
+NET=172.31.253
+PORTS='32379 32380 32443 32444'
+QUOTA=2 # GiB for the whole run
+BAD=0
+
+refuse() {
+	echo "REFUSED $*" >&2
+	exit 2
+}
+ok() { echo "OK $*"; }
+bad() {
+	echo "BAD $*"
+	BAD=1
+}
+match() { printf '%s\n' "$1" | grep -Eqx -- "$2"; }
+
+# card ADDRESS: the interface that has it, or nothing.
+card() { ifconfig -a | awk -v a="$1" '/^[a-z]/ {i = $1; sub(/:$/, "", i)} $1 == "inet" && $2 == a {print i}'; }
+# who_am_i sets N, the number of this guest: its address says so.
+who_am_i() {
+	N=
+	for n in 0 1 2; do
+		if [ -n "$(card "$NET.1$((n + 1))")" ]; then N=$n; fi
+	done
+	[ -n "$N" ] || refuse 'this is none of the three guests'
+}
+second() { echo "$NET.2$(($1 + 1))"; }
+# holed ADDRESS: a host route to it is a blackhole.
+holed() { route -n get -host "$1" 2>/dev/null | grep -q BLACKHOLE; }
+
+facts() {
+	echo "guest $N: $(uname -sr), $(date +%s) seconds since 1970"
+	health=$(zpool list -H -o health "$POOL" 2>&1) || true
+	if [ "$health" = ONLINE ]; then ok "$POOL is ONLINE"; else bad "$POOL: $health"; fi
+	free=$(zfs get -Hp -o value available "$POOL" 2>&1) || true
+	if match "$free" '[0-9]{1,18}' && [ "$free" -ge $((QUOTA * 1073741824)) ]; then ok "$free bytes free"; else bad "$free bytes free, want $QUOTA GiB"; fi
+	if zfs list -H -o name "$SET" >/dev/null 2>&1 || [ -e "$ROOT" ]; then bad "$SET or $ROOT exists: a run is never reused"; else ok "$SET is new"; fi
+	for port in $PORTS; do
+		used=$(sockstat -4l -p "$port" | awk 'NR > 1')
+		if [ -z "$used" ]; then ok "port $port is free"; else bad "port $port: $used"; fi
+	done
+	for n in 0 1 2; do
+		a=$(second "$n")
+		if [ -n "$(card "$a")" ] || ping -c 1 -t 1 "$a" >/dev/null 2>&1; then bad "somebody has $a"; else ok "nobody has $a"; fi
+		if holed "$a"; then bad "a blackhole route to $a is there"; fi
+	done
+	missing=
+	for c in awk grep ifconfig ping ps route sha256 sockstat tar zfs zpool; do command -v "$c" >/dev/null || missing="$missing $c"; done
+	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
+}
+
+setup() {
+	! zfs list -H -o name "$SET" >/dev/null 2>&1 || refuse "$SET exists: a run is never reused"
+	[ ! -e "$ROOT" ] || refuse "$ROOT exists"
+	zfs create -o quota="${QUOTA}G" -o mountpoint="$ROOT" "$SET"
+	chmod 0700 "$ROOT"
+	mkdir -p "$ROOT/bin" "$ROOT/conf" "$ROOT/parts" "$ROOT/run"
+	ifconfig "$(card "$NET.1$((N + 1))")" inet "$(second "$N")/32" alias
+	[ -n "$(card "$(second "$N")")" ] || refuse 'the second address is not there'
+	ok "guest $N is set up"
+}
+
+enable() {
+	for f in homelabfs hfs-native; do
+		[ "$(sha256 -q "$ROOT/bin/$f.new")" = "$1" ] || refuse "the uploaded $f differs"
+		chmod 0500 "$ROOT/bin/$f.new"
+		mv "$ROOT/bin/$f.new" "$ROOT/bin/$f"
+		shift
+	done
+	[ "$(cat "$ROOT/conf/self")" = "$N" ] || refuse 'the configuration is another guest'"'"'s'
+}
+
+peer() {
+	match "$1" '[012]' && [ "$1" != "$N" ] || refuse "peer $1"
+	ADDRESS=$(second "$1")
+}
+cut() {
+	peer "$1"
+	holed "$ADDRESS" || route -n add -host "$ADDRESS" 127.0.0.1 -blackhole
+	holed "$ADDRESS" || refuse "no blackhole route to $ADDRESS after route add"
+}
+heal() {
+	peer "$1"
+	! holed "$ADDRESS" || route -n delete -host "$ADDRESS"
+	! holed "$ADDRESS" || refuse "the blackhole route to $ADDRESS stays"
+}
+
+tool() {
+	command=$1
+	shift
+	exec "$ROOT/bin/hfs-native" "$command" -root "$ROOT" "$@"
+}
+
+# keep writes nothing but the tar to stdout.
+keep() {
+	zfs snapshot "$SET@$1" >&2 || echo "NOTE no snapshot of $SET for $1" >&2
+	exec tar -cf - -C "$ROOT/parts" "$1"
+}
+
+undo() {
+	for n in 0 1 2; do
+		if [ "$n" != "$N" ]; then heal "$n"; fi
+	done
+	if [ -x "$ROOT/bin/hfs-native" ] && [ -e "$ROOT/conf/self" ]; then
+		"$ROOT/bin/hfs-native" end-all -root "$ROOT" || BAD=1
+	fi
+	at=$(card "$(second "$N")")
+	[ -z "$at" ] || ifconfig "$at" inet "$(second "$N")" -alias
+	[ -z "$(card "$(second "$N")")" ] || bad 'the second address stays'
+	for port in $PORTS; do
+		used=$(sockstat -4l -p "$port" | awk 'NR > 1')
+		[ -z "$used" ] || bad "port $port: $used"
+	done
+	[ "$BAD" = 1 ] || ok "guest $N: nothing of the run is left but its dataset"
+}
+
+main() {
+	action=${1-}
+	run=${2-}
+	match "$run" 'native-suite-[0-9]{8}-r[0-9]{1,2}' || refuse 'run name'
+	who_am_i
+	POOL=hfsdata$N
+	SET=$POOL/ns-${run#native-suite-}
+	ROOT=$P/ns-${run#native-suite-}
+	shift 2
+	case "$action $#" in
+	'facts 0' | 'setup 0' | 'undo 0' | 'cut 1' | 'heal 1') ;;
+	'enable 2') match "$1 $2" '[0-9a-f]{64} [0-9a-f]{64}' || refuse 'sha256' ;;
+	'keep 1') match "$1" '[a-z-]{1,20}' || refuse 'part' ;;
+	'tool '*) match "${1-}" '[a-z-]{1,20}' || refuse 'command' ;;
+	*) refuse "action or argument count: $action $#" ;;
+	esac
+	"$action" "$@"
+	exit "$BAD"
+}
+main "$@"
