@@ -2,7 +2,7 @@
 
 Reviewed: `git diff origin/main...589e9fa8c` (tools and documents only, no Go). First review:
 [20261226-8m5-kill-inside.md](20261226-8m5-kill-inside.md), on ff6c6e8e. Tests of this one:
-`tools/lab/test_review_8m5_2.py`, 16: 10 attacks that failed, 6 that show findings as `expectedFailure`.
+`tools/lab/test_review_8m5_2.py`. **D1 to D4 are cured since; what is open is in [The cures](#the-cures).** The text before it is that of the look at 589e9fa8c.
 
 ## Verdict: PASS with conditions
 
@@ -17,8 +17,7 @@ The key stays off. No PASS of `restart_pair_total.py` may be used before D1 to D
 | D4 | Two sentences of the sheet contradict its new section | "which is why 40 are enough"; "Run it once more, with a new name; the kinds that were shown stay shown" | with the merge |
 
 The sheet says that K2 cannot show a file that was lost before its own `rm`. In D1 the evidence does show it, and nobody looks.
-**Cures.** D1: in order of time, a call of `begun` or `behind` with `yes` or `half` after one with `no` is a contradiction, and a FAIL of its kind. The lines in `*.calls`
-have what this needs; only the reader also sees calls of other kinds ahead. The played pair of the author's tests makes such evidence itself (`carried=('excl', 'mv')` with `rm` ahead) and needs another order.
+**Cures.** D1: in order of time, a call of `begun` or `behind` with `yes` or `half` after one with `no` is a contradiction, and a FAIL of its kind. The played pair of the author's tests makes such evidence itself (`carried=('excl', 'mv')` with `rm` ahead) and needs another order.
 D2: want `end-freebsd freebsd 0` as the last line of `turns.txt`. D3: print the names of all runs, and name those of the same commit that lie beside them and were not given.
 D4: 40 kills are enough for "under a kind", not for 20 inside; a later FAIL takes back what a run had shown.
 
@@ -56,24 +55,24 @@ What the real pair shows was not looked at: this judges the judge.
 
 ## The cures
 
-Looked at: b4a1a5140 against 8bde1ce03. **PASS with one condition, E1.** Tests: class `Cures` in `tools/lab/test_review_8m5_2.py`, 10: 5 attacks that failed, 5 `expectedFailure`.
+Looked at: b4a1a5140 and then 2c1f9430b, each against the commit before. **PASS with one small condition, F1.** Tests: class `Cures` in
+`tools/lab/test_review_8m5_2.py`, 13: 12 attacks that failed or findings that are cured, 1 `expectedFailure`. No other test of mine is open.
 
-- **D1: the case that I named is met, its neighbour is open (E1).** "Carried out" behind one that was not is now a FAIL of its kind, and only of that (test). Calls of the same time, as in one segment, keep the order of the wire.
-  A `LOST` call ahead makes all of K2 a FAIL. With several connections the order is mixed: that can only give a FAIL too many, and Rocky has one.
+- **D1 is met.** "Carried out" behind one that was not is a FAIL of its kind, and only of that. Calls of the same time, as in one segment, keep the order of the wire. A `LOST` call ahead makes all of K2 a FAIL.
+  With several connections the order is mixed: that can only give a FAIL too many, and Rocky has one.
 - **D2 is met.** The last turn must be `end-freebsd freebsd 0`.
-- **D3 is met.** The table has the names, and those of the same build beside them that were not given. The exit status stays 0, so the report must say why one was left out, as the sheet asks.
+- **D3 is met.** The table has the names, and those beside them that were not given, now also evidence that cannot be read. The exit status stays 0, so the report must say why one was left out, as the sheet asks.
 - **D4 is met.** Both sentences are right now.
-- **The end of the connection for `O_EXCL`, instead of the time read before SIGKILL: right.** Only the killed server can have made such a file: the new one starts after the old one's connection is gone. If no end is seen, the
-  old rule holds and K2 is a FAIL anyway. A file of the new server stays "not carried out" (test).
-- **The change of my test `d3` is fair:** it asks for the same names. The other assertions are as they were.
+- **E1, which I found in b4a1a5140, is met by 2c1f9430b.** "No such file" for a `rm` or `mv` that waited behind another call proves nothing: the server may never have had it, and the file was lost. My first report was wrong to say that the
+  order of the lines is enough. Now such a call never counts, whatever is ahead of it: a `WRITE`, a `GETATTR` or a call that was carried out (tests). `mkdir` and `O_EXCL` still count from behind: no name is used twice, so only the server can have made it.
+- **The end of the connection for `O_EXCL`, instead of the time read before SIGKILL: right.** Only the killed server can have made such a file before it. If no end is seen, the old rule holds and K2 is a FAIL anyway.
+- **The later kill** (70 to 110 KB) changes no rule. The 40 moments are all different (test).
+- **The played pair** gives each waiting call a connection of its own, so that one kill can hit all kinds. Rocky has one connection, so this is a shortcut of the tests; the runs for D1 and E1 use the one queue. No assertion was weakened:
+  "`mv` NOT SHOWN, 0 inside" became 40, because these calls are now begun, and none had been carried out.
 
-**E1. "No such file" for a `rm` or `mv` that waited behind another call proves nothing, unless a call behind it is proved.** `out_of_order()` acts only if the one ahead is a "no". It is silent if that is a `WRITE` ("unknown", and the slowest call, so the likeliest), a `GETATTR` or
-`LOOKUP` (no line at all), or a call that was carried out, whose answer the kill cut off. In each case the server may never have had the `rm`, and its file was lost.
-Input: `WRITE`, then `REMOVE`, no answers; after the kill 0 and 2. At 40 kills: `rm` PASS, 40 inside, 40 carried out (test). My first report was wrong here: it said that the lines of `*.calls` have all that is needed, and one of my tests wanted such a `rm` to count. That test is changed.
-Cure: count `rm` and `mv` only if `begun`; do not make the others a FAIL, but say in the table how many there were. `mkdir` and `O_EXCL` may go on counting from behind: no name is used twice, so only the server can have made it (test).
-It should cost next to nothing, since an answer that was written and not sent is rare. The played pair of the tests needs `rm` and `mv` as the oldest call. **Due before a verdict of K2 counts.** The runs may go on, as `*.calls` has `begun` and `behind`: no capture has to be read again for it.
-**Keep the captures all the same:** evidence of the reader before b4a1a5140 can give a false contradiction for a file made just after the reading; `--read-again` cures that.
+**F1. The total is silent about those of E1.** A run says "40 OF THOSE FOUND NO FILE, WHICH NOTHING EXPLAINS FOR CERTAIN: look at the captures"; `restart_pair_total.py` does not, though its table is the one that is read before the key is set. So 20 good
+kills of `rm` and any number of files that may be lost are a PASS without a word. Input: `WRITE` ahead of `REMOVE` as above, 40 kills (test). Cure: add up `unproved()` and print it. **Due before the total is used.** The runs may go on.
 
-Small, no condition: evidence beside the named runs that cannot be read, such as a stopped run with a `load.txt` that ends inside a word, is passed over without a word (test); name it. Two copies of which one is cut short are not
-seen as the same run, since only equal lists of kills are refused; that takes an edit by hand. Remark 5 is open: the link in `CSI-supervisor.md` and the entry in `TODO.md`. `tools/cloud/vm.sh` was read only.
-What ran: the four small modules of K2 (`test_restart_pair_inside.py`, `test_restart_pair_total.py` and both reviews'), and the documentation checks.
+Small, no condition: of two copies of a run one that was cut short by hand is not seen as the same. Remark 5 is open: the link in `CSI-supervisor.md` and the entry in `TODO.md`.
+Seen in the first 7 kills of the run r1 of today (of b4a1a5140, so it does not add to later ones): 3 hit `O_EXCL`, 2 a `WRITE` or `COMMIT`, 2 none of the five, and no `rm` or `mv` was hit; no call behind another seemed carried out.
+What ran: the four small modules of K2 and the documentation checks. The evidence of today was only read.

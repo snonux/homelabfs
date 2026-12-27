@@ -2,12 +2,13 @@
 
 A test whose name begins with d1 to d3 or small showed that finding of docs/reviews/20261227-8m5-second-look.md; all are
 cured, so it passes now. "Cures" attacks those cures, on b4a1a5140; its tests e1 showed the finding of the
-report's section "The cures", which is cured too. The others are attacks that failed.
+report's section "The cures", which is cured too. The one with expectedFailure, f1, shows what is open there on 2c1f9430b.
+The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5_2.py' -v
 """
 from pathlib import Path
-from unittest import mock
+from unittest import expectedFailure, mock
 import contextlib
 import io
 import os
@@ -234,6 +235,25 @@ class Cures(unittest.TestCase):
         run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',), queue=True)
         run.go()
         self.assertNotRegex(ask(run.evidence)[1], r'\| rm \| PASS \|')
+
+    def test_the_run_says_that_nothing_explains_them(self):
+        """They do not count, they are no FAIL, and the run's own table names them. A rm that was begun counts as before."""
+        run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',), queue=True)
+        self.assertEqual(run.go(), 3)
+        self.assertIn('40 OF THOSE FOUND NO FILE', run.said)
+        both = self.waiting(('rm', 999.5, 2), ('mv', 999.6, 2))
+        self.assertEqual([(len(both.inside(k)), len(both.unproved(k)), both.waited(k)) for k in ('rm', 'mv')], [(1, 0, 0), (0, 1, 1)])
+
+    @expectedFailure
+    def test_f1_the_total_says_it_too(self):
+        """The total is what is read before the key is set, and it does not have the 40 files that nothing explains."""
+        run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',), queue=True)
+        run.go()
+        self.assertRegex(ask(run.evidence)[1], '(?i)found no file')
+
+    def test_the_kill_is_at_another_moment_each_time(self):
+        at = [author.inside.bytes_before(n) for n in range(1, author.inside.KILLS + 1)]
+        self.assertEqual((len(set(at)), min(at) >= 70000, max(at) < 110000), (author.inside.KILLS, True, True))
 
     def test_exists_behind_a_write_is_proof(self):
         """No name is used twice, so only the server can have made the folder or the file: these may count."""
