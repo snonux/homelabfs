@@ -175,8 +175,8 @@ Profile bounds (`Faults`, `MaxSlot`): `Admit`, `Move`, `Race` and their
 witnesses and negatives 2, 2; `Pair` and its witness and negative 2, 1; `Two`,
 `NegativeRace`, `WitnessEligible`, `LiveMove` and `LiveAdmit` 1, 1.
 
-**Red first, 2026-12-27.** `GateReopens` failed on the module as the review
-read it: with W = B and B lost, `PARTNER` could never install, since `Source`
+**Red first, 2026-12-27.** `GateReopens` failed with the `Source` that the
+module had before: with W = B and B lost, `PARTNER` could never install, since `Source`
 counted B's RAM and not that of the living A. It fails too for `endAsked`
 without the invariant. Both were checked at the bounds of `LiveMove`.
 
