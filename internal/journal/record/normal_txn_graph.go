@@ -1,9 +1,10 @@
 package record
 
-// VerifyTxnGraph is the only graph entry point that accepts the transaction
-// kinds 40-53. It applies every VerifyNormalGraph rule (exact creator bytes,
-// declared acyclic dependencies, typed references, the kinds 4-7/11 links,
-// uniqueness) to kind 3 grants and phase grants alike, then the graph rules
+// VerifyTxnGraph accepts the transaction kinds 40-53, which no other graph entry
+// point does but VerifyJournalTxnGraph, the same check for frames out of journals.
+// It applies every VerifyNormalGraph rule (exact creator bytes, declared acyclic
+// dependencies, typed references, the kinds 4-7/11 links, uniqueness) to kind 3
+// grants and phase grants alike, then the graph rules
 // G-T1..G-T11 of Normal-format.md. "Protected" means the complete P1-P7
 // exchange of the phase rule is in the graph. Like every graph check it
 // proves byte-graph consistency only, not sync, retention, authentication,
@@ -19,7 +20,11 @@ func VerifyTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error 
 	if err := verifyDecodedGraph(recovery, decoded, nil); err != nil {
 		return err
 	}
-	x := newTxnIndex(decoded)
+	return verifyTxnRules(newTxnIndex(decoded))
+}
+
+// verifyTxnRules applies the transaction rules to a graph whose links are checked.
+func verifyTxnRules(x txnIndex) error {
 	for _, rule := range []func(txnIndex) error{
 		verifyTxnOrder, verifyTxnIdentity, verifyTxnClaims, verifyTxnSessions,
 		verifyTxnAffinities, verifyTxnBinds, verifyTxnBegins, verifyTxnPrepares,

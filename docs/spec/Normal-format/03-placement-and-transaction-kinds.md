@@ -405,7 +405,10 @@ serving rights.
 Task SN21 (`d15`), 2026-12-13. The codec is `internal/journal/record/normal_txn*.go`:
 `EncodeNormal`/`DecodeNormal` carry kinds 40–53 in minor 3, and
 `VerifyTxnGraph(recovery NormalRecovery, frames)` takes the same input as
-`VerifyNormalGraph`. `VerifyNormalGraph` returns `Unsupported` as soon as the
+`VerifyNormalGraph`. (`VerifyJournalTxnGraph`, r15, 2026-12-27, is the same check
+over the frames that journals can hold: a kind 5 acceptance by B of A's own work, which
+is only in B's RAM, may be absent if A's choice, certificate or later grant proves it.)
+`VerifyNormalGraph` returns `Unsupported` as soon as the
 recovery graph names any kind 40–53. A ref of kind 54 never gets that far: it
 fails earlier as an unknown `NormalRef` kind (`enum=1:53`). The `NormalGrant` refusal of transaction
 documents and the `ClosureCheckpoint.Decisions` refusal were unchanged by SN21 (SN24 later lifted the latter for typed refs). Golden

@@ -14,14 +14,15 @@ import (
 )
 
 // Run parses a complete invocation and runs foreground until ctx is canceled.
-// It never invokes a shell, manipulates datasets, or admits normal publication.
+// It never invokes a shell or admits normal publication. Only "snapshot hold"
+// changes datasets: it adds snapshots and holds.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "-version" || args[0] == "--version" || args[0] == "version") {
 		_, err := fmt.Fprintln(stdout, internal.Version)
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | journal-repair-tail --config FILE --disposable-validation [--journal UUID] [--witness FILE]... [--confirm DIGEST] | journal-witness --config FILE --disposable-validation --stream NAME --sequence N | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-install --config FILE --authority FILE --cluster UUID | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | journal-repair-tail --config FILE --disposable-validation [--journal UUID] [--witness FILE]... [--confirm DIGEST] | journal-witness --config FILE --disposable-validation --stream NAME --sequence N | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)

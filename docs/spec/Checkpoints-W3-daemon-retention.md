@@ -580,10 +580,10 @@ busy machine). The loan stays as large as it was.
    message limit still blocks 4 MiB chunks.
 4. `normalnode.BootstrapReplica` opens a private view over an adopted ROOT, claim
    ranges and a complete suffix of ordinary publications, rederived from grants
-   and frames past all earlier cuts; PREPARED_ACCEPT binds grant, slot, origin.
-   One volume, no open grant at the cut. A node that restarted before the cut or
-   in the suffix (two journals) is refused: lift before any caller. Only tests
-   supply claims, frames, policy and frontier, under both gates. No release.
+   and frames past all earlier cuts (not B's receipts in RAM, which no cut has); PREPARED_ACCEPT binds grant, slot, origin.
+   One volume, no open grant at the cut. A restarted node has one journal per lifetime
+   (`replica_lifetimes.go`); two for one, or an ended lifetime that writes, refuse. Only
+   tests supply claims, frames, policy and frontier, under both gates. No release.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done
    ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls

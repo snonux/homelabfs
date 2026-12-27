@@ -62,7 +62,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: Before any caller: one journal for each publication or lifetime instead of one for the whole suffix (condition 2 of the review of `7783812a`); today a node that ever restarted is refused. Before the first trim: the code half of R2, see the notes.
+- Next: The bootstrap takes a history in which nodes restarted (condition 2 of the review of `7783812a`, done 2026-12-27). Before any caller: live sources for claims, frames, policy and frontier, and a write that a successor finished (DECLINE, or the result of an old COMMIT), which is refused. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -75,15 +75,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5c on `main`; archives of several nodes are replayed within one budget. No daemon sets `runs`.
-- Next: Repeat the race runs of the last merges, then slice 5d (publication).
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, and the mixed capture of a chain with A's own work; no caller. No daemon sets `runs`.
+- Next: The proof of a checkpoint of a later authority, before a daemon hands over or trims a mixed chain. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
 [notes](docs/todo-notes/9b5.md)
 
-- State: Started. Coordinated captures and the refusal while held are tested; the holds are fixtures.
-- Next: Real acknowledgement by the storage, then wire it behind its off-by-default key.
+- State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
+- Next: The checkpoint producer in `replication-serve`, behind its own off-by-default key; until then A refuses every barrier. It needs the open points under "FromCatchUp" in [the producer's spec](docs/spec/Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -133,8 +133,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/8m5.md)
 
-- State: The "File exists" fault after a kill is fixed on `main`.
-- Next: Kill test K2: branch `mc5-kill-inside` (`9d1106c8`), adapt it to the fix, review conditions C1 to C4, then run it on a FreeBSD and a Rocky VM: at least 20 kills in each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
+- State: The "File exists" fault after a kill is fixed on `main`. Kill test K2 is on `main` too, reviewed twice, with `restart_pair_total.py` to add up runs.
+- Next: Runs of K2 on a FreeBSD and a Rocky VM until the total has 20 kills inside each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
 
 ### rc5: Trim: give back the space of the journal
 
@@ -175,8 +175,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/tr3.md) · needs `aw3`
 
-- State: Package, manifest and tests on `main`.
-- Next: Install, start, stop and upgrade it in a FreeBSD VM. Publishing it is Paul's step.
+- State: Done in VMs: install, start, stop, upgrade, reboot, power cut and removal pass (`tools/cloud/package-vm.sh`).
+- Next: Publishing it is Paul's step. A host needs its own boot check first.
 
 ### ya5: CSI acceptance K01 to K05 with disposable volumes
 

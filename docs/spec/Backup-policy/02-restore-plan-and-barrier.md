@@ -308,7 +308,7 @@ set before it grants anything, alongside the E3 re-assertion. So a promotion
 never drops the `BACKUP` pins of an advertised set, and never brings back
 `SNAPSHOT` pins that a REPLACE or DISCARD released.
 
-**Status.** `snapshot-barrier-status` returns `set`, `phase`, `step`,
+**Status.** `snapshot-barrier-status` returns `set`, `allowlist_sha256` (of the request, 9b5), `phase`, `step`,
 `outcome` (`null`, `CAPTURED` or `INCOMPLETE`), `abort_reason`,
 `checkpoint_sha256`, `waiting` (allowlist entries without an ack),
 `deadline_remaining_ms` (`null` outside a bounded phase), `pinned` (bool) and
@@ -320,7 +320,7 @@ published first, and A then opens the gate, with retries.
 
 ### External hold-acknowledgement record (kind 25)
 
-External tooling sends `homelabfs.snapshot-hold-ack/1` for each allowlist
+External tooling ([the hold tool](05-hold-tool.md), 9b5) sends `homelabfs.snapshot-hold-ack/1` for each allowlist
 entry, after creating the snapshot and its hold:
 
 | Field | Rule |
