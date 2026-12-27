@@ -128,7 +128,10 @@ type SnapshotWaiting struct {
 
 // SnapshotBarrierStatus is the snapshot-barrier-status reply.
 type SnapshotBarrierStatus struct {
-	Set                 string            `json:"set"`
+	Set string `json:"set"`
+	// AllowlistSHA256 is the digest of the allowlist that the barrier was
+	// requested with: the hold tool of another host compares its copy.
+	AllowlistSHA256     string            `json:"allowlist_sha256"`
 	Phase               string            `json:"phase"`
 	Step                string            `json:"step"`
 	Outcome             *string           `json:"outcome"`
@@ -306,7 +309,7 @@ func EncodeSnapshotBarrierStatus(s SnapshotBarrierStatus) ([]byte, error) {
 	if s.Waiting == nil {
 		s.Waiting = []SnapshotWaiting{}
 	}
-	err := errors.Join(checkUUID(s.Set), checkEnum("snapshot phase", s.Phase, []string{"REQUESTED", "GATED", "CUT", "PINNED", "HELD", "RELEASED", "ABORTED"}),
+	err := errors.Join(checkUUID(s.Set), checkHash(s.AllowlistSHA256), checkEnum("snapshot phase", s.Phase, []string{"REQUESTED", "GATED", "CUT", "PINNED", "HELD", "RELEASED", "ABORTED"}),
 		checkEnum("snapshot step", s.Step, SnapshotSteps))
 	if s.Outcome != nil {
 		err = errors.Join(err, checkEnum("snapshot outcome", *s.Outcome, []string{"CAPTURED", "INCOMPLETE"}))
@@ -318,6 +321,20 @@ func EncodeSnapshotBarrierStatus(s SnapshotBarrierStatus) ([]byte, error) {
 		return nil, err
 	}
 	return canonicalDocument(s)
+}
+
+// DecodeSnapshotBarrierStatus reads what "homelabfs snapshot status" printed.
+// Those bytes are not canonical, but every field is checked as there.
+func DecodeSnapshotBarrierStatus(data []byte) (SnapshotBarrierStatus, error) {
+	var s SnapshotBarrierStatus
+	if len(data) > maxSnapshotDocument {
+		return s, errors.New("admin: snapshot status too large")
+	}
+	if err := strictDecode(data, &s); err != nil {
+		return s, err
+	}
+	_, err := EncodeSnapshotBarrierStatus(s)
+	return s, err
 }
 
 func decodeCanonical(data []byte, limit int, v any, encode func() ([]byte, error)) error {
