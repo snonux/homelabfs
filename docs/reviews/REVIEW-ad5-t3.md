@@ -6,6 +6,8 @@ Independent safety review of f6c2bd38 against 42c877fd, 2026-12-27. Report only:
 
 Today every plan away from A has the block `REFUSED(all_origin_nameless_end)`, unless a checkpoint of A was copied there by hand. So nobody meets the wrong verdict before T7 puts the setting into the authority. **The wrong lines beside it are met now.**
 
+**After the cures (2026-12-27):** 1, 2, 3, 6, 7, 8, 10 and the lint are cured, and their tests turned round, so without `Shows` in the name. 4, 5, 9 and the memory are open, with their dates in [part 15](../spec/Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
+
 ## Findings
 
 | | Finding | Severity | Due |
