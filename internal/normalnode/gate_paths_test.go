@@ -438,6 +438,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
 			"lab_mount.go LabMount.run: r.Completion",
+			"lab_mount.go LabMount.Dispatch: r.Completion",
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",
