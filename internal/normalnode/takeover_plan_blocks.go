@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -68,12 +70,23 @@ func (l *planLines) add(name, needs, reason string, args ...any) {
 }
 
 // planText cuts later than the status does: a reason can hold two hashes, and a plan has room for it.
+// What cannot be printed is written as its number: etcd or a peer may have sent it, JSON quotes only
+// what is below 0x20, and a terminal takes U+009B for the begin of a command.
 func planText(s string) string {
 	const most = 400
-	if len(s) <= most {
-		return s
+	var out strings.Builder
+	for _, r := range s {
+		if out.Len() >= most {
+			out.WriteString("...")
+			break
+		}
+		if unicode.IsPrint(r) {
+			out.WriteRune(r)
+		} else {
+			fmt.Fprintf(&out, "\\u%04x", r)
+		}
 	}
-	return s[:most] + "..."
+	return out.String()
 }
 
 func (f planFacts) blocks() []admin.PlanLine {

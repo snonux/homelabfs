@@ -361,7 +361,7 @@ func TestReviewT3EtcdChangesBetweenTheReads(t *testing.T) {
 	}
 }
 
-// What etcd says is cut, quoted for JSON, and fits. Finding 7: a control character above 0x7f is not quoted.
+// What etcd says is cut, quoted for JSON, and fits. Finding 7: also a control character above 0x7f is quoted.
 func TestReviewT3TextOfOthers(t *testing.T) {
 	f := planGood(t)
 	f.etcd = planEtcd{err: errors.New("\x1b[2J\n\x00\u009b2J" + strings.Repeat("\x01é", 1<<16))}
@@ -372,11 +372,11 @@ func TestReviewT3TextOfOthers(t *testing.T) {
 	if err != nil || len(raw) > 128<<10 {
 		t.Fatal(len(raw), err)
 	}
-	if strings.ContainsAny(string(raw), "\x1b\n\x00\x01") {
+	if strings.ContainsAny(string(raw), "\x1b\n\x00\x01\x7f\u0080\u009b\u009f") {
 		t.Fatal("a control character is not quoted")
 	}
-	if !strings.Contains(string(raw), "\u009b") {
-		t.Fatal("finding 7 is cured, turn this test")
+	if got := planText("é\u009b\u0080\u009f\x7f\n ok"); got != `é\u009b\u0080\u009f\u007f\u000a ok` {
+		t.Fatal(got)
 	}
 }
 
