@@ -128,13 +128,12 @@ on_vm() {
 		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1 "$@"
 }
 
+# Emulated without AVX: with it FreeBSD 15.1's ZFS panicked at each start under QEMU 8.2.2, in its AVX2 checksum code.
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
-	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu Nehalem) tries=300
+	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu "max,-avx,-avx2") tries=300
 	shift
 	port=$(cat "$dir/port")
-	# Not -cpu max: with it the emulated FreeBSD 15.1 kernel stopped at every start, one second in
-	# (page fault in kernel mode, QEMU 8.2, 2026-12-27); with -cpu Nehalem it runs.
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi
 	qemu-system-x86_64 -name "$name" "${accel[@]}" -smp "${CPUS:-2}" -m "${MEM:-2048}" -display none \
 		-serial "file:$dir/console.log" -pidfile "$dir/vm.pid" -daemonize \

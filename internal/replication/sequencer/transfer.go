@@ -45,6 +45,9 @@ type Transfer struct {
 	Claims        []TransferClaim
 	Results       []TransferResult
 	Holders       []record.SourceCoverage
+	// Runs is set after a run (transfer_mixed.go). Nil, which every daemon has: an
+	// ordinary chain, whose image is the E6 manifest.
+	Runs *TransferRuns `json:",omitempty"`
 }
 
 // ExportTransfer exports A's frozen RAM view for a preferred-owner handoff.
@@ -53,31 +56,59 @@ type Transfer struct {
 // any request is queued or dispatched but not yet issued, or any barrier is
 // queued or dispatched, since none of those has a slot a claim could carry.
 // A poisoned machine and a closure with no selected cut K (kind 20 needs one)
-// are refused, and so is one that gave out a run (run.go).
+// are refused. After a run (run.go) the export is cut at the last slot of the one
+// order, and its image is a mixed checkpoint (transfer_mixed.go). A machine with runs
+// that gave out none behind an earlier authority is refused, UNSUPPORTED.
 func (m *Machine) ExportTransfer(ctx context.Context) (Transfer, error) {
-	if err := ctx.Err(); err != nil {
+	if err := m.exportable(ctx); err != nil {
 		return Transfer{}, err
 	}
-	if m.poisoned {
-		return Transfer{}, ErrPoisoned
-	}
-	if m.runs.gave() {
-		return Transfer{}, reject(fsapi.Unsupported, "transfer export after a run: it cannot carry phase slots yet")
-	}
-	if len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.slot != nil && m.slot.phase < granted {
-		return Transfer{}, reject(fsapi.Busy, "transfer export with queued or unissued work")
-	}
-	cut, err := m.visibleCut(ctx)
+	t, err := m.exportCut(ctx)
 	if err != nil {
 		return Transfer{}, err
 	}
-	t := Transfer{Authority: m.hash, Source: m.config.Authority.Sequencer, Cut: cut, IssuedThrough: cut.Slot.Serial, Holders: m.coverage()}
 	if s := m.slot; s != nil {
 		if err := m.exportSlot(&t, s); err != nil {
 			return Transfer{}, err
 		}
 	}
 	return t, nil
+}
+
+// exportable refuses an export of a Machine that is not at rest, or whose chain no image
+// of its own authority can tell.
+func (m *Machine) exportable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.poisoned {
+		return ErrPoisoned
+	}
+	if len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.slot != nil && m.slot.phase < granted {
+		return reject(fsapi.Busy, "transfer export with queued or unissued work")
+	}
+	if m.earlierUntold() {
+		return reject(fsapi.Unsupported, "transfer export without a run of its own: an earlier authority may have left transactions")
+	}
+	return nil
+}
+
+// exportCut is the export at K, without the outstanding slot: the head of the one order
+// after a run, else the visible cut.
+func (m *Machine) exportCut(ctx context.Context) (Transfer, error) {
+	if m.runs.gave() {
+		return m.exportRuns()
+	}
+	cut, err := m.visibleCut(ctx)
+	if err != nil {
+		return Transfer{}, err
+	}
+	return m.transferAt(cut), nil
+}
+
+// transferAt is the export at cut without the outstanding slot.
+func (m *Machine) transferAt(cut record.SelectedRef) Transfer {
+	return Transfer{Authority: m.hash, Source: m.config.Authority.Sequencer, Cut: cut, IssuedThrough: cut.Slot.Serial, Holders: m.coverage()}
 }
 
 // visibleCut reads K, the committed visible cut of the view.
@@ -105,7 +136,7 @@ func (m *Machine) exportSlot(t *Transfer, s *outstanding) error {
 	serial := s.stage.Slot.Serial
 	if s.phase == finished {
 		if s.evidence.Selected != t.Cut {
-			return reject(fsapi.Invalid, "published slot is not the visible cut")
+			return reject(fsapi.Invalid, "published slot is not the cut")
 		}
 		t.Results = []TransferResult{{Operation: s.request.Wire.Operation, Origin: s.request.Launch, Grant: s.grant, Selected: s.evidence.Selected, Result: s.published.Result}}
 		return nil
