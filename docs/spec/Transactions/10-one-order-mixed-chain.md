@@ -241,7 +241,12 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      archive bytes, and 1 to 4096 archives totaling at most 64 MiB,
      including those outside the replay prefixes. It neither reads nor
      changes CURRENT. The same full recovery checks follow. No daemon
-     selects either option.
+     selects either option. The caller can also stage a 3.5 checkpoint
+     using `Put` and reopen it with `ReadMixedCheckpoint` before recovery.
+     Supply both the file reference and checkpoint digest D (the payload
+     hash). The reader checks the version, size, cluster and closure in a
+     store without healing. This does not publish a checkpoint or choose
+     one for recovery. The mixed image remains untrusted.
      Recovery also checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
      exact last certificate. Recovery can check one set of images and payloads
