@@ -440,7 +440,26 @@ What copies, rollbacks and power cuts do to these records on real ZFS, 2026-12-2
 ran in emulated FreeBSD 15.1 VMs in the cloud (ZFS 2.4.2), not on the lab's disks.** The tool
 stays for disposable data until the owner accepts its six named losses in writing.
 
-@RESULTS@
+### Results
+
+| What was asked | Answer |
+|---|---|
+| S1: the journal alone rolled back, cloned or sent and received, after a clean stop | Refused, with the trace. |
+| The same after a kill (played by taking the note away) | Planned: loss 3, as named. |
+| Rolled back to before the last start; the dataset not mounted | Refused. |
+| S3: copied with `cp -a` or `tar` | Refused, by the file number of `born` or by its change time. |
+| Z1: the power goes in the first seconds after the birth record | The disk is refused for good, and the refusal names it. Behind those seconds no cut did this. |
+| X2: a note that names a frame nobody had synced yet | Every cut within or behind the note found the frame. Without the sync in `noteEnds` 8 of 11 such cuts were red, so the test can tell. |
+| Cuts anywhere in a run of three daemons: starts, writes, stops, repairs | @FINAL@ |
+| What ZFS leaves of a frame that was cut while it was written | No file, an empty one, or its first 128 or 256 KiB, which is whole records of the file; never zeros. |
+| A whole repair of such ends, and of half a frame and half a seal made by hand | Done at the first try, also where the cut fell into the repair. |
+
+Half a frame is rare on ZFS: a write of a frame larger than a record must meet the end of a
+transaction group. So one run had `zpool sync` going all the time, and it was cut just before
+the sync of a frame (`--storm`, `--before-sync`): 3 half frames and 2 empty ones in 42 cuts.
+The 3 and an empty one were then repaired. Half a seal was never left: it is 100 bytes long.
+A daemon that lost its power leaves its admin socket, and its next start is refused until that
+file is removed ([Administration](Administration.md)); that is known and costs the disk nothing.
 
 ### Copies and rollbacks
 

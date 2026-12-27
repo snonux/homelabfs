@@ -398,8 +398,8 @@ restart driver finds it.
   (decided 2026-12-25; r15-4d4, Z1), and says in that refusal that the rule to take them is not built (`TestCl5ZerosStayRefused`). On ZFS a power cut does not make a tail of zeros. The new length of a
   file and its bytes change in the same transaction, a transaction group is on the disk whole
   or not at all, and an fsync that was cut off replays a beginning of the intent log. So what
-  is left is no file, an empty one, the beginning of the frame, or all of it. This is by
-  reasoning, not measured. Zeros at full length mean that the pool did not keep its word: a
+  is left is no file, an empty one, the beginning of the frame, or all of it. Power cuts in VMs
+  [left just that](Checkpoints-W3-noted-disks.md#on-freebsds-zfs). Zeros at full length mean that the pool did not keep its word: a
   device that lies about a flush, a rewound import, or a copy of a dataset in use. Then
   confirmed frames may be gone too, so a cut would hide a loss.
 
