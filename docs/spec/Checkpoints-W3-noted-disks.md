@@ -450,7 +450,7 @@ stays for disposable data until the owner accepts its six named losses in writin
 | Rolled back to before the last start; the dataset not mounted | Refused. |
 | S3: copied with `cp -a` or `tar` | Refused, by the file number of `born` or by its change time. |
 | Z1: the power goes in the first seconds after the birth record | The disk is refused for good, and the refusal names it. Behind those seconds no cut did this. |
-| X2: a note that names a frame nobody had synced yet | Every cut within or behind the note found the frame. Without the sync in `noteEnds` 8 of 11 such cuts were red, so the test can tell. |
+| X2: a note that names a frame nobody had synced yet | Wherever the note was there, so was the frame that it names. Without the sync in `noteEnds` 8 of 11 cuts within that step were red, so the test can tell. |
 | Cuts anywhere in a run of three daemons: starts, writes, stops, repairs | @FINAL@ |
 | What ZFS leaves of a frame that was cut while it was written | No file, an empty one, or its first 128 or 256 KiB, which is whole records of the file; never zeros. |
 | A whole repair of such ends, and of half a frame and half a seal made by hand | Done at the first try, also where the cut fell into the repair. |
@@ -458,7 +458,7 @@ stays for disposable data until the owner accepts its six named losses in writin
 Half a frame is rare on ZFS: a write of a frame larger than a record must meet the end of a
 transaction group. So one run had `zpool sync` going all the time, and it was cut just before
 the sync of a frame (`--storm`, `--before-sync`): 3 half frames and 2 empty ones in 42 cuts.
-The 3 and an empty one were then repaired. Half a seal was never left: it is 80 bytes long.
+The 3 and one of the empty ones were then repaired; the other was only looked at. Half a seal was never left: it is 80 bytes long.
 A daemon that lost its power leaves its admin socket, and its next start is refused until that
 file is removed ([Administration](Administration.md)); that is known and costs the disk nothing.
 
@@ -504,7 +504,7 @@ other, without a cut between them.
 
 - A disk or a host that reports a flush and does not do it (loss 1 above).
 - Journal and control directory set back together, a pool rewound at its import, or the disk of
-  a VM set back by its host (the rest of loss 3); losses 4 and 5.
+  a VM set back by its host (the rest of loss 3); losses 2, 4, 5 and 6.
 - A pool of several disks or with a log device, and a control directory in another pool than
   the journal.
 - The record is a little softer than a disk: a write in flight at the cut is missing from it,

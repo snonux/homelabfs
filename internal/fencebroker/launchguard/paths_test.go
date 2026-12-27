@@ -560,3 +560,25 @@ func TestInventoryExceptionsNeedTheirOwnPathAndLine(t *testing.T) {
 		}
 	}
 }
+
+// The lines of kind cloudVM say what is done and not to which VM. That is in these lines: all goes through vm.sh, which
+// starts what is in its own folder and logs in on the loopback only.
+func TestACloudVMIsReachedOnlyThroughVMSh(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"tools/lab/cl5_cuts.py":     {`VM = ROOT / "tools/cloud/vm.sh"`, "return subprocess.run([str(VM), *args], text=True, capture_output=True, **kw)"},
+		"tools/cloud/package-vm.sh": {`on() { tools/cloud/vm.sh ssh "$@"; }`, `bsd() { on "$F" "$@"; }`},
+		"tools/cloud/vm.sh":         {`-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1 "$@"`},
+	} {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		must(t, err)
+		var have []string
+		for line := range strings.SplitSeq(string(b), "\n") {
+			have = append(have, strings.TrimSpace(line))
+		}
+		for _, want := range lines {
+			if !slices.Contains(have, want) {
+				t.Errorf("%s has no line %q any more: look again where the entries of kind cloudVM lead", name, want)
+			}
+		}
+	}
+}

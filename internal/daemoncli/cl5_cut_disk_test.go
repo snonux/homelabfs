@@ -582,7 +582,7 @@ func (s *catchUpCluster) cl5RepairAll(cut []cl5Found, settled, starting bool) (r
 		case !settled && strings.Contains(said, "the power went in the first seconds after the record was made"):
 			refused = "Z1"
 		case starting && strings.Contains(said, "is not in the record"),
-			starting && !settled && (strings.Contains(said, "was cut off") || strings.Contains(said, tornwitness.NoBirth)):
+			starting && !settled && (strings.Contains(said, "the start that began it was cut off") || strings.Contains(said, tornwitness.NoBirth)):
 			refused = "a start that did not note itself"
 		default:
 			s.t.Errorf("daemon %d: the cut end %+v is refused, and nothing was lost:\n%s", f.node, f.end.CutEnd, said)
