@@ -65,7 +65,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: The bootstrap takes a history in which nodes restarted (condition 2 of the review of `7783812a`, done 2026-12-27). Before any caller: live sources for claims, frames, policy and frontier, and a write that a successor finished (DECLINE, or the result of an old COMMIT), which is refused. Before the first trim: see the notes.
+- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. Before one: a test over a whole view with A's own writes, checkpoints read once per transfer and not per request, a deadline for a stalled fetch, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -78,8 +78,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, and the mixed capture of a chain with A's own work; no caller. No daemon sets `runs`.
-- Next: The proof of a checkpoint of a later authority, before a daemon hands over or trims a mixed chain. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, and the proof of a checkpoint of any authority (handoffs in a row); no caller. No daemon sets `runs`.
+- Next: A recovery that starts at a proven checkpoint instead of the first baseline (part 10, item 5), then the trim below it. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -171,8 +171,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed.
-- Next: Needs distributed NFS (M1), live inspection of replicas and check A6.
+- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed; nothing calls it yet.
+- Next: Check A6: the live inspection of replicas in the daemon, after the kernel mount of the shared volume (`9d5`), then [what adapter and probe lack](docs/Live-smoke-tests.md#what-a6-still-needs).
 
 ### tr3: FreeBSD package with rc script and boot order
 

@@ -576,14 +576,14 @@ busy machine). The loan stays as large as it was.
    [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
    holder and its limits.
 3. Only tests enable `RoleConfig.runs` with capacity policies on both sides
-   for resync and `ReplicaPolicy`. Floors remain unwired. The daemon's 1 MiB
-   message limit still blocks 4 MiB chunks.
+   for resync and `ReplicaPolicy`. Floors remain unwired. A replica that missed
+   checkpoints gets the predecessor's manifest from the holder.
 4. `normalnode.BootstrapReplica` opens a private view over an adopted ROOT, claim
    ranges and a complete suffix of ordinary publications, rederived from grants
    and frames past all earlier cuts (not B's receipts in RAM, which no cut has); PREPARED_ACCEPT binds grant, slot, origin.
-   One volume, no open grant at the cut. A restarted node has one journal per lifetime
-   (`replica_lifetimes.go`); two for one, or an ended lifetime that writes, refuse. Only
-   tests supply claims, frames, policy and frontier, under both gates. No release.
+   One volume, no open grant at the cut. A node has one journal per lifetime (`replica_lifetimes.go`).
+   `rebuildReplica` supplies the policy, frames and claims from this node's copies and B's RAM, and the
+   frontier from A's word alone, never from a copy. It has no caller; gates are the caller's. No release.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done
    ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls
