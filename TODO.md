@@ -175,8 +175,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/tr3.md) · needs `aw3`
 
-- State: Package, manifest and tests on `main`.
-- Next: Install, start, stop and upgrade it in a FreeBSD VM. Publishing it is Paul's step.
+- State: Done in VMs: install, start, stop, upgrade, reboot, power cut and removal pass (`tools/cloud/package-vm.sh`).
+- Next: Publishing it is Paul's step. A host needs its own boot check first.
 
 ### ya5: CSI acceptance K01 to K05 with disposable volumes
 
