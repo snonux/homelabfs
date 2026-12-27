@@ -123,7 +123,7 @@ type RecoverInput struct {
 	// Checkpoint, if set, is a 5c checkpoint of this history. A checkpoint of a
 	// build before 5c is refused by name. The recovery still reads the journals
 	// from the first baseline and proves that the checkpoint is that history at
-	// its place (part 10, items 4 and 5).
+	// its place, the end of any one predecessor (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
 	// Checkpoint. Full history is still required. Nil checks metadata only.
@@ -290,8 +290,10 @@ type Recovered struct {
 	places            []Equivalent // the places this recovery kept, see Volatile
 	unledgered        []record.Hash
 	own               []OwnWrite
-	others            []OwnWrite // of the other origins; no image has them yet
-	checkpointEffects int        // number of effects through the verified first checkpoint
+	others            []OwnWrite               // of the other origins; no image has them yet
+	checkpointEffects int                      // number of effects through the verified checkpoint
+	checkpointAt      int                      // the predecessor that it is of
+	highest           []record.AuthoritySerial // of each predecessor, chosen or not
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -457,8 +459,8 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		return nil, err
 	}
 	r := &Recovered{successor: successor, baseline: in.Baseline, frames: map[record.NormalRef][]byte{}, volatile: copies}
-	if in.Checkpoint != nil && len(chains) == 0 {
-		return nil, fmt.Errorf("%w: no recovered authority", ErrContradiction)
+	if in.Checkpoint != nil && !slices.ContainsFunc(chains, func(c *lineage) bool { return c.hash == in.Checkpoint.Manifest.Authority }) {
+		return nil, fmt.Errorf("%w: checkpoint of an authority that was never installed before", ErrContradiction)
 	}
 	for i, c := range chains {
 		next := in.Successor
@@ -469,10 +471,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := r.addAuthority(in, c, next); err != nil {
 			return nil, err
 		}
-		if i == 0 && in.Checkpoint != nil {
-			if err := r.checkFirstCheckpoint(in, c); err != nil {
+		if in.Checkpoint != nil && in.Checkpoint.Manifest.Authority == c.hash {
+			if err := r.checkCheckpoint(in, c); err != nil {
 				return nil, err
 			}
+			r.checkpointAt = i
 		}
 	}
 	return r, r.close()
@@ -506,6 +509,7 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	r.volatile, r.places = append(r.volatile, copies...), append(r.places, places...)
 	r.baseline = c.digest(r.baseline)
 	r.predecessors = append(r.predecessors, c.hash)
+	r.highest = append(r.highest, record.AuthoritySerial{Authority: c.hash, Serial: c.highest()})
 	return nil
 }
 
