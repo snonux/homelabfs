@@ -48,12 +48,14 @@ func (r *Replication) coverageLocked(peer record.Launch) (Coverage, error) {
 // newest of A's log. The log has a cut shortly before the view shows it, and
 // takes it back if the view refuses (publishingView). So such a cut is
 // selected, but a replica must not take it as published.
-func (c *closure) shownCut(newest record.SelectedRef) *record.SelectedRef {
-	v := c.view.Frontiers().Visible
-	if v == nil || v.Slot.Authority != newest.Slot.Authority || v.Slot.Serial > newest.Slot.Serial {
+//
+// The caller reads shown from the view before it reads the log, which has
+// each cut first. So shown is never ahead of newest.
+func shownCut(shown *record.SelectedRef, newest record.SelectedRef) *record.SelectedRef {
+	if shown == nil || shown.Slot.Authority != newest.Slot.Authority || shown.Slot.Serial > newest.Slot.Serial {
 		return nil
 	}
-	return v
+	return shown
 }
 
 // coverage derives a session manifest from real role state: on A the newest
@@ -69,8 +71,9 @@ func (s *roleState) coverage(hash record.Hash, sequencer bool) (Coverage, error)
 		if err != nil {
 			return Coverage{}, err
 		}
+		shown := cl.view.Frontiers().Visible
 		if cut, ok := cl.published.Newest(); ok {
-			c.Selected, c.Visible = &cut, cl.shownCut(cut)
+			c.Selected, c.Visible = &cut, shownCut(shown, cut)
 		}
 	}
 	if o, err := s.originFor(hash); err == nil {
