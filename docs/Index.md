@@ -25,7 +25,7 @@
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
-- [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (S): Building once and distributing kernel, module and daemon artifacts.
+- [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (M): Building once and distributing kernel, module and daemon artifacts.
 - [docs/Live-smoke-tests.md](Live-smoke-tests.md) (M): Stage 2: live end-to-end smoke tests from real Rocky guests.
 
 ## Understand: design

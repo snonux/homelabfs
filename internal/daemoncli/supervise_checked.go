@@ -70,6 +70,25 @@ func (d *csiServe) asChecked() error {
 // statProgram looks at the daemon's program. Tests replace it.
 var statProgram = os.Stat
 
+// canStart is a look at the daemon's program before an operator's start: is there a file that
+// somebody may execute? If the package was removed, a daemon that serves goes on and refuse-all
+// keeps its listener. It does not read the file: one that is cut or foreign fails at the start,
+// and the export then refuses. Like sameProgram it can hang on a disk.
+func canStart(config string) error {
+	cmd, err := superviseChild(config)
+	if err != nil {
+		return err
+	}
+	st, err := statProgram(cmd.Path)
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is no program", cmd.Path)
+	}
+	return nil
+}
+
 // lookAtProgram is sameProgram with a bound, for the supervisor's loop: signals and the
 // deadline wait at most superviseCheck for it. A look that hangs keeps the slot of the volume,
 // and every start needs that, so SIGHUP starts nothing until the disk answers.

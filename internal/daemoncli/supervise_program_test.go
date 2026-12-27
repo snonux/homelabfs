@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -157,4 +158,32 @@ func TestRestartFirstLookHangs(t *testing.T) {
 		}
 	}()
 	within1m(t, "the supervisor waits for the look", launched)
+}
+
+// TestSuperviseHUPWithoutProgram: SIGHUP does not end a daemon that serves if no other could be
+// started: the package was removed, or what has its name now cannot be run.
+func TestSuperviseHUPWithoutProgram(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	s, log := inProcess(t, r)
+	name := filepath.Join(t.TempDir(), "homelabfs")
+	old := superviseChild
+	t.Cleanup(func() { superviseChild = old })
+	superviseChild = func(string) (*exec.Cmd, error) { return exec.Command(name), nil }
+	hup := func(ends bool, why string) {
+		t.Helper()
+		d := sleeping(t, s)
+		d.deadline = time.Time{} // it serves; no restart has to prove itself
+		log.Reset()
+		if d.signal(t.Context(), syscall.SIGHUP); d.ending != ends || !strings.Contains(log.String(), why) {
+			t.Errorf("ending %t, want %t: %s", d.ending, ends, log)
+		}
+	}
+	hup(false, "no such file")
+	put(t, name, []byte("not executable"))
+	hup(false, "is no program")
+	if err := os.Chmod(name, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hup(true, "restarting the daemon")
 }

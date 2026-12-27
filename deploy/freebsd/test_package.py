@@ -42,6 +42,32 @@ run_rc_command() {
                 self.assertNotEqual(run.returncode, 0)
                 self.assertEqual(run.stdout.splitlines(), STEPS[:i+1])
 
+    def test_stop_when_the_service_is_not_enabled(self):
+        # The rule of FreeBSD 15.1's rc.subr, as it was seen in a VM: without a running process that rc.subr knows
+        # itself, `stop` of a service that is not enabled only prints a hint and succeeds. The lab starts
+        # the service by `onestart`, and a host shutdown calls `faststop`.
+        script = (HERE / 'homelabfs').read_text().replace('. /etc/rc.subr', '''
+load_rc_config() { :; }
+record() { echo "$1"; }
+run_rc_command() {
+    supervisor=record
+    case "$1" in one*) eval "$rcvar=YES" ;; esac
+    if [ -n "$rcvar" ]; then
+        eval "[ \\"\\$$rcvar\\" = YES ]" || return 0
+    fi
+    case "$1" in
+        *stop) "$stop_cmd" ;;
+        *start) echo started ;;
+    esac
+}
+''')
+        for action, calls in (('stop', ['onestop']), ('faststop', ['onestop']), ('onestop', ['onestop']),
+                              ('start', []), ('faststart', []), ('onestart', ['started'])):
+            with self.subTest(action):
+                run = subprocess.run(['sh', '-c', script, 'homelabfs', action], check=False,
+                                     env={'PATH': os.defpath}, capture_output=True, text=True)
+                self.assertEqual((run.returncode, run.stdout.splitlines()), (0, calls), run.stderr)
+
     def test_stop_needs_no_admission(self):
         run = self.run_rc('onestop', 'stop')
         self.assertEqual(run.stdout.splitlines(), ['onestop'])

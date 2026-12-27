@@ -203,6 +203,7 @@ func TestReviewReplacedProgramWhileLookHangs(t *testing.T) {
 	if k := r.killedJSON(); s.start || k.Verdict != verdictRefused || !k.Spent && s.used {
 		t.Errorf("start %t, %+v\n%s", s.start, k, log)
 	}
+	statProgram = old                              // an operator's start looks at the program too (tr3), and this one is good
 	if err := s.prepare(t.Context()); err != nil { // as SIGHUP does: the killed one left its socket
 		t.Fatal("an operator's start:", err)
 	}
