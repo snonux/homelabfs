@@ -65,14 +65,15 @@ func (b *serialBuilder) publishedGrant(g LedgerGrant, accepted []record.NormalRe
 		aRef := accepted[i]
 		_, a, ok := retainedFrame(l.RetainedFrames[aRef], aRef, l.Authority)
 		if !ok || a.Phase != uint8(i+1) || a.Grant != g.Ref || a.Origin != g.Origin ||
-			a.DurableThrough > uint64(len(frames)) || !publishedTarget(f, a, accepted[0]) {
+			a.DurableThrough > uint64(len(frames)) || len(a.Dependencies) != 1 || a.Dependencies[0] != a.Target ||
+			!publishedTarget(f, a, accepted[0], frames[at].Ref) {
 			return false
 		}
 	}
 	return true
 }
 
-func publishedTarget(f Frame, a record.MemoryAcceptance, prepared record.NormalRef) bool {
+func publishedTarget(f Frame, a record.MemoryAcceptance, prepared, fragment record.NormalRef) bool {
 	frame, err := record.DecodeNormal(f.Raw)
 	if err != nil {
 		return false
@@ -83,7 +84,7 @@ func publishedTarget(f Frame, a record.MemoryAcceptance, prepared record.NormalR
 		return a.Phase == 1 && err == nil && a.Grant == grant
 	case record.OriginChoice:
 		return a.Phase == 2 && a.Target == f.Ref && a.Grant == p.Grant && p.Choice == choiceCommit &&
-			p.Prepared != nil && *p.Prepared == prepared
+			p.Prepared != nil && *p.Prepared == prepared && len(p.Fragment) == 1 && p.Fragment[0] == fragment
 	case record.NormalResult:
 		return a.Phase == 3 && a.Target == f.Ref && a.Grant == p.Grant
 	}
