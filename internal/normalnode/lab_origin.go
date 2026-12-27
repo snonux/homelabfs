@@ -61,29 +61,38 @@ func (c *Client) LabOrigin() (*LabOrigin, error) {
 }
 
 func (l *LabOrigin) bind() error {
-	c := l.client
+	h, err := l.client.labHeader()
+	if err != nil {
+		return err
+	}
+	id, err := l.client.MutationSession()
+	if err != nil {
+		return err
+	}
+	l.header, l.session = h, id
+	return nil
+}
+
+// labHeader returns the header, A to C, of the READY session between them.
+// It fails on every node but C.
+func (c *Client) labHeader() (record.ControlHeader, error) {
 	a, _, err := c.repl.clientAuthority()
 	if err != nil || len(a.Admitted) != 3 || !slices.Equal(a.Admitted, a.Volumes[0].Replicas) ||
 		!slices.Contains(a.Admitted, c.repl.local.Node) ||
 		c.repl.local.Node == a.Sequencer.Node || c.repl.local.Node == a.OwnerPartner.Node {
-		return ErrNotReady
+		return record.ControlHeader{}, ErrNotReady
 	}
 	h, _, err := c.session(a)
-	if err != nil {
-		return err
-	}
-	id, err := c.MutationSession()
-	if err != nil {
-		return err
-	}
-	l.header, l.session = reversed(h), id
-	return nil
+	return reversed(h), err
+}
+
+// labLive reports whether the session of h, which labHeader gave, still stands.
+func (c *Client) labLive(h record.ControlHeader) bool {
+	return c.repl.Admit(h) == nil && c.repl.auth.Ready(h.Session) && c.repl.auth.Permitted(h.Sender) != 0
 }
 
 func (l *LabOrigin) current() bool {
-	c := l.client
-	if l.failed || c.checkMutationSession(l.session) != nil || c.repl.Admit(l.header) != nil ||
-		!c.repl.auth.Ready(l.header.Session) || c.repl.auth.Permitted(l.header.Sender) == 0 {
+	if l.failed || l.client.checkMutationSession(l.session) != nil || !l.client.labLive(l.header) {
 		l.failed = true
 		return false
 	}

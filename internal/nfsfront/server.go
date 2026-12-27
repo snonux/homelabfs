@@ -23,6 +23,9 @@ type Config struct {
 	Enabled bool
 	// Service is the filesystem the front end calls; it owns all state.
 	Service fsapi.Filesystem
+	// Relay, instead of Service, hands every call on the volume to the front
+	// end of another node (relay.go). Lab only.
+	Relay Relayer
 	// ObjectMode selects the whole-volume M1 subset (object.go). The
 	// service must support operations by object, without open handles or
 	// references, and a successful Sync must cover the published change.
@@ -160,7 +163,7 @@ func New(c Config) (*Server, error) {
 	if !c.Enabled {
 		return nil, errors.New("nfsfront: disabled (off by default)")
 	}
-	if c.Service == nil || !c.Volume.Valid() || !c.Root.Valid() || c.Root.Home != c.Volume || c.IOBytes < 4096 || c.IOBytes > 1<<20 || len(c.Clients) == 0 {
+	if (c.Service == nil) == (c.Relay == nil) || !c.Volume.Valid() || !c.Root.Valid() || c.Root.Home != c.Volume || c.IOBytes < 4096 || c.IOBytes > 1<<20 || len(c.Clients) == 0 {
 		return nil, fmt.Errorf("nfsfront: %w: configuration", fsapi.Invalid)
 	}
 	if c.FinalRefusal == nil && !finalRefusalOptional() {
@@ -170,7 +173,7 @@ func New(c Config) (*Server, error) {
 		c.UnpinnedReads || c.References != 0 || c.IdleRelease != 0 || c.OpenHandles > 0) {
 		return nil, fmt.Errorf("nfsfront: %w: object mode requires explicit authority and refusal, whole volume and no reference settings", fsapi.Invalid)
 	}
-	if err := c.checkObjectObserver(); err != nil {
+	if err := errors.Join(c.checkObjectObserver(), c.checkRelay()); err != nil {
 		return nil, err
 	}
 	if c.MaxConnections == 0 {
@@ -437,6 +440,9 @@ func (s *Server) reply(c *served, reply []byte, epoch uint64, held bool) error {
 		s.counters.dropped.Add(1)
 		return errDropped
 	}
+	if reply == nil && held && s.c.Relay != nil {
+		return errDropped // the serving node is not there yet: the client connects again
+	}
 	if reply == nil {
 		return nil
 	}
@@ -490,6 +496,7 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 	if err != nil || c == nil {
 		return nil, 0, false, ""
 	}
+	c.record = msg
 	if c.prog == progNFS && c.vers == versNFS && gated(c) {
 		var refusal uint32
 		if epoch, refusal = s.admitCall(conn); refusal != nfs3OK {

@@ -180,7 +180,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 			r.Client.Checkpoints = &normalnode.ClientCheckpoints{} // slice 6b
 		}
 		if c.AllOriginNFSLab {
-			r.Client.Numbered, r.Client.Barriers, r.Client.LabNFS, r.Client.ReplyTimeout = true, true, true, labReplyTimeout
+			r.Client.Barriers, r.Client.ReplyTimeout, r.Client.LabMount = true, labReplyTimeout, c.AllOriginNFSLabMount
+			r.Client.LabNFS, r.Client.Numbered = !c.AllOriginNFSLabMount, !c.AllOriginNFSLabMount
 		}
 	}
 	return r

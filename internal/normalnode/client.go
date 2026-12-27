@@ -56,6 +56,9 @@ type ClientOptions struct {
 	// LabNFS reserves client dispatch for one uncached lab frontend on C.
 	// All three peers must opt into numbered operations and remote Sync.
 	LabNFS bool
+	// LabMount reserves client dispatch for the lab export of a kernel NFS
+	// client, instead of LabNFS (lab_mount.go). All three peers must have it.
+	LabMount bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -106,7 +109,10 @@ type Client struct {
 	numbers      *requestSeries
 	lab          *LabOrigin
 	entry        *LabEndpoint // with lab, on every node
-	syncs        int          // run only, one call at a time
+	mount        *LabMount    // LabMount, on every node; so is relay
+	relay        *LabRelay
+	barrierLimit int
+	syncs        int // run only, one call at a time
 	replies      clientReplies
 
 	ctx    context.Context
@@ -130,6 +136,9 @@ type clientCall struct {
 	command fsapi.Command
 }
 
+// reserved reports that only a lab export may dispatch.
+func (c *Client) reserved() bool { return c.lab != nil || c.mount != nil }
+
 // Client returns the client path, or nil when ReplicationConfig has none.
 func (n *Node) Client() *Client { return n.client }
 
@@ -145,6 +154,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	}
 	if c.Client.LabNFS && (!c.Client.Barriers || !c.Client.Numbered || c.Client.ReplyTimeout == 0) {
 		return c, fmt.Errorf("lab NFS needs Sync, numbered requests and a bounded reply wait")
+	}
+	if c.Client.LabMount && (c.Client.LabNFS || c.Client.Numbered || !c.Client.Barriers || c.Client.ReplyTimeout == 0) {
+		return c, fmt.Errorf("the lab mount needs Sync and a bounded reply wait, and excludes numbered requests and lab NFS")
 	}
 	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
 		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
@@ -164,14 +176,19 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabNFS {
 		k.lab, k.entry = &LabOrigin{client: k}, &LabEndpoint{client: k}
 	}
+	k.barrierLimit = maxClientBarriers
+	if c.Client.LabMount {
+		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
+		k.barrierLimit = maxMountBarriers
+	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
-	k.barriers, roles.barriers = c.Client.Barriers, c.Client.Barriers
+	k.barriers, roles.barriers, roles.barrierLimit = c.Client.Barriers, c.Client.Barriers, k.barrierLimit
 	if k.barriers {
 		n.repl.auth.AdmitClientBarriers()
 	}
-	if k.lab != nil {
+	if k.reserved() {
 		if err := n.repl.auth.AdmitLabFrontend(); err != nil {
 			k.halt()
 			k.cancel()
@@ -198,7 +215,7 @@ func (n *Node) startClient() {
 	}
 	k.carrier = n.carrier
 	k.carrier.limit = k.holder
-	if k.lab != nil {
+	if k.reserved() {
 		k.startLab()
 	}
 	n.repl.mu.Lock()
@@ -310,7 +327,7 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 // else except optional Sync is Unsupported, as is every call on A.
 // Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
-	if c.lab != nil {
+	if c.reserved() {
 		return fsapi.Unsupported
 	}
 	return c.dispatch(ctx, r, command, record.RequestID{})

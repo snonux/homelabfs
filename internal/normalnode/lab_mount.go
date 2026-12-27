@@ -1,0 +1,355 @@
+package normalnode
+
+// The lab export for a kernel NFS client (ClientOptions.LabMount). C's NFS
+// server runs over LabMount, and A's passes whole calls to it (LabRelay). So C
+// is still the only origin, but there is no gate over a whole RPC and no
+// receipt: a kernel client gives none.
+//
+// Nothing here or in the NFS server answers a read from a cache. Every read
+// goes to A's committed view while its call runs, so an answer that reaches
+// the client late is one of a read beside the later write, not of one after it.
+// What the client's own page cache shows is outside the guarantee
+// (docs/NFS-guest-path.md, "Cache domain rule"). FUSE mounts still need G-08.
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// maxMountBarriers lets every change that A's view has room for have its
+// barrier. Neither side forgets one within an install.
+const maxMountBarriers = 64
+
+// maxMountHandles bounds the open handles; the NFS server has one for each
+// READ or WRITE that runs.
+const maxMountHandles = 256
+
+// LabMount is an fsapi.Filesystem on C for an NFS server without a kernel
+// mount of its own. It adds to the client path what that server needs: open
+// handles, which live in memory and name an object, references, which hold
+// nothing, creation of a file that may exist, times of "now", and Sync.
+//
+// A change whose outcome is in doubt, or whose barrier failed, ends it and the
+// session with A for good, and the lab run with it.
+type LabMount struct {
+	client *Client
+	header record.ControlHeader // A to C, fixed by bind
+	server atomic.Pointer[func([]byte) []byte]
+
+	mu      sync.Mutex
+	bound   bool
+	failed  bool
+	next    fsapi.OpenHandle
+	handles map[fsapi.OpenHandle]mountHandle
+	running int    // changes that have no outcome yet
+	changes uint64 // changes that had an effect
+	covered uint64 // of those, how many a finished barrier covers
+}
+
+type mountHandle struct {
+	object fsapi.ObjectID
+	access fsapi.AccessMode
+}
+
+var _ fsapi.Filesystem = (*LabMount)(nil)
+
+// LabMount returns C's filesystem for the lab mount and binds it to the first
+// READY session with A. The first call also makes the volume's first change,
+// the mode of the root: before a publication no read has an answer, so nobody
+// could mount. It is Unsupported on A and B, and Unavailable until A grants
+// that change.
+func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
+	if c == nil || c.mount == nil {
+		return nil, fsapi.Unsupported
+	}
+	a, _, err := c.repl.clientAuthority()
+	if err != nil {
+		return nil, err
+	}
+	if c.repl.local == a.Sequencer || c.repl.local == a.OwnerPartner {
+		return nil, fsapi.Unsupported
+	}
+	m := c.mount
+	m.mu.Lock()
+	if m.failed {
+		m.mu.Unlock()
+		return nil, fsapi.Stale
+	}
+	if !m.bound {
+		h, err := c.labHeader()
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		m.header, m.bound = h, true
+	}
+	first := m.changes == 0
+	m.mu.Unlock()
+	if !first {
+		return m, nil
+	}
+	root, err := c.Root()
+	if err != nil {
+		return nil, err
+	}
+	mode := uint16(0o755)
+	q := fsapi.Command{Operation: fsapi.Setattr, Mount: root.Home, Object: root, Attributes: fsapi.Attributes{Mode: &mode}}
+	if r := m.call(ctx, fsapi.Cred{}, q); r.Code != fsapi.OK {
+		return nil, r.Code
+	}
+	return m, nil
+}
+
+// Serve gives the NFS server that answers what A passes on.
+func (m *LabMount) Serve(server func(record []byte) []byte) { m.server.Store(&server) }
+
+func (m *LabMount) answer(record []byte) []byte {
+	if server := m.server.Load(); server != nil {
+		return (*server)(record)
+	}
+	return nil // not listening yet: A's client connects again
+}
+
+// Dispatch runs q to its end before it returns.
+func (m *LabMount) Dispatch(ctx context.Context, r *fsapi.Request, q fsapi.Command) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	return r.Completion().Complete(m.call(ctx, r.Credentials(), q))
+}
+
+// Failed reports that the mount has ended for good: every call answers IO.
+func (m *LabMount) Failed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.failed && m.bound && !m.client.labLive(m.header) {
+		m.end()
+	}
+	return m.failed
+}
+
+// Lost ends the mount.
+func (m *LabMount) Lost() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.end()
+}
+
+// end needs m.mu. A learns of it by the end of the session.
+func (m *LabMount) end() {
+	if !m.failed {
+		m.failed = true
+		m.client.repl.CloseSession(m.header.Session)
+	}
+}
+
+func (m *LabMount) call(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	if m.Failed() {
+		return failed(fsapi.IO)
+	}
+	if err := m.resolve(&q); err != nil {
+		return failed(err)
+	}
+	q.Unpinned = false // no reference holds anything here
+	switch q.Operation {
+	case fsapi.Open:
+		return m.open(ctx, cred, q)
+	case fsapi.Release, fsapi.Forget, fsapi.Reap:
+		return fsapi.Result{}
+	case fsapi.Lookup:
+		q.Unreferenced = true
+		return m.run(ctx, cred, q)
+	case fsapi.Getattr, fsapi.Read, fsapi.Readdir, fsapi.Readlink:
+		return m.run(ctx, cred, q)
+	case fsapi.Sync:
+		return m.sync(ctx, cred, q)
+	case fsapi.Create:
+		return m.create(ctx, cred, q)
+	case fsapi.Truncate:
+		if q.TruncateTimes.MtimeNow && q.TruncateTimes.Mtime == nil {
+			q.TruncateTimes.MtimeNow = false // every truncation sets it
+		}
+	case fsapi.Setattr:
+		if code := m.now(ctx, cred, &q); code != fsapi.OK {
+			return failed(code)
+		}
+	case fsapi.Write, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.LinkOp, fsapi.Unlink, fsapi.Rmdir, fsapi.RenameOp:
+	default:
+		return failed(fsapi.Unsupported)
+	}
+	return m.change(ctx, cred, q)
+}
+
+// resolve replaces a handle by its object. A Release also closes it.
+func (m *LabMount) resolve(q *fsapi.Command) error {
+	if q.Handle == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.handles[q.Handle]
+	if !ok || q.Generation != m.client.view || q.Object.Valid() && q.Object != h.object {
+		return fsapi.Stale
+	}
+	switch {
+	case q.Operation == fsapi.Release:
+		delete(m.handles, q.Handle)
+	case q.Operation == fsapi.Read && h.access == fsapi.WriteOnly,
+		(q.Operation == fsapi.Write || q.Operation == fsapi.Truncate) && h.access == fsapi.ReadOnly:
+		return fsapi.Permission
+	}
+	q.Object, q.Handle, q.Generation = h.object, 0, fsapi.UUID{}
+	return nil
+}
+
+// open checks only that the file is there. A checks the caller's permission
+// at every READ and WRITE, against the mode of that moment.
+func (m *LabMount) open(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	if q.Flags != (fsapi.OpenFlags{Access: q.Flags.Access}) || q.Flags.Validate() != nil {
+		return failed(fsapi.Unsupported)
+	}
+	r := m.run(ctx, cred, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Mount, Object: q.Object})
+	switch {
+	case r.Code != fsapi.OK:
+		return r
+	case r.Attr == nil:
+		return failed(fsapi.IO)
+	case r.Attr.Kind == fsapi.Directory:
+		return failed(fsapi.IsDirectory)
+	case r.Attr.Kind != fsapi.Regular:
+		return failed(fsapi.Invalid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.handles) >= maxMountHandles {
+		return failed(fsapi.Busy)
+	}
+	m.next++
+	m.handles[m.next] = mountHandle{q.Object, q.Flags.Access}
+	return fsapi.Result{Attr: r.Attr, Handle: m.next, Generation: m.client.view}
+}
+
+// create makes a file without a handle. The client path only knows an exclusive
+// CREATE, so one that takes an existing file looks it up when there is one.
+func (m *LabMount) create(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	exclusive, truncate := q.Flags.Exclusive, q.Flags.Truncate
+	q.Flags = clientFlags
+	for range 3 { // a file can go between the two looks
+		r := m.change(ctx, cred, q)
+		if r.Code != fsapi.Exists || exclusive {
+			return r
+		}
+		r = m.run(ctx, cred, fsapi.Command{Operation: fsapi.Lookup, Mount: q.Mount, Parent: q.Parent, Name: q.Name, Unreferenced: true})
+		if r.Code == fsapi.NotFound {
+			continue
+		}
+		if r.Code != fsapi.OK || r.Attr == nil {
+			return r
+		}
+		if r.Attr.Kind != fsapi.Regular {
+			return failed(fsapi.Exists)
+		}
+		if truncate {
+			return m.change(ctx, cred, fsapi.Command{Operation: fsapi.Truncate, Mount: q.Mount, Object: r.Attr.Object})
+		}
+		return r
+	}
+	return failed(fsapi.Unavailable)
+}
+
+// now gives a SETATTR of "now" this node's clock, since a request carries the
+// time itself. That asks for more than the caller did: only the owner may set a
+// given time, and everybody who may write the current one. So it is done for
+// the owner and for root, and refused for others.
+func (m *LabMount) now(ctx context.Context, cred fsapi.Cred, q *fsapi.Command) fsapi.Errno {
+	a := &q.Attributes
+	if !a.AtimeNow && !a.MtimeNow {
+		return fsapi.OK
+	}
+	r := m.run(ctx, cred, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Mount, Object: q.Object})
+	if r.Code != fsapi.OK {
+		return r.Code
+	}
+	if r.Attr == nil || cred.UID != 0 && cred.UID != r.Attr.UID {
+		return fsapi.Unsupported
+	}
+	t := time.Now()
+	at := fsapi.Timestamp{Seconds: t.Unix(), Nanoseconds: uint32(t.Nanosecond())}
+	if a.AtimeNow {
+		a.AtimeNow, a.Atime = false, &at
+	}
+	if a.MtimeNow {
+		a.MtimeNow, a.Mtime = false, &at
+	}
+	return fsapi.OK
+}
+
+// change runs one mutation. It takes none for which no barrier would be left:
+// that one could never be confirmed.
+func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	m.mu.Lock()
+	if m.changes+uint64(m.running) >= maxMountBarriers {
+		m.mu.Unlock()
+		return failed(fsapi.NoSpace)
+	}
+	m.running++
+	m.mu.Unlock()
+	r := m.run(ctx, cred, q)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.running--
+	switch r.Code {
+	case fsapi.OK:
+		m.changes++
+	case fsapi.IO: // it may have taken effect
+		m.end()
+	}
+	return r
+}
+
+// sync returns once a barrier covers every change that ended before the call.
+// A barrier covers the whole volume, and C is its only origin, so one that
+// started after the last change serves every file: no second one is needed.
+func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	if err := checkSync(q); err != nil {
+		return failed(err)
+	}
+	m.mu.Lock()
+	seen := m.changes
+	done := m.covered >= seen
+	m.mu.Unlock()
+	if done {
+		return fsapi.Result{}
+	}
+	r := m.run(ctx, cred, q)
+	switch r.Code {
+	case fsapi.OK:
+	case fsapi.NotFound, fsapi.Stale, fsapi.Invalid:
+		return r // about the object: no barrier was sent
+	default:
+		m.Lost()
+		return failed(fsapi.IO)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.covered = max(m.covered, seen)
+	return r
+}
+
+// run is one command of the client path. An admitted one is never left.
+func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	r := fsapi.NewRequest(cred)
+	if err := m.client.dispatch(ctx, r, q, record.RequestID{}); err != nil {
+		return failed(err)
+	}
+	out, err := r.Completion().Wait(context.WithoutCancel(ctx))
+	if err != nil {
+		return failed(fsapi.IO)
+	}
+	return out
+}
