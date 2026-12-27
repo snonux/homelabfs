@@ -22,9 +22,10 @@ log row still describe 2026-12-20.
 repository alone; the open tasks are in [TODO.md](../TODO.md). About 100 merges since
 noon of 12-26 brought much of client access, restart and resync between servers (`9d5`,
 `hb5`), all off by default and proven in tests with real connections only. The last full
-suite was green on `43ebcad4`; the merges after it had smaller checks. **What is still
-missing for all to see: three servers as normal programs that serve one client.** That is
-milestone M1 and comes first.
+suite was green on `43ebcad4`; the merges after it had smaller checks. **Milestone M1
+was reached the same day:** three servers as normal programs serve one test client in both
+directions, also after B stopped, on one Linux machine and in three FreeBSD VMs
+(`tools/cloud/three-nodes.sh`). Off by default, no kernel mount yet, never on the lab.
 
 **Change of course (Paul, 2026-12-17): the way into the VM moves from 9p with a
 custom kernel to a [local NFS mount](NFS-guest-path.md) with the stock kernel.
