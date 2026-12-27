@@ -75,7 +75,7 @@ func cutOf(e *RoundEvidence, j Job, p StartPlan) Look {
 		if p.Quota != "" {
 			see(seenQuota, "0 bytes")
 		}
-		see(seenHeld, "1 of 9 groups")
+		see(seenHeld, "1 of 9 groups of objects are gone")
 		see(seenRemoval, "old")
 		cut.Spaces[1].Marker = oldspace.Removing
 		if p.Quota != "" && p.Slack <= 256<<10 { // so little that the quota refuses the rename too

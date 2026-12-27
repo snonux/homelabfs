@@ -140,8 +140,14 @@ func (e RoundEvidence) after(what string, behind ...string) bool {
 var spaceErrors = []string{"not enough free space for a start", "NO_SPACE", "disc quota exceeded", "disk quota exceeded", "no space left on device"}
 
 // forSpace says that the round's start was refused for want of space, behind the fall of the quota.
+// Only the daemon's last word counts, its error: a log near the quota speaks of NO_SPACE anyway.
 func (e RoundEvidence) forSpace() bool {
 	s, _ := e.seen(seenRefused)
+	i := strings.LastIndex(s.Of, "homelabfs: ")
+	if i < 0 || strings.Contains(s.Of, "panic:") || strings.Contains(s.Of, "fatal error:") {
+		return false
+	}
+	s.Of = s.Of[i:]
 	return e.after(seenQuota, seenMissed) && slices.ContainsFunc(spaceErrors, func(x string) bool { return strings.Contains(s.Of, x) })
 }
 
@@ -156,9 +162,14 @@ func (e RoundEvidence) broke(j Job, r Result) (out []string) {
 		return out
 	}
 	switch j.Start.Case {
+	case startReplay:
+		out = append(out, e.brokeStarting(r)...)
 	case startAfterLast, startStop, startCounter:
-		out = append(out, e.brokeNames(r)...)
+		if e.after(seenServes, seenStarting) {
+			out = append(out, e.brokeNames(r, "the daemon served", true)...)
+		}
 	case startRemoval:
+		out = append(out, e.brokeRemoval(j, r)...)
 		if s, refused := e.seen(seenRefused); refused && e.after(seenRefused, seenMissed) && !e.forSpace() {
 			out = append(out, fmt.Sprintf("the start of the round was refused, and not for want of space at its quota: %.400s", s.Of))
 		}
@@ -168,23 +179,50 @@ func (e RoundEvidence) broke(j Job, r Result) (out []string) {
 	return out
 }
 
-// brokeNames: before it serves the daemon syncs its index, LAST, and then the marker that says so.
-func (e RoundEvidence) brokeNames(r Result) []string {
+// brokeStarting: a new workspace, its name and its marker are synced before anything is in it.
+func (e RoundEvidence) brokeStarting(r Result) []string {
+	starting, a := e.seen(seenStarting)
+	held, b := e.seen(seenHeld)
+	x, there := r.Start.Cut.of(starting.Of)
+	if !a || !b || strings.HasPrefix(held.Of, "0 of ") || there && x.Marker != "" {
+		return nil
+	}
+	return []string{fmt.Sprintf("the new workspace had objects (%s), so it and its marker were synced, and the cut took one of them (there: %v)", held.Of, there)}
+}
+
+// brokeNames: before it serves, and before it removes anything, the daemon syncs its index, LAST,
+// and then the marker that says that it serves. A full disk may refuse the marker (marked is false).
+func (e RoundEvidence) brokeNames(r Result, why string, marked bool) []string {
 	starting, ok := e.seen(seenStarting)
-	if !ok || !e.after(seenServes, seenStarting) {
+	if !ok {
 		return nil
 	}
 	x, there := r.Start.Cut.of(starting.Of)
-	const synced = "the daemon served, so this was synced, and the cut took it: "
+	why += ", so this was synced, and the cut took it: "
 	switch {
 	case !there:
-		return []string{synced + "the workspace " + starting.Of}
+		return []string{why + "the workspace " + starting.Of}
 	case r.Start.Cut.Last != starting.Of:
-		return []string{synced + fmt.Sprintf("LAST names %q, and not the new workspace", r.Start.Cut.Last)}
-	case x.Marker != oldspace.Marker && x.Marker != oldspace.Stopped || !x.Progress:
-		return []string{synced + fmt.Sprintf("the new workspace has the marker %q, progress %v", x.name(), x.Progress)}
+		return []string{why + fmt.Sprintf("LAST names %q, and not the new workspace", r.Start.Cut.Last)}
+	case marked && (x.Marker != oldspace.Marker && x.Marker != oldspace.Stopped || !x.Progress):
+		return []string{why + fmt.Sprintf("the new workspace has the marker %q, progress %v", x.name(), x.Progress)}
 	}
 	return nil
+}
+
+// brokeRemoval: a removal begins behind LAST, and its first step is synced before any object goes.
+func (e RoundEvidence) brokeRemoval(j Job, r Result) (out []string) {
+	old, seen := e.seen(seenRemoval)
+	if !seen || !e.after(seenRemoval, seenStarting) {
+		return nil
+	}
+	out = e.brokeNames(r, "a removal had begun", j.Start.Quota == "")
+	held, _ := e.seen(seenHeld)
+	x, there := r.Start.Cut.of(old.Of)
+	if there && !strings.HasPrefix(held.Of, "0 of ") && x.Marker != oldspace.Removing && x.Progress {
+		out = append(out, fmt.Sprintf("objects of the old workspace were gone (%s), so the beginning of its removal was synced, and the cut took it: its marker is %q", held.Of, x.name()))
+	}
+	return out
 }
 
 // brokeReuse: before it serves a daemon with trim has synced REUSE.
