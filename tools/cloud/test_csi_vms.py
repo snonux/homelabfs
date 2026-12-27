@@ -88,6 +88,7 @@ class Sent(Offline):
         self.assertTrue(p['securityContext']['runAsNonRoot'])
         self.assertEqual(c['securityContext'], {'allowPrivilegeEscalation': False, 'capabilities': {'drop': ['ALL']}})
         self.assertIn('@sha256:', c['image'])
+        self.assertEqual(c['env'][0], {'name': 'NAME', 'valueFrom': {'fieldRef': {'fieldPath': 'metadata.uid'}}})  # no file of an earlier pod
         self.assertEqual({m['mountPath'] for m in c['volumeMounts']}, {'/v/rwo-a', '/v/rwo-b'})
 
     def test_a_cut_drops_both_directions(self):
@@ -349,10 +350,10 @@ class Looks(Offline):
         for text, good in (('0\n1\n2\n', True), ('0\n2\n', False), ('0\n1\n1\n2\n', False), ('', False)):
             self.world(ssh='', kubectl=done(text))
             if good:
-                self.c.all_there('csi-w1', 'p', [0, 1, 2])
+                self.c.all_there('csi-w1', 'p', [0, 1, 2], 'u')
             else:
-                self.assertRaises(cases.Failed, self.c.all_there, 'csi-w1', 'p', [0, 1, 2])
-        self.assertRaises(cases.Failed, self.c.all_there, 'csi-w1', 'p', [])
+                self.assertRaises(cases.Failed, self.c.all_there, 'csi-w1', 'p', [0, 1, 2], 'u')
+        self.assertRaises(cases.Failed, self.c.all_there, 'csi-w1', 'p', [], 'u')
 
     def test_a_reader_with_another_fixture(self):
         with mock.patch.object(pods, 'fixture_line', return_value='ok 3 aa'):

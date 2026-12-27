@@ -9,6 +9,7 @@ from csi_lab import LabError, until
 UID = 65532
 # One line after another into every volume of the pod. dd writes and syncs through one open file, so
 # "ok N" is printed only after fsync confirmed N everywhere. Its error text goes with the failed line.
+# NAME is the pod's UID: the volumes live through all cases, so a file of an earlier pod must never answer.
 WRITER = '''i=0; while :; do bad=; for d in $DIRS; do echo "$i" | dd of=$d/$NAME.log oflag=append conv=notrunc,fsync 2>/tmp/err || bad="$bad $d: $(cat /tmp/err)"; done
 if [ -z "$bad" ]; then echo "ok $i"; else echo "ERR $i" $bad; fi; i=$((i+1)); sleep 0.3; done'''
 # The number of files that were right, and the hash of the list itself: a short list is another line.
@@ -45,7 +46,7 @@ def spec(lab, name, worker, claims, script):
                      'securityContext': {'runAsNonRoot': True, 'runAsUser': UID, 'runAsGroup': UID, 'seccompProfile': {'type': 'RuntimeDefault'}},
                      'volumes': [{'name': c, 'persistentVolumeClaim': {'claimName': c}} for c in claims],
                      'containers': [{'name': 'c', 'image': lab.state['images']['busybox'], 'command': ['sh', '-c', script],
-                                     'env': [{'name': 'NAME', 'value': name}, {'name': 'DIRS', 'value': ' '.join(f'/v/{c}{sub}' for c in claims)}],
+                                     'env': [{'name': 'NAME', 'valueFrom': {'fieldRef': {'fieldPath': 'metadata.uid'}}}, {'name': 'DIRS', 'value': ' '.join(f'/v/{c}{sub}' for c in claims)}],
                                      'securityContext': {'allowPrivilegeEscalation': False, 'capabilities': {'drop': ['ALL']}},
                                      'volumeMounts': [{'name': c, 'mountPath': f'/v/{c}'} for c in claims]}]}}
 

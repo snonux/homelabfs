@@ -105,9 +105,9 @@ class Case:
         self.want(f'{path} can be read', done.returncode == 0, done.stderr[-200:])
         return done.stdout
 
-    def all_there(self, worker, name, confirmed, path=None):
-        """Every confirmed line is in the file exactly once."""
-        have = self.from_the_server(worker, name, path or f'{name}.log').split()
+    def all_there(self, worker, name, confirmed, uid):
+        """Every line confirmed to the pod with this UID is in its file exactly once, read by the pod name."""
+        have = self.from_the_server(worker, name, f'{uid}.log').split()
         wrong = [n for n in confirmed if have.count(str(n)) != 1]
         self.want('every confirmed line is in the file once', confirmed and not wrong, wrong[:5] or f'{len(confirmed)} lines')
 
@@ -199,7 +199,7 @@ def k01_pod(c):
     until('kubelet started the container again', lambda: pods.container(c.lab.pod('k01')).get('restartCount', 0) >= 1 and pods.container(c.lab.pod('k01'))['state'].get('running'), 600)
     c.want('it is the same pod', c.lab.pod('k01')['metadata']['uid'] == uid)
     c.same('after the crash of the container', W1, c.rwo_a, before)
-    have = c.from_the_server(W1, 'k01', 'k01.log').split()
+    have = c.from_the_server(W1, 'k01', f'{uid}.log').split()
     c.want('the confirmed lines are there', all(str(n) in have for n in confirmed), f'{len(confirmed)} lines')
     c.writes_go_on('after the crash of the container', W1, uid, starts=2)
     c.want('the supervisor said nothing new', c.supervisor_states(W1, c.rwo_a) == states)
@@ -235,18 +235,18 @@ def k01_daemon_planned(c):
     now = c.lab.status(W1, c.rwo_a)['Authority']
     c.want('the authority is another one', now['Incarnation'] != old['Incarnation'])
     c.writes_go_on('over the planned restart', W1, uid)
-    c.all_there(W1, 'k01', c.confirmed(W1, uid))
+    c.all_there(W1, 'k01', c.confirmed(W1, uid), uid)
 
 
 # dd syncs the descriptor that was open before the kill; "sync PATH" would open the file anew.
-OPEN_FILE = '''cd $DIRS; echo synced | dd of=kept conv=fsync 2>/dev/null || exit 9
-exec 3>>open; touch /tmp/opened
+OPEN_FILE = '''cd $DIRS; echo synced | dd of=kept-$NAME conv=fsync 2>/dev/null || exit 9
+exec 3>>open-$NAME; touch /tmp/opened
 while [ ! -e /tmp/go ]; do sleep 1; done
 echo lost | dd conv=notrunc,fsync >&3 2>/tmp/err; echo "exit $?" >>/tmp/err; mv /tmp/err /tmp/result'''
 
 
 def k01_daemon_killed(c):
-    pods.start(c.lab, 'k01', W1, ['rwo-a'], pods.IDLE)
+    first = pods.start(c.lab, 'k01', W1, ['rwo-a'], pods.IDLE)
     before = c.generations(W1, c.rwo_a)
     pods.execute(c.lab, 'k01', f'({OPEN_FILE}) >/dev/null 2>&1 & sleep 0')
     until('the file is open', lambda: pods.execute(c.lab, 'k01', 'test -e /tmp/opened').returncode == 0, 120)
@@ -263,7 +263,7 @@ def k01_daemon_killed(c):
     pods.running(c.lab, 'k01-2')
     now = c.generations(W1, c.rwo_a)
     c.want('the same stage, publication and mounts, and one publication more', now['s'] == before['s'] and before['g'].items() <= now['g'].items() and set(before['mounts']) <= set(now['mounts']) and len(now['g']) == 2, now['g'])
-    kept = c.from_the_server(W1, 'k01', 'kept')
+    kept = c.from_the_server(W1, 'k01', f'kept-{first}')
     c.want('the synced line is there', kept == 'synced\n', repr(kept))
     c.kill_daemon(W1, c.rwo_a)
     pods.delete(c.lab, 'k01', 'k01-2')
@@ -474,7 +474,7 @@ def k04_daemon_hangs(c):
     c.writes_go_on('after the hang', W1, uid)
     c.want('it is the same daemon', c.lab.daemon(host, c.rwo_a) == pid)
     c.same('after the hang', W1, c.rwo_a, before)
-    c.all_there(W1, 'k04', c.confirmed(W1, uid))
+    c.all_there(W1, 'k04', c.confirmed(W1, uid), uid)
 
 
 def k04_mount_gone(c):
@@ -500,7 +500,7 @@ def k04_mount_gone(c):
     c.wait_free(c.rwo_a)
     pods.start(c.lab, 'k04-3', W1, ['rwo-a'])
     c.want('a new stage with a higher number', c.generations(W1, c.rwo_a)['s'] > before['s'])
-    c.all_there(W1, 'k04-3', confirmed, 'k04.log')
+    c.all_there(W1, 'k04-3', confirmed, uid)
 
 
 # --- K05 ---
@@ -780,7 +780,7 @@ def cert_renew(c):
     for v in lab.volumes.values():
         now = lab.claim(v)
         c.want(f'the claim of {v.name} goes on', now['Highest'] > highest[v.name], (highest[v.name], now['Highest']))
-    c.all_there(W1, 'after-a', confirmed, 'before.log')
+    c.all_there(W1, 'after-a', confirmed, kept)
     old = f'/root/old-credentials/before-second/{c.rwo_a.name}'
     good = f'{CREDENTIALS}/{c.rwo_a.uuid}'
     lab.ssh(W1, f'umask 077; rm -rf /root/mixed; mkdir /root/mixed; cp {old}/node.crt {old}/node.key /root/mixed/; cp {good}/host-ca.crt /root/mixed/')
