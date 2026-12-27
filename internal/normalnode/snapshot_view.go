@@ -102,7 +102,7 @@ func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (_ SnapshotCut, o
 			return errCutRuns
 		}
 		if out.Cut, ok = cl.published.Newest(); !ok {
-			return errors.New("normalnode: nothing is published, so there is no cut to capture")
+			return errNothingPublished
 		}
 		out.Covered, next = cl.machine.Coverage(), cl.serial.Next()
 		return nil

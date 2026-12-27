@@ -234,7 +234,7 @@ func TestLook4d4g2ASecondInstallOnAInTheMiddleOfAnOwnWrite(t *testing.T) {
 		r.net.settle()
 		a.selfChecked(a.hash)
 		for _, role := range []int{roleB, roleC} {
-			if err := a.peerChecked(r.net.open(roleA, role)); err != nil {
+			if err := a.peerChecked(r.net.open(roleA, role), earlierRuleClients); err != nil {
 				t.Fatalf("cut %d: %v", cut, err)
 			}
 		}

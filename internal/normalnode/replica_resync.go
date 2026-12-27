@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"time"
 
@@ -32,7 +33,7 @@ func (p replicaCapacity) permits(hash record.Hash) bool {
 	return p.authority == hash && hash != (record.Hash{}) && p.digest != (record.Hash{})
 }
 
-var errNeedPredecessor = errors.New("normalnode: the checkpoint names a predecessor that this disk does not have")
+var errNeedPredecessor = errors.New("normalnode: the checkpoint names a predecessor that neither this disk nor a holder has")
 
 func driveReplicaResync(ctx context.Context, c *CatchUp) error {
 	if c == nil || c.repl == nil || c.repl.roles == nil || c.repl.roles.cfg.runs == nil {
@@ -201,7 +202,7 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, a record.NormalAuthority) 
 }
 
 func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID, policy replicaCapacity) ([]byte, record.Hash, error) {
-	src := copyOf(rcv, a.Sequencer.Node)
+	src := copyOf(rcv, a, a.Sequencer.Node)
 	if src == nil {
 		return nil, record.Hash{}, nil
 	}
@@ -219,9 +220,11 @@ func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalA
 	return got.raw, *got.p.Checkpoint, nil
 }
 
-func copyOf(rcv *receiver.Receiver, origin record.UUID) *segment.OriginSource {
+// copyOf returns the copy of the journal that origin writes under a. Copies
+// of its journals under earlier authorities may lie beside it.
+func copyOf(rcv *receiver.Receiver, a record.NormalAuthority, origin record.UUID) *segment.OriginSource {
 	for _, s := range rcv.Copies() {
-		if s.Origin != origin {
+		if s != originStream(a, origin, s.Journal) {
 			continue
 		}
 		src, err := rcv.Copy(s)
@@ -233,15 +236,23 @@ func copyOf(rcv *receiver.Receiver, origin record.UUID) *segment.OriginSource {
 	return nil
 }
 
-func (c *CatchUp) resyncHolders(ctx context.Context, a record.NormalAuthority, d record.Hash) ([]receiver.StageSource, *record.ClosureCheckpoint, error) {
+func (c *CatchUp) stageHolders(ctx context.Context, a record.NormalAuthority) ([]receiver.StageSource, error) {
 	holders := slices.Clone(c.holders)
 	if h, _, err := localHolder(ctx, c.journals.backend, a); err != nil {
-		return nil, nil, err
+		return nil, err
 	} else if h != nil {
 		holders = append(holders, h)
 	}
 	if h := c.transportHolder(a); h != nil {
 		holders = append(holders, h)
+	}
+	return holders, nil
+}
+
+func (c *CatchUp) resyncHolders(ctx context.Context, a record.NormalAuthority, d record.Hash) ([]receiver.StageSource, *record.ClosureCheckpoint, error) {
+	holders, err := c.stageHolders(ctx, a)
+	if err != nil {
+		return nil, nil, err
 	}
 	pred, err := predecessorFor(ctx, c.journals.backend, a, d, holders)
 	return holders, pred, err
@@ -253,19 +264,33 @@ func predecessorFor(ctx context.Context, b segment.Backend, a record.NormalAutho
 		return nil, err
 	}
 	m, err := record.DecodeClosureCheckpoint(raw)
-	if err != nil || m.Predecessor == nil {
-		return nil, err
-	}
-	_, prev, ok, err := receiver.InstalledManifest(ctx, b, a)
 	if err != nil {
 		return nil, err
 	}
-	if ok {
-		if got, err := record.ClosureCheckpointDigest(prev); err == nil && got == *m.Predecessor {
-			return &prev, nil
-		}
+	return predecessorOf(ctx, b, a, m, holders)
+}
+
+// predecessorOf is the manifest that m names as its predecessor: from a stage
+// on this disk, which stays until RetireResync, else from a holder. A replica
+// that missed checkpoints never had it. The digest in m, which A's policy
+// vouches for, decides about the bytes, so it does not matter whose they are.
+func predecessorOf(ctx context.Context, b segment.Backend, a record.NormalAuthority, m record.ClosureCheckpoint, holders []receiver.StageSource) (*record.ClosureCheckpoint, error) {
+	if m.Predecessor == nil {
+		return nil, nil
 	}
-	return nil, errNeedPredecessor
+	prev, err := receiver.StagedManifest(ctx, b, a, *m.Predecessor)
+	if err == nil {
+		return &prev, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	raw, err := fetchManifest(ctx, holders, *m.Predecessor)
+	if err != nil {
+		return nil, errors.Join(errNeedPredecessor, err)
+	}
+	prev, err = record.DecodeClosureCheckpoint(raw)
+	return &prev, err
 }
 
 func fetchManifest(ctx context.Context, holders []receiver.StageSource, d record.Hash) ([]byte, error) {

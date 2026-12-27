@@ -19,7 +19,7 @@ func TestReviewHolderDoesNotOfferReplacement(t *testing.T) {
 	c := &CatchUp{repl: w.c.repl, roles: RoleConfig{runs: cfg}, journals: w.c.journals}
 	peer := catchUpTransport{ctx: t.Context(), catchUp: c}
 	req := record.StageRequest{Checkpoint: h.Checkpoint(), Part: uint8(receiver.PartChunk), Artifact: m.Baseline.Name, Count: 1}
-	if got := peer.holdStage(req); len(got) != 1 || got[0].Code != receiver.StageOK || len(got[0].Data) == 0 {
+	if got := peer.holdStage(t.Context(), req); len(got) != 1 || got[0].Code != receiver.StageOK || len(got[0].Data) == 0 {
 		t.Fatal("the selected checkpoint must serve its first baseline chunk")
 	}
 	m.Checkpoint[1] ^= 1
@@ -39,7 +39,7 @@ func TestReviewHolderDoesNotOfferReplacement(t *testing.T) {
 		if part == receiver.PartManifest {
 			req.Artifact = ""
 		}
-		checkReplacementRefusal(t, peer.holdStage(req), req)
+		checkReplacementRefusal(t, peer.holdStage(t.Context(), req), req)
 	}
 }
 

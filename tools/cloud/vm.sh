@@ -11,6 +11,8 @@
 #   vm.sh address NAME                   its address on the private wire
 #   vm.sh list                           all VMs and whether they run
 #
+# HFS_VM_ARGS: more arguments for QEMU at a start, such as another disk.
+#
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
 # second disk, data.img, 8 GB: FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
 # share a private wire (multicast on the loopback), on it a VM has the address
@@ -148,11 +150,12 @@ boot() {
 	shift
 	port=$(cat "$dir/port")
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi
+	# shellcheck disable=SC2086 # HFS_VM_ARGS is a list of arguments without spaces in them
 	qemu-system-x86_64 -name "$name" "${accel[@]}" -smp "${CPUS:-2}" -m "${MEM:-2048}" -display none \
 		-serial "file:$dir/console.log" -pidfile "$dir/vm.pid" -daemonize \
 		-drive "file=$dir/root.qcow2,if=virtio,format=qcow2" \
 		-drive "file=$dir/data.img,if=virtio,format=raw,cache=writeback" -cdrom "$dir/seed.iso" \
-		-netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22" -device "virtio-net-pci,netdev=n0,mac=$(mac 1 "$port")" "$@"
+		-netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22" -device "virtio-net-pci,netdev=n0,mac=$(mac 1 "$port")" "$@" ${HFS_VM_ARGS:-}
 	for ((i = 0; i < tries; i++)); do
 		on_vm "$name" 'test -e /root/seeded' 2>/dev/null && return 0
 		sleep 3
