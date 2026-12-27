@@ -6,6 +6,18 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
+// ResolvedClaim binds the evidence of a slot to its stage. A node that rebuilds a claim
+// from retained frames has no digest from the view that staged it. It checks nothing else.
+func ResolvedClaim(stage Stage, e Evidence) (Claim, error) {
+	digest, _, err := digestStage(stage)
+	if err != nil {
+		return Claim{}, err
+	}
+	e.Digest = digest
+	c := Claim{Stage: stage, Digest: digest, Evidence: &e}
+	return c, c.CheckResolved()
+}
+
 // CheckResolved holds a claim that left the view, and that a checkpoint keeps, to itself:
 // its digest is that of its stage, and its evidence is that of this stage and selects its
 // slot. It needs no view, so it says nothing about authority or limits.

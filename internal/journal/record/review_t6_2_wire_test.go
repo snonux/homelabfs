@@ -120,7 +120,7 @@ func TestBarrierControlWireTranscript(t *testing.T) {
 }
 
 func TestStageControlWireTranscript(t *testing.T) {
-	const want = "8b6cdaa81d5cf65ab17301a6403bb9da151696c9d861654d431a5d76714729cd"
+	const want = "263158680ea76c6d5cc2a4ef895f7bdf5d00b4518685f527086d11618769228d"
 	if _, ok := controlPayload(32).(StageRequest); !ok {
 		t.Fatal("control 32 must be StageRequest")
 	}

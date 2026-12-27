@@ -58,7 +58,7 @@ destination and session; any mismatch fails before dispatch.
 | 11 `FormationVote` | `Formation uuid` (valid); `Manifest Hash` (SHA-256 of the formation manifest's JSON, nonzero); `Phase u8 min=1 max=2` (PREPARED=1: a member other than A to A; COMMITTED=2: A to a member). Added by task z45 (W1); its origin is the header's `Sender`, which the transport binds to the authenticated session; it names no member ([Replication protocol](../Replication-protocol.md#authenticated-formation-w1-z45)) |
 | 12 `SnapshotAsk` | `Nonce uuid` (valid); `Op u8 enum=1:4` (FETCH=1, STORE=2, DECIDE=3, DECIDE_RELEASE=4); `Index u64` (FETCH: item number; STORE: how many items B must hold); `Item u8 max=3` (RECORD=1: an exact kind 24–26 frame, DECISION=2: `Epoch u64 min=1; Authority Hash; End SnapshotBarrier` with a terminal phase, RELEASE_DECISION=3: `Epoch u64 min=1; Authority Hash; Release BackupRelease`; STORE only); `Body bytes max=983040` (STORE; DECIDE: a DECISION; DECIDE_RELEASE: a RELEASE_DECISION). A to B, tasks bb5 and ab5 ([Backup policy](../Backup-policy.md#records-in-as-stream-and-on-b-bb5)) |
 | 13 `SnapshotAnswer` | `Nonce uuid` (the ask's); `State u8 enum=1:4` (OK=1, END=2: no such item, BUSY=3: not done, for any reason, LOST=4: B's book lacks records that B's streams let go; only a STORE was done, and B confirms nothing); `Count u64` (items B holds or was told of); `Item u8 max=3` and `Body bytes max=983040` (the fetched item). B to A |
-| 14 `EarlierDataChecked` | `Rule u8 min=1 max=1`. A node to A, after its READY: before it installed the header's authority it read its own journal root, and found nothing of the authority's volumes that is of another authority. Rule 1 is the scan of task 9d5, slice 6a ([design](../../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). A node that did not look sends nothing, and A counts it as not checked |
+| 14 `EarlierDataChecked` | `Rule u8 min=1 max=2`. A node to A, after its READY: before it installed the header's authority it read its own journal root, and found nothing of the authority's volumes that is of another authority. Rule 1 is the scan of task 9d5, slice 6a ([design](../../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). Rule 2 (9b5) is the same scan by a node with `all_origin_snapshot_checkpoints`. A node that did not look sends nothing; it, and one whose rule is not A's own, A counts as not checked |
 | 15 `BarrierRequest` | `Operation uuid`, `Origin OriginStream`, `Scope u8 enum=1:4` (file, data, directory or volume). O to A |
 | 16 `BarrierCut` | `Operation uuid`, `Body NormalBarrier` (kind 8 payload). A to O |
 | 17 `BarrierDone` | `Operation uuid`, `Barrier *NormalRef`, `Code u16 max=20` (fsapi result). A to O |
@@ -443,8 +443,24 @@ identities, open transactions). A 3.0 reader refuses 3.5 as a version.
 
 | Kind | Body | Rules |
 | ---: | --- | --- |
-| 32 `StageRequest` | `Checkpoint Hash`; `Part u8 enum=1:3` (MANIFEST=1, TABLE=2, CHUNK=3); `Artifact string` (empty for MANIFEST); `Index u64`; `Count u32 min=1 max=16` | Receiver must hold a durable BASELINE_REQUIRED policy naming `Checkpoint` |
-| 33 `StageChunk` | `Checkpoint Hash`; `Part u8 enum=1:3`; `Artifact string`; `Index u64`; `Length u64` (whole part length); `Code u16 enum=0:2` (OK=0, NOT_HELD=1, BUSY=2); `Data bytes max=4194304` | `Data` empty unless OK. MANIFEST and TABLE parts are cut into 4 MiB pieces like artifacts; the assembled manifest must hash to D and the table to `ChunkRoot`; a CHUNK must hash to its table entry. Replies are idempotent and carry no holder state |
+| 32 `StageRequest` | `Checkpoint Hash`; `Part u8 enum=1:3` (MANIFEST=1, TABLE=2, CHUNK=3); `Artifact string` (empty for MANIFEST); `Index u64` (first chunk); `Count u32 min=1 max=16` (chunks) | Receiver must hold a durable BASELINE_REQUIRED policy naming `Checkpoint` |
+| 33 `StageChunk` | `Checkpoint Hash`; `Part u8 enum=1:3`; `Artifact string`; `Index u64`; `Offset u32` (of `Data` in chunk `Index`); `Length u64` (whole part length); `Code u16 enum=0:2` (OK=0, NOT_HELD=1, BUSY=2); `Data bytes max=4194304` | `Data` is empty and `Offset` 0 unless OK; `Offset` plus the size of `Data` is at most 4 MiB, and `Data` is not empty when `Offset` is not 0. MANIFEST and TABLE parts are cut into 4 MiB chunks like artifacts; the assembled manifest must hash to D and the table to `ChunkRoot`; a CHUNK must hash to its table entry. Replies are idempotent and carry no holder state |
+
+`Index` and `Count` name chunks of 4 MiB, the last of a part shorter. A chunk
+travels as one or more `StageChunk` bodies, its **pieces**: the holder makes each
+as large as the connection's negotiated message limit takes beside the envelope,
+the header and the other fields, and at most the whole chunk. A reply has the
+chunks in the order of `Index` and the pieces of each in the order of `Offset`,
+without a gap or an overlap. A chunk that is not OK is one body, and so is the
+chunk of an empty part.
+
+The fetcher takes only pieces with the correlation of its running request. It
+refuses the whole reply at the first piece that does not continue where the last
+one ended, that changes `Length`, that has data behind `Length` or none before
+it, or whose `Code` is not OK in the middle of a chunk. So it holds at most
+`Count` chunks, and memory for one only once the chunk before it is whole. A
+fetcher has one request at a time on a connection: a new one makes the holder
+drop the one before, also in the middle of its reply.
 
 ## Transition kinds 17 and 18 (RC02 addendum)
 

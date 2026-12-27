@@ -28,6 +28,7 @@ const (
 	theGuard              // the guard's own start
 	otherVM               // starts a VM that is no fence target: by its literal name, or on this exact line
 	aClient               // reboots an NFS client from inside: no fence target, and the script refuses lab hosts
+	cloudVM               // starts a throwaway VM by tools/cloud/vm.sh, which knows no lab host and reaches none
 	onlyText              // prints or matches the words
 	proof                 // a person types it once to see it fail
 	open                  // starts an enrolled guest without the guard, until its configuration on f3 is closed
@@ -44,7 +45,7 @@ var inventory = map[string]kind{
 	`tools/lab/vms.sh: if stopped rocky; then vm start rocky; fi`:                      otherVM,
 	// QEMU VMs n0, n1, n2 and r0 of tools/cloud/vm.sh, on the machine the script runs on: not vm-bhyve, not the lab.
 	`tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }`:                                          otherVM,
-	`tools/cloud/native-suite.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" & pids+=($!); }`:                                     otherVM,
+	`tools/cloud/native-suite.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:                                otherVM,
 	`tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`:                                                                                    onlyText,
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
 	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,
@@ -54,6 +55,12 @@ var inventory = map[string]kind{
 	`tools/lab/canary_rehearse.py: if host == 'f3' and re.search(r'\b(vm|zrepl|swapinfo|bhyvectl|shutdown|reboot)\b(?! *=)', re.sub(r'/\S+', '', cmd)):`:                               onlyText,
 	// Step M8 of mc5: Rocky, in a VM on the laptop, restarts while nobody serves its mount.
 	`tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`: aClient,
+	// Task cl5: a FreeBSD VM under QEMU outside the lab, whose disk writes are recorded.
+	`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`: cloudVM,
+	// Task tr3: a throwaway VM of vm.sh restarts, and gets a stand-in for the rc script vm that starts nothing.
+	`tools/cloud/package-vm.sh: bsd 'shutdown -r now' >/dev/null 2>&1 || true`:                                cloudVM,
+	`tools/cloud/package-vm.sh: put "$F" /usr/local/etc/rc.d/vm 0555 <<-S`:                                    onlyText,
+	`tools/cloud/package-vm.sh: yes "before the service vm" "[ \"\$(cat /var/log/vm-start.log)\" = served ]"`: onlyText,
 	// The person's proof that a typed start ends without a guest.
 	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
 	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the
@@ -517,10 +524,15 @@ func validLaunchKind(line string, k kind) bool {
 	switch line {
 	case `tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`:
 		return k == aClient
+	case `tools/cloud/package-vm.sh: bsd 'shutdown -r now' >/dev/null 2>&1 || true`,
+		`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`:
+		return k == cloudVM
 	case `tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }`,
-		`tools/cloud/native-suite.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" & pids+=($!); }`:
+		`tools/cloud/native-suite.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:
 		return k == otherVM
 	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,
+		`tools/cloud/package-vm.sh: put "$F" /usr/local/etc/rc.d/vm 0555 <<-S`,
+		`tools/cloud/package-vm.sh: yes "before the service vm" "[ \"\$(cat /var/log/vm-start.log)\" = served ]"`,
 		`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`,
 		`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`,
 		`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`,
@@ -528,7 +540,7 @@ func validLaunchKind(line string, k kind) bool {
 		`tools/lab/canary_rehearse.py: if host == 'f3' and re.search(r'\b(vm|zrepl|swapinfo|bhyvectl|shutdown|reboot)\b(?! *=)', re.sub(r'/\S+', '', cmd)):`:
 		return k == onlyText
 	default:
-		if k == aClient || k == onlyText {
+		if k == aClient || k == cloudVM || k == onlyText {
 			return false
 		}
 		_, text, _ := strings.Cut(line, ": ")
@@ -541,15 +553,37 @@ func TestInventoryExceptionsNeedTheirOwnPathAndLine(t *testing.T) {
 		if !validLaunchKind(line, k) {
 			t.Errorf("rejected registered kind %d: %s", k, line)
 		}
-		for _, exception := range []kind{aClient, onlyText} {
+		for _, exception := range []kind{aClient, cloudVM, onlyText} {
 			if k != exception && validLaunchKind(line, exception) {
 				t.Errorf("kind %d relabelled as exception %d: %s", k, exception, line)
 			}
 		}
-		if k == aClient || k == onlyText {
+		if k == aClient || k == cloudVM || k == onlyText {
 			_, text, _ := strings.Cut(line, ": ")
 			if validLaunchKind("elsewhere: "+text, k) || validLaunchKind(line+"; other operation", k) {
 				t.Errorf("exception %d covers a different file or line", k)
+			}
+		}
+	}
+}
+
+// The lines of kind cloudVM say what is done and not to which VM. That is in these lines: all goes through vm.sh, which
+// starts what is in its own folder and logs in on the loopback only.
+func TestACloudVMIsReachedOnlyThroughVMSh(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"tools/lab/cl5_cuts.py":     {`VM = ROOT / "tools/cloud/vm.sh"`, "return subprocess.run([str(VM), *args], text=True, capture_output=True, **kw)"},
+		"tools/cloud/package-vm.sh": {`on() { tools/cloud/vm.sh ssh "$@"; }`, `bsd() { on "$F" "$@"; }`},
+		"tools/cloud/vm.sh":         {`-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1)`, `ssh "${SSH[@]}" "$@"`},
+	} {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		must(t, err)
+		var have []string
+		for line := range strings.SplitSeq(string(b), "\n") {
+			have = append(have, strings.TrimSpace(line))
+		}
+		for _, want := range lines {
+			if !slices.Contains(have, want) {
+				t.Errorf("%s has no line %q any more: look again where the entries of kind cloudVM lead", name, want)
 			}
 		}
 	}

@@ -56,6 +56,7 @@ column.
 | [8. B's ordinary role for A's own writes](Transactions/08-one-order-own-writes.md) | what B takes of an own write of A and answers, one order with the phase role, what the role outlives, power cuts, the cut into three parts (r15 slice 4d-4g) | new |
 | [9. The recovery over a write of A's own](Transactions/09-one-order-own-writes-recovery.md) | text only: how a successor decides an own slot of A, a seal as one cut of B (Q1), who keeps B's copy of a released slot (P3) |
 | [10. The recovery of a mixed chain](Transactions/10-one-order-mixed-chain.md) | text only: how a successor decides an ordinary slot of another origin, the successor's view and one baseline, what a checkpoint of a chain with phase slots carries, and the steps of slice 5 |
+| [11. A recovery that starts at a checkpoint](Transactions/11-start-at-a-checkpoint.md) | what such a checkpoint carries, who vouches for it, the images, what is refused and what is not built (r15 slice 5e) |
 
 ## Section map
 
