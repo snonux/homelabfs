@@ -30,12 +30,16 @@ import (
 )
 
 var (
-	// ErrCorrupt marks a directory that does not hold exactly what was kept. Nothing is
-	// repaired: a record that is missing or damaged can be the only trace of an answer.
+	// ErrCorrupt marks a directory with a record that is damaged, or missing below one that
+	// is still there. Nothing is repaired: it can be the only trace of an answer. The loss of
+	// the last records, or of all, cannot be seen here: it looks like a store that never had
+	// them, so the same records belong on a second disk too.
 	ErrCorrupt = errors.New("the kept recovery evidence is damaged")
 	// ErrFull refuses to keep more than the limits; nothing of the call is written.
 	ErrFull = errors.New("no room for more recovery evidence")
-	// ErrUncertain ends a store after a failed write. A later Open finds out what is durable.
+	// ErrUncertain ends a store after a failed write. A later Open syncs the directory and
+	// takes what is there then. That rests on docs/spec/Local-io.md, "Assumed storage
+	// contract": a sync that failed is not forgotten by the next one.
 	ErrUncertain = errors.New("the kept recovery evidence is uncertain until it is opened again")
 
 	errClosed = errors.New("the store of recovery evidence is closed")

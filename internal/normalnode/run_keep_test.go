@@ -103,10 +103,11 @@ func TestAPowerCutWhileARecoveryKeepsItsEvidence(t *testing.T) {
 	}
 }
 
-// Whole lives with a store on A and on B, each beside the journals and not in their root,
-// where the look at the disk refuses files that it does not know. A's power goes at each sync
-// of what its second begin keeps, which is what B had sealed in its RAM. Then B's power goes
-// too, so only the stores have that. Either store alone is enough for the third life.
+// Whole lives with a store on A's disk and one on B's, each beside the journals and not in
+// their root, where the look at the disk refuses files that it does not know. A's second begin
+// keeps what B had sealed in its RAM, in B's store and then in its own, and its power goes at
+// each sync of its own. Then B's power goes too, so only the stores have that. Either store
+// alone is enough for the third life. B keeps nothing by itself.
 func TestLivesOverKeptEvidence(t *testing.T) {
 	for _, only := range []int{roleA, roleB} {
 		cuts := 0
@@ -130,14 +131,17 @@ func TestLivesOverKeptEvidence(t *testing.T) {
 						e.Copies = append(e.Copies, readKept(t, disks[i])...)
 					}
 					e.Keep = func(ctx context.Context, c []origintxn.Equivalent) error {
-						p := &power{Simulator: disks[role]}
-						if role == roleA {
-							p.at = first
+						if role != roleA {
+							t.Error("B keeps by itself")
 						}
-						err := keptOn(t, p, func(s *keepstore.Store) error { return s.Keep(ctx, c) })
+						keep := func(s *keepstore.Store) error { return s.Keep(ctx, c) }
+						if err := keptOn(t, disks[roleB], keep); err != nil {
+							return err
+						}
+						err := keptOn(t, &power{Simulator: disks[roleA], at: first}, keep)
 						if errors.Is(err, errPowerGone) {
-							w.power[role].cut()
-							disks[role].Crash()
+							w.power[roleA].cut()
+							disks[roleA].Crash()
 						}
 						return err
 					}

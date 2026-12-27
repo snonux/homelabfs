@@ -200,14 +200,20 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      reader in between (V1 of the review of slice 5b1), before any daemon sets `Retain`.
      Built (2026-12-27, off, no caller): `keepstore.Store`, one directory of one disk. Each
      record is a file of its own whose name has its number and the hash of its bytes; the
-     next is begun once the one before is durable. So a cut leaves a beginning, a missing
-     or changed record refuses the store, and nothing is replaced or removed. A and B each
-     keep on their own disk, before their install (`runEvidence.Keep`). What is left to
-     whoever wires it: the store's place is not under the journals' root, whose look
-     refuses unknown files; the evidence has the records of every node's store that can be
-     read; A serves nothing, also no read, before B has kept too, or A's disk is again
-     the only one; and `ErrFull` (4096 records, 256 MiB) ends the takeovers until a trim
-     below a start (part 11) can remove records.
+     next is begun once the one before is durable. So a cut leaves a beginning. A changed
+     record, or one that is missing below another, refuses the store; the loss of the last
+     ones is not seen. Nothing is replaced or removed. A recovery that is refused keeps
+     nothing (`TransactionRecovery.Accept` comes first): the place that it would leave
+     stands against every later one, also over every disk. What is left to whoever wires it:
+     - the store's place is not under the journals' root, whose look refuses unknown files,
+       and is on a file system that `poolWaits` checks;
+     - A's `Keep` puts the same records on B's disk too, before it returns, or A's disk is
+       again the only one. B does not keep what it read itself: from other evidence that can
+       be another place, and of two the lower one stands without an error;
+     - the evidence has the records of every store that can be read;
+     - `ErrFull` (4096 records, 256 MiB) ends the takeovers until a
+       trim below a start (part 11) can remove records.
+
      V1's history runs on real disks
      (`TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead`): a successor without B's
      word has its first run taken back, a write of C that waited behind it and one more

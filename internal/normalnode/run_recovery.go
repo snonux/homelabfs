@@ -45,9 +45,11 @@ type runEvidence struct {
 	Copies []origintxn.Equivalent
 	// Ended are the launches that are positively ended.
 	Ended []record.Launch
-	// Keep makes copies durable where the next recovery finds them (keepstore.Store.Keep). A
-	// and B ask for it, each for its own disk and before its install, so that the loss of
-	// one disk does not take the only copy. It may be asked for the same ones again.
+	// Keep makes copies durable where the next recovery finds them (keepstore.Store.Keep).
+	// Only A asks for it, before it serves. It may be asked for the same ones again. So that
+	// the loss of one disk does not take them, it puts the same records on B's disk too
+	// before it returns. B keeps none of its own: it can have read another history from
+	// other evidence, and of two places the lower one stands in silence.
 	Keep func(context.Context, []origintxn.Equivalent) error
 }
 
@@ -264,18 +266,15 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 		return nil, err
 	}
 	keep := e.Keep
-	if s.local != a.Sequencer && s.local != a.OwnerPartner {
+	if s.local != a.Sequencer {
 		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
 	}
-	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: []storage.Snapshot{image}, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep})
+	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: []storage.Snapshot{image}, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep, Accept: ledgered})
 	if errors.Is(err, origintxn.ErrOwnUndecided) {
 		return nil, fmt.Errorf("%w. %s", err, copies.ends(e.Predecessors))
 	}
 	if err != nil {
 		return nil, err
-	}
-	if lost := history.Unledgered(); len(lost) > 0 {
-		return nil, fmt.Errorf("WAITING(run-evidence): nobody has the ledger of A of %d earlier authorities, so an answered transaction can be missing unseen: %w", len(lost), fsapi.Unavailable)
 	}
 	h := &runStart{history: history, limits: storageLimits}
 	for _, serial := range highest { // of any kind, resolved or not: never one too low
@@ -283,6 +282,14 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	}
 	h.base = max(h.base, history.Generation())
 	return h, nil
+}
+
+// ledgered refuses a history in which an answered transaction can be missing unseen.
+func ledgered(h *fsservice.TransactionHistory) error {
+	if lost := h.Unledgered(); len(lost) > 0 {
+		return fmt.Errorf("WAITING(run-evidence): nobody has the ledger of A of %d earlier authorities, so an answered transaction can be missing unseen: %w", len(lost), fsapi.Unavailable)
+	}
+	return nil
 }
 
 // runInput is the evidence as the recovery takes it: what was handed in, and what each
