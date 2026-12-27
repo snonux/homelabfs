@@ -54,6 +54,7 @@ var socketCommands = map[string]struct{ does, args string }{
 	"snapshot":            {sockAsks, "status --config FILE --set 44444444-4444-4444-8444-444444444444"},
 	"metrics":             {sockAsks, "--config FILE --textfile DIR"},
 	"health":              {sockAsks, "--config FILE"},
+	"takeover-plan":       {sockAsks, "--config FILE"},
 	"nfs-csi-claim":       {sockAsks, "--config FILE"},
 	"nfs-csi-end-refused": {sockAsks, "--config FILE --stage 1"},
 	// They ask the running daemons for their launches.

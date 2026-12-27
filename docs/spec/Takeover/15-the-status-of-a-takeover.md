@@ -113,3 +113,36 @@ A write of a frame, or of an answer, can end without a result: an error of the d
 4. What the write left is on the disk, or it is not: only the report of that disk says it (`S1`, T8). For a grant that is the issued frontier too.
 
 The other reasons of `PERSON` can be put right at the running node, but for `damage`, `newer-format` and `promise-gone`, which need the files back and a restart.
+
+## The plan of a takeover
+
+T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-node UUID --authority HASH]` asks the daemon of its node, with this key only, and prints one JSON object. **It reads and does nothing else:** etcd with the daemon's own rights, the journals that are open, the checkpoint and the RAM. It asks no other node, reserves nothing, stops nothing and writes nothing, no audit line either. A person gives it on **both** nodes that are not A and compares, as each counts only what it has itself.
+
+**It promises nothing about a later moment,** and no program decides by it: a takeover checks all of it again. `verdict` is `BLOCKED` or `NO_BLOCK_FOUND`, never a yes; the exit code is 0 only for the latter. `found` has the facts, `blocks` **every** reason found, each with `name`, `reason` and `needs`, and `not_known` what this node cannot tell.
+
+| `blocks` | When |
+| --- | --- |
+| `NOT_NAMED`, `OTHER_VOLUME`, `LOST_NODE_NOT_A`, `OTHER_AUTHORITY` | the operator has to name volume, lost node and authority, and names what is here. Without them the plan shows them |
+| `COMMAND_ON_A`, `NODE_NOT_IN_S`, `MORE_THAN_ONE_VOLUME`, `NOT_THREE_COPIES` | the place and the shape that the first version takes over |
+| `NOT_INSTALLED`, `STOPPED_HERE`, `EMERGENCY`, `LOSS_HOLD` | this node has no authority, [may not act under it](#a-stopped-node-that-serves), or an emergency (here or in the policy) or a loss record is in the way |
+| `OWN_LAUNCH_OVER`, `OTHER_LAUNCH_OVER`, `WAITING(partner-unavailable)` | B was restarted, so its RAM is gone; or the other node has no session that is ready |
+| `SNAPSHOT_HOLDER`, `MOUNTED_FRONT_END` | this node has the snapshot barrier or the lab's NFS export |
+| `DISK_HANGS` | the disk of this node did not return in the time of this plan, or of an earlier one that still waits: `reason` says since when. No other look begins before it returns |
+| `TRANSACTION`, `WAITING(discovery)`, `NEEDS_OPERATOR(no-selected-slot)`, `TOO_MANY_SLOTS` | from the frames here: one of a transaction; one that is missing, damaged, in doubt **or not read in the time**, as `D1` would wait for it too; no selected slot; more than 4,096 slots after the last checkpoint here that can be used, or from slot 1 |
+| `REFUSED(all_origin_nameless_end)` | the old authority's setting is not this node's, or not known. **Only a checkpoint of A tells it today, and that is on A's disk, so every plan elsewhere has this block** until the authority has the setting (T7) |
+| `ETCD_NO_ANSWER`, `ETCD_DENIED`, `ETCD_UNREADABLE` | then nothing of etcd is known |
+| `POLICY_CHANGED_MEANWHILE` | the policy changed between the first and the last read: make the plan again |
+| `NO_POLICY`, `VOLUME_NOT_IN_POLICY`, `OTHER_RECOVERY_GENERATION`, `SET_CHANGED`, `OTHER_REGISTRY_REVISION` | the policy is not that of the authority and of this node's registry |
+| `NO_GRANT`, `NO_ACTIVATION`, `AUTHORITY_NOT_FIRST` | F3: also a first authority has to be registered before. The last one beside them if its manifest version or an epoch is not 1: then etcd lost something, and nobody registers it again |
+| `OTHER_GRANT`, `OTHER_ACTIVATION`, `GRANT_WITHOUT_ITS_ACTIVATION`, `EPOCH_NOT_ABOVE`, `ATTEMPT_LIVE` | grant (with its owner and launch) and activation are for exactly this authority and of one write; the next epoch is above; no attempt has the volume that is not the active one |
+
+**`not_known` is never empty.** Always in it: slots and transactions that only A has, A's disk, whether A runs, the broker with its guard and proof, the other node, front ends elsewhere, the controller's rights in etcd. An unread frame is unknown, never none, and always a block; if only the time was too short (12 s), `FRAMES_NOT_READ_HERE` stands here too, with how many they are at least. A journal of some 100,000 frames can be too long for a plan. `slots.at_least` is what this node knows, never the number of all.
+
+**At a disk that hangs** the plan comes back after 15 s at the latest. If it hangs elsewhere, as at an install, the command gets the error `PLAN_HANGS`, and so does each later one until it returns. The end of the daemon waits for a look at the disk no longer than for [a step](16-the-steps-at-a-serving-node.md#an-ask-and-its-time), and then closes nothing either.
+
+**Open** ([review](../../reviews/REVIEW-ad5-t3.md), its numbers):
+
+- 4, before the key is set on a volume in use: a plan holds the lock of the catch-up round while it reads the checkpoint. An install at that moment waits, and the frames of the peers behind it.
+- 9, before T7: any checkpoint that can be used counts as cover for a trimmed stream, also if its cut does not reach the first frame left.
+- 5, before T9: after an install during the plan, the journals of the new round count for the old authority.
+- Before T9: measure the memory. A plan holds a whole baseline beside that of the producer, on a node with 2 GiB.
