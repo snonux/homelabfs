@@ -603,6 +603,13 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_roles.go roleState.machineWithRuns: r.service",
 			"serving_runs.go roleState.stoppedWait: service.Left",
 		},
+		"A checks ordinary B frames held in its own ledger under Sequence, without calling B's service": {
+			"published_install.go RestartSeal.publishedTip: h.Partner",
+			"published_seal.go closure.publishedEvidence: h.Partner",
+			"published_seal.go closure.retainedReport: h.Partner",
+			"serial_seal.go closure.retainedHistory: h.Partner",
+			"serial_seal.go closure.serialSeal: h.Partner",
+		},
 		"Restart compares the partner launch in coordination records without opening a service": {
 			"restart_hint.go activationHint: Partner.Node",
 			"restart_hint.go activationHint: x.Partner",
