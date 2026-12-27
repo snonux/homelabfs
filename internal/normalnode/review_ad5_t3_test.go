@@ -311,6 +311,9 @@ func (e *reviewT3Etcd) did(read string) {
 
 func (e *reviewT3Etcd) GetPolicy(context.Context) (coord.Snapshot, error) {
 	defer e.did("policy")
+	if e.now.policy == nil {
+		return coord.Snapshot{}, coord.ErrNotFound
+	}
 	return *e.now.policy, nil
 }
 
@@ -330,7 +333,7 @@ func (e *reviewT3Etcd) GetAttempt(context.Context, fsapi.UUID) (coord.AttemptRec
 	return coord.AttemptRecord{}, io.ErrUnexpectedEOF
 }
 
-// Grant, activation and reservation cannot be mixed to a plan without a block. The policy can.
+// Policy, grant, activation and reservation cannot be mixed to a plan without a block.
 func TestReviewT3EtcdChangesBetweenTheReads(t *testing.T) {
 	activate := func(e *planEtcd) {
 		g, a := *e.grant, *e.activation
@@ -351,7 +354,9 @@ func TestReviewT3EtcdChangesBetweenTheReads(t *testing.T) {
 	}{
 		{"reserved and activated behind the policy", "policy", activate, []string{BlockGrant, BlockActivation}},
 		{"reserved and activated behind grant and activation", "observe", activate, []string{BlockAttempt}},
-		{"finding 6: an emergency behind the policy", "policy", emergency, nil},
+		{"finding 6: an emergency behind the policy", "policy", emergency, []string{BlockEtcdChanged, BlockEmergency}},
+		{"an emergency behind grant and activation", "observe", emergency, []string{BlockEtcdChanged, BlockEmergency}},
+		{"the policy goes", "observe", func(e *planEtcd) { e.policy = nil }, []string{BlockEtcdChanged, BlockNoPolicy}},
 	} {
 		f := planGood(t)
 		f.etcd = readPlanEtcd(t.Context(), &reviewT3Etcd{now: f.etcd, after: c.after, change: c.change}, planID(7))

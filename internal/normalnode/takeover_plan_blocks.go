@@ -47,6 +47,7 @@ const (
 	BlockEtcdAnswer   = "ETCD_NO_ANSWER"
 	BlockEtcdDenied   = "ETCD_DENIED"
 	BlockEtcdRead     = "ETCD_UNREADABLE"
+	BlockEtcdChanged  = "POLICY_CHANGED_MEANWHILE"
 	BlockNoPolicy     = "NO_POLICY"
 	BlockPolicyVolume = "VOLUME_NOT_IN_POLICY"
 	BlockGeneration   = "OTHER_RECOVERY_GENERATION"

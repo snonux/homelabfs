@@ -137,19 +137,19 @@ type planEtcd struct {
 	grant       *coord.Allocation
 	activation  *coord.ActivationRecord
 	reservation *coord.ReservationRecord
+	changed     bool // the policy, between the first read and the last
 }
 
-// readPlanEtcd makes three reads, each with a quorum. Grant and activation are of one revision.
+// readPlanEtcd makes four reads, each with a quorum. Grant and activation are of one revision. The policy
+// is read before and behind them: an emergency that began between would be missed, and the facts be of no one moment.
 func readPlanEtcd(ctx context.Context, attempts participant.Attempts, volume record.UUID) (e planEtcd) {
 	reader, ok := attempts.(PlanReader)
 	if !ok {
 		return planEtcd{err: fmt.Errorf("%w: this node has no client for etcd", coord.ErrUnavailable)}
 	}
-	policy, err := reader.GetPolicy(ctx)
-	if err == nil {
-		e.policy = &policy
-	} else if !errors.Is(err, coord.ErrNotFound) {
-		return planEtcd{err: fmt.Errorf("policy: %w", err)}
+	before, err := readPlanPolicy(ctx, reader)
+	if err != nil {
+		return planEtcd{err: err}
 	}
 	found, err := reader.Observe(ctx, volume)
 	if err != nil {
@@ -162,7 +162,23 @@ func readPlanEtcd(ctx context.Context, attempts participant.Attempts, volume rec
 	} else if !errors.Is(err, coord.ErrNotFound) {
 		return planEtcd{err: fmt.Errorf("reservation: %w", err)}
 	}
+	if e.policy, err = readPlanPolicy(ctx, reader); err != nil {
+		return planEtcd{err: err}
+	}
+	e.changed = (before == nil) != (e.policy == nil) || before != nil && before.Revision != e.policy.Revision
 	return e
+}
+
+// readPlanPolicy is nil if there is none.
+func readPlanPolicy(ctx context.Context, reader PlanReader) (*coord.Snapshot, error) {
+	policy, err := reader.GetPolicy(ctx)
+	switch {
+	case errors.Is(err, coord.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("policy: %w", err)
+	}
+	return &policy, nil
 }
 
 // nextEpoch is what coord.Client.Reserve would give: one above everything that etcd has. It is

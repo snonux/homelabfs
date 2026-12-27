@@ -32,6 +32,9 @@ func (f planFacts) etcdBlocks(l *planLines) {
 		l.add(name, needs, "etcd: %v", err)
 		return
 	}
+	if f.etcd.changed {
+		l.add(BlockEtcdChanged, "make the plan again", "the policy in etcd changed while this plan read grant and activation")
+	}
 	if f.etcd.policy == nil {
 		l.add(BlockNoPolicy, needsRegister, "etcd has no policy of this cluster")
 	} else {

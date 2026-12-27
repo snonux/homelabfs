@@ -202,6 +202,7 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"too late", bad(context.DeadlineExceeded), []string{BlockEtcdAnswer}},
 		{"denied", bad(coord.ErrDenied), []string{BlockEtcdDenied}},
 		{"unreadable", bad(errors.New("bad JSON")), []string{BlockEtcdRead}},
+		{"the policy changed", func(f *planFacts) { f.etcd.changed = true }, []string{BlockEtcdChanged}},
 		{"no policy", func(f *planFacts) { f.etcd.policy = nil }, []string{BlockNoPolicy}},
 		{"emergency", func(f *planFacts) { f.etcd.policy.Policy.Mode = coord.Emergency }, []string{BlockEmergency}},
 		{"registry", func(f *planFacts) { f.registry = 6 }, []string{BlockRegistry}},
