@@ -3,6 +3,7 @@ package logicalview
 import (
 	"context"
 	"io"
+	"math"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -12,9 +13,29 @@ import (
 // PublishedSuffix contains ordinary single-volume writes from just after
 // the checkpoint through an independently verified publication frontier.
 // The verifier must authenticate each transition under the same gate.
+//
+// Claims has the writes themselves. A node that keeps none of them sets Next
+// instead, which builds the i-th one: the operations of a claim depend on
+// the image before it, and Next gets a private copy of that image.
 type PublishedSuffix struct {
 	Through record.SelectedRef
 	Claims  []Claim
+	Next    func(ctx context.Context, i int, before storage.Image) (Claim, error)
+}
+
+func (p PublishedSuffix) length(cut record.OrderedSlot) (int, bool) {
+	n := p.Through.Slot.Serial - cut.Serial
+	if p.Through.Slot.Serial < cut.Serial || n > math.MaxInt32 || p.Next != nil && len(p.Claims) != 0 || p.Next == nil && n != uint64(len(p.Claims)) {
+		return 0, false
+	}
+	return int(n), true
+}
+
+func (p PublishedSuffix) claim(ctx context.Context, i int, before storage.Image) (Claim, error) {
+	if p.Next == nil {
+		return p.Claims[i], nil
+	}
+	return p.Next(ctx, i, storage.CopyImage(before))
 }
 
 // CheckPublication checks one retained claim against its predecessor
@@ -59,10 +80,11 @@ func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 		return fsapi.Stale
 	}
 	end := r.Suffix.Through.Slot
-	if end.Authority != s.hash || end.Sequencer != s.config.Authority.Sequencer || end.Serial < r.Cut.Slot.Serial || end.Serial-r.Cut.Slot.Serial != uint64(len(r.Suffix.Claims)) {
+	count, ok := r.Suffix.length(r.Cut.Slot)
+	if !ok || end.Authority != s.hash || end.Sequencer != s.config.Authority.Sequencer {
 		return fsapi.Stale
 	}
-	if len(r.Suffix.Claims) > s.config.Limits.Claims || len(r.Suffix.Claims) >= s.config.Limits.Versions {
+	if count > s.config.Limits.Claims || count >= s.config.Limits.Versions {
 		return ErrFull
 	}
 	if err := r.Retired(ctx, func(c Claim) error {
@@ -77,8 +99,12 @@ func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 	if err := s.ForgetReceipts(volume, s.selected.images[volume].Image.Position.Sequence); err != nil {
 		return err
 	}
-	for _, claim := range r.Suffix.Claims {
+	for i := range count {
 		before := s.visible.images[volume].Image
+		claim, err := r.Suffix.claim(ctx, i, before)
+		if err != nil {
+			return err
+		}
 		if err := s.replayPublished(ctx, claim); err != nil {
 			return err
 		}

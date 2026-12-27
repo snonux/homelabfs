@@ -1,5 +1,10 @@
 # Stage 2: live f3s end-to-end smoke tests
 
+> **Summary (not normative; the text below decides).** What: the live smoke checks L01 to
+> L10 and what they require. When: before planning a live smoke run or changing a check.
+> Sections: entry conditions, isolation and preflight, smoke matrix, after a failed run,
+> the digest of the replicas (L08), what the daemon says, completion and escalation.
+
 [Stage 1 native integration](Integration-tests.md) · [Approval and automation](Test-automation.md) · [Deployment compatibility](Deployment-tests.md)
 
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
@@ -116,6 +121,128 @@ after a look in the same L10: no connection, or by `kept` no daemon.
 
 Without `daemon_facts` (below) a real L10 fails even if all of this worked: `health-unchanged` and the used bytes of
 `retained-inventory` are open. An L10 that finds the mount already gone cannot show it in `nfs` and always fails.
+
+## The digest of the replicas (L08, slice A6)
+
+L08 asks every replica for one SHA-256 over the content and the metadata of the smoke
+volume at the checkpoint of L07, and compares it with the digest that the controller
+expects. This section specifies the form of that digest, where both sides get the values,
+and what an equal digest does not prove.
+
+**State (2026-12-27):** the form is specified and computed by
+`internal/labrunner/treedigest`. Nothing calls it: no daemon can inspect a replica and the
+adapter refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
+[What is missing](#what-a6-still-needs) is listed at the end.
+
+### Form of the digest
+
+The digest is SHA-256, as 64 lowercase hex digits, over these bytes. Integers are unsigned
+and big-endian. A *text* is its length in bytes as u32, then its bytes, unchanged.
+
+| Part | Bytes |
+|---|---|
+| Form | `hfs-live-tree-v1` and a line feed |
+| Volume | The volume's UUID, 16 bytes |
+| Checkpoint | u64, not 0: the `checkpoint` of the L07 receipt |
+| Count | u32: number of objects |
+| Objects | One after another, ordered by their first name |
+
+An object is a file, a directory or a symbolic link that has a name in the volume. It
+appears once, however many names it has:
+
+| Field | Bytes |
+|---|---|
+| Kind | u8: 1 regular file, 2 directory, 3 symbolic link |
+| Mode | u16: permission and special bits (`07777`), no file type |
+| Owner | u32 UID, then u32 GID |
+| Names | u32 count, then each name as a text, in order |
+| Regular file only | u64 size, then the SHA-256 (32 bytes) of the whole content; a hole reads as zeros |
+| Symbolic link only | The target as a text |
+
+A name is the whole path from the root of the volume, with `/` between the components and
+none at either end. The root itself has the empty name. Order is always that of the bytes
+of the whole path: `d`, `d.b`, `d/a`. Names are bytes; nobody normalizes or decodes them.
+
+A listing gets no digest, but an error, if it is not one whole tree: no root, a name twice, a
+name whose directory is not listed, a component that is empty, `.`, `..`, longer than 255
+bytes or has a zero byte, a directory with two names, a file without a content hash, a
+checkpoint of 0, or more than 65,536 names.
+
+Any change of the form gets a new first line, so that two versions never agree by chance.
+
+**Example.** Volume `00010203-0405-4407-8809-0a0b0c0d0e0f`, checkpoint 9; root `0700` 0:0;
+directory `d` `0755` 0:0; one file with the names `d.b` and `d/a`, `0640` 21001:21002, content `fi`;
+symbolic link `s` to `d/a`, `0777` 0:0. That is 180 bytes with the digest
+`6f4c0a3ce9ff871c3fd696f76442a44165f632ff74eef9e36f641a34881b7f45`. The test
+`TestKnownAnswer` has the bytes; they were made by a program that shares no code with the package.
+
+### What is left out, and why
+
+The controller must know every value from its own side. What it cannot know is not in the
+digest, and so L08 says nothing about it:
+
+- **Times** (atime, mtime, ctime). The owner's clock sets them. Replicas must hold the
+  owner's exact values, but a difference stays unseen here.
+- **Object IDs, revisions, link counts.** IDs are random. A link count follows from the
+  names; the inspection compares the two (below).
+- **Objects without a name**, such as a removed file that is still open.
+- **Where data lies**: holes, blocks, checksums, compression.
+
+### The expected side
+
+The adapter makes the expected digest in L07, before it asks any replica, and never from a
+replica's answer. The volume is new and only this run writes to it, so the tree is known:
+the root, and one directory for each of L02 to L06. L09 runs later.
+
+| Value | Source |
+|---|---|
+| Volume UUID | `smoke-made.VOLUME.json`, written by `create` |
+| Root | 0:0 and `0755`, as every replicated volume starts (`EmptyBaseline` in `internal/normalnode`). A volume of `volume-init` has other values, but no replicas |
+| The steps' directories | Name from the record; 0:0; `0700` as the probe makes them, `0755` for L04, which changes its own |
+| Files of L02 to L05 | Name, size and SHA-256 from the record of the step, written before the probe is sent |
+| Their owner and mode | The record where the probe sets them (L02 owner; L04 both), else 0:0 and `0644` |
+| The two SQLite files of L06 | Name from the record; 0:0 and `0644`; size and SHA-256 as below |
+
+The bytes of a SQLite file are not determined by the plan. The only outside witness is the
+client: after the last close the probe reads both files back from the server, not from its
+cache, and reports size and SHA-256. The adapter takes them only if the owner's journal,
+which it replays itself in the same step, has the same. It writes them down once, with
+the end of L06. A missing or different value fails L06; L07 then never runs. For these two
+files L08 therefore proves that a replica has what the client read, not what a plan foretold.
+
+Anything else in the volume, a `.nfs*` name too, is not in the expected tree and makes L08
+fail. No name is ever skipped on either side.
+
+### The inspected side
+
+The inspection of a replica must:
+
+1. **read this replica's own applied state** from its own disk, with its block checksums checked. Not the
+   owner's memory, not another node, and no digest that it was sent or has stored;
+2. **be of exactly the asked checkpoint.** A replica that is behind, or that can no longer
+   show that state because it went on, gives an error, not the digest of another state;
+3. **see one state**: names, metadata and content of the same cut, whatever is applied meanwhile;
+4. **give the whole tree or an error.** An unreadable block, a file or link whose link count
+   is not its number of names, a kind it does not know or a limit it reaches ends the
+   inspection without a digest;
+5. **change nothing**: no mount, no atime, no repair;
+6. answer with node, volume UUID, checkpoint, its received, durable and applied positions
+   and the digest. The numbers of objects and content bytes come along for a person who
+   looks for a difference; they decide nothing.
+
+The driver compares ([L07/L08 receipts](Live-smoke-runner.md#deployment-adapter-protocol)): every configured
+replica, each once, at or past the checkpoint, each digest equal to the expected one. An
+unknown request, an old daemon or a lost connection is a missing answer, and so a failure.
+
+### What A6 still needs
+
+- The daemon: the inspection above, and a durable and an applied position of each replica
+  for the run's writes.
+- The adapter: L07 and L08; modes and owners of all files and directories in the
+  record of a step; a replay of the
+  replicated volume's journal, since today's reads only that of a volume without replicas.
+- The probe: `umask 022` set by itself, because today modes depend on the login; size and
+  SHA-256 of L06's files after the last close.
 
 ## What the daemon says (`daemon_facts`)
 

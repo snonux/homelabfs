@@ -642,6 +642,10 @@ func TestWhoRunsTheService(t *testing.T) {
 		"B's pin of its copy of A's stream: it reads the receipts under B's lock and without B's right, for a stopped or sealed B must keep what it released; it only makes a trim keep more": {
 			"run_partner_pin.go Replication.partnerPins: partners.of",
 		},
+		"B reads its own receipts under B's lock and without B's right, for a view of its own that serves nobody; it changes nothing": {
+			"replica_history.go KeptPartner.given: p.Writes",
+			"replica_history.go Replication.receiptsGiven: partners.of",
+		},
 		"B's roles, ended or asked what they hold": {
 			"run_partners.go KeptPartners.Seal: p.Seal", // S1: both roles
 			"takeover_ledger.go Node.ledgerFor: roles.partners",

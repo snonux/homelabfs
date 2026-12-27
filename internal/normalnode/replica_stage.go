@@ -38,7 +38,16 @@ func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 		return nil, m, err
 	}
 	h, err := pointedHolder(d, manifest, arts)
-	return h, m, err
+	if err != nil || m.Predecessor == nil {
+		return h, m, err
+	}
+	// The store keeps the current checkpoint's predecessor, for a replica that
+	// missed it. If it is gone or damaged, this checkpoint is whole all the
+	// same and is served without it.
+	if prev, err := readDiskFile(ctx, b, dir+"/manifest-"+hex.EncodeToString(m.Predecessor[:]), record.MaxFrame); err == nil {
+		_ = h.KeepPredecessor(prev) // refuses other bytes and then keeps none
+	}
+	return h, m, nil
 }
 
 // CURRENT or the installed pointer already selected d. A second valid

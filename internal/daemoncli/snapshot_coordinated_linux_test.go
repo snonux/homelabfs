@@ -13,12 +13,12 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/replication/origin"
-	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Use the same coordinator protocol and authority installation as ordered
-// formation, without selecting restart or a client. Only the test assembles
-// the gated producer. The coordinator is in memory and the holds are modeled.
+// formation, without selecting restart or a client. The keys start the producer,
+// whose loop is slowed down so that only the barrier captures. The coordinator is
+// in memory and the holds are modeled.
 func coordinatedCapture(t *testing.T) (*evidenceCluster, *coord.Client) {
 	t.Helper()
 	m, err := coord.NewMemory(uuidN(1))
@@ -29,17 +29,12 @@ func coordinatedCapture(t *testing.T) (*evidenceCluster, *coord.Client) {
 	e.published = true
 	t.Cleanup(e.stop)
 	for i, c := range e.configs {
-		withRetention(&c)
-		c.AllOriginSnapshotHolder = testHolder
+		withSnapshotCheckpoints(&c)
 		writeAllOrigin(t, configName(c), c)
 		e.configs[i] = c
 		opts := retentionServeOptions
 		opts.grants = orderedConnection(t, m, coord.Daemon)
-		opts.assemble = func(_ Config, disk *vfs.OS, r *normalnode.ReplicationConfig) {
-			clientRoles(r.Roles, uuidN(1))
-			r.PlanSnapshotRequests, r.Roles.ExactRequests = true, true
-			r.Checkpoints = &normalnode.CheckpointOptions{Backend: disk, Interval: time.Hour, FromCatchUp: true, Space: disk.Space}
-		}
+		opts.snapshotCheckpoints = func(o *normalnode.CheckpointOptions) { o.Interval = time.Hour }
 		e.startOne(i, opts)
 	}
 	e.auth = registerOrdered(t, e.serveCluster, m)
