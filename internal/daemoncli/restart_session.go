@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -128,8 +130,40 @@ func (x *restartExchange) dial(ctx context.Context, peer record.UUID) (*transpor
 	return x.service.recoveryEndpoint.Dial(ctx, peer, addr, transport.Control)
 }
 
-func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) error {
+// A may still be draining the ordinary registration when C starts. On
+// EOF during the handshake, allow one more dial in the same time budget.
+// No STATUS has been sent. A still checks the exact launch and drain on
+// every connection. A failed exchange after the handshake stays final.
+func (x *restartExchange) connectSequencer(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) (*transport.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, x.service.opts.timeout)
+	defer cancel()
 	c, err := x.dial(ctx, a.Node)
+	if !errors.Is(err, io.EOF) {
+		return c, err
+	}
+	x.service.report("restart handshake", a.Node, err)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(x.service.opts.tick):
+	}
+	prior, known, err := x.node.PreviousLaunch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now, hash, ok := (normalnode.RestartSessions{Node: x.node}).Candidate()
+	if !known || prior.Incarnation != old || !ok || hash != h || now.Sequencer != a {
+		return nil, normalnode.ErrNotReady
+	}
+	c, err = x.dial(ctx, a.Node)
+	if err == nil {
+		x.service.report("restart handshake", a.Node, nil)
+	}
+	return c, err
+}
+
+func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) error {
+	c, err := x.connectSequencer(ctx, a, old, h)
 	if err != nil {
 		return err
 	}
