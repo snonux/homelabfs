@@ -62,7 +62,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: Before any caller: one journal for each publication or lifetime instead of one for the whole suffix (condition 2 of the review of `7783812a`); today a node that ever restarted is refused. Before the first trim: the code half of R2, see the notes.
+- Next: The bootstrap takes a history in which nodes restarted (condition 2 of the review of `7783812a`, done 2026-12-27). Before any caller: live sources for claims, frames, policy and frontier, and a write that a successor finished (DECLINE, or the result of an old COMMIT), which is refused. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
