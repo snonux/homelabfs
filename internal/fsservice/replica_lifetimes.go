@@ -1,6 +1,7 @@
 package fsservice
 
 import (
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -42,10 +43,19 @@ func (p positions) take(ref record.NormalRef) bool {
 // no earlier cut and could reuse a position. The launches of a node follow
 // each other, so a publication of one ends all others known by then.
 type lifetimes struct {
-	journals map[record.Launch]record.UUID         // the one journal of a launch
-	writers  map[record.OriginStream]record.Launch // who wrote the last known frame
-	known    map[record.UUID][]record.Launch       // each node's launches so far
-	ended    map[record.Launch]bool
+	sequencer record.Launch
+	journals  map[journalUse]record.UUID
+	writers   map[record.OriginStream]record.Launch // who wrote the last known frame
+	known     map[record.UUID][]record.Launch       // each node's launches so far
+	ended     map[record.Launch]bool
+}
+
+// journalUse is what a launch has one journal for. B's receipts for A's own
+// writes may have a stream of their own beside B's journal (KeptPartners.For),
+// again one for each lifetime. A's receipts stand between A's grants.
+type journalUse struct {
+	launch   record.Launch
+	receipts bool
 }
 
 // cutLifetimes takes from the cut what it proves about launches and
@@ -54,57 +64,87 @@ type lifetimes struct {
 // stand there in no order of time: whichever launch publishes first after
 // the cut is the present one, since all of them began before the cut.
 func cutLifetimes(m record.ClosureCheckpoint) (lifetimes, error) {
-	l := lifetimes{journals: make(map[record.Launch]record.UUID), writers: make(map[record.OriginStream]record.Launch),
+	l := lifetimes{sequencer: m.Cut.Certificate.Creator, journals: make(map[journalUse]record.UUID), writers: make(map[record.OriginStream]record.Launch),
 		known: make(map[record.UUID][]record.Launch), ended: make(map[record.Launch]bool)}
+	slots := make(map[record.OriginStream]bool)
 	for _, s := range m.Slots {
-		// The origin that staged the grant wrote the fragment. Its successor
-		// may have written the choice, so the choice proves less.
-		for _, ref := range []record.NormalRef{s.Grant, s.Fragment} {
-			if !l.publish(ref.Creator, ref.Stream.Journal) {
-				return lifetimes{}, fsapi.Unsupported
-			}
+		if !l.slot(s) {
+			return lifetimes{}, fsapi.Unsupported
 		}
+		slots[s.Fragment.Stream] = true
 	}
-	if c := m.Cut.Certificate; !l.publish(c.Creator, c.Stream.Journal) {
+	if !l.publish(m.Cut.Certificate) {
 		return lifetimes{}, fsapi.Unsupported
 	}
-	for _, sc := range m.Sources { // after the slots: these end no launch
-		if sc.Last == nil {
-			continue
-		}
-		l.writers[sc.Stream] = sc.Last.Creator
-		l.meet(sc.Last.Creator)
-		if ownJournal(sc.Last.Kind) && !l.bind(sc.Last.Creator, sc.Stream.Journal) {
+	present := maps.Clone(l.known) // by the slots alone
+	for _, sc := range m.Sources {
+		if sc.Last != nil && !l.source(*sc.Last, slots[sc.Stream], present) {
 			return lifetimes{}, fsapi.Unsupported
 		}
 	}
 	return l, nil
 }
 
-// ownJournal says that a frame of this kind lies in its creator's own
-// journal. A successor also writes into the journals of its predecessors:
-// its LifetimeReport, then DECLINEs (recovery.Machine.continueStream).
-func ownJournal(kind uint16) bool {
-	return kind != record.NormalLifetimeReportKind && kind != record.NormalChoiceKind
-}
-
-func (l lifetimes) bind(launch record.Launch, journal record.UUID) bool {
-	if j, ok := l.journals[launch]; ok {
-		return j == journal
+// slot takes one slot of the cut. The launch that staged the grant wrote
+// the fragment, in its own journal. If it ended before the slot did, its
+// successor wrote the rest into that same journal.
+func (l lifetimes) slot(s record.SlotMapping) bool {
+	if !l.publish(s.Grant) || !l.publish(s.Fragment) {
+		return false
 	}
-	l.journals[launch] = journal
+	end := []record.NormalRef{s.Choice}
+	if s.Result != nil {
+		end = append(end, *s.Result)
+	}
+	for _, ref := range end {
+		if !l.begin(ref.Creator) {
+			return false
+		}
+	}
 	return true
 }
 
-func (l lifetimes) meet(launch record.Launch) {
+// source takes the last frame of a journal in the cut. slots says that the
+// cut has slots of this journal, present who wrote the latest slots.
+//
+// A choice or result ends a slot. If the cut has slots of the journal, they
+// name its owner, and this frame may be a successor's. If not, its slot is
+// older than the cut's: a launch with later slots there followed this one.
+// Its owner is then not known. It counts as the writer's own journal, which
+// refuses the cut of a successor that resolved such an old slot; no daemon
+// does that yet (recovery/doc.go).
+func (l lifetimes) source(last record.NormalRef, slots bool, present map[record.UUID][]record.Launch) bool {
+	launch := last.Creator
+	l.writers[last.Stream] = launch
 	if !slices.Contains(l.known[launch.Node], launch) {
 		l.known[launch.Node] = append(l.known[launch.Node], launch)
 	}
+	switch last.Kind {
+	case record.NormalLifetimeReportKind: // stands in a predecessor's journal
+		return true
+	case record.NormalChoiceKind, record.NormalResultKind:
+		if slots {
+			return true
+		}
+		if now := present[launch.Node]; len(now) != 0 && !slices.Contains(now, launch) {
+			l.ended[launch] = true
+		}
+	}
+	return l.bind(last)
 }
 
-// publish notes that launch has a frame in the next publication.
-func (l lifetimes) publish(launch record.Launch, journal record.UUID) bool {
-	if l.ended[launch] || !l.bind(launch, journal) {
+func (l lifetimes) bind(ref record.NormalRef) bool {
+	use := journalUse{ref.Creator, ref.Kind == record.NormalAcceptanceKind && ref.Creator != l.sequencer}
+	if j, ok := l.journals[use]; ok {
+		return j == ref.Stream.Journal
+	}
+	l.journals[use] = ref.Stream.Journal
+	return true
+}
+
+// begin makes launch the present one of its node and ends the others.
+func (l lifetimes) begin(launch record.Launch) bool {
+	if l.ended[launch] {
 		return false
 	}
 	for _, other := range l.known[launch.Node] {
@@ -116,11 +156,16 @@ func (l lifetimes) publish(launch record.Launch, journal record.UUID) bool {
 	return true
 }
 
+// publish notes a frame that its creator wrote for the next publication.
+func (l lifetimes) publish(ref record.NormalRef) bool {
+	return l.begin(ref.Creator) && l.bind(ref)
+}
+
 // write is publish for an exact frame after the cut. Another launch than
 // the last known writer needs a report in that stream first, which this
 // replay does not read, so a change of writer within a stream is refused.
 func (l lifetimes) write(ref record.NormalRef) bool {
-	if w, ok := l.writers[ref.Stream]; ok && w != ref.Creator || !l.publish(ref.Creator, ref.Stream.Journal) {
+	if w, ok := l.writers[ref.Stream]; ok && w != ref.Creator || !l.publish(ref) {
 		return false
 	}
 	l.writers[ref.Stream] = ref.Creator

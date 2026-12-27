@@ -18,7 +18,8 @@ import (
 // position used in a later slot must be beyond all earlier phases, and
 // each daemon lifetime writes all its phases to one journal (lifetimes).
 // A node may have restarted before the cut or in the suffix. A write that
-// a successor finished with a DECLINE is no ordinary one and is refused.
+// a successor finished, with its DECLINE or with the result of its
+// predecessor's COMMIT, is no ordinary one and is refused.
 //
 // The check serves one restore. It advances its positions before the last
 // checks, so after an error it refuses even the genuine publication.
