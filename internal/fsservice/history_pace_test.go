@@ -65,9 +65,9 @@ type historyLoad struct {
 	want []byte
 	i    int
 	peak history
-	// unraised counts the runs that were killed, one after the other, before
-	// they raised the floor to a SEAL of their own. Each may leave a step more.
-	unraised int
+	// killed counts the runs that were killed since the last one that dropped the
+	// receipts of the runs before it. Each may have left a step more.
+	killed int
 }
 
 const loadBytes = 16
@@ -104,7 +104,7 @@ func (l *historyLoad) bounded() {
 	}
 	steps := int64(paceHeld)
 	if s.Trim().Trims < 3 {
-		steps += int64(l.unraised)
+		steps += int64(l.killed)
 	}
 	bound, m := l.most(steps), s.pace.limits
 	if held.anyOf(bound, func(used, most int64) bool { return used > most }) {
