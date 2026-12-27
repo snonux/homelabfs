@@ -2,13 +2,17 @@ package daemoncli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -226,4 +230,190 @@ func TestReviewSnapshotCheckpointsStartsAndFailedStart(t *testing.T) {
 		t.Fatalf("after a failed start: %v", err)
 	}
 	closeSolo(t, serve)
+}
+
+// reviewWrite is one create of the stress below.
+type reviewWrite struct {
+	name       string
+	sent, done time.Time // done is zero if the write was not acknowledged
+	granted    bool
+	end        string
+}
+
+// reviewWriter creates files through node's origin until stop, one after another, and
+// never fails the test: a refusal, a lost session and a lost answer are all part of it.
+func (e *evidenceCluster) reviewWriter(node int, root fsapi.ObjectID, first byte, stop <-chan struct{}) (out []reviewWrite) {
+	for i := byte(0); i < 26; {
+		select {
+		case <-stop:
+			return out
+		case <-time.After(3 * time.Millisecond):
+		}
+		o, err := e.serves[node].node.Replication().Origin()
+		op, idErr := freshID()
+		if err != nil || idErr != nil {
+			continue
+		}
+		stream := e.streamOf(node)
+		name := fmt.Sprintf("s%d-%d", node, i)
+		doc := record.InternalRequest{Version: 1, NamespaceVolume: stream.Volume, View: e.serves[0].roles.PermissionView,
+			ID: record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uuidN(0x95), Subject: "test"}, Anchor: stream.Volume, Nonce: op}, Number: 1},
+			Intent: record.Intent{Kind: 1, Arguments: record.Create{Parent: root, Name: name, Exclusive: true, RequestedMode: 0600,
+				Object: fsapi.ObjectID{Home: root.Home, Allocation: uuidN(first + i)}}}}
+		w := reviewWrite{name: name, sent: time.Now()}
+		if _, err := o.Submit(context.Background(), record.Request{Operation: op, Origin: stream, Document: record.RequestDocument{Class: 2, Internal: &doc}}); err != nil {
+			if _, known := o.Status(op); !known {
+				continue // it never left the node
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		st, err := o.Wait(ctx, op)
+		cancel()
+		if err != nil {
+			st, _ = o.Status(op)
+			w.end = err.Error()
+		}
+		if w.granted = st.Grant != nil; st.State == origin.Replied && !st.NoEffect {
+			w.done = time.Now()
+		}
+		out = append(out, w)
+		if w.granted {
+			i++ // a refused one had no effect, so its name is free
+		}
+	}
+	<-stop
+	return out
+}
+
+// B and C write while their sessions with A are cut again and again, the loop runs, and
+// two barriers go through. What was acknowledged before the CUT is in the set's
+// checkpoint, nothing is acknowledged while it is HELD, and no write is without an end.
+func TestReviewSnapshotCheckpointsCutsUnderWriters(t *testing.T) {
+	e := checkpointingCluster(t, 20*time.Millisecond, func(int, *Config) {})
+	e.buildAllowlist()
+	root := e.rootObject()
+	stop, cutting := make(chan struct{}), make(chan struct{})
+	var wg sync.WaitGroup
+	var writes [2][]reviewWrite
+	for i := range writes {
+		wg.Go(func() { writes[i] = e.reviewWriter(i+1, root, byte(0x40+i*0x40), stop) })
+	}
+	cuts := make(chan int, 1)
+	go func() {
+		n := 0
+		defer func() { cuts <- n }()
+		for {
+			select {
+			case <-cutting:
+				return
+			case <-time.After(time.Duration(20+n%5*17) * time.Millisecond):
+			}
+			m := 1 + n%2
+			if r := e.serves[m].node.Replication(); e.serves[0].node.Replication().Ready() != nil || !r.SessionReady(e.sessionOf(m, 0)) {
+				continue // the cut before is not over, and a barrier needs B at times
+			}
+			id := e.serves[0].node.Identity()
+			if e.serves[m].node.Transport().ExpectIncarnation(id.Node, id.Incarnation) == nil {
+				n++
+			}
+		}
+	}()
+	type window struct {
+		from, to time.Time
+		names    map[string]bool
+	}
+	var held []window
+	for id := byte(0x81); id < 0x83; id++ {
+		time.Sleep(150 * time.Millisecond)
+		set := uuidN(id)
+		e.await("a barrier is taken", func() bool { r, err := e.request(0, set, e.auth); return err == nil && r.Status != nil })
+		e.awaitPhase(set, "HELD")
+		w := window{from: time.Now(), names: map[string]bool{}}
+		m, raw, err := closurestore.ReadCurrent(t.Context(), e.serves[0].journal, e.auth.Cluster, e.auth.Closure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := baseline.Decode(m, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range b.Snapshot.Image.Entries {
+			w.names[entry.Name] = true
+		}
+		digest := e.currentDigest()
+		time.Sleep(400 * time.Millisecond) // the storage snapshots, with the cuts going on
+		st, err := e.status(0, set)
+		if err != nil || st.Status.Phase != "HELD" || e.currentDigest() != digest || *st.Status.CheckpointSHA256 != digest {
+			t.Fatalf("under HELD: %+v %v", st.Status, err)
+		}
+		w.to = time.Now()
+		held = append(held, w)
+		for _, entry := range e.allow.Entries {
+			if _, err := e.ack(set, entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.awaitPhase(set, "RELEASED")
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(cutting)
+	n := <-cuts
+	close(stop)
+	wg.Wait()
+	acked := 0
+	for _, w := range append(writes[0], writes[1]...) {
+		if w.end != "" {
+			t.Errorf("%s has no end: granted %v: %s", w.name, w.granted, w.end)
+		}
+		if w.done.IsZero() {
+			continue
+		}
+		acked++
+		for i, h := range held {
+			if !h.names[w.name] && w.done.Before(h.from.Add(-20*time.Millisecond)) {
+				t.Errorf("%s was acknowledged %v before HELD %d and is not in its checkpoint", w.name, h.from.Sub(w.done), i)
+			}
+			if w.sent.After(h.from) && w.done.Before(h.to) {
+				t.Errorf("%s was sent and acknowledged while HELD %d", w.name, i)
+			}
+		}
+	}
+	if n == 0 || acked == 0 {
+		t.Error("nothing was cut or written")
+	}
+	t.Logf("%d cuts, %d of %d writes acknowledged, %d and %d names in the sets", n, acked, len(writes[0])+len(writes[1]), len(held[0].names), len(held[1].names))
+}
+
+// A's own origin takes no write with this key, and says that nothing was sent: it leaves
+// nothing in doubt, and the session of A and B stays when it returns to it.
+func TestReviewSnapshotCheckpointsAsWriterItself(t *testing.T) {
+	e := checkpointingCluster(t, time.Hour, func(int, *Config) {})
+	e.buildAllowlist()
+	e.written(1, "kept", 0xb1, []byte("x"))
+	o, err := e.serves[0].node.Replication().Origin()
+	if err != nil {
+		t.Skipf("A has no origin: %v", err)
+	}
+	op, _ := freshID()
+	root, stream := e.rootObject(), e.streamOf(0)
+	doc := record.InternalRequest{Version: 1, NamespaceVolume: stream.Volume, View: e.serves[0].roles.PermissionView,
+		ID:     record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uuidN(0x95), Subject: "test"}, Anchor: stream.Volume, Nonce: op}, Number: 1},
+		Intent: record.Intent{Kind: 1, Arguments: record.Create{Parent: root, Name: "by-a", Exclusive: true, RequestedMode: 0600, Object: fsapi.ObjectID{Home: root.Home, Allocation: uuidN(0xa1)}}}}
+	st, err := o.Submit(t.Context(), record.Request{Operation: op, Origin: stream, Document: record.RequestDocument{Class: 2, Internal: &doc}})
+	if !errors.Is(err, origin.ErrNotSent) {
+		t.Fatalf("A's own write: %+v %v", st, err)
+	}
+	session := e.sessionOf(0, 1)
+	e.cut(0, 1)
+	e.next(0, 1, session)
+	e.await("three daemons READY", e.allReady)
+	now := e.sessionOf(0, 1)
+	time.Sleep(time.Second)
+	if got := e.sessionOf(0, 1); got != now {
+		t.Errorf("the session of A and B does not stay: %v, then %v", now, got)
+	}
+	e.written(2, "after", 0xc1, []byte("x"))
+	if phase := e.reviewHeld(0x77); phase != "HELD" {
+		t.Errorf("a barrier ends %s", phase)
+	}
 }
