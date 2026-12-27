@@ -232,7 +232,13 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		d.tooLate = d.tooLate || sig == syscall.SIGUSR1
 		s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
 	case sig == syscall.SIGHUP:
-		if _, err := within(&s.volume, "the check of the configuration", func() (checked, error) { return s.check(ctx) }, nil); err != nil {
+		if _, err := within(&s.volume, "the check of the configuration", func() (checked, error) {
+			c, err := s.check(ctx)
+			if err == nil {
+				err = canStart(s.config)
+			}
+			return c, err
+		}, nil); err != nil {
 			s.logger.Error("not restarted: the daemon goes on serving, but could not be started again", "pid", d.pid, "hung", d.hung, "error", err)
 			return
 		}
