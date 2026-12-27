@@ -33,6 +33,8 @@ func (r *Recovered) CheckpointFacts(place record.SelectedRef) record.MixedChain 
 		m.Identities = append(m.Identities, record.MixedIdentity{Operation: w.Operation, Origin: w.Origin})
 	}
 	m.Highest = slices.SortedFunc(slices.Values(r.highest), func(a, b record.AuthoritySerial) int { return bytes.Compare(a.Authority[:], b.Authority[:]) })
+	// An authority that ended before its first grant has none, and the format no zero.
+	m.Highest = slices.DeleteFunc(m.Highest, func(s record.AuthoritySerial) bool { return s.Serial == 0 })
 	return m
 }
 

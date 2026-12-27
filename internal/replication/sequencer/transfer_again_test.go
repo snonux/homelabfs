@@ -161,8 +161,9 @@ type linkEnd struct {
 	effects    int
 }
 
-// capturedEnd captures the last authority of in at its last selection, if the capture and
-// the proof take it: not every end is behind a finished slot.
+// capturedEnd captures the last authority of in at its last selection. False if A died
+// before its first grant, inside a slot or before the last result: that is no place for a
+// checkpoint. Any other refusal fails the test.
 func (w *crashWorld) capturedEnd(in origintxn.RecoverInput, r *origintxn.Recovered) (linkEnd, bool) {
 	w.t.Helper()
 	at := len(in.Predecessors) - 1
@@ -183,12 +184,18 @@ func (w *crashWorld) capturedEnd(in origintxn.RecoverInput, r *origintxn.Recover
 			}
 		}
 	}
-	c, err := closure.CaptureMixed(w.view(a, cut), mixedMeta(), r.CheckpointFacts(cut))
-	if err != nil {
+	if cut.Slot.Serial == 0 {
 		return linkEnd{}, false
 	}
-	in.Checkpoint = &c
-	if _, err := origintxn.Recover(in); err != nil {
+	c, err := closure.CaptureMixed(w.view(a, cut), mixedMeta(), r.CheckpointFacts(cut))
+	if err == nil {
+		in.Checkpoint = &c
+		_, err = origintxn.Recover(in)
+	}
+	if err != nil {
+		if !strings.Contains(err.Error(), "a capture inside a run") && !strings.Contains(err.Error(), "no result for its final selection") {
+			w.t.Fatalf("the end of authority %d: %v", at, err)
+		}
 		return linkEnd{}, false
 	}
 	return linkEnd{c, at, len(r.Effects())}, true
@@ -199,7 +206,7 @@ func (w *crashWorld) capturedEnd(in origintxn.RecoverInput, r *origintxn.Recover
 // with the same prefix of effects. The facts of another end of the chain never are.
 func TestACheckpointOfAnyAuthorityStaysProven(t *testing.T) {
 	later, open, crossed := 0, 0, 0
-	for seed := range uint64(12) {
+	for seed := range uint64(16) {
 		r := rand.New(rand.NewPCG(seed, 17)) //nolint:gosec // a seeded history
 		w := newCrashWorld(t, simulated(t, seed, vfs.Lose))
 		w.ownWrites, w.others = true, true
@@ -208,11 +215,13 @@ func TestACheckpointOfAnyAuthorityStaysProven(t *testing.T) {
 		w.settle()
 		var ends []linkEnd
 		for link := range 4 {
-			w.write(w.nodes[inO2])
-			w.settle()
-			w.rename(w.nodes[inO1], uint64(link+1))
-			for range r.IntN(80) {
-				w.move()
+			if r.IntN(5) > 0 { // else it dies at once
+				w.write(w.nodes[inO2])
+				w.settle()
+				w.rename(w.nodes[inO1], uint64(link+1))
+				for range r.IntN(80) {
+					w.move()
+				}
 			}
 			w.fresh = func(_ *sequencer.Machine, in origintxn.RecoverInput, now *origintxn.Recovered) error {
 				for i, e := range ends {
@@ -250,7 +259,9 @@ func TestACheckpointOfAnyAuthorityStaysProven(t *testing.T) {
 			if err := w.takeover([]int{inC, inA}[link%2], inB); err != nil {
 				t.Fatalf("seed %d: %v", seed, err)
 			}
-			w.settle()
+			if r.IntN(3) > 0 {
+				w.settle()
+			}
 		}
 	}
 	t.Logf("%d ends of later authorities, %d with an open transaction, %d crossed", later, open, crossed)

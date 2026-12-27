@@ -36,12 +36,13 @@ type TransactionRecovery struct {
 	Limits   storage.Limits
 	MaxBytes int64
 	Retain   func(context.Context, []origintxn.Equivalent) error
-	// Offered contains the 5c base prepared for the first successor. Its
-	// position names the checkpoint authority. Its receipts cover the exact
-	// operations projected into that immediate successor's epoch (B1).
+	// Offered contains the 5c base prepared for the immediate successor of the
+	// checkpoint's authority. Its position names that authority. Its receipts cover
+	// the exact operations projected into that successor's epoch (B1).
 	Offered []storage.Snapshot
 	// Captured holds the original images of the settled view instead of a
-	// base prepared for its successor. It is mutually exclusive with Offered.
+	// base prepared for its successor. It is mutually exclusive with Offered, and
+	// only for a checkpoint of the first authority.
 	Captured []storage.Snapshot
 }
 

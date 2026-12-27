@@ -218,9 +218,14 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      first). The proof is made at its end, before a later one is read: the manifest against
      its own sealed journals, and the facts against the history from the first baseline, so
      also what earlier authorities left: sessions, answers, identities, open transactions and
-     their highest serials. A serial counts there also if nobody chose its slot. Those
-     are in no frame of the manifest and only `CheckpointFacts` of a recovery has them. A
-     recovery that no longer has the disk with such a slot refuses the checkpoint.
+     their highest serials. A serial counts there also if nobody chose its slot; an
+     authority without a grant is not listed. The facts of earlier authorities
+     are in no frame of the manifest, and only `CheckpointFacts` of a recovery has them. If
+     the disk with a slot that nobody chose is gone, or came back, since the facts were
+     made, the recovery refuses the checkpoint and goes on without one.
+     The sessions, answers and identities add up over all authorities, and the format holds
+     4096 of each. A longer history has no mixed checkpoint, and so no handoff, until
+     something retires them.
      `fsservice` compares offered images at that authority too. Captured images of an
      authority that is not the first are refused by name: which of its receipts are its own
      publications and which of the replay it began from is not told apart yet.
