@@ -2,10 +2,59 @@ package closurestore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
+
+// ReadMixedCheckpoint loads a staged artifact under its exact file
+// reference and the caller's independent checkpoint digest D. Neither
+// its presence nor D proves publication or authorizes using the image.
+func (s *Store) ReadMixedCheckpoint(ctx context.Context, ref record.ArtifactRef, digest record.Hash) (*record.MixedClosureCheckpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.mixedReader(ctx); err != nil {
+		return nil, err
+	}
+	if ref.Length == 0 || ref.Length > record.MaxFrame || digest == (record.Hash{}) {
+		return nil, fmt.Errorf("%w: need a bounded mixed checkpoint and digest", ErrRefused)
+	}
+	raw, err := s.get(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	cp, err := record.DecodeMixedClosureCheckpoint(raw)
+	if err != nil {
+		var problem *record.Error
+		if errors.As(err, &problem) && problem.Kind == record.Unsupported {
+			return nil, fmt.Errorf("%w: need a 3.5 mixed checkpoint: %w", ErrRefused, err)
+		}
+		return nil, fmt.Errorf("%w: mixed checkpoint: %w", ErrCorrupt, err)
+	}
+	got, err := record.MixedClosureCheckpointDigest(cp)
+	if err != nil || got != digest || cp.Manifest.Cluster != s.cluster || cp.Manifest.Closure != s.closure {
+		return nil, fmt.Errorf("%w: mixed checkpoint identity mismatch", ErrCorrupt)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &cp, nil
+}
+
+// Require the open store without calling ready, which may settle a repair.
+func (s *Store) mixedReader(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.err != nil {
+		return s.err
+	}
+	if s.heal != nil || s.lock == nil {
+		return fmt.Errorf("%w: need an open closure store without healing", ErrRefused)
+	}
+	return nil
+}
 
 // ReadMixedArchives reads the exact artifacts named in a supplied mixed
 // checkpoint, independently of CURRENT. Only a store opened without healing
@@ -14,14 +63,11 @@ import (
 func (s *Store) ReadMixedArchives(ctx context.Context, cp record.MixedClosureCheckpoint) (map[record.ArtifactRef][]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mixedReader(ctx); err != nil {
 		return nil, err
 	}
-	if s.err != nil {
-		return nil, s.err
-	}
 	m := cp.Manifest
-	if s.heal != nil || s.lock == nil || m.Cluster != s.cluster || m.Closure != s.closure {
+	if m.Cluster != s.cluster || m.Closure != s.closure {
 		return nil, fmt.Errorf("%w: mixed archives require the original open closure store without healing", ErrRefused)
 	}
 	if err := mixedArchiveBudget(m.Archive); err != nil {
