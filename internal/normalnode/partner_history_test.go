@@ -43,7 +43,10 @@ func partnerHistory(t *testing.T) (recovery.SerialHistory, recovery.Submission, 
 
 func TestSerialPartnerHistory(t *testing.T) {
 	h, s, partner := partnerHistory(t)
-	_ = partner
+	if h.Reconcile(s).Hold == recovery.Running {
+		t.Fatal("accepted interleaving without B")
+	}
+	h.Partner = partner
 	out := h.Reconcile(s)
 	p := out.Seal
 	if out.Hold != recovery.Running || p.IssuedThrough != 5 || len(out.Verdicts) != 2 || len(p.Grants) != 2 || len(p.Retained) != 6 || len(out.Resend)+len(p.Unresolved) != 0 {
@@ -64,4 +67,38 @@ func TestSerialPartnerHistory(t *testing.T) {
 	if _, _, err := recovery.SealFrame(p, h.Stream, h.Frontiers.Next, h.Authority.Sequencer, record.Time{}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestSerialPartnerHistoryRequiresAllEvidence(t *testing.T) {
+	h, s, partner := partnerHistory(t)
+	h.Partner = partner
+	if got := h.Reconcile(s); got.Hold != recovery.Running {
+		t.Fatalf("fixture %v: %s", got.Hold, got.Reason)
+	}
+	refuse := func(h recovery.SerialHistory) {
+		t.Helper()
+		got := h.Reconcile(s)
+		if got.Hold == recovery.Running || got.Seal.State != 0 || len(got.Verdicts) != 0 {
+			t.Fatal("partial partner proof")
+		}
+	}
+	for i := range partner {
+		bad := h
+		bad.Partner = slices.Delete(slices.Clone(partner), i, i+1)
+		refuse(bad)
+		bad.Partner = slices.Clone(partner)
+		bad.Partner[i].Raw = slices.Clone(partner[i].Raw)
+		bad.Partner[i].Raw[1] ^= 1
+		refuse(bad)
+		bad.Partner = slices.Clone(partner)
+		bad.Partner[i].Ref.Creator.Incarnation[0] ^= 1
+		refuse(bad)
+	}
+	h.Partner = append(slices.Clone(partner), partner[:3]...)
+	refuse(h)
+	h.Partner = make([]recovery.Frame, 4096)
+	refuse(h)
+	h.Partner = partner
+	h.Frontiers.Published = nil
+	refuse(h)
 }
