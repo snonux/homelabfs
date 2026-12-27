@@ -19,18 +19,20 @@ import (
 // The snapshot client (task ab5; docs/spec/Backup-policy/02-restore-plan-and-barrier.md,
 // "Admin barrier operations"): "homelabfs snapshot barrier|status|hold-ack|release"
 // sends one operation to the replication-serve socket of the configured node
-// and prints the barrier's state. It touches no dataset and waits for nothing.
+// and prints the barrier's state. They touch no dataset and wait for nothing.
+// "hold" is the hold tool of a storage host (snapshothold.go).
 // "rollback-preview" prints no preview yet: the daemon refuses and says why.
 
 // snapshotFlags are the flags of all commands; each registers its own.
 type snapshotFlags struct {
 	config, set, ack                    string
+	status, out                         string
 	closure, allowlist, plan, authority string
 	deadlines                           admin.SnapshotDeadlines
 	abort                               bool
 }
 
-const snapshotUsage = "snapshot requires barrier, status, hold-ack, release or rollback-preview (see docs/spec/Configuration.md)"
+const snapshotUsage = "snapshot requires barrier, status, hold, hold-ack, release or rollback-preview (see docs/spec/Configuration.md)"
 
 func runSnapshotCommand(ctx context.Context, args []string, output, stderr io.Writer) error {
 	if len(args) == 0 {
@@ -43,6 +45,9 @@ func runSnapshotCommand(ctx context.Context, args []string, output, stderr io.Wr
 	c, err := withSockets(loadStatusConfig(ctx, v.config))
 	if err != nil {
 		return err
+	}
+	if args[0] == "hold" {
+		return v.hold(ctx, c, output)
 	}
 	r, err := v.request(args[0])
 	if err != nil {
@@ -90,6 +95,11 @@ func parseSnapshotFlags(command string, args []string, stderr io.Writer) (snapsh
 	switch command {
 	case "rollback-preview":
 	case "status":
+	case "hold":
+		f.StringVar(&v.allowlist, "allowlist", "", "file holding the canonical homelabfs.snapshot-allowlist/1 of the barrier")
+		f.StringVar(&v.out, "out", "", "existing directory outside the snapshotted datasets for the acks and manifest entries")
+		f.StringVar(&v.status, "status", "", "file with what \"snapshot status\" printed on the sequencer; without it this node is asked")
+		required["allowlist"], required["out"] = &v.allowlist, &v.out
 	case "hold-ack":
 		f.StringVar(&v.ack, "ack", "", "file holding one canonical homelabfs.snapshot-hold-ack/1")
 		required["ack"] = &v.ack
