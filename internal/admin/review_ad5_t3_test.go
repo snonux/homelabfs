@@ -91,37 +91,60 @@ func TestReviewT3ManyAskersLeaveTheStatus(t *testing.T) {
 	}
 }
 
-// Finding 2, second half. A hook that does not return, as planDisk at a disk that hangs, holds up the end of
-// the server, which the daemon waits for without a limit, and refuses each later plan for good.
-func TestReviewT3ShowsAPlanThatHangsHoldsTheEnd(t *testing.T) {
+// Finding 2, second half. A hook that does not return, as at a disk that hangs, holds up neither its asker
+// nor the end of the server, and each later plan is refused with the reason, until it returns.
+func TestReviewT3APlanThatHangsHoldsNothing(t *testing.T) {
+	out := make(chan struct{})
+	hook := func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error) {
+		<-out
+		return TakeoverPlan{Verdict: PlanBlocked}, nil
+	}
+	s := &Server{config: Config{TakeoverPlan: hook}}
+	plan := func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		_, err := s.planInTime(ctx, TakeoverPlanRequest{})
+		return err
+	}
+	for _, says := range []string{"PLAN_HANGS: it did not return", "PLAN_HANGS: the plan that began at"} {
+		if err := plan(); err == nil || !strings.Contains(err.Error(), says) {
+			t.Fatalf("%v, want %s", err, says)
+		}
+	}
+	close(out)
+	for since := time.Now(); plan() != nil; time.Sleep(time.Millisecond) {
+		if time.Since(since) > 10*time.Second {
+			t.Fatal("no plan behind one that returned")
+		}
+	}
+}
+
+func TestReviewT3TheEndLeavesAPlanBehind(t *testing.T) {
 	in, out := make(chan struct{}), make(chan struct{})
 	c := planConfig(t, func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error) {
 		close(in)
 		<-out
 		return TakeoverPlan{}, nil
 	})
+	defer close(out)
 	s, err := Listen(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	asker, cancel := context.WithCancel(t.Context())
-	left := make(chan struct{})
-	go func() { defer close(left); _, _ = CallTakeoverPlan(asker, c.SocketPath, TakeoverPlanRequest{}) }()
+	told := make(chan error, 1)
+	go func() { _, err := CallTakeoverPlan(t.Context(), c.SocketPath, TakeoverPlanRequest{}); told <- err }()
 	<-in
-	cancel() // the asker is gone, and its plan is not
-	<-left
-	if _, err := askPlan(t, c, TakeoverPlanRequest{}); err == nil || !strings.Contains(err.Error(), "ask again") {
-		t.Fatalf("finding 2 is cured, turn this test: %v", err)
-	}
 	closed := make(chan error, 1)
 	go func() { closed <- s.Close() }()
 	select {
 	case err := <-closed:
-		t.Fatalf("finding 2 is cured, turn this test: %v", err)
-	case <-time.After(500 * time.Millisecond):
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the end waits for a plan")
 	}
-	close(out)
-	if err := <-closed; err != nil {
+	if err := <-told; err == nil || !strings.Contains(err.Error(), "the daemon ends") {
 		t.Fatal(err)
 	}
 }

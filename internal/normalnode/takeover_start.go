@@ -123,6 +123,7 @@ type takeoverStart struct {
 	started  time.Time
 	reader   *attemptWatch
 	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
+	looks    planLooks
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
@@ -169,12 +170,17 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 // EndSteps is the first thing at the end of a node. It lets no takeover step begin any more, tells
 // one that runs that its time is over, and waits for it, but no longer than the time of one ask. An
 // error, participant.ErrHangs, is a step at a disk that does not return: Close then closes nothing
-// that the step may use, and the caller ends the process as it is, which is a crash (C68).
+// that the step may use, and the caller ends the process as it is, which is a crash (C68). So does
+// ErrPlanHangs, of a takeover plan at such a disk.
 func (n *Node) EndSteps() error {
 	if n.takeover == nil {
 		return nil
 	}
+	since := time.Now()
 	if err := n.takeover.door.End(); err != nil {
+		return fmt.Errorf("normalnode: nothing is closed: %w", err)
+	}
+	if err := n.takeover.looks.end(since.Add(n.askTime)); err != nil {
 		return fmt.Errorf("normalnode: nothing is closed: %w", err)
 	}
 	return nil

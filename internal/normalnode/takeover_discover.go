@@ -35,7 +35,7 @@ func (n *Node) Discoverer() (transition.Discoverer, error) {
 		}
 		f := planFacts{self: n.repl.local, known: true, installed: true, authority: authority, hash: hash}
 		f.sessions, f.peers = n.repl.planSessions()
-		f.disk = n.planDisk(ctx, f.authority, f.hash)
+		f.disk = n.planDiskInTime(ctx, f.authority, f.hash)
 		return f, context.Cause(ctx)
 	}}, nil
 }

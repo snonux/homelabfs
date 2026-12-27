@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -131,26 +132,74 @@ func TestReviewT3ALateDiskErrorIsNamed(t *testing.T) {
 	}
 }
 
-// Finding 2. The time of a plan bounds nothing at a disk that hangs: planFacts waits for planDisk.
-func TestReviewT3ShowsAPlanHangsWithTheDisk(t *testing.T) {
+// Finding 2. At a disk that hangs a plan comes back in its time and says so, a later one says that the earlier
+// one still waits and asks the disk nothing, and the end of the node waits no longer than it is told.
+func TestReviewT3APlanLeavesADiskThatHangs(t *testing.T) {
 	sim, err := vfs.NewSimulator(vfs.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	free := make(chan struct{})
-	n := &Node{journal: &reviewT3Disk{Backend: sim, look: func(string) error { <-free; return nil }}}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	f := planGood(t)
-	done := make(chan planDisk, 1)
-	go func() { done <- n.planDisk(ctx, f.authority, f.hash) }()
-	select {
-	case d := <-done:
-		t.Fatalf("finding 2 is cured, turn this test: %+v", d)
-	case <-time.After(time.Second): // fifty times its time
+	var asked atomic.Int32
+	n := &Node{takeover: &takeoverStart{looks: planLooks{grace: 20 * time.Millisecond}},
+		journal: &reviewT3Disk{Backend: sim, look: func(string) error { asked.Add(1); <-free; return nil }}}
+	look := func() planFacts {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		f, since := planGood(t), time.Now()
+		if f.disk = n.planDiskInTime(ctx, f.authority, f.hash); time.Since(since) > 5*time.Second {
+			t.Fatal("it waited for the disk")
+		}
+		return f
+	}
+	for _, says := range []string{"does not return", "an earlier look at it, begun at "} {
+		f := look()
+		p := f.plan(time.Now())
+		if !slices.Equal(planNames(p.Blocks), []string{BlockDiskHangs, BlockNamelessEnd}) || !strings.Contains(p.Blocks[0].Reason, says) || asked.Load() != 1 {
+			t.Fatalf("%d calls: %+v", asked.Load(), p.Blocks)
+		}
+		if out := transition.Discover(f.disk.discovery(f.authority)); out.Hold != transition.Waiting {
+			t.Fatalf("D1: %+v", out)
+		}
+	}
+	if err := n.takeover.looks.end(time.Now().Add(20 * time.Millisecond)); !errors.Is(err, ErrPlanHangs) {
+		t.Fatal(err)
 	}
 	close(free)
-	<-done
+	if err := n.takeover.looks.end(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if f := look(); f.disk.hangs == nil || errors.Is(f.disk.hangs, ErrPlanHangs) {
+		t.Fatalf("a look behind the end: %v", f.disk.hangs)
+	}
+	n.takeover.looks.ended = false
+	if f := look(); f.disk.hangs != nil || asked.Load() < 2 {
+		t.Fatalf("the disk is back: %v", f.disk.hangs)
+	}
+}
+
+// The end of a node beside a plan at a disk that hangs: nothing is closed, as beside a step (C68).
+func TestReviewT3ANodeEndsBesideAPlan(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	h.cfg.Transport.Timeout = 1500 * time.Millisecond
+	n := h.start()
+	closed := false
+	if err := n.Attach(closer(func() error { closed = true; return nil })); err != nil {
+		t.Fatal(err)
+	}
+	free := make(chan struct{})
+	out, err := n.takeover.looks.begin(func() planDisk { <-free; return planDisk{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now()
+	if err := n.Close(); !errors.Is(err, ErrPlanHangs) || closed || time.Since(since) > 10*time.Second {
+		t.Fatalf("%v after %v, closed %t", err, time.Since(since), closed)
+	}
+	close(free)
+	<-out
 }
 
 // Finding 3. The grant of another node and launch passes as that of the authority.

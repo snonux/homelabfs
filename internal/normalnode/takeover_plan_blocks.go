@@ -33,6 +33,7 @@ const (
 	BlockOwnLaunch    = "OWN_LAUNCH_OVER"
 	BlockOtherLaunch  = "OTHER_LAUNCH_OVER"
 	BlockPartner      = "WAITING(partner-unavailable)"
+	BlockDiskHangs    = "DISK_HANGS"
 	BlockDiscovery    = "WAITING(discovery)"
 	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockTransaction  = "TRANSACTION"
@@ -227,6 +228,11 @@ func (f planFacts) pair() ([2]record.Launch, error) {
 // diskBlocks are about the history, as far as it is on this node.
 func (f planFacts) diskBlocks(l *planLines) {
 	d := f.disk
+	if d.hangs != nil {
+		l.add(BlockDiskHangs, "see to the disk of this node. The plan can be made again once the disk returns", "nothing on the disk of this node is known: %v", d.hangs)
+		f.namelessBlock(l)
+		return
+	}
 	if d.transaction != "" {
 		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
 	}

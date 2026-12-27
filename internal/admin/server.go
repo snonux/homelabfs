@@ -23,7 +23,8 @@ type Server struct {
 	once     sync.Once
 	closeErr error
 	control  sync.Mutex
-	planning sync.Mutex // one takeover plan at a time
+	planning planTurn
+	closing  chan struct{} // closed by Close
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved.
@@ -60,16 +61,18 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 		_ = l.Close()
 		return nil, err
 	}
-	s := &Server{config: c, listener: l, socket: st, slots: make(chan struct{}, maxConnections), done: make(chan struct{})}
+	s := &Server{config: c, listener: l, socket: st, slots: make(chan struct{}, maxConnections), done: make(chan struct{}), closing: make(chan struct{})}
 	go s.accept()
 	return s, nil
 }
 
 // Close stops admission, drains in-flight requests and removes only this
 // listener's unchanged socket. Network inactivity is bounded; injected callbacks
-// and native audit I/O retain their own cancellation behavior. Replacements survive.
+// and native audit I/O retain their own cancellation behavior; only a takeover plan is
+// left behind. Replacements survive.
 func (s *Server) Close() error {
 	s.once.Do(func() {
+		close(s.closing)
 		s.closeErr = s.listener.Close()
 		<-s.done
 		s.workers.Wait()

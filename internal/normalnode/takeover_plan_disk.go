@@ -43,6 +43,7 @@ type planStream struct {
 
 // planDisk is what was read. unknown is why there may be more streams than these.
 type planDisk struct {
+	hangs         error // nothing was read, as the disk does not return
 	unknown       error
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
@@ -58,13 +59,18 @@ type planCheckpoint struct {
 	nameless bool
 }
 
-func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	var d planDisk
+// planMemory is what the RAM alone knows.
+func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 	if n.client != nil {
 		if cut := n.client.newest(hash); cut != nil {
 			d.slot, d.selected = cut.Slot.Serial, cut.Slot.Serial
 		}
 	}
+	return d
+}
+
+func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
+	d := n.planMemory(hash)
 	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
 	c := n.catchUp.Load()
 	if c == nil {

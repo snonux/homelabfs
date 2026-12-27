@@ -95,7 +95,7 @@ func (n *Node) planFacts(ctx context.Context, ask admin.TakeoverPlanRequest, o P
 	defer cancel()
 	var wg sync.WaitGroup
 	wg.Go(func() { f.etcd = readPlanEtcd(ctx, n.takeover.attempts, f.authority.Volumes[0].Volume) })
-	wg.Go(func() { f.disk = n.planDisk(ctx, f.authority, f.hash) })
+	wg.Go(func() { f.disk = n.planDiskInTime(ctx, f.authority, f.hash) })
 	wg.Wait()
 	return f
 }

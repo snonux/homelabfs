@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -160,7 +161,11 @@ func (s *Server) serveTakeoverPlan(c *net.UnixConn, peer Peer, raw []byte) bool 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), TakeoverPlanTime-planAnswer)
 	defer cancel()
-	if err := writeFrameLimit(c, s.takeoverPlan(ctx, peer, raw), maxPlanFrame); err != nil {
+	response := s.takeoverPlan(ctx, peer, raw)
+	if c.SetDeadline(time.Now().Add(ioTimeout)) != nil { // whoever does not read holds up no end
+		return true
+	}
+	if err := writeFrameLimit(c, response, maxPlanFrame); err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "takeover plan exceeds admin bound"})
 	}
 	return true
@@ -181,18 +186,76 @@ func (s *Server) takeoverPlan(ctx context.Context, peer Peer, raw []byte) Respon
 		response.Error = "invalid request"
 		return response
 	}
-	if !s.planning.TryLock() {
-		response.Error = "another takeover plan is being made; ask again"
-		return response
-	}
-	defer s.planning.Unlock()
-	plan, err := s.config.TakeoverPlan(ctx, r)
+	plan, err := s.planInTime(ctx, r)
 	if err != nil {
 		response.Error = "takeover plan unavailable: " + err.Error()
 		return response
 	}
 	response.TakeoverPlan = &plan
 	return response
+}
+
+// planTurn lets one plan run at a time. left says that its asker had to go without it.
+type planTurn struct {
+	mu    sync.Mutex
+	n     uint64 // counts the plans
+	runs  bool
+	left  bool
+	since time.Time
+}
+
+func (p *planTurn) take() (n uint64, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch at := p.since.UTC().Format(time.RFC3339); {
+	case p.left:
+		return 0, fmt.Errorf("PLAN_HANGS: the plan that began at %s did not return, most likely as a disk or an install of this node hangs; there is no other one before it does", at)
+	case p.runs:
+		return 0, fmt.Errorf("another takeover plan is being made since %s; ask again", at)
+	}
+	p.n, p.runs, p.since = p.n+1, true, time.Now()
+	return p.n, nil
+}
+
+func (p *planTurn) over() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.runs, p.left = false, false
+}
+
+// leave notes that nobody waits for plan n any more, unless it is over at this moment.
+func (p *planTurn) leave(n uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.left = p.left || p.runs && p.n == n
+}
+
+// planInTime runs the hook by itself and leaves it behind at the end of ctx or of the server: a call
+// to a disk that hangs hears no context, and neither the asker nor the end of the daemon waits for it.
+func (s *Server) planInTime(ctx context.Context, r TakeoverPlanRequest) (TakeoverPlan, error) {
+	n, err := s.planning.take()
+	if err != nil {
+		return TakeoverPlan{}, err
+	}
+	type answer struct {
+		plan TakeoverPlan
+		err  error
+	}
+	told := make(chan answer, 1)
+	go func() {
+		plan, err := s.config.TakeoverPlan(ctx, r)
+		s.planning.over()
+		told <- answer{plan, err}
+	}()
+	select {
+	case a := <-told:
+		return a.plan, a.err
+	case <-ctx.Done():
+		s.planning.leave(n)
+		return TakeoverPlan{}, errors.New("PLAN_HANGS: it did not return in its time, most likely as a disk or an install of this node hangs")
+	case <-s.closing:
+		return TakeoverPlan{}, errors.New("the daemon ends")
+	}
 }
 
 // CallTakeoverPlan asks the daemon at the private socket path for a plan, after the same
