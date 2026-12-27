@@ -26,7 +26,7 @@ type kind int
 const (
 	viaSwitch kind = iota // the line inside guardBlock: guarded once the switch is on
 	theGuard              // the guard's own start
-	otherVM               // starts a VM that is no fence target, by its literal name
+	otherVM               // starts a VM that is no fence target: by its literal name, or on this exact line
 	aClient               // reboots an NFS client from inside: no fence target, and the script refuses lab hosts
 	onlyText              // prints or matches the words
 	proof                 // a person types it once to see it fail
@@ -38,10 +38,12 @@ const (
 // so does an entry that is gone. docs/spec/Fence-store.md, "Launch paths", has
 // the same list and what lies outside the repository.
 var inventory = map[string]kind{
-	`tools/lab/vms.sh: off) vm start "$1" ;;`:                                                                                                   viaSwitch, // start-lab, start-guest0
-	`tools/lab/guest-vm-host.sh: off) vm start "$1" ;;`:                                                                                         viaSwitch, // start-lab: hfs-test1
-	`internal/fencebroker/sshexec/launch.go: cmd := exec.Command(h.vm, "start", name)`:                                                          theGuard,
-	`tools/lab/vms.sh: if stopped rocky; then vm start rocky; fi`:                                                                               otherVM,
+	`tools/lab/vms.sh: off) vm start "$1" ;;`:                                          viaSwitch, // start-lab, start-guest0
+	`tools/lab/guest-vm-host.sh: off) vm start "$1" ;;`:                                viaSwitch, // start-lab: hfs-test1
+	`internal/fencebroker/sshexec/launch.go: cmd := exec.Command(h.vm, "start", name)`: theGuard,
+	`tools/lab/vms.sh: if stopped rocky; then vm start rocky; fi`:                      otherVM,
+	// QEMU VMs n0, n1, n2 and r0 of tools/cloud/vm.sh, on the machine the script runs on: not vm-bhyve, not the lab.
+	`tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }`:                                          otherVM,
 	`tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`:                                                                                    onlyText,
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
 	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,
@@ -514,6 +516,8 @@ func validLaunchKind(line string, k kind) bool {
 	switch line {
 	case `tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`:
 		return k == aClient
+	case `tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }`:
+		return k == otherVM
 	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,
 		`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`,
 		`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`,

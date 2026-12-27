@@ -220,6 +220,11 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 		}
 		_, err := DecodeFrontendFrame(f)
 		return err
+	case Ping:
+		if !c.keepalives() || !keepaliveFrame(f) {
+			return fmt.Errorf("ping without the frontend feature, or with content")
+		}
+		return nil
 	case Data, Accepted, Progress, StatusReply:
 		if c.takeover() {
 			return fmt.Errorf("normal record on a takeover session")

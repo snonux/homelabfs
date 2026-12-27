@@ -28,6 +28,7 @@ type Conn struct {
 	timeout          time.Duration
 	queue            chan writeRequest
 	done, writerDone chan struct{}
+	idle             chan []byte // the PING that writeLoop repeats, once (keepalive.go)
 	incoming         chan Frame
 	once             sync.Once
 
@@ -59,7 +60,7 @@ type Info struct {
 }
 
 func newConn(e *Endpoint, raw net.Conn, limits Limits, timeout time.Duration) *Conn {
-	return &Conn{endpoint: e, raw: raw, limits: limits, timeout: timeout, queue: make(chan writeRequest, limits.Queue), done: make(chan struct{}), writerDone: make(chan struct{}), incoming: make(chan Frame)}
+	return &Conn{endpoint: e, raw: raw, limits: limits, timeout: timeout, queue: make(chan writeRequest, limits.Queue), done: make(chan struct{}), writerDone: make(chan struct{}), incoming: make(chan Frame), idle: make(chan []byte, 1)}
 }
 
 // Info returns negotiated identities; call only after Dial or Accept succeeds.
@@ -184,28 +185,45 @@ func (c *Conn) writeLoop() {
 	defer c.endpoint.detach(c)
 	defer c.drainQueue()
 	defer c.stop()
+	var ping keepalive
+	defer func() { ping.stop() }()
 	for {
 		select {
 		case <-c.done:
 			return
+		case wire := <-c.idle:
+			ping.start(c, wire)
+		case <-ping.due():
+			if c.writeWire(ping.wire) != nil {
+				return
+			}
+			ping.start(c, ping.wire)
 		case req := <-c.queue:
 			if c.stopped() {
 				c.release(uint64(len(req.data)))
 				req.result <- net.ErrClosed
 				return
 			}
-			err := c.raw.SetWriteDeadline(c.endpoint.cfg.Clock.Now().Add(c.timeout))
-			if err == nil {
-				err = writeAll(c.raw, req.data)
-			}
+			err := c.writeWire(req.data)
 			c.release(uint64(len(req.data)))
 			req.result <- err
 			if err != nil {
 				return
 			}
+			if ping.wire != nil {
+				ping.start(c, ping.wire)
+			}
 		}
 	}
 }
+
+func (c *Conn) writeWire(b []byte) error {
+	if err := c.raw.SetWriteDeadline(c.endpoint.cfg.Clock.Now().Add(c.timeout)); err != nil {
+		return err
+	}
+	return writeAll(c.raw, b)
+}
+
 func (c *Conn) readFrame(ctx context.Context, limit uint32) (Frame, error) {
 	return c.receive(ctx, limit, nil)
 }
@@ -285,6 +303,9 @@ func allowedClass(k Kind, c Class) bool {
 func (c *Conn) readLoop() {
 	defer c.endpoint.workers.Done()
 	defer c.stop()
+	if c.startKeepalive() != nil {
+		return
+	}
 	for {
 		f, err := c.readFrame(context.Background(), c.limits.Message)
 		if err != nil {
@@ -297,6 +318,12 @@ func (c *Conn) readLoop() {
 		if f.Session != c.session || f.Connection != c.connection || f.Source != c.peer || f.SourceIncarnation != c.peerInc || f.Destination != id.Node || f.DestinationIncarnation != id.Incarnation || f.Class != c.class || !allowedClass(f.Kind, c.class) {
 			c.endpoint.tellsOfTakeover(c, f.Kind)
 			return
+		}
+		if f.Kind == Ping && c.normal.Load().keepalives() {
+			if !c.endpoint.current(c) {
+				return
+			}
+			continue
 		}
 		if err := c.endpoint.authorize(c, f, Incoming); err != nil {
 			return

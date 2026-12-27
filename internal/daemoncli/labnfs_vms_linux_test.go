@@ -1,0 +1,299 @@
+package daemoncli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// vmStep limits one command on a VM, and the wait for one line of a daemon's log
+// or for its end. Without KVM a VM is ten times slower than this host, so it is
+// wide. The daemons and the client keep their own limits.
+const vmStep = 3 * time.Minute
+
+// labVMs are milestone M1 in VMs: the three daemons run on three FreeBSD VMs
+// with a pool each and the client on a fourth, all as programs under ssh. The
+// etcd runs in this process, because it is no part of what M1 shows. The
+// configs name paths on the VMs until fetch.
+type labVMs struct {
+	*labProcesses
+	names     [4]string // A, B, C, client
+	addresses [4]string
+	dir       string // this run's folder, on every VM; kept
+	starts    int    // of all daemons
+}
+
+// vm is a command of tools/cloud/vm.sh.
+func (v *labVMs) vm(ctx context.Context, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, "../../tools/cloud/vm.sh", args...) //nolint:gosec // the names come from who runs the test
+	c.WaitDelay = 10 * time.Second                                    // a killed ssh must not hold this test by its pipe
+	return c
+}
+
+// on runs script on VM m, with stdin, and returns its output.
+func (v *labVMs) on(m int, stdin io.Reader, script string) []byte {
+	v.t.Helper()
+	ctx, cancel := context.WithTimeout(v.t.Context(), vmStep)
+	defer cancel()
+	c := v.vm(ctx, "ssh", v.names[m], script)
+	var said bytes.Buffer
+	c.Stdin, c.Stderr = stdin, &said
+	out, err := c.Output()
+	if err != nil {
+		v.t.Fatalf("%s: %s: %v\n%s%s", v.names[m], script, err, out, said.String())
+	}
+	return out
+}
+
+// put writes a private file into this run's folder on VM m.
+func (v *labVMs) put(m int, name string, r io.Reader) {
+	v.t.Helper()
+	v.on(m, r, "umask 077; cat >"+v.dir+"/"+name)
+}
+
+func (v *labVMs) putFile(m int, name, local string) {
+	v.t.Helper()
+	f, err := os.Open(local) //nolint:gosec // written by this test
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	v.put(m, name, f)
+}
+
+func (v *labVMs) homelabfs(m int, args string) []byte {
+	v.t.Helper()
+	return v.on(m, nil, v.dir+"/homelabfs "+args)
+}
+
+func (v *labVMs) address(m int) string { return v.addresses[m] }
+
+// startLabVMs takes the running VMs that HFS_M1_VMS names, in the order A, B, C,
+// client. tools/cloud/three-nodes.sh makes and starts them.
+func startLabVMs(t *testing.T) *labVMs {
+	t.Helper()
+	names := strings.Fields(os.Getenv("HFS_M1_VMS"))
+	if len(names) != 4 {
+		t.Skip("HFS_M1_VMS does not name four VMs (A, B, C, client): run tools/cloud/three-nodes.sh")
+	}
+	v := &labVMs{names: [4]string(names), dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
+		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: &serveCluster{t: t}}}}
+	for m, name := range names {
+		out, err := v.vm(t.Context(), "address", name).Output()
+		if err != nil {
+			t.Fatalf("no VM %s: %v", name, err)
+		}
+		v.addresses[m] = strings.TrimSpace(string(out))
+	}
+	v.build()
+	v.on(3, nil, "mkdir -p -m 700 "+v.dir)
+	v.putFile(3, "hfs-m1-client", filepath.Join(v.bin, "hfs-m1-client"))
+	v.on(3, nil, "chmod 700 "+v.dir+"/hfs-m1-client")
+	for m := range v.configs {
+		v.prepare(m)
+	}
+	e := v.configure()
+	livePolicyAt(t, e.client(coord.Operator), v.serveCluster, v.address)
+	t.Cleanup(v.clean)
+	for m := range v.configs {
+		v.launch(m)
+	}
+	return v
+}
+
+// build builds the daemon for FreeBSD and the client for this Linux.
+func (v *labVMs) build() {
+	v.t.Helper()
+	v.bin = v.t.TempDir()
+	for command, system := range map[string]string{"homelabfs": "freebsd", "hfs-m1-client": "linux"} {
+		c := exec.CommandContext(v.t.Context(), "go", "build", "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
+		c.Dir, c.Env = "../..", append(os.Environ(), "GOOS="+system, "GOARCH=amd64", "CGO_ENABLED=0")
+		if out, err := c.CombinedOutput(); err != nil {
+			v.t.Fatalf("build %s: %v\n%s", command, err, out)
+		}
+	}
+}
+
+// prepare gives VM m an empty dataset of its own pool and a new node identity.
+func (v *labVMs) prepare(m int) {
+	v.t.Helper()
+	v.on(m, nil, "! pgrep -l homelabfs && zfs create "+strings.TrimPrefix(v.dir, "/")+" && chmod 700 "+v.dir+" && mkdir -m 700 "+v.dir+"/mount")
+	v.putFile(m, "homelabfs", filepath.Join(v.bin, "homelabfs"))
+	v.on(m, nil, "chmod 700 "+v.dir+"/homelabfs")
+	var node nodeIdentity
+	if err := json.Unmarshal(v.homelabfs(m, "node-init --control "+v.dir+"/control"), &node); err != nil {
+		v.t.Fatal(err)
+	}
+	v.configs[m] = Config{FormatVersion: 1, NodeID: node.NodeID, VolumeID: uuidN(7).String(), ControlDir: v.dir + "/control", VolumeDir: v.dir + "/volume", Mountpoint: v.dir + "/mount"}
+}
+
+// configure starts the etcd and gives each VM its configuration.
+func (v *labVMs) configure() *etcdMembers {
+	v.t.Helper()
+	e := startEtcdMembers(v.t, 1)
+	ca, cert, key := e.pki.client(v.t)
+	for m := range v.configs {
+		c := &v.configs[m]
+		withLabNFS(c, v.addresses[m]+":20490")
+		c.AllOriginNFSLabClient = v.addresses[3]
+		c.AllOrigin, c.AllOriginAuthority, c.AllOriginCluster, c.AllOriginPort = true, filepath.Join(c.ControlDir, "authority"), v.dir+"/cluster.json", 7640
+		c.AllOriginEtcdEndpoints = []string{strings.Replace(e.endpoints[0], "127.0.0.1", hostFromVM, 1)}
+		c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = v.dir+"/ca.pem", v.dir+"/etcd.crt", v.dir+"/etcd.key"
+	}
+	for m, c := range v.configs {
+		raw, err := json.Marshal(c)
+		if err != nil {
+			v.t.Fatal(err)
+		}
+		v.put(m, "config.json", bytes.NewReader(raw))
+		v.put(m, "cluster.json", bytes.NewReader(v.clusterJSON(v.address)))
+		for name, local := range map[string]string{"ca.pem": ca, "etcd.crt": cert, "etcd.key": key} {
+			v.putFile(m, name, local)
+		}
+	}
+	return e
+}
+
+// launch starts daemon m in the foreground of an ssh session, which carries its
+// log and its exit status. The log is kept on the VM too, one file for each start:
+// it outlives this test.
+func (v *labVMs) launch(m int) {
+	v.t.Helper()
+	v.starts++
+	log := v.dir + "/log" + itoa(v.starts)
+	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec ./homelabfs replication-serve --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
+}
+
+func (v *labVMs) term(m int) {
+	v.t.Helper()
+	v.on(m, nil, "kill -TERM $(cat "+v.dir+"/pid)")
+	v.ended(m, vmStep)
+}
+
+// clean ends the daemons of this run that a failure left running, and no others.
+// The folders stay on the VMs.
+func (v *labVMs) clean() {
+	for m := range v.daemons {
+		if v.daemons[m] == nil {
+			continue // not started
+		}
+		if v.t.Failed() {
+			ctx, cancel := context.WithTimeout(context.Background(), vmStep)
+			out, err := v.vm(ctx, "ssh", v.names[m], "p=$(cat "+v.dir+"/pid) && ! ps -p $p -o args= | grep -q ^./homelabfs || { kill -TERM $p; pwait -t 60 $p; }").CombinedOutput()
+			cancel()
+			if err != nil {
+				v.t.Logf("daemon %d on %s may still run: %v\n%s", m, v.names[m], err, out)
+			}
+			v.t.Logf("daemon %d on %s, files in %s:\n%s", m, v.names[m], v.dir, v.logs[m].String())
+		}
+		_ = v.daemons[m].Process.Kill() // the ssh of a daemon that is gone already
+	}
+}
+
+// logged waits for a line in the log of daemon m.
+func (v *labVMs) logged(m int, line string) {
+	v.t.Helper()
+	for end := time.Now().Add(vmStep); !strings.Contains(v.logs[m].String(), line); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			v.t.Fatalf("daemon %d on %s never said %q", m, v.names[m], line)
+		}
+	}
+}
+
+// client runs the test client on its own VM. B's daemon stops half way.
+func (v *labVMs) client() {
+	v.t.Helper()
+	ctx, cancel := context.WithTimeout(v.t.Context(), 2*vmStep)
+	defer cancel()
+	from := v.addresses[3]
+	exchange(v.t, v.vm(ctx, "ssh", v.names[3], v.dir+"/hfs-m1-client --disposable-validation --volume "+v.configs[0].VolumeID+
+		" --a "+v.configs[0].AllOriginNFSLabListen+" --c "+v.configs[2].AllOriginNFSLabListen+" --a-source "+from+":900 --c-source "+from+":901"), func() { v.term(1) })
+}
+
+// fetch copies the control directories of the stopped daemons here, where the
+// checks of labProcesses read them.
+func (v *labVMs) fetch() {
+	v.t.Helper()
+	for m := range v.configs {
+		local := v.t.TempDir()
+		c := exec.CommandContext(v.t.Context(), "tar", "-xpf", "-", "-C", local) //nolint:gosec // a folder of this test
+		c.Stdin = bytes.NewReader(v.on(m, nil, "tar -C "+v.dir+" --exclude '*.sock' -cf - control"))
+		if out, err := c.CombinedOutput(); err != nil {
+			v.t.Fatalf("control directory of %s: %v\n%s", v.names[m], err, out)
+		}
+		v.configs[m].ControlDir = filepath.Join(local, "control")
+	}
+}
+
+// Milestone M1 in VMs: TestLabNFSThreeProcesses with three FreeBSD machines that
+// have a disk each, and a client on a fourth. All three stay out when they start
+// again.
+func TestLabNFSThreeVMs(t *testing.T) {
+	v := startLabVMs(t)
+	a := v.form()
+	v.logged(0, labReady)
+	v.logged(2, labReady)
+	v.logged(1, labIsB)
+	v.client()
+	v.notOver(2) // before A stops: that ends the session, and C may say so
+	v.term(0)
+	v.notOver(0)
+	v.term(2)
+	v.fetch()
+	v.journals(a)
+	for m := range v.configs {
+		v.launch(m)
+		select {
+		case err := <-v.exits[m]:
+			if err == nil || !strings.Contains(v.logs[m].String(), "stays out") {
+				t.Errorf("daemon %d started again: %v", m, err)
+			}
+		case <-time.After(vmStep):
+			t.Errorf("daemon %d runs again", m)
+		}
+	}
+}
+
+// form makes the one authority of the three live daemons and installs it. Each
+// node writes its public identity; A's VM makes the source from the three files.
+func (v *labVMs) form() record.NormalAuthority {
+	v.t.Helper()
+	var from string
+	for m, node := range []string{"a", "b", "c"} {
+		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
+		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange")
+		file := "exchange/" + node + ".identity"
+		v.homelabfs(m, "authority-first-identity --disposable-validation --config "+v.dir+"/config.json --output "+v.dir+"/"+file)
+		if m != 0 {
+			v.put(0, file, bytes.NewReader(v.on(m, nil, "cat "+v.dir+"/"+file)))
+		}
+		from += " --" + node + " " + v.dir + "/" + file
+	}
+	v.homelabfs(0, "authority-first --disposable-validation --from-identities"+from+" --output "+v.dir+"/exchange/source")
+	raw := v.on(0, nil, "cat "+v.dir+"/exchange/source")
+	for m := range v.configs {
+		if m != 0 {
+			v.put(m, "exchange/source", bytes.NewReader(raw))
+		}
+		v.homelabfs(m, "authority-install --config "+v.dir+"/config.json --authority "+v.dir+"/exchange/source --cluster "+uuidN(1).String())
+	}
+	local := filepath.Join(v.t.TempDir(), "source")
+	if err := os.WriteFile(local, raw, 0o600); err != nil {
+		v.t.Fatal(err)
+	}
+	a, err := readAuthority(local)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return a
+}

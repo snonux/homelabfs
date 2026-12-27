@@ -1,4 +1,4 @@
-package main
+package m1client
 
 import (
 	"bytes"
@@ -18,7 +18,8 @@ const (
 	maxReply = 64 << 10
 )
 
-type stream interface {
+// Stream is a connection to one export (net.Conn).
+type Stream interface {
 	io.ReadWriter
 	SetDeadline(time.Time) error
 }
@@ -29,7 +30,7 @@ type counters struct{ data, private uint32 }
 
 type peer struct {
 	name     string
-	conn     stream
+	conn     Stream
 	ids      *counters
 	root     handle
 	verifier [8]byte
@@ -54,7 +55,7 @@ func u32(b []byte) uint32 { return binary.BigEndian.Uint32(b) }
 
 // exchange writes exactly one record and bounds both the wait and the
 // allocation for a single last fragment. Never repeat an uncertain call.
-func exchange(conn stream, call xdr) ([]byte, error) {
+func exchange(conn Stream, call xdr) ([]byte, error) {
 	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return nil, err
 	}

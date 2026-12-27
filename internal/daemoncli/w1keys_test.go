@@ -560,8 +560,11 @@ func (p *etcdPKI) write(t *testing.T, name, kind string, der []byte) string {
 	return path
 }
 
-// identity issues a certificate and key named name (a server identity for
-// 127.0.0.1 when server is set).
+// hostFromVM is this host's loopback as a VM of tools/cloud/vm.sh reaches it.
+const hostFromVM = "10.0.2.2"
+
+// identity issues a certificate and key named name (when server is set, a
+// server identity for 127.0.0.1 and for hostFromVM).
 func (p *etcdPKI) identity(t *testing.T, name string, server bool) (cert, key string) {
 	t.Helper()
 	p.serial++
@@ -572,7 +575,7 @@ func (p *etcdPKI) identity(t *testing.T, name string, server bool) (cert, key st
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(p.serial), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
 	if server {
-		leaf.ExtKeyUsage, leaf.IPAddresses = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, []net.IP{net.ParseIP("127.0.0.1")}
+		leaf.ExtKeyUsage, leaf.IPAddresses = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP(hostFromVM)}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, leaf, p.root, pub, p.key)
 	if err != nil {

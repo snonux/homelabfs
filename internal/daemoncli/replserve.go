@@ -41,7 +41,7 @@ import (
 // serveOptions are the serve path's fixed resources. Owner defaults of
 // 2026-12-15 (standing rule; no calibrated profile exists): a 30 s transport
 // timeout, which is also how long an idle normal session lives (no PING on
-// 3.0), a 1 s dial tick, which redials a closed session, and a failed
+// 3.0, except with all_origin_nfs_lab), a 1 s dial tick, which redials a closed session, and a failed
 // dial's backoff doubling from the tick up to 30 s (review round 1).
 // etcdTimeout (task 155) is the grant client's dial and request timeout.
 // restart is the --restart flag (task 355, w1restart.go), off by default.
@@ -126,6 +126,7 @@ type replicationServe struct {
 	snapshot         *snapshotServe      // all_origin_snapshot_holder, or nil; the node closes it
 	catchUp          *normalnode.CatchUp // all_origin_retention, or nil; the node closes it
 	watch            *etcdWatch          // all_origin_etcd_watch, or nil
+	lab              *labNFS             // all_origin_nfs_lab, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -257,6 +258,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	if err == nil && opts.formationDir != "" {
 		err = s.beginFormation(ctx, newRoot)
+	}
+	if err == nil {
+		s.lab, err = openLabNFS(c, newRoot, local)
 	}
 	if err != nil {
 		return nil, s.closeJournal(err)
@@ -505,11 +509,13 @@ func (s *replicationServe) run(ctx context.Context) error {
 		wg.Go(func() { s.acceptRestart(ctx) })
 	}
 	wg.Go(func() { s.watch.run(ctx) })
+	wg.Go(func() { s.lab.run(ctx, s) })
 	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
 	endAsks := s.serveAsks(ctx)
 	dialed := make(chan struct{})
 	go func() { defer close(dialed); s.dialLoop(ctx) }()
 	<-ctx.Done()
+	labErr := s.lab.close() // first: its last answer needs the sessions
 	endSteps := (*normalnode.Node).EndSteps
 	if s.opts.endSteps != nil {
 		endSteps = s.opts.endSteps
@@ -526,7 +532,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	if err != nil {
 		s.security.tell()
 		s.log.Error(endsAsItIs, "error", cutError(err))
-		return err
+		return errors.Join(err, labErr)
 	}
 	if s.admin != nil {
 		err = s.admin.close()
@@ -540,5 +546,5 @@ func (s *replicationServe) run(ctx context.Context) error {
 		}
 	}
 	s.security.tell() // the last of them, now that nothing is left that refuses
-	return s.closeJournal(err)
+	return s.closeJournal(errors.Join(err, labErr))
 }
