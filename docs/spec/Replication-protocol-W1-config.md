@@ -468,8 +468,8 @@ Defaults (fail closed, smallest scope, feature deferred):
     records and the exact prefix plus report. A checks coordination and its seal,
     seeds coverage and installs both expectations. Any failure holds C, even
     after A switches. No frontend or activation retry. A separate in-process test
-    permits a full first prefix with all choices published. A compares every
-    retained frame, coverage and seal tip before installation. No CLI enables it.
+    permits fully published first prefixes from C and optionally B. A rechecks
+    each retained frame, coverage and the exact seal tip. No CLI enables it.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same
