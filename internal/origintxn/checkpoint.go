@@ -11,8 +11,16 @@ import (
 // CheckpointFacts is what a 5c checkpoint carries of this history at place
 // (part 10, item 5): answers, identities, sessions, floors, affinity, the
 // transactions that are still open and the highest serial of each authority. place is
-// the last slot of the last authority of the history.
+// the last slot of the last authority of the history. After a Start only StartFacts knows
+// what is below it: the version of these is zero then, which no checkpoint can have.
 func (r *Recovered) CheckpointFacts(place record.SelectedRef) record.MixedChain {
+	if r.below != nil {
+		return record.MixedChain{}
+	}
+	return r.facts(place)
+}
+
+func (r *Recovered) facts(place record.SelectedRef) record.MixedChain {
 	m := record.MixedChain{Version: 1, Place: place, History: r.baseline, Affinity: append([]record.UUID{}, r.affinity...)}
 	for _, s := range r.sessions {
 		ms := record.MixedSession{Principal: s.id.Principal, Anchor: s.id.Anchor, Nonce: s.id.Nonce, Operation: s.operation, Creds: s.creds, Closed: s.closed}
@@ -51,7 +59,7 @@ func (c *lineage) highest() (serial uint64) {
 }
 
 func proveCheckpoint(c record.MixedClosureCheckpoint) error {
-	if c.Mixed.Version != 1 {
+	if c.Mixed.Version != 1 && c.Mixed.Version != 2 {
 		return fmt.Errorf("%w: a checkpoint of a build before 5c is no recovery base", ErrUnsupported)
 	}
 	if _, err := record.EncodeMixedClosureCheckpoint(c); err != nil {
@@ -82,7 +90,10 @@ func (r *Recovered) checkCheckpoint(in RecoverInput, c *lineage) error {
 		return err
 	}
 	cp := *in.Checkpoint
-	want := r.CheckpointFacts(cp.Manifest.Cut)
+	want, err := r.wanted(cp)
+	if err != nil {
+		return err
+	}
 	// Compare the canonical forms, including every answer, session, floor,
 	// identity and open transaction. Empty and nil slices encode alike.
 	a, err := record.MixedClosureCheckpointDigest(cp)
