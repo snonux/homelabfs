@@ -21,6 +21,10 @@ import (
 // a successor finished, with its DECLINE or with the result of its
 // predecessor's COMMIT, is no ordinary one and is refused.
 //
+// One exception: B's receipts in a stream of their own exist in RAM only
+// (KeptPartners.For), so no cut has that stream. Their positions are
+// checked within the suffix, not against receipts before the cut.
+//
 // The check serves one restore. It advances its positions before the last
 // checks, so after an error it refuses even the genuine publication.
 func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {

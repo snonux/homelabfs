@@ -580,7 +580,7 @@ busy machine). The loan stays as large as it was.
    message limit still blocks 4 MiB chunks.
 4. `normalnode.BootstrapReplica` opens a private view over an adopted ROOT, claim
    ranges and a complete suffix of ordinary publications, rederived from grants
-   and frames past all earlier cuts; PREPARED_ACCEPT binds grant, slot, origin.
+   and frames past all earlier cuts (not B's receipts in RAM, which no cut has); PREPARED_ACCEPT binds grant, slot, origin.
    One volume, no open grant at the cut. A restarted node has one journal per lifetime
    (`replica_lifetimes.go`); two for one, or an ended lifetime that writes, refuse. Only
    tests supply claims, frames, policy and frontier, under both gates. No release.
