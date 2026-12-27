@@ -190,10 +190,12 @@ func TestReviewSmallDiskKeepsTheFloor(t *testing.T) {
 // daemonLimit is the smallest limit with all_origin_retirement.
 const daemonLimit = 4 * 14_876_672
 
-// writeUntilFull writes the largest pieces until A has no room, and says how many.
+// writeUntilFull writes the largest pieces until A has no room, and says how many. It ends
+// at a full disk; the ten minutes are for a hang only. With -race on 4 busy CPUs filling
+// took more than three minutes, and a limit of 60 s stopped it halfway.
 func (s *catchUpCluster) writeUntilFull(file fsapi.ObjectID) (n int) {
 	s.t.Helper()
-	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); {
+	for end := time.Now().Add(10 * time.Minute); time.Now().Before(end); {
 		_, err := s.call(1+n%2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
 		switch {
 		case err == nil:
