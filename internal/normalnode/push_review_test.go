@@ -265,10 +265,7 @@ func TestLookNoneStarvesBehindTheOneAhead(t *testing.T) {
 			longest = max(longest, waits[i])
 		}
 		if frames == 0 {
-			if n.w.nodes[roleB].r.SessionReady(session) {
-				t.Fatal("a push on a live session sent nothing")
-			}
-			break
+			t.Fatalf("a push sent nothing, session ready: %v", n.w.nodes[roleB].r.SessionReady(session)) // as above
 		}
 		if frames != pushFrames || waits[present] != 0 {
 			t.Fatalf("push %d: %d frames, the present journal waits for %d", pushes, frames, waits[present])

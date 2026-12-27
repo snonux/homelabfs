@@ -37,9 +37,9 @@ func (s *catchUpCluster) floorOf(m int) (floor uint64) {
 	return floor
 }
 
-// ownDiskSlots is everyFourSlots with a producer that asks its own disk too. A session that is
-// idle for the timeout ends and is dialled again (sessionreturn_test.go), and a call in that gap
-// is refused. A full disk stops the copies, so on a slow machine 20 s of nothing do occur here.
+// ownDiskSlots is everyFourSlots with a producer that asks its own disk too. A session ends when
+// one of its connections receives nothing for the timeout, and is dialled again
+// (sessionreturn_test.go); a call in that gap is refused. On a slow machine 20 s were too few.
 func ownDiskSlots() serveOptions {
 	opts := retentionServeOptions
 	opts.timeout = time.Minute // the maximum
