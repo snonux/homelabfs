@@ -90,6 +90,8 @@ tools/cloud/vm.sh ssh n0 'zpool list'
 - Without `/dev/kvm` everything still works, but slowly. Timing results do not
   count then, and the lab scripts' own limits can run out (measured in
   [Canary rehearsal](lab/Canary-rehearsal.md), "The two VMs").
+- `tools/cloud/csi_vms.py` makes two FreeBSD hosts and two Rocky workers with k3s and runs the
+  [CSI cases](design/Canary-plan/10-csi-cases.md) on them. Without KVM: 25 minutes to install, about an hour to run.
 - FreeBSD programs: `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/homelabfs`.
 
 ## What only Paul's lab can do

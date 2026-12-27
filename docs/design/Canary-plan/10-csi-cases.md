@@ -1,4 +1,4 @@
-# CSI acceptance K01 to K05: plan and VM rehearsal
+# Part 10: CSI acceptance K01 to K05, plan and VM rehearsal
 
 > **What:** the plan of task `ya5` (K01 to K05) with the open part of `zb5` (several workers,
 > certificates): the cases, their exact expected answers, and the rehearsal in disposable VMs.
@@ -8,7 +8,7 @@
 > This summary is not normative; the text below decides.
 
 Part of [CSI](../../spec/CSI.md#restart-handling-k01k05). **A plan, not a result:** nothing here
-says that a case has passed. Results go to `docs/lab/results/`, and say that they came from VMs.
+says that a case has passed. Results are in `docs/lab/results/`, and say that they came from VMs.
 
 ## Limits
 
@@ -30,7 +30,7 @@ They follow `AGENTS.md` and are not up for a decision during a run.
 | `csi-w0`, `csi-w1` | Rocky 9 with k3s v1.36. `csi-w0` is also the k3s server. Worker `wN` uses host `hN` only |
 | 10.77.0.0/24 | Host and worker: NFS and the host API. The [guest's filter rules](../../spec/CSI-deployment.md#the-guests-filter-rules) hold here, so nothing else may use it |
 | 10.78.0.0/24 | k3s alone, between the workers |
-| Claim store, registry | One etcd with TLS and one read-only image registry outside the VMs, at 10.0.2.2. Images by digest |
+| Claim store, registry | One etcd with TLS, where the hosts' identity may use this cluster's claims and nothing else, and one image registry without a sign-in, both outside the VMs at 10.0.2.2 and only on this machine's loopback. Images are named by digest, so the registry cannot swap one |
 
 | Volume | View and mode | At both hosts |
 |---|---|---|
@@ -40,7 +40,9 @@ They follow `AGENTS.md` and are not up for a decision during a run.
 Each claim is [provisioned](../../spec/CSI-records.md#provisioning-a-claim-yb5) once, at one host.
 The manifests are those of `deploy/csi/`, with `host_apis` and `distinct_server_cas`.
 
-Tool: `tools/cloud/csi_vms.py` with `up`, `deploy`, `run [CASE...]` and `down`.
+Tool: `tools/cloud/csi_vms.py`. `up` makes and starts the VMs, `deploy` installs everything (cut off, it goes on where it was), `run [CASE...]`
+runs the cases, `tidy` ends all pods normally after a failure was looked at, `services` starts the claim store, registry and tunnel again, and
+`down --delete` ends all of it. Each run has its own directory `csi-run/runs/TIME`; none is ever written again. Offline tests: `python3 tools/cloud/test_csi_vms.py`.
 
 ## How a case is judged
 
@@ -49,9 +51,13 @@ The result file has one line for each case: `PASS`, `FAIL`, `SKIP` or `UNTESTED`
 - **PASS** needs every expected answer below, seen. An answer that could not be read is no PASS.
 - **FAIL**: another answer, a timeout, a lost observation, or something left that the case should have ended.
 - **SKIP**: a precondition was missing. **UNTESTED**: a step cannot be done here, or was not tried. Neither is ever counted as passed.
+- **Only the expected answer.** For this pod and volume any other answer of the driver is a FAIL, however early. Allowed in between, for a slow machine: `host-unreachable`,
+  `host-deadline`, `call-running` and kubelet's own time limit. The last answer must be the expected one.
 - **Reasons, not only codes.** kubelet reports the driver's message in the pod's `FailedMount` event and the driver logs it. Match the
   fixed reason at its start, for example `claim-held`. "The pod does not start" alone proves nothing: a missing image does that too.
-- **Stay blocked** means: at least three refused calls with the same reason, over at least two minutes, and no NFS mount at the worker.
+- **Stay blocked** means: at least three new refusals with the same reason, over at least two minutes, and at no look a container or an NFS mount of the volume at the worker.
+- **The claim's history.** After each case the claims of `rwo-a` and `rwo-b` are read back from etcd, revision by revision. One that went from a stage to another without being free is a FAIL.
+- **Data is there** means: read after the worker dropped its page cache. A reader compares each file and the list of checksums with the fixture that this run made.
 - **State at the host:** the record file (`Stages`, `Publications`), the claim, and the supervisor's last line. Only read them.
   `s` is the stage's generation, `g` a publication's. "The same mount" is the same mount ID and device in the worker's `mountinfo`.
 - Before each case: no stage of its volumes, claims free, all supervisors `serving`. After it the same, except after `K01-guest-cut`.
@@ -67,7 +73,7 @@ The result file has one line for each case: `PASS`, `FAIL`, `SKIP` or `UNTESTED`
 **K01-driver.** Before: as above, and the pod writes and syncs one line after another.
 1. Delete the driver's pod on `w1`; wait for the new one. 2. SIGKILL the driver's process (the unit's main process); wait for the next one.
 - Expect: no write fails; the same mounts, `s` and `g` afterwards; the new driver is another unit; a second pod can then be published.
-- FAIL: one failed write, a new mount, or two drivers at once.
+- FAIL: one failed write, a new mount, a restarted container, or two drivers at once.
 - Does not show: a [umount window](../../spec/CSI.md#unmounting-bounded-retry-never-forced) that a restart must not renew.
 
 **K01-daemon-planned.** Before: the same writing pod.
@@ -175,7 +181,7 @@ The requests go to the host API from `w1`, with its certificate and a source por
 
 ## Certificates
 
-Three server CAs, one for each volume. The workers' client certificates come from a CA that only the host APIs' `api_client_ca` names, never from a server CA. The claim store has its own.
+Three server CAs, one for each volume. The workers' client certificates come from a fourth CA that only the host APIs' `api_client_ca` names, never from a server CA. The claim store has its own.
 
 **CERT-issue.**
 1. Each node makes its keys; only requests leave it; the admin side signs. 2. Start everything. 3. Ask each API for `Status`.
@@ -188,7 +194,7 @@ Three server CAs, one for each volume. The workers' client certificates come fro
 |---|---|
 | The CA of `rwo-a` as `host-ca.crt` of `rwo-b` | The driver does not start: "server CA already used by another volume" |
 | The same key in a reissued CA certificate | The same |
-| `w0`'s certificate and key | The driver does not start: "the certificate is not worker `csi-w1`'s" |
+| A certificate with `w0`'s name, for a key of `w1` (no key is copied) | The driver does not start: "the certificate is not worker `csi-w1`'s" |
 | An expired `node.crt` | The driver does not start: "is not valid now" |
 | A foreign, unused CA as `host-ca.crt` of `rwo-b` | It starts. `rwo-b` is `UNAVAILABLE`, `host-unreachable`; `rwo-a` works |
 | A right name, signed by a foreign CA, for `rwo-b` | It starts. `rwo-b` is `UNAVAILABLE`, `host-unreachable`; the host logs a security event |
@@ -197,15 +203,15 @@ Three server CAs, one for each volume. The workers' client certificates come fro
 - Not possible while the driver is down: any unmount. That is known ([credentials](../../spec/CSI-deployment.md#what-the-command-must-provide)), not a failure.
 
 **CERT-renew.** The [written procedure](../../spec/CSI-deployment.md#renewing-certificates), with new keys and new CAs for all three volumes on both workers.
-1. End all pods; every claim is free. 2. Stop drivers and supervisors (a stop is accepted, because no stage is recorded). 3. Replace whole sets, keep the old ones. 4. Start; ask each `Status`; compare the end dates. 5. Start pods on both workers. 6. Ask with an old client certificate.
-- Expect at 5: the claims are the same keys and go on, so each new `s` is above the old `Highest`; the data is there. At 6: refused (`host-unreachable` for the driver's client).
+1. End all pods; every claim is free. 2. Stop drivers and supervisors (a stop is accepted, because no stage is recorded). 3. Replace whole sets, keep the old ones. 4. Start; ask each `Status`; compare the end dates. 5. Start pods on both workers. 6. Ask with an old client certificate and the new host CA, and with the whole old set.
+- Expect at 5: the claims are the same keys and go on, so each new `s` is above the old `Highest`; the data is there. At 6: the host refuses the first in the TLS handshake, while the right set works just before and after; the client of the second does not trust the new host.
 - FAIL: a claim that had to be made again, or an old certificate that still works.
 - Does not show: a renewal under a running mount, which the procedure forbids, or a way back to the old set.
 
 ## Order
 
 `CERT-issue`; `K01-pod`, `K01-driver`, `K01-daemon-planned`, `K01-daemon-killed`; `K03-*`; `K04-*`; `K05-*`; `ROX-*`; `CERT-refuse`, `CERT-renew`; `K02-partition`; `K01-guest-cut`.
-After a FAIL, stop, unless the next case shares no volume and no worker with it. The result names the commit, the k3s, kernel and FreeBSD versions, and the images' digests.
+The first case that is not PASS ends the run, and the others are `SKIP`: everything stays as it was, for a look. The result names the commit, the k3s, kernel and FreeBSD versions, and the images' digests.
 
 ## What the VMs cannot show
 

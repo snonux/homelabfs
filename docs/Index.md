@@ -21,7 +21,7 @@
 - [docs/Canary-patterns.md](Canary-patterns.md) (M): Five representative synthetic canary workload patterns.
 - [docs/Canary-volumes.md](Canary-volumes.md) (M): Synthetic canary volumes, their placement and isolation.
 - [docs/design/Canary-plan.md](design/Canary-plan.md) (M): First canary on f3 (yr3): the plan, tasks CN1 to CN12.
-  - [docs/design/Canary-plan/](design/Canary-plan/) (9 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/design/Canary-plan/](design/Canary-plan/) (10 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
@@ -120,7 +120,7 @@
 - [docs/spec/CSI-supervisor.md](spec/CSI-supervisor.md) (M): CSI export supervisor (off by default): refuse-all when the daemon is gone, locks, stale socket, signals.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
 - [docs/spec/CSI-driver.md](spec/CSI-driver.md) (M): CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips.
-- [docs/spec/CSI-deployment.md](spec/CSI-deployment.md) (M): CSI deployment manifests (never applied): decisions, how the node service runs, what the command homelabfs-csi provides.
+- [docs/spec/CSI-deployment.md](spec/CSI-deployment.md) (M): CSI deployment manifests: decisions, how the node service runs, what the command homelabfs-csi provides.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.

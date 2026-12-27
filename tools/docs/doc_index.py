@@ -143,7 +143,7 @@ LIVE = [
         ("docs/spec/CSI-supervisor.md", "CSI export supervisor (off by default): refuse-all when the daemon is gone, locks, stale socket, signals."),
         ("docs/spec/CSI-host-api.md", "CSI host publication API: certificates, authorization, bounds, events and node client rules."),
         ("docs/spec/CSI-driver.md", "CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips."),
-        ("docs/spec/CSI-deployment.md", "CSI deployment manifests (never applied): decisions, how the node service runs, what the command homelabfs-csi provides."),
+        ("docs/spec/CSI-deployment.md", "CSI deployment manifests: decisions, how the node service runs, what the command homelabfs-csi provides."),
         ("docs/spec/Kernel-policy.md", "Canary kernel and artifact policy."),
         ("docs/spec/Acceptance-profiles.md", "Synthetic canary acceptance profiles."),
         ("docs/spec/Disposable-behavior.md", "Disposable native behavior command."),

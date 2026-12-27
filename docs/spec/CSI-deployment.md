@@ -1,13 +1,13 @@
 # CSI deployment manifests
 
-> **What:** the manifests in `deploy/csi/`, never applied, and the command that they start.
+> **What:** the manifests in `deploy/csi/`, applied in throwaway VMs only, and the command that they start.
 > **When:** before you change either.
 > **Sections:** state of the command, decisions, the node service, what the command
 > must provide, several volumes and certificate renewal, the guest's filter rules, the canary PVs, checks.
 
 Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
-**Never applied, and they cannot work yet**: see [the command](#state-of-the-command);
-the host side is [off by default](Configuration.md#nfs-csi).
+**Applied only in [throwaway VMs](../design/Canary-plan/10-csi-cases.md)**, with an image that the run built
+(see [the command](#state-of-the-command)). By default they cannot work: the host side is [off by default](Configuration.md#nfs-csi).
 Tests tie this document, the manifests and the command together. Nothing here
 grants an installation; use waits for the NFS guest gate (`b55`).
 
@@ -30,9 +30,9 @@ StorageClass, no provisioner and no Secret.
 modes `controller`, `node-launch` and `node`, with every check named below.
 **It stages nothing by default:** nothing in this repository installs the guest's
 [filter rules](#the-guests-filter-rules), and without exactly those each
-`NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. There is no
-image either. Its `node` mode has run over the real daemon and an NFS mount on one machine
-([`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665), `xa5`), never against a kubelet, Rocky or a real host.
+`NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. No image is
+published. It has run over the real daemon on one machine ([`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665), `xa5`),
+and with kubelets on two Rocky workers in [throwaway VMs](../design/Canary-plan/10-csi-cases.md) (2026-12-27); never on a real host.
 **One volume per worker by default:** it takes one host API, and that serves one volume.
 [Several](#several-volumes-on-one-worker) have to be configured (`lc5`).
 

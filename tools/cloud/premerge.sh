@@ -1,8 +1,8 @@
 #!/bin/bash
 # premerge.sh [BASE]: the checks before a merge to main (docs/Test-automation.md, "Which tests
 # run when"), for the clean checkout it is called in, against BASE (default origin/main): names
-# of tests that are gone, the quick set, the tests that mount, docs checks, a search for
-# secrets. "ALL PASS COMMIT" and exit 0 only if everything is green. Beside it run revdeps.sh.
+# of tests that are gone, the quick set, the tests that mount, docs checks, the CSI rehearsal's
+# offline tests, a search for secrets. "ALL PASS COMMIT" and exit 0 only if everything is green. Beside it run revdeps.sh.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 base=${1:-origin/main}
@@ -25,6 +25,7 @@ docs() {
 	for k in "doc_index.py check" "check_doc_size.py --base $base" "check_links.py --live" check_readme_size.py; do
 		python3 tools/docs/$k >"$L/doc" 2>&1 || { echo "FAIL $k"; tail -3 "$L/doc"; }
 	done
+	python3 tools/cloud/test_csi_vms.py >"$L/csi" 2>&1 || { echo "FAIL test_csi_vms.py"; tail -5 "$L/csi"; }
 	gitleaks git --redact --no-banner --log-opts="$base..HEAD" . >"$L/leaks" 2>&1 || echo "FAIL gitleaks: $L/leaks"
 }
 
