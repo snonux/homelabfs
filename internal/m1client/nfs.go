@@ -1,4 +1,4 @@
-package main
+package m1client
 
 import (
 	"bytes"

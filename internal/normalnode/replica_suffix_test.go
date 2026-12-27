@@ -14,24 +14,39 @@ import (
 // checkpoint on B. The separate view frontier comes from A under its gate.
 func bootstrapFixture(t *testing.T, seed uint64) (*coveredWorld, *receiver.Receiver, receiver.RestoreInput) {
 	t.Helper()
-	ctx := t.Context()
 	w, b, own, _, _ := review4m5PinWorld(t, seed)
 	w.writes(roleC, "after1")
 	w.writes(roleC, "after2")
+	r, in := bootstrapInput(t, w, b, own, 3)
+	return w, r, in
+}
+
+// bootstrapInput installs A's checkpoint at slot cut on B and gives the two
+// publications after it. ended are journals of earlier lifetimes of C.
+func bootstrapInput(t *testing.T, w *coveredWorld, b *Replication, own *gcDisk, cut uint64, ended ...endedJournal) (*receiver.Receiver, receiver.RestoreInput) {
+	t.Helper()
+	ctx := t.Context()
 	w.net.settle()
 	top := w.closureOfA().view.Frontiers().Visible
-	if top == nil || top.Slot.Serial != 5 {
-		t.Fatal("need five publications")
+	if top == nil || top.Slot.Serial != cut+2 {
+		t.Fatal("need two publications after the checkpoint")
 	}
-	tail := logicalview.PublishedSuffix{Through: *top, Claims: w.everyClaim()[3:]}
+	tail := logicalview.PublishedSuffix{Through: *top, Claims: w.everyClaim()[cut:]}
 	if err := writePoliciesOnA(t, w); err != nil {
 		t.Fatal(err)
 	}
 	r := readyB(t, w, b, own).round.receiver
+	for _, j := range ended {
+		for _, frame := range j.frames {
+			if _, err := r.Ingest(ctx, j.launch.Node, frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	copyJournalsTo(t, w, r)
 	h, m, err := storeHolder(ctx, w.disk, w.authority)
-	if err != nil || h == nil || m.Cut.Slot.Serial != 3 {
-		t.Fatal("need the first three slots", err)
+	if err != nil || h == nil || m.Cut.Slot.Serial != cut {
+		t.Fatalf("need a checkpoint at slot %d: %v", cut, err)
 	}
 	capacity := replicaCapacity{authority: m.Authority, digest: record.Hash{1}}
 	raw, d, err := policyForSelf(ctx, r, w.authority, b.local.Node, capacity)
@@ -45,7 +60,7 @@ func bootstrapFixture(t *testing.T, seed uint64) (*coveredWorld, *receiver.Recei
 	in := restoreSettings(t, roomCheckFixture{b: b, rs: rs})
 	in.Published = &tail
 	in.Frames = w.closureOfA().frames
-	return w, r, in
+	return r, in
 }
 
 func TestBootstrapPublishedReplica(t *testing.T) {

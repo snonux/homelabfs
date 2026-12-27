@@ -12,7 +12,10 @@ Read [AGENTS.md](../AGENTS.md) and [the M1 plan](design/Core-client-io.md#m1-for
 Use disposable data only. Keep the distributed path off by default. Keep off f0 through f3.
 Leave the 24-hour canary until the end. No production migration or NFS retirement is authorized.
 
-M1 is incomplete. Three normal programs have never served a distributed NFS client.
+**Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
+open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
+
+M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since
 A would need B to commit an owner-origin write. Stopping B must leave A and C usable.
 The first target is a clean empty volume, one uncached client and no rejoin.
@@ -93,7 +96,7 @@ completed on this stack. Repeat those checks in the new environment.
   The replacement-session issue in `693822be` is addressed by `1523aa1f`.
   `TestReviewLabOriginDispatchBinding` passed. The new profile refuses A–C reconnect.
 - Before enabling data restarts, recheck coordination after slow plan and prefix reads.
-  Before any hb5 slot-prefix caller, resolve journal identity across node lifetimes.
+  Done on 2026-12-27: the hb5 slot-prefix check binds a journal to each node lifetime.
 
 - On the handover commit the quick set passed on a laptop at a load of 100. Of the mount
   tests two parts of `internal/daemoncli` were red there: one ran out of its 280 s, and

@@ -135,8 +135,8 @@ private, mode 0700. This replaces R15's single-blob `StageGatedBase`. Files:
 3. Per artifact named in the manifest: `<name>.chunks` (the chunk hash table,
    verified against the artifact's `ChunkRoot`) and `<name>/<index20>.chunk`.
    Chunk i covers bytes `[i*C, min((i+1)*C, Length))`, C = the artifact's
-   `ChunkSize` (4 MiB; at most 8 MiB minus header so one chunk fits one Bulk
-   frame).
+   `ChunkSize` (4 MiB). It travels in pieces that fit the connection's
+   message limit (Normal format, "Staging control bodies").
 4. A chunk is written to `tmp-<uuid>`, synced, verified against its table hash,
    linked to its final name without replacing, and the directory synced. A
    final name therefore exists only with verified, synced bytes. Leftover
@@ -322,7 +322,9 @@ delegation, the owner may override).** A manifest names transaction frames
   committed view (a `NormalRecovery` and its frames). Without it, any ref of
   kinds 40–54 in `Slots`, `Unresolved`, `Graph` or `Decisions` is refused
   (rule `decisions`). With it, the graph must be of the manifest's authority
-  and pass `record.VerifyTxnGraph`, every such ref must be one of its frames,
+  and pass `record.VerifyJournalTxnGraph` (`VerifyTxnGraph`, but B's RAM-only
+  acceptances of A's own work may be absent where A's frames prove them; r15,
+  2026-12-27), every such ref must be one of its frames,
   `Decisions` must equal the set in the table above (`closure.Decisions`),
   and every decision must lie inside a listed source cut.
 - *Terminal transactions.* A transaction whose `TxnResult` is selected at or

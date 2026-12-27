@@ -130,8 +130,8 @@ func TestARunHoldsTheClosure(t *testing.T) {
 	requireKinds(t, x.chain(), setupKinds, renameKinds[:7])
 }
 
-// A queued run ends quiescence but not Between, and nothing that names only the
-// visible cut is exported once a phase grant went out.
+// A queued run ends quiescence but not Between, and once a phase grant went out an
+// export names the head of the order and not the visible cut.
 func TestReadersOfTheMachineKnowRuns(t *testing.T) {
 	x := newMixed(t)
 	x.write(launchO1, 1)
@@ -150,8 +150,9 @@ func TestReadersOfTheMachineKnowRuns(t *testing.T) {
 	if !x.machine.Quiescent() || !x.machine.Between() || !x.machine.Spent() {
 		t.Fatal("the machine does not rest after the run")
 	}
-	if _, err := x.machine.ExportTransfer(t.Context()); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "after a run") {
-		t.Fatalf("export after a run: %v", err)
+	transfer, err := x.machine.ExportTransfer(t.Context())
+	if last := x.chain()[len(x.chain())-1]; err != nil || transfer.Runs == nil || last.kind == record.NormalGrantKind || transfer.Cut != *last.selected {
+		t.Fatalf("export after a run: %+v %v", transfer, err)
 	}
 
 	y := newMixed(t)

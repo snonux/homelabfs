@@ -44,20 +44,32 @@ func reviewOpusRestore(t *testing.T, seed uint64, mk func(record.ClosureCheckpoi
 // Each daemon lifetime writes a new journal and the closure checkpoint
 // lists every view stream (Checkpoints-W3-daemon-wiring.md, "Earlier
 // streams"; closure.sourceCuts). After any restart before the cut, the
-// cut therefore names two journals for that node. 7783812a refuses such
-// a cut as Unsupported: fail closed, but the bootstrap cannot run on a
-// cluster in which any node has ever restarted. This pins today's
-// refusal; relaxing it must flip this test deliberately.
+// cut therefore names two journals for that node. 7783812a refused such
+// a cut, so no cluster in which a node ever restarted could bootstrap.
+// Since the journal is bound to the lifetime, only a cut that names two
+// journals of one lifetime is refused.
 func TestReviewOpusEarlierLifetimeJournalInCut(t *testing.T) {
-	checked, err := reviewOpusRestore(t, 6601, func(m record.ClosureCheckpoint, build func(record.ClosureCheckpoint) (logicalview.CheckPublication, error)) (logicalview.CheckPublication, error) {
-		earlier := m.Sources[0]
-		earlier.Stream.Journal[0] ^= 1 // the same node's earlier lifetime
-		earlier.Through = 3
-		m.Sources = append(append([]record.SourceCut(nil), m.Sources...), earlier)
-		return build(m)
-	})
-	if checked != 0 || !errors.Is(err, fsapi.Unsupported) {
-		t.Fatal("expected the documented refusal of a cut with an earlier lifetime journal", checked, err)
+	for _, name := range []string{"earlier lifetime", "same lifetime"} {
+		t.Run(name, func(t *testing.T) {
+			checked, err := reviewOpusRestore(t, 6601, func(m record.ClosureCheckpoint, build func(record.ClosureCheckpoint) (logicalview.CheckPublication, error)) (logicalview.CheckPublication, error) {
+				earlier := m.Sources[0]
+				last := *earlier.Last
+				earlier.Stream.Journal[0] ^= 1
+				if name == "earlier lifetime" {
+					last.Creator.Incarnation[0] ^= 1
+				}
+				last.Stream, last.Sequence, last.Kind = earlier.Stream, 3, record.NormalResultKind
+				earlier.Through, earlier.Last = 3, &last
+				m.Sources = append(append([]record.SourceCut(nil), m.Sources...), earlier)
+				return build(m)
+			})
+			if name == "earlier lifetime" && (checked != 2 || err != nil) {
+				t.Fatal("a restart before the cut blocked the suffix", checked, err)
+			}
+			if name == "same lifetime" && (checked != 0 || !errors.Is(err, fsapi.Unsupported)) {
+				t.Fatal("one lifetime has two journals in the cut", checked, err)
+			}
+		})
 	}
 }
 

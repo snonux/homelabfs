@@ -306,6 +306,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"slot_holder.go closure.repeat: published.again",
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
+		"a replica: how far A's view shows, in A's session manifest": {
+			"coverage.go roleState.coverage: view.Frontiers",
+		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
@@ -360,6 +363,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"run_partners.go KeptPartners.For: cfg.Coverage",
 		},
 		"refused: a snapshot, a checkpoint": {
+			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",
@@ -436,6 +440,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 		},
 		"hands on": {
 			"client.go finish: r.Completion",
+			"lab_origin.go LabOrigin.run: r.Completion",
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",

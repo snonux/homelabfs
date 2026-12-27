@@ -25,6 +25,9 @@
 daemons run as normal programs from their configuration files and share one
 disposable volume:
 
+**Reached on 2026-12-27**, on one Linux machine (`TestLabNFSThreeProcesses`) and in three
+FreeBSD VMs with a Rocky VM as the client (`tools/cloud/three-nodes.sh`).
+
 1. What a client writes through node C, it reads through node A, and the other way round.
 2. Node B stops, and both directions still work.
 3. First as three processes on one Linux machine, then in three FreeBSD VMs.
@@ -54,15 +57,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/9d5.md)
 
-- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. No normal daemon serves a client yet. The M1 parts of 27 December (authority builder, object operations, numbered writes, carrier, receipt listener, `cmd/hfs-m1-client`) are merged with small tests only; client and listener have no direct test.
-- Next: Milestone M1 above, by the eight steps in [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume): first A's caller of `labRoute.exchange`, then the observer at C, the off-by-default key, then the run with three processes. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+- State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
+- Next: The kernel mount instead of the test client. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: Before any caller: one journal for each publication or lifetime instead of one for the whole suffix (condition 2 of the review of `7783812a`); today a node that ever restarted is refused. Before the first trim: the code half of R2, see the notes.
+- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. Before one: a test over a whole view with A's own writes, checkpoints read once per transfer and not per request, a deadline for a stalled fetch, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -75,15 +78,16 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5c on `main`; archives of several nodes are replayed within one budget. No daemon sets `runs`.
-- Next: Repeat the race runs of the last merges, then slice 5d (publication).
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, and the proof of a checkpoint of any authority (handoffs in a row); no caller. No daemon sets `runs`.
+- Next: A recovery that starts at a proven checkpoint instead of the first baseline (part 10, item 5), then the trim below it. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
 [notes](docs/todo-notes/9b5.md)
 
-- State: Started. Coordinated captures and the refusal while held are tested; the holds are fixtures.
-- Next: Real acknowledgement by the storage, then wire it behind its off-by-default key.
+- State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
+- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). Nothing in the daemon writes beside it yet, so every barrier is still refused.
+- Next: The barrier beside `all_origin_client_io`: a guest's write waits at the frontend while the gate is closed (item 7 of "Not done" there). A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -133,8 +137,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/8m5.md)
 
-- State: The "File exists" fault after a kill is fixed on `main`.
-- Next: Kill test K2: branch `mc5-kill-inside` (`9d1106c8`), adapt it to the fix, review conditions C1 to C4, then run it on a FreeBSD and a Rocky VM: at least 20 kills in each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
+- State: The "File exists" fault after a kill is fixed on `main`. Kill test K2 is on `main` too, reviewed twice, with `restart_pair_total.py` to add up runs.
+- Next: Runs of K2 on a FreeBSD and a Rocky VM until the total has 20 kills inside each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
 
 ### rc5: Trim: give back the space of the journal
 
@@ -168,15 +172,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed.
-- Next: Needs distributed NFS (M1), live inspection of replicas and check A6.
+- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed; nothing calls it yet.
+- Next: Check A6: the live inspection of replicas in the daemon, after the kernel mount of the shared volume (`9d5`), then [what adapter and probe lack](docs/Live-smoke-tests.md#what-a6-still-needs).
 
 ### tr3: FreeBSD package with rc script and boot order
 
 [notes](docs/todo-notes/tr3.md) · needs `aw3`
 
-- State: Package, manifest and tests on `main`.
-- Next: Install, start, stop and upgrade it in a FreeBSD VM. Publishing it is Paul's step.
+- State: Done in VMs: install, start, stop, upgrade, reboot, power cut and removal pass (`tools/cloud/package-vm.sh`).
+- Next: Publishing it is Paul's step. A host needs its own boot check first.
 
 ### ya5: CSI acceptance K01 to K05 with disposable volumes
 

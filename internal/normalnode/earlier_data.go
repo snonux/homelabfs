@@ -4,7 +4,8 @@ package normalnode
 // docs/design/Core-client-io.md, "Restart and retirement"). A's view starts from
 // the empty baseline under every new authority. Over a disk that holds what an
 // earlier authority acknowledged, the volume would look empty and take new
-// writes. So with the client path a node installs no authority while its journal
+// writes. So with the client path, or with the gated producer over the catch-up's
+// copies, a node installs no authority while its journal
 // root holds data of the volume that is not of that same authority, and A grants
 // nothing before every node said that it looked (earlier_report.go).
 //
@@ -350,21 +351,42 @@ const cutFirstFrame = "A power cut while a file was written can leave this, also
 	"Only if you know that nobody ever wrote to this volume, start it again with new, empty directories on every node. " +
 	"Otherwise keep this disk"
 
-// takeJournal keeps the journal root for the check, which only the client path has: for
-// the node's own install, and for any other (Replication.installChanging).
-func (n *Node) takeJournal(o *ClientOptions) error {
-	if o == nil {
+// takeJournal keeps the journal root for the check: for the node's own install, and for
+// any other (Replication.installChanging). Only the client path has the check, and the
+// gated producer over the catch-up's copies: its checkpoint of an empty view would
+// certify a volume without the data that the disk holds.
+func (n *Node) takeJournal(c ReplicationConfig) error {
+	switch {
+	case c.Client != nil:
+		if c.Client.Journal == nil {
+			return fmt.Errorf("the client path without the journal root to look for earlier data in")
+		}
+		n.journal = c.Client.Journal
+	case c.Checkpoints != nil && c.Checkpoints.FromCatchUp:
+		js, err := sharedJournals(c)
+		if err != nil {
+			return err
+		}
+		n.journal = js.backend
+	default:
 		return nil
 	}
-	if o.Journal == nil {
-		return fmt.Errorf("the client path without the journal root to look for earlier data in")
-	}
-	n.journal, n.repl.earlier = o.Journal, n.lookForEarlierData
+	n.repl.earlier = n.lookForEarlierData
 	return nil
 }
 
+// sharedJournals are the journals that the gated producer over the catch-up's copies needs.
+func sharedJournals(c ReplicationConfig) (*SharedJournals, error) {
+	if c.Roles != nil {
+		if js, ok := c.Roles.Journals.(*SharedJournals); ok && js != nil {
+			return js, nil
+		}
+	}
+	return nil, errors.New("normalnode: catch-up checkpoints need shared journals")
+}
+
 // refuseEarlierData runs the check before this node installs its authority file, if it has
-// the client path, and keeps a pass for A (tellsChecked).
+// one (takeJournal), and keeps a pass for A (tellsChecked).
 func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) error {
 	if n.journal == nil {
 		return nil

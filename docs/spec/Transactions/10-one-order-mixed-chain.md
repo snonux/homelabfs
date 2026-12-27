@@ -17,9 +17,9 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      operation", `UNSUPPORTED`). With the reading of own writes (part 9) it reads A's own alone. So
      a successor with runs begins only over a chain in which no other node ever wrote. Items 2 and 3.
    - A base below the recovered generation is refused (part 5, item 8). Item 4.
-   - `Machine.ExportTransfer` refuses after a run ("it cannot carry phase slots yet"), and a
-     recovery over a trimmed journal is refused ("journal ... was trimmed"): every recovery reads
-     every predecessor from the first baseline. Item 5.
+   - `Machine.ExportTransfer` refused after a run ("it cannot carry phase slots yet"); 5d lifted
+     that. A recovery over a trimmed journal is refused ("journal ... was trimmed"): every
+     recovery reads every predecessor from the first baseline. Item 5.
    - `TxnHome` and `TxnLifetime` as chosen grants stay refused; no engine writes them.
 2. **How an ordinary slot of another origin is decided.** As every slot: by O's durable choice, and
    by nothing else. O is the other node, and its memory holder M is A.
@@ -150,7 +150,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      older build already refuses.
    - `ExportTransfer` after a run carries the same and no more: a handoff is a checkpoint that
      another launch takes.
-   - Until this is built both refusals of item 1 stay, and so does the pin of B's copy of A's
+   - Until the trim is proven its refusal of item 1 stays, and so does the pin of B's copy of A's
      stream under an authority (part 9, item 4): a trimmed journal still refuses the next recovery.
 6. **What stays refused,** by name: a chain with `TxnHome` or `TxnLifetime` grants; a closure of
    more than one volume in the daemon; an ordinary write behind an open transaction; a recovery in
@@ -212,8 +212,32 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      the history digest, sessions, floors, affinity, answers, identities and open
      transactions. A 3.0 reader refuses 3.5 as a version. A recovery offered a 3.0
      checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
-     from the first baseline. The checkpoint must cover the first authority
+     from the first baseline. The checkpoint must cover its authority
      through its last selection with a sealed ledger and the final result.
+     That authority may be any one before the successor (2026-12-27; until then only the
+     first). The proof is made at its end, before a later one is read: the manifest against
+     its own sealed journals, and the facts against the history from the first baseline, so
+     also what earlier authorities left: sessions, answers, identities, open transactions and
+     their highest serials. A serial counts there also if nobody chose its slot; an
+     authority without a grant is not listed. The facts of earlier authorities
+     are in no frame of the manifest, and only `CheckpointFacts` of a recovery has them. If
+     the disk with a slot that nobody chose is gone, or came back, since the facts were
+     made, the recovery refuses the checkpoint and goes on without one.
+     The sessions, answers and identities add up over all authorities, and the format holds
+     4096 of each. A longer history has no mixed checkpoint, and so no handoff, until
+     something retires them.
+     `fsservice` compares offered images at that authority too. Captured images of an
+     authority that is not the first are refused by name: which of its receipts are its own
+     publications and which of the replay it began from is not told apart yet.
+     A chain with work of A's own is captured too (2026-12-27). Its memory is B, whose
+     acceptances are only in B's RAM, so no journal has them. A writes a certificate only
+     after B accepted the choice, a choice with `Prepared` only after B accepted the grant,
+     and the next grant only after B accepted the result. So `record.VerifyJournalTxnGraph`
+     takes such an acceptance as given where that frame of A is there. It is not taken for
+     another origin's work, where A is the memory and its journal has the acceptance, nor for
+     the result at the end of the chain, which stays unprotected to the graph. A result of
+     A's own below a later grant must be there. The bound of 4096 graph nodes counts the
+     absent acceptances, two for each slot of A's own; above it the capture is refused.
      Two ends for the same own stream are refused, even if one says empty.
      At that cut archive ranges must lie within the listed source cuts and
      pins must name listed streams. With `Archives` nil, only this metadata
@@ -263,8 +287,39 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      A claim at the cut whose result comes later takes effect at that result.
      No checkpoint image replaces replay from the first baseline. A trim below the
      checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
-     cuts, `ExportTransfer` (5d) and the client producer stay as they were.
+     cuts and the client producer stay as they were.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
+     Built (2026-12-27, off, `sequencer/transfer_mixed.go`), in Go only and with no caller.
+     After a run the export is cut at the last slot of the one order, ordinary or phase, and
+     `Transfer.Runs` says so, with the highest visibility generation a slot can have shown.
+     The image is then the 3.5 checkpoint, whose digest is the projection. `ImportTransfer`
+     takes it only
+     - at a Machine with runs, before its first run, whose `Baseline` is the history digest
+       of the checkpoint and whose base is not below that generation;
+     - with the predecessor's highest serial equal to the exported frontier;
+     - after `VerifyImage` and `VerifyMixed`. The caller binds the second to
+       `origintxn.Recover` with the checkpoint in its evidence, which compares every
+       session, answer, identity and open transaction with the journals.
+
+     Without `Runs` the export and the import of a Machine without runs are what they were.
+     Each kind of transfer refuses the image of the other, also a manifest with phase slots
+     that comes without its mixed facts. A Machine with runs takes an ordinary transfer only
+     at a base not below its frontier. `ImportedCheckpoint` gives the facts to whoever serves at A'.
+     Refused by name, as defaults:
+     - an ordinary slot that is still open behind a run, `BUSY`. It is not carried as a claim:
+       its choice may be durable, and then a later recovery counts the slot in this authority,
+       with another history digest than the one at the cut that the successor's grants name;
+     - an export of a Machine with runs that gave out none behind an earlier authority
+       (`UNSUPPORTED`), so also after a first run that was taken back. What that authority left
+       is in no image of this one.
+
+     Handoffs may follow each other, also behind a takeover (2026-12-27): the proof of 5c
+     then covers each authority before the cut.
+
+     Limits. Only `VerifyMixed` sees that old A answered more after its export, so whoever
+     wires this binds it to the sealed journals and to nothing less. The kind-20
+     manifest still wants an image without `Decisions` and has no 3.5 image, so nothing here
+     goes over the wire.
    The key (part 6, item 8, 4d-6) needs 5a to 5c.
 
 Decided: G-13 stays at option (a) (owner, 2026-12-26, by the standing rule; item 2); a recovery

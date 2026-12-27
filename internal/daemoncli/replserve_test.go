@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ type serveCluster struct {
 	// published: an A that published closes with Busy, as its view still
 	// retains published claims (normalnode.Replication.Close).
 	published bool
+	limit     time.Duration // of await, 0: 30 s
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -76,28 +78,36 @@ func newServeCluster(t *testing.T) *serveCluster {
 	t.Helper()
 	s := &serveCluster{t: t}
 	volume, clusterFile, port := uuidN(7), filepath.Join(t.TempDir(), "cluster.json"), freePort(t)
-	type node struct {
-		ID        string   `json:"node_id"`
-		Admission string   `json:"admission"`
-		Addresses []string `json:"replication_addresses"`
-	}
-	var nodes []node
 	for m := range s.configs {
 		c, _ := fixtureConfig(t)
 		c.VolumeID, c.AllOrigin, c.AllOriginAuthority = volume.String(), true, filepath.Join(c.ControlDir, "authority")
 		c.AllOriginCluster, c.AllOriginPort = clusterFile, port
 		writeAllOrigin(t, filepath.Join(filepath.Dir(c.ControlDir), "config.json"), c)
 		s.configs[m] = c
-		nodes = append(nodes, node{ID: c.NodeID, Admission: "admitted", Addresses: []string{serveAddress(m)}})
 	}
-	raw, err := json.Marshal(map[string]any{"format_version": 1, "cluster_id": uuidN(1).String(), "registry_revision": 1, "nodes": nodes, "volumes": []any{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(clusterFile, raw, 0o600); err != nil {
+	if err := os.WriteFile(clusterFile, s.clusterJSON(serveAddress), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// clusterJSON is the static cluster file of the three nodes, with node m at address(m).
+func (s *serveCluster) clusterJSON(address func(int) string) []byte {
+	s.t.Helper()
+	type node struct {
+		ID        string   `json:"node_id"`
+		Admission string   `json:"admission"`
+		Addresses []string `json:"replication_addresses"`
+	}
+	var nodes []node
+	for m, c := range s.configs {
+		nodes = append(nodes, node{ID: c.NodeID, Admission: "admitted", Addresses: []string{address(m)}})
+	}
+	raw, err := json.Marshal(map[string]any{"format_version": 1, "cluster_id": uuidN(1).String(), "registry_revision": 1, "nodes": nodes, "volumes": []any{}})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return raw
 }
 
 // start starts every daemon through loadConfig and runs its loops.
@@ -179,7 +189,7 @@ func (s *serveCluster) install(a, b int) record.NormalAuthority {
 
 func (s *serveCluster) await(what string, cond func() bool) {
 	s.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(cmp.Or(s.limit, 30*time.Second))
 	for !cond() {
 		if time.Now().After(deadline) {
 			for m, l := range s.logs {
