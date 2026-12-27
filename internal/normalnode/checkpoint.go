@@ -59,11 +59,14 @@ const (
 // the latest promise of the authority's lineage, nil if there is none: the
 // producer cannot know it. Interval spaces the loop (zero: one minute). Drain
 // bounds how long one pass of the loop keeps admission closed (zero: 2 s). Space asks for the
-// free space of the file system that holds the journals and Backend.
+// free space of the file system that holds the journals and Backend. Report, if set, gets the
+// end of every pass of the loop, nil for a good one, and ErrCheckpointLate for one that takes
+// longer than 30 s; it must not block. In a daemon Backend must not share a lock with the
+// journals' backend, as for ClientCheckpoints.
 type CheckpointOptions struct {
 	// FromCatchUp binds Streams and Promise to this node on startup.
-	// No daemon key selects it. It excludes caller-supplied evidence,
-	// clients and retention leases.
+	// It excludes caller-supplied evidence, clients and retention leases, and
+	// lets the node look for earlier data before every install (takeJournal).
 	FromCatchUp bool
 	Backend     closurestore.Backend
 	Streams     func(context.Context, record.NormalAuthority) ([]CheckpointStream, error)
@@ -71,6 +74,7 @@ type CheckpointOptions struct {
 	Space       SpaceSource
 	Interval    time.Duration
 	Drain       time.Duration
+	Report      func(error)
 	// Leaser, if set, gives out this producer's checkpoints as retention leases.
 	Leaser *CheckpointLeaser
 }
@@ -94,10 +98,11 @@ type CheckpointSource interface {
 // ChangesWaiting is RetentionObservation's: changes of the authority that wait
 // for the lease, for a capture on a hung disk as long as that hangs.
 //
+// Since is when the pass under way began (zero between passes).
+//
 // Only the producer beside clients sets the rest: Current is then the store's own
 // answer, Proven is the checkpoint that this lifetime read back from the disk and
-// ProvenCut its slot (zero if none), and Since is when the pass under way began
-// (zero between passes). Kept is why the last pass that wanted to retire claims took none
+// ProvenCut its slot (zero if none). Kept is why the last pass that wanted to retire claims took none
 // (client_retire.go), nil once one did.
 type CheckpointObservation struct {
 	Passes, Published uint64
@@ -131,7 +136,7 @@ type checkpointer struct {
 	// a capture waits for the copies on A's disk.
 	slots    uint64
 	copyWait time.Duration
-	// runBeside only (client_checkpoint_loop.go): when a pass is late, who hears
+	// The loops only (client_checkpoint_loop.go): when a pass is late, who hears
 	// of it, and whether the pass began to write. telling orders the reports.
 	limit   time.Duration
 	report  func(error)
@@ -206,7 +211,7 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 	if o.Drain == 0 {
 		o.Drain = defaultCheckpointDrain
 	}
-	p := &checkpointer{o: o, r: r, done: make(chan struct{})}
+	p := &checkpointer{o: o, r: r, limit: clientPassLimit, report: o.Report, done: make(chan struct{})}
 	p.turn = p.gated
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	if o.Leaser != nil {
@@ -217,17 +222,20 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 	return p, nil
 }
 
+// run is the loop. As in runBeside a failure that began to write doubles the pause.
 func (p *checkpointer) run(ctx context.Context) {
 	defer close(p.done)
-	t := time.NewTicker(p.o.Interval)
-	defer t.Stop()
-	for {
+	for failures := 0; ; {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(p.o.Interval << min(failures, checkpointBackoff)):
 		}
-		p.passed(p.pass(ctx))
+		p.wrote = false
+		err := p.timed(ctx)
+		if failures++; err == nil || !p.wrote {
+			failures = 0
+		}
 	}
 }
 
@@ -355,8 +363,14 @@ func (p *checkpointer) pass(ctx context.Context) error {
 }
 
 // gated is the turn that closes the gate. A node that is not A has nothing to
-// do.
+// do. While a barrier holds the gate the turn publishes nothing: the storage
+// snapshots of its set must find the checkpoint of its CUT as the current one. A
+// barrier that takes the gate later captures after this turn, since it needs the
+// lease that the turn has.
 func (p *checkpointer) gated(ctx context.Context) error {
+	if p.r.snapshot.held(holdBarrier) {
+		return errCheckpointIdle
+	}
 	a, hash, generation, ok := p.r.installedAt()
 	if !ok || a.Sequencer != p.r.local {
 		return errCheckpointIdle

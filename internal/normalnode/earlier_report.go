@@ -60,14 +60,14 @@ func (r *Replication) confirmLocked(s *session) {
 	r.confirmed[s.peer.Node] = true
 }
 
-// unconfirmed lists, on A with the client path, the nodes the authority names
+// unconfirmed lists, on an A that looks itself (takeJournal), the nodes the authority names
 // that did not say yet that they looked for earlier data: absent ones have no
 // READY session now, silent ones have one. A looks itself. Once a node said it,
 // its later absence changes nothing.
 func (r *Replication) unconfirmed() (absent, silent []fsapi.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil {
+	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil && r.earlier == nil {
 		return nil, nil
 	}
 	ready := []fsapi.UUID{r.local.Node}
@@ -107,7 +107,7 @@ func (r *Replication) FirstWriteWait() error {
 	}
 	var why []string
 	if len(silent) > 0 {
-		why = append(why, fmt.Sprintf("connected, but did not say that they looked: %v (all_origin_client_io is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
+		why = append(why, fmt.Sprintf("connected, but did not say that they looked: %v (the key of A, all_origin_client_io or all_origin_snapshot_checkpoints, is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
 	}
 	if len(absent) > 0 {
 		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority because it holds data; A cannot tell which, only the log of that node does)", absent))

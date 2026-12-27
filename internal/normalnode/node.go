@@ -129,7 +129,7 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
-	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
+	journal       segment.Backend // the journal root (takeJournal), or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
 	// phaseLook lets the look for earlier data read the whole disk for phase slots, and
@@ -294,7 +294,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.authorityFile = c.AuthorityFile
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
-	if err := n.takeJournal(c.Client); err != nil {
+	if err := n.takeJournal(c); err != nil {
 		return err
 	}
 	if c, err = n.prepareClient(c); err != nil {
@@ -415,9 +415,8 @@ func attachConfigured(r *Replication, c ReplicationConfig) error {
 	case c.Roles != nil:
 		roles := *c.Roles
 		if c.Checkpoints != nil && c.Checkpoints.FromCatchUp {
-			js, ok := roles.Journals.(*SharedJournals)
-			if !ok || js == nil {
-				return fmt.Errorf("normalnode: catch-up checkpoints need shared journals")
+			if _, err := sharedJournals(c); err != nil {
+				return err
 			}
 			roles.reserveSnapshots = true
 		}
