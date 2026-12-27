@@ -1,0 +1,129 @@
+package fsservice
+
+import (
+	"errors"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// lifetimeRef is frame seq of node's journal, written by its launch.
+func lifetimeRef(node, launch, journal byte, seq uint64, kind uint16) record.NormalRef {
+	return record.NormalRef{Stream: record.OriginStream{Origin: record.UUID{node}, Journal: record.UUID{node, journal}}, Sequence: seq,
+		Creator: record.Launch{Node: record.UUID{node}, Incarnation: record.UUID{node, launch}}, Kind: kind}
+}
+
+func lifetimeCut(last ...record.NormalRef) record.ClosureCheckpoint {
+	m := record.ClosureCheckpoint{Cut: record.SelectedRef{Certificate: lifetimeRef(1, 1, 1, 9, record.NormalSelectionKind)}}
+	for _, ref := range last {
+		m.Sources = append(m.Sources, record.SourceCut{Stream: ref.Stream, Anchor: 1, Through: ref.Sequence, Last: &ref})
+	}
+	return m
+}
+
+const (
+	kindReport = record.NormalLifetimeReportKind
+	kindChoice = record.NormalChoiceKind
+	kindResult = record.NormalResultKind
+	kindGrant  = record.NormalGrantKind
+	kindPart   = record.NormalFragmentKind
+)
+
+// Every case is a cut and the frames of the following publications. want
+// is how many of them are taken before the first refusal.
+func TestReplicaLifetimes(t *testing.T) {
+	c := func(launch, journal byte, seq uint64) record.NormalRef {
+		return lifetimeRef(3, launch, journal, seq, kindResult)
+	}
+	for name, tc := range map[string]struct {
+		cut  []record.NormalRef
+		next []record.NormalRef
+		want int
+	}{
+		"one lifetime":                     {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{c(1, 1, 6), c(1, 1, 8)}, 2},
+		"position in the cut":              {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{c(1, 1, 5)}, 0},
+		"position used after the cut":      {nil, []record.NormalRef{c(1, 1, 5), c(1, 1, 5)}, 1},
+		"restart after the cut":            {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{c(1, 1, 6), c(2, 2, 1), c(2, 2, 2)}, 3},
+		"restart before the cut":           {[]record.NormalRef{c(1, 1, 5), c(2, 2, 3)}, []record.NormalRef{c(2, 2, 4)}, 1},
+		"position in the later journal":    {[]record.NormalRef{c(1, 1, 5), c(2, 2, 3)}, []record.NormalRef{c(2, 2, 3)}, 0},
+		"second journal, first in the cut": {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{c(1, 2, 6)}, 0},
+		"second journal after the cut":     {nil, []record.NormalRef{c(1, 1, 1), c(1, 2, 2)}, 1},
+		"earlier lifetime comes back":      {nil, []record.NormalRef{c(1, 1, 1), c(2, 2, 1), c(1, 1, 2)}, 2},
+		"earlier lifetime of the cut comes back": {[]record.NormalRef{c(1, 1, 5), c(2, 2, 3)},
+			[]record.NormalRef{c(2, 2, 4), c(1, 1, 6)}, 1},
+		"another writer goes on in a journal": {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{c(2, 1, 6)}, 0},
+		"another writer after the cut":        {nil, []record.NormalRef{c(1, 1, 1), c(2, 1, 2)}, 1},
+		// The successor closed journal 1 with its report or a DECLINE. That
+		// neither binds it to journal 1 nor leaves journal 1 to its predecessor.
+		"successor reported":                 {[]record.NormalRef{lifetimeRef(3, 2, 1, 6, kindReport)}, []record.NormalRef{c(2, 2, 1)}, 1},
+		"successor declined":                 {[]record.NormalRef{lifetimeRef(3, 2, 1, 7, kindChoice)}, []record.NormalRef{c(2, 2, 1)}, 1},
+		"reported lifetime goes on":          {[]record.NormalRef{lifetimeRef(3, 2, 1, 6, kindReport)}, []record.NormalRef{c(1, 1, 7)}, 0},
+		"the sequencer's journal of the cut": {nil, []record.NormalRef{lifetimeRef(1, 1, 2, 10, kindGrant)}, 0},
+		"nodes do not disturb each other":    {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{lifetimeRef(2, 1, 1, 1, kindResult), c(1, 1, 6), lifetimeRef(2, 2, 2, 1, kindResult), c(1, 1, 7)}, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pos, err := cutPositions(lifetimeCut(tc.cut...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := 0
+			for got < len(tc.next) && pos.take(tc.next[got]) {
+				got++
+			}
+			if got != tc.want {
+				t.Fatalf("took %d frames, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// The slots of the cut give the order of the lifetimes that wrote them,
+// and bind each to its journal also where the last frame is a choice.
+func TestReplicaLifetimesOfSlots(t *testing.T) {
+	slot := func(serial uint64, part record.NormalRef) record.SlotMapping {
+		return record.SlotMapping{Serial: serial, Grant: lifetimeRef(1, 1, 1, serial, kindGrant), Fragment: part}
+	}
+	m := lifetimeCut(lifetimeRef(3, 1, 1, 5, kindResult), lifetimeRef(3, 2, 2, 5, kindChoice))
+	m.Slots = []record.SlotMapping{slot(1, lifetimeRef(3, 1, 1, 2, kindPart)), slot(2, lifetimeRef(3, 2, 2, 2, kindPart))}
+	for name, tc := range map[string]struct {
+		next record.NormalRef
+		want bool
+	}{
+		"latest":         {lifetimeRef(3, 2, 2, 6, kindResult), true},
+		"later still":    {lifetimeRef(3, 3, 3, 1, kindResult), true},
+		"earlier":        {lifetimeRef(3, 1, 1, 6, kindResult), false},
+		"second journal": {lifetimeRef(3, 2, 4, 6, kindResult), false},
+	} {
+		pos, err := cutPositions(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pos.take(tc.next) != tc.want {
+			t.Errorf("%s: want %v", name, tc.want)
+		}
+	}
+}
+
+// No cut of a real history names two journals of one lifetime.
+func TestReplicaLifetimesRefuseCut(t *testing.T) {
+	slots := func(parts ...record.NormalRef) (out []record.SlotMapping) {
+		for i, part := range parts {
+			out = append(out, record.SlotMapping{Serial: uint64(i + 1), Grant: lifetimeRef(1, 1, 1, uint64(i+1), kindGrant), Fragment: part})
+		}
+		return out
+	}
+	one, two := lifetimeRef(3, 1, 1, 5, kindResult), lifetimeRef(3, 1, 2, 5, kindResult)
+	back := lifetimeCut()
+	back.Slots = slots(lifetimeRef(3, 1, 1, 1, kindPart), lifetimeRef(3, 2, 2, 1, kindPart), lifetimeRef(3, 1, 1, 3, kindPart))
+	split := lifetimeCut(one)
+	split.Slots = slots(lifetimeRef(3, 1, 2, 1, kindPart))
+	for name, m := range map[string]record.ClosureCheckpoint{
+		"two last frames": lifetimeCut(one, two), "slot in another journal": split, "slots return to an earlier lifetime": back,
+		"certificate in another journal": lifetimeCut(lifetimeRef(1, 1, 2, 9, kindGrant)),
+	} {
+		if _, err := cutPositions(m); !errors.Is(err, fsapi.Unsupported) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
