@@ -57,7 +57,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped.
-- Next: Step 8 of [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume): the same run in three FreeBSD VMs. It needs `authority-first` across hosts and a client that takes other addresses than loopback. Then the kernel mount. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+- Next: Step 8 of [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume): the same run in three FreeBSD VMs. `authority-first` across hosts and a client for private addresses are built; the run in VMs is open. Then the kernel mount. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 

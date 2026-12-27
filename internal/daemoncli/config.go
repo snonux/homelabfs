@@ -376,30 +376,43 @@ func privateDir(name string) error {
 	return nil
 }
 
-func readJSON(name string, dest any) error {
-	fields, err := jsonFields(dest)
-	if err != nil {
-		return err
-	}
+// maxJSONFile bounds a private JSON file of this package.
+const maxJSONFile = 64 << 10
+
+// readPrivateFile reads a whole regular file of at most maxJSONFile bytes that
+// only the daemon's own user can read or change.
+func readPrivateFile(name string) ([]byte, error) {
 	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return err
+		return nil, err
 	}
-	if st.Mode != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > 64<<10 {
-		return fmt.Errorf("JSON file must be a private, singly linked, bounded regular file: %s", name)
+	if st.Mode != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > maxJSONFile {
+		return nil, fmt.Errorf("JSON file must be a private, singly linked, bounded regular file: %s", name)
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, (64<<10)+1))
+	raw, err := io.ReadAll(io.LimitReader(f, maxJSONFile+1))
+	if err == nil && len(raw) > maxJSONFile { // it grew since
+		err = fmt.Errorf("JSON must be at most 64 KiB: %s", name)
+	}
+	return raw, err
+}
+
+func readJSON(name string, dest any) error {
+	fields, err := jsonFields(dest)
 	if err != nil {
 		return err
 	}
-	if len(raw) > 64<<10 || !utf8.Valid(raw) {
-		return fmt.Errorf("JSON must be valid UTF-8 and at most 64 KiB")
+	raw, err := readPrivateFile(name)
+	if err != nil {
+		return err
+	}
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("JSON must be valid UTF-8")
 	}
 	if err := checkJSONFields(raw, fields); err != nil {
 		return err
