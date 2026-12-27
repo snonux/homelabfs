@@ -9,7 +9,7 @@ import (
 )
 
 func TestVersionGateSession(t *testing.T) {
-	for _, features := range []uint64{0, 3, 7, 15} {
+	for _, features := range []uint64{0, 3, 7, 15, 67} {
 		x, y := config(t, 2), config(t, 3)
 		want := compat.Descriptor{Family: compat.FamilyLegacy, Major: 1}
 		if features != 0 {
@@ -47,7 +47,7 @@ func TestVersionGateSession(t *testing.T) {
 }
 
 func TestVersionGateDisjoint(t *testing.T) {
-	for _, peer := range []Config{config(t, 2), normalConfig(t, 2, 7)} {
+	for _, peer := range []Config{config(t, 2), normalConfig(t, 2, 7), normalConfig(t, 2, 67)} {
 		refused := make(chan compat.Refusal, 1)
 		cfg := normalConfig(t, 3, 3)
 		cfg.VersionGate = true

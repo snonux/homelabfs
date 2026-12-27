@@ -15,7 +15,7 @@ import (
 //   - The control connection's HELLO and HELLO_OK use the 3.0 envelope with
 //     the 72-byte runtime greeting carrying the Negotiator's advertised
 //     HFSNCAP descriptor; both sides require the peer's descriptor to equal
-//     their own (features 3, 7 or 15; none is lowered to another, and 18,
+//     their own (features 3, 7, 15 or 67; none is lowered to another, and 18,
 //     that of a takeover session, is refused like an unknown value unless
 //     Config.Takeover is set: takeover.go). A
 //     normal Endpoint refuses a 1.0 control greeting, and a 1.0 Endpoint
@@ -25,7 +25,8 @@ import (
 //     control session that negotiated the capability and carry only 3.0
 //     envelopes after it.
 //   - Every frame after the handshake is a 3.0 envelope: tag 22 CONTROL and
-//     the HFSNREC typed frames. 1.0 PING, CLOSE and ERROR are not sent.
+//     the HFSNREC typed frames, plus tag 23 only with features 67.
+//     1.0 PING, CLOSE and ERROR are not sent.
 //   - The handshake binds a normal control session with the Negotiator
 //     (Negotiate with the peer's descriptor) once the session is installed:
 //     the acceptor before its final HELLO_OK, the dialer before Dial

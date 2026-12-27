@@ -16,7 +16,7 @@ import (
 // T6; docs/spec/Takeover/12-participant-messages.md): CONTROL with kinds 49 to 51
 // and nothing else, no records; only an Endpoint with Config.Takeover has it.
 // Only an Endpoint with Config.Normal set (off by default) negotiates 3, 7, 15
-// or the isolated restart descriptor 34. Emergency 2.0 is separate.
+// or 67 (frontend calls), or the isolated restart descriptor 34. Emergency 2.0 is separate.
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -98,7 +98,7 @@ func EncodeNormalGreeting(g NormalGreeting) ([]byte, error) {
 	return b, nil
 }
 
-// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3, 7 or 15) or those
+// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3, 7, 15 or 67) or those
 // of a takeover session (18), whose sides take messages of at least 1 MiB.
 func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 	if len(b) != normalGreetingSize || binary.BigEndian.Uint16(b) != record.NormalMajor || binary.BigEndian.Uint16(b[2:]) != 0 {
@@ -147,10 +147,9 @@ func checkNormalFrame(f Frame, limit uint32, c NormalCapability) error {
 	return validateFrame(standIn(f), limit)
 }
 
-// standIn maps tag 22 to DATA, whose identity and stream-binding rules it
-// shares, so the 1.0 layout checks apply.
+// standIn maps normal-only tags to DATA for the shared layout checks.
 func standIn(f Frame) Frame {
-	if f.Kind == NormalControl {
+	if f.Kind == NormalControl || f.Kind == Frontend {
 		f.Kind = Data
 	}
 	return f
@@ -167,17 +166,15 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 	}
 	owned := bytes.Clone(b)
 	binary.BigEndian.PutUint16(owned[8:], 1)
-	control := Kind(binary.BigEndian.Uint16(owned[12:])) == NormalControl
-	if control {
+	kind := Kind(binary.BigEndian.Uint16(owned[12:]))
+	if kind == NormalControl || kind == Frontend {
 		binary.BigEndian.PutUint16(owned[12:], uint16(Data))
 	}
 	f, err := Decode(owned, limit)
 	if err != nil {
 		return Frame{}, err
 	}
-	if control {
-		f.Kind = NormalControl
-	}
+	f.Kind = kind
 	if err := validateNormalMessage(f, c); err != nil {
 		return Frame{}, err
 	}
@@ -187,12 +184,15 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 // validateNormalCapability accepts the representation-only descriptor
 // (features 1) and the runtime descriptors (features 3, records and control;
 // features 7, the transaction kinds too; features 15, the one order too) and that
-// of a takeover (18) or ordered restart (34) session.
+// of a takeover (18), ordered restart (34) or M1 frontend (67) session.
 func validateNormalCapability(c NormalCapability) error {
-	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 && c.Features != takeoverFeatures && c.Features != RestartFeatures {
-		return fmt.Errorf("unsupported normal component version/features")
+	if c.Journal == 3 && c.Protocol == 3 && c.Control == 3 && c.Recovery == 3 {
+		switch c.Features {
+		case 1, 3, 7, 15, takeoverFeatures, RestartFeatures, FrontendFeatures:
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("unsupported normal component version/features")
 }
 
 func validateNormalMessage(f Frame, c NormalCapability) error {
@@ -214,6 +214,12 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 			return fmt.Errorf("normal control without the control feature")
 		}
 		return validateControlBody(f, c)
+	case Frontend:
+		if c.Features != FrontendFeatures {
+			return fmt.Errorf("frontend without negotiated feature")
+		}
+		_, err := DecodeFrontendFrame(f)
+		return err
 	case Data, Accepted, Progress, StatusReply:
 		if c.takeover() {
 			return fmt.Errorf("normal record on a takeover session")
@@ -234,6 +240,12 @@ func validateControlBody(f Frame, n NormalCapability) error {
 	c, err := record.DecodeControl(f.Body)
 	if err != nil {
 		return err
+	}
+	if m, ok := c.Payload.(record.SessionManifest); ok {
+		capability, err := DecodeNormalCapability(m.Capability[:])
+		if err != nil || (capability.Features == FrontendFeatures) != (n.Features == FrontendFeatures) {
+			return fmt.Errorf("frontend feature differs from session manifest")
+		}
 	}
 	if record.TransactionControl(c.Payload) && !n.transactions() {
 		return fmt.Errorf("transaction control without the transaction feature")
