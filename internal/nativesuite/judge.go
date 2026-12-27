@@ -115,7 +115,10 @@ func Judge(part Part, record, services PartRecord) Verdict {
 			c.missing = append(c.missing, fmt.Sprintf("node %d: no record was fetched", n))
 			continue
 		}
-		c.processes(fmt.Sprintf("node %d", n), r)
+		c.processes(n, r, c.complete())
+		if at, ok := r.lawless(); ok {
+			c.fail("node %d was READY without an authority at %s", n, at.Format(time.TimeOnly))
+		}
 	}
 	part.Check(c)
 	if !c.complete() {
@@ -151,19 +154,49 @@ func (c *Check) absent(n int, stage, what string) {
 	c.fail("node %d, %s: not seen: %s", n, stage, what)
 }
 
-// processes: whatever ends without our order, with an error, or only by force
-// after a clean stop, is a fault, in every part.
-func (c *Check) processes(who string, r NodeRecord) {
+// processes: whatever ends without our order, with an error, by a signal that we
+// did not send, or only by force after a clean stop, is a fault, in every part. A
+// start without an end tells nothing about how the process ended, or that it did.
+// over says that all of them must have ended.
+func (c *Check) processes(n int, r NodeRecord, over bool) {
+	who := fmt.Sprintf("node %d", n)
+	if r.Damaged != "" {
+		c.unproven("%s: its record is damaged: %s", who, r.Damaged)
+	}
+	var open, killed []string // processes without an end yet, and those that got our SIGKILL
 	for _, e := range r.Events {
+		ours := slices.Contains(killed, e.Name)
+		switch e.What {
+		case "start":
+			if slices.Contains(open, e.Name) {
+				c.unproven("%s: %s started again, and its end before is not on record", who, e.Name)
+			} else {
+				open = append(open, e.Name)
+			}
+		case "signal":
+			if e.Signal == "KILL" {
+				killed = append(killed, e.Name)
+			}
+		case "exit":
+			is := func(name string) bool { return name == e.Name }
+			open, killed = slices.DeleteFunc(open, is), slices.DeleteFunc(killed, is)
+		}
 		switch {
 		case e.What == "exit" && !e.Asked:
 			c.fail("%s: %s died by itself (status %d %s)", who, e.Name, e.Code, e.Signal)
+		case e.What == "exit" && e.Signal != "" && (e.Signal != "killed" || !ours):
+			c.fail("%s: %s was told to end, and a signal ended it: %s", who, e.Name, e.Signal)
 		case e.What == "exit" && e.Signal == "" && e.Code != 0:
 			c.fail("%s: %s ended with status %d", who, e.Name, e.Code)
 		case e.What == "note" && strings.HasPrefix(e.Text, "does not end"):
 			c.fail("%s: %s %s", who, e.Name, e.Text)
 		case e.What == "note" && e.Name == "authority-install refused":
 			c.fail("%s: %s: %s", who, e.Name, e.Text)
+		}
+	}
+	if over {
+		for _, name := range open {
+			c.unproven("%s: the end of %s is not on record", who, name)
 		}
 	}
 	for _, s := range r.Samples {
@@ -199,7 +232,7 @@ func (c *Check) sees(n int, stage, what string, ok func(Sample) bool) {
 
 // blink is how long READY may be away when nothing is wrong: the transport ends a
 // connection on which nothing was said for 30 s, and dials again within a second or
-// two.
+// two. So a READY that is lost for good in the last seconds of a stage is a note only.
 const blink = 5 * time.Second
 
 // ready: at the end of the stage node n was READY, but for a blink. Not READY has
@@ -258,19 +291,29 @@ func (c *Check) frames() {
 			c.unproven("node %d: its disk was not read", n)
 			continue
 		}
+		if slices.ContainsFunc(r.Seeds, func(s Seed) bool { return s.Node != n }) {
+			c.unproven("node %d: its record is another node's", n)
+		} else if len(r.Seeds) == 0 && c.complete() {
+			c.unproven("node %d: no seeded journal of its own is known", n)
+		}
 		for _, h := range r.Frames {
 			if h.Err != "" {
-				c.fail("node %d: journal %s of node %d cannot be read: %s", n, h.Journal, h.Origin, h.Err)
+				c.fail("node %d: a journal of node %d (%s): %s", n, h.Origin, h.Journal, h.Err)
 			}
 		}
 		for _, s := range seeds {
-			at := slices.IndexFunc(r.Frames, func(h OnDisk) bool { return h.Origin == s.Node && h.Journal == s.Journal })
-			switch {
-			case !c.complete() && (at < 0 || r.Frames[at].Frames < s.Frames):
-			case at < 0:
+			there := false
+			for _, h := range r.Frames {
+				if h.Origin != s.Node || h.Journal != s.Journal {
+					continue
+				}
+				there = true
+				if (c.complete() || h.Frames >= s.Frames) && (h.Frames != s.Frames || h.SHA256 != s.SHA256) {
+					c.fail("node %d: journal %s of node %d has %d frames of %d, or other bytes", n, s.Journal, s.Node, h.Frames, s.Frames)
+				}
+			}
+			if !there && c.complete() {
 				c.fail("node %d: journal %s of node %d is not there", n, s.Journal, s.Node)
-			case r.Frames[at].Frames != s.Frames || r.Frames[at].SHA256 != s.SHA256:
-				c.fail("node %d: journal %s of node %d has %d frames of %d, or other bytes", n, s.Journal, s.Node, r.Frames[at].Frames, s.Frames)
 			}
 		}
 	}
@@ -330,33 +373,37 @@ func checkRoutes(c *Check) {
 	if !ok || !ok2 {
 		return
 	}
-	came := func(s span) (first, last uint64) {
+	looks := func(s span) (in []StreamLook) {
 		for _, l := range c.Nodes[0].Stream {
 			if s.holds(l.T) {
-				if first == 0 {
-					first = l.Echoed
-				}
-				last = l.Echoed
+				in = append(in, l)
 			}
 		}
-		return first, last
+		return in
 	}
-	if _, last := came(open); last == 0 {
+	if in := looks(open); len(in) == 0 || in[len(in)-1].Echoed == 0 {
 		c.unproven("the open connection carried nothing before the cut")
 	}
+	// The last look at a connection that broke says so, and none follows.
+	broke := slices.ContainsFunc(looks(cut), func(l StreamLook) bool { return l.Err != "" })
 	cut.from = cut.from.Add(settle)
-	if first, last := came(cut); last > first {
-		c.fail("an open connection goes on over a blackhole route: %d answers came after the cut", last-first)
-	} else {
+	switch in := looks(cut); {
+	case len(in) > 0 && in[len(in)-1].Echoed > in[0].Echoed:
+		c.fail("an open connection goes on over a blackhole route: %d answers came after the cut", in[len(in)-1].Echoed-in[0].Echoed)
+	case len(in) < 2 && !broke:
+		c.unproven("nobody looked twice at the open connection while the routes were there")
+	default:
 		c.note("the open connection carried nothing while the routes were there")
 	}
 }
 
 func checkEtcd(c *Check) {
 	for n, r := range c.Services.Nodes {
-		if r.Present {
-			c.processes(fmt.Sprintf("node %d", n), r)
+		if !r.Present {
+			c.missing = append(c.missing, fmt.Sprintf("node %d: no record of its etcd was fetched", n))
+			continue
 		}
+		c.processes(n, r, false) // they outlive the part
 	}
 	looks := map[string]EtcdLook{}
 	for _, l := range c.Nodes[0].Etcd {
@@ -396,7 +443,7 @@ func checkEtcd(c *Check) {
 
 func checkSessions(c *Check) {
 	for n, r := range c.Nodes {
-		if s, ok := c.span(n, "no-authority"); ok && r.ready(s.to) {
+		if s, ok := c.span(n, "no-authority"); ok && r.readySince(s.from, s.to) {
 			c.fail("node %d was READY without an authority", n)
 		}
 		c.ready(n, "ready", true)
@@ -470,8 +517,14 @@ func checkKill(c *Check) {
 func checkPause(c *Check) {
 	c.allGood("running")
 	if s, ok := c.span(0, "paused"); ok {
-		stopped := slices.ContainsFunc(c.Nodes[0].Events, func(e Event) bool { return e.What == "signal" && e.Signal == "STOP" && s.holds(e.T) })
-		if _, answered := c.Nodes[0].first(span{s.from.Add(settle), s.to}, func(v Sample) bool { return v.Err == "" }); !stopped || answered {
+		stop := slices.IndexFunc(c.Nodes[0].Events, func(e Event) bool { return e.What == "signal" && e.Signal == "STOP" && s.holds(e.T) })
+		if stop < 0 {
+			c.unproven("node 0 was not frozen: no SIGSTOP of its daemon is on record")
+		} else if _, answered := c.Nodes[0].first(span{c.Nodes[0].Events[stop].T.Add(settle), s.to.Add(-adminWait)}, func(v Sample) bool {
+			// The socket of a frozen daemon takes a question, and the answer comes once
+			// the daemon goes on. That is none of the frozen time.
+			return v.Err == "" && v.Done.Before(s.to)
+		}); answered {
 			c.unproven("node 0 was not frozen: its daemon still answered")
 		}
 	}

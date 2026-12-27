@@ -23,7 +23,8 @@ const adminWait = 3 * time.Second
 
 // Sample is what one look at a daemon gave. Err is set when it gave nothing.
 type Sample struct {
-	T            time.Time `json:"t"`
+	T            time.Time `json:"t"`    // of the question
+	Done         time.Time `json:"done"` // of the answer
 	Err          string    `json:"err,omitempty"`
 	RSS          int       `json:"rss_kib,omitempty"`
 	Converged    bool      `json:"converged,omitempty"`
@@ -187,6 +188,10 @@ func (g Guest) Install(part string, a, b int, incarnationA, incarnationB string)
 	if err := os.WriteFile(source, raw, 0o600); err != nil {
 		return err
 	}
+	// READY may come before the command is back, but not before this line.
+	if err := g.event(part, Event{What: "note", Name: "authority-install"}); err != nil {
+		return err
+	}
 	out, err := exec.Command(g.bin("homelabfs"), "authority-install", "--config", g.config(part), "--authority", source, "--cluster", g.Cluster).CombinedOutput()
 	text := string(bytes.TrimSpace(out))
 	if err != nil {
@@ -229,8 +234,9 @@ func (t Topology) Authority(a, b int, incarnationA, incarnationB string) (record
 }
 
 // look asks the daemon once.
-func (g Guest) look(ctx context.Context, part string) Sample {
-	s := Sample{T: time.Now().UTC()}
+func (g Guest) look(ctx context.Context, part string) (s Sample) {
+	s.T = time.Now().UTC()
+	defer func() { s.Done = time.Now().UTC() }()
 	r, err := g.ask("daemon", "status")
 	if err != nil {
 		s.Err = err.Error()

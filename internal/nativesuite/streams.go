@@ -50,8 +50,8 @@ func (d *digest) sum() string { return hex.EncodeToString(d.h.Sum(nil)) }
 // the loopback tests' form, not client writes, and nothing calls them
 // acknowledged data.
 func (g Guest) Seed(ctx context.Context, part string, number int, frames uint64) (Seed, error) {
-	if _, err := g.ask("daemon", "status"); err == nil {
-		return Seed{}, errors.New("seed: the daemon runs")
+	if err := g.gone("daemon"); err != nil {
+		return Seed{}, fmt.Errorf("seed: %w", err)
 	}
 	if err := os.Mkdir(g.journals(part), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return Seed{}, err
@@ -96,10 +96,13 @@ func seedFrame(stream record.OriginStream, n uint64) ([]byte, error) {
 }
 
 // Inspect lists every stream on this node's disk, its own and its copies of the
-// other nodes', read-only, into frames.json. The daemon must have ended.
+// other nodes', read-only, into frames.json. The daemon must have ended. A stream
+// in the wrong one of the two trees is an entry with an error and without its
+// journal, so that nobody takes it for the copy. Bytes behind the last whole frame
+// are not looked for: the journal itself drops such a tail when it opens.
 func (g Guest) Inspect(ctx context.Context, part string) ([]OnDisk, error) {
-	if _, err := g.ask("daemon", "status"); err == nil {
-		return nil, errors.New("inspect: the daemon runs")
+	if err := g.gone("daemon"); err != nil {
+		return nil, fmt.Errorf("inspect: %w", err)
 	}
 	disk, err := vfs.NewOS(ctx, g.journals(part))
 	if err != nil {
@@ -108,16 +111,25 @@ func (g Guest) Inspect(ctx context.Context, part string) ([]OnDisk, error) {
 	defer func() { _ = disk.Close() }()
 	held := []OnDisk{}
 	for origin := range Nodes {
-		var tree segment.Backend = copies{disk}
+		var tree, wrong segment.Backend = copies{disk}, disk
 		if origin == g.Self {
-			tree = disk
+			tree, wrong = wrong, tree
 		}
-		streams, err := segment.OriginStreams(ctx, tree, g.uuid(g.Cluster), g.uuid(g.Volume), g.uuid(g.Nodes[origin].ID))
+		list := func(from segment.Backend) ([]record.OriginStream, error) {
+			return segment.OriginStreams(ctx, from, g.uuid(g.Cluster), g.uuid(g.Volume), g.uuid(g.Nodes[origin].ID))
+		}
+		streams, err := list(tree)
 		if err != nil {
 			return nil, err
 		}
 		for _, s := range streams {
 			held = append(held, onDisk(ctx, tree, origin, s))
+		}
+		if streams, err = list(wrong); err != nil {
+			return nil, err
+		}
+		for _, s := range streams {
+			held = append(held, OnDisk{Origin: origin, Err: fmt.Sprintf("journal %s lies in the wrong tree", s.Journal)})
 		}
 	}
 	return held, writeJSON(filepath.Join(g.partDir(part), "frames.json"), held)

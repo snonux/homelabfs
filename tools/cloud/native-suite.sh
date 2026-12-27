@@ -10,9 +10,11 @@
 #
 # Files: DIR (default HFS_VMS/native-suite/RUN) gets the evidence; the keys of the run go beside
 # it into RUN.private. Each run leaves its dataset hfsdata0/ns-DATE-rN on every VM. The ports 2400 to
-# 2402 of 127.0.0.1 must be free for VMs that are not made yet. About 6 GB of memory.
+# 2402 of 127.0.0.1 must be free for VMs that are not made yet. About 6 GB of memory. The VMs
+# run on afterwards (tools/cloud/vm.sh stop NAME). One run at a time: a second one is refused.
 # HFS_NATIVE_SOON, HFS_NATIVE_HOLD, HFS_NATIVE_FRAMES as for the lab's driver.
-# Exit: 0 every part that ran held, 1 one failed, 4 one is inconclusive or did not run, 2 refused.
+# Exit: 0 every part that was asked for held, 1 one failed, 4 one is inconclusive or did not run,
+# 2 refused, 3 all held but the undo in a VM failed, 130 interrupted.
 set -euo pipefail
 TOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 readonly TOP VM=$TOP/tools/cloud/vm.sh VMS_DIR=${HFS_VMS:-$HOME/hfs-vms}
@@ -35,7 +37,8 @@ vms_up() {
 	for n in 0 1 2; do "$VM" address "n$n" >/dev/null 2>&1 || "$VM" make freebsd "n$n" "240$n"; done
 	running=$("$VM" list | grep ' running$' || true)
 	for n in 0 1 2; do
-		grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" & pids+=($!); }
+		# Without the lock, which a VM would keep for as long as it runs.
+		grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }
 	done
 	for p in "${pids[@]}"; do wait "$p" || bad=1; done
 	[ "$bad" = 0 ] || { echo 'a VM did not start' >&2; exit 2; }
@@ -65,13 +68,15 @@ free_run() {
 	return 1
 }
 
+mkdir -p "$VMS_DIR/native-suite"
+exec 7>>"$VMS_DIR/native-suite/lock"
+flock -n 7 || { echo 'another run of this script has the VMs' >&2; exit 2; }
 vms_up
 BUILD=$(mktemp -d "${TMPDIR:-/tmp}/native-suite.XXXX")
 trap 'rm -r "$BUILD"' EXIT
 build "$BUILD"
 RUN_NAME_HERE=$(free_run)
 OUT=${OUT:-$VMS_DIR/native-suite/$RUN_NAME_HERE}
-mkdir -p "$VMS_DIR/native-suite"
 readonly OUT RUN_NAME_HERE
 
 # --- the lab's driver, and what replaces its lab ----------------------------------------------
@@ -111,26 +116,25 @@ quiet() {
 	return "$rc"
 }
 on_end() {
+	local rc=$?
 	trap '' INT TERM HUP
-	quiet
+	quiet || [ "$rc" != 0 ] || rc=3
 	rm -r "$BUILD"
+	exit "$rc"
 }
 
 suite() {
-	local c rc=0
+	local c rc
 	fence_parse plan --run "$RUN_NAME_HERE" --bin "$BUILD/homelabfs" --guest-bin "$BUILD/homelabfs.freebsd" --tool "$BUILD/hfs-native" \
 		--guest-tool "$BUILD/hfs-native.freebsd" --evidence "$OUT" --private "$VMS_DIR/native-suite/$RUN_NAME_HERE.private"
 	fence_plan
 	fence_parse window --run "$RUN_NAME_HERE" --evidence "$OUT" --private "$PRIV" --apply ${PARTS_ONLY:+--parts "$PARTS_ONLY"}
 	trap on_end EXIT
-	trap 'exit 1' INT TERM HUP
+	trap 'exit 130' INT TERM HUP
 	STOPPED_AT=$(now)
 	for c in "${CASES[@]}"; do run_case "$c" || break; done
-	# With --parts the others did not run, which is no verdict on those that did.
-	for c in ${SOME:-all}; do
-		if [ "$c" = all ]; then judged >"$E/verdict.txt" 2>&1; else judged -part "$c" >>"$E/verdict.txt" 2>&1; fi
-		case $? in 0) ;; 1) rc=1 ;; *) [ "$rc" = 1 ] || rc=4 ;; esac
-	done
+	verdict
+	rc=$?
 	say "== verdicts of $RUN_NAME_HERE, on VMs, not on the lab"
 	say "$(cat "$E/verdict.txt")"
 	say "evidence: $E"

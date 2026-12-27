@@ -37,7 +37,9 @@ type Event struct {
 }
 
 func (g Guest) event(part string, e Event) error {
-	e.T = time.Now().UTC()
+	if e.T.IsZero() {
+		e.T = time.Now().UTC()
+	}
 	if err := os.MkdirAll(g.partDir(part), 0o700); err != nil {
 		return err
 	}
@@ -79,8 +81,8 @@ func (g Guest) Start(part, name string, argv []string) error {
 			return err
 		}
 	}
-	if _, err := g.ask(name, "status"); err == nil {
-		return fmt.Errorf("%s runs already", name)
+	if err := g.gone(name); err != nil {
+		return err
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -148,10 +150,17 @@ func (s *supervisor) start(argv []string) (net.Listener, error) {
 	}
 	s.cmd = exec.Command(argv[0], argv[1:]...)
 	s.cmd.Stdout, s.cmd.Stderr, s.cmd.Dir = log, log, "/"
+	born := time.Now().UTC() // before it can say anything
 	if err := s.cmd.Start(); err != nil {
 		return nil, errors.Join(err, l.Close())
 	}
-	return l, s.g.event(s.part, Event{What: "start", Name: s.name, PID: s.cmd.Process.Pid})
+	if err := s.g.event(s.part, Event{T: born, What: "start", Name: s.name, PID: s.cmd.Process.Pid}); err != nil {
+		// Nobody would know of it.
+		err = errors.Join(err, s.cmd.Process.Kill())
+		_ = s.cmd.Wait()
+		return nil, errors.Join(err, l.Close())
+	}
+	return l, nil
 }
 
 func (s *supervisor) wait() error {
@@ -218,9 +227,9 @@ func (s *supervisor) signal(name string) error {
 		s.mu.Unlock()
 		return errors.New("it had ended already")
 	}
-	s.asked = s.asked || name == "KILL" || name == "TERM"
 	err := s.cmd.Process.Signal(sig)
 	if err == nil {
+		s.asked = s.asked || name == "KILL" || name == "TERM"
 		err = s.g.event(s.part, Event{What: "signal", Name: s.name, Signal: name})
 	}
 	s.mu.Unlock()
@@ -283,10 +292,44 @@ func (g Guest) Signal(name, signal string) error {
 // its exit event tells whether that was in order.
 func (g Guest) End(name string) error {
 	if _, err := g.ask(name, "status"); err != nil {
-		return nil
+		return g.orphan(name)
 	}
 	_, err := g.ask(name, "END")
 	return err
+}
+
+// gone is nil if name does not run.
+func (g Guest) gone(name string) error {
+	if _, err := g.ask(name, "status"); err == nil {
+		return fmt.Errorf("%s runs", name)
+	}
+	return g.orphan(name)
+}
+
+// orphan: that no supervisor answers does not prove that its process ended, since a
+// supervisor can be killed alone. So a start of name without an exit on record has to
+// have no process any more. A number that another process got since counts as running:
+// nobody signals it from here, and the caller stops.
+func (g Guest) orphan(name string) error {
+	files, err := filepath.Glob(filepath.Join(g.Root, "parts", "*", "events.jsonl"))
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		events, _ := readLines[Event](file) // a damaged line is the judge's
+		open := map[int]bool{}
+		for _, e := range events {
+			if e.Name == name && (e.What == "start" || e.What == "exit") {
+				open[e.PID] = e.What == "start"
+			}
+		}
+		for pid, unended := range open {
+			if unended && pid > 0 && !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+				return fmt.Errorf("%s has no supervisor, no end on record, and process %d is there", name, pid)
+			}
+		}
+	}
+	return nil
 }
 
 // EndAll ends whatever still runs under a supervisor, the daemon first.

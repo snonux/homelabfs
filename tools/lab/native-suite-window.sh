@@ -393,6 +393,18 @@ fetch() {
 	mv "$to.new" "$to"
 }
 judged() { (cd "$E" && "$TOOL" judge "$@" .); } # no local path in the evidence
+# verdict: every part of this window once more, over the whole record, into verdict.txt. A
+# part that held can fail here: etcd outlives its part, and its record is fetched after
+# each later one. Returns 0 if all held, 1 if one failed, else 4.
+verdict() {
+	local c rc=0
+	: >"$E/verdict.txt"
+	for c in ${SOME:-all}; do
+		if [ "$c" = all ]; then judged; else judged -part "$c"; fi >>"$E/verdict.txt" 2>&1
+		case $? in 0) ;; 1) rc=1 ;; *) [ "$rc" = 1 ] || rc=4 ;; esac
+	done
+	return "$rc"
+}
 
 run_case() {
 	local rc=0
@@ -433,7 +445,7 @@ fence_window() {
 	local rc=0
 	base_fence_window || rc=1
 	[ "$APPLY" = 1 ] && [ -d "$E/parts" ] || return "$rc"
-	judged >"$E/verdict.txt" 2>&1 || true
+	verdict || rc=1
 	say "$(cat "$E/verdict.txt")"
 	[ -z "$BROKEN" ] || { say "not held:$BROKEN"; rc=1; }
 	return "$rc"

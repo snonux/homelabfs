@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -302,5 +304,48 @@ func TestReadLinesDropsATornLine(t *testing.T) {
 	}
 	if got, err := readLines[Event](name); err != nil || len(got) != 1 {
 		t.Errorf("%v %v", got, err)
+	}
+}
+
+// A disk that was full for a moment leaves half a line in between. The rest still counts, and
+// the judge hears of it.
+func TestADamagedLineSpoilsOnlyItsNode(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, goodDelivery().p)
+	name := filepath.Join(dir, "parts", "delivery", "node1", "observe.jsonl")
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, append([]byte("{\"t\n"), raw...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadPart(dir, "delivery")
+	if err != nil || !strings.Contains(p.Nodes[1].Damaged, "observe.jsonl: line 1") || len(p.Nodes[1].Samples) != 2 || p.Nodes[0].Damaged != "" {
+		t.Errorf("%v: %q, %d samples, node 0 %q", err, p.Nodes[1].Damaged, len(p.Nodes[1].Samples), p.Nodes[0].Damaged)
+	}
+	if v := Judge(partNamed(t, "delivery"), p, goodServices()); v.Word != Inconclusive {
+		t.Errorf("%s %q", v.Word, v.Why)
+	}
+}
+
+// Nobody can write down that a process began: then it must not run on unseen.
+func TestAStartThatCannotBeRecordedLeavesNoProcess(t *testing.T) {
+	g := Guest{Root: guests(t)[0].Root}
+	if err := os.MkdirAll(filepath.Join(g.partDir("p"), "events.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pid := filepath.Join(g.Root, "pid")
+	if err := g.Start("p", "daemon", []string{"/bin/sh", "-c", "echo $$ >" + pid + "; exec sleep 60"}); err == nil {
+		_ = g.EndAll()
+		t.Fatal("no error")
+	}
+	raw, err := os.ReadFile(pid)
+	if err != nil {
+		return // it was killed before its first step
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err == nil && syscall.Kill(n, 0) == nil {
+		t.Errorf("process %d runs", n)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -19,7 +20,8 @@ type Outcome struct {
 
 // NodeRecord is what one guest recorded in one part.
 type NodeRecord struct {
-	Present bool // the guest's files were fetched
+	Present bool   // the guest's files were fetched
+	Damaged string // what of them cannot be read
 	Events  []Event
 	Samples []Sample
 	Ready   []daemonLine
@@ -51,19 +53,17 @@ func LoadPart(dir, name string) (PartRecord, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		p.Outcome = Outcome{"no-answer", "the driver ended before the part did"}
 	} else if err != nil {
-		return p, err
+		p.Outcome = Outcome{"no-answer", "the driver's own word cannot be read"}
 	}
 	for n := range p.Nodes {
-		if p.Nodes[n], err = loadNode(filepath.Join(root, fmt.Sprintf("node%d", n))); err != nil {
-			return p, err
-		}
+		p.Nodes[n] = loadNode(filepath.Join(root, fmt.Sprintf("node%d", n)))
 	}
 	return p, nil
 }
 
-func loadNode(dir string) (r NodeRecord, err error) {
+func loadNode(dir string) (r NodeRecord) {
 	if _, err := os.Stat(filepath.Join(dir, "events.jsonl")); errors.Is(err, fs.ErrNotExist) {
-		return r, nil
+		return r
 	}
 	r.Present = true
 	lines := func(name string) string { return filepath.Join(dir, name) }
@@ -79,7 +79,10 @@ func loadNode(dir string) (r NodeRecord, err error) {
 	if errs[6] = readJSON(lines("frames.json"), &r.Frames); errors.Is(errs[6], fs.ErrNotExist) {
 		errs[6] = nil
 	}
-	return r, errors.Join(errs[:]...)
+	if err := errors.Join(errs[:]...); err != nil {
+		r.Damaged = strings.ReplaceAll(err.Error(), "\n", "; ")
+	}
+	return r
 }
 
 // span is a stage's time on one guest: from its own event to the next stage.
@@ -131,14 +134,29 @@ func (r NodeRecord) ready(at time.Time) bool {
 
 // readySince: the daemon that runs at the end was READY at some time from then on.
 func (r NodeRecord) readySince(from, to time.Time) bool {
-	born := bornBefore(r.Events, to)
-	if born.After(from) {
-		from = born
-	}
-	if r.ready(from) {
+	if born := bornBefore(r.Events, to); born.After(from) {
+		from = born // what was before it is the last lifetime's READY
+	} else if r.ready(from) {
 		return true
 	}
 	return slices.ContainsFunc(r.Ready, func(l daemonLine) bool { return l.Ready && l.Time.After(from) && l.Time.Before(to) })
+}
+
+// lawless is a time at which a daemon was READY though nobody had begun to give its
+// lifetime an authority.
+func (r NodeRecord) lawless() (time.Time, bool) {
+	for _, l := range r.Ready {
+		if !l.Ready {
+			continue
+		}
+		born := bornBefore(r.Events, l.Time)
+		if !slices.ContainsFunc(r.Events, func(e Event) bool {
+			return e.What == "note" && e.Name == "authority-install" && !e.T.Before(born) && !e.T.After(l.Time)
+		}) {
+			return l.Time, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func bornBefore(events []Event, at time.Time) (born time.Time) {

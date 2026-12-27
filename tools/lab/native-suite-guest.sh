@@ -14,7 +14,8 @@
 #   keep RUN PART          a snapshot of the run's dataset, and PART's record as
 #                          a tar on stdout
 #   undo RUN               end what the run started, take its routes and the
-#                          second address away; repeatable
+#                          second address away; repeatable. Nothing if RUN was
+#                          never set up here: they are another run's then
 # It loads no module and no packet filter, touches no other dataset, destroys
 # none, and signals a process only through the supervisor that started it.
 # Exit: 0 done, 1 a check failed or an answer that was not wanted, 2 refused.
@@ -125,6 +126,10 @@ keep() {
 }
 
 undo() {
+	if [ ! -d "$ROOT/run" ]; then
+		ok "guest $N: this run was never set up here"
+		return 0
+	fi
 	for n in 0 1 2; do
 		if [ "$n" != "$N" ]; then heal "$n"; fi
 	done

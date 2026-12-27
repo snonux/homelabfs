@@ -175,7 +175,8 @@ func appendLine(name string, v any) error {
 }
 
 // readLines reads a file of JSON lines. A torn last line, as a killed writer
-// leaves it, is dropped; a missing file has no lines.
+// leaves it, is dropped; a missing file has no lines. For a damaged line in between
+// it gives an error, beside all the good ones.
 func readLines[T any](name string) ([]T, error) {
 	raw, err := os.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -185,15 +186,19 @@ func readLines[T any](name string) ([]T, error) {
 		return nil, err
 	}
 	var out []T
+	var errs []error
+	n := 0
 	for line := range bytes.Lines(raw) {
+		n++
 		if line[len(line)-1] != '\n' {
 			break
 		}
 		var v T
 		if err := json.Unmarshal(line, &v); err != nil {
-			return out, fmt.Errorf("%s: line %d: %w", name, len(out)+1, err)
+			errs = append(errs, fmt.Errorf("%s: line %d: %w", filepath.Base(name), n, err))
+			continue
 		}
 		out = append(out, v)
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }

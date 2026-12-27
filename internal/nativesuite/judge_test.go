@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,11 +40,28 @@ func (s *story) stage(name string) {
 	s.now++
 }
 
-func (s *story) daemons(nodes ...int) {
+func (s *story) born(nodes ...int) {
 	for _, n := range nodes {
 		s.event(n, Event{What: "start", Name: "daemon"})
 	}
 	s.now++
+}
+
+func (s *story) authority(nodes ...int) {
+	for _, n := range nodes {
+		s.event(n, Event{What: "note", Name: "authority-install"})
+	}
+}
+
+func (s *story) daemons(nodes ...int) {
+	s.born(nodes...)
+	s.authority(nodes...)
+}
+
+// halt is the clean stop of these daemons, in a stage of its own.
+func (s *story) halt(nodes ...int) {
+	s.stage("ending")
+	s.end("exit", "daemon", "", true, nodes...)
 }
 
 func (s *story) ready(ready bool, nodes ...int) {
@@ -128,11 +146,12 @@ func goodRoutes() *story {
 
 func goodSessions() *story {
 	s := newStory("sessions")
-	s.daemons(0, 1, 2)
+	s.born(0, 1, 2)
 	s.stage("no-authority")
 	s.stage("ready")
+	s.authority(0, 1, 2)
 	s.good()
-	s.stage("ending")
+	s.halt(0, 1, 2)
 	s.ready(false, 0, 1, 2)
 	return s
 }
@@ -144,8 +163,7 @@ func goodDelivery() *story {
 		s.stage(name)
 		s.daemons(0, 1, 2)
 		s.good()
-		s.stage("ending")
-		s.end("exit", "daemon", "", true, 0, 1, 2)
+		s.halt(0, 1, 2)
 	}
 	s.disks()
 	return s
@@ -161,7 +179,7 @@ func goodCatchUp() *story {
 	s.stage("with-C")
 	s.daemons(2)
 	s.good()
-	s.stage("ending")
+	s.halt(0, 1, 2)
 	s.disks()
 	return s
 }
@@ -184,7 +202,7 @@ func goodPartition() *story {
 	s.stage("healed")
 	s.reach(0, 2, true)
 	s.good()
-	s.stage("ending")
+	s.halt(0, 1, 2)
 	s.disks()
 	return s
 }
@@ -196,15 +214,16 @@ func goodKill() *story {
 	s.daemons(0, 1, 2)
 	s.lag(0, 1)
 	s.stage("killed")
+	s.end("signal", "daemon", "KILL", false, 1)
 	s.end("exit", "daemon", "killed", true, 1)
 	s.stage("without-B")
 	s.lag(0, 1)
 	s.lag(2, 1)
-	s.stage("ending")
+	s.halt(0, 2)
 	s.stage("again")
 	s.daemons(0, 1, 2)
 	s.good()
-	s.stage("ending")
+	s.halt(0, 1, 2)
 	s.disks()
 	return s
 }
@@ -220,7 +239,7 @@ func goodPause() *story {
 	s.ready(false, 1, 2)
 	s.stage("resumed")
 	s.good()
-	s.stage("ending")
+	s.halt(0, 1, 2)
 	s.disks()
 	return s
 }
@@ -234,7 +253,14 @@ func goodEtcd() *story {
 
 func goodServices() PartRecord {
 	s := newStory(Services)
+	for n := range Nodes {
+		s.event(n, Event{What: "start", Name: "etcd"})
+	}
+	s.end("signal", "etcd", "KILL", false, 0, 1)
 	s.end("exit", "etcd", "killed", true, 0, 1)
+	for n := range 2 {
+		s.event(n, Event{What: "start", Name: "etcd"})
+	}
 	return s.p
 }
 
@@ -291,13 +317,32 @@ func TestJudgeFaults(t *testing.T) {
 		{"frames missing", "catch-up", func(s *story) { s.p.Nodes[2].Frames[0].Frames = 9 }, Failed, "has 9 frames of 10"},
 		{"other bytes", "catch-up", func(s *story) { s.p.Nodes[2].Frames[0].SHA256 = "x" }, Failed, "or other bytes"},
 		{"journal missing", "catch-up", func(s *story) { s.p.Nodes[2].Frames = s.p.Nodes[2].Frames[1:] }, Failed, "is not there"},
-		{"journal unreadable", "kill", func(s *story) { s.p.Nodes[1].Frames[1].Err = "torn" }, Failed, "cannot be read: torn"},
+		{"journal unreadable", "kill", func(s *story) { s.p.Nodes[1].Frames[1].Err = "torn" }, Failed, "(journal-1): torn"},
 		{"C had it all along", "catch-up", func(s *story) { s.p.Nodes[0].Samples = s.p.Nodes[0].Samples[1:] }, Failed, "only node 2 misses"},
 		{"ready through a cut", "partition", func(s *story) { s.p.Nodes[2].Ready = s.p.Nodes[2].Ready[:1] }, Failed, "cut-again: not seen: READY false"},
 		{"no kill", "kill", func(s *story) { drop(s, 1, "exit") }, Inconclusive, "no SIGKILL"},
 		{"A falls with B", "kill", func(s *story) { s.p.Nodes[0].Samples[1].Err = "refused" }, Failed, "without-B: not seen: the admin socket"},
 		{"not frozen", "pause", func(s *story) { drop(s, 0, "signal") }, Inconclusive, "was not frozen"},
 		{"a guest without a record", "delivery", func(s *story) { s.p.Nodes[2] = NodeRecord{} }, Inconclusive, "node 2: no record was fetched"},
+		{"end not on record, then a start", "delivery", func(s *story) {
+			r := &s.p.Nodes[1]
+			at := slices.IndexFunc(r.Events, func(e Event) bool { return e.What == "exit" })
+			r.Events = slices.Delete(r.Events, at, at+1)
+		}, Inconclusive, "its end before is not on record"},
+		{"ready before the authority", "delivery", func(s *story) {
+			r := &s.p.Nodes[1]
+			at := slices.IndexFunc(r.Events, func(e Event) bool { return e.Name == "authority-install" })
+			r.Events[at].T = r.Events[at].T.Add(time.Second)
+		}, Failed, "READY without an authority"},
+		{"damaged record", "delivery", func(s *story) { s.p.Nodes[2].Damaged = "line 4" }, Inconclusive, "its record is damaged"},
+		{"connection broke in the cut", "routes", func(s *story) {
+			s.p.Nodes[0].Stream[1].Err = "reset"
+			s.p.Nodes[0].Stream = slices.Delete(s.p.Nodes[0].Stream, 2, 4)
+		}, Held, "carried nothing while"},
+		{"answers while frozen", "pause", func(s *story) {
+			paused, _ := s.p.Nodes[0].stage("paused")
+			s.p.Nodes[0].Samples = append(s.p.Nodes[0].Samples, Sample{T: paused.from.Add(4 * time.Second)})
+		}, Inconclusive, "its daemon still answered"},
 		{"disk not read", "delivery", func(s *story) { s.p.Nodes[2].Frames = nil }, Inconclusive, "its disk was not read"},
 	} {
 		s := good[c.part]()

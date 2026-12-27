@@ -76,6 +76,17 @@ Window 1 has these parts: `routes`, `etcd` (F04), `sessions`, `delivery` (R05, R
 `catch-up` (R05, D04), `partition` (F01, R05, D04), `kill` (R03), `pause` (F02). R08, D05, R06 and
 the longer forms of F01 and R09 are not built. R01, R02, R04, R07 and R10 have no part.
 
+**What these parts do less than the table says:**
+
+- `partition` (F01, D04) cuts A and C from each other for 75 s, and B reaches both. There are two
+  cuts: before their first session, with frames owed, and after all is delivered. None is made
+  during a delivery. Nobody checks that no authority changed; nothing in a daemon could change it.
+- `etcd` (F04) kills the leader, then a second member, and writes and reads a key of its own each
+  time. It installs no authority.
+- `kill` (R03) starts B's daemon again as part of a full stop with a new authority. It never uses
+  `--restart`, so `WAITING(partner-transition)` is not seen.
+- `delivery` (R05, R09) stops and starts all daemons once, in one order and with the same A and B.
+
 ## 4. How a row gets shown later
 
 `internal/nativesuite/judge.go` has the rows with their `Needs` and an empty `Client`. Who brings
@@ -90,18 +101,24 @@ with G also `readiness`, from the admin socket once a second, resident memory, a
 each fault with its time and proof (process gone, probe refused), and at the end a
 list of every stream's frames with their SHA-256, read from the closed journals.
 
-- **HELD:** the fault is proven, the expected state was seen in its time limit, and
-  at the end every seeded frame is byte-equal on all three nodes.
+- **HELD:** the fault is proven, the expected state was seen in its time limit, every process
+  that began has its end on record, and at the end every seeded frame is byte-equal on all
+  three nodes, in the right tree.
 - **FAILED:** a frame is missing or differs; a state that must not occur (READY without
   an authority, a second A); **or the daemon dies, refuses its start or stops
-  delivering where the part does not expect it**; or it answers, but not in time.
+  delivering where the part does not expect it**; a signal that we did not send ends it; or
+  it answers, but not in time.
 - **INCONCLUSIVE:** only if nobody got an answer: the fault cannot be proven, the guest or
-  SSH was gone. Never for a silent daemon. `HELD` is
+  SSH was gone, a record is missing or damaged, or an end is not on record. Never for a silent daemon. `HELD` is
   the best word there is, and it is never a pass of a row.
 
 **READY blinks.** The transport drops a connection on which nothing was said for 30 s and dials
 again, so READY is away for about a second then. The judge takes that as READY where it is wanted
-(5 s before the end of a stage), and never the other way round.
+(5 s before the end of a stage), and never the other way round. So a READY that goes away for good
+in those last seconds is only a note.
+
+The judge does not see bytes behind the last whole frame of a journal, and a part is judged twice:
+when it ends, and at the end of the window, since etcd goes on after its part. The last word counts.
 
 ## 6. How to run it
 
@@ -112,7 +129,7 @@ in its private folder and are never in the evidence.
 **Three FreeBSD VMs of this machine** (no lab host): `tools/cloud/native-suite.sh`, or only some
 parts with `--parts routes,etcd,kill`. It uses the lab's steps, guest script and judge, and replaces
 only the way to a guest and what surrounds a window. All three share one host and one clock, and
-their times say nothing. The evidence is in `~/hfs-vms/native-suite/`.
+their times say nothing. The evidence is in `~/hfs-vms/native-suite/`. The VMs run on afterwards.
 
 **One Linux machine**, three network namespaces, with fake `vm`, `zfs` and `route` but a real cut, real
 daemons and a real etcd. Six minutes. It also plays Rocky's stop and start, which the VMs do not:

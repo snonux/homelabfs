@@ -13,6 +13,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -41,8 +42,9 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 		}
 		return admin.ReplicationLag{}, fmt.Errorf("%w: no catch-up without an installed authority", ErrNotReady)
 	}
-	lag := boundedLag(r.delivery.observe())
-	c.unmet(&lag, r)
+	seen := r.delivery.observe()
+	lag := boundedLag(seen)
+	c.unmet(&lag, r, seen.Lag)
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
 	lag.AdmissionFull = c.repl.AdmissionDenied()
 	if r.receiver != nil {
@@ -59,12 +61,21 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 // unmet lists the replicas of the volume that never had a session with this lifetime as
 // disconnected. The delivery does not know which launch of them to send to, so it owes them
 // nothing in its own list and calls itself converged, although they may have no frame at all.
-func (c *CatchUp) unmet(lag *admin.ReplicationLag, r *catchUpRound) {
+// One that has just come, or came again, is no better off until a pass has looked at it: the
+// last pass, seen, must have an entry of just that launch.
+func (c *CatchUp) unmet(lag *admin.ReplicationLag, r *catchUpRound, seen []delivery.Lag) {
 	for _, node := range r.volume.Replicas {
-		if _, known := c.repl.auth.Expected(node); known || node == c.self.Node {
+		if node == c.self.Node {
+			continue
+		}
+		launch, known := c.repl.auth.Expected(node)
+		if known && slices.ContainsFunc(seen, func(l delivery.Lag) bool { return l.Replica == launch }) {
 			continue
 		}
 		lag.Converged = false
+		if known {
+			continue
+		}
 		if name := node.String(); !slices.Contains(lag.Disconnected, name) {
 			lag.Disconnected = append(lag.Disconnected, name)
 		}
