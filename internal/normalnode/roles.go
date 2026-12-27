@@ -89,6 +89,9 @@ type RoleConfig struct {
 	// reserveSnapshots counts room for a complete set in A's stream
 	// before the gated producer can receive a capture request.
 	reserveSnapshots bool
+	// snapshotWrites lets the installed planner ask for room before a grant
+	// and open a temporary local handle for WRITE. It creates no Client.
+	snapshotWrites *diskRoom
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only

@@ -56,7 +56,11 @@ func TestReviewFirstFormationCarriedRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	f := &firstFormation{dir: root, id: uuidN(101)}
 	node := uuidN(12)
 	a := record.NormalAuthority{Admitted: []record.UUID{node}}
