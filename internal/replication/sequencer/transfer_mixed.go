@@ -48,10 +48,25 @@ func (m *Machine) exportRuns() (Transfer, error) {
 }
 
 // earlierUntold reports a Machine with runs that gave out none, in a chain that has an
-// earlier authority. What that one left may be sessions, answers and open transactions,
-// also after a first run that was taken back. An image of this authority alone, which has
-// no phase slot, would lose them without a word.
-func (r *runs) earlierUntold() bool { return r != nil && r.base > 0 && !r.given }
+// earlier authority: its base, which an imported transfer needs too, or a first run that
+// was taken back says so. What that authority left may be sessions, answers and open transactions. An
+// image of this authority alone, which has no phase slot, would lose them without a word.
+func (m *Machine) earlierUntold() bool {
+	return m.runs != nil && !m.runs.given && (m.runs.base > 0 || m.runs.taken)
+}
+
+// fresh reports that no run was submitted and that no stream of A has a frame.
+func (r *runs) fresh() bool {
+	if r == nil {
+		return true
+	}
+	for _, l := range r.ledgers {
+		if l.Next() != 1 {
+			return false
+		}
+	}
+	return !r.any() && !r.given
+}
 
 // checkMixedImage binds the mixed checkpoint to the projection, the transfer and this
 // Machine, which must be able to go on from it.

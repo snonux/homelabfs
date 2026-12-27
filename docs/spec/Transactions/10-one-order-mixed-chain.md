@@ -277,8 +277,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
        `origintxn.Recover` with the checkpoint in its evidence, which compares every
        session, answer, identity and open transaction with the journals.
 
-     Without `Runs` the export and the import are what they were, and each kind of transfer
-     refuses the image of the other. `ImportedCheckpoint` gives the facts to whoever serves at A'.
+     Without `Runs` the export and the import of a Machine without runs are what they were.
+     Each kind of transfer refuses the image of the other, also a manifest with phase slots
+     that comes without its mixed facts. A Machine with runs takes an ordinary transfer only
+     at a base not below its frontier. `ImportedCheckpoint` gives the facts to whoever serves at A'.
      Refused by name, as defaults:
      - an ordinary slot that is still open behind a run, `BUSY`. It is not carried as a claim:
        its choice may be durable, and then a later recovery counts the slot in this authority,
@@ -287,10 +289,12 @@ stays behind `RoleConfig.runs`, which no daemon sets.
        (`UNSUPPORTED`), so also after a first run that was taken back. What that authority left
        is in no image of this one.
 
-     Limits. The proof of 5c covers the closure's first authority, so a second handoff in a row
-     is exported and refused at the import. `CaptureMixed` refuses a chain with work of A's own:
+     Limits. The proof of 5c covers the closure's first authority, so there is no
+     second handoff in a row: the import refuses it. `CaptureMixed` refuses a chain with work of A's own:
      its memory is B, whose acceptances are only in RAM, and the typed graph lacks them
-     (`TestACaptureLacksTheWordOfB`). In both cases the way on is a takeover. The kind-20
+     (`TestACaptureLacksTheWordOfB`). The first run of a successor is such work too. In both cases the way on is a takeover.
+     Only `VerifyMixed` sees that old A answered more after its export, so whoever wires this
+     binds it to the sealed journals and to nothing less. The kind-20
      manifest still wants an image without `Decisions` and has no 3.5 image, so nothing here
      goes over the wire.
    The key (part 6, item 8, 4d-6) needs 5a to 5c.

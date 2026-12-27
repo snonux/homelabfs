@@ -75,7 +75,7 @@ func (m *Machine) ImportTransfer(in TransferInput) error {
 		}
 		return reject(fsapi.Stale, "a different transfer was already imported")
 	}
-	if m.replaced != nil || m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || len(m.covered) != 0 || m.config.Ledger.Next() != 1 || m.runs.any() || m.runs.gave() {
+	if m.replaced != nil || m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || len(m.covered) != 0 || m.config.Ledger.Next() != 1 || !m.runs.fresh() {
 		return reject(fsapi.Stale, "transfer import into a machine that already has history")
 	}
 	t := in.Transfer
@@ -173,6 +173,13 @@ func (m *Machine) checkImage(in TransferInput) ([]byte, error) {
 	}
 	if len(in.Image.Decisions) != 0 {
 		return nil, reject(fsapi.Invalid, "transfer image with open transactions and no mixed checkpoint")
+	}
+	// The manifest of a mixed checkpoint alone would lose the sessions and answers.
+	if slices.ContainsFunc(in.Image.Slots, func(s record.SlotMapping) bool { return s.Grant.Kind != record.NormalGrantKind }) {
+		return nil, reject(fsapi.Unsupported, "transfer image with phase slots and no mixed checkpoint")
+	}
+	if m.runs != nil && m.runs.base < in.Transfer.IssuedThrough {
+		return nil, reject(fsapi.Invalid, "the machine's base is below a generation of the transferred chain")
 	}
 	return nil, bindImage(in)
 }

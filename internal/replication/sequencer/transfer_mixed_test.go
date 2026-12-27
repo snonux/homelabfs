@@ -376,3 +376,82 @@ func TestAMixedChainNeedsAMachineWithRuns(t *testing.T) {
 		t.Fatalf("import: %v", err)
 	}
 }
+
+// The manifest of a mixed checkpoint is no ordinary image, also not for one who has lost
+// the mark of the run and hashed the manifest alone (F1 of the review of 5d).
+func TestAStrippedMixedHandoffIsRefused(t *testing.T) {
+	h := newHandover(t, true)
+	h.take(func(m *sequencer.Machine) error {
+		h.fetch()
+		in := h.in
+		in.Transfer.Runs, in.Mixed, in.VerifyMixed = nil, nil, nil
+		in.Projection, _ = record.ClosureCheckpointDigest(in.Image)
+		w := h.w
+		plain, err := sequencer.New(sequencer.Config{Authority: w.authority, Closure: "closure", Stream: w.journal(w.authority.Sequencer.Node, volume), Baseline: w.baseline,
+			Planner: w.f.planner, View: w.f.view, Verifier: allow{}, Ledger: &ledger{}, Frames: w.f.flaky, Network: w.f.net, Budget: w.f.budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, m := range map[string]*sequencer.Machine{"without runs": plain, "with runs": m} {
+			if err := m.ImportTransfer(in); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "phase slots") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		return m.ImportTransfer(h.in)
+	})
+}
+
+// A Machine with a frame in any stream of A is not fresh (F4).
+func TestAnImportNeedsEveryStreamOfAFresh(t *testing.T) {
+	h := newHandover(t, true)
+	h.w.fresh = func(m *sequencer.Machine, in origintxn.RecoverInput, r *origintxn.Recovered) error {
+		h.in = h.input(in, r)
+		h.fetch()
+		g := h.transfer.Results[0]
+		w, a := h.w, h.w.nodes[inC].launch
+		if err := m.PlaceFrame(second, func(at uint64) ([]byte, record.NormalRef, error) {
+			ref, raw := w.f.encode(w.journal(a.Node, second), a, at, uid(96), record.MemoryAcceptance{Grant: g.Grant, Slot: g.Selected.Slot, Origin: w.journal(g.Origin.Node, volume), Recipient: a, Phase: 1, Target: g.Grant, Dependencies: []record.NormalRef{g.Grant}})
+			return raw, ref, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.ImportTransfer(h.in); !errors.Is(err, fsapi.Stale) {
+			t.Fatalf("import over a stream with a frame: %v", err)
+		}
+		return errStop
+	}
+	if err := h.w.takeover(inC, inB); !errors.Is(err, errStop) {
+		t.Fatal(err)
+	}
+}
+
+var errStop = errors.New("the test ends here")
+
+// A Machine with runs takes an ordinary transfer only at a base that its generations go on
+// from (F2). It exports nothing before a run of its own: the image would not have what it
+// imported (F3).
+func TestAnOrdinaryTransferAtAMachineWithRuns(t *testing.T) {
+	h := newHandoff(t, "finished")
+	x := h.export(t)
+	in := h.input(t, x)
+	for base, want := range map[uint64]bool{x.IssuedThrough - 1: false, x.IssuedThrough: true} {
+		ap, frames := h.successorOver(t, &roomLedger{ledger: &ledger{}, room: 1 << 30})
+		if err := ap.AllowRuns(t, nil, base); err != nil {
+			t.Fatal(err)
+		}
+		h.fetch(t, frames, x, nil)
+		if err := ap.ImportTransfer(in); (err == nil) != want {
+			t.Fatalf("base %d for generation %d: %v", base, x.IssuedThrough, err)
+		}
+		if _, err := ap.ExportTransfer(t.Context()); want && (!errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "earlier authority")) {
+			t.Fatalf("export of A' without a run: %v", err)
+		}
+	}
+	zero, _ := h.successorOver(t, &roomLedger{ledger: &ledger{}, room: 1 << 30})
+	if err := zero.AllowRuns(t, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zero.ExportTransfer(t.Context()); !errors.Is(err, fsapi.Unsupported) || strings.Contains(err.Error(), "earlier authority") {
+		t.Fatalf("export of a first authority without a slot: %v", err)
+	}
+}

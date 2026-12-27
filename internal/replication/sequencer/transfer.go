@@ -57,7 +57,8 @@ type Transfer struct {
 // queued or dispatched, since none of those has a slot a claim could carry.
 // A poisoned machine and a closure with no selected cut K (kind 20 needs one)
 // are refused. After a run (run.go) the export is cut at the last slot of the one
-// order, and its image is a mixed checkpoint (transfer_mixed.go).
+// order, and its image is a mixed checkpoint (transfer_mixed.go). A machine with runs
+// that gave out none behind an earlier authority is refused, UNSUPPORTED.
 func (m *Machine) ExportTransfer(ctx context.Context) (Transfer, error) {
 	if err := m.exportable(ctx); err != nil {
 		return Transfer{}, err
@@ -86,7 +87,7 @@ func (m *Machine) exportable(ctx context.Context) error {
 	if len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.slot != nil && m.slot.phase < granted {
 		return reject(fsapi.Busy, "transfer export with queued or unissued work")
 	}
-	if m.runs.earlierUntold() {
+	if m.earlierUntold() {
 		return reject(fsapi.Unsupported, "transfer export without a run of its own: an earlier authority may have left transactions")
 	}
 	return nil
