@@ -19,23 +19,28 @@ func readOverOrderedSession(t *testing.T, e *evidenceCluster, ch <-chan record.N
 	t.Helper()
 	c := e.serves[2].node
 	id := c.Identity()
+	current := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	if current.Node != old.Node || old == current || floor.Slot.Serial != 2 {
+		t.Fatal("wanted C's first successor and the second selection")
+	}
 	to := e.auth.Sequencer
-	h := record.ControlHeader{Authority: floor.Slot.Authority, Closure: e.auth.Closure, Sender: old, Receiver: to}
+	h := record.ControlHeader{Authority: floor.Slot.Authority, Closure: e.auth.Closure, Sender: current, Receiver: to}
 	e.await("C connected to A", func() bool {
 		session, ok := c.Replication().SessionWith(to.Node)
 		h.Session = session
-		return ok
+		return ok && c.Replication().SessionReady(session) && e.serves[0].node.Replication().Admit(h) == nil
 	})
 	file := fsapi.ObjectID{Home: uuidN(7), Allocation: uuidN(141)}
 	q := record.ReadRequest{Kind: 4, Read: uuidN(byte(180 + want.Slot.Serial)), View: e.serves[0].roles.PermissionView,
 		Volume: file.Home, Object: file, Length: 8192, AtLeast: &floor}
 	request := record.NormalControl{Header: h, Payload: q}
+	request.Header.Sender = old
 	ctx, cancel := context.WithTimeout(t.Context(), e.patience)
 	defer cancel()
 	if err := c.Carrier().Control(ctx, to, request); !errors.Is(err, origin.ErrNotSent) {
 		t.Fatalf("predecessor on new connection: %v", err)
 	}
-	request.Header.Sender = record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	request.Header.Sender = current
 	if err := c.Carrier().Control(ctx, to, request); err != nil {
 		t.Fatal(err)
 	}
