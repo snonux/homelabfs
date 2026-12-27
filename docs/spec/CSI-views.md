@@ -63,7 +63,8 @@ read-only whole volume. Its listener is always open and answers IO without a sta
   Up to eight workers can stage independently. A writer cannot join even an
   empty shared claim. This only coordinates publication. It supplies neither
   replication nor proof of freshness between hosts. Use identical disposable
-  read-only fixtures. Multi-worker lab validation remains open.
+  read-only fixtures. Two workers were
+  tried [in VMs](../lab/results/20261227-csi-vms/README.md); the lab is open (`ya5`).
 - **The kind never changes under a stage.** If the key was changed while a stage is
   recorded, the daemon refuses the start, in both directions: a mount that promised
   read-only would become writable, or a writer would lose its data to `ROFS`. The
@@ -233,6 +234,6 @@ and certificates are unchanged.
   when quiet, and it grows with the subtree. While the subtree keeps changing the
   guest also repeats the call without end (JUKEBOX, see Subtree above). This must be
   bounded before the daemon serves a subtree; the proposal above [is not enough](#what-the-review-found).
-- Validate concurrent read-only publication from several workers in the lab.
+- Concurrent read-only publication from several workers in the lab (`ya5`; in VMs it passed).
 - A read-only view of a volume that somebody writes (D7): the staleness between two
   guests is not measured.

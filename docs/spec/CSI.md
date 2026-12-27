@@ -261,9 +261,9 @@ Left:
 
 - **Subtree views:** a [design only](CSI-views.md#subtree-views-design-only). The front end
   confines them, but nothing resolves the path at `Stage` or records which directory it was.
-- Multi-worker ROX lab validation.
+- ROX from several workers in the lab; [in VMs](../lab/results/20261227-csi-vms/README.md) it passed with two.
 - **Certificates.** Issuance and [renewal](CSI-deployment.md#renewing-certificates)
-  remain manual. End-to-end verification across workers is open.
+  remain manual. Both were done for two workers in VMs, in the same run.
 - One daemon for several volumes is not needed for any of this, and not planned.
 
 ### Mount options
@@ -522,6 +522,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 
 K01–K05 run on hosts only on isolated infrastructure under a reviewed plan
 ([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)), not in the native three-guest matrix.
+With kubelets, two workers and a guest's power cut all of them [passed in VMs](../lab/results/20261227-csi-vms/README.md) ([plan](../design/Canary-plan/10-csi-cases.md)).
 Off the lab, `tools/integration/csi-nfs.sh` runs all but the guest's reboot on one machine ([how](../Test-automation.md#local-nfs-runs-task-665)). It does not show: a cut link between worker and host (K02 kills the processes instead), a retry window that a driver restart does not renew, and a wait on a *hard* mount, except with `HFS_CSI_HARD=1` in a VM.
 
 ## Decisions
@@ -543,7 +544,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 ## Open
 
-- Subtree views (D8) and multi-worker lab validation ([views](CSI-views.md#open)).
+- Subtree views (D8), and several workers in the lab ([views](CSI-views.md#open)).
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   the administrator issues and renews them.
