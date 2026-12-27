@@ -20,7 +20,11 @@ running=$($VM list | grep ' running$' || true) # not grep -q on the pipe: list w
 for v in $VMS; do
 	grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }
 done
-for p in "${pids[@]}"; do wait "$p"; done
+bad=0
+for p in "${pids[@]}"; do wait "$p" || bad=1; done
+[ $bad = 0 ] || { echo "a VM did not start"; exit 1; }
+# A VM whose first start timed out can run without the private wire.
+$VM ssh r0 "for a in $(for v in n0 n1 n2; do $VM address $v; done | xargs); do ping -c1 -W10 \$a >/dev/null || { echo no way to \$a; exit 1; }; done"
 
 # A skip would look green, so the log must have the PASS of this test.
 log=$(mktemp "${TMPDIR:-/tmp}/three-nodes.XXXX")

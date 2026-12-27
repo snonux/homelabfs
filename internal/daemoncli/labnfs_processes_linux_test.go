@@ -155,7 +155,7 @@ func (p *labProcesses) ended(m int, limit time.Duration) {
 	select {
 	case err := <-p.exits[m]:
 		lines := strings.Split(strings.TrimSpace(p.logs[m].String()), "\n")
-		if last := lines[len(lines)-1]; err != nil && (m != 0 || !strings.HasPrefix(last, "homelabfs:") || strings.Contains(last, "lab NFS")) {
+		if last := lines[len(lines)-1]; err != nil && (m != 0 || !strings.HasPrefix(last, "homelabfs:") || !strings.HasSuffix(last, ": BUSY") || strings.Contains(last, "lab NFS")) {
 			p.t.Errorf("daemon %d: %v: %s", m, err, last)
 		}
 	case <-time.After(limit):

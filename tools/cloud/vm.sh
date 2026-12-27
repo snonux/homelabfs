@@ -115,11 +115,11 @@ make_vm() {
 	done
 	base=$(base_image "$kind")
 	mkdir -p "$dir"
-	echo "$port" >"$dir/port"
 	ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/key"
 	qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/root.qcow2" 20G
 	truncate -s 8G "$dir/data.img"
 	seed "$dir" "$kind" "$name" "$(address "$port")"
+	echo "$port" >"$dir/port" # last: without it no command takes the folder for a VM
 	echo "made $dir; next: vm.sh start $name"
 }
 
@@ -129,15 +129,21 @@ runs() {
 		tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | grep -qxF "$VMS/$1/vm.pid"
 }
 
-on_vm() {
-	local dir=$VMS/$1
+on_vm() { # NAME [COMMAND...]
+	ssh_to "$1"
 	shift
-	ssh -i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -p "$(cat "$dir/port")" -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR \
-		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1 "$@"
+	ssh "${SSH[@]}" "$@"
+}
+
+ssh_to() { # NAME: sets SSH, the arguments of ssh for this VM
+	local dir=$VMS/$1
+	SSH=(-i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -p "$(cat "$dir/port")" -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR \
+		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1)
 }
 
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
+	# Emulated AVX2 (QEMU 8.2) breaks FreeBSD's SHA-256: it reads past its buffer, and loading ZFS panics.
 	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max,avx2=off) tries=300
 	shift
 	port=$(cat "$dir/port")
@@ -196,7 +202,7 @@ list() {
 case $1 in
 make) [ $# = 4 ] || die "make freebsd|rocky NAME PORT"; make_vm "$2" "$3" "$4" ;;
 start | stop) [ $# = 2 ] || die "$1 NAME"; "$1" "$2" ;;
-ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; shift; on_vm "$@" ;;
+ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; ssh_to "$2"; shift 2; exec ssh "${SSH[@]}" "$@" ;; # exec: who kills this ends the ssh
 cut)
 	{ [ $# = 2 ] && runs "$2"; } || die "${2:-NAME} does not run"
 	kill -9 "$(cat "$VMS/$2/vm.pid")"

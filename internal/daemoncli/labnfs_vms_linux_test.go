@@ -30,11 +30,14 @@ type labVMs struct {
 	names     [4]string // A, B, C, client
 	addresses [4]string
 	dir       string // this run's folder, on every VM; kept
+	starts    int    // of all daemons
 }
 
 // vm is a command of tools/cloud/vm.sh.
 func (v *labVMs) vm(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "../../tools/cloud/vm.sh", args...) //nolint:gosec // the names come from who runs the test
+	c := exec.CommandContext(ctx, "../../tools/cloud/vm.sh", args...) //nolint:gosec // the names come from who runs the test
+	c.WaitDelay = 10 * time.Second                                    // a killed ssh must not hold this test by its pipe
+	return c
 }
 
 // on runs script on VM m, with stdin, and returns its output.
@@ -101,10 +104,10 @@ func startLabVMs(t *testing.T) *labVMs {
 	}
 	e := v.configure()
 	livePolicyAt(t, e.client(coord.Operator), v.serveCluster, v.address)
+	t.Cleanup(v.clean)
 	for m := range v.configs {
 		v.launch(m)
 	}
-	t.Cleanup(v.clean)
 	return v
 }
 
@@ -113,7 +116,7 @@ func (v *labVMs) build() {
 	v.t.Helper()
 	v.bin = v.t.TempDir()
 	for command, system := range map[string]string{"homelabfs": "freebsd", "hfs-m1-client": "linux"} {
-		c := exec.CommandContext(v.t.Context(), "go", "build", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
+		c := exec.CommandContext(v.t.Context(), "go", "build", "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
 		c.Dir, c.Env = "../..", append(os.Environ(), "GOOS="+system, "GOARCH=amd64", "CGO_ENABLED=0")
 		if out, err := c.CombinedOutput(); err != nil {
 			v.t.Fatalf("build %s: %v\n%s", command, err, out)
@@ -162,10 +165,13 @@ func (v *labVMs) configure() *etcdMembers {
 }
 
 // launch starts daemon m in the foreground of an ssh session, which carries its
-// log and its exit status.
+// log and its exit status. The log is kept on the VM too, one file for each start:
+// it outlives this test.
 func (v *labVMs) launch(m int) {
 	v.t.Helper()
-	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "echo $$ >"+v.dir+"/pid; exec "+v.dir+"/homelabfs replication-serve --config "+v.dir+"/config.json"))
+	v.starts++
+	log := v.dir + "/log" + itoa(v.starts)
+	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec ./homelabfs replication-serve --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
 }
 
 func (v *labVMs) term(m int) {
@@ -174,12 +180,21 @@ func (v *labVMs) term(m int) {
 	v.ended(m, vmStep)
 }
 
-// clean ends what a failed run left running. The folders stay on the VMs.
+// clean ends the daemons of this run that a failure left running, and no others.
+// The folders stay on the VMs.
 func (v *labVMs) clean() {
 	for m := range v.daemons {
+		if v.daemons[m] == nil {
+			continue // not started
+		}
 		if v.t.Failed() {
+			ctx, cancel := context.WithTimeout(context.Background(), vmStep)
+			out, err := v.vm(ctx, "ssh", v.names[m], "p=$(cat "+v.dir+"/pid) && ! ps -p $p -o args= | grep -q ^./homelabfs || { kill -TERM $p; pwait -t 60 $p; }").CombinedOutput()
+			cancel()
+			if err != nil {
+				v.t.Logf("daemon %d on %s may still run: %v\n%s", m, v.names[m], err, out)
+			}
 			v.t.Logf("daemon %d on %s, files in %s:\n%s", m, v.names[m], v.dir, v.logs[m].String())
-			_ = v.vm(context.Background(), "ssh", v.names[m], "pkill homelabfs").Run()
 		}
 		_ = v.daemons[m].Process.Kill() // the ssh of a daemon that is gone already
 	}
@@ -237,9 +252,6 @@ func TestLabNFSThreeVMs(t *testing.T) {
 	v.fetch()
 	v.journals(a)
 	for m := range v.configs {
-		if t.Failed() { // the next start takes the place of this log
-			t.Logf("daemon %d:\n%s", m, v.logs[m].String())
-		}
 		v.launch(m)
 		select {
 		case err := <-v.exits[m]:
