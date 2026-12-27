@@ -425,3 +425,20 @@ func TestReviewT3ThePlanBlocksWhatD1Refuses(t *testing.T) {
 		t.Fatalf("%+v", p.Blocks)
 	}
 }
+
+// Second part, finding 11. The value of a look comes before the look counts as over, so the next plan, or the
+// Verify behind a Perform of D1, can find an "earlier look that still waits" at a healthy disk.
+func TestReviewT3ShowsAHealthyDiskThatHangs(t *testing.T) {
+	n := &Node{takeover: &takeoverStart{}}
+	f := planGood(t)
+	wrong := 0
+	for range 20000 {
+		if d := n.planDiskInTime(t.Context(), f.authority, f.hash); errors.Is(d.hangs, ErrPlanHangs) {
+			wrong++
+		}
+	}
+	t.Log(wrong, "of 20000 looks said that the disk hangs")
+	if wrong == 0 {
+		t.Fatal("finding 11 is cured, turn this test")
+	}
+}

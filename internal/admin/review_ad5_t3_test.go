@@ -148,3 +148,40 @@ func TestReviewT3TheEndLeavesAPlanBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The end leaves only a plan behind. A status or a snapshot command that runs is waited for, as before.
+func TestReviewT3TheEndStillWaitsForOtherHooks(t *testing.T) {
+	for _, plan := range []bool{false, true} {
+		in, out := make(chan struct{}), make(chan struct{})
+		c := testConfig(t)
+		if plan {
+			c.TakeoverPlan = func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error) { return TakeoverPlan{}, nil }
+		}
+		status := c.Status
+		c.Status = func(ctx context.Context) (Status, error) { close(in); <-out; return status(ctx) }
+		s, err := Listen(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := make(chan string, 1)
+		go func() { told <- reviewT3Raw(t, c.SocketPath, `{"version":1,"operation":"status"}`) }()
+		<-in
+		closed := make(chan error, 1)
+		go func() { closed <- s.Close() }()
+		select {
+		case <-closed:
+			t.Fatal("the end left a status behind")
+		case <-time.After(200 * time.Millisecond):
+		}
+		close(out)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if got := <-told; !strings.Contains(got, `"status"`) {
+			t.Fatal(got)
+		}
+		if _, err := net.Dial("unix", c.SocketPath); err == nil {
+			t.Fatal("a call behind the close")
+		}
+	}
+}

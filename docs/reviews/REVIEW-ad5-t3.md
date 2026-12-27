@@ -64,3 +64,20 @@ Today every plan away from A has the block `REFUSED(all_origin_nameless_end)`, u
 The tests above, each also with `-race`; `go vet` for Linux and FreeBSD on the four packages. The author's tests were not repeated, but for `TestTakeoverPlanRefusals` with the planted writes. No quick set and no suite.
 
 Not checked: a real disk that hangs, below a real daemon (by the code, and in two halves); FreeBSD at run time; ZFS; memory with a large checkpoint. The last matters on a node with 2 GiB: a plan holds a whole baseline, up to 1 GiB by the format, beside that of the producer, and a daemon that is killed for its memory at B ends the takeover that was planned. Measure it before T9.
+
+## Second part: the cures (6dc46cb4 to cf215fe8)
+
+**Verdict: PASS. Nothing is due before the merge.** Findings 1, 2, 3, 6, 7, 8 and 10 are cured. 4, 5 and 9 stay as dated above. One new finding:
+
+**11 (low, before T9).** `planLooks.begin` hands over the value first and counts the look as over after it. Who asks at once again can hear `DISK_HANGS` at a healthy disk: 1.3 % of 200,000 looks back to back. A plan by hand hardly meets it; `Verify` right behind `Perform` of `D1` does. It blocks too much, never too little. *Cure:* close `done` first, then send (`out` has room for one). Test: `ShowsAHealthyDiskThatHangs`.
+
+| Question on 4312b74d | Answer |
+|---|---|
+| A daemon without the key | Ends as before: `EndSteps` returns at once, and the server has one more channel that nobody waits on |
+| With it and a healthy disk: something unclosed? | No, a look ends with the frame that it reads. Only one single read or decoding that takes longer than an ask (20 s), as of a very large checkpoint, ends the process as a crash; that is safe, and one more reason to measure before T9 |
+| A store used after its close? | No. `EndSteps` lets no look begin and waits for the one that runs, before anything closes; if it cannot, nothing is closed. What the server leaves behind then has only RAM, the etcd client, which counts its readers and is closed by the last, and the emergency look, which has handles of its own |
+| An answer after the close? | No. `Close` still waits for each connection; the asker of a plan hears *the daemon ends* before it returns. One who does not read holds it up for 5 s |
+| Counted twice? | No. The next plan cannot begin before the one left behind returns, and `leave` names its own by number |
+| Another hook left behind? | No. Only `planInTime` hears `closing`. A status that runs is waited for, with and without the plan's hook (`TheEndStillWaitsForOtherHooks`); snapshot, emergency and fault hooks take the same way by the code |
+
+Ran: all `TestReviewT3` of `internal/normalnode`, `internal/admin` and `internal/daemoncli`, also with `-race`; the three real daemons that end amid plans six times with `-race`, each time in under 50 ms. Not run: a real daemon at a disk that hangs, and the author's tests.
