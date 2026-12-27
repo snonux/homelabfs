@@ -330,6 +330,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := n.startCheckpoints(c); err != nil {
 		return err
 	}
+	if c.PlanSnapshotRequests {
+		n.services = append(n.services, startHolderWatch(r))
+	}
 	n.startPlacementExchange()
 	if n.emergencyActive {
 		return nil // no normal authority in an active emergency: unready
@@ -399,7 +402,8 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 	roles := *c.Roles
 	roles.Carrier = carrier
 	if c.PlanSnapshotRequests {
-		roles.exactWrites = newDiskRoom(c.Checkpoints.Space, roles.Limits)
+		roles.exactWrites, roles.snapshotRequests = newDiskRoom(c.Checkpoints.Space, roles.Limits), true
+		carrier.limit = slotHolderWait // as on the client path: a send may hold A's stream lock
 	} else if c.Roles.OrderedRequestSpace != nil {
 		roles.exactWrites = newDiskRoom(c.Roles.OrderedRequestSpace, roles.Limits)
 	}

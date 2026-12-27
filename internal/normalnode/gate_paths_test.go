@@ -360,6 +360,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"run_partners.go KeptPartners.For: cfg.Coverage",
 		},
 		"refused: a snapshot, a checkpoint": {
+			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",

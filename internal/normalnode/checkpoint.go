@@ -137,17 +137,18 @@ type checkpointer struct {
 	slots    uint64
 	copyWait time.Duration
 	// The loops only (client_checkpoint_loop.go): when a pass is late, who hears
-	// of it, and whether the pass began to write. telling orders the reports.
+	// of it, and whether the last pass began to write. telling orders the reports.
 	limit   time.Duration
 	report  func(error)
 	telling sync.Mutex
-	wrote   bool
+	began   bool
 	// diskFailed: the last pass failed on the store's disk. attempt is the last
 	// capture beside clients (checkpointID).
 	diskFailed bool
 	attempt    checkpointAttempt
 
 	// The authority lease guards these: every capture holds it.
+	wrote bool // the capture under way began to write (pass)
 	store *closurestore.Store
 	of    [2]record.UUID // store's cluster and closure
 	// decoded are the claim artifacts that this producer has checked (version 2 only).
@@ -231,9 +232,8 @@ func (p *checkpointer) run(ctx context.Context) {
 			return
 		case <-time.After(p.o.Interval << min(failures, checkpointBackoff)):
 		}
-		p.wrote = false
 		err := p.timed(ctx)
-		if failures++; err == nil || !p.wrote {
+		if failures++; err == nil || !p.began {
 			failures = 0
 		}
 	}
@@ -353,9 +353,16 @@ func (p *checkpointer) leased(ctx context.Context, f func(context.Context) error
 	}
 }
 
-// pass is one turn of the loop.
+// pass is one turn of the loop. Whether it began to write it reads under the lease: the
+// captures of a barrier note the same for themselves.
 func (p *checkpointer) pass(ctx context.Context) error {
-	err := p.leased(ctx, p.turn)
+	p.began = false
+	err := p.leased(ctx, func(ctx context.Context) error {
+		p.wrote = false
+		err := p.turn(ctx)
+		p.began = p.wrote
+		return err
+	})
 	if errors.Is(err, errCheckpointIdle) {
 		return nil
 	}

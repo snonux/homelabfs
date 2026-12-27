@@ -127,7 +127,8 @@ func reviewSessionLost(t *testing.T, granted bool) {
 	e.buildAllowlist()
 	e.written(1, "kept", 0xb1, []byte("acknowledged"))
 	var o *origin.Origin
-	for i := range 40 { // until a cut falls into a write
+	fell := 0
+	for i := range 40 { // until one that a cut fell into does not end
 		var op record.UUID
 		o, op = e.reviewSubmit(2, fmt.Sprintf("c%d", i), byte(0xc0+i))
 		session := e.sessionOf(2, 0)
@@ -137,15 +138,18 @@ func reviewSessionLost(t *testing.T, granted bool) {
 			}
 		}
 		e.cut(2, 0)
+		if st, ok := o.Status(op); ok && st.State != origin.Replied {
+			fell++
+		}
 		e.next(2, 0, session)
 		e.await("three daemons READY", e.allReady)
 		if st, err := e.reviewEnd(o, op, time.Second); err != nil {
 			t.Logf("cut %d fell into a write: state %v, granted %v: %v", i, st.State, st.Grant != nil, err)
 			break
 		}
-		if i == 39 {
-			t.Skip("no cut fell into a write")
-		}
+	}
+	if t.Logf("%d of 40 cuts fell into a write", fell); fell == 0 {
+		t.Error("no cut fell into a write")
 	}
 	time.Sleep(time.Second)
 	if err := o.Blocked(); err != nil {

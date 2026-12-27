@@ -244,3 +244,39 @@ func TestSnapshotCheckpointsKeyAbsent(t *testing.T) {
 		t.Fatalf("a store without the key: %v %v", names, err)
 	}
 }
+
+// C stops for good between its grant and its result. Its slot stays, as no clock proves that
+// the write did not happen, but A says who has it, and refuses the others instead of letting
+// them wait. No barrier gets a cut then.
+func TestSnapshotCheckpointsHolderStopsForGood(t *testing.T) {
+	for range 5 { // until C stops inside a write
+		e := checkpointingCluster(t, time.Hour, func(int, *Config) {})
+		e.buildAllowlist()
+		e.written(1, "kept", 0xb1, []byte("acknowledged"))
+		o, op := e.reviewSubmit(2, "from-c", 0xc1)
+		for end := time.Now().Add(e.patience); time.Now().Before(end); { // the slot is open for a moment only
+			if st, _ := o.Status(op); st.Grant != nil {
+				break
+			}
+		}
+		e.stopOne(2)
+		time.Sleep(6 * time.Second) // longer than slotHolderWait and one look
+		err := e.serves[0].node.Replication().SlotWait()
+		if err == nil {
+			e.written(1, "next", 0xb2, []byte("C's write had ended"))
+			continue
+		}
+		if !strings.Contains(err.Error(), "WAITING(slot-holder)") || !strings.Contains(err.Error(), e.configs[2].NodeID) {
+			t.Fatal(err)
+		}
+		b, op := e.reviewSubmit(1, "other", 0xb3)
+		if st, err := e.reviewEnd(b, op, 5*time.Second); err != nil || st.Denied == nil || st.Grant != nil {
+			t.Fatalf("B's write behind it: %+v, %v", st, err)
+		}
+		if phase := e.reviewHeld(0x76); phase == "HELD" {
+			t.Fatal("a barrier passed an open slot")
+		}
+		return
+	}
+	t.Fatal("C never stopped inside a write")
+}
