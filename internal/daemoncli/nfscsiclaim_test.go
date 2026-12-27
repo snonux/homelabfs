@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -138,6 +139,47 @@ func TestCSIClaimCommand(t *testing.T) {
 	}
 }
 
+// restartWithLostClaim waits for Backend.Run to report the missing claim.
+// At that point step has released the volume. Hold the reporter until the
+// command finishes so even a tick already due cannot start another step.
+func (r *csiRig) restartWithLostClaim() (stop func() error, resume func()) {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(r.t.Context(), 30*time.Second)
+	defer cancel()
+	ready, reported, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	// The ready announcement uses the same logger. Let it finish before
+	// readoption can reach the blocking write.
+	r.claims.AfterRead(func() {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+		}
+	})
+	defer r.claims.AfterRead(nil)
+	log := writerFunc(func(p []byte) (int, error) {
+		var e struct{ Level, Volume, View, Error string }
+		if json.Unmarshal(p, &e) == nil && e.Level == "WARN" && e.Volume == r.volume.String() &&
+			e.View == r.file.View && e.Error == csirecord.ErrNoClaim.Error() {
+			select {
+			case reported <- struct{}{}:
+				<-release
+			case <-ctx.Done():
+			}
+		}
+		return len(p), nil
+	})
+	_, stop = startNFSServeLogged(r.t, r.config, log)
+	resume = sync.OnceFunc(func() { close(release) })
+	r.t.Cleanup(resume) // release the logger before stopping even on a failed assertion
+	close(ready)
+	select {
+	case <-reported:
+	case <-ctx.Done():
+		r.t.Fatal("no missing-claim report after restart")
+	}
+	return stop, resume
+}
+
 // TestCSIClaimCommandLost: records that show a stage say that there was a claim.
 // The command does not make a free one in its place, and the export waits.
 func TestCSIClaimCommandLost(t *testing.T) {
@@ -149,10 +191,11 @@ func TestCSIClaimCommandLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.claims = csirecord.NewMemoryClaims(csiTestCluster)
-	_, stop = startNFSServe(t, r.config)
+	stop, resume := r.restartWithLostClaim()
 	if _, err := r.claim(r.confirmed()...); err == nil || !strings.Contains(err.Error(), "claim is lost") {
 		t.Fatal(err)
 	}
+	resume()
 	if _, err := csirecord.ReadClaim(t.Context(), r.claims, r.volume); !errors.Is(err, csirecord.ErrNoClaim) {
 		t.Fatal(err)
 	}
