@@ -1,12 +1,13 @@
 """Attacks of the second look at 8m5 (K2, kills that land inside a call, and its total over several runs) on 589e9fa8.
 
 A test whose name begins with d1 to d3 or small showed that finding of docs/reviews/20261227-8m5-second-look.md; all are
-cured, so it passes now. The others are attacks that failed.
+cured, so it passes now. "Cures" attacks those cures, on b4a1a5140: there a test with expectedFailure shows an open finding of the
+report's section "The cures", and its name begins with it. The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5_2.py' -v
 """
 from pathlib import Path
-from unittest import mock
+from unittest import expectedFailure, mock
 import contextlib
 import io
 import os
@@ -19,6 +20,7 @@ import unittest
 import evidence_scrub
 import restart_pair_inside as inside
 import restart_pair_total as total
+import restart_pair_wire as wire
 import test_restart_pair_inside as author  # not its classes by name: unittest would run them here once more
 from test_restart_pair import RUN
 from test_restart_pair_inside import Net
@@ -63,7 +65,8 @@ class Order(unittest.TestCase):
         self.assertNotRegex(ask(run.evidence)[1], r'\| rm \| PASS \|')
 
     def test_carried_out_behind_one_that_was_too(self):
-        self.assertEqual(len(two_waiting(('mkdir', 17), ('rm', 2)).inside('rm')), 1)
+        """With rm in the second place this test asked for too much: see e1."""
+        self.assertEqual(len(two_waiting(('mkdir', 17), ('mkdir', 17)).inside('mkdir')), 2)
 
     def test_not_carried_out_behind_another(self):
         for ahead in (0, 17):
@@ -186,6 +189,110 @@ class Total(unittest.TestCase):
         asked = float(re.search(r'READ asked (\S+)', text)[1])
         arm.write_text(re.sub(r'READ settled \S+', 'READ settled %.3f' % (asked + 3), text))
         self.assertEqual(ask(self.named(self.long, 1), bad)[0], 1)
+
+
+class Cures(unittest.TestCase):
+    """What b4a1a5140 made of D1 to D3."""
+
+    @staticmethod
+    def after(net, *calls):
+        """The kill's RST, a new connection, and each (xid, kind, name, status, ctime...) once more with its answer."""
+        net.packet(1000.01, False, 4)
+        net.connect(1003, (55, 66))
+        for xid, kind, name, *answer in calls:
+            net.call(1003.1, xid, kind, name)
+            net.answer(1003.2, xid, *answer)
+        return told_of(net)
+
+    def waiting(self, *calls):
+        """The calls (kind, time, status, ctime...) wait on one connection, in this order."""
+        net = Net()
+        net.connect(990)
+        names = ['%s-1-%06d' % (kind, i) for i, (kind, *_) in enumerate(calls)]
+        for i, (kind, at, *_) in enumerate(calls):
+            net.call(at, 100 + i, kind, names[i])
+        return self.after(net, *((100 + i, kind, names[i], *answer) for i, (kind, _, *answer) in enumerate(calls)))
+
+    @expectedFailure
+    def test_e1_no_such_file_behind_a_write(self):
+        """Nobody can tell whether the WRITE ahead was carried out, so nobody can tell that the server ever had the rm."""
+        self.assertEqual(self.waiting(('fsync', 999.5, 0), ('rm', 999.6, 2)).inside('rm'), [])
+
+    @expectedFailure
+    def test_e1_no_such_file_behind_a_call_that_was_carried_out(self):
+        """The kill can have come before the answer to the one ahead, and then the server never had the rm either."""
+        self.assertEqual(self.waiting(('mkdir', 999.5, 17), ('rm', 999.6, 2)).inside('rm'), [])
+
+    @expectedFailure
+    def test_e1_no_such_file_behind_a_call_of_no_kind(self):
+        """A GETATTR ahead has no line at all: the judge sees only a rm that is "behind"."""
+        net = Net()
+        net.connect(990)
+        net.packet(999.4, True, 24, net.record(author.number(5, 0, 2, wire.NFS, 3, 1, 0, 0, 0, 0)))
+        net.call(999.5, 7, 'rm', 'rm-1-000001')
+        self.assertEqual(self.after(net, (7, 'rm', 'rm-1-000001', 2)).inside('rm'), [])
+
+    @expectedFailure
+    def test_e1_a_run_of_it_and_the_total_say_pass(self):
+        """As D1, with a WRITE ahead: at each of 40 kills a file is lost before its rm, and rm is a PASS with 40 of 20."""
+        run = author.run_of(type(self), hit=('fsync', 'rm'), carried=('rm',))
+        run.go()
+        self.assertNotRegex(ask(run.evidence)[1], r'\| rm \| PASS \|')
+
+    def test_exists_behind_a_write_is_proof(self):
+        """No name is used twice, so only the server can have made the folder or the file: these may count."""
+        self.assertEqual(len(self.waiting(('fsync', 999.5, 0), ('mkdir', 999.6, 17)).inside('mkdir')), 1)
+        self.assertEqual(len(self.waiting(('fsync', 999.5, 0), ('excl', 999.6, 0, 999)).inside('excl')), 1)
+
+    def test_calls_of_the_same_time(self):
+        """Several calls in one segment have one time: then the order is that of the wire."""
+        for calls, never in (((('mkdir', 0), ('rm', 2)), ['rm']), ((('rm', 2), ('mkdir', 0)), []), ((('mkdir', 17), ('mv', 0), ('rm', 2)), ['rm'])):
+            found = self.waiting(*((kind, 999.5, status) for kind, status in calls))
+            self.assertEqual([a['kind'] for a in found.out_of_order()], never, calls)
+
+    def test_a_contradiction_is_a_fail_of_its_kind_only(self):
+        run = author.run_of(type(self), hit=('mkdir', 'rm'), carried=('rm',))
+        self.assertEqual(run.go(), 1)
+        status, said = ask(run.evidence)
+        self.assertEqual((status, said.count('| FAIL |')), (1, 1), said)
+        self.assertIn('| rm | FAIL | 0 | 0 |', said)
+
+    def test_a_lost_call_ahead(self):
+        """It has no AGAIN line, but no run with one is whole."""
+        net = Net()
+        net.connect(990)
+        net.call(999.4, 5, 'mkdir', 'mkdir-1-000001')
+        net.call(999.5, 7, 'rm', 'rm-1-000001')
+        self.assertEqual(len(self.after(net, (7, 'rm', 'rm-1-000001', 2)).lost), 1)
+
+    def test_a_file_made_between_the_reading_and_the_end(self):
+        """By the killed server, so what is behind it is no contradiction. One of the new server is."""
+        self.assertEqual(self.done(1000.005), (['yes', 'yes'], 0))
+        self.assertEqual(self.done(1003.15), (['no', 'yes'], 1))
+
+    def done(self, ctime):
+        net = Net()
+        net.connect(990)
+        net.call(999.5, 1, 'excl', 'excl-1-000001')
+        net.call(999.6, 2, 'mkdir', 'mkdir-1-000001')
+        real = author.number
+        with mock.patch.object(author, 'number', lambda *v: real(int(ctime), round(ctime % 1 * 1e9)) if v == (int(ctime), 0) else real(*v)):
+            found = self.after(net, (1, 'excl', 'excl-1-000001', 0, ctime), (2, 'mkdir', 'mkdir-1-000001', 17))
+        return [a['done'] for a in found.again], len(found.out_of_order())
+
+    @expectedFailure
+    def test_small_a_run_beside_them_that_cannot_be_read(self):
+        """A stopped run whose load.txt ends inside a word: it is passed over, and nobody hears of it."""
+        parent, run = Path(tempfile.mkdtemp(prefix='hfs-8m5-beside-')), author.run_of(type(self))
+        self.addCleanup(shutil.rmtree, parent)
+        self.assertEqual(run.go(), 0)
+        for n in (1, 2):
+            shutil.copytree(run.evidence, parent / str(n))
+        plan = parent / '2/plan.txt'
+        plan.write_text(plan.read_text().replace(RUN, RUN.rsplit('-', 1)[0] + '-r2'))
+        with open(parent / '2/load.txt', 'a') as f:
+            f.write('stop rocky.load=')
+        self.assertIn('LEFT OUT', ask(parent / '1')[1])
 
 
 class Script(author.Capturing):
