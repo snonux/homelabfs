@@ -41,7 +41,7 @@ import (
 // serveOptions are the serve path's fixed resources. Owner defaults of
 // 2026-12-15 (standing rule; no calibrated profile exists): a 30 s transport
 // timeout, which is also how long an idle normal session lives (no PING on
-// 3.0), a 1 s dial tick, which redials a closed session, and a failed
+// 3.0, except with all_origin_nfs_lab), a 1 s dial tick, which redials a closed session, and a failed
 // dial's backoff doubling from the tick up to 30 s (review round 1).
 // etcdTimeout (task 155) is the grant client's dial and request timeout.
 // restart is the --restart flag (task 355, w1restart.go), off by default.

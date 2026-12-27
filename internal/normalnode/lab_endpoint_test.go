@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -293,5 +294,28 @@ func TestLabEndpointOrder(t *testing.T) {
 				t.Fatalf("%s at node %d was let through", x.name, role)
 			}
 		}
+	}
+}
+
+// C hangs while its session lives: A's step ends after its own limit, in doubt,
+// and the endpoint with it.
+func TestLabEndpointLimitsItsWaitForC(t *testing.T) {
+	const reply = 200 * time.Millisecond
+	w := newClientWorldWith(t, 95900, ClientOptions{Numbered: true, Barriers: true, LabNFS: true, ReplyTimeout: reply})
+	a, err := w.clients[roleA].LabEndpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.net.lose.set(func(f transport.Frame) bool { return isFrontend(f) && f.Source == w.nodes[roleC].launch.Node })
+	done := make(chan fsapi.Result, 1)
+	began := time.Now()
+	go func() { done <- a.Call(t.Context(), 1, fsapi.Cred{}, numberedCreate(w, "file")) }()
+	select {
+	case got := <-done:
+		if waited := time.Since(began); got.Code != fsapi.IO || waited < 3*reply || !a.Failed() {
+			t.Fatalf("%v after %v, ended %v", got.Code, waited, a.Failed())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("A waits for ever")
 	}
 }

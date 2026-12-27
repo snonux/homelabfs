@@ -27,6 +27,9 @@ const (
 	// labReplyTimeout ends C's wait for a write that it submitted. The run is
 	// over then. It is shorter than the 15 s that the test client waits.
 	labReplyTimeout = 10 * time.Second
+	// labIdleTimeout: the export takes one connection ever, so a client that
+	// says nothing for a while at one end must not lose it.
+	labIdleTimeout = 24 * time.Hour
 )
 
 type labNFSSettings struct {
@@ -187,7 +190,7 @@ func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoi
 	}
 	service := labService{endpoint}
 	server, err := newNFSFront(nfsfront.Config{Enabled: true, ObjectMode: true, Service: service, ObjectObserver: service, FinalRefusal: service,
-		Volume: root.Home, Root: root, IOBytes: labIOBytes, Clients: []netip.Addr{l.client},
+		Volume: root.Home, Root: root, IOBytes: labIOBytes, IdleTimeout: labIdleTimeout, Clients: []netip.Addr{l.client},
 		AllowUnreservedPorts: testNFSLoopback && testNFSUnreservedPorts, Authority: l.auth})
 	if err != nil {
 		return false, err

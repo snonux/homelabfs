@@ -94,9 +94,9 @@ func (r *labRoute) toC(a record.NormalAuthority) (*carrierLink, error) {
 // an RPC needs an XID above that of the RPC before, which must be observed. IO
 // means that the step may have taken effect.
 //
-// On A the wait has no timer of its own. C bounds its wait for a change; if C or
-// its disk hangs while its session lives, only the end of ctx, of the client or
-// of the session ends the wait. The step then counts as in doubt.
+// A waits for C at most three times ClientOptions.ReplyTimeout, above what C
+// itself takes for a change: if C or its disk hangs, its session lives on. The
+// step then counts as in doubt, as at the end of ctx, client or session.
 func (e *LabEndpoint) Call(ctx context.Context, xid uint32, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -114,7 +114,7 @@ func (e *LabEndpoint) Call(ctx context.Context, xid uint32, cred fsapi.Cred, q f
 		return out
 	}
 	call := transport.FrontendCall{Header: e.link.header, ID: at.ID, XID: at.XID, Step: at.Step, Cred: cred, Command: q}
-	raw, err := e.client.carrier.lab.exchange(ctx, e.link, at.ID, call)
+	raw, err := e.exchange(ctx, at.ID, call)
 	reply, ok := raw.(transport.FrontendReply)
 	if err != nil || !ok || transport.CheckFrontendReply(call, reply) != nil {
 		e.end()
@@ -159,7 +159,7 @@ func (e *LabEndpoint) release(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	raw, err := e.client.carrier.lab.exchange(ctx, e.link, seen.ID, seen)
+	raw, err := e.exchange(ctx, seen.ID, seen)
 	if err != nil {
 		return err
 	}
@@ -168,6 +168,12 @@ func (e *LabEndpoint) release(ctx context.Context) error {
 		return ErrNotReady
 	}
 	return nil
+}
+
+func (e *LabEndpoint) exchange(ctx context.Context, id record.UUID, m any) (any, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*e.client.replyTimeout)
+	defer cancel()
+	return e.client.carrier.lab.exchange(ctx, e.link, id, m)
 }
 
 // Lost ends the endpoint because the client may hold an answer that it never

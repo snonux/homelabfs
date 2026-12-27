@@ -55,7 +55,7 @@ report() {
 cd "$(dirname "$0")/../.."
 packages
 bin=$(go env GOPATH)/bin
-export PATH=$PATH:$bin
+export PATH=$bin:$PATH
 go_tools
 report
-echo "Add to PATH: $bin"
+echo "Put this first in PATH: $bin"
