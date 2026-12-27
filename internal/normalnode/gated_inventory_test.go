@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 func TestGatedCatchUpInventory(t *testing.T) {
@@ -85,5 +86,37 @@ func TestGatedInventoryBinding(t *testing.T) {
 		if _, err := n.bindGatedInventory(cfg); err == nil {
 			t.Fatal("mixed evidence or trim admitted")
 		}
+	}
+}
+
+// The producer over the catch-up's copies looks for earlier data as the client path does:
+// it takes the journals' root, refuses other journals, and A waits for every node's word.
+func TestGatedProducerLooksForEarlierData(t *testing.T) {
+	c, _, ofC := written(t, 9833)
+	n := c.hosts[roleC]
+	look := func(js Journals) error {
+		n.earlier, n.journal, n.repl.earlier = earlierFinding{}, nil, nil
+		return n.takeJournal(ReplicationConfig{Checkpoints: &CheckpointOptions{FromCatchUp: true}, Roles: &RoleConfig{Journals: js}})
+	}
+	if err := look(NewSharedJournals(diskWith(t, ofC), segment.OriginLimits{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.repl.Install(another(c.authority)); !errors.Is(err, ErrEarlierData) {
+		t.Fatalf("over data: %v", err)
+	}
+	if err := look(SegmentJournals{Backend: diskWith(t, ofC)}); err == nil || n.repl.earlier != nil {
+		t.Fatalf("took journals that it cannot share: %v", err)
+	}
+	if err := n.takeJournal(ReplicationConfig{Checkpoints: &CheckpointOptions{}}); err != nil || n.repl.earlier != nil {
+		t.Fatalf("a producer with other evidence looks: %v", err)
+	}
+
+	a := newPartnerWorld(t).nodes[roleA].r
+	if absent, silent := a.unconfirmed(); len(absent)+len(silent) != 0 {
+		t.Fatalf("waits without the look: %v %v", absent, silent)
+	}
+	a.earlier = func(context.Context, record.NormalAuthority) error { return nil }
+	if absent, silent := a.unconfirmed(); len(absent)+len(silent) != roles {
+		t.Fatalf("does not wait for every node: %v %v", absent, silent)
 	}
 }

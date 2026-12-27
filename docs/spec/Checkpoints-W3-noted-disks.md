@@ -9,10 +9,11 @@ reviewed**, and the repair stays for disposable data only.
 > **Summary (not normative; the text below decides).** What: the one rule by which
 > `journal-repair-tail` cuts a half frame, and why every other disk is refused.
 > When: before a change to the scan, the notes of a loss, the birth record or the plan.
-> Sections: the rule; the table of what a disk can hold; the loss without a trace (five
+> Sections: the rule; the table of what a disk can hold; the loss without a trace (six
 > cases for the owner, the note of the ends, the price); the birth record; the places
 > that learn of a loss or of damage
-> (one table, checked against the program text); the checks.
+> (one table, checked against the program text); the checks; the runs on FreeBSD's ZFS
+> (results, how to repeat them).
 
 ## The rule
 
@@ -165,7 +166,10 @@ same list):
    ends is there, the disk looks clean. A copy that stays closed with no command to
    help (a last file of other content, above) tempts a person to.
 
-None of this was tried on FreeBSD's ZFS.
+On FreeBSD's ZFS only this was tried, in test VMs: power cuts on a disk that keeps
+every flush, and a journal alone that was rolled back, cloned, sent or copied. The other
+cases were not, and nothing was tried on the disks of this node.
+[What was tried](#on-freebsds-zfs), 2026-12-27.
 
 Closed by the birth record, and no loss without a trace any more: an older version of
 the program that ran on the disk (it takes lost frames back and writes nothing, before
@@ -175,8 +179,8 @@ the journal made file by file (`cp -a`, `rsync`, `tar`, a restore from a backup;
 The last is closed by the time at which the file `born` last changed, which no such
 tool can set. That time is compared as the file system gives it, so whole seconds
 (ext4 with small inodes) fit as nanoseconds do. *Tried by the reviewer on tmpfs, ext4,*
-*btrfs and ZFS 2.2 on Linux (`REVIEW-cl5-8.md`); not on FreeBSD's ZFS, which is due*
-*before the tool is used on anything.*
+*btrfs and ZFS 2.2 on Linux (`REVIEW-cl5-8.md`), and with `cp -a` and `tar` on ZFS of*
+*FreeBSD 15.1 in a VM ([below](#on-freebsds-zfs)).*
 
 **Earlier builds of this branch** (V4): none was released or ran on a lab disk. A
 disk that one of them began has a record without the file `since` and is refused
@@ -408,14 +412,15 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
 - The note of the ends: `TestCl5TheEndsOfAllJournalsAreNotedAndCompared`,
   `TestCl5TheEndsAndAnErrorThatIsNotTheDisks`, `TestCl5TheNoteOfTheEndsIsOneFile`
   (`daemoncli`), `TestRcl7S1_*`, `TestRcl8S1_*` both ways and `TestRway1PutBackByHand`
-  with the real daemons. Not tested: a real `zfs rollback`, and a real kill of the
-  process between the look and the first frame.
+  with the real daemons. A real `zfs rollback`, clone and send: `TestCl5OnRealZFS`, by hand
+  on a dataset. Not tested: a real kill of the process between the look and the first frame.
 - The ninth review (`TestRcl9*`): W1 to W4 and X1 to X4 in the reviewer's form, with
   the guards `TestRcl9EveryLossBeforeEveryEnd`, `TestRcl9NoLossBeforeAnyEnd` and
   `TestRcl9TheNoteFollowsTheDaemon`; `TestCl5TheEndsAndAFrameThatDoesNotRead` (X3 at a
   frame), `TestCl5ANoteThatCannotBeTakenAwayEndsTheStart` (X1), and
   `TestCl5ThePlanAndTheSpecNameTheSameLosses` (the list, word for word in both).
-  X2 needs the right to mount ext4 and btrfs images and is skipped without.
+  X2 needs the right to mount ext4 and btrfs images and is skipped without; on ZFS
+  `tools/lab/cl5_cuts.py` cuts the power there.
 - An honest power cut is no damage: `TestCl5APowerCutAtEveryByteOfACopyIsNoDamage`
   (`receiver`: every byte of a cut frame and of a cut seal, with the node's own journals
   known and not, two starts), `TestRcl7EveryCutOfAnOwnJournalIsNoDamage` (`normalnode`),
@@ -429,3 +434,79 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
 - The time of `born`: `TestCl5TheScanReadsTheBirthRecord`,
   `TestCl5BirthRecordsThatDoNotCount` (`tornwitness`), and the real start in
   `TestCl5TheFirstStartMakesTheBirthRecord`.
+
+## On FreeBSD's ZFS
+
+What copies, rollbacks and power cuts do to these records on real ZFS, 2026-12-27. **All of it
+ran in emulated FreeBSD 15.1 VMs in the cloud (ZFS 2.4.2), not on the lab's disks.** The tool
+stays for disposable data until the owner accepts its six named losses in writing.
+
+### Results
+
+| What was asked | Answer |
+|---|---|
+| S1: the journal alone rolled back, cloned or sent and received, after a clean stop | Refused, with the trace. |
+| The same after a kill (played by taking the note away) | Planned: loss 3, as named. |
+| Rolled back to before the last start; the dataset not mounted | Refused. |
+| S3: copied with `cp -a` or `tar` | Refused, by the file number of `born` or by its change time. |
+| Z1: the power goes in the first seconds after the birth record | The disk is refused for good, and the refusal names it. Behind those seconds no cut did this. |
+| X2: a note that names a frame nobody had synced yet | Wherever the note was there, so was the frame that it names. Without the sync in `noteEnds` 8 of 11 cuts within that step were red, so the test can tell. |
+| Cuts anywhere in a run of three daemons: starts, writes, stops, repairs | 57 cuts, half of each kind, none red: 50 disks were repaired, 4 had nothing to repair (cut in the first start), 3 were refused by Z1. All started again and delivered. No frame and no repair that had been reported as done was lost. |
+| What ZFS leaves of a frame that was cut while it was written | No file, an empty one, or its first 128 or 256 KiB, which is whole records of the file; never zeros. |
+| A whole repair of such ends, and of half a frame and half a seal made by hand | Done at the first try, also in the 10 cuts that fell into a repair. |
+
+Half a frame is rare on ZFS: a write of a frame larger than a record must meet the end of a
+transaction group. So one run had `zpool sync` going all the time, and it was cut just before
+the sync of a frame (`--storm`, `--before-sync`): 3 half frames and 2 empty ones in 42 cuts.
+The 3 and one of the empty ones were then repaired; the other was only looked at. Half a seal was never left: it is 80 bytes long.
+A daemon that lost its power leaves its admin socket, and its next start is refused until that
+file is removed ([Administration](Administration.md)); that is known and costs the disk nothing.
+
+### Copies and rollbacks
+
+`TestCl5OnRealZFS` (`internal/daemoncli/cl5_zfs_test.go`) needs a dataset for itself, as root.
+It makes everything below that one and removes it again. About 80 s in an emulated VM.
+
+```text
+GOOS=freebsd CGO_ENABLED=0 go test -c -o daemoncli.test ./internal/daemoncli
+zfs create -o mountpoint=/cl5z POOL/cl5
+HFS_CL5_ZFS=POOL/cl5 ./daemoncli.test -test.run '^TestCl5OnRealZFS$' -test.v
+```
+
+### Power cuts
+
+One run of three real daemons is recorded with every write and every flush of its disk (QEMU's
+`blklogwrites`). Any number of power cuts is then taken from that one record, each at one entry:
+
+- `kept`: the disk kept every write before the cut;
+- `dropped`: it kept what the last flush covers, and of each later write nothing, all of it or
+  its first sectors.
+
+The run writes a mark to a raw partition of the same disk before and after each step, so a cut
+knows what the program had already reported as done. The two halves of the test, and the five
+things that must hold, are in `internal/daemoncli/cl5_cut_disk_test.go`; the disks are built by
+`tools/lab/disk_log.py`, which has its own unit tests.
+
+```text
+tools/cloud/vm.sh make freebsd n0 2401 && tools/cloud/vm.sh make freebsd n1 2411
+python3 tools/lab/cl5_cuts.py prepare n0 n1
+python3 tools/lab/cl5_cuts.py record n0 --run r1
+python3 tools/lab/cl5_cuts.py look n0 n1 --run r1 --cuts 60 --seed 2
+```
+
+`record` takes 2 to 3 minutes. A cut takes 10 s to 2 minutes, since the VM is emulated. The
+same `--seed` takes the same cuts. A red cut keeps its disk and all that the test said in
+`~/hfs-cl5-cuts`; `one VM ENTRY kept|dropped --run r1` does it again. For another record stop
+the VM (`vm.sh stop`) and `prepare` it again. Every normal suite runs both halves behind each
+other, without a cut between them.
+
+### What this does not show
+
+- A disk or a host that reports a flush and does not do it (loss 1 above).
+- Journal and control directory set back together, a pool rewound at its import, or the disk of
+  a VM set back by its host (the rest of loss 3); losses 2, 4, 5 and 6.
+- A pool of several disks or with a log device, and a control directory in another pool than
+  the journal.
+- The record is a little softer than a disk: a write in flight at the cut is missing from it,
+  and one that was completed while a flush ran counts as covered by that flush.
+- Within a write only its first sectors are kept, never a later part alone.

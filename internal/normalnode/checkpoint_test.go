@@ -1109,3 +1109,65 @@ func TestCheckpointCloseGivesTheStoreBack(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// While a barrier holds the gate the loop's turn publishes nothing, whatever is new: the
+// storage snapshots of the set must find the checkpoint of its CUT. It opens nothing either.
+func TestCheckpointLoopStandsStillUnderABarrier(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	if err := c.gate.Close(t.Context(), c.id); err != nil {
+		t.Fatal(err)
+	}
+	c.pass()
+	if _, ok := c.current("held"); ok {
+		t.Fatal("the loop published under a barrier")
+	}
+	if !c.a.snapshot.held(holdBarrier) || c.a.snapshot.held(holdCheckpoint) {
+		t.Fatalf("holds %v", c.a.SnapshotHolds())
+	}
+	if err := c.gate.Open(t.Context(), c.id); err != nil {
+		t.Fatal(err)
+	}
+	c.pass()
+	if m, ok := c.current("released"); !ok || m.Cut.Slot.Serial != 2 {
+		t.Fatalf("after the barrier: %v %v", m.Cut, ok)
+	}
+}
+
+// The loop tells the end of every pass. A failure that wrote makes the next pause
+// longer, since each try may leave a file; one that wrote nothing does not.
+func TestCheckpointLoopReports(t *testing.T) {
+	for _, wrote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("wrote=%v", wrote), func(t *testing.T) {
+			c := newCheckpointWorld(t)
+			broken, told := errors.New("broken"), make(chan error, 64)
+			o := c.p.o
+			o.Interval, o.Report = 5*time.Millisecond, func(err error) { told <- err }
+			p, err := newCheckpointer(c.a, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var passes []time.Time
+			p.turn = func(context.Context) error {
+				passes = append(passes, time.Now())
+				if len(passes) > 5 {
+					return nil
+				}
+				p.wrote = wrote
+				return broken
+			}
+			go p.run(p.ctx)
+			for i := range 6 {
+				if err := <-told; !errors.Is(err, broken) && i < 5 || err != nil && i == 5 {
+					t.Fatalf("pass %d told %v", i, err)
+				}
+			}
+			if err := p.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if pause := passes[5].Sub(passes[4]); wrote && pause < 32*o.Interval {
+				t.Fatalf("the pause after five failures that wrote was %v", pause)
+			}
+		})
+	}
+}
