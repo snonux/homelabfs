@@ -57,6 +57,9 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 // The proof of a publication names a grant, not the storage afterimages
 // in the claim. Rebuild them at the actual predecessor's next position,
 // including the candidate of a declined write, and check the stage digest.
+// This protects a claim that comes from elsewhere. One that ReplicaSuffix
+// derived here has its operation from this same grant and this same code; there
+// the exact grant and the revisions in its redo bind the content.
 func checkPublishedRedo(ctx context.Context, before storage.Image, c logicalview.Claim, frames verify.Frames) error {
 	r, err := record.DecodeNormal(c.Evidence.Result)
 	if err != nil {

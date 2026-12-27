@@ -289,8 +289,10 @@ func TestStagePieceFillsTheMessage(t *testing.T) {
 	if n, err := stagePieceBytes(transport.MaxMessage, header, c); err != nil || n != int(record.ClosureChunkSize) {
 		t.Fatal(n, err)
 	}
-	if n, err := stagePieceBytes(transport.HeaderSize+200, header, c); err == nil {
-		t.Fatalf("%d bytes in a message without room", n)
+	for _, limit := range []uint32{transport.HeaderSize + 200, minStagePiece} {
+		if n, err := stagePieceBytes(limit, header, c); err == nil {
+			t.Fatalf("%d bytes in a message of %d", n, limit)
+		}
 	}
 }
 

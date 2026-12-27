@@ -9,7 +9,7 @@ import (
 
 // toldPublished is the newest cut of which A itself told this node that it is
 // published: in the manifest of the READY session between them, or as the
-// answer to a write of this node. It is nil if A said that there is none.
+// answer to a write of this node. It is nil if A named none.
 //
 // It does not come from any copied journal, which shows what A selected and
 // not what A published. It may be older than A's newest cut by now, never

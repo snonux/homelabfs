@@ -306,6 +306,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"slot_holder.go closure.repeat: published.again",
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
+		"a replica: how far A's view shows, in A's session manifest": {
+			"coverage.go closure.shownCut: view.Frontiers",
+		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",

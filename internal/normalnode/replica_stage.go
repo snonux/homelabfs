@@ -3,10 +3,8 @@ package normalnode
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
@@ -43,16 +41,13 @@ func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 	if err != nil || m.Predecessor == nil {
 		return h, m, err
 	}
-	// The store keeps the current checkpoint's predecessor. Without it this
-	// holder serves the checkpoint alone, to a replica that has the other.
-	prev, err := readDiskFile(ctx, b, dir+"/manifest-"+hex.EncodeToString(m.Predecessor[:]), record.MaxFrame)
-	if errors.Is(err, fs.ErrNotExist) {
-		return h, m, nil
+	// The store keeps the current checkpoint's predecessor, for a replica that
+	// missed it. If it is gone or damaged, this checkpoint is whole all the
+	// same and is served without it.
+	if prev, err := readDiskFile(ctx, b, dir+"/manifest-"+hex.EncodeToString(m.Predecessor[:]), record.MaxFrame); err == nil {
+		_ = h.KeepPredecessor(prev) // refuses other bytes and then keeps none
 	}
-	if err != nil {
-		return nil, m, err
-	}
-	return h, m, h.KeepPredecessor(prev)
+	return h, m, nil
 }
 
 // CURRENT or the installed pointer already selected d. A second valid

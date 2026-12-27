@@ -116,7 +116,7 @@ func TestConfirm4m5HolderCapacityBoundToAuthority(t *testing.T) {
 		{replicaCapacity{authority: m.Authority, digest: record.Hash{3}}, receiver.StageOK},
 	} {
 		c.roles.runs.capacity = tc.capacity
-		got := tr.holdStage(req)
+		got := tr.holdStage(t.Context(), req)
 		if len(got) != 1 || got[0].Code != tc.want || (len(got[0].Data) > 0) != (tc.want == receiver.StageOK) {
 			t.Fatalf("unexpected result for capacity %+v", tc.capacity)
 		}

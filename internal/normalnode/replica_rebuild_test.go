@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -222,7 +223,11 @@ func TestRebuildReplicaRefusesAShortCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	suffix, err := w.c.suffixBehind(hash, m.Cut, 8, h)
+	through, err := w.b.publishedBehind(hash, m.Cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix, err := fsservice.ReplicaSuffix(m.Cut, through, 8, h)
 	if err != nil {
 		t.Fatal(err) // the certificates are in A's journal
 	}
@@ -284,6 +289,16 @@ func TestStageHolderServesOnlyTheNamedPredecessor(t *testing.T) {
 	}
 	if err := first.KeepPredecessor(raw); err == nil {
 		t.Fatal("a first checkpoint took a predecessor")
+	}
+	current, err := receiver.FetchManifest(t.Context(), h, h.Checkpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.KeepPredecessor(current); err == nil {
+		t.Fatal("took a manifest that is not the named predecessor")
+	}
+	if got, err := receiver.FetchManifest(t.Context(), h, first.Checkpoint()); err != nil || !bytes.Equal(got, raw) {
+		t.Fatal("a refused manifest replaced the predecessor", err)
 	}
 	without := &withoutManifest{h, first.Checkpoint()}
 	empty := newStoreDisk(t, vfs.Config{})
@@ -368,4 +383,30 @@ func (w *rebuildWorld) closureImage() storage.Image {
 		w.t.Fatal(err)
 	}
 	return state.Versions[0].Images[0].Image
+}
+
+// A replica that has the predecessor's stage asks nobody for it.
+func TestPredecessorFromThisDisk(t *testing.T) {
+	w := newRebuildWorld(t, 6810)
+	w.meets()
+	w.catchesUp()
+	_, first, _, err := receiver.InstalledManifest(t.Context(), w.own, w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := record.ClosureCheckpointDigest(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := first
+	next.Predecessor = &d
+	got, err := predecessorOf(t.Context(), w.own, w.authority, next, nil)
+	if err != nil || got == nil || !reflect.DeepEqual(*got, first) {
+		t.Fatal(got, err)
+	}
+	if _, err := predecessorOf(t.Context(), newStoreDisk(t, vfs.Config{}), w.authority, next, nil); !errors.Is(err, errNeedPredecessor) {
+		t.Fatal(err)
+	}
+	w.c.self = w.authority.Sequencer
+	w.refuses("no replica of another node", ErrNotReady)
 }

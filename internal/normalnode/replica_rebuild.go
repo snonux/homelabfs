@@ -45,11 +45,16 @@ func (c *CatchUp) rebuildReplica(ctx context.Context, settings logicalview.Confi
 	if err != nil {
 		return nil, err
 	}
+	through, err := c.repl.publishedBehind(hash, m.Cut)
+	if err != nil {
+		return nil, err
+	}
+	// After A's word, so that B's receipts for all that it covers are there.
 	history, err := newReplicaHistory(ctx, round.receiver.Copy, round.own, c.repl.receiptsGiven(hash))
 	if err != nil {
 		return nil, err
 	}
-	suffix, err := c.suffixBehind(hash, m.Cut, settings.Limits.Claims, history)
+	suffix, err := fsservice.ReplicaSuffix(m.Cut, through, settings.Limits.Claims, history)
 	if err != nil {
 		return nil, errors.Join(err, history.failed)
 	}
@@ -62,19 +67,19 @@ func (c *CatchUp) rebuildReplica(ctx context.Context, settings logicalview.Confi
 	return s, nil
 }
 
-// suffixBehind goes from the checkpoint to the newest cut that A told this
-// node of. A cut older than the checkpoint, from an earlier session or
-// write, is no contradiction: A published the checkpoint's own cut too.
-func (c *CatchUp) suffixBehind(hash record.Hash, cut record.SelectedRef, limit int, h fsservice.ReplicaHistory) (logicalview.PublishedSuffix, error) {
-	told, err := c.repl.toldPublished(hash)
+// publishedBehind is the newest cut that A told this node of, or cut, that of
+// its checkpoint. A's word may be older than the checkpoint, from an earlier
+// session or write. That is no contradiction: A had published cut too.
+func (r *Replication) publishedBehind(hash record.Hash, cut record.SelectedRef) (record.SelectedRef, error) {
+	told, err := r.toldPublished(hash)
 	if err != nil {
-		return logicalview.PublishedSuffix{}, err
+		return record.SelectedRef{}, err
 	}
 	through, err := laterCut(&cut, told)
 	if err != nil {
-		return logicalview.PublishedSuffix{}, err
+		return record.SelectedRef{}, err
 	}
-	return fsservice.ReplicaSuffix(cut, *through, limit, h)
+	return *through, nil
 }
 
 func (c *CatchUp) installedPredecessor(ctx context.Context, a record.NormalAuthority, m record.ClosureCheckpoint) (*record.ClosureCheckpoint, error) {
