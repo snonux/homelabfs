@@ -11,33 +11,9 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/replication/origin"
-	"git.buetow.org/homelabfs/internal/vfs"
 )
-
-// Observe only C's decoded replies. Use the same carrier, sockets and
-// session as its writes. Leave the planner and request replies alone.
-func observeOrderedReads(t *testing.T, o *serveOptions) <-chan record.NormalControl {
-	t.Helper()
-	replies := make(chan record.NormalControl, 2)
-	o.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
-		if r.Client != nil || r.Carrier.Observe != nil {
-			t.Fatal("wanted a replica without an existing observer")
-		}
-		r.Carrier.Observe = func(c record.NormalControl) {
-			if _, ok := c.Payload.(record.ReadReply); ok {
-				select {
-				case replies <- c:
-				default:
-					t.Error("extra read reply")
-				}
-			}
-		}
-	}
-	return replies
-}
 
 func readOverOrderedSession(t *testing.T, e *evidenceCluster, ch <-chan record.NormalControl, old record.Launch, floor, want record.SelectedRef, data []byte) {
 	t.Helper()
@@ -81,7 +57,11 @@ func readOverOrderedSession(t *testing.T, e *evidenceCluster, ch <-chan record.N
 // empty file A must send the newer bytes and certificate over the wire.
 func TestOrderedSuccessorReadSession(t *testing.T) {
 	s, o, a, stream := orderedPublishedOrigin(t)
-	ch := observeOrderedReads(t, &o)
+	ch := make(chan record.NormalControl, 2)
+	o.orderedReadReplies = ch
+	if o.checkStart(s.configs[2]) == nil {
+		t.Fatal("observer admitted on ordinary ordered restart")
+	}
 	o.orderedPublished = true
 	s.startOne(2, o)
 	s.await("C rejoined", s.allReady)

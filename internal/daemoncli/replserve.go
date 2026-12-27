@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -51,12 +52,13 @@ type serveOptions struct {
 	versionGate bool
 	// orderLaunches enables local restart ordering from the first launch.
 	// restartPort selects the separate recovery listener on ordered launches.
-	formationDir     string // explicit first-start exchange only
-	orderLaunches    bool
-	restartPort      int
-	orderedRequests  bool                        // internal requests on fresh unmounted test replicas only
-	orderedPublished bool                        // in-process successor of one ordered test origin
-	activations      normalnode.ActivationReader // in-process coordination fixture only
+	formationDir       string // explicit first-start exchange only
+	orderLaunches      bool
+	restartPort        int
+	orderedRequests    bool                        // internal requests on fresh unmounted test replicas only
+	orderedReadReplies chan<- record.NormalControl // optional test observer on the unmounted successor
+	orderedPublished   bool                        // in-process successor of one ordered test origin
+	activations        normalnode.ActivationReader // in-process coordination fixture only
 	// Test substitute for the kernel boot ID on ordered launches only.
 	replicaBoot func() string
 	// etcdWatch is the pause between two rounds of the etcd watch
@@ -220,6 +222,9 @@ func (opts *serveOptions) checkStart(c Config) error {
 	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
 		return errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
+	if opts.orderedReadReplies != nil && !opts.orderedPublished {
+		return errors.New("ordered read observation requires the in-process published successor")
+	}
 	if opts.orderedPublished && (!opts.restart || opts.restartPort == 0 || !c.AllOriginPromises || opts.activations == nil || opts.grants == nil) {
 		return errors.New("published restart requires in-process ordered coordination")
 	}
@@ -322,6 +327,16 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 		r.Roles.ExactRequests = true
 		r.Roles.OrderedRequestSpace = s.journal.Space
 		r.Carrier.Planner = normalnode.InternalPlanner(volume, r.Roles.PermissionView)
+	}
+	if ch := s.opts.orderedReadReplies; ch != nil && s.opts.orderedPublished {
+		r.Carrier.Observe = func(reply record.NormalControl) {
+			if _, ok := reply.Payload.(record.ReadReply); ok {
+				select {
+				case ch <- reply:
+				default: // a test observer can never hold the session worker
+				}
+			}
+		}
 	}
 	if r.Client != nil {
 		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
