@@ -245,6 +245,11 @@ while [ ! -e /tmp/go ]; do sleep 1; done
 echo lost | dd conv=notrunc,fsync >&3 2>/tmp/err; echo "exit $?" >>/tmp/err; mv /tmp/err /tmp/result'''
 
 
+def io_error(said):
+    """Whether OPEN_FILE's write ended with EIO, in the words of either C library."""
+    return said.splitlines()[-1:] == ['exit 1'] and ('Input/output error' in said or 'I/O error' in said)
+
+
 def k01_daemon_killed(c):
     first = pods.start(c.lab, 'k01', W1, ['rwo-a'], pods.IDLE)
     before = c.generations(W1, c.rwo_a)
@@ -253,7 +258,7 @@ def k01_daemon_killed(c):
     c.kill_daemon(W1, c.rwo_a)
     pods.execute(c.lab, 'k01', 'touch /tmp/go')
     said = until('the write has an answer', lambda: pods.execute(c.lab, 'k01', 'cat /tmp/result').stdout, 300)
-    c.want('the open file gets an I/O error', 'I/O error' in said and 'exit 0' not in said, said.strip())
+    c.want('the open file gets an I/O error', io_error(said), said.strip())
     uid = pods.create(c.lab, 'k01-2', W1, ['rwo-a'])
     c.refused('a second pod while it refuses', uid, c.rwo_a, 'Unavailable', 'not-ready')
     c.not_started('while it refuses', 'k01-2')

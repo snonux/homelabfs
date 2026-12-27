@@ -167,6 +167,11 @@ class Read(Offline):
         with mock.patch.object(self.lab, 'ssh', side_effect=lambda vm, command, check=True: 'a\n' if 'list-units' in command else done('1\n2\n')), self.assertRaises(csi_lab.TwoDrivers):
             self.lab.driver_unit('csi-w1')
 
+    def test_the_open_files_error(self):
+        for said, good in (("dd: error writing 'standard output': Input/output error\n0+1 records in\nexit 1\n", True), ('dd: I/O error\nexit 1\n', True), ('0+1 records in\nexit 0\n', False),
+                           ('dd: Stale file handle\nexit 1\n', False), ('dd: Input/output error\n', False), ('', False)):
+            self.assertEqual(cases.io_error(said), good, said)
+
     def test_the_log_after_a_size(self):
         with mock.patch.object(csi_lab, 'run', side_effect=lambda argv, *a: subprocess.run(['sh', '-c', argv[-1]], capture_output=True, text=True, check=True).stdout):
             v = csi_lab.Volume('x', 'u', 'w', 1, 2)
