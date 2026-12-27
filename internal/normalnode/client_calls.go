@@ -81,7 +81,13 @@ func (c *Client) send(call clientCall, seen *namedObjects) fsapi.Result {
 	return c.sendID(call, seen, record.RequestID{})
 }
 
+// sendID sends the call again while A's gate is closed. A number goes with it: A knows
+// operations only, and the ones before had no effect.
 func (c *Client) sendID(call clientCall, seen *namedObjects, id record.RequestID) fsapi.Result {
+	return c.throughGate(fsapi.Busy, func() fsapi.Result { return c.sendOnce(call, seen, id) })
+}
+
+func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.RequestID) fsapi.Result {
 	if c.ctx.Err() != nil {
 		return fsapi.Result{Code: fsapi.Unavailable} // closed before it was sent
 	}

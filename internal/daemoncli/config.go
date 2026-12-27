@@ -105,7 +105,8 @@ type Config struct {
 	AllOriginSnapshotSigner string `json:"all_origin_snapshot_signer,omitempty"`
 	// AllOriginSnapshotCheckpoints gives the barrier what it captures (9b5): while
 	// this node is A it publishes closure checkpoints with admission closed, over
-	// the copies of AllOriginRetention, and A plans class 2 requests; needs
+	// the copies of AllOriginRetention. With AllOriginClientIO a client's write waits a
+	// moment meanwhile; without it nothing in the daemon writes. Needs
 	// AllOriginSnapshotHolder and AllOriginRetention. Every node of the cluster sets
 	// it, or none. Absent, every barrier request is refused.
 	AllOriginSnapshotCheckpoints bool `json:"all_origin_snapshot_checkpoints,omitempty"`
