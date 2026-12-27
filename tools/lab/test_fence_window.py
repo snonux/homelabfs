@@ -127,6 +127,7 @@ elif me == 'ps':
                 except OSError: pass
     else:
         p = a[a.index('-p') + 1]
+        if cols == ['args=']: time.sleep(float(rd('args-slow', '0')))
         if not alive(p): sys.exit(1)
         st = open('/proc/%%s/stat' %% p).read().rsplit(')', 1)[1].split()[0]
         print({'args=': lambda: args(p), 'lstart=': lambda: 'Thu Dec 24 10:00:%%02d 2026' %% (int(p) %% 60), 'wchan=': lambda: 'kqread',
@@ -393,6 +394,13 @@ class HostScript(Lab):
             self.assertIn(want, out)
         self.assertEqual(before, sorted(str(p) for p in (self.t / 'root').rglob('*')))
         self.assertEqual(self.calls(), [])
+
+    def test_a_slow_ps_still_sees_pwait(self):
+        """On a machine under load the probe's child was gone before ps looked at its pwait."""
+        write(self.t / 'args-slow', '2.5')
+        out = self.ok(self.host('facts'))
+        self.assertRegex(out, r'OK pwait command line: pwait -v [0-9]+\n')
+        self.assertIn('OK pwait -v output', out)
 
     def test_each_wrong_fact_is_bad(self):
         lab = self.t / 'root/zroot/bhyve/homelabfs-lab'

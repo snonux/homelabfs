@@ -4,7 +4,8 @@
 # may use 4 GB where systemd can limit it: one that ran away once took 62 GB and the suite
 # with it. LIMIT is the seconds for one test (600): a machine with few cores needs more, since
 # test_nfs7_way_out.Sweep starts as many parts at once as there are CPUs. Prints the red ones
-# with their last lines, then the count; exit 0 without a red one.
+# with their last lines, then the count; the whole output of a red one is in the logs' folder,
+# NAME.whole. Exit 0 without a red one.
 set -u
 cd "$(dirname "$0")/../lab" || exit 2
 [ $# -gt 0 ] || mapfile -t mods < <(ls test_*.py)
@@ -26,8 +27,9 @@ one() {
 	out=$($CAP timeout "$LIMIT" python3 -c 'import signal,subprocess,sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 p = subprocess.run([sys.executable, "-m", "unittest", sys.argv[1]], capture_output=True, text=True)
+if p.returncode: open(sys.argv[2], "w").write(p.stdout + p.stderr)
 print("\n".join(p.stderr.strip().splitlines()[-25:])[:3000])
-sys.exit(p.returncode)' "$1" 2>&1)
+sys.exit(p.returncode)' "$1" "$L/$1.whole" 2>&1)
 	rc=$?
 	if [ $rc = 0 ]; then echo "ok $1"; else echo "BAD $rc $1"; echo "$out" | tail -15; fi
 }

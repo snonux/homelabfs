@@ -225,19 +225,23 @@ timing() {
 }
 real_dir() { check "$1 type and owner" 'Directory 0' "$(stat -f '%HT %u' "$1" 2>&1)"; }
 
+# The child ends when pwait has been looked at, not after a fixed time: on a busy host it was
+# gone before the second ps, which then showed nothing. Without the word it ends after a minute.
 probe_pwait() {
-	(sleep 2; exit 1) </dev/null &
+	d=$(mktemp -d) || refuse mktemp
+	(i=0; while [ ! -e "$d/seen" ] && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; exit 1) </dev/null &
 	child=$!
-	out=$(mktemp) || refuse mktemp
-	pwait -v "$child" </dev/null >"$out" 2>&1 &
+	pwait -v "$child" </dev/null >"$d/out" 2>&1 &
 	waiter=$!
 	sleep 1
 	check 'pwait wchan' kqread "$(ps -p "$waiter" -o wchan= | tr -d ' ')"
 	check 'pwait command line' "pwait -v $child" "$(ps -ww -p "$waiter" -o args=)"
+	: >"$d/seen"
 	wait "$waiter" || true
-	check 'pwait -v output' "$child: exited with status 1." "$(cat "$out")"
-	rm -f "$out"
+	check 'pwait -v output' "$child: exited with status 1." "$(cat "$d/out")"
 	wait "$child" || true
+	rm -f "$d/out" "$d/seen"
+	rmdir "$d"
 }
 # The detached child must not hold the lock once lockf has returned.
 probe_lockf() {
