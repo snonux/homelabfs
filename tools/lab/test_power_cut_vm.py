@@ -65,6 +65,51 @@ case $c in
 *) eval "$c" ;;
 esac
 """
+# hfs-powercut in the guest of the start cases, which run a real daemon there: this one says
+# what that would say, and the shell, `plan-start`, `record` and `judge-start` are the real ones.
+# $T/lost: the case whose cut takes acknowledged commands; the counter-test (6) always does.
+START_TOOL = r"""#!/usr/bin/env python3
+import json, os, sys, time
+t = os.environ['T']
+r = json.load(open(sys.argv[3]))
+job, control = r['jobs']
+c = job['start']['case']
+with open(t + '/start-calls', 'a') as f:
+    print(sys.argv[1], c, r['number'], job['dir'].split('/pc-power-cut')[1].split('/', 1)[1], file=f)
+def space(name, marker, number):
+    return {'id': name, 'marker': marker, 'number': number, 'progress': True, 'files': 9, 'bytes': 900}
+def look(last, *spaces):
+    return {'last': last, 'reuse': '', 'first': 1, 'spaces': [space('bare', '', 0), *spaces]}
+def step(journal, after, said=()):
+    return {'journal': journal, 'trim': False, 'error': '', 'served': True, 'swept': True, 'said': list(said), 'taken': '', 'after': after}
+if sys.argv[1] == 'init':
+    os.makedirs(job['dir'], exist_ok=True)
+elif sys.argv[1] == 'write':
+    for n in range(control['min_acks']):
+        print('A control.0', n + 1)
+    sys.stdout.flush()
+    while sys.stdin.readline().strip() != 'G':
+        pass
+    for line in ('W old starting new', 'W old last new', *('A old %d' % (n + 1) for n in range(5)), 'P old ' + job['point']):
+        print(line)
+    sys.stdout.flush()
+    time.sleep(600)
+elif sys.argv[1] == 'verify':
+    acks = json.load(open(sys.argv[5]))['count']
+    lost = c == 6 or os.path.exists(t + '/lost') and open(t + '/lost').read() == str(c)
+    base = {'error': '', 'reused': False, 'fallback': '', 'block': None, 'unverified': 0, 'tail': None, 'zeros': None, 'journal': None,
+            'unmeasured': '', 'streams': None}
+    old, new = space('old', 'STOPPED', 2), space('new', 'RUNNING', 3)
+    cut = look('new', old, new)
+    said = ['ERROR the journal has lost its end workspace=new error="the journal does not have all that this workspace knows: operation 9"']
+    steps = [step('older', look('older', old, new, space('older', 'STOPPED', 4)), said) for _ in range(2)] + [step('cut', look('next', space('next', 'STOPPED', 5)))]
+    n = acks['old']
+    print(json.dumps([
+        dict(base, job='old', outcome='lost' if lost else 'ok', logged=n, at=n - 3 if lost else n, start={'cut': cut, 'since': 2, 'steps': steps}),
+        dict(base, job='control', outcome='ok', logged=0, at=0, streams=[{'key': 'control.0', 'logged': acks['control.0'], 'whole': 3, 'rest': 0, 'prefix': False, 'missing': False}])]))
+else:
+    sys.exit('unexpected ' + sys.argv[1])
+"""
 # What TestZFSFull prints when half a frame refuses the start, and when it starts.
 TORN = '    undo_zfs_test.go:180: incomplete journal tail segments/s/1.open.hfj at 5000 of 9000\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
 OPENS = '    undo_zfs_test.go:187: the journal opens with %d records\n'
@@ -225,6 +270,68 @@ class VM(unittest.TestCase):
         self.env['HFS_POWERCUT_VM_WAIT'] = '15'
         self.drive('--last', '1', 'zfsfull')
         self.assertEqual(len((self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()), 2)
+
+    def starts(self, lost=''):
+        write(self.t / 'tool', START_TOOL)
+        write(self.t / 'guest/ifconfig', pc.IFCONFIG)
+        write(self.t / 'bin/homelabfs.freebsd', 'fake')
+        if lost:
+            write(self.t / 'lost', lost)
+
+    def calls(self, name):
+        return (self.t / name).read_text().splitlines()
+
+    def test_the_start_cases(self):
+        self.starts()
+        out = self.drive('--last', '2', 'start-counter', 'start-2')
+        self.assertIn('NOT the lab', out)
+        self.assertLess(out.index('start case 6'), out.index('start case 2'))
+        verdict = (self.t / 'e/verdict.txt').read_text()
+        # Two rounds are too few, and that is no reason to stop. The counter-test has one round.
+        for want in ('INCONCLUSIVE start-2', '2 rounds count, 8 needed', 'PASS start-6', 'the judge said FAIL of this round', 'INCONCLUSIVE all start cases'):
+            self.assertIn(want, verdict)
+        self.assertIn('all start cases', out)
+        self.assertRegex((self.t / 'e/state').read_text(), r'window started\n\d+ window passed\n$')
+        self.assertEqual(sorted(str(p.relative_to(self.t / 'e')) for p in (self.t / 'e').glob('start-*/*')), ['start-2/cut-01', 'start-2/cut-02', 'start-6/cut-01'])
+        self.assertEqual(self.calls('start-calls'), [a + ' ' + b for b in ('6 1 starts/c6/v', '2 1 starts/c2/v', '2 2 starts/c2/v') for a in ('init', 'write', 'verify')])
+        # Round 2 goes on from what round 1 left: 5 commands, and 4 of the tool after the cut.
+        first, second = (json.loads((self.t / ('e/start-2/cut-0%d/round.json' % n)).read_text())['jobs'][0]['start']['past'] for n in (1, 2))
+        self.assertEqual(second, first + [{'mode': 'make', 'n': 5}, {'mode': 'change', 'n': 4}])
+        # One dataset for a case, and only that of the counter-test takes syncs for nothing.
+        zfs = [c.replace('hfsdata0/pc-%s/' % RUN, '') for c in self.calls('zfs-calls') if 'starts/' in c]
+        self.assertEqual(zfs, ['zfs create -p -o sync=disabled starts/c6', 'zfs set quota=none starts/c6', 'zfs snapshot starts/c6@r01',
+                               'zfs create -p -o sync=standard starts/c2', 'zfs set quota=none starts/c2', 'zfs snapshot starts/c2@r01',
+                               'zfs set quota=none starts/c2', 'zfs snapshot starts/c2@r02'])
+        self.assertEqual(self.calls('addresses'), ['lo0 10.254.254.1', 'lo0 10.254.254.2'])
+        self.assertIn('  homelabfs.freebsd\n', (self.t / 'e/plan.sha256sums').read_text())
+        cuts = [json.loads((self.t / ('e/start-2/cut-0%d/cut.json' % n)).read_text()) for n in (1, 2)]
+        self.assertNotEqual(cuts[0]['boot_before'], cuts[0]['boot_after'])
+        self.assertEqual(cuts[0]['boot_after'], cuts[1]['boot_before'])
+
+    def test_a_loss_in_a_start_case_ends_the_run(self):
+        self.starts(lost='2')
+        self.assertIn('STOP: FAIL', self.drive('--last', '3', 'start-2', 'start-3', want=1))
+        self.assertIn('5 acknowledged', (self.t / 'e/verdict.txt').read_text())
+        self.assertIn('window failed', (self.t / 'e/state').read_text())
+        self.assertEqual([p.name for p in (self.t / 'e').glob('start-*/*')], ['cut-01'])
+
+    def test_a_counter_test_that_loses_nothing_ends_the_run(self):
+        self.starts()
+        write(self.t / 'tool', START_TOOL.replace('lost = c == 6 or', 'lost ='))
+        self.assertIn('STOP: FAIL', self.drive('start-counter', 'start-2', want=1))
+        self.assertIn('FAIL start-6', (self.t / 'e/verdict.txt').read_text())
+        self.assertFalse((self.t / 'e/start-2').exists())
+
+    def test_what_the_start_cases_refuse(self):
+        self.assertIn('no homelabfs.freebsd', self.drive('start-1', want=2))
+        write(self.t / 'bin/homelabfs.freebsd', 'fake')
+        for args in (('--trim', 'start-1'), ('--daemon', 'start-1'), ('start-1', 'cuts'), ('start-1', 'zfsfull')):
+            self.assertIn('need a run of their own', self.drive(*args, want=2))
+        for args in (('start-1', 'start-1'), ('starts', 'start-counter')):
+            self.assertIn('named twice', self.drive(*args, want=2))
+        for case in ('start-0', 'start-6', 'start-', 'start'):
+            self.assertIn('REFUSED ' + case, self.drive(case, want=2))
+        self.assertFalse((self.t / 'e').exists())
 
     def test_refuses(self):
         for args in ((), ('cut',), ('--last', '0', 'cuts'), ('--last',)):

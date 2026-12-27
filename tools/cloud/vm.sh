@@ -11,7 +11,7 @@
 #   vm.sh list                           all VMs and whether they run
 #
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
-# second disk, data.img, 8 GB: FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
+# second disk, data.img, 8 GB (DATA=16G for another size): FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
 # share a private wire (multicast on the loopback), on it a VM has the address
 # 10.77.0.(PORT modulo 200 + 10). Without /dev/kvm they are emulated: they work, but a
 # result that depends on time does not count (docs/lab/Canary-rehearsal.md, "The two VMs").
@@ -110,7 +110,7 @@ make_vm() {
 	echo "$port" >"$dir/port"
 	ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/key"
 	qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/root.qcow2" 20G
-	truncate -s 8G "$dir/data.img"
+	truncate -s "${DATA:-8G}" "$dir/data.img"
 	seed "$dir" "$kind" "$name" "10.77.0.$((port % 200 + 10))"
 	echo "made $dir; next: vm.sh start $name"
 }
@@ -130,7 +130,7 @@ on_vm() {
 
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
-	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max) tries=300
+	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu max,avx2=off) tries=300
 	shift
 	port=$(cat "$dir/port")
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi
