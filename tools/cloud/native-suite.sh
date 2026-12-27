@@ -12,6 +12,8 @@
 # it into RUN.private. Each run leaves its dataset hfsdata0/ns-DATE-rN on every VM. The ports 2400 to
 # 2402 of 127.0.0.1 must be free for VMs that are not made yet. About 6 GB of memory. The VMs
 # run on afterwards (tools/cloud/vm.sh stop NAME). One run at a time: a second one is refused.
+# After a run that was killed hard its daemons and routes stay, and the next run stops at once:
+# then stop n0, n1 and n2.
 # HFS_NATIVE_SOON, HFS_NATIVE_HOLD, HFS_NATIVE_FRAMES as for the lab's driver.
 # Exit: 0 every part that was asked for held, 1 one failed, 4 one is inconclusive or did not run,
 # 2 refused, 3 all held but the undo in a VM failed, 130 interrupted.

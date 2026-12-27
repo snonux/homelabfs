@@ -26,6 +26,7 @@ import (
 //	note    anything else worth reading
 type Event struct {
 	T      time.Time `json:"t"`
+	Node   int       `json:"node"` // that wrote it
 	What   string    `json:"what"`
 	Name   string    `json:"name"`
 	PID    int       `json:"pid,omitempty"`
@@ -37,6 +38,7 @@ type Event struct {
 }
 
 func (g Guest) event(part string, e Event) error {
+	e.Node = g.Self
 	if e.T.IsZero() {
 		e.T = time.Now().UTC()
 	}

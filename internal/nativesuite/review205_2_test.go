@@ -25,9 +25,7 @@ func TestReview205SecondARecordOfAnotherNodeWithoutSeeds(t *testing.T) {
 func TestReview205SecondNobodyAskedTheFrozenDaemon(t *testing.T) {
 	s := goodPause()
 	paused, _ := s.p.Nodes[0].stage("paused")
-	if _, asked := s.p.Nodes[0].first(paused, func(Sample) bool { return true }); asked {
-		t.Fatal("the story changed")
-	}
+	s.p.Nodes[0].Samples = slices.DeleteFunc(s.p.Nodes[0].Samples, func(v Sample) bool { return paused.holds(v.T) })
 	review205Not(t, Held, "pause", s.p, goodServices())
 }
 

@@ -365,10 +365,10 @@ func (g Guest) Wait(ctx context.Context, part, want string) (string, error) {
 
 func (g Guest) holds(part, want string, s Sample, seeds []Seed) (bool, error) {
 	var peer int
-	switch {
-	case want == "delivered":
+	switch want {
+	case "delivered":
 		return s.delivered(g.Self, seeds), nil
-	case want == "ready" || want == "unready":
+	case "ready", "unready":
 		lines, err := readyLines(filepath.Join(g.partDir(part), "daemon.log"))
 		if err != nil {
 			return false, err

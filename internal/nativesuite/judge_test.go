@@ -28,7 +28,7 @@ func newStory(name string) *story {
 }
 
 func (s *story) event(n int, e Event) {
-	e.T = at(s.now)
+	e.T, e.Node = at(s.now), n
 	s.p.Nodes[n].Events = append(s.p.Nodes[n].Events, e)
 }
 
@@ -237,6 +237,8 @@ func goodPause() *story {
 	s.stage("paused")
 	s.end("signal", "daemon", "STOP", false, 0)
 	s.ready(false, 1, 2)
+	s.now += 5
+	s.p.Nodes[0].Samples = append(s.p.Nodes[0].Samples, Sample{T: at(s.now), Done: at(s.now + 3), Err: "timeout"})
 	s.stage("resumed")
 	s.good()
 	s.halt(0, 1, 2)

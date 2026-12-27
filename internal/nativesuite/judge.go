@@ -163,6 +163,9 @@ func (c *Check) processes(n int, r NodeRecord, over bool) {
 	if r.Damaged != "" {
 		c.unproven("%s: its record is damaged: %s", who, r.Damaged)
 	}
+	if slices.ContainsFunc(r.Events, func(e Event) bool { return e.Node != n }) {
+		c.unproven("%s: its record is another node's", who)
+	}
 	var open, killed []string // processes without an end yet, and those that got our SIGKILL
 	for _, e := range r.Events {
 		ours := slices.Contains(killed, e.Name)
@@ -512,22 +515,36 @@ func checkKill(c *Check) {
 	c.frames()
 }
 
+// frozen: the daemon of node n got our SIGSTOP in the stage, was asked while it stood,
+// and gave no answer. The socket of a frozen daemon takes a question, and the answer
+// comes once the daemon goes on: that is none of the frozen time.
+func (c *Check) frozen(n int, stage string) {
+	s, ok := c.span(n, stage)
+	if !ok {
+		return
+	}
+	r := c.Nodes[n]
+	stop := slices.IndexFunc(r.Events, func(e Event) bool {
+		return e.What == "signal" && e.Name == "daemon" && e.Signal == "STOP" && s.holds(e.T)
+	})
+	if stop < 0 {
+		c.unproven("node %d was not frozen: no SIGSTOP of its daemon is on record", n)
+		return
+	}
+	stood := span{r.Events[stop].T.Add(settle), s.to.Add(-adminWait)}
+	if _, asked := r.first(stood, func(Sample) bool { return true }); !asked {
+		c.unproven("nobody asked node %d's daemon while it was frozen", n)
+	}
+	if _, answered := r.first(stood, func(v Sample) bool { return v.Err == "" && v.Done.Before(s.to) }); answered {
+		c.unproven("node %d was not frozen: its daemon still answered", n)
+	}
+}
+
 // checkPause: A's daemon is frozen for longer than two timeouts of the
 // transport, then goes on.
 func checkPause(c *Check) {
 	c.allGood("running")
-	if s, ok := c.span(0, "paused"); ok {
-		stop := slices.IndexFunc(c.Nodes[0].Events, func(e Event) bool { return e.What == "signal" && e.Signal == "STOP" && s.holds(e.T) })
-		if stop < 0 {
-			c.unproven("node 0 was not frozen: no SIGSTOP of its daemon is on record")
-		} else if _, answered := c.Nodes[0].first(span{c.Nodes[0].Events[stop].T.Add(settle), s.to.Add(-adminWait)}, func(v Sample) bool {
-			// The socket of a frozen daemon takes a question, and the answer comes once
-			// the daemon goes on. That is none of the frozen time.
-			return v.Err == "" && v.Done.Before(s.to)
-		}); answered {
-			c.unproven("node 0 was not frozen: its daemon still answered")
-		}
-	}
+	c.frozen(0, "paused")
 	for _, n := range []int{1, 2} {
 		c.ready(n, "paused", false)
 	}
