@@ -79,7 +79,11 @@ func readMixedArchives(t *testing.T, v closure.View, stream record.OriginStream,
 
 func archiveView(t *testing.T) (TransactionRecovery, closure.View, *TransactionHistory) {
 	t.Helper()
-	f := openTx(t, nil, nil)
+	return archiveViewOf(t, openTx(t, nil, nil))
+}
+
+func archiveViewOf(t *testing.T, f *txFixture) (TransactionRecovery, closure.View, *TransactionHistory) {
+	t.Helper()
 	if out := wait(t, f.Execute(f.move())); out.State != fsapi.Committed {
 		t.Fatal(out)
 	}

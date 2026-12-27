@@ -26,7 +26,8 @@ import (
 //     envelopes after it.
 //   - Every frame after the handshake is a 3.0 envelope: tag 22 CONTROL and
 //     the HFSNREC typed frames, plus tag 23 only with features 67.
-//     1.0 PING, CLOSE and ERROR are not sent.
+//     1.0 PING, CLOSE and ERROR are not sent, except an empty PING with
+//     features 67 (keepalive.go).
 //   - The handshake binds a normal control session with the Negotiator
 //     (Negotiate with the peer's descriptor) once the session is installed:
 //     the acceptor before its final HELLO_OK, the dialer before Dial

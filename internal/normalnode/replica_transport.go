@@ -9,9 +9,10 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// Staging on a bulk connection (task 4m5). A StageChunk is 4 MiB and does not
-// fit the daemon's 1 MiB message limit; until that limit is raised a send
-// fails closed and the pin stays. Requests and replies share the delivery
+// Staging on a bulk connection (task 4m5). A chunk of 4 MiB does not fit the
+// daemon's message limit of 1 MiB, so it travels as several StageChunks, the
+// pieces, each as large as the connection takes: stage_reply.go cuts them and
+// stage_assembly.go puts them together. Requests and replies share the delivery
 // connection the replica already dialled to the holder.
 
 type bulkHolder struct {
@@ -80,45 +81,36 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 	if err != nil {
 		return nil, err
 	}
-	ch := make(chan record.StageChunk, req.Count)
-	p.setStage(corr, ch)
-	defer p.setStage(record.UUID{}, nil)
+	got := newStageAssembly(corr, req)
+	p.setStage(got)
+	defer p.setStage(nil)
 	if err := sendStageFrame(ctx, p.conn, l.header, corr, toRecordRequest(req)); err != nil {
 		return nil, err
 	}
-	out := make([]receiver.StageChunk, 0, req.Count)
-	for range req.Count {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-p.ended:
-			return nil, fmt.Errorf("%w: the holder closed the bulk connection", ErrNotReady)
-		case chunk := <-ch:
-			if chunk.Checkpoint != req.Checkpoint || chunk.Artifact != req.Artifact || chunk.Part != uint8(req.Part) || chunk.Index != req.Index+uint64(len(out)) {
-				return nil, receiver.ErrNoHolder
-			}
-			out = append(out, fromRecordChunk(chunk))
-		}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-p.ended:
+		return nil, fmt.Errorf("%w: the holder closed the bulk connection", ErrNotReady)
+	case <-got.done:
+		return got.whole, got.err
 	}
-	return out, nil
 }
 
-func (p *bulkPeer) setStage(id record.UUID, ch chan record.StageChunk) {
+// setStage makes a the fetch that takes pieces from now on; nil takes none.
+func (p *bulkPeer) setStage(a *stageAssembly) {
 	p.stageMu.Lock()
 	defer p.stageMu.Unlock()
-	p.correlation, p.chunks = id, ch
+	p.stage = a
 }
 
-// Late replies from a cancelled fetch must never fill the delivery reader
-// or be mistaken for replies to a later request.
+// Late pieces of a cancelled fetch must never fill the delivery reader
+// or be mistaken for pieces of a later request.
 func (p *bulkPeer) routeChunk(id record.UUID, c record.StageChunk) {
 	p.stageMu.Lock()
 	defer p.stageMu.Unlock()
-	if p.correlation == id {
-		select {
-		case p.chunks <- c:
-		default:
-		}
+	if p.stage != nil && p.stage.correlation == id {
+		p.stage.take(c)
 	}
 }
 
@@ -144,47 +136,4 @@ func stageRequestOf(f transport.Frame) (record.StageRequest, bool) {
 	}
 	req, ok := c.Payload.(record.StageRequest)
 	return req, ok
-}
-
-func (t *catchUpTransport) replyStage(conn *transport.Conn, from, corr record.UUID, req record.StageRequest) error {
-	chunks := t.holdStage(req)
-	l, err := t.carrier.link(record.Launch{Node: from, Incarnation: conn.Info().Incarnation})
-	if err != nil {
-		return err
-	}
-	header := l.header
-	for _, c := range chunks {
-		if err := sendStageFrame(t.ctx, conn, header, corr, toRecordChunk(c)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (t *catchUpTransport) holdStage(req record.StageRequest) []receiver.StageChunk {
-	held := fromRecordRequest(req)
-	if req.Count < 1 || req.Count > 16 || req.Index > ^uint64(0)-uint64(req.Count-1) {
-		return nil
-	}
-	none := make([]receiver.StageChunk, req.Count)
-	for i := range none {
-		none[i] = receiver.StageChunk{Checkpoint: req.Checkpoint, Part: held.Part, Artifact: req.Artifact, Index: req.Index + uint64(i), Code: receiver.StageNotHeld}
-	}
-	c := t.catchUp
-	if c == nil || c.roles.runs == nil || c.journals == nil {
-		return none
-	}
-	a, hash, _, ok := c.repl.installedAt()
-	if !ok || !c.roles.runs.capacity.permits(hash) {
-		return none
-	}
-	h, _, err := localHolder(t.ctx, c.journals.backend, a)
-	if err != nil || h == nil {
-		return none
-	}
-	got, err := h.Fetch(t.ctx, held)
-	if err != nil {
-		return none
-	}
-	return got
 }

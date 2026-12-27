@@ -44,8 +44,22 @@ func (r *Replication) coverageLocked(peer record.Launch) (Coverage, error) {
 	return r.deps.Coverage(peer)
 }
 
+// shownCut is the newest cut that A's view shows, as far as newest, the
+// newest of A's log. The log has a cut shortly before the view shows it, and
+// takes it back if the view refuses (publishingView). So such a cut is
+// selected, but a replica must not take it as published.
+//
+// The caller reads shown from the view before it reads the log, which has
+// each cut first. So shown is never ahead of newest.
+func shownCut(shown *record.SelectedRef, newest record.SelectedRef) *record.SelectedRef {
+	if shown == nil || shown.Slot.Authority != newest.Slot.Authority || shown.Slot.Serial > newest.Slot.Serial {
+		return nil
+	}
+	return shown
+}
+
 // coverage derives a session manifest from real role state: on A the newest
-// cut A published (selected and visible) from its PUBLISHED history, and on
+// cut of its PUBLISHED history as selected, the one its view shows as visible, and on
 // every node the grants its origin staged that are not yet selected. A
 // that has no closure for the installed authority cannot build a manifest.
 // Retained acceptances and missing dependencies wait for the reconciliation
@@ -57,8 +71,9 @@ func (s *roleState) coverage(hash record.Hash, sequencer bool) (Coverage, error)
 		if err != nil {
 			return Coverage{}, err
 		}
+		shown := cl.view.Frontiers().Visible
 		if cut, ok := cl.published.Newest(); ok {
-			c.Selected, c.Visible = &cut, &cut
+			c.Selected, c.Visible = &cut, shownCut(shown, cut)
 		}
 	}
 	if o, err := s.originFor(hash); err == nil {

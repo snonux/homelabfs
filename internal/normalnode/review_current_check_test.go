@@ -30,7 +30,7 @@ func TestReviewCurrentHeldInstallCause(t *testing.T) {
 	c, _, _ := written(t, 19281)
 	n := c.hosts[roleA]
 	d := &reviewHeldStore{Backend: c.disks[roleA]}
-	if err := n.takeJournal(&ClientOptions{Journal: d}); err != nil {
+	if err := n.takeJournal(ReplicationConfig{Client: &ClientOptions{Journal: d}}); err != nil {
 		t.Fatal(err)
 	}
 	_, hash, before, known := n.repl.installedAt()
