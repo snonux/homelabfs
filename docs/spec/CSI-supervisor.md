@@ -69,7 +69,8 @@ the supervisor forgets what a daemon said when it ends, and misses the daemon's 
 
 **The checks:** the configuration and the `nfs_csi` file are valid and name the supervised
 export; the parent directories exist; the keys and certificates can be used; the node's
-identity, the volume's record and the stages can be read. Before a start also: nobody has
+identity, the volume's record and the stages can be read; there is a file with the program's name
+that may be executed (task `tr3`). Before a start also: nobody has
 the volume open, and the stale socket is gone. Not known before the daemon runs: whether
 the volume's journal can be recovered, whether the records are this cluster's and
 worker's, whether the disk takes writes, and what changes after the look. The daemon
@@ -118,7 +119,8 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
 - **What programs in the guest can notice:** a call that ran before the kill, but whose answer was
   lost, is sent again. So `mkdir`, `ln`, `rm`, `rmdir` and `mv` can report an error ("exists", "no such
   file") **although they worked**, and a repeated `rm` or `mv` can hit a name that was made anew
-  meanwhile. Files that are written and `O_EXCL` are safe: a new file and what marks it as the caller's are one frame. [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again).
+  meanwhile. Files that are written and `O_EXCL` are safe: a new file and what marks it as the caller's are one frame.
+  [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again), and [how it is tested](../lab/Restart-pair.md#k2-kills-that-land-inside-a-call).
 - **To get IO instead,** also while the state is `starting`: SIGUSR1. `killed.json` then names it as the reason.
   If there is IO without it (the decision was a no, or the start failed), that reason stays, and only the log names SIGUSR1.
 - **What to do then:** find out who killed it, [look at the claim](CSI-records.md#lost-claim-answers), send
@@ -141,6 +143,15 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
 
 The supervisor reads the key at each start of the daemon. Like the daemon's other output, the second line
 needs a reader: `nfs-serve` run by hand into a pipe that nobody reads could wait on it.
+
+## A new version of the program
+
+SIGHUP starts what is installed under the program's name by then; the supervisor stays the old
+one until it is stopped and started. It takes that name once, at its own start (task `tr3`): once a
+package has replaced the file, FreeBSD knows no name for the running one, and until 2026-12-27 a
+SIGHUP then ended in refuse-all. If the program is missing or not executable, SIGHUP changes
+nothing. One that is cut or foreign is not noticed before the start, which then fails: refuse-all.
+A symbolic link is followed only at the supervisor's start.
 
 ## The host API while it refuses
 
@@ -380,7 +391,7 @@ service comes late in it (`BEFORE: SERVERS`), so its 94 s come on top of the oth
 | `kern.init_shutdown_timeout`, a sysctl that can be set at any time: [`init(8)`](https://man.freebsd.org/cgi/man.cgi?query=init&sektion=8) ends `rc.shutdown` | 120 s | `kern.init_shutdown_timeout=240` in `/etc/sysctl.conf` |
 
 The first alone has no effect above the second. Both were read in the documentation and source
-of FreeBSD, not tried.
+of FreeBSD. In a VM a shutdown with both set stopped the service in order; that a longer stop needs them was not tried.
 
 ## Open
 
@@ -391,5 +402,5 @@ of FreeBSD, not tried.
 - **An IO because of the claim has no alarm of its own:** the state stays `serving`. If its
   mark cannot be written, a new supervisor does not know of it.
 - The alarm is a file: before any canary uses this, install the rules and turn `--textfile` on.
-- FreeBSD: compiled and vetted, not run, but for `protect -p` and `zpool get failmode`, tried on 15.1 in a
-  VM. The `rc.d` script ran under Linux with stand-ins for `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.
+- FreeBSD: the `rc.d` script and the supervisor ran on 15.1 in a VM, with the two limits above set and Rocky as the client
+  ([package test](../Packaging-and-rollout.md#the-test-in-vms)), not on a host. The unit was only checked by `systemd-analyze verify`.

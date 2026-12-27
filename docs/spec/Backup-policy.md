@@ -32,6 +32,7 @@ column.
 | [2. Restore plan and the SN08 barrier protocol](Backup-policy/02-restore-plan-and-barrier.md) | Non-executable isolated restore plan and oracle; Barrier, hold and release protocol (SN08 addendum) | 323-734 |
 | [3. Stale clients, restore routes, SN09 and SN10](Backup-policy/03-stale-clients-restore-sn09-sn10.md) | Stale clients after an older coordination restore; Restore routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions; SN10 implementation decisions | 735-1088 |
 | [04-how-a-set-ends.md](Backup-policy/04-how-a-set-ends.md) | How a set ends (bb5) | new, not from the old file |
+| [05-hold-tool.md](Backup-policy/05-hold-tool.md) | The hold tool (9b5) | new, not from the old file |
 
 ## Section map
 

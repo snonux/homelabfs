@@ -1,0 +1,173 @@
+package fsservice
+
+import (
+	"maps"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// positions holds what the replayed history has used so far: the last
+// sequence of each stream and the journal of each daemon lifetime. Both
+// start from the cut and advance with each publication.
+type positions struct {
+	ends map[record.OriginStream]uint64
+	lifetimes
+}
+
+func cutPositions(m record.ClosureCheckpoint) (positions, error) {
+	l, err := cutLifetimes(m)
+	if err != nil {
+		return positions{}, err
+	}
+	pos := positions{ends: make(map[record.OriginStream]uint64), lifetimes: l}
+	for _, sc := range m.Sources {
+		pos.ends[sc.Stream] = sc.Through
+	}
+	return pos, nil
+}
+
+// take uses one position for a frame of a publication.
+func (p positions) take(ref record.NormalRef) bool {
+	if ref.Sequence <= p.ends[ref.Stream] || !p.write(ref) {
+		return false
+	}
+	p.ends[ref.Stream] = ref.Sequence
+	return true
+}
+
+// lifetimes binds each launch to its one journal. The daemon opens a new
+// journal at every start (serveRoles), so a node has as many as it had
+// lifetimes, but one lifetime never has two: a second one would start with
+// no earlier cut and could reuse a position. The launches of a node follow
+// each other, so a publication of one ends all others known by then.
+type lifetimes struct {
+	sequencer record.Launch
+	journals  map[journalUse]record.UUID
+	writers   map[record.OriginStream]record.Launch // who wrote the last known frame
+	known     map[record.UUID][]record.Launch       // each node's launches so far
+	ended     map[record.Launch]bool
+}
+
+// journalUse is what a launch has one journal for. B's receipts for A's own
+// writes may have a stream of their own beside B's journal (KeptPartners.For),
+// again one for each lifetime. A's receipts stand between A's grants.
+type journalUse struct {
+	launch   record.Launch
+	receipts bool
+}
+
+// cutLifetimes takes from the cut what it proves about launches and
+// journals. A cut that contradicts the rule is refused. Its slots give the
+// order of the launches that wrote them. The other journals of a node
+// stand there in no order of time: whichever launch publishes first after
+// the cut is the present one, since all of them began before the cut.
+func cutLifetimes(m record.ClosureCheckpoint) (lifetimes, error) {
+	l := lifetimes{sequencer: m.Cut.Certificate.Creator, journals: make(map[journalUse]record.UUID), writers: make(map[record.OriginStream]record.Launch),
+		known: make(map[record.UUID][]record.Launch), ended: make(map[record.Launch]bool)}
+	slots := make(map[record.OriginStream]bool)
+	for _, s := range m.Slots {
+		if !l.slot(s) {
+			return lifetimes{}, fsapi.Unsupported
+		}
+		slots[s.Fragment.Stream] = true
+	}
+	if !l.publish(m.Cut.Certificate) {
+		return lifetimes{}, fsapi.Unsupported
+	}
+	present := maps.Clone(l.known) // by the slots alone
+	for _, sc := range m.Sources {
+		if sc.Last != nil && !l.source(*sc.Last, slots[sc.Stream], present) {
+			return lifetimes{}, fsapi.Unsupported
+		}
+	}
+	return l, nil
+}
+
+// slot takes one slot of the cut. The launch that staged the grant wrote
+// the fragment, in its own journal. If it ended before the slot did, its
+// successor wrote the rest into that same journal.
+func (l lifetimes) slot(s record.SlotMapping) bool {
+	if !l.publish(s.Grant) || !l.publish(s.Fragment) {
+		return false
+	}
+	end := []record.NormalRef{s.Choice}
+	if s.Result != nil {
+		end = append(end, *s.Result)
+	}
+	for _, ref := range end {
+		if !l.begin(ref.Creator) {
+			return false
+		}
+	}
+	return true
+}
+
+// source takes the last frame of a journal in the cut. slots says that the
+// cut has slots of this journal, present who wrote the latest slots.
+//
+// A choice or result ends a slot. If the cut has slots of the journal, they
+// name its owner, and this frame may be a successor's. If not, its slot is
+// older than the cut's: a launch with later slots there followed this one.
+// Its owner is then not known. It counts as the writer's own journal, which
+// refuses the cut of a successor that resolved such an old slot; no daemon
+// does that yet (recovery/doc.go).
+func (l lifetimes) source(last record.NormalRef, slots bool, present map[record.UUID][]record.Launch) bool {
+	launch := last.Creator
+	l.writers[last.Stream] = launch
+	if !slices.Contains(l.known[launch.Node], launch) {
+		l.known[launch.Node] = append(l.known[launch.Node], launch)
+	}
+	switch last.Kind {
+	case record.NormalLifetimeReportKind: // stands in a predecessor's journal
+		return true
+	case record.NormalChoiceKind, record.NormalResultKind:
+		if slots {
+			return true
+		}
+		if now := present[launch.Node]; len(now) != 0 && !slices.Contains(now, launch) {
+			l.ended[launch] = true
+		}
+	}
+	return l.bind(last)
+}
+
+func (l lifetimes) bind(ref record.NormalRef) bool {
+	use := journalUse{ref.Creator, ref.Kind == record.NormalAcceptanceKind && ref.Creator != l.sequencer}
+	if j, ok := l.journals[use]; ok {
+		return j == ref.Stream.Journal
+	}
+	l.journals[use] = ref.Stream.Journal
+	return true
+}
+
+// begin makes launch the present one of its node and ends the others.
+func (l lifetimes) begin(launch record.Launch) bool {
+	if l.ended[launch] {
+		return false
+	}
+	for _, other := range l.known[launch.Node] {
+		if other != launch {
+			l.ended[other] = true
+		}
+	}
+	l.known[launch.Node] = []record.Launch{launch}
+	return true
+}
+
+// publish notes a frame that its creator wrote for the next publication.
+func (l lifetimes) publish(ref record.NormalRef) bool {
+	return l.begin(ref.Creator) && l.bind(ref)
+}
+
+// write is publish for an exact frame after the cut. Another launch than
+// the last known writer needs a report in that stream first, which this
+// replay does not read, so a change of writer within a stream is refused.
+func (l lifetimes) write(ref record.NormalRef) bool {
+	if w, ok := l.writers[ref.Stream]; ok && w != ref.Creator || !l.publish(ref) {
+		return false
+	}
+	l.writers[ref.Stream] = ref.Creator
+	return true
+}
