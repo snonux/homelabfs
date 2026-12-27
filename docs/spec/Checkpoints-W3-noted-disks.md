@@ -12,7 +12,8 @@ reviewed**, and the repair stays for disposable data only.
 > Sections: the rule; the table of what a disk can hold; the loss without a trace (five
 > cases for the owner, the note of the ends, the price); the birth record; the places
 > that learn of a loss or of damage
-> (one table, checked against the program text); the checks.
+> (one table, checked against the program text); the checks; the runs on FreeBSD's ZFS
+> (results, how to repeat them).
 
 ## The rule
 
@@ -165,7 +166,8 @@ same list):
    ends is there, the disk looks clean. A copy that stays closed with no command to
    help (a last file of other content, above) tempts a person to.
 
-None of this was tried on FreeBSD's ZFS.
+This was tried on FreeBSD's ZFS in test VMs only, not on the disks of this node.
+[What was tried](#on-freebsds-zfs), 2026-12-27.
 
 Closed by the birth record, and no loss without a trace any more: an older version of
 the program that ran on the disk (it takes lost frames back and writes nothing, before
@@ -175,8 +177,8 @@ the journal made file by file (`cp -a`, `rsync`, `tar`, a restore from a backup;
 The last is closed by the time at which the file `born` last changed, which no such
 tool can set. That time is compared as the file system gives it, so whole seconds
 (ext4 with small inodes) fit as nanoseconds do. *Tried by the reviewer on tmpfs, ext4,*
-*btrfs and ZFS 2.2 on Linux (`REVIEW-cl5-8.md`); not on FreeBSD's ZFS, which is due*
-*before the tool is used on anything.*
+*btrfs and ZFS 2.2 on Linux (`REVIEW-cl5-8.md`), and with `cp -a` and `tar` on ZFS of*
+*FreeBSD 15.1 in a VM ([below](#on-freebsds-zfs)).*
 
 **Earlier builds of this branch** (V4): none was released or ran on a lab disk. A
 disk that one of them began has a record without the file `since` and is refused
@@ -407,14 +409,15 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
 - The note of the ends: `TestCl5TheEndsOfAllJournalsAreNotedAndCompared`,
   `TestCl5TheEndsAndAnErrorThatIsNotTheDisks`, `TestCl5TheNoteOfTheEndsIsOneFile`
   (`daemoncli`), `TestRcl7S1_*`, `TestRcl8S1_*` both ways and `TestRway1PutBackByHand`
-  with the real daemons. Not tested: a real `zfs rollback`, and a real kill of the
-  process between the look and the first frame.
+  with the real daemons. A real `zfs rollback`, clone and send: `TestCl5OnRealZFS`, by hand
+  on a dataset. Not tested: a real kill of the process between the look and the first frame.
 - The ninth review (`TestRcl9*`): W1 to W4 and X1 to X4 in the reviewer's form, with
   the guards `TestRcl9EveryLossBeforeEveryEnd`, `TestRcl9NoLossBeforeAnyEnd` and
   `TestRcl9TheNoteFollowsTheDaemon`; `TestCl5TheEndsAndAFrameThatDoesNotRead` (X3 at a
   frame), `TestCl5ANoteThatCannotBeTakenAwayEndsTheStart` (X1), and
   `TestCl5ThePlanAndTheSpecNameTheSameLosses` (the list, word for word in both).
-  X2 needs the right to mount ext4 and btrfs images and is skipped without.
+  X2 needs the right to mount ext4 and btrfs images and is skipped without; on ZFS
+  `tools/lab/cl5_cuts.py` cuts the power there.
 - An honest power cut is no damage: `TestCl5APowerCutAtEveryByteOfACopyIsNoDamage`
   (`receiver`: every byte of a cut frame and of a cut seal, with the node's own journals
   known and not, two starts), `TestRcl7EveryCutOfAnOwnJournalIsNoDamage` (`normalnode`),
@@ -428,3 +431,55 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
 - The time of `born`: `TestCl5TheScanReadsTheBirthRecord`,
   `TestCl5BirthRecordsThatDoNotCount` (`tornwitness`), and the real start in
   `TestCl5TheFirstStartMakesTheBirthRecord`.
+
+## On FreeBSD's ZFS
+
+Copies, rollbacks and power cuts of a node's real file system, 2026-12-27. **It ran in emulated FreeBSD 15.1 VMs in the cloud (ZFS 2.4.2), not on the lab and not on
+Paul's disks.** A VM's disk that keeps every flush says nothing about a disk that lies. The tool
+stays for disposable data until Paul accepts its six named losses in writing.
+
+RESULTS
+
+### Copies and rollbacks
+
+`TestCl5OnRealZFS` (`internal/daemoncli/cl5_zfs_test.go`) needs a dataset for itself, as root.
+It makes everything below that one and removes it again. About 80 s in an emulated VM.
+
+```text
+GOOS=freebsd CGO_ENABLED=0 go test -c -o daemoncli.test ./internal/daemoncli
+zfs create -o mountpoint=/cl5z POOL/cl5
+HFS_CL5_ZFS=POOL/cl5 ./daemoncli.test -test.run '^TestCl5OnRealZFS$' -test.v
+```
+
+### Power cuts
+
+One run of three real daemons is recorded with every write and every flush of its disk (QEMU's
+`blklogwrites`). Any number of power cuts is then taken from that one record, each at one entry:
+
+- `kept`: the disk kept every write before the cut;
+- `dropped`: it kept what the last flush covers, and of the later writes a random part, one of
+  them torn at a sector.
+
+The run writes a mark to a raw partition of the same disk before and after each step, so a cut
+knows what the program had already reported as done. The two halves of the test and the five
+things that must hold are in `internal/daemoncli/cl5_cut_disk_test.go`; the building of the
+disks is in `tools/lab/disk_log.py`, with its own unit tests.
+
+```text
+tools/cloud/vm.sh make freebsd n0 2401 && tools/cloud/vm.sh make freebsd n1 2411
+python3 tools/lab/cl5_cuts.py prepare n0 n1
+python3 tools/lab/cl5_cuts.py record n0 --run r1
+python3 tools/lab/cl5_cuts.py look n0 n1 --run r1 --cuts 60 --seed 2
+```
+
+`record` takes about 2 minutes. A cut takes 20 s to 2 minutes, because the VM is emulated.
+The same `--seed` takes the same cuts. A red cut keeps its disk and all that the test said in
+`~/hfs-cl5-cuts`; `one VM ENTRY kept|dropped --run r1` runs it again. For another recorded run,
+stop the VM first (`vm.sh stop`), then `prepare` it again. The same test without a VM runs both
+halves behind each other in every normal suite, without a cut between them.
+
+### What this does not show
+
+- A disk or host that reports a flush and does not do it (loss 1 of the list in the spec).
+- A pool of several disks, a log device, or a pool that was rewound at its import.
+- A cut while a repair runs on a journal of the size of a real volume.

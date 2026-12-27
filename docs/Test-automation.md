@@ -5,7 +5,7 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
 > packages, long tests of the trim key, which tests run when, no lost tests at merge, off-lab rehearsal,
-> local NFS runs, storage crash harness runs, torn tail repair and small files on real ZFS,
+> local NFS runs, storage crash harness runs, torn tail repair, journal repair and small files on real ZFS,
 > documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
@@ -452,6 +452,11 @@ be there. After `=done` it must not, so there the second run never repairs.
 store and has trimmed its journal. It goes with every `_STOP` and with `_FULL`. The
 second run needs no extra variable: it sees the store, starts twice from it and fails if
 a start does not reuse it.
+
+## The journal repair tool on real ZFS (task cl5)
+
+Copies, rollbacks and recorded power cuts in FreeBSD VMs, no lab:
+[On FreeBSD's ZFS](spec/Checkpoints-W3-noted-disks.md#on-freebsds-zfs) has the commands and the results.
 
 ## Small files on a full ZFS dataset (task el5)
 

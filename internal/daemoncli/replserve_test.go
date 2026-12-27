@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ type serveCluster struct {
 	// published: an A that published closes with Busy, as its view still
 	// retains published claims (normalnode.Replication.Close).
 	published bool
+	patience  time.Duration // of await, 30 s if it is not set
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -179,7 +181,7 @@ func (s *serveCluster) install(a, b int) record.NormalAuthority {
 
 func (s *serveCluster) await(what string, cond func() bool) {
 	s.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(cmp.Or(s.patience, 30*time.Second))
 	for !cond() {
 		if time.Now().After(deadline) {
 			for m, l := range s.logs {

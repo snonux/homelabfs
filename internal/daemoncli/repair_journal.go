@@ -83,7 +83,8 @@ All nodes agree on it, and no message says so. The cases:
      keep the write, it can be the one that is thrown out.
   6. Somebody removed, moved or changed files in the journal or in the control
      directory by hand, above all replica-lost-v3 and journal-ends-v1.
-None of this was tried on FreeBSD's ZFS.
+This was tried on FreeBSD's ZFS in test VMs only, not on the disks of this
+node.
 Look at every node by hand before you confirm: its log, its mounts, its status.
 `
 
