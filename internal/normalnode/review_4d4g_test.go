@@ -367,7 +367,7 @@ func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	ra := r.nodes[roleA].r
 	ra.selfChecked(ra.hash)
 	for _, role := range []int{roleB, roleC} {
-		if err := ra.peerChecked(r.net.open(roleA, role)); err != nil {
+		if err := ra.peerChecked(r.net.open(roleA, role), earlierRuleClients); err != nil {
 			t.Fatal(err)
 		}
 	}
