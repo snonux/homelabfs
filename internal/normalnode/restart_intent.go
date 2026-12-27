@@ -48,17 +48,22 @@ func (r restartIntent) saveReports(ctx context.Context, plan recovery.ReportInte
 }
 
 type restartPlan struct {
-	reports recovery.ReportIntent
-	install *recovery.InstallPlan
+	reports    recovery.ReportIntent
+	install    *recovery.InstallPlan
+	verifyOnly bool // a previously saved plan cannot be recreated from memory
 }
 
 func (r restartIntent) saveInstallPlan(ctx context.Context, plan recovery.InstallPlan) error {
+	return r.installPlan(ctx, plan, false)
+}
+
+func (r restartIntent) installPlan(ctx context.Context, plan recovery.InstallPlan, verifyOnly bool) error {
 	p := plan.Reports
 	if p.Attempt != r.attempt || p.Closure != r.closure || p.Authority != r.authority ||
 		plan.Seals < 1 || plan.Seals > p.Count || plan.Resend < 0 || plan.Resend%2 != 0 || plan.Declines < 0 {
 		return errors.New("normalnode: inconsistent restart installation plan")
 	}
-	return r.withProof(ctx, p.Exclusion, p.Attestation, &restartPlan{reports: p, install: &plan})
+	return r.withProof(ctx, p.Exclusion, p.Attestation, &restartPlan{reports: p, install: &plan, verifyOnly: verifyOnly})
 }
 
 func (r restartIntent) withProof(ctx context.Context, hash record.Hash, raw []byte, plan *restartPlan) error {
@@ -142,7 +147,12 @@ func (p restartPlan) save(ctx context.Context, disk vfs.FS, fields map[string]st
 	if err != nil {
 		return err
 	}
-	return saveIntent(ctx, disk, "restart-install-plan-v1-"+suffix, append(data, '\n'))
+	name = "restart-install-plan-v1-" + suffix
+	data = append(data, '\n')
+	if p.verifyOnly {
+		return syncIntent(ctx, disk, name, data)
+	}
+	return saveIntent(ctx, disk, name, data)
 }
 
 // Use an exclusive file directly in the private control directory. A short
@@ -161,6 +171,12 @@ func saveIntent(ctx context.Context, d vfs.FS, name string, data []byte) error {
 	case !errors.Is(err, fs.ErrExist):
 		return err
 	}
+	return syncIntent(ctx, d, name, data)
+}
+
+// syncIntent never creates a missing record. Verify and sync the private
+// file and its parent again before consuming a previously saved plan.
+func syncIntent(ctx context.Context, d vfs.FS, name string, data []byte) error {
 	if err := verifyIntent(ctx, d, name, data); err != nil {
 		return err
 	}
@@ -200,6 +216,7 @@ func verifyIntent(ctx context.Context, d vfs.FS, name string, want []byte) (retE
 type replicaPlan struct {
 	restartIntent
 	pending *recovery.InstallPlan
+	saved   bool // stays true after consumption, including on a failed step
 }
 
 func (p *replicaPlan) save(ctx context.Context, plan recovery.InstallPlan) error {
@@ -207,9 +224,10 @@ func (p *replicaPlan) save(ctx context.Context, plan recovery.InstallPlan) error
 	if plan.Reports.Count != 1 || plan.Seals != 1 || plan.Resend != 0 || plan.Declines != 0 {
 		return ErrNotReady
 	}
-	if err := p.saveInstallPlan(ctx, plan); err != nil {
+	if err := p.installPlan(ctx, plan, p.saved); err != nil {
 		return err
 	}
+	p.saved = true
 	p.pending = &plan
 	return nil
 }
@@ -223,5 +241,5 @@ func (p *replicaPlan) Intent(ctx context.Context, closure record.UUID, phase rec
 	if plan == nil || closure != p.closure {
 		return ErrNotReady
 	}
-	return p.saveInstallPlan(ctx, *plan)
+	return p.installPlan(ctx, *plan, true)
 }
