@@ -180,6 +180,9 @@ specified in [Joint node and replica-set admission](#joint-node-and-replica-set-
 
 ### Joint node and replica-set admission (nr3)
 
+**Read [part 17](17-moving-a-replica.md) with it (2026-12-27):** it decides what `I6` stops, where the point
+of no return is, who runs an attempt and what a restart of A means.
+
 Status: spec section, task `o05` (EM18 of the emergency/membership split, nr3
 strand), 2026-12-13, pre-zq3. **Implemented as an unwired controller and
 simulator traces only** (EM21, `internal/recovery/placement`; see
