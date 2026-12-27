@@ -93,8 +93,13 @@ func startLabProcesses(t *testing.T) *labProcesses {
 
 func (p *labProcesses) launch(m int) {
 	p.t.Helper()
+	p.track(m, exec.Command(filepath.Join(p.bin, "homelabfs"), "replication-serve", "--config", configName(p.configs[m]))) //nolint:gosec // built above
+}
+
+// track starts c as daemon m and keeps its log and its end.
+func (p *labProcesses) track(m int, c *exec.Cmd) {
+	p.t.Helper()
 	p.logs[m] = &syncBuffer{}
-	c := exec.Command(filepath.Join(p.bin, "homelabfs"), "replication-serve", "--config", configName(p.configs[m])) //nolint:gosec // built above
 	c.Stdout, c.Stderr = p.logs[m], p.logs[m]
 	if err := c.Start(); err != nil {
 		p.t.Fatal(err)
@@ -135,55 +140,81 @@ func (p *labProcesses) form() record.NormalAuthority {
 }
 
 // term stops daemon m as an operator does and waits until its process is gone.
-// A that published ends with "busy" (serveCluster.published); nothing else may.
 func (p *labProcesses) term(m int) {
 	p.t.Helper()
 	if err := p.daemons[m].Process.Signal(syscall.SIGTERM); err != nil {
 		p.t.Fatal(err)
 	}
+	p.ended(m, 30*time.Second)
+}
+
+// ended waits for the end of daemon m, which was told to stop. A that published
+// ends with "busy" (serveCluster.published); no other error may be there.
+func (p *labProcesses) ended(m int, limit time.Duration) {
+	p.t.Helper()
 	select {
 	case err := <-p.exits[m]:
 		lines := strings.Split(strings.TrimSpace(p.logs[m].String()), "\n")
-		if last := lines[len(lines)-1]; err != nil && (m != 0 || !strings.HasPrefix(last, "homelabfs:") || strings.Contains(last, "lab NFS")) {
+		if last := lines[len(lines)-1]; err != nil && (m != 0 || !strings.HasPrefix(last, "homelabfs:") || !strings.HasSuffix(last, ": BUSY") || strings.Contains(last, "lab NFS")) {
 			p.t.Errorf("daemon %d: %v: %s", m, err, last)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(limit):
 		p.t.Fatalf("daemon %d does not stop", m)
 	}
 }
 
-// client runs the test client; at WAIT_B_STOP it stops B and says so.
-func (p *labProcesses) client() string {
+// client runs the test client against the exports of A and C.
+func (p *labProcesses) client() {
 	p.t.Helper()
 	from := reservedPorts(p.t)
 	ctx, cancel := context.WithTimeout(p.t.Context(), 90*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, filepath.Join(p.bin, "hfs-m1-client"), "--disposable-validation", "--volume", p.configs[0].VolumeID, //nolint:gosec // built above
 		"--a", p.configs[0].AllOriginNFSLabListen, "--c", p.configs[2].AllOriginNFSLabListen, "--a-source", from[0], "--c-source", from[1])
+	exchange(p.t, c, func() { p.term(1) })
+}
+
+// exchange runs the test client c; at WAIT_B_STOP it calls stopB and says so. It
+// requires the four transfers in their order, B's stop in the middle.
+func exchange(t *testing.T, c *exec.Cmd, stopB func()) {
+	t.Helper()
 	stdin, err := c.StdinPipe()
 	if err != nil {
-		p.t.Fatal(err)
+		t.Fatal(err)
 	}
 	out := &waitingWriter{line: "WAIT_B_STOP", reached: make(chan struct{})}
 	c.Stdout, c.Stderr = out, out
 	if err := c.Start(); err != nil {
-		p.t.Fatal(err)
+		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	select {
 	case <-out.reached:
-		p.term(1)
+		stopB()
 		if _, err := io.WriteString(stdin, "B_STOPPED\n"); err != nil {
-			p.t.Error(err)
+			t.Error(err)
 		}
 		err = <-done
 	case err = <-done:
 	}
 	if err != nil {
-		p.t.Fatalf("client: %v\n%s", err, out.String())
+		t.Fatalf("client: %v\n%s", err, out.String())
 	}
-	return out.String()
+	said := out.String()
+	if strings.Count(said, "verified=") != 4 || !strings.HasSuffix(said, "PASS\n") ||
+		strings.Count(said, "from=C to=A") != 2 || strings.Count(said, "from=A to=C") != 2 || strings.Index(said, "WAIT_B_STOP") < strings.Index(said, "verified=2") {
+		t.Fatalf("client:\n%s", said)
+	}
+	t.Logf("client:\n%s", said)
+}
+
+// notOver refuses a daemon that calls a good run over.
+func (p *labProcesses) notOver(m int) {
+	p.t.Helper()
+	if strings.Contains(p.logs[m].String(), labOver) {
+		p.t.Errorf("daemon %d calls a good run over", m)
+	}
 }
 
 type waitingWriter struct {
@@ -213,19 +244,11 @@ func TestLabNFSThreeProcesses(t *testing.T) {
 		p.await("an export", func() bool { return strings.Contains(p.logs[m].String(), labReady) })
 	}
 	p.await("B's word", func() bool { return strings.Contains(p.logs[1].String(), labIsB) })
-	out := p.client()
-	if strings.Count(out, "verified=") != 4 || !strings.HasSuffix(out, "PASS\n") ||
-		strings.Count(out, "from=C to=A") != 2 || strings.Count(out, "from=A to=C") != 2 || strings.Index(out, "WAIT_B_STOP") < strings.Index(out, "verified=2") {
-		t.Fatalf("client:\n%s", out)
-	}
-	t.Logf("client:\n%s", out)
+	p.client()
+	p.notOver(2) // before A stops: that ends the session, and C may say so
 	p.term(0)
+	p.notOver(0)
 	p.term(2)
-	for _, m := range []int{0, 2} {
-		if strings.Contains(p.logs[m].String(), labOver) {
-			t.Errorf("daemon %d calls a good run over", m)
-		}
-	}
 	p.journals(a)
 	p.launch(2)
 	if err := <-p.exits[2]; err == nil || !strings.Contains(p.logs[2].String(), "stays out") {

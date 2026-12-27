@@ -194,11 +194,17 @@ func (c *controller) over(auth record.NormalAuthority) {
 // livePolicy is watchPolicy for the nodes of s.
 func livePolicy(t *testing.T, ctl *coord.Client, s *serveCluster) int64 {
 	t.Helper()
+	return livePolicyAt(t, ctl, s, serveAddress)
+}
+
+// livePolicyAt is livePolicy for nodes at other addresses.
+func livePolicyAt(t *testing.T, ctl *coord.Client, s *serveCluster, address func(int) string) int64 {
+	t.Helper()
 	p := coord.Policy{Format: 1, Mode: coord.Normal, Registry: cluster.Config{Cluster: uuidN(1), Revision: 1,
 		Volumes: []cluster.Volume{{ID: uuidN(7), History: cluster.History{Generation: uuidN(11), Configuration: uuidN(15), Epoch: 1, CoordinatorTerm: 1}}}}}
 	for m, role := range []cluster.Role{cluster.Primary, cluster.Sync, cluster.Async} {
 		id := nodeOf(t, s.configs[m])
-		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: id, Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr(serveAddress(m))}})
+		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: id, Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr(address(m))}})
 		p.Registry.Volumes[0].Members = append(p.Registry.Volumes[0].Members, cluster.Member{Node: id, Role: role})
 	}
 	snapshot, err := ctl.PutPolicy(t.Context(), 0, p)
