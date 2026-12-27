@@ -93,7 +93,7 @@ completed on this stack. Repeat those checks in the new environment.
   The replacement-session issue in `693822be` is addressed by `1523aa1f`.
   `TestReviewLabOriginDispatchBinding` passed. The new profile refuses A–C reconnect.
 - Before enabling data restarts, recheck coordination after slow plan and prefix reads.
-  Before any hb5 slot-prefix caller, resolve journal identity across node lifetimes.
+  Done on 2026-12-27: the hb5 slot-prefix check binds a journal to each node lifetime.
 
 - On the handover commit the quick set passed on a laptop at a load of 100. Of the mount
   tests two parts of `internal/daemoncli` were red there: one ran out of its 280 s, and
