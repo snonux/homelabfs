@@ -45,9 +45,10 @@ func confirmBulkReplyPath(t *testing.T, large bool) (*transport.Conn, record.Con
 func confirmChunkBudget(t *testing.T, large bool) {
 	t.Helper()
 	conn, header, p := confirmBulkReplyPath(t, large)
-	corr, ch := record.UUID{9}, make(chan record.StageChunk, 1)
-	p.setStage(corr, ch)
-	defer p.setStage(record.UUID{}, nil)
+	corr := record.UUID{9}
+	got := newStageAssembly(corr, receiver.StageRequest{Checkpoint: record.Hash{3}, Part: receiver.PartChunk, Artifact: "base", Count: 1})
+	p.setStage(got)
+	defer p.setStage(nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	data := bytes.Repeat([]byte{0x3c}, int(record.ClosureChunkSize))
@@ -63,9 +64,9 @@ func confirmChunkBudget(t *testing.T, large bool) {
 		t.Fatal(err)
 	}
 	select {
-	case c := <-ch:
-		if c.Length != uint64(len(data)) || !bytes.Equal(c.Data, data) {
-			t.Fatal("incomplete chunk")
+	case <-got.done:
+		if len(got.whole) != 1 || got.whole[0].Length != uint64(len(data)) || !bytes.Equal(got.whole[0].Data, data) {
+			t.Fatal("incomplete chunk", got.err)
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
@@ -115,7 +116,7 @@ func TestConfirm4m5HolderCapacityBoundToAuthority(t *testing.T) {
 		{replicaCapacity{authority: m.Authority, digest: record.Hash{3}}, receiver.StageOK},
 	} {
 		c.roles.runs.capacity = tc.capacity
-		got := tr.holdStage(req)
+		got := tr.holdStage(t.Context(), req)
 		if len(got) != 1 || got[0].Code != tc.want || (len(got[0].Data) > 0) != (tc.want == receiver.StageOK) {
 			t.Fatalf("unexpected result for capacity %+v", tc.capacity)
 		}
