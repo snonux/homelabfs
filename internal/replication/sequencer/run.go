@@ -161,8 +161,8 @@ func (r *runs) inUse(operation record.UUID) bool {
 func (m *Machine) Spent() bool { return m.gave || m.poisoned }
 
 // GaveRun reports that a phase grant went out. The visible cut alone then no longer
-// says what this Machine did, and a checkpoint, a snapshot cut and an export, which
-// cannot carry phase slots yet, must refuse.
+// says what this Machine did, and a checkpoint and a snapshot cut, which cannot carry
+// phase slots yet, must refuse. ExportTransfer can (transfer_mixed.go).
 func (m *Machine) GaveRun() bool { return m.runs.gave() }
 
 // RunBytes is what all phase frames have that A wrote under this authority. For work of A's
