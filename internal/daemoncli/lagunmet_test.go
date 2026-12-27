@@ -26,7 +26,9 @@ func TestLagNamesAReplicaThatNobodyHasMet(t *testing.T) {
 		s.startOne(m, retentionServeOptions)
 	}
 	s.install(0, 1)
-	s.await("A and B READY", func() bool { return s.serves[0].node.Replication().Ready() == nil && s.serves[1].node.Replication().Ready() == nil })
+	s.await("A and B READY", func() bool {
+		return s.serves[0].node.Replication().Ready() == nil && s.serves[1].node.Replication().Ready() == nil
+	})
 	s.append(0, 5)
 	stream := s.own(0)
 	s.await("B's copy", func() bool {

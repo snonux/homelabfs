@@ -415,7 +415,7 @@ run_case() {
 	python3 -c 'import json,sys; json.dump({"outcome": sys.argv[1], "why": sys.argv[2]}, open(sys.argv[3], "w"))' "$OUTCOME" "$BY" "$D/part.json"
 	judged -part "$C" >"$D/verdict.txt" 2>&1 || rc=$?
 	say "$(cat "$D/verdict.txt")"
-	if [ "$rc" = 0 ]; then
+	if [ "$rc" = 0 ] && [ "$OUTCOME" = complete ]; then
 		mark "$C" passed
 		return 0
 	fi

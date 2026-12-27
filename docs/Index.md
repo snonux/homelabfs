@@ -156,7 +156,7 @@
 - [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (M): Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r2 passed).
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair.
 - [docs/lab/results/20261226-restart-pair-r2/README.md](lab/results/20261226-restart-pair-r2/README.md) (S): Its runs: r1 FAIL, r2 PASS.
-- [docs/lab/Native-suite-plan.md](lab/Native-suite-plan.md) (S): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
+- [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).

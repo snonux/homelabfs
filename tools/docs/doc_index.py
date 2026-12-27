@@ -177,7 +177,7 @@ LIVE = [
         ("docs/lab/Old-workspaces-pair.md", "Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r2 passed)."),
         ("docs/lab/Restart-pair.md", "Run sheet: one restart after a kill (mc5), VM pair."),
         ("docs/lab/results/20261226-restart-pair-r2/README.md", "Its runs: r1 FAIL, r2 PASS."),
-        ("docs/lab/Native-suite-plan.md", "Native suite on three nodes (205): parts, faults, verdicts, how to run it."),
+        ("docs/lab/Native-suite.md", "Native suite on three nodes (205): parts, faults, verdicts, how to run it."),
         ("docs/lab/Fence-exercise-sheet.md", "Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS."),
         ("docs/lab/Power-cut-trim-window.md", "Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed)."),
         ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
