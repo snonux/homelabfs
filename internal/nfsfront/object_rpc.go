@@ -90,7 +90,8 @@ func objectDataCall(msg []byte) (*call, bool) {
 		return nil, false
 	}
 	// This lab profile always uses an empty AUTH_NONE verifier.
-	d := &decoder{b: msg[24:]}
+	d := &decoder{b: msg[24:]} // behind the procedure: credential, then verifier
+	d.uint32()                 // the credential's flavor, c.flavor
 	cred := d.opaque(400)
 	if d.uint32() != authNone || d.uint32() != 0 || d.err != nil {
 		return nil, false

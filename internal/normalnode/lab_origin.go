@@ -90,6 +90,13 @@ func (l *LabOrigin) current() bool {
 	return true
 }
 
+// ended reports that the gate has closed for good.
+func (l *LabOrigin) ended() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.current()
+}
+
 // Call never abandons an admitted command, even after disconnection.
 // Only Observe can finish the RPC and admit the next one.
 func (l *LabOrigin) Call(ctx context.Context, at LabStep, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
