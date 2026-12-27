@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -74,37 +75,65 @@ func lines(out []byte) []string {
 	return slices.DeleteFunc(strings.Split(string(out), "\n"), func(s string) bool { return s == "" })
 }
 
-// checkDataset checks that the entry's dataset is the approved one, that the
-// daemon's directory is on it, and that no other dataset lies below it: the
-// snapshot would leave that one out.
-func (h Host) checkDataset(ctx context.Context, e admin.SnapshotAllowlistEntry, dir string) error {
+// checkDataset checks that the entry's dataset is the approved one and that the
+// daemon's data is on it and on nothing else. It returns where a snapshot of the
+// dataset shows the role's directory.
+func (h Host) checkDataset(ctx context.Context, r Request, e admin.SnapshotAllowlistEntry) (func(tag string) string, error) {
 	p, err := h.get(ctx, e.Dataset, "type", "guid", "encryptionroot")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch {
 	case p["type"].value != "filesystem":
-		return fmt.Errorf("%s is a %s", e.Dataset, p["type"].value)
+		return nil, fmt.Errorf("%s is a %s", e.Dataset, p["type"].value)
 	case p["guid"].value != e.DatasetGUID:
-		return fmt.Errorf("%s has guid %s, the plan names %s: it is another dataset", e.Dataset, p["guid"].value, e.DatasetGUID)
+		return nil, fmt.Errorf("%s has guid %s, the plan names %s: it is another dataset", e.Dataset, p["guid"].value, e.DatasetGUID)
 	case p["encryptionroot"].value != e.EncryptionRoot:
-		return fmt.Errorf("%s has the encryption root %q, the plan names %q", e.Dataset, p["encryptionroot"].value, e.EncryptionRoot)
+		return nil, fmt.Errorf("%s has the encryption root %q, the plan names %q", e.Dataset, p["encryptionroot"].value, e.EncryptionRoot)
 	}
 	below, err := h.ZFS(ctx, "list", "-H", "-o", "name", "-t", "filesystem,volume", "-r", e.Dataset)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if names := lines(below); len(names) != 1 || names[0] != e.Dataset {
-		return fmt.Errorf("%s has datasets below it that its snapshot would not hold: %q", e.Dataset, names)
+		return nil, fmt.Errorf("%s has datasets below it that its snapshot would not hold: %q", e.Dataset, names)
 	}
-	at, err := h.DatasetOf(dir)
+	return h.checkMount(ctx, r, e)
+}
+
+// checkMount checks that the running daemon's directory is on the dataset, and
+// that no other mount below it holds a part of the data. Only the journal, a
+// component of its own, lies in the control directory.
+func (h Host) checkMount(ctx context.Context, r Request, e admin.SnapshotAllowlistEntry) (func(tag string) string, error) {
+	dir := r.Dirs[e.Role]
+	at, err := h.MountOf(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if at != e.Dataset {
-		return fmt.Errorf("the daemon's %s directory %s is on %q, not on %s: a snapshot would miss its data", e.Role, dir, at, e.Dataset)
+	if at.Dataset != e.Dataset {
+		return nil, fmt.Errorf("the daemon's %s directory %s is on %q, not on %s: a snapshot would miss its data", e.Role, dir, at.Dataset, e.Dataset)
 	}
-	return nil
+	journal, err := h.MountOf(r.Dirs["journal"])
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range at.Below {
+		if e.Role != "control" || m != journal.Root {
+			return nil, fmt.Errorf("%s is mounted below %s: a snapshot would not hold what is there", m, dir)
+		}
+	}
+	if err := r.Daemon.Uses(ctx, e.Role); err != nil {
+		return nil, fmt.Errorf("the daemon's %s directory %s: %w", e.Role, dir, err)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(at.Root, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("%s is not below its mount %s", dir, at.Root)
+	}
+	return func(tag string) string { return filepath.Join(at.Snapshots, tag, rel) }, nil
 }
 
 // take creates the snapshot unless it is there.

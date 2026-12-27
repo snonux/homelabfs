@@ -1,6 +1,5 @@
 // Package zfshold is the hold tool of the snapshot barrier (task 9b5;
-// docs/spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md, "The hold
-// tool"). While the sequencer holds the barrier (B4), it snapshots each
+// docs/spec/Backup-policy/05-hold-tool.md). While the sequencer holds the barrier (B4), it snapshots each
 // allowlisted dataset of one node, places the set's hold, reads both back from
 // ZFS and only then forms the hold-ack. The daemon never calls it: an operator
 // runs "homelabfs snapshot hold" on each storage host.
@@ -13,8 +12,11 @@
 //     that ZFS stores in the same transaction as the snapshot. The sequencer
 //     takes an ack only while it still holds, so the snapshot lies in between;
 //   - the dataset is the approved one (GUID, encryption root), and the node's
-//     daemon really writes there: its directory is on that dataset. An
-//     unmounted dataset would give an empty snapshot with a valid GUID;
+//     daemon really writes there: its directory is on that dataset, and the
+//     running daemon has that directory open. A dataset that is unmounted, or
+//     mounted over the directory after the daemon started, would give a
+//     snapshot without the data and with a valid GUID;
+//   - the snapshot can be read, and has what the node must have in it;
 //   - the snapshot and the hold are in the pool, as ZFS reports them afterwards.
 //
 // The tool destroys, releases and renames nothing. A snapshot that it did not
@@ -26,7 +28,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/snapshot"
@@ -36,18 +37,37 @@ import (
 // other than success is an error.
 type ZFS func(ctx context.Context, args ...string) ([]byte, error)
 
-// DatasetOf names the ZFS dataset that a directory is on.
-type DatasetOf func(dir string) (string, error)
+// Mount is the mount that a directory is on.
+type Mount struct {
+	Dataset string // "" if it is not ZFS
+	Root    string // where it is mounted
+	// Snapshots is the directory in which ZFS shows the dataset's snapshots.
+	Snapshots string
+	Below     []string // the mount points below the directory
+}
 
 // Host is the storage of one node.
 type Host struct {
-	ZFS       ZFS
-	DatasetOf DatasetOf
+	ZFS     ZFS
+	MountOf func(dir string) (Mount, error)
+}
+
+// Daemon is the node's running daemon, as far as the tool must know it.
+type Daemon interface {
+	// Uses fails unless the running daemon has the role's directory open under
+	// its present path. For a role that it never opens there is nothing to
+	// find, and the answer is nil.
+	Uses(ctx context.Context, role string) error
+	// Inside fails unless dir, a snapshot of the role's directory, has what the
+	// node's data must have at the cut.
+	Inside(ctx context.Context, role, dir string) error
 }
 
 // Request is one node's part of a held set.
 type Request struct {
 	Allowlist admin.SnapshotAllowlist
+	// AllowlistSHA256 is the digest of the allowlist's bytes.
+	AllowlistSHA256 string
 	// Status is the sequencer's answer about the set, asked after it held.
 	Status admin.SnapshotBarrierStatus
 	Set    string // the set the operator means
@@ -55,7 +75,8 @@ type Request struct {
 	Volume string // the volume this node serves
 	Holder string // the hold tool's name (all_origin_snapshot_holder)
 	// Dirs are the directories the node's daemon writes, by role.
-	Dirs map[string]string
+	Dirs   map[string]string
+	Daemon Daemon
 }
 
 // Component is one dataset that is held: what the manifest will say about it
@@ -91,7 +112,7 @@ func (h Host) Hold(ctx context.Context, r Request, store Store) ([]Component, er
 		return nil, err
 	}
 	for _, e := range entries {
-		if err := h.checkDataset(ctx, e, r.Dirs[e.Role]); err != nil {
+		if _, err := h.checkDataset(ctx, r, e); err != nil {
 			return nil, err
 		}
 	}
@@ -112,8 +133,8 @@ func (r Request) entries() ([]admin.SnapshotAllowlistEntry, error) {
 	if err := r.checkHeld(); err != nil {
 		return nil, err
 	}
-	if r.Holder == "" {
-		return nil, errors.New("the hold tool has no name")
+	if r.Holder == "" || r.Daemon == nil {
+		return nil, errors.New("the hold tool has no name, or no daemon to ask")
 	}
 	var out []admin.SnapshotAllowlistEntry
 	roles := map[string]bool{}
@@ -137,11 +158,6 @@ func (r Request) entries() ([]admin.SnapshotAllowlistEntry, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("the allowlist has no dataset of node %s", r.Node)
 	}
-	for _, w := range r.Status.Waiting {
-		if w.Node == r.Node && !slices.ContainsFunc(out, func(e admin.SnapshotAllowlistEntry) bool { return e.Dataset == w.Dataset }) {
-			return nil, fmt.Errorf("the barrier waits for %s, which this allowlist does not name: it is not the barrier's", w.Dataset)
-		}
-	}
 	return out, nil
 }
 
@@ -154,6 +170,8 @@ func (r Request) checkHeld() error {
 		return fmt.Errorf("the status is about set %s, not %s", s.Set, r.Set)
 	case s.Phase != "HELD" || s.Outcome != nil:
 		return fmt.Errorf("the barrier is %s, not HELD; nothing was snapshotted", s.Phase)
+	case r.AllowlistSHA256 == "" || s.AllowlistSHA256 != r.AllowlistSHA256:
+		return fmt.Errorf("the barrier was requested with the allowlist %s, this one is %s", s.AllowlistSHA256, r.AllowlistSHA256)
 	case s.CheckpointSHA256 == nil || !s.Pinned:
 		return errors.New("the status names no pinned checkpoint")
 	}
@@ -173,13 +191,21 @@ func (h Host) component(ctx context.Context, r Request, e admin.SnapshotAllowlis
 	if err := h.hold(ctx, name, tag); err != nil {
 		return Component{}, err
 	}
+	// Again: until the hold was there, the snapshot could be replaced.
+	if err := h.checkMarks(ctx, name, marks); err != nil {
+		return Component{}, err
+	}
 	got, err := h.readBack(ctx, e, name, tag)
 	if err != nil {
 		return Component{}, err
 	}
 	// Again: the dataset may have been unmounted or replaced since the first look.
-	if err := h.checkDataset(ctx, e, r.Dirs[e.Role]); err != nil {
+	inside, err := h.checkDataset(ctx, r, e)
+	if err != nil {
 		return Component{}, err
+	}
+	if err := r.Daemon.Inside(ctx, e.Role, inside(tag)); err != nil {
+		return Component{}, fmt.Errorf("the held snapshot: %w", err)
 	}
 	if got, err = settled(got, store, Key{r.Set, e.Node, e.Role}); err != nil {
 		return Component{}, err

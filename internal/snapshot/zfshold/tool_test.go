@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -34,22 +36,46 @@ type bench struct {
 	host  zfshold.Host
 	r     zfshold.Request
 	store zfshold.Dir
+	// the daemon: roles whose directory it does not have open, and what the look
+	// into a snapshot says
+	elsewhere map[string]bool
+	inside    func(role, dir string) error
+}
+
+func (b *bench) Uses(_ context.Context, role string) error {
+	if b.elsewhere[role] {
+		return errors.New("the daemon has another one open")
+	}
+	return nil
+}
+
+func (b *bench) Inside(_ context.Context, role, dir string) error {
+	if want := "/snapshots/" + role + "/" + tag; dir != want {
+		return fmt.Errorf("looked into %s, not %s", dir, want)
+	}
+	if b.inside != nil {
+		return b.inside(role, dir)
+	}
+	return nil
 }
 
 func newBench(t *testing.T) *bench {
 	b := &bench{t: t, pool: &zfsmodel.Pool{Datasets: map[string]*zfsmodel.Dataset{}}, store: zfshold.Dir(t.TempDir())}
-	b.host = zfshold.Host{ZFS: b.pool.Run, DatasetOf: b.pool.DatasetOf}
-	c, v := checkpoint, volume
-	b.r = zfshold.Request{Set: set, Node: node, Volume: volume, Holder: "tool", Dirs: map[string]string{},
+	b.host = zfshold.Host{ZFS: b.pool.Run, MountOf: b.pool.MountOf}
+	c, v, base := checkpoint, volume, t.TempDir()
+	b.r = zfshold.Request{Daemon: b, AllowlistSHA256: strings.Repeat("0a", 32), Set: set, Node: node, Volume: volume, Holder: "tool", Dirs: map[string]string{},
 		Allowlist: admin.SnapshotAllowlist{Run: other, RunK: "7", PlanSHA256: strings.Repeat("03", 32), HoldPrefix: "hfs_canary_7_"},
-		Status:    admin.SnapshotBarrierStatus{Set: set, Phase: "HELD", Step: "B4", Pinned: true, CheckpointSHA256: &c}}
+		Status:    admin.SnapshotBarrierStatus{Set: set, AllowlistSHA256: strings.Repeat("0a", 32), Phase: "HELD", Step: "B4", Pinned: true, CheckpointSHA256: &c}}
 	for i, role := range []string{"control", "data", "journal"} {
-		name, dir, guid := "hfs0/"+role+"/hfs-run-7/x", "/node/"+role, []string{"100", "101", "102"}[i]
+		name, dir, guid := "hfs0/"+role+"/hfs-run-7/x", filepath.Join(base, role), []string{"100", "101", "102"}[i]
 		e := admin.SnapshotAllowlistEntry{Node: node, Host: "hfs-test0", Dataset: name, DatasetGUID: guid, Role: role, Children: []string{}, EncryptionRoot: "hfs0", KeyID: "k"}
 		if role != "control" {
 			e.Volume = &v
 		}
-		b.pool.Datasets[name] = &zfsmodel.Dataset{GUID: guid, EncryptionRoot: "hfs0", Dir: dir}
+		b.pool.Datasets[name] = &zfsmodel.Dataset{GUID: guid, EncryptionRoot: "hfs0", Dir: dir, Snapshots: "/snapshots/" + role}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		b.r.Dirs[role] = dir
 		b.r.Allowlist.Entries = append(b.r.Allowlist.Entries, e)
 		b.r.Status.Waiting = append(b.r.Status.Waiting, admin.SnapshotWaiting{Node: node, Dataset: name})
@@ -194,7 +220,14 @@ func TestHoldChecksEveryDatasetFirst(t *testing.T) {
 		"another volume":    {func(b *bench) { b.r.Volume = other }, "this node serves"},
 		"two of a role":     {func(b *bench) { b.r.Allowlist.Entries[2].Role = "data" }, "two data datasets"},
 		"volume parent":     {func(b *bench) { b.r.Allowlist.Entries[1].Role = "volume-parent" }, "not supported"},
-		"another allowlist": {func(b *bench) { b.r.Allowlist.Entries = b.r.Allowlist.Entries[:2] }, "does not name"},
+		"another allowlist": {func(b *bench) { b.r.AllowlistSHA256 = strings.Repeat("0b", 32) }, "was requested with the allowlist"},
+		"no digests":        {func(b *bench) { b.r.AllowlistSHA256, b.r.Status.AllowlistSHA256 = "", "" }, "was requested with the allowlist"},
+		"no daemon":         {func(b *bench) { b.r.Daemon = nil }, "no daemon to ask"},
+		"mounted over":      {func(b *bench) { b.elsewhere = map[string]bool{"journal": true} }, "has another one open"},
+		"a mount below":     {func(b *bench) { b.pool.Datasets[journal].Below = []string{"/node/journal/x"} }, "is mounted below"},
+		"below control": {func(b *bench) {
+			b.pool.Datasets["hfs0/control/hfs-run-7/x"].Below = []string{b.r.Dirs["journal"], "/node/control/x"}
+		}, "/node/control/x is mounted below"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
@@ -252,6 +285,16 @@ func TestHoldLooksAgain(t *testing.T) {
 		return nil
 	}
 	b.refused("a snapshot would miss its data", "journal")
+
+	b = newBench(t)
+	b.pool.Datasets["hfs0/control/hfs-run-7/x"].Below = []string{b.r.Dirs["journal"]} // as it should be
+	b.inside = func(role, _ string) error {
+		if role == "journal" {
+			return errors.New("it has no checkpoint")
+		}
+		return nil
+	}
+	b.refused("the held snapshot: it has no checkpoint", "journal")
 }
 
 // No ack leaves whose entry is not durable.

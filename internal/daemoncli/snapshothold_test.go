@@ -29,17 +29,25 @@ func useHoldHost(t *testing.T, h zfshold.Host) {
 func modelStorage(t *testing.T, e *evidenceCluster, s *evidenceSet) *zfsmodel.Pool {
 	t.Helper()
 	pool := &zfsmodel.Pool{Datasets: map[string]*zfsmodel.Dataset{}}
-	entries := map[string]admin.SnapshotAllowlistEntry{}
+	entries, seen := map[string]admin.SnapshotAllowlistEntry{}, t.TempDir()
 	for _, x := range e.allow.Entries {
-		pool.Datasets[x.Dataset] = &zfsmodel.Dataset{GUID: x.DatasetGUID, EncryptionRoot: x.EncryptionRoot, Dir: roleDir(e.configs[e.daemonOf(x.Node)], x.Role)}
+		pool.Datasets[x.Dataset] = &zfsmodel.Dataset{Snapshots: filepath.Join(seen, entryDir(x)), GUID: x.DatasetGUID, EncryptionRoot: x.EncryptionRoot, Dir: roleDir(e.configs[e.daemonOf(x.Node)], x.Role)}
 		entries[x.Dataset] = x
+		if x.Role == "data" { // the mount point; replication-serve does not make one
+			if err := os.MkdirAll(pool.Datasets[x.Dataset].Dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	pool.Taken = func(dataset, _ string) error {
+	pool.Taken = func(dataset, name string) error {
 		x := entries[dataset]
-		copyTree(t, roleDir(e.configs[e.daemonOf(x.Node)], x.Role), filepath.Join(s.dir, entryDir(x)), x.Role == "control")
+		_, tag, _ := strings.Cut(name, "@")
+		for _, to := range []string{filepath.Join(s.dir, entryDir(x)), filepath.Join(seen, entryDir(x), tag)} { // the received one, and the one below .zfs
+			copyTree(t, roleDir(e.configs[e.daemonOf(x.Node)], x.Role), to, x.Role == "control")
+		}
 		return nil
 	}
-	useHoldHost(t, zfshold.Host{ZFS: pool.Run, DatasetOf: pool.DatasetOf})
+	useHoldHost(t, zfshold.Host{ZFS: pool.Run, MountOf: pool.MountOf})
 	return pool
 }
 
@@ -68,7 +76,7 @@ func (s *evidenceSet) holdFiles() holdFiles {
 // printed. The sequencer's own host asks its socket for the status.
 func (s *evidenceSet) holdAt(m int, f holdFiles) ([]heldComponent, error) {
 	args := []string{"snapshot", "hold", "--config", configName(s.e.configs[m]), "--set", s.id.String(), "--allowlist", f.allow, "--out", f.out}
-	if m != 0 {
+	if m != 0 && f.status != "" {
 		args = append(args, "--status", f.status)
 	}
 	var out, stderr bytes.Buffer
@@ -157,6 +165,7 @@ func TestSnapshotHoldCommand(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 	pool.Datasets[journalOfB.Dataset].Dir = mounted
+	s.refusedInputs(f)
 	s.heldEverywhere(f)
 	s.restoredAll()
 
@@ -166,25 +175,39 @@ func TestSnapshotHoldCommand(t *testing.T) {
 	}
 }
 
-// Without the key the command changes nothing; its status file must be a
-// status.
+// refusedInputs are mistakes of the operator while the barrier is held, and a
+// snapshot that lacks the set's checkpoint.
+func (s *evidenceSet) refusedInputs(f holdFiles) {
+	t, e := s.e.t, s.e
+	t.Helper()
+	inside, silent := f, f
+	inside.out, silent.status = e.configs[1].ControlDir, ""
+	for want, g := range map[string]holdFiles{"which is to be snapshotted": inside, "give its status with --status": silent} {
+		if held, err := s.holdAt(1, g); err == nil || !strings.Contains(err.Error(), want) || held != nil {
+			t.Fatalf("want %q: %+v %v", want, held, err)
+		}
+	}
+	other := strings.Repeat("0e", 32)
+	d := &holdDaemon{c: e.configs[0], set: s.id.String(), allow: e.allow, checkpoint: &other}
+	for want, dir := range map[string]string{"its checkpoint is": d.journal(), "it has no checkpoint": t.TempDir()} {
+		if err := d.Inside(t.Context(), "journal", dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q: %v", want, err)
+		}
+	}
+	if err := d.Inside(t.Context(), "control", e.configs[1].ControlDir); err == nil || !strings.Contains(err.Error(), "not this node's") {
+		t.Fatalf("the control directory of another node: %v", err)
+	}
+}
+
+// Without the key the command changes nothing.
 func TestSnapshotHoldRefuses(t *testing.T) {
 	pool := &zfsmodel.Pool{}
-	useHoldHost(t, zfshold.Host{ZFS: pool.Run, DatasetOf: pool.DatasetOf})
+	useHoldHost(t, zfshold.Host{ZFS: pool.Run, MountOf: pool.MountOf})
 	s := newServeCluster(t)
 	c := s.configs[0]
-	run := func(status string) error {
-		return Run(t.Context(), []string{"snapshot", "hold", "--config", configName(c), "--set", uuidN(0x51).String(), "--allowlist", "/absent", "--out", t.TempDir(), "--status", status}, &bytes.Buffer{}, &bytes.Buffer{})
-	}
-	if err := run("/absent"); err == nil || !strings.Contains(err.Error(), "off by default") {
+	err := Run(t.Context(), []string{"snapshot", "hold", "--config", configName(c), "--set", uuidN(0x51).String(), "--allowlist", "/absent", "--out", t.TempDir(), "--status", "/absent"}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "off by default") {
 		t.Fatalf("without the key: %v", err)
-	}
-	bad := filepath.Join(t.TempDir(), "status.json")
-	if err := os.WriteFile(bad, []byte(`{"set":"x","phase":"HELD"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (snapshotFlags{status: bad}).heldStatus(t.Context(), c); err == nil {
-		t.Fatal("a status without its fields was taken")
 	}
 	if len(pool.Calls) != 0 {
 		t.Fatalf("zfs was called: %q", pool.Calls)
@@ -218,8 +241,8 @@ func TestZFSHoldBarrier(t *testing.T) {
 	}
 	for _, c := range e.configs {
 		for role, name := range names[c.NodeID] {
-			if at, err := zfshold.MountedDataset(roleDir(c, role)); err != nil || at != name {
-				t.Fatalf("%s is on %q, not on %s: %v", roleDir(c, role), at, name, err)
+			if at, err := zfshold.MountOf(roleDir(c, role)); err != nil || at.Dataset != name || at.Root != roleDir(c, role) {
+				t.Fatalf("%s is on %+v, not on %s: %v", roleDir(c, role), at, name, err)
 			}
 		}
 	}
@@ -228,6 +251,7 @@ func TestZFSHoldBarrier(t *testing.T) {
 	e.hold(s.id, e.auth)
 	begin := time.Now()
 	f := s.holdFiles()
+	mountedOver(t, s, names)
 	s.heldEverywhere(f)
 	t.Logf("nine datasets were held and acknowledged %v after HELD", time.Since(begin).Round(time.Millisecond))
 
@@ -240,6 +264,29 @@ func TestZFSHoldBarrier(t *testing.T) {
 		}
 	}
 	s.restoredAll()
+}
+
+// mountedOver mounts another dataset over the journal that daemon 2 has open, and
+// one below the volume directory of daemon 1. The tool must see both.
+func mountedOver(t *testing.T, s *evidenceSet, names map[string]map[string]string) {
+	t.Helper()
+	d := &holdDaemon{c: s.e.configs[2], set: s.id.String(), allow: s.e.allow}
+	over := names[d.c.NodeID]["journal"] + "-over"
+	zfs(t, "create", "-o", "mountpoint="+d.journal(), over)
+	if err := d.Uses(t.Context(), "journal"); err == nil || !strings.Contains(err.Error(), "another directory open") {
+		t.Fatalf("a dataset mounted over the open journal: %v", err)
+	}
+	zfs(t, "umount", over)
+	if err := d.Uses(t.Context(), "journal"); err != nil {
+		t.Fatal(err)
+	}
+	volume := s.e.configs[1].VolumeDir
+	below := names[d.c.NodeID]["data"] + "-below"
+	zfs(t, "create", "-o", "mountpoint="+filepath.Join(volume, "below"), below)
+	if at, err := zfshold.MountOf(volume); err != nil || len(at.Below) != 1 || at.Below[0] != filepath.Join(volume, "below") {
+		t.Fatalf("a mount below the volume: %+v %v", at, err)
+	}
+	zfs(t, "umount", below)
 }
 
 // realDatasets puts the control, journal and data directory of every daemon on

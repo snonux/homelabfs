@@ -1,15 +1,26 @@
 package daemoncli
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
+	"golang.org/x/sys/unix"
+
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 	"git.buetow.org/homelabfs/internal/snapshot/zfshold"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // "homelabfs snapshot hold" (task 9b5) is the storage side of a held barrier,
@@ -19,7 +30,7 @@ import (
 // all_origin_snapshot_holder it does nothing.
 
 // holdHost is this machine's ZFS; tests put a model in its place.
-var holdHost = zfshold.Host{ZFS: zfshold.Command, DatasetOf: zfshold.MountedDataset}
+var holdHost = zfshold.Host{ZFS: zfshold.Command, MountOf: zfshold.MountOf}
 
 // heldComponent is one line of the command's output.
 type heldComponent struct {
@@ -30,24 +41,15 @@ type heldComponent struct {
 }
 
 func (v snapshotFlags) hold(ctx context.Context, c Config, output io.Writer) error {
-	if c.AllOriginSnapshotHolder == "" {
-		return errors.New("snapshot hold needs all_origin_snapshot_holder; it is off by default")
-	}
-	raw, err := readDocument(v.allowlist)
+	r, err := v.holdRequest(ctx, c)
 	if err != nil {
 		return err
 	}
-	allow, err := admin.DecodeSnapshotAllowlist(raw)
-	if err != nil {
-		return err
-	}
-	status, err := v.heldStatus(ctx, c)
-	if err != nil {
+	if err := v.checkOut(r); err != nil {
 		return err
 	}
 	out := zfshold.Dir(v.out)
-	held, err := holdHost.Hold(ctx, zfshold.Request{Allowlist: allow, Status: status, Set: v.set, Node: c.NodeID, Volume: c.VolumeID, Holder: c.AllOriginSnapshotHolder,
-		Dirs: map[string]string{"control": c.ControlDir, "journal": filepath.Join(c.ControlDir, "normal-journal"), "data": c.VolumeDir}}, out)
+	held, err := holdHost.Hold(ctx, r, out)
 	if err != nil {
 		return err
 	}
@@ -60,25 +62,161 @@ func (v snapshotFlags) hold(ctx context.Context, c Config, output io.Writer) err
 	return nil
 }
 
-// heldStatus is the sequencer's answer about the set: asked at this node's own
-// socket, or, on another node, what "snapshot status" printed on the
-// sequencer. An old answer does no harm: once the barrier ended, the sequencer
-// refuses the acks.
-func (v snapshotFlags) heldStatus(ctx context.Context, c Config) (admin.SnapshotBarrierStatus, error) {
-	var st admin.SnapshotBarrierStatus
+func (v snapshotFlags) holdRequest(ctx context.Context, c Config) (zfshold.Request, error) {
+	var r zfshold.Request
+	if c.AllOriginSnapshotHolder == "" {
+		return r, errors.New("snapshot hold needs all_origin_snapshot_holder; it is off by default")
+	}
+	raw, err := readDocument(v.allowlist)
+	if err != nil {
+		return r, err
+	}
+	allow, err := admin.DecodeSnapshotAllowlist(raw)
+	if err != nil {
+		return r, err
+	}
+	d := &holdDaemon{c: c, set: v.set, allow: allow}
+	status, err := v.heldStatus(ctx, d)
+	if err != nil {
+		return r, err
+	}
+	digest := sha256.Sum256(raw)
+	return zfshold.Request{Allowlist: allow, AllowlistSHA256: hex.EncodeToString(digest[:]), Status: status, Set: v.set, Node: c.NodeID, Volume: c.VolumeID,
+		Holder: c.AllOriginSnapshotHolder, Daemon: d,
+		Dirs: map[string]string{"control": c.ControlDir, "journal": d.journal(), "data": c.VolumeDir}}, nil
+}
+
+// checkOut refuses an --out inside a dataset of the set: its files would come
+// between the snapshot and the data, and into a directory of the daemon's.
+func (v snapshotFlags) checkOut(r zfshold.Request) error {
+	at, err := holdHost.MountOf(v.out)
+	if err != nil {
+		return err
+	}
+	for _, e := range r.Allowlist.Entries {
+		if e.Node == r.Node && e.Dataset == at.Dataset {
+			return fmt.Errorf("--out %s is on %s, which is to be snapshotted", v.out, e.Dataset)
+		}
+	}
+	return nil
+}
+
+// heldStatus is the sequencer's answer about the set: this node's own, or, if
+// it is not the sequencer, what "snapshot status" printed there. An old answer
+// does no harm: once the barrier ended, the sequencer refuses the acks.
+func (v snapshotFlags) heldStatus(ctx context.Context, d *holdDaemon) (admin.SnapshotBarrierStatus, error) {
+	own, err := d.ask(ctx)
+	if err != nil {
+		return admin.SnapshotBarrierStatus{}, err
+	}
+	if own != nil {
+		if err := v.check(own); err != nil {
+			return *own, err
+		}
+		d.checkpoint = own.CheckpointSHA256
+		return *own, nil
+	}
 	if v.status == "" {
-		reply, err := admin.CallSnapshot(ctx, filepath.Join(c.ControlDir, serveAdminSocket), admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierStatus, Set: v.set})
-		if err != nil {
-			return st, fmt.Errorf("%w (on a node that is not the sequencer give --status)", err)
-		}
-		if err := v.check(reply.Status); err != nil {
-			return st, err
-		}
-		return *reply.Status, nil
+		return admin.SnapshotBarrierStatus{}, errors.New("this node is not the sequencer: give its status with --status")
 	}
 	raw, err := readDocument(v.status)
 	if err != nil {
-		return st, err
+		return admin.SnapshotBarrierStatus{}, err
 	}
 	return admin.DecodeSnapshotBarrierStatus(raw)
+}
+
+// holdDaemon is this node's running daemon (zfshold.Daemon).
+type holdDaemon struct {
+	c          Config
+	set        string
+	allow      admin.SnapshotAllowlist
+	checkpoint *string // of the set, on the sequencer only
+}
+
+func (d *holdDaemon) journal() string { return filepath.Join(d.c.ControlDir, "normal-journal") }
+
+// ask asks the daemon about the set. It returns nil if the daemon says that it
+// is not the sequencer.
+func (d *holdDaemon) ask(ctx context.Context) (*admin.SnapshotBarrierStatus, error) {
+	reply, err := admin.CallSnapshot(ctx, filepath.Join(d.c.ControlDir, serveAdminSocket), admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierStatus, Set: d.set})
+	switch {
+	case reply.Refusal == barrier.RefuseNotSequencer:
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("this node's daemon: %w", err)
+	case reply.Status == nil:
+		return nil, errors.New("this node's daemon answered without a status")
+	}
+	return reply.Status, nil
+}
+
+// Uses finds a directory that is no longer the one the daemon opened: a dataset
+// that was mounted over it later has neither the daemon's socket nor its lock.
+// replication-serve never opens volume_dir, so there is nothing to find there.
+func (d *holdDaemon) Uses(ctx context.Context, role string) error {
+	switch role {
+	case "control":
+		_, err := d.ask(ctx)
+		return err
+	case "journal":
+		f, err := lockJournalDir(d.journal(), unix.LOCK_EX)
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil // the daemon's shared lock (openServedJournal)
+		}
+		if err != nil {
+			return err
+		}
+		return errors.Join(errors.New("the running daemon has another directory open: a snapshot would miss its data"), f.Close())
+	}
+	return nil
+}
+
+// Inside checks that the snapshot of the control directory is this node's, and
+// on the sequencer that its journal has the checkpoint of the set. A restore
+// starts from that one.
+func (d *holdDaemon) Inside(ctx context.Context, role, dir string) error {
+	switch {
+	case role == "control":
+		live, err := os.ReadFile(filepath.Join(d.c.ControlDir, "node.json"))
+		if err != nil {
+			return err
+		}
+		held, err := os.ReadFile(filepath.Join(dir, "node.json"))
+		if err == nil && !bytes.Equal(live, held) {
+			err = errors.New("its node.json is not this node's")
+		}
+		return err
+	case role == "journal" && d.checkpoint != nil:
+		return d.hasCheckpoint(ctx, dir)
+	}
+	_, err := os.ReadDir(dir) // it is there and can be read
+	return err
+}
+
+func (d *holdDaemon) hasCheckpoint(ctx context.Context, dir string) error {
+	cluster, err := fsapi.ParseUUID(d.allow.Cluster)
+	if err != nil {
+		return err
+	}
+	closure, err := fsapi.ParseUUID(d.allow.Closure)
+	if err != nil {
+		return err
+	}
+	disk, err := vfs.NewOS(ctx, dir)
+	if err != nil {
+		return err
+	}
+	m, _, err := closurestore.ReadCurrent(ctx, disk, cluster, closure)
+	if err = errors.Join(err, disk.Close()); err != nil {
+		return err
+	}
+	digest, err := record.ClosureCheckpointDigest(m)
+	if err != nil {
+		return fmt.Errorf("it has no checkpoint: %w", err)
+	}
+	if got := hex.EncodeToString(digest[:]); got != *d.checkpoint {
+		return fmt.Errorf("its checkpoint is %s, the set's is %s", got, *d.checkpoint)
+	}
+	return nil
 }

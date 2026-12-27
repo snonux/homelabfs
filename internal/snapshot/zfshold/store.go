@@ -57,12 +57,15 @@ func (d Dir) write(name string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(f.Name()) }() // gone already after the rename
+	defer func() { _ = os.Remove(f.Name()) }() // the file keeps its real name
 	_, err = f.Write(raw)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), name); err != nil {
+	// A link, not a rename: of two runs at once only the first gets the name.
+	if err := os.Link(f.Name(), name); errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s was written by another run meanwhile; run the command again", name)
+	} else if err != nil {
 		return err
 	}
 	return syncPath(string(d))

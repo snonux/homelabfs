@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"git.buetow.org/homelabfs/internal/snapshot/zfshold"
 )
 
 // Dataset is a file system.
@@ -17,6 +19,8 @@ type Dataset struct {
 	GUID, EncryptionRoot string
 	Properties           map[string]string // user properties, which its snapshots inherit
 	Dir                  string            // where it is mounted, "" if it is not
+	Snapshots            string            // where its snapshots are to be seen
+	Below                []string          // mount points below Dir
 }
 
 type snap struct {
@@ -40,16 +44,16 @@ type Pool struct {
 	Calls [][]string
 }
 
-// DatasetOf names the dataset mounted at dir.
-func (p *Pool) DatasetOf(dir string) (string, error) {
+// MountOf says which dataset is mounted at dir.
+func (p *Pool) MountOf(dir string) (zfshold.Mount, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for name, d := range p.Datasets {
 		if d.Dir == dir {
-			return name, nil
+			return zfshold.Mount{Dataset: name, Root: dir, Snapshots: d.Snapshots, Below: d.Below}, nil
 		}
 	}
-	return "zroot/ROOT/default", nil // an unmounted dataset leaves the one below
+	return zfshold.Mount{Dataset: "zroot/ROOT/default", Root: "/"}, nil // an unmounted dataset leaves the one below
 }
 
 // Run is the zfs program.
