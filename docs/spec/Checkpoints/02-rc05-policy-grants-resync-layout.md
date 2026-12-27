@@ -158,6 +158,17 @@ CHECKPOINT floors of every holder that advertises D; the suffix from each
 the `StageRequest` / `StageChunk` control bodies (Normal format); a chunk reply
 is idempotent and stateless.
 
+A holder reads what a request asks for and not the whole checkpoint
+(`receiver.StageFiles`): the manifest must hash to D, the chunk table to
+`ChunkRoot`, and each chunk to its table entry every time it is read. A file that
+is damaged or gone is `NOT_HELD` for what depends on it, and is reported. The
+table is in no file, so an artifact of more than one chunk is read once more to
+make it, at most 5 s for one request in the daemon; then the answer is `BUSY`. The
+holder keeps the manifest and the tables of the last two checkpoints asked for,
+and drops them after 5 minutes without a request. D must be the checkpoint that
+`CURRENT` or the root pointer names when its transfer begins; later the pointer
+may move on. One request at a time reads the disk.
+
 **Install.** In `INSTALLING`, r (1) copies the verified baseline into fresh empty
 private gated roots, as `apply.Resume` does, (2) for each stream s in the
 manifest, with t = the copy's **last retained sequence** (the last frame of the

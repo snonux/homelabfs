@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -12,12 +13,26 @@ import (
 )
 
 // The holder's side of a StageRequest. A reply may be 64 MiB and is read from the
-// disk first, so it has a goroutine of its own beside the connection's reader:
+// disk, so it has a goroutine of its own beside the connection's reader:
 // frames that the reader leaves waiting for too long end the connection.
 //
 // Only this goroutine sends on an accepted bulk connection, and it waits for each
 // piece to be written before it sends the next. So one piece at most is in the
-// connection's queue, whatever the size of the reply.
+// connection's queue, and one chunk in memory, whatever the size of the reply.
+//
+// A holder that said nothing for the connection's idle limit would lose the
+// connection. So a request that is not answered after three turns, two of waiting for
+// the disk and one of reading, gets StageBusy. The fetcher asks again, and the work goes
+// on where it was. Only a single read of 4 MiB that takes as long as the rest of the
+// idle limit still ends the connection.
+
+const (
+	// stageTurns is how many turns an idle limit has. A turn is 5 s in the daemon.
+	stageTurns = 6
+	// stageWait is how many turns a request waits for the disk: more than one, so that it
+	// comes next after a request that uses up its turn.
+	stageWait = 2
+)
 
 type stageAsk struct {
 	correlation record.UUID
@@ -31,13 +46,19 @@ type stageReplies struct {
 	conn *transport.Conn
 	from record.UUID
 	asks chan stageAsk // the latest request that waits
+	last record.UUID   // the correlation of the latest request
 	stop context.CancelFunc
 }
 
 // ask hands over a request and never waits. A fetcher has one request at a time,
 // so a new one means that it gave up the one before: that one is dropped, also
-// in the middle of its reply.
+// in the middle of its reply. The same one again only says that it still waits,
+// so that a slow reply does not leave this side without a frame for too long.
 func (s *stageReplies) ask(a stageAsk) {
+	if s.asks != nil && a.correlation == s.last {
+		return
+	}
+	s.last = a.correlation
 	if s.asks == nil {
 		var ctx context.Context
 		ctx, s.stop = context.WithCancel(s.t.ctx)
@@ -82,20 +103,36 @@ func (s *stageReplies) run(ctx context.Context, asks <-chan stageAsk) {
 // replyStage sends the reply to a, or a part of it once replaced says that the
 // fetcher asked again.
 func (t *catchUpTransport) replyStage(ctx context.Context, conn *transport.Conn, from record.UUID, a stageAsk, replaced func() bool) error {
-	chunks, err := t.readStage(ctx, a.req)
-	if err != nil {
-		return err
-	}
 	l, err := t.carrier.link(record.Launch{Node: from, Incarnation: conn.Info().Incarnation})
 	if err != nil {
 		return err
 	}
-	for _, c := range chunks {
+	req := fromRecordRequest(a.req)
+	if !validStageRequest(req) {
+		return nil
+	}
+	count, busy, length := req.Count, false, uint64(0)
+	for req.Count = 1; count > 0 && !replaced(); count-- {
+		c := stageAnswer(req, receiver.StageBusy) // also behind a chunk that got this answer
+		if !busy {
+			if c, err = t.readStage(ctx, conn.IdleLimit(), req, replaced); err != nil {
+				return err
+			}
+		}
+		if busy = c.Code == receiver.StageBusy; busy && length != 0 {
+			c.Length = length // one reply gives the part one length
+		}
+		length = c.Length
 		if err := sendStagePieces(ctx, conn, l.header, a.correlation, toRecordChunk(c), replaced); err != nil {
 			return err
 		}
+		req.Index++
 	}
 	return nil
+}
+
+func validStageRequest(req receiver.StageRequest) bool {
+	return req.Count >= 1 && req.Count <= 16 && req.Index <= ^uint64(0)-uint64(req.Count-1)
 }
 
 // sendStagePieces sends the chunk c in pieces that fit conn's message limit.
@@ -138,27 +175,35 @@ func stagePieceBytes(limit uint32, header record.ControlHeader, c record.StageCh
 	return int(min(room, int64(record.ClosureChunkSize))), nil
 }
 
-// readStage is holdStage for one request at a time of all connections: each reads
-// a whole checkpoint into memory, and a peer may dial again and again.
-func (t *catchUpTransport) readStage(ctx context.Context, req record.StageRequest) ([]receiver.StageChunk, error) {
+// readStage reads the one chunk of req. One request at a time of all connections
+// reads: a peer may dial again and again. A request that was replaced while it waited
+// reads nothing, and its answer is not sent.
+func (t *catchUpTransport) readStage(ctx context.Context, idle time.Duration, req receiver.StageRequest, replaced func() bool) (receiver.StageChunk, error) {
+	turn := idle / stageTurns
+	wait := time.NewTimer(stageWait * turn)
+	defer wait.Stop()
 	select {
 	case t.staging <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return receiver.StageChunk{}, ctx.Err()
+	case <-wait.C:
+		return stageAnswer(req, receiver.StageBusy), nil
 	}
-	defer func() { <-t.staging }()
-	return t.holdStage(ctx, req), nil
+	defer func() {
+		t.keepShelf(shelfIdle * idle)
+		<-t.staging
+	}()
+	if replaced() {
+		return stageAnswer(req, receiver.StageBusy), nil
+	}
+	end := time.Now().Add(turn)
+	c := t.holdPiece(ctx, req, func() bool { return !replaced() && time.Now().Before(end) })
+	return c, ctx.Err()
 }
 
-func (t *catchUpTransport) holdStage(ctx context.Context, req record.StageRequest) []receiver.StageChunk {
-	held := fromRecordRequest(req)
-	if req.Count < 1 || req.Count > 16 || req.Index > ^uint64(0)-uint64(req.Count-1) {
-		return nil
-	}
-	none := make([]receiver.StageChunk, req.Count)
-	for i := range none {
-		none[i] = receiver.StageChunk{Checkpoint: req.Checkpoint, Part: held.Part, Artifact: req.Artifact, Index: req.Index + uint64(i), Code: receiver.StageNotHeld}
-	}
+// holdPiece answers the request for one chunk. The caller has the staging slot.
+func (t *catchUpTransport) holdPiece(ctx context.Context, req receiver.StageRequest, more func() bool) receiver.StageChunk {
+	none := stageAnswer(req, receiver.StageNotHeld)
 	c := t.catchUp
 	if c == nil || c.roles.runs == nil || c.journals == nil {
 		return none
@@ -167,13 +212,13 @@ func (t *catchUpTransport) holdStage(ctx context.Context, req record.StageReques
 	if !ok || !c.roles.runs.capacity.permits(hash) {
 		return none
 	}
-	h, _, err := localHolder(ctx, c.journals.backend, a)
-	if err != nil || h == nil {
+	h := t.stageFor(ctx, c.journals.backend, a, hash, req.Checkpoint)
+	if h == nil {
 		return none
 	}
-	got, err := h.Fetch(ctx, held)
-	if err != nil {
-		return none
+	got, err := h.piece(ctx, c.journals.backend, req, more)
+	if ctx.Err() == nil {
+		t.tellDamage(h, req, got.Code == receiver.StageOK, err)
 	}
 	return got
 }

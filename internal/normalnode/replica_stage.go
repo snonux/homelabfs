@@ -14,8 +14,10 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Holders of a published closure checkpoint (task 4m5). A serves from its
-// store; a replica that installed D serves from its gated root.
+// Holders of a published closure checkpoint (task 4m5) that have it whole and
+// verified in memory: for a policy that A writes, and as a source on the same
+// disk. A in its store; a replica that installed D in its gated root. Requests
+// of other nodes are served from the files (stage_shelf.go).
 
 func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthority) (*receiver.StageHolder, record.ClosureCheckpoint, error) {
 	m, raw, err := closurestore.ReadCurrent(ctx, b, a.Cluster, a.Closure)
