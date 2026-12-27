@@ -54,6 +54,10 @@ var inventory = map[string]kind{
 	`tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`: aClient,
 	// Task cl5: a FreeBSD VM under QEMU outside the lab, whose disk writes are recorded.
 	`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`: cloudVM,
+	// Task tr3: a throwaway VM of vm.sh restarts, and gets a stand-in for the rc script vm that starts nothing.
+	`tools/cloud/package-vm.sh: bsd 'shutdown -r now' >/dev/null 2>&1 || true`:                                cloudVM,
+	`tools/cloud/package-vm.sh: put "$F" /usr/local/etc/rc.d/vm 0555 <<-S`:                                    onlyText,
+	`tools/cloud/package-vm.sh: yes "before the service vm" "[ \"\$(cat /var/log/vm-start.log)\" = served ]"`: onlyText,
 	// The person's proof that a typed start ends without a guest.
 	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
 	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the
@@ -517,9 +521,12 @@ func validLaunchKind(line string, k kind) bool {
 	switch line {
 	case `tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`:
 		return k == aClient
-	case `tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`:
+	case `tools/cloud/package-vm.sh: bsd 'shutdown -r now' >/dev/null 2>&1 || true`,
+		`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`:
 		return k == cloudVM
 	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,
+		`tools/cloud/package-vm.sh: put "$F" /usr/local/etc/rc.d/vm 0555 <<-S`,
+		`tools/cloud/package-vm.sh: yes "before the service vm" "[ \"\$(cat /var/log/vm-start.log)\" = served ]"`,
 		`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`,
 		`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`,
 		`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`,
