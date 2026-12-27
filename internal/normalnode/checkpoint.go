@@ -66,7 +66,7 @@ const (
 // journals' backend, as for ClientCheckpoints.
 type CheckpointOptions struct {
 	// FromCatchUp binds Streams and Promise to this node on startup.
-	// It excludes caller-supplied evidence, clients and retention leases, and
+	// It excludes caller-supplied evidence and retention leases, and
 	// lets the node look for earlier data before every install (takeJournal).
 	FromCatchUp bool
 	Backend     closurestore.Backend
@@ -281,8 +281,8 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 
 // CheckpointCapturer captures for a snapshot barrier of the install
 // generation, whose gate the barrier holds: it always publishes a new
-// checkpoint. Without the producer, or beside clients, who have no gate, it is
-// nil.
+// checkpoint. Without the producer, or beside the clients' own one, which has
+// no gate, it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
 	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil

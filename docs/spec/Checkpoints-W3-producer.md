@@ -396,7 +396,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | --- | --- |
 | `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | `all_origin_snapshot_checkpoints` |
 | "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …" | `all_origin_retention` (gb5) has rolling journals, delivery and copies, which the key's `FromCatchUp` reads |
-| "nothing is published, so there is no cut to capture". With the key A refuses with it at once, before the gate closes. A REQUEST would be planned then, but only over an empty baseline, and nothing in the daemon sends one: the only writer there, `all_origin_client_io`, excludes the barrier | a writer beside the barrier, which needs 7; over data that is there also `9d5` 6e with `ad5` |
+| "nothing is published, so there is no cut to capture". With the key A refuses with it at once, before the gate closes, until somebody wrote | a client ([beside clients](#beside-clients)). No front end may run beside the barrier yet (7), so in a daemon this is still always; over data that is there also `9d5` 6e with `ad5` |
 | No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
 
 The set holds every dataset including A's checkpoint. Distributing that checkpoint
@@ -418,9 +418,9 @@ views, checking the predecessor digest, symlinks, file bytes and both truncation
 its origin gated until the next install, when a `DURABLE` overtook its DATA or
 the first live message overtook READY ([Transport](Transport.md), "Ordering").
 
-**FromCatchUp** uses the single-volume sequencer's shared copies and earlier journals under the capture lease. Unknown history, refused or lost copies and any promise without its frame stop capture. No clients or trim.
+**FromCatchUp** uses the single-volume sequencer's shared copies and earlier journals under the capture lease. Unknown history, refused or lost copies and any promise without its frame stop capture. No trim.
 Its inventory reads the published cuts once, including the installed root when no checkpoint is current. Each covered remote stream must be present, with the exact last frame if nonempty.
-**A writer beside it** needs 7. A restart with data and the promise frame after a transition stay open.
+A restart with data and the promise frame after a transition stay open.
 
 ### The key
 
@@ -429,6 +429,18 @@ Its inventory reads the published cuts once, including the installed root when n
 - **Requests outlive their session**, as with a client (16): an origin sends again or takes back, A answers CANCEL and repeats, and a clean stop ends the node's write first, if it has a session with A and that takes at most about 5 s; else it is like a crash. A node that crashes inside a write leaves the slot open for good: A denies the others and logs `WAITING(slot-holder)`, and no barrier gets a cut.
 - **A full view refuses before the grant**: A's memory role has room for every claim of the view.
 - **A pass that began to write and failed doubles the pause**, up to 64 intervals. The log has `checkpoint producer`.
+
+### Beside clients
+
+With `all_origin_client_io` too (9b5, 2026-12-27) A plans the clients' requests instead of internal ones, and this producer, not that of 6b, publishes.
+- **The wait.** A closed gate answers BUSY, final and without effect. The client's one worker asks again as a new operation, for at most 3 s from the call's arrival (the loop closes the gate for at most 2 s), then the call ends with `Unavailable`; the NFS front end says "try again later". Reads go on. Nothing waits at A or on the carrier's worker, whose messages the drain needs.
+- **Order and bounds.** One call waits at a time, the others behind it in the queue of 64; each counts from its own arrival. A 65th gets `Unavailable`. A stop or another install ends the wait.
+- **`Unavailable` means no effect. `IO` means in doubt**, as without the gate: a session that ends under an ask gives it, also while the call waits.
+- **A Sync** waits in the same way; A takes no barrier while the gate is closed. See 7 for what it lacks.
+- **A capture waits for a client's read** that holds a handle or pins the view, as long as the gate is held.
+- **Every node has both keys or none has**: rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md).
+
+Tests: `TestThroughGate`, `TestSnapshotBesideClients`, `TestSnapshotsUnderClientLoad`, `TestReviewClients*`: in process, by calls to `Node.Client`.
 
 ## Default path
 
@@ -480,7 +492,7 @@ Without the key `ReplicationConfig.Checkpoints` is nil: no store, goroutine or h
 
 Beside the client path 7, 10, 12, 14, 15 and 16 are gone through one by one
 ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)): 7 does
-not arise there, 16 is done with that key, and the rest waits for a trim, a barrier or a
+not arise there (no gate), 16 is done with that key, and the rest waits for a trim, a barrier or a
 new install. For the gated producer they stay as written.
 
 1. **Sources of the survey** for REPLICA (removed replicas), CATCHUP, transfer,
@@ -488,7 +500,7 @@ new install. For the gated producer they stay as written.
    without them it releases nothing. It covers A's current own stream only: a trim
    of a copy or of an earlier own stream (gb5) needs a lease of another kind.
 2. Wiring in `replication-serve`: done with [the key](#the-key), without a trim and without a
-   writer. The latter waits for 7.
+   front end. The latter waits for 7.
 3. The way of a checkpoint to the other creators, which trim against it.
 4. Wiring after a transition still needs a materialized baseline and promise.
    Capture restarts at serial 1 under a new authority or sequencer, retaining
@@ -497,35 +509,15 @@ new install. For the gated producer they stay as written.
 5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
-7. **Where a guest's write waits during a capture (required before a writer; review
-   N2, decided 2026-12-23).** While the gate is closed a request is answered with
-   a final `BUSY`. No origin resubmits it, and the NFS front end maps it to an I/O
-   error, so each capturing pass can fail guest writes. On a full stream that
-   includes the requests that already waited for room. The decision:
-   - **Nothing waits in `Replication.Request` or on `SessionCarrier`'s worker.**
-     An earlier draft of this item recommended a wait in `Request`. That is unsafe,
-     as the reviewer's experiment shows (drain bound 500 ms, one granted request,
-     then a second request, then the evidence of the first). As the code is, the
-     drain is done after 36 ms and the second request gets `BUSY`. With a wait in
-     `Request` the drain fails at its bound, after 501 ms: `SessionCarrier.run` is
-     one worker for all sessions, and the waiting request holds back the DATA and
-     DURABLE messages that the drain needs. The pass publishes nothing, and under
-     load no pass ever might.
-   - **A guest's write waits, if at all, at the frontend's side**, before the
-     request enters the carrier: outside the stream lock and the one worker. The
-     wait is bounded by `Drain`; then the write gets `BUSY`.
-   - **Until that place is built, `BUSY` at once stays**, and the key excludes
-     the client path.
-   - **A `BUSY` gives back the room at its origin** (review 3): three frames of up
-     to 8 MiB that `ExpectGrants` counted
-     ([a denied request](Checkpoints-W3-daemon-wiring.md#a-denied-request)).
-
-   What that place must keep (the reviewer's conditions): a bounded queue, `BUSY`
-   when it is full, and the order per origin; one deadline per request, counted
-   from its arrival and not extended by a later pass; after the wait the whole
-   admission again from its start inside `Sequence` (session, authority, holds,
-   `InUse`), where a hold of the barrier or an install means `BUSY`; and an ended
-   session, `Close` and an install release the requests that wait.
+7. **A Sync beside the barrier (required before a front end that syncs).** Where a write
+   waits is built ([beside clients](#beside-clients)). Open is a session that ends while a
+   Sync waits at the closed gate: the ask under way stays in doubt at its origin, also with
+   the resume of 16, and that node writes nothing more, for a new authority over data is refused (review of 2026-12-27,
+   R2, shown by a test that cut sessions; a Sync at an open gate has the same defect, by
+   reading). A waiting Sync asks up to about 20 times, so it meets this more often. Either it
+   waits without an ask under way, or the origin drops a barrier that A says it never took.
+   Until then `all_origin_nfs_lab`, the only front end, excludes the holder key. Its run also
+   ends with the first Sync that is refused, and A gives a call of C 30 s in all.
 8. Limits left from the review of slices 1 to 3: more than 4096 new slots between
    two checkpoints fit no manifest (N5), a copy rebuilt with other instance
    bounds does not match its archive (N6), a damaged archive artifact is not
@@ -535,7 +527,7 @@ new install. For the gated producer they stay as written.
    mutex over each `open`, `rename` and directory sync. A disk that hangs in one of
    those holds back the next append's `open`. Changing that touches every user of
    `vfs.OS` and is no small change.
-10. **A stream that is full at an install (open; required before a writer beside the key).** An
+10. **A stream that is full at an install (open; required before a front end beside the key).** An
     install starts with no published cut, and a full stream grants nothing that could
     be published, so the loop captures nothing. The leaser frees it with the checkpoint from before, if there
     is one of the same authority and it lists the whole inventory. If a stream joins

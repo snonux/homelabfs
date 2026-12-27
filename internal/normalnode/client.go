@@ -339,7 +339,11 @@ func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 		case c.queue <- clientJob{call, id, time.Now().Add(c.gateWait)}:
 			return nil
 		default:
-			return fmt.Errorf("normalnode: %d mutations wait: %w", clientQueue, fsapi.Busy)
+			full := fsapi.Busy
+			if c.gateWait > 0 { // the gate may hold them all: try again later
+				full = fsapi.Unavailable
+			}
+			return fmt.Errorf("normalnode: %d mutations wait: %w", clientQueue, full)
 		}
 	}
 	select {

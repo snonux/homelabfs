@@ -239,7 +239,7 @@ func TestReviewClientsStopAtTheGate(t *testing.T) {
 		select {
 		case err := <-a:
 			full++
-			if !errors.Is(err, fsapi.Busy) {
+			if !errors.Is(err, fsapi.Unavailable) {
 				t.Errorf("call %d: %v", i, err)
 			}
 		default:
@@ -249,7 +249,7 @@ func TestReviewClientsStopAtTheGate(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	start := time.Now()
 	s.stopOne(2)
-	t.Logf("%d calls wait, %d refused as BUSY; the stop took %v", len(answers), full, time.Since(start))
+	t.Logf("%d calls wait, %d refused at once; the stop took %v", len(answers), full, time.Since(start))
 	for i, a := range answers {
 		if err := <-a; !errors.Is(err, fsapi.Unavailable) {
 			t.Errorf("call %d: %v", i, err)

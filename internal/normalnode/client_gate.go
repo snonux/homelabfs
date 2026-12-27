@@ -6,8 +6,8 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
-// Clients beside the snapshot barrier (task 9b5; docs/spec/Checkpoints-W3-producer.md, "A
-// writer beside it"). While A's gate is closed A answers a request at once and finally: it
+// Clients beside the snapshot barrier (task 9b5; docs/spec/Checkpoints-W3-producer.md,
+// "Beside clients"). While A's gate is closed A answers a request at once and finally: it
 // has no effect and never will. The call waits here, at the frontend's side, and asks again
 // as a new operation. Nothing waits at A or on the carrier's worker, whose messages the
 // drain of the gate needs.
