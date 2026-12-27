@@ -19,8 +19,9 @@ import (
 
 // TransactionRecovery is what a successor starts from. Images are the
 // snapshots the first of Evidence.Predecessors was installed over; only their
-// positions are checked, so choosing the right ones is the caller's duty. Limits
-// and MaxBytes are those of the view.
+// positions are checked, so choosing the right ones is the caller's duty. With
+// Evidence.Start they are the images that were Offered when its checkpoint was proven,
+// and the checkpoint has their digests. Limits and MaxBytes are those of the view.
 //
 // Retain makes the copies in Evidence.Equivalents durable, where a later
 // recovery finds them, each completed with what the origin's journal holds
@@ -93,7 +94,10 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 		}
 		h.authorities[hash] = a
 	}
-	if h.images, err = successorImages(ctx, in); err != nil {
+	if err := startImages(in); err != nil {
+		return nil, err
+	}
+	if h.images, err = successorImages(ctx, in, recovered.Began()); err != nil {
 		return nil, err
 	}
 	effects := recovered.Effects()
@@ -154,9 +158,10 @@ func recoveryError(err error) error {
 }
 
 // successorImages moves the first baseline to the successor's epochs. The slot
-// count stays: an image has one receipt for each of its slots.
-func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Snapshot, error) {
-	first, next := in.Evidence.Predecessors[0], in.Evidence.Successor
+// count stays: an image has one receipt for each of its slots. After a start, below which
+// began predecessors are, the base is that of the last of them.
+func successorImages(ctx context.Context, in TransactionRecovery, began int) ([]storage.Snapshot, error) {
+	first, next := in.Evidence.Predecessors[max(began, 1)-1], in.Evidence.Successor
 	if len(in.Images) != len(first.Volumes) {
 		return nil, fmt.Errorf("%w: a recovery needs one image of every member", fsapi.Invalid)
 	}
@@ -168,7 +173,7 @@ func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Sna
 		}
 		image := in.Images[at]
 		if p := image.Image.Position; p.Volume != v.Volume || p.Generation != v.Generation || p.Configuration != v.Configuration || p.Epoch != v.Epoch {
-			return nil, fmt.Errorf("%w: an image that the first authority was not installed over", fsapi.Stale)
+			return nil, fmt.Errorf("%w: an image that the first authority was not installed over, or that is not of the start", fsapi.Stale)
 		}
 		n := next.Volumes[i] // Recover checked that the members are the same
 		p := &image.Image.Position
@@ -186,6 +191,9 @@ func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Sna
 // the whole operation, including that epoch. For a later successor keep
 // the freshly replayed prefix with its new receipts and apply only the suffix.
 func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery, prefix []origintxn.Effect) error {
+	if err := provable(in); err != nil {
+		return err
+	}
 	if in.Captured == nil && len(in.Offered) == 0 {
 		return nil
 	}
@@ -215,7 +223,7 @@ func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionReco
 		} else {
 			in.Evidence.Successor = in.Evidence.Predecessors[at+1]
 		}
-		images, err := successorImages(ctx, in)
+		images, err := successorImages(ctx, in, h.recovered.Began())
 		if err != nil {
 			return err
 		}

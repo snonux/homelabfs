@@ -58,7 +58,42 @@ type MixedOpen struct {
 	Code      uint16 `wire:"max=17"`
 }
 
+// MixedEvidence is what a recovery that starts at the checkpoint needs of one answered
+// transaction and cannot read below it any more: the exact frames of its first claim, of
+// its result and, unless it ended before, of its COMPLETE and decision.
+type MixedEvidence struct {
+	Claim    []byte `wire:"min=1"`
+	Result   []byte `wire:"min=1"`
+	Complete []byte
+	Decision []byte
+}
+
+// MixedAlive names the nodes that left a trace under one authority. It refutes a fence
+// that a node came back from (origintxn.Equivalent.Fence).
+type MixedAlive struct {
+	Authority Hash
+	Nodes     []UUID `wire:"max=4096,sort"`
+}
+
+// MixedImage is the digest of the encoded image of one volume that a recovery starts from.
+type MixedImage struct {
+	Volume UUID
+	SHA256 Hash
+}
+
+// MixedStart lets a recovery start at the checkpoint and not at the first baseline (r15
+// slice 5e). Evidence has one entry for each of Answers. Such a checkpoint has no open
+// transaction, no answer of a retired request, and its Identities in the order of their
+// operations.
+type MixedStart struct {
+	Generation uint64
+	Evidence   []MixedEvidence `wire:"max=4096"`
+	Alive      []MixedAlive    `wire:"min=1,max=4096"`
+	Images     []MixedImage    `wire:"min=1,max=64,sort"`
+}
+
 // MixedChain is what a 5c checkpoint carries beside the image of today (K1, K2, S2).
+// Version 2 has Start.
 type MixedChain struct {
 	Version    uint16 `wire:"min=1"`
 	Place      SelectedRef
@@ -69,6 +104,7 @@ type MixedChain struct {
 	Answers    []MixedAnswer     `wire:"max=4096"`
 	Identities []MixedIdentity   `wire:"max=4096"`
 	Open       []MixedOpen       `wire:"max=4096"`
+	Start      *MixedStart       `wire:"since=2"`
 }
 
 // MixedClosureCheckpoint is a closure checkpoint of a mixed chain.
@@ -129,8 +165,11 @@ func validateMixedCheckpoint(m MixedClosureCheckpoint) error {
 	if err := validateClosureCheckpoint(m.Manifest); err != nil {
 		return err
 	}
-	if m.Mixed.Version != 1 {
+	if m.Mixed.Version != 1 && m.Mixed.Version != 2 {
 		return failure("mixed checkpoint version")
+	}
+	if s := m.Mixed.Start; (s != nil) != (m.Mixed.Version == 2) || s != nil && (len(m.Mixed.Open) > 0 || len(s.Evidence) != len(m.Mixed.Answers)) {
+		return failure("mixed checkpoint start")
 	}
 	if m.Mixed.Place != m.Manifest.Cut {
 		return failure("mixed checkpoint place is not K")
