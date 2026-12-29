@@ -2,7 +2,7 @@
 
 > **What:** part 13 of [Ownership, fencing and takeover](../Takeover.md), split from [part 12](12-participant-messages.md) on 2026-12-25 (task `ad5`): the steps in which T6 is built,
 > the slices of its step 6 with what falls due in each, and what is open. The rules of the messages are in part 12, the slices of T9 and T19 (the controller) in [part 18](18-building-the-controller.md). **When:** before building or reviewing a step or slice of T6.
-> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; Open. This summary is not normative; the text below decides.
+> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; Open. This summary is not normative; the text below decides.
 
 ## The steps of T6
 
@@ -69,6 +69,16 @@ Cut on 2026-12-25. Each is a change and a review of its own, behind the key, and
 1. **It serves the takeover sessions that the transport accepted, and no other carrier** (C85). The function that serves one has no bound of their number. What bounds it is the transport: one session for each admitted peer that dialled, the newer in place of the older, and one on which nothing comes ends with the read timeout. A replaced one is served a moment longer, until its asks have heard of the end. So there are at most two for each peer, with four asks each. A carrier without such a bound needs one of its own first.
 2. **The end of the daemon ends them before it closes what they use.** First the [end of the door](16-the-steps-at-a-serving-node.md#an-ask-and-its-time), which refuses every new ask and waits for the steps; `Door.End` waits for nothing else. Then no session is accepted any more, those that are served are ended, and the daemon **waits for each `Serve`**. Only then come the transport, the roles, the journals and the stores. The end of the daemon's own context does not end the sessions: an ask that runs then is told so by the door. A `Serve` returns soon, beside a disk that hangs too; if one does not within the time of one ask, or if the door says that a step hangs, the process ends as [there](16-the-steps-at-a-serving-node.md#an-ask-and-its-time), without waiting or closing.
 3. **It gives the security events of both, the transport and the sessions, a sink that is logged** (6j-2, built 2026-12-26), so that somebody hears of a [bad message](16-the-steps-at-a-serving-node.md#the-session-at-the-node). It counts by reason and node and writes one line for each in 10 s at most, `security: the daemon refused what a node sent`, and the last ones at the end of the daemon. So a node with many refusals hides neither those of another nor another kind of its own. The transport's events of normal sessions come there too. A daemon without the key has no sink, as before.
+
+## The key `all_origin_takeover`
+
+`all_origin_takeover` ([Configuration](../Configuration.md); bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys) lets this node answer the asks of a [takeover](12-participant-messages.md): it takes takeover sessions of admitted nodes, and does the four steps for the launch that etcd names as controller. With `all_origin_takeover_etcd_cert` and `_key` it has a [controller](18-building-the-controller.md#9d-to-9f); `takeover-start` is still refused.
+
+**A step stops the volume at this node for good, and no command makes the successor yet that alone ends that: so set the key only on a volume that may be lost.** A node whose authority is closed runs on without it, serves nothing, and says [why](../Replication-protocol-W1-config.md#not-installed-ad5-t6).
+
+Taking the key away opens no gate that an answer [stopped](12-participant-messages.md#a-stored-answer-holds-the-node): only a successor does. The [status](15-the-status-of-a-takeover.md) says what a node needs.
+
+**First every node gets a build that knows stored answers, then any gets the key; and no node goes back to an older build:** it [would open the gates](12-participant-messages.md#no-older-build). `homelabfs takeover-plan` [says what blocks one](15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
 
 ## Open
 

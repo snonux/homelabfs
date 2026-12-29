@@ -130,3 +130,30 @@ func TestWarnStartAsksTheHostAPI(t *testing.T) {
 		s.rec.close()
 	}
 }
+
+// TestWarnSlowStart: with the key a start that took more than a quarter of a restart's time is
+// told, so that a history that grows is seen before a restart ends as IO (8m5, K3).
+func TestWarnSlowStart(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	s, log := inProcess(t, r)
+	for _, x := range []struct {
+		judges bool
+		took   time.Duration
+		warned bool
+	}{
+		{true, superviseRestart/slowStart + time.Second, true},
+		{true, superviseRestart/slowStart - 5*time.Second, false},
+		{false, superviseRestart, false},
+	} {
+		s.judges = x.judges
+		d := sleeping(t, s)
+		d.begun = time.Now().Add(-x.took)
+		log.Reset()
+		d.serving(t.Context())
+		d.watch.stop()
+		if got := strings.Contains(log.String(), startSlow); got != x.warned || !strings.Contains(log.String(), "start_ms=") {
+			t.Errorf("%+v: %s", x, log)
+		}
+	}
+}

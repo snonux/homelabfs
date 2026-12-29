@@ -234,7 +234,7 @@ must mount anew anyway.
 - **A missing or unreadable claim** stops it: make the claim store right first.
 - **Control level and audit** as for [provisioning](#provisioning-a-claim-yb5): operation
   `csi-refused-end`, the daemon's UID only. The audit has the stage and whether the second
-  statement was made.
+  statement was made. The time limits and "outcome unknown" are the same too.
 - **Limit:** it needs a running daemon. While the volume cannot be opened, the stage stays
   and `nfs-supervise` refuses to stop.
 
@@ -258,13 +258,16 @@ over the [admin socket](Administration.md#socket-and-authentication), operation
 - **Never overwrites.** The write needs the key to be absent. Any claim that exists,
   free or held, stays as it is; the answer is `exists` with its worker, `stage` and
   `highest`, and exit status 0. So a repeat is harmless.
+- **A slow claim store.** The daemon gives it 1.5 s for a read and then the write. A read without an answer fails with
+  "nothing was written". A write without one, or no answer of the daemon within 5.5 s, fails with "outcome unknown; ask
+  again": the claim may be there. Ask again in both cases; `exists` means that it is.
 - **Not for a lost claim.** If this host's records ever allocated a stage
   (`LastStage` is not 0), a missing claim is a lost one and the command refuses. No
   tool restores a lost claim. A record directory that was made anew no longer shows it;
   one that served another volume before keeps its `LastStage`, so the command refuses.
 - **Audit**: `denied`, or `requested` and then `applied`, `unchanged`, `rejected` or
-  `uncertain`. The last one means that the write had no answer: ask again. The daemon
-  answers within 1.5 s, so a slow etcd gives an error or `uncertain`; a repeat is safe.
+  `uncertain`. The last one means that the write had no answer: ask again. The store
+  has 1.5 s, so a slow etcd gives an error or `uncertain`; a repeat is safe.
 
 ## The guest's VM process (xb5)
 

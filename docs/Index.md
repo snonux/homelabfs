@@ -8,7 +8,7 @@
 - [docs/Direction.md](Direction.md) (M): Project direction and priorities.
 - [docs/Cloud-handoff.md](Cloud-handoff.md) (S): First steps in a new environment: checks, VMs.
 - [TODO.md](../TODO.md) (M): All open tasks; M1 first.
-- [docs/Handoff-state.md](Handoff-state.md) (S): 27 Dec handoff, tests, branches and gaps.
+- [docs/Handoff-state.md](Handoff-state.md) (M): 27 Dec handoff, tests, branches and gaps.
 - [docs/Progress-report.md](Progress-report.md) (M): Milestones and estimate.
 - [docs/Motivation-and-goals.md](Motivation-and-goals.md) (S): Why HomelabFS exists and why other filesystems do not fit.
 
@@ -47,7 +47,7 @@
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
-- [docs/design/Lab-mount.md](design/Lab-mount.md) (S): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
+- [docs/design/Lab-mount.md](design/Lab-mount.md) (M): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.

@@ -9,6 +9,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/origin"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // SharedJournals is the Journals of a node whose own streams have more writers
@@ -19,6 +20,8 @@ import (
 type SharedJournals struct {
 	backend segment.Backend
 	limits  segment.OriginLimits
+	// installed is when the checkpoint that a resync installed on backend was read whole.
+	installed receiver.InstalledReadback
 
 	mu   sync.Mutex // held while a source opens
 	open map[record.OriginStream]*SharedJournal

@@ -64,8 +64,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/hb5.md)
 
-- State: Started, most slices on `main`, no caller yet.
-- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. A whole view with A's own writes is tested, a transfer reads the checkpoint once per artifact and chunk, and a stalled one ends (2026-12-29). Before a caller: dial an ended bulk connection again for a transfer, run the transfer beside the catch-up step, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
+- State: Started, most slices on `main`, off by default. A daemon rebuilds its view from the empty volume and its own disk and gives the digest (`all_origin_replica_inspect`).
+- Next: Let a daemon fetch a snapshot, off by default: a key for the transfer apart from `runs`, the way back after it (`RetireResync`), a policy only for a replica that needs one; then going on from the rebuilt view to A's newest cut. The open points are in the last entry of the notes. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -131,7 +131,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/8m5.md)
 
 - State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
-- Next: K1 needs a pod on k3s, K3 a long history (each start took longer than the last), K5 the host. Some K2 runs with the build that gets the key. The first claim hides a timeout of the claim store.
+- K3 is measured too: [a start with the longest history](docs/spec/Durability/06-old-workspaces.md#how-long-a-start-takes) takes 6 to 16 s on Linux, of the 120 s.
+- Next: K1, a pod with a probe on k3s in VMs. Then K5, the real host, with its own `start_ms`, and some K2 runs with the build that gets the key.
 
 ### rc5: Trim: give back the space of the journal
 

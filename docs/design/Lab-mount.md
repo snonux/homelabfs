@@ -6,6 +6,11 @@ Rocky kernel mounts one volume of three nodes at A and at C, in VMs. Never on th
 It extends [M1](Core-client-io.md#m1-for-one-disposable-volume), whose export takes
 only the project's own test client.
 
+> **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
+> copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
+> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, what a client sees,
+> limits; the view of a replica at one slot; inspect a replica.
+
 ## Switch it on
 
 Set `all_origin_nfs_lab_mount` beside the three keys of `all_origin_nfs_lab`, on all
@@ -79,3 +84,134 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same
   connection, or on A behind any change, waits with it.
+
+## The view of a replica at one slot
+
+Built 2026-12-29 in `internal/normalnode/replica_view.go`, for the
+[digest of the replicas](../Live-smoke-tests.md#the-inspected-side). `replicaView` changes
+nothing on the disk, serves nobody and releases nothing.
+
+**What it does.** A node of the volume rebuilds the committed view at exactly one asked slot, from its
+own disk: its copies of the other nodes' journals, and its own journal. It works on B and C, and in the
+same way on A. It starts from the empty volume and repeats every write from slot 1 on, so it is for a
+volume without checkpoints, trims and restarts with data, as here. A node
+with an installed checkpoint has `rebuildReplica` instead: that one goes only to A's newest word, needs
+`runs`, and takes B's receipts from RAM too. Neither gives an older slot behind a checkpoint.
+
+### What A must have said
+
+A copied journal shows what A selected, not what it published. Only A's own word does. It is the newest of:
+
+- the cut in A's manifest of the present READY session;
+- the answers to this node's own writes;
+- the cuts of A's replies to reads of this node.
+
+If the word does not reach the slot, the node reads the root from A once, as any client does, and takes the
+cut of the reply. This is how a node that only listens hears anything new. On A the word is what
+its view shows, as in its manifests. A word that is still older is the error `errViewBehind`.
+Before its first publication A answers no read, so there the call ends with `Unavailable` after the read's
+time limit (5 s).
+
+The certificate of the slot is then found **from the word backwards**: each certificate names the exact one
+before it, and A publishes in the order of the slots. No certificate counts because it lies in a journal. Two
+different ones for a slot are an error.
+
+The node keeps that word for a retry: one that writes hears of each new cut before its copies have the frames.
+
+### What is checked
+
+- **Baseline.** Every node can make the empty volume of an authority (`EmptyBaseline.Shared`). Its hash must
+  be the one in every grant that is repeated.
+- **Each slot**, slot 1 too, with the code for the writes behind a checkpoint: `CheckReplicaPublications` and
+  `CheckGenesisPublications` share it. That is the real verifier over grant, fragment, choice, receipts,
+  certificate and result; one use of each journal position; one journal for each lifetime; and the storage
+  operation, computed again from the grant on the image before it. The cut before the first slot is the only difference:
+  a checkpoint names it, and slot 1 must have none.
+- **The view itself** has the same verifier. Its delegate allows only the baseline and reads.
+- **At the end** the same install must still be in place, and still no checkpoint.
+- A slot without an effect (DECLINE) is a slot like any other: the files stay, the cut moves.
+
+### What is refused
+
+| Case | Error |
+| --- | --- |
+| Slot 0 | `Invalid` |
+| A did not publish the slot, as far as it told | `errViewBehind` |
+| A frame is missing, damaged or not here yet; the disk lost frames before | `Unavailable` or the read's error |
+| Another certificate, another baseline, a frame that does not fit | `Stale` or `Invalid` |
+| A checkpoint, a trimmed journal, a resync anchor, `runs`, a baseline that only A knows | `errViewStart` (`Unsupported`) |
+| A slot of a transaction, a slot that a successor finished, another writer within a journal | `Stale` |
+| More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
+| Another install before or during the rebuild, no session with A | `ErrNotReady` |
+
+On a node that restarted, the rebuild does not use its own earlier journals. If a slot needs one, the rebuild is refused.
+
+### Room, time and locks
+
+- One rebuild runs at a time on a node. A second one waits as long as its context.
+- It has a budget of its own for one view with the limits of the node's roles. With those of the lab (64 writes,
+  64 KiB) that is 14 MiB, and 50 MiB for the recovery that every view reserves. It takes nothing from the view
+  that serves. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
+- The view takes no further write. Its claims are copies, so they do not hold back `Close`
+  (`logicalview.ReplayGenesis`).
+- It holds no lock of the receiver or of a journal while it reads, so frames keep arriving. An install does not
+  wait for it. The end of the catch-up round cancels it and waits for one frame or one step of the replay.
+
+## Inspect a replica
+
+For the smoke check L08 (`cw3`, `hb5`), off by default: a running `replication-serve`
+rebuilds the volume at one slot from its own disk and tells its digest.
+[What the digest covers](../Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6).
+
+`all_origin_replica_inspect` (bool) needs `all_origin_client_io`, which brings the copies, the
+admin socket and an empty volume that every node knows. It goes with `all_origin_nfs_lab`
+and `all_origin_nfs_lab_mount`. Each node may have it on or off.
+
+The rebuild needs every journal from its first frame. So the key excludes
+`all_origin_checkpoints`, `all_origin_retirement`, `all_origin_snapshot_holder`,
+`all_origin_takeover`, `all_origin_emergency`, `all_origin_transition`, `all_origin_accept_loss` and `trim`, and with them every key that needs one of these.
+
+Without the key the request is refused as on a daemon that does not know it: `invalid request`.
+
+### Request and answer
+
+```
+homelabfs replica-inspect --config FILE --volume UUID --slot N
+```
+
+It asks the [replication-serve socket](../spec/Administration.md#replication-serve-socket-155) of the configured node and prints
+`replica_inspection`, or prints nothing and ends with an error. On the wire, in one line each:
+
+```
+{"version":1,"operation":"replica-inspect","volume":"UUID","slot":N}
+{"version":1,"replica_inspection":{"node":"UUID","volume":"UUID","slot":N,
+ "certificate":{"stream_origin":"UUID","stream_journal":"UUID","sequence":S,"sha256":"HEX"},
+ "received":N,"durable":N,"applied":N,"journal_received":F,"journal_durable":F,
+ "digest":"HEX","objects":O,"bytes":B}}
+```
+
+The request has exactly these four fields, and N is above 0.
+
+| Field | Meaning |
+|---|---|
+| `received` | A **slot**: this node's disk has A's journal without a gap up to the slot's certificate. That and every other journal of the volume on this disk is read now, from its first frame to its end; one frame that is gone or damaged is an error, also if the slot does not need it |
+| `durable` | A **slot**: this daemon also confirmed that prefix, with a synced receiver checkpoint in its own journal, which is read now. At A, whose journal it is, an append is synced before it counts |
+| `applied` | A **slot**: the view was rebuilt up to exactly here. Only this covers the frames that the slot needs from other nodes' journals |
+| `certificate` | The frame of A's journal that selected the slot |
+| `journal_received`, `journal_durable` | **Frame numbers** of A's journal, where the two prefixes end. Never compare them with a slot: they are far higher |
+| `objects`, `bytes` | Only for a person who looks for a difference |
+
+The three slots compare with the checkpoint of L07. Each means "at least". In an answer all three
+are the slot that was asked for: this node looked at no later one, and a node that is not there answers an error.
+
+### Limits of an inspection
+
+- Read level, for the daemon's UID, not audited. It writes nothing to the disk.
+- 30 s for the rebuild and the digest, instead of the 2 s of other requests. A disk that hangs longer
+  than that still holds the one place.
+- A copy that this node may not rest on (in conflict, or once ended before what was confirmed) is an error for
+  every slot. So is a copy that has no room left.
+- One at a time. A second request gets `busy: ...` at once. A caller that goes away does not end
+  the inspection; the stop of the daemon does.
+- An error is a text and never stands beside a digest. While a replica catches up, the answer is an error
+  too: the slot, or this node's word that it is durable, is not here yet. Who waits for it asks again until its own deadline.
