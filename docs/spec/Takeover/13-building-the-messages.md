@@ -2,7 +2,7 @@
 
 > **What:** part 13 of [Ownership, fencing and takeover](../Takeover.md), split from [part 12](12-participant-messages.md) on 2026-12-25 (task `ad5`): the steps in which T6 is built,
 > the slices of its step 6 with what falls due in each, and what is open. The rules of the messages are in part 12, the slices of T9 and T19 (the controller) in [part 18](18-building-the-controller.md). **When:** before building or reviewing a step or slice of T6.
-> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; Open. This summary is not normative; the text below decides.
+> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; The report of a node; Open. This summary is not normative; the text below decides.
 
 ## The steps of T6
 
@@ -21,8 +21,7 @@ Each is a change of its own, with its review, and shows that without the key not
 
 **Step 7 at one held node.** The `TestLocalAsker` tests in `normalnode` pass the requester's D3 intent to `Node.AskSelf`. They compare the answer on retry after the first caller leaves, check supersession when the reservation changes between requester and door, and require a failed controller log write to stop both asks and new reservations. Only the participant uses its real answer store. The tests supply D2 and model the controller log in memory. T9 still owns the durable log, reconciliation and the controller.
 
-**The node's own stream promises.** `Startup` gets none today (`nil` in `promiseStartup`), although P3 wants them. That is right as long as no daemon writes a report with a promise into its stream. The first one is written by T8 (`S1`): **T8 hands them to `Startup` before it writes the first**, else a
-control root that was put back is not noticed.
+**The node's own stream promises.** `Startup` wants them (P3), and T8 writes the first report that carries one. So a node with takeover steps reads the close reports in its own journals before it completes its floor, and hands their promises over (`normalnode/takeover_stream_promises.go`). A promise above the control root, or another one at the same counters, quarantines the floor: the control directory was put back. A journal that cannot be read leaves the floor incomplete. **Built** 2026-12-29. A node without the key still hands over none, as it writes no report. If the key is taken away behind a report, a directory that is put back then is not noticed.
 
 ### What step 8 shows
 
@@ -80,6 +79,21 @@ Taking the key away opens no gate that an answer [stopped](12-participant-messag
 
 **First every node gets a build that knows stored answers, then any gets the key; and no node goes back to an older build:** it [would open the gates](12-participant-messages.md#no-older-build). `homelabfs takeover-plan` [says what blocks one](15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
 
+## The report of a node
+
+Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `normalnode/takeover_report*.go`, `takeover_forward.go`). A library: no message asks for it and no daemon calls it. Messages and controller are T8b.
+
+- **When.** The control root holds exactly this attempt's promise in every volume, no emergency is on, and each right that this launch had is stopped and has ended. A launch that never installed the authority had none.
+- **One report for one attempt**, over all later launches. It has a close report for each start in the control directory. That of the launch that reports comes last and ends the set, so a part of it is never taken for the whole. A repeat reads the disk again and holds it against the report. Work behind it, or a frame that is gone, refuses.
+- **Order.** The journals take no more work. The disk is read whole and synced. The seal, which is the exact frames, is synced in `takeover-report-v1/` of the control directory. Then the frames go into the journal of this launch, each synced.
+- **A cut within the report** leaves the beginning of a frame at the end of that journal. The seal has the place, so it is no lost work and no mark. A cut frame whose known bytes are wrong is damage by the rule of `hb5`: no report, a person looks.
+- **A mark** makes the report UNKNOWN: a cut end of work, an own end that was set aside or a suffix that was moved, the note of a loss. It stays after a repair ([part 1](01-recovery-unit-and-restart.md#t2-short-seal)). So a node that lost its power within a write of work waits for a person.
+- **What is only not known** is no report but an error, and another try or a new start can end it: a read error, a journal that does not open, a checkpoint that cannot be used, more than 256 MiB of frames. So is a node without any journal of its own: an empty report would say that there was nothing.
+- **Forwarding** wants the node's own report first. A whole report of another node goes in as kind 17, frame by frame. What is there already is not written again. Another report of the same node for the attempt is refused (`ErrOtherReport`). The answer names the ends of the reporter's journals that no copy here has.
+- **A lost A is not needed** for the reports of B and C. What A issued is then for `S4` to prove.
+
+**Left for T8b:** kinds 54 and 55 or bit 0, and the controller's `S1` to `S5`; the end of the daemon waits for a report that runs; fetching what a forwarder lacks; a report over a trimmed journal without frames or over the checkpoint of a resync; the RAM of B's kept roles, which the report calls lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+
 ## Open
 
 - **The caller of the log (T9):** the log is there ([9a](18-building-the-controller.md#9a-the-log-of-the-asks)), the controller over it is [9b](18-building-the-controller.md#9b-the-controller-up-to-d5). It advances only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. After a failed append only `Reconcile` and a new asker go on.
@@ -88,8 +102,8 @@ Taking the key away opens no gate that an answer [stopped](12-participant-messag
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f-1;** 6f-2 for transactions, built.
 - **An answer that cannot be read holds every authority, a successor too.** That stays so (decided 2026-12-25), and only a person ends it: [what they may do](15-the-status-of-a-takeover.md#an-answer-that-cannot-be-read) (C34, written). The way over an exclusion is closed until one can be recorded and shown (T9, T12).
 - **A build before 6a does not know the rule** and would open the gates: [no older build](12-participant-messages.md#no-older-build), and the upgrade order (C33, written). No code cures it.
-- **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)); T8 is next to read them.
-- **The seal of a stopped A that lives (C61, due in T8, before anybody hands in evidence):** the code gives it, proved empty by the code and not by the caller's word; or the refusal of `Recover` says for such a node that it may be ended. Today the recovery waits for the old A (finding 59).
-- A `C2` without a last frame completes nothing ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)). Whether a report that is proved empty may stand for the frame is for T8 to say, with C61.
+- **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
+- **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
+- **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
 - Reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 54 and 55 are free for them.
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).
