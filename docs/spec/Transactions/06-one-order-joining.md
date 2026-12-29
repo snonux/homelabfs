@@ -218,9 +218,11 @@ owner's delegation, and the owner may override.
      without runs; the look was the default for one commit and went behind its switch again:
      *K1, cured (4d-6, second step):* a start read every frame of its journal root twice, and a node
      that something else held back read them all again at every try, each second. Now a whole look
-     that passed holds for its authority until the next install (`wholePass`), and only while none is
-     installed; until then each further look is the short one of before, which still asks whose data
-     the disk holds. One read of every frame per start stays. *For whoever adds one:* a way that
+     that passed holds for its authority until the next try to install (`wholePass`), and only until
+     this process has installed its first authority, since what one started can write a last frame
+     after it is gone; until then each further look is the short one of before, which still asks
+     whose data the disk holds. One read of every frame per start stays, and one per try after an
+     authority that is gone. *For whoever adds one:* a way that
      writes frames of a chain to this node's disk without an install must drop that pass.
      *S1, cured (4d-6, second step):* a stop ends the look. The daemon installs with
      `InstallAuthorityWithin(ctx)`, and the context goes on into the install's own look, up to its
@@ -231,14 +233,15 @@ owner's delegation, and the owner may override.
      refused beside the own chain too, and looked at again after a pause like every read error:
      default taken, since the next look can still show a phase slot. So with the whole look a bad
      sector in the journal root keeps a node from starting. A name that a trim took away under the
-     look is neither.
+     look is neither; if that ended the listing of its directory, the directory is listed again.
      Before `authorityReplaceOn` is set outside tests:
      *R1, cured (4d-6, second step):* the file's rule took more than the same closure with another B.
      Now the successor also has the same recovery generation and admitted nodes, each volume with
-     the same generation, configuration and replicas in exactly the next epoch, every fence of
-     before, and A on the same node, in any launch. Default taken for the epoch: exactly the next.
-     If the coordination service gave that one to an attempt that failed, the command refuses;
-     whoever builds the successor for the operator decides that.
+     the same generation and replicas, every fence of before, and A on the same node, in any launch.
+     A volume's configuration may be another: each reservation at the coordination service gives a
+     new one. Default taken for the epoch: later, and at most one after the highest of the
+     closure, which is what the first reservation gives. If that one went to an attempt that
+     failed, the command refuses; whoever builds the successor for the operator decides that.
      *R2, cured (4d-6, second step):* a power cut between the two renames left the old file and the
      kept copy, and the same command then did nothing. It now takes a copy that holds the same and
      loads as an authority file does, and goes on; anything else under that name is refused, named

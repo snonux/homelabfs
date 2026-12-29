@@ -103,10 +103,10 @@ func keepReplaced(name string, hash record.Hash, raw []byte) (string, error) {
 }
 
 // successorWithAnotherB is what a file can show of a successor that differs in its B and in
-// what every successor changes (R1): the same cluster, registry, closure, recovery generation
+// what every successor changes (R1; a configuration is new with each reservation): the same cluster, registry, closure, recovery generation
 // and admitted nodes, the next manifest version, no older registry revision, the same
-// volumes with the same generation, configuration and replicas, each in the next epoch, every
-// fence of before, A on the same node, and a B that is another launch than the B of before
+// volumes with the same generation and replicas, each in a later epoch that one reservation
+// can give, every fence of before, A on the same node, and a B that is another launch than the B of before
 // and not on A's node. A's launch may be another one, as after each restart. Whatever else is
 // to change is another operation. It cannot show that the old launches are fenced.
 func successorWithAnotherB(old, next record.NormalAuthority) error {
@@ -131,13 +131,17 @@ func successorWithAnotherB(old, next record.NormalAuthority) error {
 	case len(next.Volumes) != len(old.Volumes):
 		return refuse("other volumes")
 	}
+	highest := uint64(0) // a reservation gives all volumes of a closure the one after it
+	for _, v := range old.Volumes {
+		highest = max(highest, v.Epoch)
+	}
 	for i, v := range old.Volumes { // both are sorted by the encoding's rule
 		n := next.Volumes[i]
-		if n.Volume != v.Volume || n.Epoch != v.Epoch+1 {
-			return refuse(fmt.Sprintf("volume %s is missing or not in the next epoch, %d", v.Volume, v.Epoch+1))
+		if n.Volume != v.Volume || n.Epoch <= v.Epoch || n.Epoch > highest+1 {
+			return refuse(fmt.Sprintf("volume %s is missing or not in an epoch from %d to %d", v.Volume, v.Epoch+1, highest+1))
 		}
-		if n.Generation != v.Generation || n.Configuration != v.Configuration || !slices.Equal(n.Replicas, v.Replicas) {
-			return refuse(fmt.Sprintf("volume %s has another generation, configuration or other replicas", v.Volume))
+		if n.Generation != v.Generation || !slices.Equal(n.Replicas, v.Replicas) {
+			return refuse(fmt.Sprintf("volume %s has another generation or other replicas", v.Volume))
 		}
 	}
 	for _, fence := range old.FenceLineage {

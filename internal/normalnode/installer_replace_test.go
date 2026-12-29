@@ -109,13 +109,13 @@ func TestReplaceAuthorityFileRefusals(t *testing.T) {
 			next.Volumes[0].Epoch = old.Volumes[0].Epoch
 		},
 		"an epoch far ahead": func(old record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
-			next.Volumes[0].Epoch = old.Volumes[0].Epoch + 2
+			next.Volumes[0].Epoch = 2
+			for _, v := range old.Volumes {
+				next.Volumes[0].Epoch = max(next.Volumes[0].Epoch, v.Epoch+2)
+			}
 		},
 		"another generation of a volume": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
 			next.Volumes[0].Generation = id(95)
-		},
-		"another configuration of a volume": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
-			next.Volumes[0].Configuration = id(96)
 		},
 		"another recovery generation": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
 			next.RecoveryGeneration = id(97)

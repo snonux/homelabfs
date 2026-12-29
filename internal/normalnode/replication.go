@@ -159,12 +159,13 @@ type Replication struct {
 	// generation counts Install calls (task 255 review round 1): a readiness
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
-	generation uint64
-	ended      map[record.Hash]bool // authorities before one whose recovery began to keep (mayKeep)
-	snapshot   *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
-	mesh       bool                 // sessions with every admitted node (joinMesh)
-	clients    bool                 // the client path runs (startClient)
-	order      orderParts           // of the one order; nothing, as no daemon has runs (run_roles.go)
+	generation    uint64
+	everInstalled bool                 // guarded by mu; an authority was installed in this process
+	ended         map[record.Hash]bool // authorities before one whose recovery began to keep (mayKeep)
+	snapshot      *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
+	mesh          bool                 // sessions with every admitted node (joinMesh)
+	clients       bool                 // the client path runs (startClient)
+	order         orderParts           // of the one order; nothing, as no daemon has runs (run_roles.go)
 	// roomRefused is why this node's producer had no room for its last checkpoint, or nil
 	// (archive_room.go).
 	roomRefused atomic.Pointer[roomRefusal]
@@ -332,7 +333,7 @@ func (r *Replication) replaceLocked(authority record.NormalAuthority, hash recor
 		r.resetRolesLocked(record.Hash{})
 		return err
 	}
-	r.authority, r.hash, r.reads = &authority, hash, reads
+	r.authority, r.hash, r.reads, r.everInstalled = &authority, hash, reads, true
 	return nil
 }
 

@@ -117,7 +117,7 @@ type earlierScan struct {
 // directory walks dir. Only an ended ctx and errSameAuthority stop the walk;
 // everything else that fails is damage.
 func (s *earlierScan) directory(ctx context.Context, dir string) error {
-	entries, err := readEntries(ctx, s.root, dir)
+	entries, err := s.list(ctx, dir)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -143,6 +143,21 @@ func (s *earlierScan) directory(ctx context.Context, dir string) error {
 	return nil
 }
 
+// errListing is an error in the middle of a listing: what is behind it is not known.
+var errListing = errors.New("the listing of the directory did not end")
+
+// list is readEntries, again if a name went away under the listing: the file system then ends
+// the listing at that name, and what is behind it is not shown.
+func (s *earlierScan) list(ctx context.Context, dir string) (entries []vfs.Entry, err error) {
+	for range 5 {
+		entries, err = readEntries(ctx, s.root, dir)
+		if !errors.Is(err, errListing) || !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+	}
+	return entries, err
+}
+
 // readEntries lists dir in the order of the names, so that every scan of the
 // same disk reports the same.
 func readEntries(ctx context.Context, root segment.Backend, dir string) (out []vfs.Entry, err error) {
@@ -159,7 +174,7 @@ func readEntries(ctx context.Context, root segment.Backend, dir string) (out []v
 			return out, nil
 		}
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("%w: %w", errListing, err)
 		}
 	}
 }
@@ -307,9 +322,9 @@ func (s *earlierScan) damaged(name string, err error) {
 }
 
 // failing counts what the disk failed to read. A name that is gone since the listing is a
-// trim's work and no failure.
+// trim's work and no failure; a listing that did not end is one, whatever ended it.
 func (s *earlierScan) failing(name string, err error) {
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && !errors.Is(err, errListing) {
 		return
 	}
 	if s.failed++; s.failure == nil {
@@ -502,8 +517,9 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 }
 
 // wholePass is the last whole look that passed. It holds for its authority as long as no
-// install changed anything since and none was installed then: nothing but an installed
-// authority lets this node write frames of a chain. Until then a further look is the one
+// authority was installed since this process started and no install was tried since: only an
+// installed authority lets this node write frames of a chain, and what one started, as a
+// round of the catch-up, can write a last frame after it is gone. Until then a further look is the one
 // without whole, which still asks whose data the disk holds, so a start reads the whole disk
 // once and a node that something else holds back does not read it again at every try (K1).
 type wholePass struct {
@@ -512,16 +528,16 @@ type wholePass struct {
 	gap   error // what that look could not know
 }
 
-// installMark names a time without an authority, between two installs.
+// installMark names a time between two tries to install, before the first that installed.
 type installMark struct {
-	none       bool // no authority was installed
+	none       bool // no authority was installed yet
 	generation uint64
 }
 
 func (r *Replication) installMark() installMark {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return installMark{none: r.authority == nil, generation: r.generation}
+	return installMark{none: !r.everInstalled, generation: r.generation}
 }
 
 // wholePassed returns the mark of now, for a look that begins, and whether the last whole
