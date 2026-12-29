@@ -31,6 +31,7 @@ type labVMs struct {
 	addresses [4]string
 	dir       string // this run's folder, on every VM; kept
 	starts    int    // of all daemons
+	export    func(c *Config, listen string)
 }
 
 // vm is a command of tools/cloud/vm.sh.
@@ -79,14 +80,15 @@ func (v *labVMs) homelabfs(m int, args string) []byte {
 func (v *labVMs) address(m int) string { return v.addresses[m] }
 
 // startLabVMs takes the running VMs that HFS_M1_VMS names, in the order A, B, C,
-// client. tools/cloud/three-nodes.sh makes and starts them.
-func startLabVMs(t *testing.T) *labVMs {
+// client. tools/cloud/three-nodes.sh makes and starts them. export sets the keys
+// of the export.
+func startLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 	t.Helper()
 	names := strings.Fields(os.Getenv("HFS_M1_VMS"))
 	if len(names) != 4 {
 		t.Skip("HFS_M1_VMS does not name four VMs (A, B, C, client): run tools/cloud/three-nodes.sh")
 	}
-	v := &labVMs{names: [4]string(names), dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
+	v := &labVMs{export: export, names: [4]string(names), dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
 		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: &serveCluster{t: t}}}}
 	for m, name := range names {
 		out, err := v.vm(t.Context(), "address", name).Output()
@@ -144,7 +146,7 @@ func (v *labVMs) configure() *etcdMembers {
 	ca, cert, key := e.pki.client(v.t)
 	for m := range v.configs {
 		c := &v.configs[m]
-		withLabNFS(c, v.addresses[m]+":20490")
+		v.export(c, v.addresses[m]+":20490")
 		c.AllOriginNFSLabClient = v.addresses[3]
 		c.AllOrigin, c.AllOriginAuthority, c.AllOriginCluster, c.AllOriginPort = true, filepath.Join(c.ControlDir, "authority"), v.dir+"/cluster.json", 7640
 		c.AllOriginEtcdEndpoints = []string{strings.Replace(e.endpoints[0], "127.0.0.1", hostFromVM, 1)}
@@ -239,7 +241,7 @@ func (v *labVMs) fetch() {
 // have a disk each, and a client on a fourth. All three stay out when they start
 // again.
 func TestLabNFSThreeVMs(t *testing.T) {
-	v := startLabVMs(t)
+	v := startLabVMs(t, withLabNFS)
 	a := v.form()
 	v.logged(0, labReady)
 	v.logged(2, labReady)

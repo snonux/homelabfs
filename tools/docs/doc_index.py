@@ -81,6 +81,7 @@ LIVE = [
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon."),
         ("docs/design/Core-client-io.md", "Distributed client reads and writes, M1 plan, refusals and remaining work (9d5)."),
+        ("docs/design/Lab-mount.md", "A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits."),
         ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write."),
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
@@ -373,7 +374,7 @@ def render(root=ROOT):
             if parts:
                 out.append(parts_line(path, parts, root))
     out += ["\n", "## History: do not load unless needed\n",
-            "Frozen or superseded, one line per folder. Open a file only when a task names it.\n", "\n"]
+            "Frozen or superseded, one line per folder. Open a file only when a task names it.\n"]  # the list follows at once: the line limit
     for target, patterns, desc in HISTORY:
         n = sum(1 for f in files if any(matches(f, p) for p in patterns))
         out.append(f"- [{target}]({link(target)}) ({n} files): {desc}\n")

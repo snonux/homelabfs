@@ -530,7 +530,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 
 ## M1 for one disposable volume
 
-**Works since 2026-12-27, as three processes on one Linux host and in three FreeBSD VMs.** The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. Mounted clients still need a proven G-08 cache barrier.
+**Works since 2026-12-27, as three processes on one Linux host and in three FreeBSD VMs.** The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. A kernel NFS client is the next step, also built: [Lab mount](Lab-mount.md). FUSE mounts still need a proven G-08 cache barrier.
 A orders, retains and publishes. C admits calls for both endpoints and commits to disk. A's own origin still needs B. A lost A–C session ends the lab run. No partner replacement, restart with data, takeover, retirement, trim or snapshot.
 
 1. **First start.** `authority-first --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE` builds one source from three live daemons of one host. Across hosts each node writes its own `authority-first-identity`, and `authority-first --from-identities` reads the three files ([how](../spec/Static-cluster.md#first-formation-across-three-hosts-m1)). Then `authority-install` on each node. The startup promise checks need a reachable etcd. With the lab key a node that ran before refuses to start and keeps its files (`openLabNFS`).
@@ -579,7 +579,7 @@ Without 6c5 the view retires nothing. Each authority takes at most 63 mutations,
 | Trust: ReadObservation, HandleAdmission, HandleRetirement | slice 1, only with the key, only without mounted domains |
 | Trust: Backing, Retirement, Recovery and the transaction phases | 6c5d, only A's producer for its own turn; else refused |
 | Empty baseline as the only baseline | slice 6 |
-| `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only; slice 7 |
+| `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only ([built](Lab-mount.md) with keys of its own); slice 7 |
 | The controlled runtime with `all_origin` | stays (its 9p callers are removed) |
 | Mounted domains in `allorigin` and `verify` (G-08) | slice 7; public class 1 documents stay refused |
 
