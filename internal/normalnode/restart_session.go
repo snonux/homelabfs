@@ -125,13 +125,16 @@ func (s RestartSessions) Check(peer cluster.Identity, f transport.Frame, d trans
 	}
 	reply := f.Kind == transport.StatusReply
 	if r.local == r.authority.Sequencer {
-		if reply && d == transport.Outgoing && len(f.Body) == 65 && f.Body[32] == transport.RestartActivate &&
+		if reply && d == transport.Outgoing && len(f.Body) == 65 && (f.Body[32] == transport.RestartActivate || f.Body[32] == transport.RestartFinish) &&
 			!r.excluding(peer.Node) && r.auth.Permitted(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) != 0 {
 			return nil
 		}
 		x := restartPeer{f.Binding, peer.Incarnation, r.hash}
 		old := record.Launch{Node: peer.Node, Incarnation: f.Binding}
-		if r.exclusion(peer.Node) == x && r.auth.Permitted(old) != 0 && reply == (d == transport.Outgoing) {
+		// Behind the seal only what ends an open write is left to say.
+		ends := len(f.Body) > 65 && (reply && f.Body[32] == transport.RestartEnd || !reply && f.Body[32] == transport.RestartFinish) &&
+			r.auth.Permitted(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) != 0
+		if r.exclusion(peer.Node) == x && (ends || r.auth.Permitted(old) != 0) && reply == (d == transport.Outgoing) {
 			return nil
 		}
 	} else if (record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) == r.authority.Sequencer && reply == (d == transport.Incoming) {

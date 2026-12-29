@@ -13,12 +13,12 @@ import (
 // the same exchange and all durable assertions.
 // Never change the transport pin or release the ordinary session latch.
 func (t *RestartSeal) installPublished(ctx context.Context, x serialExclusion, readback []byte) error {
-	return t.applyPublished(ctx, x, readback, false)
+	return t.applyPublished(ctx, x, readback, nil, false)
 }
 
 // Only a ticket from this session can finish the transport handoff after
 // C acknowledges an exact durable readback of the proposed report.
-func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, readback []byte, activate bool) error {
+func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, readback, decline []byte, activate bool) error {
 	h, err := record.NormalAuthorityHash(x.authority)
 	if err != nil || h != t.prior.hash || !x.continuous || x.emptyOnly || t.prior.old != x.old.Incarnation ||
 		t.prior.next != x.successor.Incarnation || t.report.Stream.Origin != x.old.Node || t.report.Creator != x.successor {
@@ -56,9 +56,19 @@ func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, rea
 		if err := cl.machine.SeedCoverage([]record.SourceCoverage{recovery.Coverage(x.successor, t.report)}); err != nil {
 			return err
 		}
-		return recovery.Install(r.auth, []record.LifetimeSeal{p}, t.attestation, true)
+		if err := recovery.Install(r.auth, []record.LifetimeSeal{p}, t.attestation, true); err != nil || !x.unfinished {
+			return err
+		}
+		if t.last = t.report; decline != nil {
+			if t.last, err = record.NormalReference(decline); err != nil {
+				return err
+			}
+		}
+		t.adopted = cl
+		t.certificate, err = cl.finishLeft(ctx, p, sub.Reports[0], decline)
+		return err
 	})
-	if err != nil || !activate {
+	if err != nil || !activate || t.certificate != nil { // with a certificate Finish admits it
 		return err
 	}
 	return t.admitSuccessor(ctx, x.successor)
@@ -73,20 +83,20 @@ func (t *RestartSeal) publishedTip(ctx context.Context, cl *closure, j *SharedJo
 	if err != nil {
 		return zero, err
 	}
-	if !cl.publishedEvidence(&h, &sub.Reports[0]) {
+	if !cl.publishedEvidence(&h, &sub.Reports[0], x) {
 		return zero, ErrNotReady
 	}
 	out, err := cl.replayTip(ctx, h, sub)
 	if err != nil {
 		return zero, err
 	}
-	if !out.Durable || out.Hold != recovery.Running || len(out.Resend) != 0 || !bytes.Equal(out.Seal, t.raw) {
+	if !out.Durable || out.Hold != recovery.Running || !x.unfinished && len(out.Resend) != 0 || !bytes.Equal(out.Seal, t.raw) {
 		return zero, ErrNotReady
 	}
 	f, err := record.DecodeNormal(out.Seal)
 	p, ok := f.Payload.(record.LifetimeSeal)
-	if err != nil || !ok || p.State != 2 || len(p.Reports) != 1 || p.Reports[0] != t.report || len(p.Unresolved) != 0 ||
-		len(p.Grants) == 0 || len(p.Retained) != 3*len(p.Grants) || uint64(len(p.Grants)+len(h.Partner)/3) != p.IssuedThrough {
+	if err != nil || !ok || p.State != 2 || len(p.Reports) != 1 || p.Reports[0] != t.report || len(p.Grants) == 0 ||
+		!x.unfinished && (len(p.Unresolved) != 0 || len(p.Retained) != 3*len(p.Grants)) || uint64(len(p.Grants)+len(h.Partner)/3) != p.IssuedThrough {
 		return zero, ErrNotReady
 	}
 	return p, nil
