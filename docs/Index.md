@@ -158,7 +158,7 @@
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair (r1 FAIL, r2 PASS).
 - [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
-- [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Power cuts in a start, a stop and a removal (6m5), in a VM.
+- [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Power cuts at a start, stop and removal (6m5), in a VM.
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
 - [docs/lab/Power-cut-verdict.md](lab/Power-cut-verdict.md) (M): Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence.
