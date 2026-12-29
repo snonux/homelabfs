@@ -130,6 +130,22 @@ func HoldNode(controlDir string, node fsapi.UUID) (_ io.Closer, retErr error) {
 	return lock, nil
 }
 
+// CheckNode refuses a control directory that is not this node's, with the words of Start. It
+// takes no lock and changes nothing, so a start asks it before it makes anything there: the
+// directory can be the empty place of a disk that is not mounted (SEC09).
+func CheckNode(controlDir string, node fsapi.UUID) (retErr error) {
+	if err := checkControl(controlDir); err != nil {
+		return err
+	}
+	nodePath := filepath.Join(controlDir, "node.json")
+	f, err := openPrivate(nodePath)
+	if err != nil {
+		return nodeError(nodePath, err)
+	}
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	return checkIdentity(f, node)
+}
+
 func (l *Lifetime) persist(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ *Lifetime, retErr error) {
 	disk, err := vfs.NewOS(ctx, controlDir)
 	if err != nil {

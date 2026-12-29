@@ -18,7 +18,7 @@ var errAsksHang = errors.New("takeover sessions do not end")
 // after the end of the door and before anything is closed. The end of the daemon's own ctx does not end them:
 // an ask that runs then is told so by the door. Without all_origin_takeover it starts nothing.
 func (s *replicationServe) serveAsks(ctx context.Context) (end func() error) {
-	if s.security == nil {
+	if !s.takeover {
 		return func() error { return nil }
 	}
 	ctx, stop := context.WithCancel(context.WithoutCancel(ctx))

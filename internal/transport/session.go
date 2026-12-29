@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"fmt"
+	"net"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -41,10 +42,10 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 	}
 	g, err := decodeHello(remote.Body, c.normal.Load())
 	if err != nil {
-		return err
+		return refused(err)
 	}
 	if g.revision != cfg.Registry.Revision() || g.cluster != cfg.Identity.Cluster {
-		return fmt.Errorf("registry revision mismatch")
+		return refused(fmt.Errorf("registry revision mismatch"))
 	}
 	negotiated := c.offers(cfg.Limits).lower(g.limits)
 	if !dial {
@@ -59,7 +60,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 			return err
 		}
 		if err = checkOK(local, remote, ok, negotiated, c.normal.Load()); err != nil {
-			return err
+			return refused(err)
 		}
 	} else {
 		sessionID := local.Session
@@ -90,7 +91,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 			return err
 		}
 		if !sameGreeting(final, ok) {
-			return fmt.Errorf("session confirmation mismatch")
+			return refused(fmt.Errorf("session confirmation mismatch"))
 		}
 	} else {
 		ack, err := c.readGreeting(ctx, cfg.Limits.Message, local)
@@ -100,7 +101,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		expected := ok
 		expected.Source, expected.SourceIncarnation, expected.Destination, expected.DestinationIncarnation = remote.Source, remote.SourceIncarnation, local.Source, local.SourceIncarnation
 		if !sameGreeting(ack, expected) {
-			return fmt.Errorf("session confirmation mismatch")
+			return refused(fmt.Errorf("session confirmation mismatch"))
 		}
 	}
 	if err = e.install(c, remote, ok.Session, negotiated); err != nil {
@@ -164,10 +165,10 @@ func (e *Endpoint) initial(c *Conn, peer fsapi.UUID, class Class) (Frame, error)
 }
 func (e *Endpoint) checkHello(c *Conn, local, remote Frame) error {
 	if remote.Kind != Hello || remote.Class != local.Class || remote.Connection != local.Connection || remote.Correlation != local.Correlation || remote.Destination != local.Source || remote.Source != local.Destination || remote.Session != local.Session || remote.Binding.Valid() {
-		return fmt.Errorf("handshake envelope mismatch")
+		return refused(fmt.Errorf("handshake envelope mismatch"))
 	}
 	if remote.DestinationIncarnation.Valid() && remote.DestinationIncarnation != local.SourceIncarnation {
-		return fmt.Errorf("stale destination incarnation")
+		return refused(fmt.Errorf("stale destination incarnation"))
 	}
 	addr, err := observed(c.raw.RemoteAddr())
 	if err != nil {
@@ -175,29 +176,32 @@ func (e *Endpoint) checkHello(c *Conn, local, remote Frame) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closed || e.revoked[remote.Source] {
-		return fmt.Errorf("revoked peer")
+	if e.closed {
+		return net.ErrClosed
+	}
+	if e.revoked[remote.Source] {
+		return refused(fmt.Errorf("revoked peer"))
 	}
 	if err := e.cfg.Registry.CheckPeer(e.cfg.Identity.Cluster, remote.Source, addr.Addr()); err != nil {
-		return err
+		return refused(err)
 	}
 	if err := e.placeLocked(c); err != nil {
 		return err
 	}
 	if c.place == placeTakeover {
 		if local.Session.Valid() {
-			return fmt.Errorf("takeover greeting names a session")
+			return refused(fmt.Errorf("takeover greeting names a session"))
 		}
 		c.peer, c.peerInc, c.connection, c.class = remote.Source, remote.SourceIncarnation, remote.Connection, remote.Class
 		return nil // no pin, no authority and no session of this peer is looked at
 	}
 	// Claimed host identity is checked independently of the cluster greeting.
 	if expected := e.incarnations[remote.Source]; expected.Valid() && expected != remote.SourceIncarnation {
-		return fmt.Errorf("unexpected peer incarnation")
+		return refused(fmt.Errorf("unexpected peer incarnation"))
 	}
 	c.peer, c.peerInc, c.connection, c.class = remote.Source, remote.SourceIncarnation, remote.Connection, remote.Class
 	if err := e.checkNormalGreetingLocked(c); err != nil {
-		return err
+		return refused(err)
 	}
 	if local.Class == Control {
 		e.endStoppedLocked(remote.Source)
@@ -224,7 +228,7 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 		return nil
 	}
 	if expected := e.incarnations[remote.Source]; expected.Valid() && expected != remote.SourceIncarnation {
-		return fmt.Errorf("peer incarnation expectation changed")
+		return refused(fmt.Errorf("peer incarnation expectation changed"))
 	}
 	e.incarnations[remote.Source] = remote.SourceIncarnation
 	// A registry replacement closes every handshake socket before it can install.

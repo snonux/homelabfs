@@ -14,21 +14,27 @@ import (
 const (
 	securityLogEvery = 10 * time.Second
 	maxSecurityLines = 64 // of reason and node; an event beyond them is counted under its reason alone
+	maxStrangers     = 16 // of them, of an address or a user that belongs to no node
 )
 
-// securityLog is the sink of the daemon for the refusals of its transport and its takeover sessions (6j-2, task
-// ad5). It counts by reason and node and writes at most one line for each in each round, so that a node with
-// many refusals hides neither those of another nor another kind of its own.
+// securityLog is the sink of the daemon for the refusals of its transport, its authorizer, its takeover sessions
+// (6j-2, task ad5) and its recovery entrance (o15). It counts by reason and node and writes at most one line for
+// each in each round, so that a node with many refusals hides neither those of another nor another kind of its
+// own. Who belongs to no node is counted by address or user, in few lines, so that many of them take no
+// node's place.
 type securityLog struct {
 	log *slog.Logger
 
-	mu     sync.Mutex
-	counts map[securityLine]*securityCount
+	mu        sync.Mutex
+	counts    map[securityLine]*securityCount
+	strangers int // lines of counts with a source or a user
 }
 
 type securityLine struct {
 	reason secevent.Reason
-	peer   fsapi.UUID // zero: of too many
+	peer   fsapi.UUID // zero: of too many, or of a stranger
+	source [16]byte   // a stranger's address
+	uid    int64      // a stranger's user, or -1
 }
 
 type securityCount struct {
@@ -55,15 +61,27 @@ func (l *securityLog) record(e secevent.Event) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := securityLine{e.Reason, e.Peer}
+	key := securityLine{reason: e.Reason, peer: e.Peer, uid: -1}
+	stranger := true
+	switch {
+	case e.Reason == secevent.AdminPeerRefused:
+		key.uid = int64(e.UID)
+	case e.Peer == fsapi.UUID{} && e.Source != [16]byte{}:
+		key.source = e.Source
+	default:
+		stranger = false
+	}
 	c := l.counts[key]
-	if c == nil && len(l.counts) >= maxSecurityLines {
-		key.peer = fsapi.UUID{}
+	if c == nil && (stranger && l.strangers >= maxStrangers || !stranger && len(l.counts)-l.strangers >= maxSecurityLines-maxStrangers) {
+		key, stranger = securityLine{reason: e.Reason, uid: -1}, false
 		c = l.counts[key]
 	}
 	if c == nil {
 		c = &securityCount{}
 		l.counts[key] = c
+		if stranger {
+			l.strangers++
+		}
 	}
 	c.total, c.last = c.total+1, e
 }
@@ -90,10 +108,13 @@ func (l *securityLog) tell() {
 		if a.last.Reason != b.last.Reason {
 			return int(a.last.Reason) - int(b.last.Reason)
 		}
-		return slices.Compare(a.last.Peer[:], b.last.Peer[:])
+		if c := slices.Compare(a.last.Peer[:], b.last.Peer[:]); c != 0 {
+			return c
+		}
+		return slices.Compare(a.last.Source[:], b.last.Source[:])
 	})
 	for _, x := range lines {
-		l.log.Warn("security: the daemon refused what a node sent", "reason", x.last.Reason.String(), "peer", x.last.Peer.String(), "new", x.count, "total", x.total, "last", x.last.String())
+		l.log.Warn("security: the daemon refused what came from another", "reason", x.last.Reason.String(), "peer", x.last.Peer.String(), "new", x.count, "total", x.total, "last", x.last.String())
 	}
 }
 
