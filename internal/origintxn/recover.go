@@ -175,6 +175,7 @@ type RecoveredTransaction struct {
 	Result    record.NormalRef
 
 	bound   bool
+	planned int   // the authority of its first bind, counted as in place
 	at      place // of its result
 	claimed place
 	claim   []byte // the frame of its first claim
@@ -775,7 +776,7 @@ func (r *Recovered) transaction(c *lineage, v selection.TxnVerdict) error {
 		term-- // the term proposed for the abort, not one that exists
 	}
 	t.Term = max(t.Term, term)
-	if err := t.bind(c, v); err != nil {
+	if err := t.bind(c, v, len(r.predecessors)); err != nil {
 		return err
 	}
 	if v.Decision != nil {
@@ -795,7 +796,7 @@ func (r *Recovered) transaction(c *lineage, v selection.TxnVerdict) error {
 	return nil
 }
 
-func (t *RecoveredTransaction) bind(c *lineage, v selection.TxnVerdict) error {
+func (t *RecoveredTransaction) bind(c *lineage, v selection.TxnVerdict, chain int) error {
 	for _, ref := range v.Retained {
 		b, ok := c.grants[ref].rec.Payload.(record.TxnBind)
 		if !ok {
@@ -811,7 +812,7 @@ func (t *RecoveredTransaction) bind(c *lineage, v selection.TxnVerdict) error {
 			}
 			continue
 		}
-		t.bound, t.Plan = true, plan
+		t.bound, t.planned, t.Plan = true, chain, plan
 	}
 	return nil
 }
