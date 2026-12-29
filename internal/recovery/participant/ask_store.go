@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -145,8 +144,8 @@ func (s *AskStore) loadAttempt(ctx context.Context, id record.UUID) (*askAttempt
 	files := map[uint64]vfs.Info{}
 	for _, e := range entries {
 		name, unfinished := strings.CutSuffix(e.Name, tmpSuffix)
-		n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(name, "a"), askSuffix), 10, 64)
-		if err != nil || name != askName(n) || unfinished && !e.Info.Mode.IsRegular() {
+		n, err := askOrdinal(name)
+		if err != nil || unfinished && !e.Info.Mode.IsRegular() {
 			return nil, corrupt("unexpected entry " + dir + "/" + e.Name)
 		}
 		if !unfinished { // one that is has never been renamed, so nothing relied on it
@@ -174,18 +173,7 @@ func (s *AskStore) loadRecord(ctx context.Context, a *askAttempt, id record.UUID
 	if err := errors.Join(err, damage); err != nil {
 		return err
 	}
-	r, err := decodeAsk(raw)
-	if err != nil {
-		return err
-	}
-	if r.Cluster != s.cluster || r.Attempt != id || r.Ordinal != n || r.Previous != a.last() {
-		return corrupt("a record of another place")
-	}
-	if err := a.allows(r); err != nil {
-		return corrupt(err.Error())
-	}
-	a.apply(r, sha256.Sum256(raw))
-	return nil
+	return a.take(raw, s.cluster, id, n)
 }
 
 // usable tells why nothing can be read or added. The caller holds s.mu.

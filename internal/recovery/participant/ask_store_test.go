@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"maps"
 	"slices"
 	"strings"
 	"syscall"
@@ -740,6 +741,63 @@ func TestAskStoreNamesWhatDoesNotBelongThere(t *testing.T) {
 		_, err := OpenAskStore(t.Context(), disk, cluster, controller)
 		if bad := new(Damaged); !errors.As(err, &bad) || !strings.HasPrefix(name, bad.Path) || bad.Path == AskDirectory {
 			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// filesOf is one directory of the disk.
+func filesOf(t *testing.T, disk *faultFS, dir string) map[string][]byte {
+	t.Helper()
+	entries, err := tree{disk}.list(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, e := range entries {
+		raw, damage, err := tree{disk}.read(t.Context(), dir+"/"+e.Name, e.Info, maxAskBytes)
+		if err := errors.Join(damage, err); err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name] = raw
+	}
+	return out
+}
+
+// Whoever only reads the files sees the same damage as a load: a lost record, one of another place, and one that changed.
+func TestCheckDirSeesDamage(t *testing.T) {
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openAsks(t, disk, controller)
+	for _, call := range askLife(t) {
+		if err := call(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := start(t, disk, launch(nodeC, life1))
+	ask := requestTo(t, StepGate, launch(nodeC, life1))
+	if _, err := d.node.Handle(t.Context(), ask); err != nil {
+		t.Fatal(err)
+	}
+	answers := Directory + "/" + cluster.String() + "/" + ask.Key.Attempt.String()
+	for dir, file := range map[string]string{s.attemptDir(id(9)): askName(2), answers: fileName(StepGate)} {
+		files := filesOf(t, disk, dir)
+		files[file+tmpSuffix] = []byte("half of")
+		if err := CheckDir(dir, files); err != nil || len(files) < 2 {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		for what, change := range map[string]func(map[string][]byte) string{
+			"another attempt": func(map[string][]byte) string { return dir[:len(dir)-36] + id(77).String() },
+			"another cluster": func(map[string][]byte) string { return dir[:len(dir)-73] + id(77).String() + dir[len(dir)-37:] },
+			"no directory":    func(map[string][]byte) string { return dir[:len(dir)-37] },
+			"a byte":          func(f map[string][]byte) string { f[file] = slices.Clone(f[file]); f[file][40] ^= 1; return dir },
+			"a foreign name":  func(f map[string][]byte) string { f["x"] = nil; return dir },
+		} {
+			f := maps.Clone(files)
+			if err := CheckDir(change(f), f); err == nil {
+				t.Errorf("%s: %s", dir, what)
+			}
+		}
+		if delete(files, file); (CheckDir(dir, files) == nil) != (dir == answers) {
+			t.Errorf("%s: one is gone", dir)
 		}
 	}
 }

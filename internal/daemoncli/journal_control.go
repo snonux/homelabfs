@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
 // What a control directory holds beside the journal root, for journal-repair-tail and
@@ -49,6 +51,10 @@ func (j *stoppedJournal) controlRecords(ctx context.Context) (out []tornwitness.
 		switch {
 		case e.Name() == promise.Directory:
 			err = j.promises(read)
+		case e.Name() == participant.Directory || e.Name() == participant.AskDirectory:
+			err = j.attempts(e.Name(), participant.CheckDir, read)
+		case e.Name() == transition.Directory:
+			err = j.attempts(e.Name(), transition.CheckDir, read)
 		case isRecordFile(e.Name()) || name == j.c.AllOriginAuthority:
 			err = read(name, e.Name())
 		case !j.isOther(name):
@@ -104,6 +110,37 @@ func (j *stoppedJournal) promises(read func(name, as string) error) error {
 		}
 		return read(name, as)
 	})
+}
+
+// attempts reads every file below dir, which holds what this node answered to a takeover, asked as its controller, or decided.
+// Each can name frames, and one that is missing may have. So check sees each directory with files as a whole.
+func (j *stoppedJournal) attempts(dir string, check func(dir string, files map[string][]byte) error, read func(name, as string) error) error {
+	found := map[string]map[string][]byte{}
+	err := filepath.WalkDir(filepath.Join(j.c.ControlDir, dir), func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		as, err := filepath.Rel(j.c.ControlDir, name)
+		if err != nil {
+			return err
+		}
+		raw, err := readRegular(name, maxRecordBook)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", tornwitness.ErrUnread, name, err)
+		}
+		in := filepath.Dir(as)
+		if found[in] == nil {
+			found[in] = map[string][]byte{}
+		}
+		found[in][filepath.Base(as)] = raw
+		return read(name, as)
+	})
+	for in, files := range found {
+		if e := check(in, files); err == nil && e != nil {
+			err = fmt.Errorf("%w: %s: %w", tornwitness.ErrUnread, filepath.Join(j.c.ControlDir, in), e)
+		}
+	}
+	return err
 }
 
 // starts names how often this node's daemon has started, by the files that each start

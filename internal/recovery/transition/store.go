@@ -51,7 +51,7 @@ func NewStore(b Backend, cluster record.UUID) (*Store, error) {
 	return &Store{backend: b, cluster: cluster, durable: map[string]bool{}}, nil
 }
 
-func (s *Store) root() string { return "transition-v1/" + s.cluster.String() }
+func (s *Store) root() string { return Directory + "/" + s.cluster.String() }
 func (s *Store) attemptDir(a record.UUID) string {
 	return s.root() + "/attempts/" + a.String()
 }
