@@ -263,6 +263,10 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 		}
 		old = h.Predecessors[0]
 	} else if i := lastReserved(all, volume); i >= 0 {
+		// One that finished left the volume to its successor authority, and nothing stopped is left of it.
+		if done, err := c.cfg.Attempts.Finished(ctx, all[i].Attempt); done || err != nil {
+			return Stand{}, false, err
+		}
 		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
 	} else {
 		return Stand{}, false, nil

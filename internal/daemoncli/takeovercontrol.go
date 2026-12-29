@@ -290,7 +290,7 @@ func (t *takeoverControl) missing(r admin.TakeoverRequest) *takeover.Line {
 		return &takeover.Line{Name: takeover.BlockNoClient, Reason: "the configuration has no " + takeoverCertField + " and " + takeoverKeyField,
 			Needs: "both keys at this node from its next planned start on, or the command at the other node. " + takeover.RestartCost}
 	case r.Operation == admin.OpTakeoverStart && !t.unfinished:
-		return &takeover.Line{Name: takeoverNotBuilt, Reason: "this version cannot finish an attempt (T10 to T13 of task ad5 are not built), and one that has begun stops the last two nodes for good",
+		return &takeover.Line{Name: takeoverNotBuilt, Reason: "this version cannot finish an attempt (T10 to T12 of task ad5 are not built), and one that has begun stops the last two nodes for good",
 			Needs: "nothing: no command and no setting changes it. takeover-plan shows what a takeover would find. " + takeover.RestartCost}
 	}
 	return nil

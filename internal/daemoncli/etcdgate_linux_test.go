@@ -314,3 +314,23 @@ func TestEtcdGateEndsBesideAHangingDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// One of three members stops. The look at it fails, which closes the gate; the next one goes to another member.
+func TestEtcdGateReaderTakesTheNextMember(t *testing.T) {
+	e := startEtcdMembers(t, 3)
+	config := etcdConfig(Config{AllOriginEtcdEndpoints: e.endpoints}, uuidN(1), time.Second)
+	config.Quiet = true
+	config.CAFile, config.CertFile, config.KeyFile = e.pki.client(t)
+	r := &gateReader{open: func() ([]*coord.Client, error) { return coord.NewEtcdMembers(t.Context(), config) }}
+	defer func() { _ = r.close() }()
+	look := func() error { _, err := r.GateLook(t.Context(), uuidN(7), uuidN(3)); return err }
+	eventually(t, "a first look", look)
+	at := r.at % 3
+	if e.stop(at); look() == nil {
+		t.Fatal("a member that is gone answers")
+	}
+	eventually(t, "a look at another member", look) // the two may choose a leader first
+	if r.at%3 == at {
+		t.Fatal("the same member answers")
+	}
+}
