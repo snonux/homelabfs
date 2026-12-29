@@ -83,15 +83,15 @@ send the cut ends only that origin’s session. The previous publisher still
 gets its answer. GETATTR and Sync share the read deadline. A lost session or
 timeout without confirmation is a failure, even if the frame reached disk.
 
-A lost session withdraws a queued barrier and fails the Sync at O. A dispatched
-cut stays held until O is back: O then sends CANCEL for it (`origin.Resume`), A
-gives it up (`Machine.EndBarrier`), and O drops it with A's answer. That is safe:
-a barrier changes nothing, no DONE for it counts any more, and a frame of it on O's
-disk is verified prefix only. Meanwhile, after the holder wait, A refuses queued and
-later writes with UNAVAILABLE; time alone releases nothing, and an O that restarted does
-not ask. Each client allows 32 submissions and A accepts at most 32 per install because
-the evidence is retained. A second concurrent Sync or a full allowance gets BUSY. There
-is no O = A path and no mounted frontend. Test: `TestClientSyncOverSockets`.
+A lost session withdraws a queued barrier and fails the Sync at O. A dispatched cut stays
+held until O is back: O then sends CANCEL for it (`origin.Resume`), A gives it up
+(`Machine.EndBarrier`), and O drops it with A's answer. That is safe: a barrier changes
+nothing, no DONE for it counts any more, and a frame of it on O's disk is verified prefix
+only. Meanwhile, after the holder wait, A refuses queued and later writes with UNAVAILABLE;
+time alone releases nothing, and an O that restarted, or whose authority was installed
+again, does not ask. Each client allows 32 submissions and A accepts at most 32 per install,
+lost ones too, because the evidence is retained. A full allowance, or a Sync while A still
+has another one, gets BUSY. No O = A path, no mount. Test: `TestClientSyncOverSockets`.
 
 ### All-origin adapter (R10 part 2)
 

@@ -514,7 +514,8 @@ new install. For the gated producer they stay as written.
    keeps its node from writing ([remote Sync](Replication-protocol/02-reads-and-daemon-wiring.md#remote-sync-9d5)).
    But `all_origin_nfs_lab`, the only front end, still excludes the holder key: its numbered
    requests are never sent twice, its run ends with the first Sync that is refused, and A
-   gives a call of C 30 s in all.
+   gives a call of C 30 s in all. Also, a Sync that comes back before the CANCEL of the one
+   before gets BUSY, an I/O error to NFS, and lost Syncs count against the 32 of an install.
 8. Limits left from the review of slices 1 to 3: more than 4096 new slots between
    two checkpoints fit no manifest (N5), a copy rebuilt with other instance
    bounds does not match its archive (N6), a damaged archive artifact is not
