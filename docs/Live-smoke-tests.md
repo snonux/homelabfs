@@ -3,7 +3,7 @@
 > **Summary (not normative; the text below decides).** What: the live smoke checks L01 to
 > L10 and what they require. When: before planning a live smoke run or changing a check.
 > Sections: entry conditions, isolation and preflight, smoke matrix, after a failed run,
-> the digest of the replicas (L08), what the daemon says, completion and escalation.
+> the digest of the replicas (L08), a volume on three nodes, what the daemon says, completion and escalation.
 
 [Stage 1 native integration](Integration-tests.md) · [Approval and automation](Test-automation.md) · [Deployment compatibility](Deployment-tests.md)
 
@@ -18,9 +18,9 @@
 The [Stage 2 runner](Live-smoke-runner.md) implements local planning, a pinned
 deployment-adapter protocol, bounded Rocky probes, evidence validation and
 failure preservation. Deployed management/inspection APIs and their adapter
-remain required inputs; no live execution is implied. The replica checks (L07, L08
-and replica readiness in L01) cannot pass in a run today, because `create` makes no volume
-that has replicas ([what is missing](#what-a6-still-needs)).
+remain required inputs; no live execution is implied. A whole run cannot pass today: `create` can make a
+[volume on three nodes](#a-volume-on-three-nodes), but L06 does not fit in it, and nothing proves
+the readiness of the replicas in L01 ([what is missing](#what-a6-still-needs)).
 
 ## Entry conditions
 
@@ -267,24 +267,58 @@ the installed binary of every other node. On each node they run
 the volume at A, and in a second run at C. The real probe's L02 to L05 pass on it over the adapter's own ssh. Then
 the checkpoint is slot 27, C's first change and the 26 of the client, and all three nodes give the digest
 that the records give. After one more change (`chmod`) L08 still passes at slot 27, and L07 fails, because the newest slot
-is another tree. The trial skips what the steps begin with, and takes the root inode from the guest, for the reasons below.
+is another tree. The trial skips what the steps begin with; [the next one](#a-volume-on-three-nodes) does not.
+
+### A volume on three nodes
+
+Built 2026-12-29 (`internal/smokeadapter/formation.go`). Off unless a volume of the plan has the key
+`formation`, which is part of the approved hash and, left out, changes none:
+
+```json
+"formation": {"addresses": ["10.0.0.1", "10.0.0.2", "10.0.0.3"], "port": 7640,
+  "etcd": {"endpoints": ["https://10.0.0.9:2379"], "ca": "/root/etcd/ca.pem", "cert": "/root/etcd/node.crt", "key": "/root/etcd/node.key"}}
+```
+
+The addresses belong to `replicas`, in their order; the owner's is `nfs_server`. The plan then needs
+`replica_inspect` and `failed_run`, no `daemon_facts`, three replicas, epoch 1, `max_bytes` 65536 (no key of the
+daemon changes that size), and at least 300 s each for `create` and L10.
+
+**Before the run a person** installs the candidate on all three nodes, makes `/var/db/homelabfs-smoke` there, and puts the
+three etcd files on each, the key with no access for others. The adapter looks only whether they are
+there, and never reads them. The daemons only read in etcd.
+
+`create` follows [the first formation](design/Core-client-io.md#m1-for-one-disposable-volume). The owner is node C, which serves the guest;
+the other two are A and B in the plan's order. After a look at all three nodes: directories and `node-init` on each; `cluster.json`,
+`config.json` and `replication-serve` on each; the identity that each running daemon says, carried to A;
+`authority-first` there; `authority-install` on each; then it waits until C serves, and mounts. The record has the
+node IDs (`nodes`), and PID and configuration of the other daemons (`peers`). The control directories are in `/var/db/hfs-smoke`,
+not in `/var/run`, because the journals are in them and must survive a boot.
+
+**The end.** Nothing removes a volume on three nodes. A clean L10 unmounts, fails, and keeps it with its daemons.
+L10 with `preserve_failed_data` then stops all three, the owner first, at most 40 s each, and looks on each node that the
+recorded one is at rest with its authority and journals. It deletes nothing. A person removes the directories.
+
+- A daemon that ended by itself is no normal stop: `normal-unpublish` stays open in every later L10, and the data counts as kept.
+- After a boot of a node its PID file is still there, so nothing proves that the node is at rest. A person looks, and removes that file.
+- **The likeliest failure needs a person:** if A and C lose each other, C stops serving for good. L10 does not unmount from
+  a daemon that does not serve, so the mount and all three daemons stay.
+
+**Tried in VMs** (2026-12-29, `tools/cloud/three-nodes.sh`, `TestLabSmokeThreeVMs`), with an empty etcd without a policy: `create` as a
+whole step in about 70 s; L01 with only `replicas-ready` open; the probe's L02 to L05 and then L07 and L08 as [above](#how-the-adapter-asks); a clean
+L10, which keeps the volume; and the preservation, after which no daemon runs. There the steps between L01 and L10 are not whole ones, for the reasons below.
 
 ### What A6 still needs
 
-L07 and L08 as whole steps have passed only with fake machines. For a run:
-
-- **`create` for a volume of three nodes.** It makes a volume of one, so its record has no `nodes` and
-  L07 and L08 refuse before they contact anyone. A plan's `max_bytes` begins at 4 MiB, the lab mount's volume has 64 KiB.
-- **What the owner's daemon says.** `replication-serve` does not answer `nfs-status`, from which the adapter takes
-  address, epoch, root inode and running binary. Every step but `preflight` needs that.
 - **L06 does not fit.** L02 to L05 make 25 changes, 26 with the rename that a kernel
   client makes of a removed open file. They take about 26 KiB of the volume, names and records
   included, 8 KiB of it content. L06 removes files
   whose space stays taken: SQLite's two `-shm` files alone have 32 KiB each, and the volume
   has 64 KiB. By its system calls L06 also needs more than the 37 changes that are left. L09 comes after it.
-  L07 always demands the records of L06; only the trial in VMs leaves them out.
-- **A replay of the replicated volume's journal** for L02 to L06: today's reads only a volume without replicas.
+  L07 always demands the records of L06; only the trials in VMs leave them out.
+- **A replay of the replicated volume's journal** for L02 to L06: today's reads only a volume without replicas, so these steps fail
+  on a volume of three nodes, although their probes pass.
 - `replicas-ready` in L01 and `bounded-lag` in L09.
+- An operation that removes a volume of three nodes, and the used bytes and host facts of its daemons (`daemon_facts`), before a clean L10 can pass.
 
 **The mount options are decided:** a smoke volume has one mount, in one guest. So it takes the deployed
 profile (`actimeo=1`, `lookupcache=positive`), as the mount check demands. `noac` and `lookupcache=none` are for two

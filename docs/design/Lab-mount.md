@@ -9,7 +9,7 @@ only the project's own test client.
 
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
-> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, node C comes back, what a client sees,
+> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, node C comes back, what a node says of its export, what a client sees,
 > limits; the view of a replica at one slot; inspect a replica.
 
 ## Switch it on
@@ -110,6 +110,22 @@ again for 60 s.
   answer. C's new NFS server does not know it, as after the restart of any NFS server: a
   repeated REMOVE says that there is no such file.
 - A and B do not come back.
+
+## What a node says of its export
+
+With `all_origin_admin` beside `all_origin_nfs_lab_mount` a node answers the three commands that
+also go to `nfs-serve`, from memory and without a change. No key of its own; without the mount all
+is as before.
+
+| Command | A and C | B |
+|---|---|---|
+| `nfs-status` | The address, the one client, the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536 | `enabled` false |
+| `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | No volume |
+| `inspect` | Node, volume, generation and configuration, from the installed authority on the disk; it needs no daemon | The same |
+
+- Until the authority is installed `status` names no volume: `authority-first` takes only a node that has none. `nfs-status` then has the addresses and nothing else.
+- `source_position` is at C the newest slot that A named to it. At A the sequence is always 0; it does not mean an empty volume.
+- Used bytes and the facts of the host (`daemon_facts`) are not there.
 
 ## What a client sees of the other one
 
