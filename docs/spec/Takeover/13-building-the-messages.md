@@ -180,7 +180,7 @@ Shown: the process ends, and the power is cut, before each write and sync of the
 6. **Each close has a synced record,** `FENCE_COMPLETED` in the log of 9a, one for each domain, and the first one stays. Only then does it count. The check of `C4` writes nothing: it makes the inventory again, verifies each proof again and wants a record for each domain.
 7. **Until all is closed the attempt waits** with `WAITING(close:<node>)`, the first node that is missed. A view that refuses the promise for good ends it, whatever else is proved: `SUPERSEDED(refused-at-C3)` or `QUARANTINED(conflict-at-C3)`.
 
-Shown, with a model of `C3`: B or C started again before `C3` and while it runs; the controller at C started again after its attempt was started, had its find in the log, or was at `C4`; two controllers of another node, known to etcd only; each kind of missing or wrong proof, and its cure; each write that fails, and each power cut, from `C2` on. Not shown: a real attestation, and a real node, disk or etcd.
+Shown, with a model of `C3`: B or C started again before `C3` and while it runs; the controller at C started again after its attempt was started, had its find in the log, or was at `C4`; two controllers of another node, known to etcd only; each kind of missing or wrong proof, and its cure; each write that fails, and each power cut, from `D2` on. Not shown: a real attestation, and a real node, disk or etcd.
 
 ## Open
 

@@ -187,8 +187,8 @@ func TestAKeptRevisionBesideAnotherUser(t *testing.T) {
 func TestAKeptRevisionInAFullLog(t *testing.T) {
 	records := maxAskRecords
 	defer func() { maxAskRecords = records }()
-	w, _, s := askingOnDisk(t) // three records
-	maxAskRecords = 4
+	w, _, s := askingOnDisk(t) // four records
+	maxAskRecords = 5
 	kept := func(revision uint64) error {
 		return s.Sync(t.Context(), w.log.intent.Request.Key, AskNote{Action: AskSuperseded, Problem: "kept", Floor: RevisionFloor{Node: id(nodeC), Revision: revision}})
 	}
@@ -206,7 +206,7 @@ func TestAKeptRevisionInAFullLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	maxAskRecords = 5
+	maxAskRecords = 6
 	if err := s.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
