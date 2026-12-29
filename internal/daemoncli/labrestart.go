@@ -4,7 +4,7 @@ package daemoncli
 // default; docs/design/Lab-mount.md, "Node C comes back"). Node C stops, starts
 // again after a boot with --restart, and serves the same files, while A and B run
 // on. A checks C's journal against its own memory first: every write in it must be
-// published. The machinery is the ordered restart (w1restart.go); this key only
+// published, but for one that C left open. The machinery is the ordered restart (w1restart.go); this key only
 // lets it run beside the mount's clients.
 
 import (

@@ -59,7 +59,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
   A stock Linux kernel mounts the volume in VMs, and node C comes back once with its data after a power cut and ends the change that it had open ([Lab mount](docs/design/Lab-mount.md)).
-- Next: The change whose first frame C's disk does not have, or only in part ([stage-then-DECLINE](docs/spec/Takeover/02-r17-streams-reconciliation.md#stage-then-decline)); with it a power cut of C under load in VMs. Then: a program that activates the first authority in etcd, more than one return, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
+- Next: A returning C whose last frame is there only in part, and one that never had the first frame of a change that A granted (stage-then-DECLINE: write the rule into Takeover part 2 first, see the notes); with both a power cut of C under load in VMs. Then: a program that activates the first authority in etcd, more than one return, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 

@@ -159,7 +159,8 @@ func onlyPublished(d recovery.Reconciliation, partner []recovery.Frame, unfinish
 	for _, verdict := range d.Verdicts {
 		switch {
 		case verdict.Class == recovery.ClassPublished && verdict.Treatment == recovery.TreatKeep:
-		case unfinished && (verdict.Treatment == recovery.TreatDecline || verdict.Treatment == recovery.TreatNoEffect || verdict.Treatment == recovery.TreatReaccept):
+		case unfinished && (verdict.Treatment == recovery.TreatDecline || verdict.Treatment == recovery.TreatNoEffect ||
+			verdict.Treatment == recovery.TreatReaccept || verdict.Treatment == recovery.TreatPublish):
 			open++
 		default:
 			return false
@@ -167,5 +168,5 @@ func onlyPublished(d recovery.Reconciliation, partner []recovery.Frame, unfinish
 	}
 	published := len(d.Verdicts) - open
 	return d.Seal.State == 2 && open <= 1 && uint64(len(d.Verdicts)+len(partner)/3) == d.Seal.IssuedThrough && len(d.Seal.Unresolved) <= open &&
-		len(d.Resend) <= 2*open && len(d.Seal.Retained) >= 3*published && len(d.Seal.Retained) <= 3*published+2*open
+		len(d.Resend) <= 2*open && len(d.Seal.Retained) >= 3*published && len(d.Seal.Retained) <= 3*(published+open)
 }

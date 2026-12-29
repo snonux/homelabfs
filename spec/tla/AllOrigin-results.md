@@ -1,69 +1,16 @@
 # All-origin bounded model verification (`dz3`)
 
-> **What:** The recorded runs of the all-origin TLA+ model (dz3), its RC06
-> rerun and the X restart with an unstaged grant. **When:** When citing or
-> rerunning the all-origin model checks. **Sections:** X restart with an unstaged
-> grant (2026-12-29) and RC06 rerun (kz4, 2026-12-12), both unpinned TLC,
-> development evidence; dz3 record (31 October 2026). This summary is not
-> normative; the text below decides.
+> **What:** The recorded runs of the all-origin TLA+ model (dz3) and its RC06
+> rerun. **When:** When citing or rerunning the all-origin model checks.
+> **Sections:** RC06 rerun (kz4, 2026-12-12): unpinned TLC, development
+> evidence; dz3 record (31 October 2026). This summary is not normative; the
+> text below decides.
 
 This file records the finite scopes in
 [the model README](README.md#successor-all-origin-commitment-model-dz3), including
 its atomic complete-fragment/cache/dependency assumptions and explicitly seeded
 recovery component graphs. It does not prove full ordinary-to-recovery
 composition, runtime refinement, arbitrary bounds or distributed readiness.
-
-## X restart with an unstaged grant (2026-12-29): unpinned TLC, development evidence
-
-[Scope, mutations and limits](models/06-transport-and-all-origin.md#x-restart-with-an-unstaged-grant-2026-12-29).
-**Verdict: the stage-then-DECLINE route is safe in this finite scope.** The upstream
-`v1.8.0` asset is a rolling build and not the pinned jar: `TLC2 Version
-2026.12.27.014309`, rev `52a6ba2`, SHA-256
-`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`. Every receipt
-says `pinned: false`. One worker and a 1 GiB heap per check, two checks at a time, no
-state or depth cutoffs.
-
-Module SHA-256: `89688a2b748efb2ed353f9b3ee88012556f91f5165b8c85c3b68c854f667b024`.
-Evidence sets (cloud container, not retained in git): `.cache/tla/AllOrigin-o8n3wjge`,
-`-jcpjopx_`, `-zypzgv9t`, `-9bhnq4uz`, `-qupxlkb9`, `-np90el86`, `-ab7y9_7i`.
-
-Completed safety graphs (exit 0, empty queue):
-
-| Profile | Generated | Distinct | Depth | Seconds | Wall cap |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| AllOriginUnstaged | 13,308,105 | 1,760,992 | 48 | 361.028 | 2400 |
-| AllOriginUnstagedTwice | 2,910,321 | 426,212 | 37 | 91.961 | 2400 |
-| AllOriginUnstagedTwiceFresh | 74,113,965 | 9,615,856 | 55 | 1947.296 | 3600 |
-| AllOriginUnstagedSetBack | 8,038,541 | 1,231,788 | 40 | 264.263 | 2400 |
-
-Expected counterexamples (exit 12):
-
-| Profile | Expected invariant | Generated | Distinct | Queued at counterexample | Depth |
-| --- | --- | ---: | ---: | ---: | ---: |
-| AllOriginNegativeUnstagedCommit | Safety | 41,303 | 8,476 | 2,848 | 13 |
-| AllOriginNegativeUnstagedExclusion | Safety | 76,431 | 16,014 | 5,422 | 14 |
-| AllOriginNegativeUnstagedHidden | Safety | 76,782 | 14,855 | 4,391 | 15 |
-| AllOriginNegativeUnstagedLate | Safety | 229,494 | 45,021 | 13,658 | 17 |
-| AllOriginNegativeUnstagedShortSeal | Safety | 224,747 | 45,252 | 13,992 | 17 |
-| AllOriginWitnessUnstaged | WitnessAbsent | 3,534,363 | 570,181 | 126,693 | 32 |
-| AllOriginWitnessUnstagedAccepted | WitnessAbsent | 448,472 | 73,309 | 8,999 | 22 |
-| AllOriginWitnessUnstagedBefore | WitnessAbsent | 2,468,548 | 381,929 | 30,197 | 27 |
-| AllOriginWitnessUnstagedBetween | WitnessAbsent | 2,404,636 | 370,118 | 27,663 | 27 |
-| AllOriginWitnessUnstagedShort | WitnessAbsent | 39,278 | 8,791 | 3,296 | 13 |
-
-The negative traces were read by hand. In `Exclusion`, `Hidden`, `ShortSeal` and `Late`
-the last step is the successor's DECLINE of a grant with a durable COMMIT in its
-history. `Commit` only writes the forbidden state.
-
-**Regression on the same module.** 23 of the 25 older profiles that the RC06 rerun
-completed gave exactly its generated and distinct counts again, among them Restart
-(942,730 distinct), OwnerLoss, OutsideLoss, PartnerReplace and Reboot. Not rerun:
-RecoveryStaged and Third (ten minutes or more each), RecoveryOwnerOrigin and Return
-(incomplete before too). All 17 older negatives and all 24 older witnesses found their
-counterexample again. `NegativeFence` and `WitnessReboot` stopped one and six
-generated states earlier than on the old module, which gives the recorded numbers
-with this jar. The order of the successors differs, not the graph: the complete
-`Reboot` graph is the same.
 
 ## RC06 rerun (`kz4`, 2026-12-12): unpinned TLC, development evidence
 

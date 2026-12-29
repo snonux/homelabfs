@@ -91,6 +91,11 @@ only if they are the ones that the report names. C's new launch never decides fo
 A sync that was open is dropped, since nobody was told that it ended. The client sends its
 call again, as after the restart of any NFS server. If one of these steps fails, C stays out.
 
+On the wire status tag 3 replaces the ordered restart's tag 1 and also carries these last
+frames. If a change is open, tag 4 replaces tag 2: C may add its DECLINE, and A answers with
+the digest of its seal and its certificate for the decision. C sends the durable result with
+tag 5, and only then A admits it.
+
 **The operator.**
 
 1. After a crash remove `control/serve-admin.sock` on C, once no daemon runs there. The daemon
@@ -112,8 +117,9 @@ again for 60 s.
 - A start that passes these checks and then fails for another reason, such as a full disk,
   a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
-- C that stopped before its disk had the first frame of a change stays out, also if that
-  frame is there only in part. C's log says why the restart driver stopped, and
+- C stays out if it stopped before its disk had the first frame of a change that A had
+  granted, or while it wrote any frame: one that is there only in part or empty. A power cut
+  can do either. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops

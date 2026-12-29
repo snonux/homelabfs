@@ -470,6 +470,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     after A switches. No frontend or activation retry. A separate in-process test
     permits fully published first prefixes from C and optionally B. A rechecks
     each retained frame, coverage and the exact seal tip. No CLI enables it.
+    For a write that C left open see the [lab mount](../design/Lab-mount.md#node-c-comes-back), tags 3 to 5.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

@@ -108,7 +108,7 @@ func finishRestart(ctx context.Context, c *transport.Conn, first transport.Frame
 	}
 	digest := sha256.Sum256(raw)
 	certificate := seal.Certificate()
-	if (certificate != nil) != ends {
+	if (certificate != nil) != ends { // C's view of its own journal differs from A's
 		return normalnode.ErrNotReady
 	}
 	if err := send(last, append(digest[:], certificate...)); err != nil {
@@ -177,7 +177,8 @@ func (d *installReplica) published() bool {
 }
 
 // One report of the sole inspected stream. Only the in-process ordered
-// origin and the lab mount can submit a nonempty prefix. A requires every slot published.
+// origin and the lab mount can submit a nonempty prefix. A requires every slot published,
+// but for the last one of a lab mount.
 func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	if d.copies.present || len(d.origins) != 1 || len(s.Reports) != 1 || d.report.Sequence != 0 {
 		return false
