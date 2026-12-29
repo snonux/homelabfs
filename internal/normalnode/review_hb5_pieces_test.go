@@ -258,11 +258,12 @@ func newBigHolderNetWith(t *testing.T, edit func(*transport.Config)) *bigHolderN
 // reads that take longer together are answered with StageBusy meanwhile
 // (TestStageTransferOutlastsTheIdleLimit).
 func TestReviewHB5PiecesHolderSlowerThanTheIdleLimit(t *testing.T) {
-	b := newBigHolderNetWith(t, func(c *transport.Config) { c.Timeout = time.Second })
+	const idle = 5 * time.Second // with 1 s the session could end before the request on a slow machine
+	b := newBigHolderNetWith(t, func(c *transport.Config) { c.Timeout = idle })
 	d := b.count()
 	dialRole(t, b.catchUpNet, roleB, roleA)
-	time.AfterFunc(1500*time.Millisecond, func() { close(d.gate) })
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	time.AfterFunc(2*idle, func() { close(d.gate) })
+	ctx, cancel := context.WithTimeout(t.Context(), 6*idle)
 	defer cancel()
 	_, err := b.h.Fetch(ctx, receiver.StageRequest{Checkpoint: b.d, Part: receiver.PartChunk, Artifact: b.ref.Name, Count: 1})
 	if !errors.Is(err, ErrNotReady) {
