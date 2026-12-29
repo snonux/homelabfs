@@ -258,6 +258,9 @@ func (o *observed) frames(r Report, grants map[record.NormalRef]record.OriginStr
 			continue
 		}
 		rec, valid := r.checkedFrame(ref, raw, seen)
+		if valid && syncFrame(ref, rec, r.Payload) {
+			continue
+		}
 		if !valid || !o.contextFrame(ref, rec, r.Payload) {
 			return "frame-context"
 		}
@@ -298,6 +301,17 @@ func (o *observed) contextFrame(ref record.NormalRef, rec record.NormalRecord, r
 		return false
 	}
 	return fragment.Stream == ref.Stream && fragment.Creator == report.Old && fragment.Sequence < ref.Sequence
+}
+
+// A client's sync leaves a frame of Old that no list names. It decides
+// nothing about a grant. Whoever builds on it checks its cut.
+func syncFrame(ref record.NormalRef, rec record.NormalRecord, report record.LifetimeReport) bool {
+	p, ok := rec.Payload.(record.NormalBarrier)
+	if !ok || ref.Creator != report.Old || p.Origin != ref.Stream {
+		return false
+	}
+	h, err := record.NormalAuthorityHash(p.Authority)
+	return err == nil && h == report.Authority
 }
 
 func (o *observed) frame(ref record.NormalRef, rec record.NormalRecord, grants map[record.NormalRef]record.OriginStream, earlier []record.NormalRef) string {

@@ -32,6 +32,9 @@ type labVMs struct {
 	addresses [4]string
 	dir       string // this run's folder, on every VM; kept
 	starts    int    // of all daemons
+	flags     string // of replication-serve
+	policy    int64  // its revision in the etcd
+	etcd      *etcdMembers
 	export    func(c *Config, listen string)
 	user      string      // of the daemons and their commands; "" is root
 	prepared  func(m int) // called when VM m has its folder and node identity, or nil
@@ -150,9 +153,12 @@ func (v *labVMs) start() {
 	for m := range v.configs {
 		v.prepare(m)
 	}
-	e := v.configure()
-	livePolicyAt(v.t, e.client(coord.Operator), v.serveCluster, v.address)
+	v.etcd = v.configure()
+	v.policy = livePolicyAt(v.t, v.etcd.client(coord.Operator), v.serveCluster, v.address)
 	v.t.Cleanup(v.clean)
+	if v.configs[0].AllOriginNFSLabRestart {
+		v.flags = v.formationDirs()
+	}
 	for m := range v.configs {
 		v.launch(m)
 	}
@@ -221,7 +227,7 @@ func (v *labVMs) launch(m int) {
 	v.t.Helper()
 	v.starts++
 	log := v.dir + "/log" + itoa(v.starts)
-	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec "+v.program()+"replication-serve --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
+	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec "+v.program()+"replication-serve"+v.flags+" --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
 }
 
 func (v *labVMs) term(m int) {

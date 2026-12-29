@@ -186,11 +186,11 @@ func TestLabMountKey(t *testing.T) {
 	if !o.LabMount || o.LabNFS || o.Numbered || !o.Barriers || o.ReplyTimeout != labReplyTimeout {
 		t.Fatalf("%+v", o)
 	}
-	l, err := openLabNFS(c, true, netip.AddrPort{})
+	l, err := openLabNFS(c, true, false, netip.AddrPort{})
 	if err != nil || !l.mount {
 		t.Fatalf("%+v, %v", l, err)
 	}
-	if _, err := openLabNFS(c, false, netip.AddrPort{}); err == nil {
+	if _, err := openLabNFS(c, false, false, netip.AddrPort{}); err == nil {
 		t.Fatal("a node that ran before may export")
 	}
 }
