@@ -1,0 +1,26 @@
+19:15:44 csi-w1 is cut from 10.78
+19:16:37 seen: the API has no pod k02
+19:16:39 seen: the deleted pod is alive: no write failed (139 confirmed)
+19:16:41 seen: the deleted pod is alive: the container was started 1 times (1)
+19:18:43 seen: the new pod at csi-w0: no container of k02-new ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:18:44 seen: the new pod at csi-w0: no mount of rwo-a at csi-w0
+19:18:44 seen: the new pod at csi-w0: blocked for 121 s (8 times claim-held; in all {('Unavailable', 'claim-held'): 8})
+19:18:46 csi-w1 is cut from 10.77
+19:23:11 seen: the new pod at csi-w0, with csi-w1 cut from its host too: no container of k02-new ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:23:12 seen: the new pod at csi-w0, with csi-w1 cut from its host too: no mount of rwo-a at csi-w0
+19:23:12 seen: the new pod at csi-w0, with csi-w1 cut from its host too: blocked for 263 s (3 times claim-held; in all {('Unavailable', 'claim-held'): 11})
+19:23:12 seen: the claim still names csi-w1 and its stage (('csi-w1', 17))
+19:23:14 seen: the old pod's write waits, without an error (414 -> 414 lines)
+19:23:16 csi-w1 is back on 10.77
+19:24:02 seen: back at its host the old pod writes on: no write failed (421 confirmed)
+19:24:04 seen: back at its host the old pod writes on: the container was started 1 times (1)
+19:24:04 seen: before the normal unstage: no container of k02-new ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:24:06 csi-w1 is back in the cluster
+19:25:13 seen: when the claim of rwo-a named csi-w0, nothing was left at csi-w1 and csi-h1
+19:25:23 seen: after the normal unstage at csi-w1 the pod at csi-w0 has the volume, under a higher stage (('csi-w0', 18, 17))
+19:25:24 seen: the old pod ended: no mount of rwo-a at csi-w1
+19:25:26 seen: no stage is left at csi-h1
+19:26:00 seen: afterwards nothing is left
+19:26:00 seen: every claim of rwo-a was free before the next (5 revisions)
+19:26:00 seen: every claim of rwo-b was free before the next (1 revisions)
+19:26:00 PASS K02-partition
