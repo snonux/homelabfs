@@ -252,8 +252,8 @@ the installed binary of every other node. On each node they run
 
 | Step | What it does |
 |---|---|
-| L07, `sync-contract` | Finds the **checkpoint**: the newest slot of the owner, by asking for higher slots until the answer is "A has not published this slot". Any other error says nothing about a slot, and is asked again. The owner's digest there must be the expected one: it has every acknowledged write on its own disk, and nothing else |
-| L07, `async-catchup` | Asks every node for the checkpoint, again and again until the step's deadline |
+| L07, `sync-contract` | Finds the **checkpoint**: the newest slot of the owner, by asking for higher slots until the answer to the very next one is "A has not published this slot". Any other error says nothing about a slot, and is asked again. The owner's digest there must be the expected one: it has every acknowledged write on its own disk, and nothing else that [the digest shows](#what-is-left-out-and-why). Another digest is asked again too, so a foreign change costs the whole time of the step |
+| L07, `async-catchup` | Asks every node for the checkpoint, again and again until the step's deadline. It judges the positions only; the digests are for L08 |
 | L08 | Makes the expected digest once more; it must be the one of L07. Then it asks every node for the checkpoint of L07 and compares |
 
 - An answer counts only if node, volume and slot are the asked ones, all three positions reach the

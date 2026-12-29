@@ -138,7 +138,7 @@ func TestReplicaInspectThreeDaemons(t *testing.T) {
 		// The smoke adapter finds the newest slot by these words (notPublished in
 		// internal/smokeadapter): any other error tells it nothing.
 		args := []string{"replica-inspect", "--config", configName(x.configs[m]), "--volume", x.auth.Volumes[0].Volume.String(), "--slot", "4"}
-		if err := Run(t.Context(), args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "A has not published this slot") {
+		if err := Run(t.Context(), args, io.Discard, io.Discard); err == nil || !strings.HasPrefix(err.Error(), "replica inspection: normalnode: A has not published this slot") {
 			t.Errorf("daemon %d, the slot behind the newest: %v", m, err)
 		}
 	}

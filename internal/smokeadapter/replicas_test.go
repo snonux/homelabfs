@@ -146,6 +146,33 @@ func TestReplicaSteps(t *testing.T) {
 			t.Errorf("a checkpoint nobody found: %+v", r)
 		}
 	})
+	// The volume moves on after the answer about slot 27: 26 was the newest, and is no more.
+	t.Run("a slot published during the search", func(t *testing.T) {
+		m.answers(t, digest, `[ -e asked.f0.27 ] && [ $3.$n != 27.1 ] && newest=28`)
+		r, err := m.ask(t, "L07", 5*time.Second)
+		unproven(t, r, err, "at its newest slot 28, the records of the steps give")
+	})
+	t.Run("no time for a second search", func(t *testing.T) {
+		m.answers(t, digest, `newest=27; [ -e asked.f0.28 ] && [ $(wc -l <asked.f0.28) -gt 1 ] && { newest=100; sleep 1.5; }`)
+		r, err := m.ask(t, "L07", 5*time.Second)
+		unproven(t, r, err, "at its newest slot 27, the records of the steps give")
+	})
+	t.Run("the words inside another error", func(t *testing.T) {
+		m.answers(t, digest, `newest=30
+[ $1.$3.$n = f0.27.1 ] && no "replication not READY: the authority ended during the rebuild: normalnode: A has not published this slot as far as it told this node: slot 27, and A is at 26"
+[ $1.$3.$n = f0.31.1 ] && no "A has not published this slot as far as it told this node: slot 31, and A published none"`)
+		r, err := m.ask(t, "L07", 5*time.Second)
+		unproven(t, r, err, "at its newest slot 30, the records of the steps give")
+	})
+	// The last round may have no time for every node; what they said before is the reason.
+	t.Run("two that are never there", func(t *testing.T) {
+		m.answers(t, digest, `[ $1 = f0 ] || { [ $n -gt 1 ] && sleep 1.5; no "replication not READY"; }`)
+		r, err := m.ask(t, "L07", 5*time.Second)
+		unproven(t, r, err, "async-catchup (f1: ")
+		if strings.Count(r.Message, "replication not READY") != 2 || strings.Contains(r.Message, "%!") {
+			t.Errorf("%q", r.Message)
+		}
+	})
 	t.Run("nothing published", func(t *testing.T) {
 		m.answers(t, digest, `newest=0`)
 		r, err := m.ask(t, "L07", 3*time.Second)
@@ -218,7 +245,10 @@ func TestReplicaSteps(t *testing.T) {
 		m.answers(t, digest, "")
 		before := len(m.calls(t))
 		r, err := m.ask(t, "L07", -time.Second)
-		unproven(t, r, err, "are too short to ask f0")
+		unproven(t, r, err, "f0 was not asked: too little time is left")
+		if strings.Contains(r.Message, "%!") {
+			t.Errorf("%q", r.Message)
+		}
 		if n := m.asked(t, "host", before); len(n) != 0 {
 			t.Errorf("asked all the same: %q", n)
 		}

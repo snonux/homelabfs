@@ -24,15 +24,21 @@ const (
 	// maxSlot is where the search for the newest slot gives up. The lab mount has 64.
 	maxSlot = 1 << 16
 	// notPublished is how a daemon says that a slot is behind the newest one (errViewBehind in
-	// internal/normalnode). Every other error says nothing about the slot.
+	// internal/normalnode), at the beginning of its reason: inside another error it is the
+	// story of a rebuild that ended for that other reason. Every other error says nothing about the slot.
 	// TestReplicaInspectThreeDaemons in internal/daemoncli holds the daemon to it.
-	notPublished = "A has not published this slot"
-	noNodes      = "create made a volume of one node, and no record names the nodes of a shared one"
+	notPublished = "replica inspection: normalnode: A has not published this slot"
+	// publishedNone ends that text if the daemon shows no slot at all.
+	publishedNone = "and A published none"
+	noNodes       = "create made a volume of one node, and no record names the nodes of a shared one"
 )
 
 // errForeign is in the error of an answer that is not about what was asked. Asking again
 // would not help.
 var errForeign = errors.New("not an answer to the question")
+
+// errNoTime is in the error of a question that was not sent.
+var errNoTime = errors.New("too little time is left")
 
 func replicaOn(name string) Machine { return Machine("replica " + name) }
 
@@ -86,8 +92,10 @@ func (t *Transport) inspect(ctx context.Context, v labrunner.SmokeVolume, m made
 	if !uuidText.MatchString(m.VolumeID) || slot == 0 {
 		return got, refused("no replica of %q at slot %d", m.VolumeID, slot)
 	}
-	if left, err := remoteSeconds(ctx); err != nil || left < inspectSeconds {
-		return got, refused("%d s are too short to ask %s: %w", left, name, err)
+	if left, err := remoteSeconds(ctx); err != nil {
+		return got, refused("%s was not asked: %w: %w", name, errNoTime, err)
+	} else if left < inspectSeconds {
+		return got, refused("%s was not asked: %w: %d s, a question may take %d", name, errNoTime, left, inspectSeconds)
 	}
 	out, err := t.read(ctx, machineOf(v, name), command, fmt.Sprintf("%s %s --config %s/config.json --volume %s --slot %d", daemonBinary, command, v.HostDir, m.VolumeID, slot))
 	if err != nil {
@@ -114,14 +122,15 @@ func (t *Transport) inspect(ctx context.Context, v labrunner.SmokeVolume, m made
 }
 
 // newest looks for the last slot that the node name can show, from one that it has shown, or
-// from the zero answer. It is the last one only if the node says of the next that it is not
-// published. With an error it returns the last slot that was shown so far.
+// from the zero answer. It ends only when the node says of the very next slot, asked after
+// that one was shown, that it is not published. With an error it returns the last slot that
+// was shown so far.
 func (t *Transport) newest(ctx context.Context, v labrunner.SmokeVolume, m made, name string, shown admin.ReplicaInspection) (admin.ReplicaInspection, error) {
-	behind := uint64(0) // a slot that is not published, once one is known
-	for stride := uint64(1); behind == 0 || behind-shown.Slot > 1; {
+	behind := uint64(0) // a slot that was not published when it was asked for, or 0
+	for stride := uint64(1); ; {
 		slot := shown.Slot + stride
 		if behind != 0 {
-			slot = shown.Slot + (behind-shown.Slot)/2
+			slot = shown.Slot + max((behind-shown.Slot)/2, 1)
 		}
 		if slot > maxSlot {
 			return shown, refused("%s has more than %d slots", name, maxSlot)
@@ -130,16 +139,35 @@ func (t *Transport) newest(ctx context.Context, v labrunner.SmokeVolume, m made,
 		switch {
 		case err == nil:
 			shown, stride = got, 2*stride
-		case !isUncertain(err) && !errors.Is(err, errForeign) && strings.Contains(err.Error(), notPublished):
-			behind = slot
-		default:
+			if slot == behind { // published meanwhile
+				behind, stride = 0, 1
+			}
+		case !notThere(err, shown.Slot):
 			return shown, err
+		case slot > shown.Slot+1:
+			behind = slot
+		case shown.Slot == 0:
+			return shown, refused("%s: nothing is published yet", name)
+		default:
+			return shown, nil
 		}
 	}
-	if shown.Slot == 0 {
-		return shown, refused("%s: nothing is published yet", name)
+}
+
+// notThere says whether err is the daemon's word that the slot is behind its newest one. A
+// daemon that has shown a slot and now shows none does not say that.
+func notThere(err error, shown uint64) bool {
+	text := err.Error()
+	return !isUncertain(err) && !errors.Is(err, errForeign) && strings.Contains(text, notPublished) && (shown == 0 || !strings.Contains(text, publishedNone))
+}
+
+// reason is why a check is not proven, after one more try that ended with now. A question that
+// was not sent takes no earlier reason away.
+func reason(before, now error) error {
+	if before != nil && errors.Is(now, errNoTime) {
+		return before
 	}
-	return shown, nil
+	return now
 }
 
 // again says whether to repeat a question that ended with err, after the pause.
@@ -151,6 +179,7 @@ func (a adapter) again(ctx context.Context, err error) bool {
 // once what that node has on its disk there is the expected tree. Until then it asks again.
 func (a adapter) settled(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, want expected) (admin.ReplicaInspection, error) {
 	var shown admin.ReplicaInspection
+	var why error
 	for {
 		var err error
 		if shown, err = t.newest(ctx, v, m, v.Owner, shown); err == nil {
@@ -159,8 +188,8 @@ func (a adapter) settled(ctx context.Context, t *Transport, v labrunner.SmokeVol
 				err = refused("%s has the digest %s at its newest slot %d, the records of the steps give %s", v.Owner, shown.Digest, shown.Slot, digest)
 			}
 		}
-		if !a.again(ctx, err) {
-			return shown, err
+		if why = reason(why, err); !a.again(ctx, why) {
+			return shown, why
 		}
 	}
 }
@@ -179,9 +208,12 @@ func (a adapter) askAll(ctx context.Context, t *Transport, v labrunner.SmokeVolu
 			if isUncertain(err) {
 				return nil, f.note(check, name, nil, err)
 			}
-			if why[name] = err; err == nil {
+			if err == nil {
 				answers[name] = got
-			} else if !errors.Is(err, errForeign) {
+				continue
+			}
+			why[name] = reason(why[name], err)
+			if !errors.Is(err, errForeign) {
 				open = err
 			}
 		}
