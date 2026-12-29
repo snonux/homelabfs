@@ -551,11 +551,14 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	e.mu.Unlock()
 	if !valid {
 		if c.place == placeTakeover && d == Incoming && c.checkStep(f, d) != nil { // it was read, so it is told (C82)
-			e.tellsOfTakeover(c, f.Kind)
+			e.tellsOfMessage(c, f.Kind)
 		}
 		return net.ErrClosed
 	}
 	if f.Kind == Hello || f.Kind == HelloOK {
+		if d == Incoming {
+			e.tellsOfMessage(c, f.Kind)
+		}
 		return fmt.Errorf("handshake on established connection")
 	}
 	if c.place == placeTakeover {

@@ -18,3 +18,4 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C5 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2026-12-29** SEC01 to SEC10 compared with the tests; the result is the [map](../Security.md#sec-coverage-map-em22). Two faults repaired: a message that did not decode or named another node ended a normal session without a security event, and a policy watch that etcd refused at its start said "unavailable" in place of "denied". Decided under the owner's delegation: the events of normal sessions come with the keys that turn the log on, no key of their own; a removal still closes the sessions of a running daemon by its restart only (`nr3`).
