@@ -133,7 +133,7 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
   supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written,
   **so an old one stays:** if the key is switched on again later with a new supervisor, an old `refused`
   stops its first start until SIGHUP. A refusal that cannot be written is tried again every second.
-- **A pod with a liveness probe on the volume:** after a short gap kubelet leaves it alone. If nobody answers for long, kubelet ends the container, and while the export answers IO it
+- **A pod with a liveness probe on the volume:** with a probe every 10 s, 10 s for each and three failures, kubelet left it alone in gaps of up to 17 s; a stricter probe can end the container. In a gap of 150 s it ended the container when the export began to answer IO. While that lasts it
   cannot start another ("failed to stat": the runtime looks at the mount first). After SIGHUP the same pod comes back by itself, after kubelet's own waiting time of up to 5 minutes. A probe that waits for the volume can take much longer than its `timeoutSeconds` to fail ([seen](../lab/results/20261229-csi-probe/about.txt)).
 - **An alarm,** also if the restart worked: [`HomelabFSDaemonKilled`](#alarms), if `--textfile` is on. It ends
   with that SIGHUP too. `killed.json` keeps it for a new supervisor (`restarted`, or `spent` in a refusal).

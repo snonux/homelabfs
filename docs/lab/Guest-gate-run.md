@@ -337,7 +337,7 @@ The watchdog's limit of 120 s without an answer is 400 s for M1 and 240 s for th
 | M4a | `kill -9`, then SIGUSR1 to the supervisor while its state is `starting` | IO, and `killed.json` says `refused` and names SIGUSR1. After SIGHUP: serving |
 | M5 | A second `kill -9` without SIGHUP | IO, no third daemon, `killed.json` says `refused`. After SIGHUP: serving |
 | M6 | A second volume with its own supervisor is written during the gap of the first, once with a dirty page backlog | No error; its slowest `fsync` is recorded |
-| M7 | A pod whose liveness probe reads the mount, through a gap of the full 190 s (the new daemon held back by a stand-in that is ready and does not serve) | What kubelet did is recorded, and the pod ends by itself afterwards. Needs k3s, which Rocky does not run today: else INCONCLUSIVE. [In VMs with k3s](results/20261229-csi-probe/about.txt) it passed with a gap of about 155 s |
+| M7 | A pod whose liveness probe reads the mount, through a gap of the full 190 s (the new daemon held back by a stand-in that is ready and does not serve) | What kubelet did is recorded, and the pod ends by itself afterwards. Needs k3s, which Rocky does not run today: else INCONCLUSIVE. [In VMs with k3s](results/20261229-csi-probe/about.txt) it passed with a gap of about 150 s |
 | M8 | Last, and only with a way back onto f3: a normal shutdown of Rocky inside a gap | Rocky ends by itself, and when is recorded. **Never force it:** if it does not end, look at the export first (daemon or refuse-all must answer) |
 
 After each step the export is unmounted, the stage ended and the supervisor's stop accepted. A failed

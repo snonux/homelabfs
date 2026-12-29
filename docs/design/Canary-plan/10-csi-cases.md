@@ -107,7 +107,7 @@ every 10 s, up to 10 s, three failures. The mount's line is printed: `hard,timeo
 - For both: `kernel.hung_task_panic` is 0, the worker does not boot, and its kernel log, kept whole between two marks, has no fault. Tasks that it calls blocked are listed.
   A lockup or stall of the emulated CPU without NFS in its trace makes the case `UNTESTED`.
 - FAIL: a pod or a program that does not end, a lost line, a fault in the kernel log.
-- Does not show: the 190 s of M7, as the held daemon is stopped before it is ready and so ends after about 150 s; the `hung_task_panic` of a real node; another probe (one with 1 s and one failure ends the container sooner), or how long a pod is away on a real host.
+- Does not show: the 190 s of M7, as the held daemon is stopped before it is ready and so ends after about 150 s; a container that is ended while all its calls still wait, which a quicker probe would bring; the `hung_task_panic` of a real node; another probe (one with 1 s and one failure ends the container sooner), or how long a pod is away on a real host.
 
 **K01-guest-cut.** Last of all cases: it uses up its volumes. Before: on `w1` a pod with `rwo-a` and one with
 `shared`, on `w0` a pod with `shared`.

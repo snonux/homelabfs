@@ -30,7 +30,7 @@ What decides these steps is the client's kernel, FreeBSD's kernel and ZFS, and t
 Not shown by either step here, and no condition of M1 to M8: `pf`, a VNET jail, bhyve's network, a power cut, a kill of the supervisor.
 
 **So the pair can close M1 to M6, M4a and M8. M7 is closed by [two CSI cases with k3s](../design/Canary-plan/10-csi-cases.md#k01-something-crashes)**. **Decided (default, 2026-12-26):** this sheet does
-not say that mc5 is closed. The independent review of the evidence says whether the pair counts, and what to do about M7.
+not say that mc5 is closed. The independent review of the evidence says whether the pair counts.
 
 ## Where
 
