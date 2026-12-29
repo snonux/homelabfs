@@ -48,6 +48,7 @@ type world struct {
 	asked     []asked
 	ids       byte
 	rights    func(*seat) EtcdClient // nil: the seat has its client all the time
+	close     *CloseConfig           // of every seat that is taken after it was set
 }
 
 type asked struct {
@@ -56,6 +57,7 @@ type asked struct {
 	step    uint16
 	to      record.UUID
 	digest  record.Hash
+	promise []byte
 }
 
 // node is a participant as far as the controller sees one.
@@ -67,6 +69,7 @@ type node struct {
 	onAsk func(participant.Request)        // before it answers
 	keeps map[transition.Key]answerOfNode  // the first answer to a key
 	seen  map[transition.Key]record.Launch // who asked
+	bare  bool                             // no journal of it has a frame
 }
 
 type answerOfNode struct {
@@ -156,7 +159,7 @@ func digest(r participant.Request) record.Hash {
 func (w *world) ask(from record.Launch, r participant.Request) (any, record.Launch) {
 	w.mu.Lock()
 	n := w.nodes[r.To.Node]
-	w.asked = append(w.asked, asked{from, r.Key.Attempt, r.Key.Code, r.To.Node, digest(r)})
+	w.asked = append(w.asked, asked{from, r.Key.Attempt, r.Key.Code, r.To.Node, digest(r), r.Closes[0].Promise})
 	onAsk := n.onAsk
 	w.mu.Unlock()
 	reader := w.connect(coord.Daemon)
@@ -189,6 +192,9 @@ func (n *node) answer(t *testing.T, r participant.Request) []byte {
 	if r.Key.Code == participant.StepPreserve {
 		res.RAM = participant.RAMEmpty
 	}
+	if sendsPromise(r.Key.Code) {
+		n.promise(t, r, &res)
+	}
 	raw, err := participant.EncodeAnswer(participant.Answer{Cluster: r.Cluster, Key: r.Key, Launch: r.To, Request: digest(r), Results: []participant.Result{res}})
 	if err != nil {
 		t.Error(err)
@@ -198,6 +204,36 @@ func (n *node) answer(t *testing.T, r participant.Request) []byte {
 		n.facts.Answered = append(n.facts.Answered, r.Key.Attempt)
 	}
 	return raw
+}
+
+// promise is C1 and C2 at the node, with the floor of its facts.
+func (n *node) promise(t *testing.T, r participant.Request, res *participant.Result) {
+	res.Promise = r.Closes[0].Promise
+	p, err := record.DecodeTransitionPromise(res.Promise)
+	if err != nil {
+		t.Error(err)
+	}
+	if p.Epoch < n.facts.Epoch || p.Term < n.facts.Term || r.Key.Code == participant.StepPromise && p.Epoch == n.facts.Epoch {
+		res.Outcome, res.Epoch, res.Term = participant.Superseded, n.facts.Epoch, n.facts.Term
+		return
+	}
+	n.facts.Epoch, n.facts.Term = p.Epoch, p.Term
+	if r.Key.Code == participant.StepPromise {
+		return
+	}
+	for _, k := range participant.Rights(n.facts.Authority, p.PredecessorAuthority, r.To) {
+		res.Rights = append(res.Rights, participant.Right{Kind: k.Kind})
+	}
+	if res.LastState = participant.NoLast; !n.bare {
+		last := frame(r.To, record.NormalResultKind, 9)
+		res.LastState, res.Last = participant.HasLast, &last
+	}
+}
+
+// frame is one of a launch's journal, of the volume.
+func frame(by record.Launch, kind uint16, sequence uint64) record.NormalRef {
+	return record.NormalRef{Stream: record.OriginStream{Cluster: id(theCluster), Volume: id(volume), Generation: id(24), Configuration: id(7), Epoch: 1, Origin: by.Node, Journal: by.Incarnation},
+		Sequence: sequence, Creator: by, Kind: kind, SHA256: record.Hash{byte(sequence), 7}}
 }
 
 // carrier is a takeover session with a node.
@@ -295,6 +331,7 @@ type clock struct {
 	waits  int
 	onWait func(n int)
 	round  time.Duration
+	stuck  bool // no wait ends any more
 }
 
 type timer chan time.Time
@@ -312,7 +349,9 @@ func (c *clock) NewTimer(time.Duration) transport.Timer {
 		do(n)
 	}
 	t := make(timer, 1)
-	t <- time.Now()
+	if !c.stuck {
+		t <- time.Now()
+	}
 	return t
 }
 
@@ -360,7 +399,7 @@ func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 	if w.rights != nil {
 		etcd = w.rights(s)
 	}
-	s.Controller, err = New(Config{Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock,
+	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock,
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
 				s.hangs(ctx)

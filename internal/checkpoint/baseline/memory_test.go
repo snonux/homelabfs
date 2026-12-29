@@ -96,7 +96,7 @@ func largeManifest(t *testing.T, a record.NormalAuthority, state logicalview.Rec
 	return m, raw
 }
 
-// What a look at the current checkpoint costs in memory (Takeover part 13, "What a look
+// What a look at the current checkpoint costs in memory (Takeover part 18, "What a look
 // costs"). Read whole and decoded, a baseline is there twice at the end. Checked in parts, all
 // that is ever taken is one part and the manifest, which does not grow with the baseline.
 func TestLookAtALargeBaselineIsBounded(t *testing.T) {
@@ -135,6 +135,6 @@ func TestLookAtALargeBaselineIsBounded(t *testing.T) {
 		t.Fatalf("a look in parts took %d bytes", parts)
 	}
 	if whole < 2*payload {
-		t.Fatalf("a baseline read whole and decoded holds %d bytes only: part 13 says twice its size", whole)
+		t.Fatalf("a baseline read whole and decoded holds %d bytes only: part 18 says twice its size", whole)
 	}
 }

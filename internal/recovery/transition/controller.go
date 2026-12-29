@@ -68,6 +68,7 @@ type Controller struct {
 	header    AttemptHeader
 	steps     []Step // the trigger's step set (StepsFor)
 	intents   map[slot]bool
+	sent      map[slot][]Evidence
 	completes map[slot][]Evidence
 	holds     map[holdKey]bool
 	held      map[slot]bool
@@ -97,7 +98,7 @@ func New(cfg Config) (*Controller, error) {
 		return nil, errors.New("transition: invalid backoff")
 	}
 	h := cfg.Log.Header()
-	c := &Controller{cfg: cfg, header: h, steps: StepsFor(h.Trigger), intents: map[slot]bool{}, completes: map[slot][]Evidence{},
+	c := &Controller{cfg: cfg, header: h, steps: StepsFor(h.Trigger), intents: map[slot]bool{}, sent: map[slot][]Evidence{}, completes: map[slot][]Evidence{},
 		holds: map[holdKey]bool{}, held: map[slot]bool{}, resumed: map[slot]bool{}}
 	for _, r := range cfg.Log.Records() {
 		c.replay(r)
@@ -112,7 +113,7 @@ func (c *Controller) replay(r Record) {
 	}
 	switch r.Type {
 	case TypeIntent:
-		c.intents[s] = true
+		c.intents[s], c.sent[s] = true, r.Evidence
 	case TypeComplete:
 		c.completes[s] = r.Evidence
 		c.reverify = append(c.reverify, s)

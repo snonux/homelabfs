@@ -2,6 +2,7 @@ package transition
 
 import (
 	"context"
+	"errors"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -54,6 +55,19 @@ type Action interface {
 // still end by itself before a step, and not once that step has begun.
 type IntentGuard interface {
 	BeforeIntent(ctx context.Context, r Request) (ends bool, err error)
+}
+
+// ErrBytes: the bytes of a step that sends stored bytes are missing, or they are other ones than its
+// INTENT names. The attempt is QUARANTINED: built again, a promise can differ at equal counters.
+var ErrBytes = errors.New("transition: the stored bytes of the step are missing or other ones")
+
+// ByteSender is optionally implemented by an Action with steps that send bytes which have to be
+// the same for ever (docs/spec/Takeover/08-rc01-close-and-notes.md, "Bytes first"). StoredBytes gives
+// the SHA-256 of each, rising, and none for any other step. The bytes are synced when it returns; it
+// builds them only if none were ever named in an INTENT, else it says ErrBytes. The controller asks
+// before the first INTENT, which carries the digests, and before each repeat, which has to have the same.
+type ByteSender interface {
+	StoredBytes(ctx context.Context, r Request) ([]record.Hash, error)
 }
 
 // Discoverer runs D1–D5: closure discovery, the closure reservation, gates,

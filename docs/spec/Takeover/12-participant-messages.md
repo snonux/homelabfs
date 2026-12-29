@@ -18,7 +18,7 @@ Everything is behind the key `all_origin_takeover`, off by default. Without it a
 ## The three messages
 
 [Control bodies](../Normal-format/02-control-async-release-transition.md) (`HFSNCTL`), on a [takeover session](#the-takeover-session) only, on its control
-connection. Kinds 49 to 55 are reserved for this task; 52 and 53 are in [part 13](13-building-the-messages.md#9c-what-a-node-says-for-d1-and-d5). A kind that a session does not know, or one in the wrong direction, ends the session.
+connection. Kinds 49 to 55 are reserved for this task; 52 and 53 are in [part 18](18-building-the-controller.md#9c-what-a-node-says-for-d1-and-d5). A kind that a session does not know, or one in the wrong direction, ends the session.
 
 | Kind | Body after `ControlHeader` |
 | ---: | --- |
@@ -341,4 +341,4 @@ How the next attempt is started, and that the command names these costs, is T9.
 | `PERSON` | holds. Asks for no stop of the guest because of it |
 | `OTHER_LAUNCH` | leaves the old launch to `C3` |
 
-The last rule of `NEVER` is not kept today: `fence.Closer` forgets `ErrRediscover`, takes an exclusion afterwards and is complete, so a healthy guest could be stopped for a dead attempt (finding 12). Due before a controller uses `Closer` (T19).
+`fence.Closer` keeps the last rule of `NEVER` since T19: once it is told to rediscover, or of a conflict, it takes no exclusion and is never complete (finding 12, C14).

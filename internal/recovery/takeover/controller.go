@@ -19,7 +19,7 @@ import (
 // trigger is the only one of the first version: A is lost.
 const trigger = transition.TriggerSequencer
 
-// closeNotBuilt is why every attempt ends behind D5 today.
+// closeNotBuilt is why an attempt ends behind D5, unless Config.Close is there.
 const closeNotBuilt = "close-not-built"
 
 const (
@@ -53,6 +53,8 @@ type Config struct {
 	Asks      *participant.AskStore
 	Clock     transport.Clock
 	NewID     func() (record.UUID, error)
+	// Close is nil in every daemon: then nothing behind D5 is begun.
+	Close *CloseConfig
 }
 
 // Controller is the one controller of a node. It has one attempt at a time.
@@ -66,7 +68,7 @@ type Controller struct {
 
 // New starts nothing and reads nothing.
 func New(cfg Config) (*Controller, error) {
-	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil {
+	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil || !cfg.Close.whole() {
 		return nil, errors.New("takeover: incomplete configuration")
 	}
 	cfg.Ask.Log, cfg.Ask.Attempts = cfg.Asks, cfg.Etcd
@@ -232,6 +234,7 @@ type Attempt struct {
 	steps    *transition.Controller // nil: the log has to be read again first
 	seen     *seen                  // of D1
 	reserved *coord.AttemptRecord   // of D2, read back
+	sends    bool                   // its log has a promise, and an INTENT may name it
 	over     *Stand
 	asked    []participant.AskedAttempt // as the log had it last, for a Stand while it cannot be read
 }
@@ -339,7 +342,11 @@ func (a *Attempt) ready(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := a.c.renew(ctx); err != nil {
+	if err := a.c.renew(ctx); a.sends && errors.Is(err, participant.ErrCorrupt) {
+		// The bytes of the promise are not there for sure, and they are never built again. Neither log can take this end.
+		a.over = &Stand{Attempt: a.id, Hold: transition.Quarantined, Reason: reasonAsksDamaged, Over: true}
+		return nil
+	} else if err != nil {
 		return err
 	}
 	err := a.reopen(ctx)
@@ -378,8 +385,10 @@ func (a *Attempt) stand() (Stand, error) {
 	s := Stand{Attempt: a.id}
 	if ok && asked.End != nil {
 		s = standOf(a.id, *asked.End)
-	} else if a.log != nil && slices.ContainsFunc(a.log.Records(), func(r transition.Record) bool { return r.Type == transition.TypeComplete && r.Step == codeD5 }) {
-		s.Step, s.Hold, s.Reason, s.Over = "D5", transition.Waiting, closeNotBuilt, true
+	} else if a.log != nil {
+		if step, reason := a.notBuilt(); step != "" {
+			s.Step, s.Hold, s.Reason, s.Over = step, transition.Waiting, reason, true
+		}
 	}
 	if s.Over {
 		a.over = &s
@@ -397,7 +406,11 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: unbuilt{}, Surveyor: unbuilt{}, Selector: unbuilt{},
+	var closes transition.Closer = unbuilt{}
+	if a.c.cfg.Close != nil {
+		closes = closer{discoverer{a}}
+	}
+	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: unbuilt{}, Selector: unbuilt{},
 		Materializer: unbuilt{}, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
 	return err
 }
@@ -415,7 +428,7 @@ func (c *Controller) wait(ctx context.Context, d time.Duration) error {
 
 var errNotBuilt = errors.New("takeover: this step is not built")
 
-// unbuilt stands for every phase behind D5. Run ends before one of them is asked.
+// unbuilt stands for every phase that nobody built. Run ends before one of them is asked.
 type unbuilt struct{}
 
 func (unbuilt) Participants(context.Context, transition.Request) ([]record.UUID, error) {

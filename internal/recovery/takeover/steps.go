@@ -87,7 +87,9 @@ func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []trans
 		if err != nil {
 			return false, err
 		}
-		now = answerEvidence(p.Stored)
+		if now, err = answerEvidence(p.Stored); err != nil {
+			return false, err
+		}
 	}
 	return slices.EqualFunc(transition.SortEvidence(now), transition.SortEvidence(ev), func(x, y transition.Evidence) bool {
 		return x.Class == y.Class && x.Digest == y.Digest && bytes.Equal(x.Locator, y.Locator)

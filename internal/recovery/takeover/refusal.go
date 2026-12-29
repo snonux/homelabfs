@@ -1,7 +1,8 @@
 // Package takeover is the controller of a crash transition up to D5 (task ad5, T9, slice 9b;
 // docs/spec/Takeover/13-building-the-messages.md, "The controller up to D5"). It looks, reserves
-// the closure in etcd, stops the two nodes that are not A, and looks again. Then it ends: nothing
-// here sends C1 or asks for a fence. No daemon calls it.
+// the closure in etcd, stops the two nodes that are not A, and looks again. Then it ends, unless who
+// makes it asks for the close (Config.Close, slice T19): only then it sends a promise. Nothing here asks
+// for a fence. No daemon calls it.
 package takeover
 
 import (
@@ -55,6 +56,7 @@ const (
 
 	// Of the controller alone.
 	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
+	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
 	BlockOtherNode        = "ATTEMPT_OF_ANOTHER_NODE"

@@ -84,7 +84,7 @@ Ran: all `TestReviewT3` of `internal/normalnode`, `internal/admin` and `internal
 
 ## T9a and T9b
 
-Independent safety review of 0f22d3ab against b6cb34ae, 2026-12-29: the log of the asks, the controller `D1` to `D5`, the new write path of the attempt log, `SuccessorFiles.Room`, the shared check of etcd, and [part 13](../spec/Takeover/13-building-the-messages.md#the-slices-of-t9). Report only, no product code changed. Tests: `review_ad5_t9_test.go` in `internal/recovery/takeover`, `participant` and `transition`; `Shows` in a name as above.
+Independent safety review of 0f22d3ab against b6cb34ae, 2026-12-29: the log of the asks, the controller `D1` to `D5`, the new write path of the attempt log, `SuccessorFiles.Room`, the shared check of etcd, and [part 18](../spec/Takeover/18-building-the-controller.md#the-slices-of-t9). Report only, no product code changed. Tests: `review_ad5_t9_test.go` in `internal/recovery/takeover`, `participant` and `transition`; `Shows` in a name as above.
 
 **Verdict: PASS with conditions.** I found no way to a second reservation that anybody acts on, to other bytes under a key, to an ask of a dead attempt, or to a lost first answer. No daemon calls any of it. What is wrong is mostly **what an operator is told**: three texts lead into a takeover that can never end. Findings 12 and 13 are due before the merge; both cures are text.
 
