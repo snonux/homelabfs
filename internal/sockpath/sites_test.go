@@ -37,6 +37,9 @@ var sites = map[string]struct {
 	"internal/labrunner/fault_supervisor.go":     {1, "admin.Listen"},
 	"internal/labrunner/private_etcd_collect.go": {1, "admin.Call"},
 	"internal/labrunner/private_etcd_native.go":  {1, "admin.Call"},
+	"internal/nativesuite/layout.go":             {2, "names only: Check in StartDaemon and Start"},
+	"internal/nativesuite/daemon.go":             {1, "StartDaemon: Check first"},
+	"internal/nativesuite/supervise.go":          {2, "Start: Check before the supervisor binds; ask dials what was bound"},
 	"tools/lab/canary-pair-vm.sh":                {1, "dials the monitor of a local VM, which QEMU binds beside the VM's disk; with a path too long QEMU does not start"},
 }
 

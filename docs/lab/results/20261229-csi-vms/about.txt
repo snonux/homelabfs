@@ -1,0 +1,32 @@
+CSI with two workers, in throwaway VMs
+
+VMs in a cloud container, not the lab. 2026-12-29, tasks ya5 and zb5, by the plan
+docs/design/Canary-plan/10-csi-cases.md. Two FreeBSD hosts and two Rocky 9 workers with k3s,
+SELinux enforcing, emulated without KVM: no time here counts. nfs_csi, shared_readers and
+distinct_server_cas were on in the run's own files only; they stay off by default.
+
+result.txt has the versions and a line for each case; NAME/log.txt every look with what was
+seen. The addresses are the VMs' own; the VMs, volumes and keys are deleted.
+
+One run of all 17 cases on fresh VMs, the first complete one: 17 PASS. Runs on 2026-12-27
+stopped at mistakes of the tool (a file name that two pods shared; an error text in the words
+of another C library) and at a restart of the cloud machine in K02. They found no fault of the
+product and are not kept here.
+
+What it shows
+- One volume is never given to a second worker while the first may still use it: not in a
+  partition, not after a power cut, not when two pods wait for each other. A pod deleted by
+  force went on writing at csi-w1; csi-w0 got the volume only after csi-w1 had unstaged it.
+- Readers on both workers at once, each through its own host. Root on a worker changes nothing.
+- Certificates: issued without a key leaving its node, six wrong sets refused, all of them
+  replaced offline while the claims went on.
+- A restart of the driver, of kubelet and of the daemon (planned), and a daemon that hangs,
+  cost no write. A killed daemon gives an I/O error until SIGHUP.
+
+What it does not show
+- A way back after the worker's power cut: rwo-a stays blocked for everybody. That is the
+  expected answer while guest_vm is refused (qc5).
+- Nothing is replicated. Both hosts had the readers' fixture by a copy, and what a writer
+  wrote is at its host only.
+- No real disk, no bhyve, no time limit, no third worker; more in the plan, "What stays
+  untested". The lab step is still open.

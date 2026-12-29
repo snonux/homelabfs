@@ -1,0 +1,12 @@
+18:28:33 seen: the supervisor never refused (['ending', 'starting', 'starting', 'serving'])
+18:28:38 seen: after the planned restart: the same stage, publications and mounts (s=3 g=[4] 2 mounts)
+18:28:41 seen: the authority is another one
+18:28:44 seen: over the planned restart: no write failed (50 confirmed)
+18:28:45 seen: over the planned restart: the container was started 1 times (1)
+18:28:47 seen: the pod has confirmed lines and no failed one (56)
+18:28:52 seen: UUID-4.log can be read
+18:28:52 seen: every confirmed line is in the file once (56 lines)
+18:29:26 seen: afterwards nothing is left
+18:29:26 seen: every claim of rwo-a was free before the next (3 revisions)
+18:29:26 seen: every claim of rwo-b was free before the next (1 revisions)
+18:29:26 PASS K01-daemon-planned

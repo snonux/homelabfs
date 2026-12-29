@@ -89,8 +89,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_client_io requires all_origin_retention")
 	case c.AllOriginClientIO && c.AllOriginSnapshotHolder != "" && !c.AllOriginSnapshotCheckpoints:
 		return fmt.Errorf("all_origin_client_io with all_origin_snapshot_holder requires all_origin_snapshot_checkpoints")
-	case c.AllOriginNFSLab && c.AllOriginSnapshotHolder != "": // its run ends with the first refusal
-		return fmt.Errorf("all_origin_nfs_lab excludes all_origin_snapshot_holder")
+	case c.AllOriginNFSLab && !c.AllOriginNFSLabMount && c.AllOriginSnapshotHolder != "": // its numbered requests are sent once
+		return fmt.Errorf("all_origin_nfs_lab with all_origin_snapshot_holder requires all_origin_nfs_lab_mount")
 	case c.AllOriginCheckpoints && c.AllOriginSnapshotHolder != "": // two producers over one store
 		return fmt.Errorf("all_origin_checkpoints excludes all_origin_snapshot_holder")
 	case c.AllOriginCheckpoints && !c.AllOriginClientIO:

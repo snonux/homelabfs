@@ -73,7 +73,7 @@ func reviewReaders(t *testing.T, readers int) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	start, before := time.Now(), reads.Load()
-	phase := s.reviewHeld(0x82)
+	phase := s.reviewHeld(0x82, 30*time.Second)
 	t.Logf("%d readers on each node: %s after %v, %d reads", readers, phase, time.Since(start), reads.Load()-before)
 	if phase != "HELD" {
 		t.Errorf("a barrier beside readers ends %s; the loop says %v", phase, s.observed().Err)
@@ -204,7 +204,7 @@ func TestReviewClientsCutsAtTheGate(t *testing.T) {
 	}
 }
 
-// Syncs that wait at the closed gate must not use up the few that an install has.
+// Syncs at the closed gate go through, and those after the release too.
 func TestReviewClientsSyncsAtTheGate(t *testing.T) {
 	s := clientsBesideSnapshots(t, time.Hour, true)
 	root := s.c.root(1)
@@ -213,7 +213,7 @@ func TestReviewClientsSyncsAtTheGate(t *testing.T) {
 	set := s.held(0x84)
 	for m := 1; m <= 2; m++ {
 		for range 3 {
-			if _, err := s.c.call(m, clientRoot, q); !errors.Is(err, fsapi.Unavailable) {
+			if _, err := s.c.call(m, clientRoot, q); err != nil {
 				t.Fatalf("Sync at the closed gate: %v", err)
 			}
 		}

@@ -1,0 +1,20 @@
+Power cuts in the removal of an old workspace (task 6m5): stopped by hand in round 5. It counts for nothing.
+
+FreeBSD 15.1 with ZFS (pool on a raw second disk, sync=standard), emulated by QEMU without KVM, in a cloud
+container, 2026-12-27. NOT the lab: it says nothing about f3 or its disk. A cut is a SIGKILL of qemu.
+Run sheet: docs/lab/Power-cut-starts.md. Go 1.27.5, CGO_ENABLED=0; sums of the programs in plan.sha256sums.
+
+Tool and daemon: d7944af9d. Command: power-cut-vm.sh --run power-cut-20261227-r5 --files 300 --last 12 start-4
+In round 2 the quota fell right after LAST. The daemon found no room for its admin socket, as the control_dir lay on the
+same dataset, and was refused before the removal began that the round had to cut. So that kind of round could not count
+in this layout, and the run was ended to save the time. The refusal itself is a finding:
+docs/spec/Durability/06-old-workspaces.md, Before you set the key. No acknowledged command was lost.
+Cured in 59d3718b5 (the control_dir lies beside the dataset, as a lab guest has it); the case ran anew as r7 and r9.
+
+verdict.txt         the judge that the driver had. judged-again.txt is the last judge (after four reviews) on the same
+                    evidence; that one decides.
+start-N/cut-NN      one round: round.json the plan, acks.log what the recorder outside the VM heard, acks.json what the
+                    writer saw, cut.json the cut, verify.json the workspaces after it and each start
+Not kept here: the file run (with it the lab's drivers take the folder for a lab run that owes its finish; to judge this
+folder again, copy it and put the name of the run into the file run) and vm.log (three lines that the VM came up). The
+UUIDs are those of volumes and workspaces that the run made.

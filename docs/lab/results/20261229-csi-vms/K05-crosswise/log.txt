@@ -1,0 +1,17 @@
+18:46:34 seen: csi-w0 wants rwo-b too: no container of both-0 ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:46:36 seen: csi-w0 wants rwo-b too: no mount of rwo-b at csi-w0
+18:46:36 seen: csi-w0 wants rwo-b too: blocked for 129 s (8 times claim-held; in all {('Unavailable', 'claim-held'): 8})
+18:50:53 seen: csi-w1 wants rwo-a too: no container of both-1 ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:50:55 seen: csi-w1 wants rwo-a too: no mount of rwo-a at csi-w1
+18:50:55 seen: csi-w1 wants rwo-a too: blocked for 256 s (3 times claim-held; in all {('Unavailable', 'claim-held'): 11})
+18:50:55 seen: the claim of rwo-a did not move (('csi-w0', 13))
+18:50:55 seen: the claim of rwo-b did not move (('csi-w1', 2))
+18:53:00 seen: when the claim of rwo-b named csi-w0, nothing was left at csi-w1 and csi-h1
+18:53:17 seen: into both volumes: no write failed (13 confirmed)
+18:53:20 seen: into both volumes: the container was started 1 times (1)
+18:53:20 seen: csi-w0 has both volumes after csi-w1 unstaged
+18:53:26 seen: and rwo-a kept its stage
+18:54:10 seen: afterwards nothing is left
+18:54:10 seen: every claim of rwo-a was free before the next (3 revisions)
+18:54:10 seen: every claim of rwo-b was free before the next (5 revisions)
+18:54:10 PASS K05-crosswise

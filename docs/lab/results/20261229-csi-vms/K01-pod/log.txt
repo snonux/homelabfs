@@ -1,0 +1,14 @@
+18:23:45 seen: at first: no write failed (12 confirmed)
+18:23:47 seen: at first: the container was started 1 times (1)
+18:23:52 seen: the pod has confirmed lines and no failed one (26)
+18:24:07 seen: it is the same pod
+18:24:11 seen: after the crash of the container: the same stage, publications and mounts (s=1 g=[1] 2 mounts)
+18:24:16 seen: UUID-7.log can be read
+18:24:16 seen: the confirmed lines are there (26 lines)
+18:24:19 seen: after the crash of the container: no write failed (67 confirmed)
+18:24:20 seen: after the crash of the container: the container was started 2 times (2)
+18:24:21 seen: the supervisor said nothing new
+18:24:53 seen: afterwards nothing is left
+18:24:53 seen: every claim of rwo-a was free before the next (3 revisions)
+18:24:53 seen: every claim of rwo-b was free before the next (1 revisions)
+18:24:53 PASS K01-pod

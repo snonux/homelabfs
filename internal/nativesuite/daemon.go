@@ -17,6 +17,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/sockpath"
 )
 
 const adminWait = 3 * time.Second
@@ -98,7 +99,15 @@ func (s Sample) owes(node, peer int, seeds []Seed) bool {
 // last lifetime names launches that are gone, so it is put aside first. So is
 // the admin socket that a killed daemon leaves: Administration.md has the
 // operator inspect and remove it, for the next start refuses it.
-func (g Guest) StartDaemon(part string) error {
+// build is empty but in the part upgrade.
+func (g Guest) StartDaemon(part, build string) error {
+	if err := sockpath.Check("the admin socket", g.admin(part)); err != nil {
+		return err
+	}
+	argv, err := g.daemon(part, build)
+	if err != nil {
+		return err
+	}
 	if err := g.aside(part, g.authority(part)); err != nil {
 		return err
 	}
@@ -111,7 +120,12 @@ func (g Guest) StartDaemon(part string) error {
 			return err
 		}
 	}
-	if err := g.Start(part, "daemon", []string{g.bin("homelabfs"), "replication-serve", "--config", g.config(part)}); err != nil {
+	if build != "" {
+		if err := g.noteBuild(part, build, argv); err != nil {
+			return err
+		}
+	}
+	if err := g.Start(part, "daemon", argv); err != nil {
 		return err
 	}
 	if _, err := g.ask("observe", "status"); err == nil {
@@ -174,8 +188,12 @@ func (g Guest) audited(ctx context.Context, part string) (string, error) {
 }
 
 // Install gives the running daemon an authority with node a as A and b as B and
-// their incarnations, through homelabfs authority-install.
-func (g Guest) Install(part string, a, b int, incarnationA, incarnationB string) error {
+// their incarnations, through homelabfs authority-install of the daemon's build.
+func (g Guest) Install(part, build string, a, b int, incarnationA, incarnationB string) error {
+	argv, err := g.daemon(part, build)
+	if err != nil {
+		return err
+	}
 	auth, err := g.Authority(a, b, incarnationA, incarnationB)
 	if err != nil {
 		return err
@@ -192,7 +210,7 @@ func (g Guest) Install(part string, a, b int, incarnationA, incarnationB string)
 	if err := g.event(part, Event{What: "note", Name: "authority-install"}); err != nil {
 		return err
 	}
-	out, err := exec.Command(g.bin("homelabfs"), "authority-install", "--config", g.config(part), "--authority", source, "--cluster", g.Cluster).CombinedOutput()
+	out, err := exec.Command(argv[0], "authority-install", "--config", g.config(part), "--authority", source, "--cluster", g.Cluster).CombinedOutput()
 	text := string(bytes.TrimSpace(out))
 	if err != nil {
 		return errors.Join(fmt.Errorf("authority-install: %w: %s", err, text), g.event(part, Event{What: "note", Name: "authority-install refused", Text: text}))
