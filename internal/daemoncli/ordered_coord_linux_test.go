@@ -99,6 +99,16 @@ func coordinatedMembers(t *testing.T, requests bool) (*serveCluster, *coord.Memo
 
 func coordinatedMembersWith(t *testing.T, requests bool, edit func(*Config)) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
 	t.Helper()
+	return coordinatedAs(t, requests, edit, registerOrdered)
+}
+
+func coordinatedBy(t *testing.T, requests bool, register func(*testing.T, *serveCluster, *coord.Memory) record.NormalAuthority) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
+	t.Helper()
+	return coordinatedAs(t, requests, func(*Config) {}, register)
+}
+
+func coordinatedAs(t *testing.T, requests bool, edit func(*Config), register func(*testing.T, *serveCluster, *coord.Memory) record.NormalAuthority) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
+	t.Helper()
 	s := newServeCluster(t)
 	m, err := coord.NewMemory(uuidN(1))
 	if err != nil {
@@ -120,7 +130,7 @@ func coordinatedMembersWith(t *testing.T, requests bool, edit func(*Config)) (*s
 		o.grants, o.activations, o.formationDir = d, d, freshFormationDir(t)
 		s.startOne(i, o)
 	}
-	a := registerOrdered(t, s, m)
+	a := register(t, s, m)
 	carryOrderedRecords(t, s, "attestation")
 	carryOrderedRecords(t, s, "receipt")
 	s.await("coordinated formation", s.allReady)

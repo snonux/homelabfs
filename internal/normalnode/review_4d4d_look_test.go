@@ -99,7 +99,7 @@ func TestLook4d4dASealedBAndALivingADoNotTalkForEver(t *testing.T) {
 					}
 				}
 				r.net.settle()
-				t.Logf("%d envelopes, then quiet; runs blocked: %v", count(), cl.machine.RunsBlocked())
+				t.Logf("%d envelopes, then quiet; runs blocked: %v", count(), cl.runsBlocked())
 			})
 		}
 	}

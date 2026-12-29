@@ -92,41 +92,61 @@ func TestProcessEndThenPowerCut(t *testing.T) {
 }
 
 // TestLoadThenPowerCut is the case of the attempt's own log: the process ends
-// at either sync of its last record, the next one loads the record and acts on
-// it, and then the power goes.
+// at any operation of its last record, the next one loads what is there and
+// acts on it, and then the power goes. What was loaded must still be there.
 func TestLoadThenPowerCut(t *testing.T) {
-	ctx := context.Background()
-	for _, left := range []int{2, 3} { // create, write, sync the file, sync the directory
-		for _, sameProcess := range []bool{false, true} {
-			disk := newCut(t, vfs.Lose, vfs.Lose, -1)
-			s := openStore(t, disk)
-			l, err := s.Create(ctx, testAttempt, launch1, testHeader(TriggerSequencer))
-			if err != nil {
-				t.Fatal(err)
+	for _, sameProcess := range []bool{false, true} {
+		seen, left := 0, 0
+		for ; ; left++ { // the temporary file, its bytes, its sync, the name, the sync of the directory
+			records, hit := loadThenCut(t, left, sameProcess)
+			if !hit {
+				break
 			}
-			if sameProcess { // it has read the log before
-				if l, err = s.Load(ctx, testAttempt, launch1); err != nil {
-					t.Fatal(err)
-				}
-			}
-			disk.Left = left
-			if err := l.commit(ctx, Record{Type: TypeIntent, Step: StepsFor(TriggerSequencer)[0].Code}); !errors.Is(err, vfstest.ErrCut) {
-				t.Fatal(err)
-			}
-			disk.Left = -1
-			if !sameProcess {
-				s = openStore(t, disk)
-			}
-			log, err := s.Load(ctx, testAttempt, launch2)
-			if err != nil || len(log.Records()) != 2 {
-				t.Fatalf("left %d: %d records, %v", left, len(log.Records()), err)
-			}
-			disk.Crash()
-			if log, err = openStore(t, disk).Load(ctx, testAttempt, launch2); err != nil || len(log.Records()) != 2 {
-				t.Fatalf("left %d, same process %v: the intent that was loaded is gone: %v", left, sameProcess, err)
+			if records == 2 {
+				seen++
 			}
 		}
+		if left < 4 || seen == 0 {
+			t.Fatalf("%d operations, the intent was seen after %d of them", left, seen)
+		}
 	}
+}
+
+// loadThenCut ends the append of an intent after left operations. It returns
+// how many records the next load saw, and whether the append was ended at all.
+func loadThenCut(t *testing.T, left int, sameProcess bool) (int, bool) {
+	t.Helper()
+	ctx := context.Background()
+	disk := newCut(t, vfs.Lose, vfs.Lose, -1)
+	s := openStore(t, disk)
+	l, err := s.Create(ctx, testAttempt, launch1, testHeader(TriggerSequencer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameProcess { // it has read the log before
+		if l, err = s.Load(ctx, testAttempt, launch1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disk.Left = left
+	err = l.commit(ctx, Record{Type: TypeIntent, Step: StepsFor(TriggerSequencer)[0].Code})
+	if disk.Hit != errors.Is(err, vfstest.ErrCut) {
+		t.Fatalf("left %d: %v", left, err)
+	}
+	disk.Left = -1
+	if !sameProcess {
+		s = openStore(t, disk)
+	}
+	log, err := s.Load(ctx, testAttempt, launch2)
+	if err != nil {
+		t.Fatalf("left %d: %v", left, err)
+	}
+	disk.Crash()
+	again, err := openStore(t, disk).Load(ctx, testAttempt, launch2)
+	if err != nil || !reflect.DeepEqual(again.Records(), log.Records()) {
+		t.Fatalf("left %d, same process %v: what was loaded is gone: %v", left, sameProcess, err)
+	}
+	return len(log.Records()), disk.Hit
 }
 
 // TestCreateAfterProcessEnd: a directory that an ended process made, without
