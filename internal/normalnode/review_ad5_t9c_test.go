@@ -16,8 +16,8 @@ import (
 )
 
 // An answer of D3 is stored, and then the write of D4 ends uncertainly: the store has failed, and this launch
-// answers nothing more. The facts name no block for it, as Gates.Held says only GATES_STOPPED then.
-func TestReviewT9cShowsAFailedStoreBehindAnAnswerIsNoBlock(t *testing.T) {
+// answers nothing more. The facts name a block for it, though Gates.Held says only GATES_STOPPED then.
+func TestReviewT9cAFailedStoreBehindAnAnswerIsABlock(t *testing.T) {
 	for _, before := range []bool{false, true} {
 		h, n, root := serves(t, roleC)
 		if before {
@@ -35,15 +35,15 @@ func TestReviewT9cShowsAFailedStoreBehindAnAnswerIsNoBlock(t *testing.T) {
 		if _, err := askDoor(t.Context(), n.takeover.door, next); !errors.Is(err, participant.ErrFailed) {
 			t.Fatalf("the next attempt is answered: %v", err)
 		}
-		if got := slices.Contains(factNames(h.facts(n)), BlockStopped); got == before {
+		if got := slices.Contains(factNames(h.facts(n)), BlockStopped); !got {
 			t.Fatalf("answered before %v: STOPPED_HERE is %v", before, got)
 		}
 	}
 }
 
 // A held node says what the last try of an install found. A promise since then closed the authority, and the
-// facts of that moment do not say so; the next try brings it.
-func TestReviewT9cShowsAHeldNodeHidesAPromiseUntilItsNextTry(t *testing.T) {
+// facts of that moment say so, before the next try.
+func TestReviewT9cAHeldNodeSaysAPromiseBeforeItsNextTry(t *testing.T) {
 	h := gateAnswered(t)
 	n := h.start()
 	h.held(n, HeldGates, FloorComplete)
@@ -57,7 +57,7 @@ func TestReviewT9cShowsAHeldNodeHidesAPromiseUntilItsNextTry(t *testing.T) {
 	if err := n.promises.Shut(h.auth); !errors.Is(err, promise.ErrClosed) {
 		t.Fatal(err)
 	}
-	if f := h.facts(n); slices.Contains(factNames(f), BlockNotInstalled) || f.Epoch != 5 {
+	if f := h.facts(n); !slices.Contains(factNames(f), BlockNotInstalled) || f.Epoch != 5 {
 		t.Fatalf("epoch %d %v", f.Epoch, factNames(f))
 	}
 	if _, err := n.InstallAuthority(); err == nil {
@@ -68,16 +68,15 @@ func TestReviewT9cShowsAHeldNodeHidesAPromiseUntilItsNextTry(t *testing.T) {
 	}
 }
 
-// A second question is told busy, but it has taken the place of the stop function of the look that runs. The
-// end of the daemon then does not reach that look: EndSteps says that the disk hangs, and nothing is closed.
-func TestReviewT9cShowsABusyQuestionTakesTheStopOfTheLook(t *testing.T) {
+// A second question is told busy, and leaves the stop function of the look that runs in its place: the end of the
+// daemon reaches that look.
+func TestReviewT9cABusyQuestionLeavesTheStopOfTheLook(t *testing.T) {
 	for _, second := range []bool{false, true} {
 		h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 		n := h.start()
 		begun := make(chan struct{})
 		ctx, stop := context.WithTimeout(context.Background(), time.Minute)
-		n.takeover.looks.endsWith(stop) // as factsDisk
-		out, err := n.takeover.looks.begin(func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
+		out, err := n.takeover.looks.begin(stop, func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +87,7 @@ func TestReviewT9cShowsABusyQuestionTakesTheStopOfTheLook(t *testing.T) {
 			}
 		}
 		err = n.takeover.looks.end(time.Now().Add(300 * time.Millisecond))
-		if errors.Is(err, ErrPlanHangs) != second {
+		if err != nil {
 			t.Errorf("a second question %v: %v", second, err)
 		}
 		stop()

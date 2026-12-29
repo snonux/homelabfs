@@ -352,7 +352,7 @@ func TestPlanReadsStreams(t *testing.T) {
 func TestPlanLookAfterLook(t *testing.T) {
 	var p planLooks
 	for i := range 20_000 {
-		out, err := p.begin(func() planDisk { return planDisk{} })
+		out, err := p.begin(nil, func() planDisk { return planDisk{} })
 		if err != nil {
 			t.Fatalf("look %d: %v", i, err)
 		}

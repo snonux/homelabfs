@@ -98,6 +98,26 @@ func (s *Store) Held(authority record.Hash) error {
 	return g.Held(authority)
 }
 
+// Takes is why this Store can store no answer any more, or nil: a write ended uncertainly, it is closed, or it is
+// full. Held names none of them beside an answer that is there. It waits for no answer that is being stored.
+func (s *Store) Takes() error {
+	s.shown.Lock()
+	defer s.shown.Unlock()
+	n := s.damaged
+	for _, t := range s.traces {
+		n += len(t.steps)
+	}
+	switch {
+	case s.failed != nil:
+		return fmt.Errorf("%w: %w", ErrFailed, s.failed)
+	case s.lock == nil:
+		return errClosed
+	case n >= maxAnswers:
+		return ErrFull
+	}
+	return nil
+}
+
 // Look reads the answers of a node whose Store nobody has open. It writes, syncs and locks
 // nothing, and a control root without answers has the zero Gates. An error says that the look
 // did not end: then nobody knows, and every authority is held.

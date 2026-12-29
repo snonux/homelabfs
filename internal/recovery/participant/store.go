@@ -69,7 +69,7 @@ type Store struct {
 	lock    io.Closer // nil once closed
 	answers map[transition.Key][]byte
 	blocked map[record.UUID]error // attempts with an unreadable file
-	damaged int                   // such files
+	damaged int                   // such files; only OpenStore counts them
 	failed  error
 
 	// What a person is shown and an install asks. It changes under mu and shown together, and so do lock

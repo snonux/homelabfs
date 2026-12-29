@@ -9,10 +9,11 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// A real node that kept the promise of C1 says STOPPED_HERE from then on, though the attempt is in its list of the answered
-// ones; its next launch says NOT_INSTALLED. The controller looks at exactly these facts right before C3, at each try of
-// C4, and at the start of the next attempt. The cure turns this round.
-func TestReviewAd5T19ANodeSaysItsOwnPromiseIsABlock(t *testing.T) {
+// A real node that kept the promise of C1 names no block for it, as the attempt is in its list of the answered ones. The
+// controller looks at exactly these facts right before C3, at each try of C4, and at the start of the next attempt. The next
+// launch here has the promise and not the answers, which are on another disk: then the floor is a block. With them it is none
+// (TestOwnFactsBehindAPromise).
+func TestReviewAd5T19ANodeSaysItsOwnPromiseIsNoBlock(t *testing.T) {
 	for _, role := range []int{roleB, roleC} {
 		h, n, _ := serves(t, role)
 		if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); err != nil {
@@ -25,11 +26,11 @@ func TestReviewAd5T19ANodeSaysItsOwnPromiseIsABlock(t *testing.T) {
 		if _, err := askDoor(t.Context(), n.takeover.door, ask); err != nil {
 			t.Fatal(err)
 		}
-		if f := h.facts(n); !slices.Contains(factNames(f), BlockStopped) || !slices.Contains(f.Answered, ask.Key.Attempt) {
-			t.Fatalf("cured? behind C1: %v %v", factNames(f), f.Answered)
+		if f := h.facts(n); slices.Contains(factNames(f), BlockStopped) || !slices.Contains(f.Answered, ask.Key.Attempt) || f.Epoch != 5 {
+			t.Fatalf("behind C1: %v %v", factNames(f), f.Answered)
 		}
 		if f := h.facts(h.restarted(n)); !slices.Contains(factNames(f), BlockNotInstalled) {
-			t.Fatalf("cured? the next launch: %v", factNames(f))
+			t.Fatalf("the next launch, without the answers: %v", factNames(f))
 		}
 	}
 }

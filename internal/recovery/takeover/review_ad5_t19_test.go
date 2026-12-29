@@ -17,34 +17,47 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// asReal lets the model say what a real node says once it kept a promise (TestReviewAd5T19ANodeSaysItsOwnPromiseIsABlock in
-// normalnode): its closed floor is STOPPED_HERE.
-func (w *world) asReal() {
-	for n, x := range w.nodes {
-		x.onAsk = func(r participant.Request) {
-			if r.Key.Code == participant.StepRights {
-				w.mu.Lock()
-				defer w.mu.Unlock()
-				w.nodes[n].facts.Blocks = []Line{{Name: BlockStopped, Reason: "CLOSED"}}
-			}
-		}
-	}
-}
-
-// Finding 1. With nodes that speak as the real ones do, no attempt comes to C3: the look right before it takes the promise
-// of this very attempt for a block. And no later attempt begins, so the volume is lost for a takeover.
-func TestReviewAd5T19ThePromiseBlocksItsOwnAttempt(t *testing.T) {
+// Finding 1. A node that kept a promise says what a real one does (TestReviewAd5T19ANodeSaysItsOwnPromiseIsNoBlock in
+// normalnode): its closed floor is no block for the attempt that closed it, nor for the next one. So the look right before C3
+// passes, and a later command comes as far. A floor that somebody closed whom the node never answered still ends both.
+func TestReviewAd5T19ThePromiseDoesNotBlockItsOwnAttempt(t *testing.T) {
 	w, b := fenced(t)
-	w.asReal()
 	s := w.atC()
 	a := s.start(w.command())
-	if got := s.run(a); got != "NEEDS_OPERATOR("+BlockStopped+")" || b.asked != 0 {
-		t.Fatalf("cured? %s, C3 was asked %d times", got, b.asked)
+	if got := s.run(a); got != atC4 || b.asked != 1 {
+		t.Fatalf("%s, C3 was asked %d times", got, b.asked)
+	}
+	for n, x := range w.nodes {
+		if x.shut != a.ID() || x.facts.Epoch < 2 {
+			t.Fatalf("node %s kept no promise: %+v", n, x.facts)
+		}
 	}
 	cmd := w.command()
 	cmd.Supersedes = []record.UUID{a.ID()}
+	next := s.start(cmd)
+	if got := s.run(next); got != atC4 || b.asked != 2 {
+		t.Fatalf("the next attempt: %s, C3 was asked %d times", got, b.asked)
+	}
+	w.nodes[id(nodeB)].shut = id(201)
+	cmd.Supersedes = []record.UUID{next.ID()}
 	if _, err := s.Start(t.Context(), cmd); !slices.Contains(names(err), BlockStopped) {
-		t.Fatalf("cured? %v", err)
+		t.Fatalf("a promise of nobody: %v", err)
+	}
+}
+
+// The same right before C3: the floor of B is closed by somebody else behind C2, and no guest is stopped.
+func TestAnotherPromiseBehindC2EndsTheAttemptBeforeC3(t *testing.T) {
+	w, b := fenced(t)
+	s := w.atC()
+	w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
+		if r.Key.Code == participant.StepRights { // C is the last one that is asked
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.nodes[id(nodeB)].shut = id(201)
+		}
+	}
+	if got := s.run(s.start(w.command())); got != "NEEDS_OPERATOR("+BlockStopped+")" || b.asked != 0 {
+		t.Fatalf("%s, C3 was asked %d times", got, b.asked)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
@@ -103,6 +104,91 @@ func TestOwnFactsOfALaterLaunch(t *testing.T) {
 	n = h.start()
 	if f = h.facts(n); f.Epoch != 5 || f.Term != 5 || !slices.Contains(factNames(f), BlockNotInstalled) {
 		t.Fatalf("after a promise: %d %d %v", f.Epoch, f.Term, factNames(f))
+	}
+}
+
+// promised is a held node that answered C1 with counters 5.
+func promised(t *testing.T) (*heldNode, *Node) {
+	t.Helper()
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	h.grants.say(nil)
+	if err := n.completeFloor(t.Context(), h.auth); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepPromise)); err != nil {
+		t.Fatal(err)
+	}
+	return h, n
+}
+
+type oneGrant coord.Allocation
+
+func (g oneGrant) GetGrant(context.Context, record.UUID) (coord.Allocation, error) {
+	return coord.Allocation(g), nil
+}
+
+// A grant above the authority is a block also beside such a promise: a successor was activated, or somebody else has the volume.
+func TestOwnFactsBehindAGrantAboveThePromise(t *testing.T) {
+	h, n := promised(t)
+	v := h.auth.Volumes[0]
+	grant := coord.Allocation{Revision: 9, Grant: coord.Grant{Format: 1, Cluster: h.auth.Cluster, Volume: v.Volume, Owner: id(4), Incarnation: id(40),
+		History: cluster.History{Generation: h.auth.RecoveryGeneration, Configuration: id(16), Epoch: 7, CoordinatorTerm: 7}}}
+	lineage := promise.Lineage{Cluster: h.auth.Cluster, Generation: h.auth.RecoveryGeneration, Volume: v.Volume}
+	if st, err := n.promises.TryStartup(t.Context(), lineage, nil, oneGrant(grant)); err != nil || st != promise.StartupRecoveryOnly {
+		t.Fatal(st, err)
+	}
+	if f := h.facts(n); f.Epoch != 7 || !slices.Contains(factNames(f), BlockNotInstalled) {
+		t.Fatalf("%d %v", f.Epoch, factNames(f))
+	}
+}
+
+// A floor that the promise of an answered attempt closed is no block, at once and for a later launch, and the epoch says it. A
+// promise above it of an attempt that this node never answered is one.
+func TestOwnFactsBehindAPromise(t *testing.T) {
+	h, n := promised(t)
+	for _, again := range []bool{false, true} {
+		if again {
+			if err := n.Close(); err != nil {
+				t.Fatal(err)
+			}
+			n = h.start()
+			h.held(n, HeldClosed, FloorComplete)
+		}
+		if f := h.facts(n); f.Epoch != 5 || !slices.Equal(f.Answered, []record.UUID{id(90)}) || slices.Contains(factNames(f), BlockStopped) || again && !slices.Equal(factNames(f), noJournals) {
+			t.Fatalf("again %v: %d %v %+v", again, f.Epoch, f.Answered, f.Blocks)
+		}
+	}
+	p, err := record.DecodeTransitionPromise(h.promiseOf(laterAttempt, 6, h.auth.RegistryRevision))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := n.Promises().Promise(t.Context(), h.auth, p, h.grants); err != nil || r.Outcome != promise.Accepted {
+		t.Fatal(r, err)
+	}
+	if f := h.facts(n); f.Epoch != 6 || !slices.Contains(factNames(f), BlockNotInstalled) {
+		t.Fatalf("a promise of nobody: %d %v", f.Epoch, factNames(f))
+	}
+}
+
+// What closed the floor besides: each is a block, whatever was answered.
+func TestOnlyAPromiseOfAnAnsweredAttemptIsNoBlock(t *testing.T) {
+	why := fmt.Errorf("x: %w", promise.ErrClosed)
+	for what, c := range map[string]struct {
+		s     floorShut
+		block bool
+	}{
+		"open":                   {floorShut{}, false},
+		"of an answered attempt": {floorShut{why, []record.UUID{id(90)}}, false},
+		"of another one":         {floorShut{why, []record.UUID{id(91)}}, true},
+		"of both":                {floorShut{why, []record.UUID{id(90), id(91)}}, true},
+		"by no promise":          {floorShut{err: why}, true},
+		"retired":                {floorShut{err: promise.ErrRetired}, true},
+	} {
+		if got := c.s.unless([]record.UUID{id(90)}); (got.err != nil) != c.block || c.block && len(got.by) != 0 {
+			t.Errorf("%s: %+v", what, got)
+		}
 	}
 }
 
@@ -209,10 +295,9 @@ func TestTheEndOfADaemonEndsALookForFacts(t *testing.T) {
 	begun, over := make(chan struct{}), make(chan struct{})
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	defer stop()
-	n.takeover.looks.endsWith(stop)
 	go func() {
 		defer close(over)
-		n.diskInTime(ctx, time.Minute, h.hash(), func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
+		n.diskInTime(ctx, stop, time.Minute, h.hash(), func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
 	}()
 	<-begun
 	since := time.Now()
