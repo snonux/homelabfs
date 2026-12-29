@@ -81,7 +81,7 @@ func (j *stoppedJournal) isOther(name string) bool {
 	if slices.Contains(withoutRecords, base) || strings.HasPrefix(base, "admin-") && (strings.HasSuffix(base, ".sock") || strings.HasSuffix(base, ".audit.jsonl")) {
 		return true
 	}
-	return slices.Contains([]string{j.configFile, j.c.AllOriginCluster, j.c.AllOriginEtcdCA, j.c.AllOriginEtcdCert, j.c.AllOriginEtcdKey, j.c.AllOriginAdminPolicy, j.c.AllOriginEmergencyControl}, name)
+	return slices.Contains([]string{j.configFile, j.c.AllOriginCluster, j.c.AllOriginEtcdCA, j.c.AllOriginEtcdCert, j.c.AllOriginEtcdKey, j.c.AllOriginTakeoverEtcdCert, j.c.AllOriginTakeoverEtcdKey, j.c.AllOriginAdminPolicy, j.c.AllOriginEmergencyControl}, name)
 }
 
 // promises reads every file of the promise store. A promise can have the references of the
