@@ -26,7 +26,8 @@ type Server struct {
 	planning   planTurn
 	closing    chan struct{}   // closed by Close
 	inspecting sync.Mutex      // held by the one replica inspection
-	inspectCtx context.Context // of an inspection: Close ends it
+	resyncing  sync.Mutex      // held by the one replica-resync
+	inspectCtx context.Context // of an inspection and a replica-resync: Close ends it
 	stop       context.CancelFunc
 }
 
@@ -70,7 +71,7 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 	return s, nil
 }
 
-// Close stops admission, cancels a replica inspection, drains in-flight requests and removes only this
+// Close stops admission, cancels a replica inspection and a replica-resync, drains in-flight requests and removes only this
 // listener's unchanged socket. Network inactivity is bounded; injected callbacks
 // and native audit I/O retain their own cancellation behavior; only a takeover plan is
 // left behind. Replacements survive.
@@ -132,7 +133,7 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
-	if s.serveTakeoverPlan(c, peer, raw) {
+	if s.serveTakeoverPlan(c, peer, raw) || s.serveResync(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveClaim(peer, raw); ok {
@@ -195,7 +196,7 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 		_ = writeFrame(c, response)
 		return
 	}
-	if s.serveTakeoverPlan(c, peer, raw) {
+	if s.serveTakeoverPlan(c, peer, raw) || s.serveResync(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {

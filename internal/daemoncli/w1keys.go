@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginTakeover
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginReplicaResync || c.AllOriginTakeover
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -142,7 +142,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	if _, err := labNFSSettingsOf(c); err != nil {
 		return err
 	}
-	if err := checkReplicaInspect(c); err != nil {
+	if err := errors.Join(checkReplicaInspect(c), checkReplicaResync(c)); err != nil {
 		return err
 	}
 	if statusOnly || c.AllOriginEtcdKey == "" {
@@ -296,6 +296,9 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 		config.ReplicationLag = markedLag(c.ControlDir, watch.lag(lag))
 		if c.AllOriginReplicaInspect {
 			config.InspectReplica = catchUp.AdminInspectReplica
+		}
+		if c.AllOriginReplicaResync {
+			config.RequestResync = catchUp.AdminRequestResync
 		}
 	}
 }

@@ -74,6 +74,7 @@ type RoleConfig struct {
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
 	NamelessEnd    bool // logicalview.Config.NamelessEnd of A's view (key all_origin_nameless_end)
+	Resync         bool // an operator may have a replica fetch A's checkpoint (key all_origin_replica_resync)
 
 	// ExactRequests asks A to compare each plan with the internal request
 	// before granting it, even without a Client. Only tests set this field.
