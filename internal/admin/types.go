@@ -116,7 +116,9 @@ type Response struct {
 	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
 	// CSIRefused is the reply of a served csi-refused-end (fc5).
 	CSIRefused *CSIRefusedEnded `json:"csi_refused,omitempty"`
-	metrics    []byte           // a served metrics read (metrics.go), sent as it is
+	// ReplicaInspection is there only for a served replica-inspect without an error.
+	ReplicaInspection *ReplicaInspection `json:"replica_inspection,omitempty"`
+	metrics           []byte             // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -187,4 +189,7 @@ type Config struct {
 	// (p15, metrics.go) and returns its complete reply object; nil keeps the
 	// admin1.0 denial.
 	Metrics func(context.Context) ([]byte, error)
+	// InspectReplica, nil by default, serves replica-inspect (replica_inspect.go), one at
+	// a time and with a time limit of its own; nil keeps the admin1.0 denial.
+	InspectReplica func(ctx context.Context, volume string, slot uint64) (ReplicaInspection, error)
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -56,13 +57,18 @@ func callProcess(ctx context.Context, path string, request Request, expectedPID 
 
 // exchange sends one request of any type within the admin1.0 frame bound.
 func exchange(ctx context.Context, path string, request any, expectedPID int) (Response, error) {
+	return exchangeFor(ctx, path, request, expectedPID, ioTimeout)
+}
+
+// exchangeFor is exchange for a request with another time limit.
+func exchangeFor(ctx context.Context, path string, request any, expectedPID int, limit time.Duration) (Response, error) {
 	var response Response
 	c, err := dialPrivate(ctx, path, expectedPID)
 	if err != nil {
 		return response, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c); err != nil {
+	if err := exchangeWithin(ctx, c, limit); err != nil {
 		return response, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })

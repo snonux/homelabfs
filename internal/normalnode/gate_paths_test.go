@@ -318,6 +318,9 @@ func TestWhoShowsACut(t *testing.T) {
 		"a replica, and A's own rebuild of a view: how far A's view shows, in A's session manifest": {
 			"coverage.go roleState.coverage: view.Shown",
 		},
+		"the admin socket: a digest of the view that this node rebuilt from its disk, at a slot that A said is published": {
+			"catchup_inspect.go CatchUp.InspectReplica: view.Close",
+		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",

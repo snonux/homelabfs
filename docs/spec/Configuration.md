@@ -28,9 +28,7 @@ configuration version, startup readiness or closed normal publication gates.
 patch/build identities, actual exporter/FUSE enrollment, authorized VM/export/
 volume sessions, namespace mapping, policy/registry/authority hashes, aggregate
 credits and complete reader/dirty-domain inventory in its admission manifest.
-Both negotiation legs must match; stock, unknown or mixed peers are refused.
-This is no new configuration version or accepted field in either current CLI
-profile. Delegated admission, all-origin source/result representation and actual
+Delegated admission, all-origin source/result representation and actual
 cache/drain/install evidence remain prerequisites before any normal readiness.
 
 ## Configuration version 1
@@ -190,8 +188,8 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, beside
   `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core,
-  slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
-  calls it yet**: no mount, no NFS, no socket. Set it on every node or on none, all of this version.
+  slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). Only the lab
+  exports below call it. Set it on every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
   (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
@@ -224,6 +222,7 @@ are further keys allowed only with `all_origin:true` and read only by
   A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
+- `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells the digest of this node's own replica ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
 - `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys): lets this node answer the asks of a [takeover](Takeover/12-participant-messages.md): it takes takeover sessions of admitted nodes, and does the four steps for the launch that etcd names as the controller of the attempt. A controller at this node may ask it without a session, through the same door; nothing starts a controller yet. **A step stops the volume at this node for good, and no command makes the successor yet that alone ends that: so set the key only on a volume that may be lost.** A node whose authority is closed runs on without it, serves nothing, and says [why](Replication-protocol-W1-config.md#not-installed-ad5-t6). Taking the key away opens no gate that an answer [stopped](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node): only a successor does. A step that stopped gates and stored no answer holds the node only until its next start, unless it kept a promise first (`C1`, `C2`): then only a successor helps. **First every node gets a build that knows stored answers, then the key is set on any; and no node goes back to an older build afterwards:** it [would open the gates](Takeover/12-participant-messages.md#no-older-build).
 
 ### What a full disk does
