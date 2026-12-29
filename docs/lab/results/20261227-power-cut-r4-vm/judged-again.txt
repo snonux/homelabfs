@@ -1,0 +1,43 @@
+PASS runs
+  power-cut-20261227-r4: no round, FreeBSD binary 6057de1ba3e1
+  power-cut-20261227-r4: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r4: its state says 'window failed': a step ended the window early
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS start-3
+  a cut in a clean stop, then an older journal
+  round 1 fell in the clean stop, between a commit and STOPPED; with the older journal it stayed, and its index said why
+  round 2 fell 0.3 s after STOPPED; with the older journal it stayed, and its index said why
+  round 3 fell in the clean stop, between a commit and STOPPED; with the older journal it stayed, and its index said why
+  round 4 fell 2.3 s after STOPPED; with the older journal it stayed, and its index said why
+  round 5 fell in the clean stop, between a commit and STOPPED; with the older journal it stayed, and its index said why
+  round 6 fell 4.3 s after STOPPED; with the older journal it stayed, and its index said why
+  round 7 fell in the clean stop, between a commit and STOPPED; with the older journal it stayed, and its index said why
+  round 8 fell 6.3 s after STOPPED; with the older journal it stayed, and its index said why
+  round 9 fell in the clean stop, between a commit and STOPPED; with the older journal it stayed, and its index said why
+  round 10 fell 8.3 s after STOPPED; with the older journal it stayed, and its index said why
+  round 11 fell in the clean stop, between a commit and STOPPED; with the older journal it stayed, and its index said why
+  round 12 fell 10.3 s after STOPPED; with the older journal it stayed, and its index said why
+  12 rounds count, 8 needed
+  stop.committed: 6 rounds, 3 needed
+  stop.stopped: 6 rounds, 3 needed
+  the index itself named what the older journal lacks: 12 rounds, 5 needed
+PASS start-5
+  trim set on a volume that ran without it
+  round 1 fell 0.3 s after REUSE of the first start with trim, 0 commands acknowledged; then reused
+  round 2 fell in the second start with trim: the start wrote into the kept index, and is not ready; then reused
+  round 3 fell 10.3 s after REUSE of the first start with trim, 52 commands acknowledged; then reused
+  round 4 fell 0.3 s after REUSE of the second start with trim, 6 commands acknowledged; then reused
+  round 5 fell 8.3 s after REUSE of the first start with trim, 36 commands acknowledged; then reused
+  round 6 fell in the second start with trim: the start wrote into the kept index, and is not ready; then reused
+  round 7 fell 6.4 s after REUSE of the first start with trim, 34 commands acknowledged; then reused
+  round 8 fell 5.3 s after REUSE of the second start with trim, 36 commands acknowledged; then built anew: storage: kept store not reused: redo source sequence 1882: IO: payload block checksum mismatch: block 0
+  round 9 fell 4.5 s after REUSE of the first start with trim, 15 commands acknowledged; then reused
+  round 10 fell in the second start with trim: the start wrote into the kept index, and is not ready; then reused
+  round 11 fell 2.4 s after REUSE of the first start with trim, 2 commands acknowledged; then reused
+  11 rounds count, 8 needed
+  trim.first: 6 rounds, 4 needed
+  trim.next: 2 rounds, 2 needed
+  trim.next-start: 3 rounds, 2 needed
+PASS start cases 3 5
+  power-cut-20261227-r4: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r4: its state says 'window failed': a step ended the window early

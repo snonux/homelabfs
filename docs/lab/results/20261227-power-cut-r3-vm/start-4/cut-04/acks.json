@@ -1,0 +1,48 @@
+{
+ "count": {
+  "control.0": 46
+ },
+ "held_ms": {
+  "old": 210
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "starts"
+ },
+ "seen": [
+  {
+   "at_ms": 1798374571626,
+   "what": "found",
+   "of": "{\"last\":\"dc463cd9-1837-4b43-b43a-d54281922d5c\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"052c2ed5-2481-4c37-bb6a-394ac821830e\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1851777},{\"id\":\"dc463cd9-1837-4b43-b43a-d54281922d5c\",\"marker\":\"STOPPED\",\"number\":11,\"progress\":true,\"files\":604,\"bytes\":3936530}]}"
+  },
+  {
+   "at_ms": 1798374575798,
+   "what": "starting",
+   "of": "a6e44a81-6fc4-40cf-8253-70293e7575df"
+  },
+  {
+   "at_ms": 1798374590171,
+   "what": "held",
+   "of": "the end of the replay"
+  },
+  {
+   "at_ms": 1798374591222,
+   "what": "quota",
+   "of": "262144 bytes above what is used"
+  },
+  {
+   "at_ms": 1798374656206,
+   "what": "refused",
+   "of": "the daemon did not start: exit status 1:"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798374656490,
+ "errors": null
+}

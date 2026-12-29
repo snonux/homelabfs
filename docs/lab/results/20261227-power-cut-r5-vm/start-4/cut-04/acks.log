@@ -1,0 +1,52 @@
+1798377047717 A control.0 1
+1798377047721 A control.0 2
+1798377047728 A control.0 3
+1798377047734 A control.0 4
+1798377047739 A control.0 5
+1798377047745 A control.0 6
+1798377047749 A control.0 7
+1798377047753 A control.0 8
+1798377047757 A control.0 9
+1798377047762 A control.0 10
+1798377047766 A control.0 11
+1798377047771 A control.0 12
+1798377047776 A control.0 13
+1798377047778 A control.0 14
+1798377047787 A control.0 15
+1798377047792 A control.0 16
+1798377047795 A control.0 17
+1798377047799 A control.0 18
+1798377047803 A control.0 19
+1798377047809 A control.0 20
+1798377051846 W old found {"last":"1cc11dc6-1ad8-4ee8-a546-12cba0aa8aba","reuse":"","first":1,"spaces":[{"id":"1cc11dc6-1ad8-4ee8-a546-12cba0aa8aba","marker":"STOPPED","number":11,"progress":true,"files":604,"bytes":3949083},{"id":"23f72b01-b248-4125-865b-0703093fe3d3","marker":"","number":0,"progress":true,"files":604,"bytes":1683841},{"id":"9b8da7ba-4ff7-43e2-a198-db8382105a30","marker":"","number":0,"progress":true,"files":604,"bytes":2177246}]}
+1798377051846 D old starts
+1798377055494 W old starting 80823793-24a3-4c10-bfff-d596d7a00075
+1798377073085 W old held the end of the replay
+1798377074082 W old quota 262144 bytes above what is used
+1798377125923 W old refused the daemon did not start: exit status 1: homelabfs: recover genesis into retained workspace /pc-power-cut-20261227-r5/starts/c4/v/volume/workspaces/80823793-24a3-4c10-bfff-d596d7a00075: IO: index commit 1: write /pc-power-cut-20261227-r5/starts/c4/v/volume/workspaces/80823793-24a3-4c10-bfff-d596d7a00075/data/index.db: disc quota exceeded
+1798377125923 P old removal
+1798377125944 A control.0 21
+1798377125951 A control.0 22
+1798377125969 A control.0 23
+1798377125974 A control.0 24
+1798377125981 A control.0 25
+1798377125993 A control.0 26
+1798377126009 A control.0 27
+1798377126019 A control.0 28
+1798377126026 A control.0 29
+1798377126042 A control.0 30
+1798377126060 A control.0 31
+1798377126068 A control.0 32
+1798377126081 A control.0 33
+1798377126096 A control.0 34
+1798377126109 A control.0 35
+1798377126118 A control.0 36
+1798377126128 A control.0 37
+1798377126137 A control.0 38
+1798377126146 A control.0 39
+1798377126154 A control.0 40
+1798377126159 A control.0 41
+1798377126179 A control.0 42
+1798377126184 A control.0 43
+1798377126190 A control.0 44
+1798377126194 A control.0 45

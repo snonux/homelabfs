@@ -39,6 +39,16 @@ func DefaultTimes() RecordTimes {
 	return RecordTimes{Ready: 15 * time.Minute, Hold: 3 * time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
 }
 
+// Times are the bounds of the round. In a start case a whole start lies between the arming and
+// the point, or several, and an emulated VM takes a minute and more for one.
+func (r Round) Times() RecordTimes {
+	t := DefaultTimes()
+	if slices.ContainsFunc(r.Jobs, func(j Job) bool { return j.Start != nil }) {
+		t.Hold = startHold
+	}
+	return t
+}
+
 // recorder is the state of one recording.
 type recorder struct {
 	round Round
@@ -219,6 +229,9 @@ func (c *recorder) line(text string) error {
 	switch i := slices.IndexFunc(c.round.Jobs, func(j Job) bool { return j.Name == f[1] }); {
 	case f[0] == "D" && i >= 0 && len(f) == 3 && (f[2] == stateStarts || f[2] == stateReady):
 		c.acks.Daemon[f[1]] = f[2]
+	case f[0] == "W" && i >= 0 && len(f) == 3:
+		what, of, _ := strings.Cut(f[2], " ")
+		c.acks.Seen = append(c.acks.Seen, Seen{time.Now().UnixMilli(), what, of})
 	case f[0] == "A" && len(f) == 3:
 		return c.ack(f[1], f[2])
 	case f[0] == "P" && len(f) == 3 && i >= 0 && c.round.Jobs[i].Point == f[2] && f[2] != "":

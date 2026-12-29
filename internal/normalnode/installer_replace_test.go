@@ -31,8 +31,12 @@ func replaceable(t *testing.T) (name string, old record.NormalAuthority, hash re
 	next.RegistryRevision++
 	next.ManifestVersion++
 	next.Volumes = slices.Clone(old.Volumes)
+	highest := uint64(0)
+	for _, v := range old.Volumes {
+		highest = max(highest, v.Epoch)
+	}
 	for i := range next.Volumes {
-		next.Volumes[i].Epoch++
+		next.Volumes[i].Epoch = highest + 1
 	}
 	other := slices.IndexFunc(old.Admitted, func(n record.UUID) bool { return n != old.Sequencer.Node && n != old.OwnerPartner.Node })
 	if other < 0 {
@@ -108,6 +112,31 @@ func TestReplaceAuthorityFileRefusals(t *testing.T) {
 		"an epoch of before": func(old record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
 			next.Volumes[0].Epoch = old.Volumes[0].Epoch
 		},
+		"an epoch far ahead": func(old record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.Volumes[0].Epoch = 2
+			for _, v := range old.Volumes {
+				next.Volumes[0].Epoch = max(next.Volumes[0].Epoch, v.Epoch+2)
+			}
+		},
+		"another generation of a volume": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.Volumes[0].Generation = id(95)
+		},
+		"another recovery generation": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.RecoveryGeneration = id(97)
+		},
+		"another fence lineage": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.FenceLineage = []record.Hash{{9}}
+		},
+		"A on the third node": func(old record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.Sequencer.Node, next.OwnerPartner = next.OwnerPartner.Node, record.Launch{Node: old.OwnerPartner.Node, Incarnation: id(79)}
+		},
+		"A and B change places": func(old record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.Sequencer, next.OwnerPartner = old.OwnerPartner, old.Sequencer
+		},
+		"one node more is admitted": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
+			next.Admitted = append(slices.Clone(next.Admitted), id(98))
+			slices.SortFunc(next.Admitted, func(x, y record.UUID) int { return strings.Compare(string(x[:]), string(y[:])) })
+		},
 		"another volume": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
 			next.Volumes[0].Volume = id(92)
 		},
@@ -141,5 +170,84 @@ func TestReplaceAuthorityFileNeedsAnInstalledOne(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("%d entries", len(entries))
+	}
+}
+
+// What changes with every successor may change beside B: another launch of A, a later
+// registry revision, one fence more.
+func TestReplaceAuthorityFileTakesWhatEverySuccessorChanges(t *testing.T) {
+	name, old, hash, next := replaceable(t)
+	next.Sequencer.Incarnation = id(80)
+	next.RegistryRevision = old.RegistryRevision + 7
+	next.FenceLineage = append(slices.Clone(old.FenceLineage), record.Hash{255})
+	slices.SortFunc(next.FenceLineage, func(x, y record.Hash) int { return strings.Compare(string(x[:]), string(y[:])) })
+	if _, err := ReplaceAuthorityFile(name, hash, next); err != nil || !sameAuthority(t, name, next) {
+		t.Fatal(err)
+	}
+}
+
+// R2: a replacement that ended after the copy and before the rename. The same call takes
+// the copy and goes on. A file of that name that is no such copy is refused and stays, and
+// so does the installed authority.
+func TestReplaceAuthorityFileGoesOnAfterACut(t *testing.T) {
+	name, old, hash, next := replaceable(t)
+	raw, err := record.EncodeNormalAuthority(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := keepReplaced(name, hash, raw) // the power goes here
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameAuthority(t, name, old) {
+		t.Fatal("the installed one changed")
+	}
+	kept, err := ReplaceAuthorityFile(name, hash, next)
+	if err != nil || kept != left || !sameAuthority(t, name, next) || !sameAuthority(t, kept, old) {
+		t.Fatalf("after the cut: %q %v", kept, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(name)); len(entries) != 2 {
+		t.Fatalf("%d entries", len(entries))
+	}
+	if _, err := ReplaceAuthorityFile(name, hash, next); !errors.Is(err, ErrNoSuccessor) || !strings.Contains(err.Error(), "already") {
+		t.Fatalf("again, after it was done: %v", err)
+	}
+	for what, leave := range map[string]func(kept string) error{
+		"half a copy": func(kept string) error { return os.WriteFile(kept, raw[:len(raw)/2], 0o600) },
+		"another authority": func(kept string) error {
+			other, err := record.EncodeNormalAuthority(next)
+			return errors.Join(err, os.WriteFile(kept, other, 0o600))
+		},
+		"a copy that others can read": func(kept string) error { return errors.Join(os.WriteFile(kept, raw, 0o600), os.Chmod(kept, 0o644)) },
+		"a link":                      func(kept string) error { return os.Symlink(name, kept) },
+		"a directory":                 func(kept string) error { return os.Mkdir(kept, 0o700) },
+	} {
+		name, _, hash, next := replaceable(t)
+		there := filepath.Join(filepath.Dir(name), filepath.Base(name)+strings.TrimPrefix(filepath.Base(left), "authority"))
+		if err := leave(there); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReplaceAuthorityFile(name, hash, next); err == nil || !strings.Contains(err.Error(), there) || !sameAuthority(t, name, old) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if _, err := os.Lstat(there); err != nil {
+			t.Fatalf("%s is gone: %v", what, err)
+		}
+	}
+}
+
+// Each part of the rule by itself, where the encoding would refuse first or where another
+// part of the rule would: the replicas of a volume, one less, one more or another.
+func TestTheSuccessorKeepsTheReplicas(t *testing.T) {
+	_, old, _, next := replaceable(t)
+	if err := successorWithAnotherB(old, next); err != nil {
+		t.Fatal(err)
+	}
+	r := old.Volumes[0].Replicas
+	for _, replicas := range [][]record.UUID{r[:len(r)-1], append(slices.Clone(r), id(94)), append(slices.Clone(r[:len(r)-1]), id(94))} {
+		next.Volumes[0].Replicas = replicas
+		if err := successorWithAnotherB(old, next); !errors.Is(err, ErrNoSuccessor) || !strings.Contains(err.Error(), "replicas") {
+			t.Fatalf("%d replicas: %v", len(replicas), err)
+		}
 	}
 }

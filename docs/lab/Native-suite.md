@@ -1,0 +1,191 @@
+# Native suite on three nodes (task 205)
+
+> **Summary (not normative; the text below decides).** What: which part of F01, F02,
+> F04, R01-R10, D04 and D05 ([matrix](../Integration-tests.md)) runs on three storage
+> nodes, how, and what each row waits for. When: before running or changing the suite.
+> Sections: the answer first, a hard node loss, the rows, how a row gets shown later,
+> evidence and verdicts, how to run it, windows.
+
+Status, 2026-12-27: window 1 is built and rehearsed with real daemons, on one Linux
+machine and on three FreeBSD VMs (section 6). **Nothing has run on the lab**, and f3
+carries production, so no window opens there until Paul decides how lab work goes on.
+
+## 1. The answer first
+
+**No row can PASS with what is on main.** The suite tests named parts of the rows. Its
+report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`, and each row
+`ROW NOT SHOWN: reason`. What the rows still need:
+
+- **Client I/O that outlives a fault.** Since M1 a client reads and writes through A and C
+  with `all_origin_nfs_lab` (`tools/cloud/three-nodes.sh`), but only on an empty volume, with
+  one A, and no node may start twice. The suite's parts restart daemons, so they run without it.
+- **No takeover** (`ad5`): nothing selects a successor, promotes, or asks for a fence.
+- **No resync** (`hb5`): nothing is trimmed in a daemon by default, so no receiver is ever
+  really behind.
+- **A restart of A or B needs a new authority on all.**
+
+The streams need frames. `seed` writes synthetic ones as an earlier journal while the
+daemon is stopped, as the loopback tests do. They are valid frames, **not client
+writes**; no part may call them acknowledged data.
+
+## 2. A hard node loss, and what replaces it
+
+Nothing in AGENTS.md or [Lab operations](../Lab-operations.md) allows a hard stop of a guest here;
+[Power-cut](Power-cut.md) has its own rule for `hfs-test0` alone. So **205 stops no guest hard**:
+
+| Fault | How | What it does not show |
+|---|---|---|
+| process loss | SIGKILL to our own daemon, by the supervisor that started it | the guest's page cache survives: nothing about unsynced data |
+| pause | SIGSTOP and SIGCONT, same supervisor | a paused guest |
+| node away | clean ACPI stop, at most 120 s; a timeout is a STOP, never force | a sudden loss |
+| partition | `route add -host PEER -blackhole` in the guests, both ways | loss of single packets, delay |
+
+**Partition without PF.** Each guest gets a second address for replication, etcd keeps
+the first, so each can be cut alone; SSH comes from the host and stays. No PF and no
+module is loaded. FreeBSD 15.1 drops open connections this way too: seen in the VMs on
+2026-12-27. Part `routes` shows it again first in each window, on a plain TCP connection;
+if it does not hold there, `partition` is not run. Undo: `route delete`; a reboot does it too.
+
+## 3. The rows
+
+"Today": the part that can run on main. Keys: **B** = `all_origin`, `_authority`,
+`_cluster`, `_port`; **P** = `_promises`, `_promise_generation`, `_etcd_*`;
+**R** = `_admin`, `_retention`; **G** = `_readiness`. Every part uses B, P and R. G only
+where `--restart` needs it: with G no daemon ever gets READY today, which would hide faults.
+C = client I/O through the core; T = takeover in the daemon; see section 1.
+
+| Row | It has to prove | Part today, and its fault | Extra | Min | Row waits for |
+|---|---|---|---|---|---|
+| F01 | a cut-off old A serves nothing after a transfer | cut A, alive, for 5 min: no other node takes its place, no authority changes; heal: sessions return, streams converge | - | 8 | C, T, fence; 1d5 for origins that go on after the heal |
+| F02 | old messages and descriptors revive nothing | pause A's daemon for 3 transport timeouts: sessions end; resume: a **new** session, no authority from elapsed time | - | 6 | C, T, fence, 1d5 |
+| F04 | leader loss heals; quorum loss gates and asks for the fence | stop etcd's leader: a pending install still completes. Stop two of three: the install is refused; after the return it completes by itself | - | 10 | T: a running daemon that watches etcd |
+| R01 | A dies after B's RAM acceptance: nothing acknowledged is lost | **none**: no acceptance exists without a write | | | C, T |
+| R02 | no early success, no double effect | **none**, same reason | | | C, T |
+| R03 | B returns empty, is filled, only then counts | kill B's daemon, start with `--restart`: `WAITING(partner-transition)`, not READY; A stays up. Then all stop, new authority: B gets every frame | G | 8 | C, T |
+| R04 | a lagging C as A' blocks I/O until it has all | **none**: nobody selects an A' | | | C, T |
+| R05 | an async replica gets everything after an owner change | cut C, A and B exchange two seeded streams, heal: C has each frame. Then all stop, and a new authority names B as A: again | - | 14 | C, T for a real change |
+| R06 | one guest away, three closures: no stall elsewhere | three daemon sets, each guest A of one; clean stop of one guest: the other pair in each set still delivers | - | 15 | C, T |
+| R07 | the old A returns with a divergent suffix | **none**: no daemon classifies it | | | C, T |
+| R08 | history lost on A and B: block, never guess | the copy at C is renamed away: LOST in the log, sent again in full; `accept-loss` is refused. **Loss at A itself is not noticed today** | `_accept_loss` | 7 | C, T, and a loss report |
+| R09 | all nodes reboot, any order | kill all daemons, then a clean stop of all guests; start in 3 orders, A last once: nobody goes READY under the old authority; with a new one all frames are there | - | 16 | C, T; hc5 for more than 64 restarts |
+| R10 | a crash at each takeover step | **none**: there are no steps in the daemon | | | T |
+| D04 | a receiver behind the retention catches up by a snapshot | cut C 8 times during a delivery: after each heal it goes on, no half frame counts, at the end all is there | - | 12 | hb5 (first real trim), and a resync, which hb5 leaves out |
+| D05 | slow disk, full queue, full reserve: back-pressure, no loss | C's journal on a run-owned dataset with a small quota runs full: its copy stops, the frames stay owed, others go on, memory stays bounded; more quota: it goes on (or after a restart, as documented) | - | 10 | hb5 for the reserve; C for the queue |
+
+Window 1 has these parts: `routes`, `etcd` (F04), `sessions`, `delivery` (R05, R09),
+`catch-up` (R05, D04), `partition` (F01, R05, D04), `kill` (R03), `pause` (F02). R08, D05, R06 and
+the longer forms of F01 and R09 are not built. R01, R02, R04, R07 and R10 have no part.
+
+**What these parts do less than the table says:**
+
+- `partition` (F01, D04) cuts A and C from each other for 75 s, and B reaches both. There are two
+  cuts: before their first session, with frames owed, and after all is delivered. None is made
+  during a delivery. Nobody checks that no authority changed; nothing in a daemon could change it.
+- `etcd` (F04) kills the leader, then a second member, and writes and reads a key of its own each
+  time. It installs no authority.
+- `kill` (R03) starts B's daemon again as part of a full stop with a new authority. It never uses
+  `--restart`, so `WAITING(partner-transition)` is not seen.
+- `delivery` (R05, R09) stops and starts all daemons once, in one order and with the same A and B.
+
+## 4. How a row gets shown later
+
+`internal/nativesuite/judge.go` has the rows with their `Needs` and an empty `Client`. Who brings
+client I/O over a restart, or a takeover, records what the clients saw beside the other files,
+sets `Client` for the row and removes the need. Nothing else changes, and a row is shown
+only if all of its parts held too.
+
+## 5. Evidence and verdicts
+
+Per node and part: exit code and log of each daemon (READY is there), `replication-lag`,
+with G also `readiness`, from the admin socket once a second, resident memory, authority hash and launches,
+each fault with its time and proof (process gone, probe refused), and at the end a
+list of every stream's frames with their SHA-256, read from the closed journals.
+
+- **HELD:** the fault is proven, the expected state was seen in its time limit, every process
+  that began has its end on record, and at the end every seeded frame is byte-equal on all
+  three nodes, in the right tree.
+- **FAILED:** a frame is missing or differs; a state that must not occur (READY without
+  an authority, a second A); **or the daemon dies, refuses its start or stops
+  delivering where the part does not expect it**; a signal that we did not send ends it; or
+  it answers, but not in time.
+- **INCONCLUSIVE:** only if nobody got an answer: the fault cannot be proven, the guest or
+  SSH was gone, a record is missing or damaged, or an end is not on record. Never for a silent daemon. `HELD` is
+  the best word there is, and it is never a pass of a row.
+
+**READY blinks.** The transport drops a connection on which nothing was said for 30 s and dials
+again, so READY is away for about a second then. The judge takes that as READY where it is wanted
+(5 s before the end of a stage), and never the other way round. So a READY that goes away for good
+in those last seconds is only a note.
+
+The judge does not see bytes behind the last whole frame of a journal, and a part is judged twice:
+when it ends, and at the end of the window, since etcd goes on after its part. The last word counts.
+
+## 6. How to run it
+
+`cmd/hfs-native` is one static binary: it seeds, supervises, observes, reads the disks, judges, and is
+the etcd, since no package of it for FreeBSD is in the lab bundle. Certificates are made for the run
+in its private folder and are never in the evidence.
+
+**Three FreeBSD VMs of this machine** (no lab host): `tools/cloud/native-suite.sh`, or only some
+parts with `--parts routes,etcd,kill`. It uses the lab's steps, guest script and judge, and replaces
+only the way to a guest and what surrounds a window. All three share one host and one clock, and
+their times say nothing. The evidence is in `~/hfs-vms/native-suite/`. The VMs run on afterwards.
+
+**An old and a new build together** (`m15`, first pass of M03): `tools/cloud/mixed-versions.sh [COMMIT]`, on
+the same VMs. Its header says what the part `upgrade` shows and what it does not: each step stops all
+three daemons, since a second lifetime of a node needs a new authority on all today.
+
+**One Linux machine**, three network namespaces, with fake `vm`, `zfs` and `route` but a real cut, real
+daemons and a real etcd. Six minutes. It also plays Rocky's stop and start, which the VMs do not:
+
+```sh
+go build -o /tmp/nb/ ./cmd/hfs-native ./cmd/homelabfs
+cd tools/lab && HFS_NATIVE_HOLD=45 HFS_NATIVE_SOON=90 unshare -Urn python3 -B native_suite_fakes.py /tmp/nb
+```
+
+**The lab, once Paul allows a window.** Each step is a dry run without `--apply` and names its last line:
+
+```sh
+N=tools/lab/native-suite-window.sh; R=native-suite-YYYYMMDD-r1
+$N plan --run $R --bin HOMELABFS --guest-bin HOMELABFS-FREEBSD --tool HFS-NATIVE --guest-tool HFS-NATIVE-FREEBSD
+$N facts --run $R             # read-only; every line OK
+$N window --run $R            # dry run, exit 3: read it
+$N window --run $R --apply    # Rocky stops, parts, guests stop, Rocky starts
+$N owed                       # nothing may be owed at the end
+$N judge docs/lab/results/YYYYMMDD-native-suite-r1
+```
+
+It refuses if a guest and Rocky run together. A VM that does not stop by ACPI is a STOP with
+everything left as it is; `finish --run $R --apply` goes on from there and may be repeated. A part
+that fails does not end the window, but no part follows a failed `etcd` or `sessions`, or a guest that
+gives no answer. `fence-owed.sh` has the lock and what a run owes; the run kind is `native-suite`.
+Its tests on a fake lab: `tools/cloud/labtests.sh test_native_suite`.
+
+**Rehearsals of 2026-12-29.** Linux: all 8 parts held. FreeBSD VMs, emulated without KVM: all 8 too.
+What they found: `replication-lag` said `converged` while a replica had never connected (repaired:
+it is listed as disconnected). Not shown by either: the lab's ZFS and ACPI, real disks and clocks,
+and any row.
+
+## 7. Windows, time, disk (estimates of 2026-12-23)
+
+| Window | Content | Rocky down, estimate |
+|---|---|---|
+| 0 | `facts`, read-only, guests down, Rocky up | none |
+| 1 | network and etcd probe, base (three nodes READY, converged), F04, R05, R03 | 65 min |
+| 2 | F01, F02, D04, D05, R08, R09 | 90 min |
+| 3 | R06, then F01, R03 and R05 with the roles rotated twice | 115 min |
+| later | D04 and D05 again after hb5; the rows with C and T when those exist | open |
+
+Each has about 25 min for Rocky, boot, copy and undo. All times are guesses from the
+timeouts; window 1 measures them. A FAIL in base ends the window. No window needs one of
+the five tasks, but [Direction](../Direction.md) puts hb5 and the fence run before 205.
+**Default: window 1 when lab work goes on, 2 and 3 when their parts are built.**
+
+**Sheet:** it reads the state of all VMs and refuses if a guest and Rocky run together;
+clean stop of Rocky, `start-lab`, parts, `stop-lab`, clean start of Rocky. A VM that
+does not stop is a STOP with everything left as it is.
+
+**Disk (estimates):** one dataset `hfsdataN/ns-RUN` per guest, quota 2 GiB, about 200 MiB
+used; etcd below `/var/tmp/hfs-run-RUN`, 64 MiB; f3, and by zrepl f2, at most 2 GiB per
+window. The received sink is not touched. All of it stays for the review. **Undo:** routes
+and second addresses go, our daemons end by their supervisor; f3's settings stay as they are.

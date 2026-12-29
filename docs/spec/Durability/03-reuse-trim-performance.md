@@ -468,6 +468,8 @@ are cited by number). With no floor, everything above is unchanged.
      trim, any write to a part of a block since the last kept checkpoint, an ordinary
      append without a kill included (N9, above). Both need storage that lost a commit
      it had confirmed.
+  6. Power cuts in the first starts with the key, on a volume that ran without it (D3 of 6m5): the kept store is taken or built
+     anew, never short of a file. **Closed** in a VM on 2026-12-27 ([result](../../lab/Power-cut-starts.md#6-result)).
 
 ## The undo on a full ZFS dataset
 
