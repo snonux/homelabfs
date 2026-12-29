@@ -17,6 +17,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/sockpath"
 )
 
 const adminWait = 3 * time.Second
@@ -100,6 +101,9 @@ func (s Sample) owes(node, peer int, seeds []Seed) bool {
 // operator inspect and remove it, for the next start refuses it.
 // build is empty but in the part upgrade.
 func (g Guest) StartDaemon(part, build string) error {
+	if err := sockpath.Check("the admin socket", g.admin(part)); err != nil {
+		return err
+	}
 	argv, err := g.daemon(part, build)
 	if err != nil {
 		return err

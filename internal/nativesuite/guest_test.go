@@ -220,6 +220,22 @@ func lastEvent(t *testing.T, g Guest, part string) Event {
 	return all[len(all)-1]
 }
 
+// A root too long for a socket is refused by name before anything is made there.
+func TestARootTooLongForASocketIsRefused(t *testing.T) {
+	g := Guest{Root: filepath.Join(t.TempDir(), strings.Repeat("r", 120))}
+	for what, err := range map[string]error{
+		"supervisor": g.Start("p", "echo", []string{"/nonexistent"}),
+		"admin":      g.StartDaemon("p", ""),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "socket") || !strings.Contains(err.Error(), g.Root) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, err := os.Lstat(g.Root); !os.IsNotExist(err) {
+		t.Errorf("something was made: %v", err)
+	}
+}
+
 func TestSupervisorKillAndEnd(t *testing.T) {
 	g := Guest{Root: guests(t)[0].Root}
 	t.Cleanup(func() { _ = g.EndAll() })
