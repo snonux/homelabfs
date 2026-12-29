@@ -47,6 +47,7 @@
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
+- [docs/design/Lab-mount.md](design/Lab-mount.md) (S): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
@@ -191,7 +192,6 @@
 
 ## History: do not load unless needed
 Frozen or superseded, one line per folder. Open a file only when a task names it.
-
 - [docs/todo-notes/](todo-notes/) (50 files): Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/](./) (20 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.

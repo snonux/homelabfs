@@ -90,6 +90,7 @@ type RoleConfig struct {
 	boundRoomWait  bool
 	isolateRetries bool // ClientOptions.IsolateDispatchRetries
 	barriers       bool // ClientOptions.Barriers
+	barrierLimit   int  // with barriers: how many A takes within an install
 	// reserveSnapshots counts room for a complete set in A's stream
 	// before the gated producer can receive a capture request.
 	reserveSnapshots bool
