@@ -2,8 +2,10 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // The replica resync beside the steps of the catch-up. A transfer can take hours, and a
@@ -16,8 +18,11 @@ import (
 //
 // What a run holds is the receiver's resyncMu, which no step takes, and for the install
 // the receiver's lock, which every step and every frame needs. The install changes the
-// copies under it and then reads the whole installed checkpoint back: for so long, once
-// for each checkpoint, a step does wait. That is the disk's time, not the transfer's.
+// copies under it and then reads the whole installed checkpoint back. For so long a step
+// waits, once for each install, and again for each one that a failed readback left open. That
+// is the disk's time, not the transfer's. Later readbacks of the same checkpoint are under
+// resyncMu alone. A step does one itself if the last is receiver.InstalledRecheck old, which
+// happens only beside a run that transfers for so long, or if the last one failed.
 
 type resyncRun struct {
 	cancel context.CancelFunc
@@ -46,7 +51,8 @@ func (c *CatchUp) driveResync(ctx context.Context, r *catchUpRound, a record.Nor
 }
 
 // startResync starts a run for r, whose authority a is, if none runs. Only the goroutine
-// of the steps calls it. A run that was cancelled reports nothing: that is no failure.
+// of the steps calls it. A run that was cancelled, or that a promise kept from the install,
+// reports nothing: that is no failure.
 func (c *CatchUp) startResync(ctx context.Context, r *catchUpRound, a record.NormalAuthority) {
 	if r.resync != nil && !r.resync.over() {
 		return
@@ -58,7 +64,7 @@ func (c *CatchUp) startResync(ctx context.Context, r *catchUpRound, a record.Nor
 		defer close(run.done)
 		defer cancel()
 		err := fetchAndInstall(ctx, c, r, a)
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !errors.Is(err, receiver.ErrNotPermitted) {
 			c.o.Report("replica resync", record.UUID{}, err)
 		}
 	}()

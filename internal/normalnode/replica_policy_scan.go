@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -12,10 +13,13 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
-// resyncMemory is what driveReplicaResync keeps from one step to the next, so
-// that a step in which nothing changed reads neither a journal nor an artifact
-// again. It is in RAM only: a new lifetime reads everything once. The zero
-// value is ready.
+// resyncMemory is what driveReplicaResync keeps from one step to the next: how
+// far it read A's journal or the copy of it, and for A why it writes no policy
+// now. So a step in which nothing changed reads no frame again. A reads the
+// artifacts of its checkpoint only while a policy for it is due. B's readbacks
+// of the installed one are remembered elsewhere (receiver.InstalledReadback)
+// and come again. It is in RAM only: a new lifetime reads everything once. The
+// zero value is ready.
 type resyncMemory struct {
 	mu       sync.Mutex
 	policies policyScan
@@ -89,12 +93,15 @@ func suffixBase(src *segment.OriginSource) uint64 {
 	return 1
 }
 
-// policyRecheck is for how long the outcome of reading a whole checkpoint
-// counts while a policy for it is due. That is expensive and a step comes each
-// second, but a damaged file may be mended.
+// policyRecheck is for how long A does not try again to write a policy for a
+// checkpoint after it failed: reading that whole is expensive and a step comes
+// each second, but a damaged file may be mended, and a full journal gets room.
 const policyRecheck = time.Minute
 
-// checkedCheckpoint is the checkpoint of A's store that was read whole last.
+// checkedCheckpoint is the checkpoint of A's store that was read last. With an
+// error it is the pause after a failure. Without one it was whole and no policy
+// was tried since: the store had moved on to it from the one that the step
+// asked for.
 type checkedCheckpoint struct {
 	d   record.Hash
 	at  time.Time
@@ -122,14 +129,31 @@ func (k *checkedCheckpoint) whole(ctx context.Context, b segment.Backend, a reco
 	return k.d == d, nil
 }
 
+// used notes how the writing of the policies for d ended, for which d was read
+// whole. That readback counts for them alone. If they failed, d is read again
+// before the next try, and not at once.
+func (k *checkedCheckpoint) used(d record.Hash, err error) {
+	*k = checkedCheckpoint{}
+	if err != nil {
+		*k = checkedCheckpoint{d: d, at: time.Now(), err: fmt.Errorf("%w (checkpoint %x): %v", errPolicyPause, d[:8], err)}
+	}
+}
+
+// errPolicyPause does not wrap the failure: this step tried nothing.
+var errPolicyPause = fmt.Errorf("normalnode: no policy is written for up to %s, since the last try failed", policyRecheck)
+
 // policyForSelf is the policy that the copy of A's journal has for this node,
-// with its checkpoint, or nil.
+// with its checkpoint, or nil. A copy that is there and cannot be read is an
+// error: it says nothing about the policy.
 func (k *resyncMemory) policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID, policy replicaCapacity) ([]byte, record.Hash, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	src := copyOf(rcv, a, a.Sequencer.Node)
 	if src == nil {
-		return nil, record.Hash{}, nil
+		var err error
+		if src, err = rcv.ReopenCopy(ctx, a.Sequencer.Node); err != nil || src == nil {
+			return nil, record.Hash{}, err
+		}
 	}
 	latest, err := k.policies.read(ctx, src)
 	if err != nil {

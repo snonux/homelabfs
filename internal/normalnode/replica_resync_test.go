@@ -193,7 +193,7 @@ func readyB(t *testing.T, w *coveredWorld, b *Replication, disk *gcDisk) *CatchU
 		t.Fatal(err)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: disk, Self: b.local, Authority: w.authority, Volume: w.authority.Volumes[0].Volume,
-		Own: src, OwnStream: ownStream, OwnLimits: trimLimits, CopyLimits: trimLimits})
+		Own: src, OwnStream: ownStream, OwnLimits: trimLimits, CopyLimits: trimLimits, Readback: &c.journals.installed})
 	if err != nil {
 		t.Fatal(err)
 	}

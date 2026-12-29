@@ -292,6 +292,34 @@ func TestPolicyStepNeedsAWholeCheckpoint(t *testing.T) {
 	w.wantSerials(1)
 }
 
+// A policy that finds no room starts the pause too: no step in it reads the checkpoint or tries
+// again. Behind it the checkpoint is read before the next try, and once the policies are there
+// nothing of that is remembered.
+func TestPolicyStepPausesAfterAFailedAppend(t *testing.T) {
+	w := newPolicyStepWorld(t, 7117)
+	full := w.own
+	for appendFiller(full, w.c.self) == nil {
+	}
+	for range 2 {
+		var err error
+		if artifacts, _ := w.during(func() { err = w.step() }); !errors.Is(err, segment.ErrLimit) || len(artifacts) == 0 {
+			t.Fatalf("a full journal: %v, read %v", err, artifacts)
+		}
+		if artifacts, _ := w.during(func() { err = w.step() }); !errors.Is(err, errPolicyPause) || errors.Is(err, segment.ErrLimit) || len(artifacts) != 0 {
+			t.Fatalf("a second later: %v, read %v", err, artifacts)
+		}
+		w.c.resync.checked.at = time.Now().Add(-policyRecheck)
+	}
+	w.round(sim.UUID(7117, "room"))
+	if artifacts, _ := w.during(w.mustStep); len(artifacts) == 0 {
+		t.Fatal("wrote the policies without another look at the checkpoint")
+	}
+	w.wantSerials(1)
+	if w.c.resync.checked != (checkedCheckpoint{}) {
+		t.Fatalf("the readback still counts: %+v", w.c.resync.checked)
+	}
+}
+
 func flipByte(t *testing.T, disk *gcDisk, name string) {
 	t.Helper()
 	f, err := disk.Open(t.Context(), name, os.O_RDWR, 0)

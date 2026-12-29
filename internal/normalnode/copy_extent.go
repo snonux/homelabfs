@@ -112,12 +112,18 @@ func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthori
 // that cannot be read whole is an error. A store may be open beside it: its checkpoints
 // only advance, and only over synced frames.
 func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
+	return closureCutsWithin(ctx, root, a, nil, 0)
+}
+
+// closureCutsWithin is closureCuts, but reads the artifacts under the gated root only if known
+// has no readback of them that began less than limit ago.
+func closureCutsWithin(ctx context.Context, root segment.Backend, a record.NormalAuthority, known *receiver.InstalledReadback, limit time.Duration) ([]record.SourceCut, error) {
 	m, raw, err := closurestore.ReadCurrent(ctx, root, a.Cluster, a.Closure)
 	if err != nil {
 		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
 	}
 	if raw == nil {
-		cuts, err := receiver.InstalledCuts(ctx, root, a)
+		cuts, err := receiver.InstalledCutsWithin(ctx, root, a, known, limit)
 		if err != nil {
 			return nil, fmt.Errorf("this node's installed checkpoint cannot be read: %w", err)
 		}

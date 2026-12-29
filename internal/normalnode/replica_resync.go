@@ -77,9 +77,11 @@ func writeReplicaPolicies(ctx context.Context, c *CatchUp, a record.NormalAuthor
 	if whole, err := k.checked.whole(ctx, c.journals.backend, a, at.Digest); err != nil || !whole {
 		return err
 	}
-	return own.Exclusive(ctx, func() error {
+	err = own.Exclusive(ctx, func() error {
 		return appendMissingPolicies(ctx, own, &k.policies, c.self, a, at.Manifest, at.Digest, policy)
 	})
+	k.checked.used(at.Digest, err)
+	return err
 }
 
 func (c *CatchUp) ownJournal(ctx context.Context, a record.NormalAuthority) (*SharedJournal, error) {
@@ -167,16 +169,22 @@ func policySuffix(m record.ClosureCheckpoint, replica record.UUID) []record.Stre
 	return out
 }
 
-// fetchAndInstall brings the checkpoint of A's policy to the disk of r's receiver.
+// fetchAndInstall brings the checkpoint of A's policy to the disk of r's receiver. First it
+// ends an install whose root pointer is there: until then the copy with A's policy is closed.
+//
+// It asks for a readback at half of InstalledRecheck, so that it comes beside the steps and the
+// look at the pin in a step (lookPin) finds a fresh one. Only if this run is in a long transfer
+// a step reads the installed checkpoint itself, once in InstalledRecheck.
 func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.NormalAuthority) error {
 	if r == nil || r.receiver == nil {
 		return nil
 	}
-	policy, d, err := c.resync.policyForSelf(ctx, r.receiver, a, c.self.Node, c.repl.roles.cfg.runs.capacity)
-	if err != nil || policy == nil {
+	got, installed, err := r.receiver.InstalledWithin(ctx, receiver.InstalledRecheck/2)
+	if err != nil {
 		return err
 	}
-	if got, ok, err := r.receiver.InstalledCheckpoint(ctx); err != nil || ok && got == d {
+	policy, d, err := c.resync.policyForSelf(ctx, r.receiver, a, c.self.Node, c.repl.roles.cfg.runs.capacity)
+	if err != nil || policy == nil || installed && got == d {
 		return err
 	}
 	holders, pred, err := c.resyncHolders(ctx, a, d)

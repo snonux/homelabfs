@@ -2,7 +2,9 @@ package receiver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -17,9 +19,13 @@ type pendingInstall struct {
 }
 
 // adoptPublished runs under resyncMu. A readback error after the rename of
-// ROOT used to leave the copies gated even after a successful retry.
-func (r *Receiver) adoptPublished(ctx context.Context) (*installedRoot, error) {
-	root, err := r.readPointer(ctx)
+// ROOT used to leave the copies gated even after a successful retry. limit is
+// that of readPointerWithin; an outstanding install is always read back.
+func (r *Receiver) adoptPublished(ctx context.Context, limit time.Duration) (*installedRoot, error) {
+	if r.pendingRoot != nil {
+		limit = 0
+	}
+	root, err := r.readPointerWithin(ctx, limit)
 	if err != nil || root == nil || r.pendingRoot == nil || r.pendingRoot.d != root.d {
 		return root, err
 	}
@@ -49,6 +55,42 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 	return nil
 }
 
+// ReopenCopy returns the copy of a journal of origin when none is open for readers. An install
+// closes every copy that it looks at, also one that it does not change, and opens them again
+// behind the root pointer. If it failed before that, nobody else does until a frame comes. Nil
+// if r has no copy of origin's; one that is not usable now is an error.
+func (r *Receiver) ReopenCopy(ctx context.Context, origin record.UUID) (*segment.OriginSource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var closed []error
+	for s := range r.streams {
+		if s.Origin != origin || !r.copyStream(s) {
+			continue
+		}
+		_, err := r.loadUntil(ctx, s)
+		if err == nil {
+			var c *copyState
+			if c, err = r.usable(s); err == nil {
+				return c.src, nil
+			}
+		}
+		closed = append(closed, fmt.Errorf("%w: origin %s, journal %s: %w", ErrCopyUnusable, s.Origin, s.Journal, err))
+	}
+	return nil, errors.Join(closed...)
+}
+
+// loadUntil is load for a ctx that may end while r goes on. A cut open says nothing about the
+// copy, so it does not stay as its failure.
+func (r *Receiver) loadUntil(ctx context.Context, s record.OriginStream) (*copyState, error) {
+	c := r.state(s)
+	before := c.err
+	c, err := r.load(ctx, s)
+	if err != nil && before == nil && ctx.Err() != nil {
+		c.reset()
+	}
+	return c, err
+}
+
 // verifyInstalledFiles checks the assembled files in the root. A manifest
 // and even a whole stage do not prove that these copies are still readable.
 // This proves local byte identity only, not a contiguous archive chain.
@@ -69,11 +111,18 @@ func verifyInstalledFiles(ctx context.Context, b segment.Backend, dir string, m 
 // each stream, as it is on the disk of b. Nothing if no pointer was published.
 // An unreadable pointer, manifest, baseline, claim or archive is an error.
 func InstalledCuts(ctx context.Context, b segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
+	return InstalledCutsWithin(ctx, b, a, nil, 0)
+}
+
+// InstalledCutsWithin is InstalledCuts for a caller that asks again and again: it reads the
+// artifacts only if known, which belongs to b, has no readback of them that began less than
+// limit ago.
+func InstalledCutsWithin(ctx context.Context, b segment.Backend, a record.NormalAuthority, known *InstalledReadback, limit time.Duration) ([]record.SourceCut, error) {
 	if len(a.Volumes) != 1 {
 		return nil, fmt.Errorf("receiver: installed cuts of %d volumes, not one", len(a.Volumes))
 	}
-	r := &Receiver{cfg: Config{Backend: b, Authority: a}, vol: a.Volumes[0]}
-	root, err := r.readPointer(ctx)
+	r := &Receiver{cfg: Config{Backend: b, Authority: a, Readback: known}, vol: a.Volumes[0]}
+	root, err := r.readPointerWithin(ctx, limit)
 	if err != nil || root == nil {
 		return nil, err
 	}

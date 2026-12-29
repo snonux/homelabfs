@@ -8,6 +8,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -39,8 +40,10 @@ const partnerPinDefault = 64 << 20
 // checkpoint of the installed closure covers of each stream.
 type pinEnds []record.SourceCut
 
-// ends reads them. A node whose journals have no disk that it can look at has none, so
-// its pins end nowhere.
+// ends reads them, at each step and for each trim. So a checkpoint that a resync installed is
+// read whole before the first frame goes for it, and then again after InstalledRecheck or an
+// error (receiver.InstalledReadback). A node whose journals have no disk that it can look at
+// has none, so its pins end nowhere.
 func (s *roleState) ends(ctx context.Context, a record.NormalAuthority) (pinEnds, error) {
 	if s.cfg.runs.cuts != nil {
 		return s.cfg.runs.cuts(ctx)
@@ -49,7 +52,7 @@ func (s *roleState) ends(ctx context.Context, a record.NormalAuthority) (pinEnds
 	if !ok {
 		return nil, nil
 	}
-	return closureCuts(ctx, journals.backend, a)
+	return closureCutsWithin(ctx, journals.backend, a, &journals.installed, receiver.InstalledRecheck)
 }
 
 // covered is the last frame of stream that the checkpoint covers, 0 for none.
