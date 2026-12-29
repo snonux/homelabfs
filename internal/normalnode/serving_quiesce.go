@@ -7,17 +7,21 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/placement"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
 // Quiesce is placement.Local.Quiesce at A. It stops the new grants of every origin under the
 // authority that q names, for good, and then says how far A granted and what it published. All
 // else of A goes on. It is asked again until it answers: ErrNotReady says that a slot of A's own
-// is still open.
+// is still open. participant.ErrUncertain says that a frame of A has an end that nobody knows, so
+// that only a restart of A goes on.
 //
 // What it refuses it refuses before the stop, so A goes on granting: an authority other than the
 // one installed, whose successor may serve here; one under which nothing was granted, since the
@@ -40,24 +44,32 @@ func (r *Replication) Quiesce(ctx context.Context, q placement.Quiesce) (placeme
 	case cl.issued == nil:
 		return placement.Quiesced{}, fmt.Errorf("normalnode: A has no rights, so nobody counts its grants: %w", fsapi.Unsupported)
 	}
-	if n, err := cl.issued.Flush(ctx); err == nil && n == 0 {
-		return placement.Quiesced{}, fmt.Errorf("%w: nothing was granted under this authority", placement.ErrNotReady)
-	}
-	cl.issued.Stop()
 	return cl.quiesced(ctx)
 }
 
-// quiesced is A's answer once its grants are stopped. The stream lock lets a step that was
-// granting end first. What waits without a grant is denied, unless a slot is open: then that
-// happens in the step that ends the slot, or in the sweep.
+// quiesced is the stop and A's answer, both under the stream lock. So a step that was granting
+// has ended, and whether it granted is known, before anything is stopped. What waits without a
+// grant is denied, unless a slot is open: then that happens in the step that ends the slot, and in
+// the sweep.
 func (c *closure) quiesced(ctx context.Context) (out placement.Quiesced, err error) {
 	err = c.sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		through, err := issuedFrontier{c.issued}.Flush(ctx)
 		if err != nil {
 			return err
 		}
-		if _, err := c.pump(ctx, record.UUID{}); err != nil {
-			return err
+		if through == 0 {
+			return fmt.Errorf("%w: nothing was granted under this authority", placement.ErrNotReady)
+		}
+		c.issued.Stop()
+		for more := true; more; { // each turn answers some of what waits, and nothing new comes
+			e, err := c.pump(ctx, record.UUID{})
+			if errors.Is(err, sequencer.ErrPoisoned) { // another frame of A has an uncertain end
+				err = fmt.Errorf("%w: %w", participant.ErrUncertain, err)
+			}
+			if err != nil {
+				return err
+			}
+			more = e.Kind != sequencer.Idle && e.Kind != sequencer.Waiting
 		}
 		out = placement.Quiesced{IssuedThrough: through}
 		if cut := c.view.Frontiers().Visible; cut != nil && cut.Slot.Authority == c.hash {

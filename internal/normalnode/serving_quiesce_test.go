@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/placement"
+	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -168,10 +171,7 @@ func TestARefusedQuiesceStopsNothing(t *testing.T) {
 func TestQuiesceNamesTheSlotOfAnotherOrigin(t *testing.T) {
 	c := newClientWorldLimited(t, 9793, ClientOptions{ReadTimeout: time.Second, HolderWait: time.Hour}, simLimits, withRights)
 	c.writes(roleB, "one")
-	a := c.nodes[roleA].r
-	ask := func() (placement.Quiesced, error) {
-		return a.Quiesce(t.Context(), placement.Quiesce{Predecessor: a.hash})
-	}
+	ask := func() (placement.Quiesced, error) { return c.quiesces(t.Context()) }
 	r, resume := c.pausedWrite(roleC)
 	behind, err := c.create(roleB, "behind")
 	if err != nil {
@@ -180,6 +180,16 @@ func TestQuiesceNamesTheSlotOfAnotherOrigin(t *testing.T) {
 	q, err := ask()
 	if err != nil || q.Head == nil || *q.Head != c.nodes[roleC].launch.Node || len(q.Boundary) != 1 || q.Boundary[0].Selected.Slot.Serial+1 != q.IssuedThrough {
 		t.Fatalf("%+v, %v", q, err)
+	}
+	// Once C holds it for too long, the status names it beside the stop.
+	a, now := c.nodes[roleA].r, time.Now()
+	for _, later := range []time.Duration{0, 2 * time.Hour} {
+		if err := a.checkSlotHolder(func() time.Time { return now.Add(later) }, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.SlotWait(); err == nil || !strings.Contains(err.Error(), "WAITING(quiesce)") || !strings.Contains(err.Error(), fmt.Sprintf("node %v has not ended slot %d", *q.Head, q.IssuedThrough)) {
+		t.Fatal("the status says", err)
 	}
 	resume()
 	if code := c.code(r); code != fsapi.OK {
@@ -196,7 +206,7 @@ func TestQuiesceNamesTheSlotOfAnotherOrigin(t *testing.T) {
 
 // N7: a write of A's own is open, in each of its three phases. A gives no answer until the write
 // is published, and the write is done. Only an A with runs has writes of its own, which Quiesce
-// refuses; so its two halves are called here.
+// refuses; so its other half is called here.
 func TestQuiesceWaitsForAnOwnSlot(t *testing.T) {
 	for _, phase := range []uint8{1, acceptedChoice, acceptedResult} {
 		r := newRunWorldWith(t, 9800+uint64(phase), func(_ int, c *RoleConfig) { withRunRights(c) })
@@ -204,7 +214,6 @@ func TestQuiesceWaitsForAnOwnSlot(t *testing.T) {
 		w, held := r.heldEnvelope(t, phase)
 		cl := r.closure()
 		h, _ := cl.machine.Holder()
-		cl.issued.Stop()
 		for range 2 {
 			if q, err := cl.quiesced(t.Context()); !errors.Is(err, placement.ErrNotReady) || q.IssuedThrough != 0 {
 				t.Fatalf("phase %d: %+v, %v", phase, q, err)
@@ -228,23 +237,169 @@ func TestQuiesceWaitsForAnOwnSlot(t *testing.T) {
 	}
 }
 
-// What waits at A without a grant and without an open slot, for room or for a plan, is answered by
-// the call itself: no step may follow that would do it.
-func TestQuiesceAnswersWhatWaits(t *testing.T) {
-	g := newGateLife(t, 9805, withRights)
-	g.try(roleC, "one")
-	q, p := g.net.b.claim(roleC, "waits")
-	q.Document.Internal.Intent = createIntent(p)
-	cl := g.closureOfA()
+// faultyJournals is A's journal with a fault for each frame that it is asked to take.
+type faultyJournals struct {
+	Journals
+	faults *journalFaults
+}
+
+type journalFaults struct {
+	append atomic.Pointer[func(payload any) error] // nil: none
+	full   atomic.Bool                             // no frame has room, and the journal says so before
+}
+
+type faultySource struct {
+	*segment.OriginSource
+	faults *journalFaults
+}
+
+func (j faultyJournals) Open(ctx context.Context, stream record.OriginStream) (origin.Source, uint64, error) {
+	source, next, err := j.Journals.Open(ctx, stream)
+	if err != nil {
+		return nil, 0, err
+	}
+	return faultySource{source.(*segment.OriginSource), j.faults}, next, nil
+}
+
+func (s faultySource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	if fault := s.faults.append.Load(); fault != nil {
+		r, err := record.DecodeNormal(frame)
+		if err == nil {
+			err = (*fault)(r.Payload)
+		}
+		if err != nil {
+			return record.NormalRef{}, err
+		}
+	}
+	return s.OriginSource.Append(ctx, frame)
+}
+
+func (s faultySource) Admits(frame []byte) error {
+	if s.faults.full.Load() {
+		return segment.ErrNoRoom
+	}
+	return s.OriginSource.Admits(frame)
+}
+
+func newFaultyWorld(t *testing.T, seed uint64) (*clientWorld, *journalFaults) {
+	faults, role := &journalFaults{}, 0
+	c := newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: time.Hour}, simLimits, withRights, func(c *RoleConfig) {
+		if role == roleA {
+			c.Journals = faultyJournals{c.Journals, faults}
+		}
+		role++
+	})
+	return c, faults
+}
+
+func (c *clientWorld) quiesces(ctx context.Context) (placement.Quiesced, error) {
+	a := c.nodes[roleA].r
+	return a.Quiesce(ctx, placement.Quiesce{Predecessor: a.hash})
+}
+
+// What waits at A without a grant and without an open slot is answered by the call itself, however
+// much it is, and also if the caller has left: no step may follow that would do it.
+func TestQuiesceAnswersAllThatWaits(t *testing.T) {
+	c, _ := newFaultyWorld(t, 9805)
+	c.writes(roleB, "one")
+	cl, waits := c.closureOfA(), 0
 	if err := cl.sequence(t.Context(), func(context.Context) error {
-		return cl.machine.Submit(sequencer.Request{Wire: q, Launch: g.nodes[roleC].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation})
-	}); err != nil || g.quiescent() {
+		for ; waits < 100; waits++ {
+			q, p := c.net.b.claim(roleC, fmt.Sprint("waits ", waits))
+			q.Document.Internal.Intent = createIntent(p)
+			if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: c.nodes[roleC].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil || c.quiescent() {
+		t.Fatal(waits, err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	if q, err := c.quiesces(ctx); err != nil || q.IssuedThrough != 1 || !c.quiescent() {
+		t.Fatal("something waits on:", q, err)
+	}
+}
+
+// A write waits for room, which is still missing at the stop.
+func TestQuiesceAnswersWhatWaitsForRoom(t *testing.T) {
+	c, faults := newFaultyWorld(t, 9806)
+	c.writes(roleB, "one")
+	faults.full.Store(true)
+	r, err := c.create(roleC, "waits")
+	if err != nil {
 		t.Fatal(err)
 	}
-	g.wantQuiesced("a request waits")
-	if all := g.all(); !g.quiescent() || !strings.Contains(all[len(all)-1], "RequestReply state 2 code 14") {
-		t.Fatal("it waits on:", all[len(all)-1])
+	c.net.settle()
+	if c.quiescent() {
+		t.Fatal("nothing waits")
 	}
+	if q, err := c.quiesces(t.Context()); err != nil || q.IssuedThrough != 1 || !c.quiescent() || c.code(r) != fsapi.Unavailable {
+		t.Fatal(q, err)
+	}
+}
+
+// The very first grant is being written when the call comes, and finds no room. So nothing was
+// granted, and nothing may be stopped: no answer could ever come, and A would grant no more.
+func TestQuiesceDuringTheFirstGrant(t *testing.T) {
+	c, faults := newFaultyWorld(t, 9807)
+	answer := make(chan error, 1)
+	fault := func(payload any) error {
+		if _, grant := payload.(record.NormalGrant); !grant {
+			return nil
+		}
+		faults.append.Store(nil)
+		go func() {
+			_, err := c.quiesces(context.Background())
+			answer <- err
+		}()
+		time.Sleep(20 * time.Millisecond) // it comes while the grant has no end; a slow one only proves less
+		return segment.ErrNoRoom
+	}
+	faults.append.Store(&fault)
+	if _, err := c.create(roleC, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answer; !errors.Is(err, placement.ErrNotReady) || c.closureOfA().issued.Stopped() {
+		t.Fatal("A stopped with nothing granted:", err)
+	}
+	if err := c.closureOfA().checkHolder(time.Now, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	// A grants it now. (Its session ended with the error, so C may hold the slot.)
+	if q, err := c.quiesces(t.Context()); err != nil || q.IssuedThrough != 1 {
+		t.Fatal(q, err)
+	}
+}
+
+// Another frame of A than a grant has an uncertain end. The frontier is known, but the slot never ends.
+func TestQuiesceAfterALostCertificate(t *testing.T) {
+	c, faults := newFaultyWorld(t, 9808)
+	c.writes(roleB, "one")
+	fault := func(payload any) error {
+		if _, certificate := payload.(record.SlotSelection); certificate {
+			return fsapi.IO
+		}
+		return nil
+	}
+	faults.append.Store(&fault)
+	if _, err := c.create(roleC, "two"); err != nil {
+		t.Fatal(err)
+	}
+	c.until("the lost certificate", c.poisoned)
+	if q, err := c.quiesces(t.Context()); !errors.Is(err, participant.ErrUncertain) || !errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatal(q, err)
+	}
+}
+
+// poisoned reports that A's Machine takes no step any more.
+func (c *clientWorld) poisoned() bool {
+	cl := c.closureOfA()
+	return errors.Is(cl.sequence(c.t.Context(), func(ctx context.Context) error {
+		_, err := cl.machine.Step(ctx)
+		return err
+	}), sequencer.ErrPoisoned)
 }
 
 // Without the right of A, or after a grant whose write failed, there is no answer.

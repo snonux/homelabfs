@@ -256,13 +256,17 @@ func (r *Replication) SlotWait() error {
 	if err := cl.serial.stopped(); err != nil {
 		return fmt.Errorf("WAITING(sequencer-gate): every write and read is refused until a new authority: %w", err)
 	}
+	h := cl.hold.late.Load()
 	if cl.issued != nil && cl.issued.Stopped() {
-		return errors.New("WAITING(quiesce): a move of a replica stopped new writes here; every write is refused until the authority of that move serves")
+		open := ""
+		if h != nil {
+			open = fmt.Sprintf(", and node %v has not ended slot %d", h.Launch.Node, h.Slot.Serial)
+		}
+		return fmt.Errorf("WAITING(quiesce): a move of a replica stopped new writes here%s; every other write is refused until the authority of that move serves", open)
 	}
 	if err := cl.machine.Unfinished(); err != nil {
 		return err
 	}
-	h := cl.hold.late.Load()
 	if h == nil {
 		return nil
 	}
