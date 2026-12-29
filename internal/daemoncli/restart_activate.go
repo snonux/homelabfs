@@ -209,7 +209,10 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 		if err := verifyPlan(); err != nil {
 			return err
 		}
-		return d.checkInstalledReport(ctx)
+		if err := d.checkInstalledReport(ctx); err != nil {
+			return err
+		}
+		return d.stillCurrent(ctx) // again: the reads can take long
 	}
 	if err := check(); err != nil {
 		return err
