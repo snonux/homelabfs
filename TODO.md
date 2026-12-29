@@ -216,8 +216,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
-- State: Not started.
-- Next: After `205`.
+- State: Not started. Its conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N2, N7 and N8 are kept in the library.
+- Next: After `205`, which waits for `ad5` and `hb5`. N4, N5 and N9 build on steps T18, T9 and T12 of `ad5`. Only N1 (a stop of new grants at A) and A's own answer to `I6` (N7) need none of that.
 
 ### nr3: Admit a new node and change a replica set
 
