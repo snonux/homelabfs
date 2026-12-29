@@ -131,10 +131,20 @@ func (unused) Verify(context.Context, transition.Request, []transition.Evidence)
 // granting. A re-install is past it from its first record on, for the attempt
 // that it supersedes was: A's gate may be shut already.
 func PastQuiesce(log transition.Recorded) bool {
-	return slices.ContainsFunc(log.Records(), func(r transition.Record) bool {
-		reinstall := r.Header != nil && r.Header.Trigger == transition.TriggerPlacement && len(r.Header.Supersedes) != 0
-		return reinstall || (r.Type == transition.TypeIntent && r.Step == codeI6)
+	return len(Superseded(log)) != 0 || slices.ContainsFunc(log.Records(), func(r transition.Record) bool {
+		return r.Type == transition.TypeIntent && r.Step == codeI6
 	})
+}
+
+// Superseded returns the attempt that a re-install took over from in its
+// record store, and nothing for an attempt of any other kind.
+func Superseded(log transition.Recorded) []record.UUID {
+	for _, r := range log.Records() {
+		if r.Header != nil && r.Header.Trigger == transition.TriggerPlacement {
+			return slices.Clone(r.Header.Supersedes)
+		}
+	}
+	return nil
 }
 
 // Ended reports a terminal controller record.
@@ -301,19 +311,32 @@ func (a *Actions) refused(ctx context.Context, pred record.NormalAuthority, reas
 	if a.cfg.Plan.Profile != record.PlacementReinstall {
 		return transition.Outcome{Superseded: true}, nil
 	}
+	v, err := a.cfg.View(ctx)
+	if err != nil {
+		return transition.Outcome{}, err
+	}
+	// The attempts whose place this one took: the plan's and those before it.
+	before := slices.Concat(a.cfg.Plan.Supersedes, v.Superseded)
+	res, err := a.cfg.Coord.GetReservation(ctx, members(pred)[0])
+	if err != nil && !errors.Is(err, coord.ErrNotFound) {
+		return transition.Outcome{}, err
+	}
+	if x := res.Reservation.Attempt; err == nil && x != a.attempt() && !slices.Contains(before, x) && !slices.Contains(v.Ended, x) {
+		return transition.Outcome{Superseded: true}, nil
+	}
 	switch reason {
 	case ReasonRegistry, ReasonPolicy:
 		return transition.Outcome{Hold: transition.NeedsOperator, Reason: ReasonPolicy}, nil
 	case ReasonPair, ReasonEmergency, ReasonNoSlot:
 		return transition.Outcome{Hold: transition.Waiting, Reason: reason}, nil
 	}
-	// The activated authority is another one. If the stuck attempt itself
+	// The activated authority is another one. If an attempt from before
 	// activated it after all, nobody is left for its V1.
 	act, err := a.cfg.Coord.GetActivation(ctx, members(pred)[0])
 	if err != nil && !errors.Is(err, coord.ErrNotFound) {
 		return transition.Outcome{}, err
 	}
-	if err == nil && slices.Contains(a.cfg.Plan.Supersedes, act.Activation.Attempt) {
+	if err == nil && slices.Contains(before, act.Activation.Attempt) {
 		return transition.Outcome{Hold: transition.NeedsOperator, Reason: reason}, nil
 	}
 	return transition.Outcome{Superseded: true}, nil
@@ -363,6 +386,11 @@ func (a *Actions) reserve(ctx context.Context, pred record.NormalAuthority) (tra
 			return transition.Outcome{Superseded: rerr == nil}, rerr
 		}
 		if rec, err = a.cfg.Coord.Reserve(ctx, req); errors.Is(err, coord.ErrRediscover) {
+			if a.cfg.Plan.Profile == record.PlacementReinstall {
+				// Perhaps a late reservation of an attempt from before: the
+				// next try reads again and tells it from a takeover.
+				return transition.Outcome{}, err
+			}
 			return transition.Outcome{Superseded: true}, nil
 		} else if err != nil {
 			// Unknown outcome: the read decides. The policy is read first: a
@@ -388,7 +416,8 @@ func (a *Actions) reserve(ctx context.Context, pred record.NormalAuthority) (tra
 
 // reserveRequest names every member's grant revision and supersedes exactly
 // the attempts that still reserve a member. Such an attempt must be named by
-// the plan (a re-install), activated, or known ended; otherwise ok is false.
+// the plan (a re-install), activated, or known ended or superseded; otherwise
+// ok is false.
 func (a *Actions) reserveRequest(ctx context.Context, pred record.NormalAuthority) (coord.ReserveRequest, bool, error) {
 	v, err := a.cfg.View(ctx)
 	if err != nil {
@@ -415,7 +444,7 @@ func (a *Actions) reserveRequest(ctx context.Context, pred record.NormalAuthorit
 		if aerr != nil && !errors.Is(aerr, coord.ErrNotFound) {
 			return req, false, aerr
 		}
-		if !slices.Contains(p.Supersedes, x) && !slices.Contains(v.Ended, x) && (aerr != nil || act.Activation.Attempt != x) {
+		if !slices.Contains(p.Supersedes, x) && !slices.Contains(v.Ended, x) && !slices.Contains(v.Superseded, x) && (aerr != nil || act.Activation.Attempt != x) {
 			return req, false, nil
 		}
 		req.Supersedes = append(req.Supersedes, x)

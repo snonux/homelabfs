@@ -1,9 +1,11 @@
 package placement
 
 import (
+	"context"
 	"errors"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
@@ -110,10 +112,9 @@ func TestReinstallWaitsForPair(t *testing.T) {
 	}
 }
 
-// The I4 of the stuck attempt commits after the re-install began and before it
-// reserved. The re-install names the replaced authority and cannot go on; it
-// says so instead of ending in silence with the gate shut.
-func TestReinstallOverLateActivationIsHeld(t *testing.T) {
+// lostActivation is a move whose I4 is on the way and whose controller is gone.
+func lostActivation(t *testing.T) (*fixture, Plan, *lateActivation) {
+	t.Helper()
 	f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
 	l := &lateActivation{Coordination: f.ctl, f: f}
 	f.coord = l
@@ -123,13 +124,145 @@ func TestReinstallOverLateActivationIsHeld(t *testing.T) {
 	if _, err := c.Run(f.ctx); !errors.Is(err, errCrash) {
 		t.Fatal(err)
 	}
-	f.hook, f.coord = nil, nil
-	rc := mustBegin(t, f, f.reinstall(2, p.Attempt))
-	if _, err := f.ctl.Activate(f.ctx, *l.sent); err != nil {
+	f.hook, f.coord, f.crashAt = nil, nil, ""
+	return f, p, l
+}
+
+// The I4 of the stuck attempt commits after the re-install began and before it
+// reserved. The re-install names the replaced authority and cannot go on; it
+// says so instead of ending in silence with the gate shut. That holds for a
+// second re-install, too, whose plan names only the first.
+func TestReinstallOverLateActivationIsHeld(t *testing.T) {
+	for _, chain := range []bool{false, true} {
+		f, p, l := lostActivation(t)
+		rc := mustBegin(t, f, f.reinstall(2, p.Attempt))
+		if chain {
+			f.down[nB] = true
+			f.waits(rc, "D1", ReasonPair)
+			f.down[nB] = false
+			rc = mustBegin(t, f, f.reinstall(3, uid(2)))
+		}
+		if _, err := f.ctl.Activate(f.ctx, *l.sent); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := rc.Run(f.ctx); err != nil || !s.OperatorNeeded || s.WaitReason != ReasonAuthority {
+			t.Fatalf("chain %v: %v %+v %v", chain, rc.Result(), s, err)
+		}
+	}
+}
+
+// lateReserve loses the first Reserve on the way. It commits after all when
+// arrives is called: before the next Reserve (atReserve), or behind the first
+// read after the loss, together with a policy change.
+type lateReserve struct {
+	Coordination
+	f         *fixture
+	sent      *coord.ReserveRequest
+	atReserve bool
+	done      bool
+}
+
+func (l *lateReserve) arrives() {
+	if l.sent == nil || l.done {
+		return
+	}
+	l.done = true
+	if _, err := l.Coordination.Reserve(l.f.ctx, *l.sent); err != nil {
+		l.f.t.Errorf("late reservation: %v", err)
+	}
+}
+
+func (l *lateReserve) Reserve(ctx context.Context, req coord.ReserveRequest) (coord.AttemptRecord, error) {
+	if l.sent == nil {
+		l.sent = &req
+		return coord.AttemptRecord{}, coord.ErrUnavailable
+	}
+	if l.atReserve && req.Attempt != l.sent.Attempt {
+		l.arrives()
+	}
+	return l.Coordination.Reserve(ctx, req)
+}
+
+func (l *lateReserve) read() {
+	if !l.atReserve && l.sent != nil && !l.done {
+		l.arrives()
+		l.f.changePolicy()
+	}
+}
+
+func (l *lateReserve) GetPolicy(ctx context.Context) (coord.Snapshot, error) {
+	s, err := l.Coordination.GetPolicy(ctx)
+	l.read()
+	return s, err
+}
+
+func (l *lateReserve) GetAttempt(ctx context.Context, id record.UUID) (coord.AttemptRecord, error) {
+	a, err := l.Coordination.GetAttempt(ctx, id)
+	l.read()
+	return a, err
+}
+
+// The reservation of the first re-install arrives while the second one, which
+// took over from it, reserves. The second one is not over for that.
+func TestReinstallSurvivesLateReservation(t *testing.T) {
+	f, p := stuck(t)
+	f.coord = &lateReserve{Coordination: f.ctl, f: f, atReserve: true}
+	r := f.reinstall(2, p.Attempt)
+	c := mustBegin(t, f, r)
+	f.crashAt = "D2.before-intent"
+	if _, err := c.Run(f.ctx); !errors.Is(err, errCrash) {
 		t.Fatal(err)
 	}
-	if s, err := rc.Run(f.ctx); err != nil || !s.OperatorNeeded || s.WaitReason != ReasonAuthority {
+	if _, err := c.Step(f.ctx); !errors.Is(err, coord.ErrNotFound) {
+		t.Fatalf("reservation not lost: %v", err)
+	}
+	f.reopened(3, r.Attempt)
+}
+
+// At D2 the policy is read before the attempt. In the other order a
+// reservation that commits between the two reads would be taken for none.
+func TestPolicyIsReadBeforeTheReservation(t *testing.T) {
+	f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
+	f.coord = &lateReserve{Coordination: f.ctl, f: f}
+	p := f.move(1, vol1, nC, nD)
+	f.ends(mustBegin(t, f, p))
+	if intents(f.logs[p.Attempt], codeD5) != 1 {
+		t.Fatal("ended at D2 although it had reserved")
+	}
+}
+
+// A takeover that has reserved goes first, whatever else the view shows: the
+// re-install ends and is not held for a person.
+func TestReinstallEndsForAReservedTakeover(t *testing.T) {
+	f, p := stuck(t)
+	rc := mustBegin(t, f, f.reinstall(2, p.Attempt))
+	g, err := f.ctl.GetGrant(f.ctx, vol1)
+	if err != nil && !errors.Is(err, coord.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.ctl.Reserve(f.ctx, coord.ReserveRequest{Attempt: uid(8), Controller: coord.Launch{Node: nB, Incarnation: uid(0x7f)}, Trigger: coord.TriggerSequencer,
+		Predecessors: []string{hexHash(f.initial)}, PolicyRevision: f.policy, Members: []coord.MemberRevision{{Volume: vol1, Revision: g.Revision}},
+		Supersedes: []record.UUID{p.Attempt}}); err != nil {
+		t.Fatal(err)
+	}
+	f.registry = 1
+	if s, err := rc.Run(f.ctx); err != nil || rc.Result() != transition.Superseded {
 		t.Fatalf("%v %+v %v", rc.Result(), s, err)
+	}
+}
+
+// Only a re-install counts: what a takeover names may be live elsewhere.
+func TestSupersededIsOfReinstallsOnly(t *testing.T) {
+	for trigger, want := range map[transition.Trigger]int{transition.TriggerPlacement: 1, transition.TriggerSequencer: 0, transition.TriggerCold: 0} {
+		f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
+		log, err := f.store.Create(f.ctx, uid(1), record.Launch{Node: nA, Incarnation: uid(0x70)}, transition.AttemptHeader{Trigger: trigger,
+			Members: []record.UUID{vol1}, Predecessors: []record.Hash{f.initial}, Supersedes: []record.UUID{uid(9)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(Superseded(log)); got != want || PastQuiesce(log) != (want == 1) {
+			t.Fatalf("trigger %d: %d superseded, past %v", trigger, got, PastQuiesce(log))
+		}
 	}
 }
 

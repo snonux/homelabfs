@@ -136,10 +136,9 @@ type Live struct {
 // admission of static config v2, Alive the verified current launches,
 // Emergency an emergency policy or loss_hold naming a member. Live lists the
 // closure's live attempts and Ended the attempts known to hold a terminal
-// controller record and those that an attempt of this record store names in its
-// Supersedes: a re-install over a re-install that never reserved still meets
-// the reservation of the attempt before. An attempt of another controller's
-// store is never among the latter. Published lists the member volumes of which A has
+// controller record. Superseded lists what the re-installs of this record store
+// took over from (Superseded of each log): a re-install over a re-install that
+// never reserved still meets the reservation of the attempt before. Published lists the member volumes of which A has
 // published a slot under Authority; one that is not known to have a slot is
 // left out.
 type View struct {
@@ -150,6 +149,7 @@ type View struct {
 	Emergency        bool
 	Live             []Live
 	Ended            []record.UUID
+	Superseded       []record.UUID
 	Published        []record.UUID
 }
 

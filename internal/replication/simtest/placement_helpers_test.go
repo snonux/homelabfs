@@ -186,7 +186,7 @@ func (pw *placementWorld) view(context.Context) (placement.View, error) {
 		return v, err
 	}
 	for id, log := range pw.logs {
-		v.Ended = append(v.Ended, log.Header().Supersedes...)
+		v.Superseded = append(v.Superseded, placement.Superseded(log)...)
 		if placement.Ended(log) {
 			v.Ended = append(v.Ended, id)
 		}
