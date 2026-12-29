@@ -69,7 +69,12 @@ func (w *stuckWorld) writePolicy(m record.ClosureCheckpoint, d record.Hash, poli
 	t.Helper()
 	own := w.own(roleA)
 	err := own.Exclusive(t.Context(), func() error {
-		return appendPolicyIfDue(t.Context(), own, w.w.nodes[roleA].launch, a, m, d, w.w.nodes[roleB].launch.Node, policyAt{}, policy)
+		raw, err := encodePolicy(own, w.w.nodes[roleA].launch, a, m, d, w.w.nodes[roleB].launch.Node, policyAt{}, policy.digest)
+		if err != nil {
+			return err
+		}
+		_, err = own.Append(t.Context(), raw)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
