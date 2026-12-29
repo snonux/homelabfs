@@ -284,6 +284,8 @@ A build from before the key refuses a configuration that has it: take the key ou
 - **Time.** A start [grows with the journal](#how-long-a-start-takes), and overwritten data stays in the journal, since the key excludes `trim`. The key adds a wait of
   up to 10 s. Set `nfs_ready_timeout_ms` to at least twice a start that was measured with the longest journal, and 10 s more: after that time
   the supervisor ends the daemon, and the export answers errors.
+- **History.** The key excludes `trim`, so [the history](04-reads-of-a-full-history.md) of the volume only grows: a start after which all files are read costs 2 operations for each file, for good, and at 14,336 the
+  volume answers `NO_SPACE` to each change. With [`nfs_unpinned_reads`](../Configuration.md) reads take none.
 - **Evidence.** After a kill copy the workspace out before the next clean restart, [with its empty directories](#after-a-kill-a-panic-or-a-hang).
 - **Watch** `old_workspaces_removed` and `old_workspaces_kept` in `nfs-status`. After an ERROR "the journal has lost its end" restart nothing
   before that workspace is copied.
@@ -347,7 +349,8 @@ that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 
   a snapshot, which is refused; it does not show a removal at the dataset's own quota. Two kills in a row on a full
   volume and a kill while a client writes have passed in it as well; a start that is refused after two kills did not come up
   ([review](../../reviews/20261226-fl5-pair-r4.md)). Before the key is on by default: the time on f3's disk, on a pool that others use and under a snapshot job
-  ([review](../../reviews/20261226-fl5-pair.md), E6), and real power cuts on ZFS at a start, a stop and a removal (task 6m5, D2).
+  ([review](../../reviews/20261226-fl5-pair.md), E6). Real power cuts on ZFS at a start, a stop and a removal (task 6m5, D2) passed
+  in VMs on 2026-12-27 and 29 ([result](../../lab/Power-cut-starts.md#6-result)); they say nothing about f3's disk.
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

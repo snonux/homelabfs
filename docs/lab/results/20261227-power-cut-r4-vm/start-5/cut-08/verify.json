@@ -1,0 +1,175 @@
+[
+ {
+  "job": "old",
+  "outcome": "ok",
+  "error": "",
+  "logged": 36,
+  "at": 37,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null,
+  "start": {
+   "cut": {
+    "last": "03447bb0-c50f-4cce-a551-6ab72d1edb42",
+    "reuse": "e6593afc-452e-4010-971d-c6057248d3b1",
+    "first": 1,
+    "spaces": [
+     {
+      "id": "03447bb0-c50f-4cce-a551-6ab72d1edb42",
+      "marker": "STOPPED",
+      "number": 2,
+      "progress": true,
+      "files": 604,
+      "bytes": 1791419
+     },
+     {
+      "id": "48aac73f-e88b-4af8-9467-dd18bd548a2d",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 604,
+      "bytes": 1905025
+     },
+     {
+      "id": "e6593afc-452e-4010-971d-c6057248d3b1",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 604,
+      "bytes": 16880357
+     }
+    ]
+   },
+   "since": 0,
+   "steps": [
+    {
+     "journal": "cut",
+     "trim": true,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": null,
+     "taken": "built anew: storage: kept store not reused: redo source sequence 1882: IO: payload block checksum mismatch: block 0",
+     "after": {
+      "last": "03447bb0-c50f-4cce-a551-6ab72d1edb42",
+      "reuse": "b9f7e7be-167b-47b6-b6cd-f624404beddf",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "03447bb0-c50f-4cce-a551-6ab72d1edb42",
+        "marker": "STOPPED",
+        "number": 2,
+        "progress": true,
+        "files": 604,
+        "bytes": 1791419
+       },
+       {
+        "id": "48aac73f-e88b-4af8-9467-dd18bd548a2d",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1905025
+       },
+       {
+        "id": "b9f7e7be-167b-47b6-b6cd-f624404beddf",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 16886629
+       },
+       {
+        "id": "e6593afc-452e-4010-971d-c6057248d3b1",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 16880860
+       }
+      ]
+     }
+    },
+    {
+     "journal": "cut",
+     "trim": true,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": null,
+     "taken": "reused",
+     "after": {
+      "last": "03447bb0-c50f-4cce-a551-6ab72d1edb42",
+      "reuse": "b9f7e7be-167b-47b6-b6cd-f624404beddf",
+      "first": 1840,
+      "spaces": [
+       {
+        "id": "03447bb0-c50f-4cce-a551-6ab72d1edb42",
+        "marker": "STOPPED",
+        "number": 2,
+        "progress": true,
+        "files": 604,
+        "bytes": 1791419
+       },
+       {
+        "id": "48aac73f-e88b-4af8-9467-dd18bd548a2d",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1905025
+       },
+       {
+        "id": "b9f7e7be-167b-47b6-b6cd-f624404beddf",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 16886629
+       },
+       {
+        "id": "e6593afc-452e-4010-971d-c6057248d3b1",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 16880860
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 65,
+    "whole": 20,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

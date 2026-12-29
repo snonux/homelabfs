@@ -95,4 +95,7 @@ func TestAVolumeLastsTwelveRounds(t *testing.T) {
 	if _, err := PlanStartFiles("r", "/x", startReplay, 1, mostFiles+1, nil); err == nil {
 		t.Error("more files than a volume can carry")
 	}
+	if _, err := PlanStart("r", "/x", startTrim, startRounds+1, nil); err == nil {
+		t.Error("a round that no volume lasts for")
+	}
 }

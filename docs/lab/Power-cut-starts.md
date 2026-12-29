@@ -102,12 +102,39 @@ tools/lab/power-cut-vm.sh --vm /DIR/drive --bin /DIR/bin --run power-cut-YYYYMMD
 
 - **No real disk.** QEMU's death takes the guest's memory, as in the [power-cut test](Power-cut.md#1-what-it-can-and-cannot-show). What a disk does with a flush is the host's matter; f3's is open (E6 of `7m5`, condition 4 of `rc5`).
 - **No other file system.** ZFS keeps the order of the writes. One that reorders them can lose the evidence in a cut after `LAST` ([known](../spec/Durability/06-old-workspaces.md#not-done)).
-- Case 5 loses nothing even if each kept store is refused, for its journal is never trimmed. So read how it was taken: the verdict says `reused` or `built anew` for each round.
+- Case 5 loses nothing even if each kept store is refused, for its journal is whole at the cut and through the first start after it; only later starts trim it. So a cut of a volume that was already trimmed is not here ([o55 and rc5](Power-cut-trim-window.md) have it). Read how it was taken: the verdict says `reused` or `built anew` for each round.
 - **A small index only.** The index of 3500 files has more pages, and a sync of it takes longer.
 - **A `control_dir` on the volume's own dataset.** There a full dataset has no room for the admin socket ([what follows from it](../spec/Durability/06-old-workspaces.md#before-you-set-the-key)); no round meets it.
 - A start on a dataset that is full before it begins, and a clean stop at the quota. The first is refused by the check for room, which has [its own test](../spec/Durability/05-full-dataset.md#the-start).
 - **Whether the disk under the pool takes flushes:** the setup file says "unknown", since the pool of such a VM lies on a raw disk without a label.
+- What case 4 says of the groups that are gone is what the daemon had removed before the cut, not what was gone on the disk: some rounds had the marker `REMOVING` and every file.
 - A machine that is slower or faster moves only where the cuts fall. The times in the verdict are no measure of the product.
 
 ## 6. Result
 
+**PASS for all five cases and the counter-test**, 2026-12-27 and 29, in emulated FreeBSD 15.1 VMs with ZFS. After no cut an acknowledged command was missing, and no workspace went that had to stay. D2 and D3 are met.
+
+| Case | Run | Build | Files | Rounds that count | What it showed |
+|---|---|---|---|---|---|
+| 1 | [r8](results/20261229-power-cut-r8-vm/about.txt) | `9a9dcf469` | 200 | 12 of 12 | 6 cuts in each half of the replay; the `STARTING` workspace went and nothing else |
+| 2 | [r2](results/20261227-power-cut-r2-vm/about.txt) | `20d245378` | 300 | 12 of 12 | with the older journal the workspace stayed each time; in 7 rounds the synced index itself said why, in the others an object |
+| 3 | [r4](results/20261227-power-cut-r4-vm/about.txt) | `20d245378` | 300 | 12 of 12 | 6 cuts before `STOPPED`, 6 up to 10.3 s after it; the index said why in all 12 |
+| 4 | [r9](results/20261229-power-cut-r9-vm/about.txt) | `9a9dcf469` | 200 | 12 of 12 | 6 without a quota, 3 removals and 3 replays at the quota: 2 of those starts were refused for want of space, 1 served |
+| 5 | [r4](results/20261227-power-cut-r4-vm/about.txt) | `20d245378` | 300 | 11 of 11 | the kept store was taken 10 times and built anew once, never short of a file |
+| counter-test | [r2](results/20261227-power-cut-r2-vm/about.txt) | `20d245378` | 300 | 1 | with `sync=disabled` 10 acknowledged commands were lost, and the judge said FAIL |
+
+The code of storage, start, stop, removal and trim is the same in both builds.
+
+**Runs that do not count,** all with their evidence: [r3](results/20261227-power-cut-r3-vm/about.txt) (case 4: the tool lost the reason of a refusal, FAIL), [r5](results/20261227-power-cut-r5-vm/about.txt) (case 4: stopped by hand, no room for the admin
+socket), [r6](results/20261227-power-cut-r6-vm/about.txt) and [r7](results/20261227-power-cut-r7-vm/about.txt) (cases 1 and 4: 11 good rounds, then FAIL, as the test had used up the volume's history). r1 was a trial of the tool.
+
+**By hand:** r4 was ended by a time limit in round 11 of case 5, behind the cut. Its check after the cut was made by hand, on a clone of the snapshot from before the first start. Without that round 10 count, and the case passes too.
+
+**Found, and written down elsewhere:** the `control_dir` belongs on another dataset, and the key `remove_old_workspaces` lets the history grow
+([both](../spec/Durability/06-old-workspaces.md#before-you-set-the-key)). In case 5 round 8 the cut left a block that did not fit its checksum. Without a floor the start then builds the store anew from the whole journal; on a trimmed volume another rule
+decides ([redo of a torn block](../spec/Durability/03-reuse-trim-performance.md#redo-of-a-torn-block-storage-step-s6b-task-m65-2026-12-19)), and these runs say nothing about it.
+
+**Thin:** an index that was synced at the quota was cut and read again in one round only (r9, round 12).
+
+**The independent reviews:** [the tool](../reviews/20261227-6m5-starts.md), [its cures](../reviews/20261227-6m5-starts-2.md), [the later changes](../reviews/20261227-6m5-starts-3.md) and
+[the evidence](../reviews/20261227-6m5-starts-4.md): PASS with conditions. Its own script, without the judge, found no acknowledged command missing. The conditions are met.

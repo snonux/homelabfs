@@ -1,0 +1,28 @@
+PASS runs
+  power-cut-20261227-r6: no round, FreeBSD binary fbfdfa0b82cb
+  power-cut-20261227-r6: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r6: its state says 'window failed': a step ended the window early
+  nothing else was read: every run that began has to be given, also one that ended early
+FAIL start-1
+  a cut in the replay, before LAST
+  round 12: outcome "refused", state after 0 commands, 0 acknowledged: command 1: write f000267: NFS call 7: status 28
+  round 12: start 1 (journal: cut): command 1: write f000267: NFS call 7: status 28
+  round 1 fell in the replay, held at 16 of 301 objects, 10.4 s after the workspace came
+  round 2 fell in the replay, held at 184 of 301 objects, 18.4 s after the workspace came
+  round 3 fell in the replay, held at 69 of 301 objects, 13.5 s after the workspace came
+  round 4 fell in the replay, held at 247 of 301 objects, 11.7 s after the workspace came
+  round 5 fell in the replay, held at 112 of 301 objects, 10.0 s after the workspace came
+  round 6 fell in the replay, held at 291 of 301 objects, 12.4 s after the workspace came
+  round 7 fell in the replay, held at 160 of 301 objects, 10.6 s after the workspace came
+  round 8 fell in the replay, held at 40 of 301 objects, 7.3 s after the workspace came
+  round 9 fell in the replay, held at 208 of 301 objects, 10.7 s after the workspace came
+  round 10 fell in the replay, held at 89 of 301 objects, 11.2 s after the workspace came
+  round 11 fell in the replay, held at 257 of 301 objects, 24.5 s after the workspace came
+  round 12 fell in the replay, held at 137 of 301 objects, 11.9 s after the workspace came
+  12 rounds count, 8 needed
+  in the first half of the replay: 6 rounds, 2 needed
+  in the second half: 6 rounds, 2 needed
+FAIL start cases 1
+  power-cut-20261227-r6: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r6: its state says 'window failed': a step ended the window early
+  start-1 is FAIL

@@ -71,7 +71,7 @@ const (
 	// takes 14,336 operations and then no change any more (docs/NFS-guest-path.md, 2c5). A file
 	// takes 4 when it is made and 2 each time that all are compared, and a round compares twice:
 	// with 300 files cases 1 and 4 were full in round 12 (runs r6 and r7). mostFiles last 12 rounds.
-	startFiles, mostFiles = 200, 250
+	startFiles, mostFiles, startRounds = 200, 250, 12
 	// tailOps change files after the copy of the journal that is put back later. They make no
 	// object, so only an index can say that they were there.
 	tailOps = 4
@@ -178,8 +178,8 @@ func PlanStartFiles(run, root string, c, n, files int, before *RoundEvidence) (R
 	if c < startReplay || c > startCounter {
 		return Round{}, fmt.Errorf("powercut: start case %d", c)
 	}
-	if files > mostFiles {
-		return Round{}, fmt.Errorf("powercut: %d files would fill the volume's history before round 12, at most %d", files, mostFiles)
+	if files > mostFiles || n > startRounds {
+		return Round{}, fmt.Errorf("powercut: round %d with %d files: a volume's history lasts %d rounds with at most %d files", n, files, startRounds, mostFiles)
 	}
 	var past []Stretch
 	place := fmt.Sprintf("c%d", c)

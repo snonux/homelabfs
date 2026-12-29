@@ -185,11 +185,12 @@ func (e RoundEvidence) broke(j Job, r Result) (out []string) {
 // the round's last start, or the workspace that this one made.
 func (e RoundEvidence) brokeLast(r Result) []string {
 	found, err := e.found()
-	if err != nil || len(found) == 0 {
-		return nil // doubts says so
+	if err != nil || len(found) == 0 || len(found[len(found)-1].Spaces) == 0 {
+		return nil // nothing to compare with, and that is a hole of its own
 	}
 	before, is := found[len(found)-1], r.Start.Cut.Last
-	if _, old := before.of(is); is == before.Last || is != "" && !old {
+	starting, saw := e.seen(seenStarting)
+	if _, old := before.of(is); is == before.Last || is != "" && !old && (!saw || is == starting.Of) {
 		return nil
 	}
 	return []string{fmt.Sprintf("before the round's last start LAST named %q, and after the cut it names %q, which is neither that nor a new workspace", before.Last, is)}

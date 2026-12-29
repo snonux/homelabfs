@@ -1,0 +1,38 @@
+{
+ "count": {
+  "control.0": 77
+ },
+ "held_ms": {
+  "old": 201
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "starts"
+ },
+ "seen": [
+  {
+   "at_ms": 1798568118315,
+   "what": "found",
+   "of": "{\"last\":\"b4a83d25-65c6-4173-96f2-0502693802fa\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"03d0e3fc-8b12-4bc5-95c0-0f92e55d84cd\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":404,\"bytes\":1124165},{\"id\":\"b4a83d25-65c6-4173-96f2-0502693802fa\",\"marker\":\"STOPPED\",\"number\":8,\"progress\":true,\"files\":404,\"bytes\":2138486}]}"
+  },
+  {
+   "at_ms": 1798568119980,
+   "what": "starting",
+   "of": "69648d2c-5989-41b8-bd26-d1cdbeb5a68f"
+  },
+  {
+   "at_ms": 1798568122810,
+   "what": "held",
+   "of": "43 of 201 objects"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798568123091,
+ "errors": null
+}

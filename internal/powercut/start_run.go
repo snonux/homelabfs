@@ -28,8 +28,10 @@ const (
 	startTries = 6
 	// settled is how long a daemon that got SIGSTOP may take until its last system call is over.
 	settled = 50 * time.Millisecond
-	// startPace is between two commands: the more there are, the longer each later start.
-	startPace = 20 * time.Millisecond
+	// startPace is between two commands: the more there are, the longer each later start, and the
+	// more of the volume's history is used (mostFiles). At 20 ms case 2 was full in round 10 on a
+	// fast machine; the emulated VMs took 100 ms and more for one command anyway.
+	startPace = 100 * time.Millisecond
 	// pointWait ends a wait for something that never comes, startReady a start that does not end, and
 	// startHold a round that does not come to its point. They are no times at which anything is cut:
 	// an emulated VM takes a minute and more for what a real one does in seconds.
