@@ -48,6 +48,7 @@ import (
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/snapshot"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 	"git.buetow.org/homelabfs/internal/snapshot/restore"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -463,6 +464,8 @@ type evidenceSet struct {
 	streams []record.OriginStream
 	// predecessor of the set's checkpoint
 	predecessor *record.ClosureCheckpoint
+	book        func(m int) []barrier.Entry // of daemon m; nil: of the daemon in this process
+	signer      ed25519.PrivateKey          // of the manifest; nil: a new one
 }
 
 func (e *evidenceCluster) set(id byte) *evidenceSet {
@@ -623,15 +626,23 @@ type evidenceRecords struct {
 	acks                []snapshot.HoldAck
 }
 
+func (s *evidenceSet) bookOf(m int) []barrier.Entry {
+	s.e.t.Helper()
+	if s.book != nil {
+		return s.book(m)
+	}
+	entries, err := s.e.serves[m].snapshot.book.Entries(s.e.t.Context())
+	if err != nil {
+		s.e.t.Fatal(err)
+	}
+	return entries
+}
+
 // records reads them from the book of daemon m.
 func (s *evidenceSet) records(m int) (r evidenceRecords) {
 	t := s.e.t
 	t.Helper()
-	entries, err := s.e.serves[m].snapshot.book.Entries(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, x := range entries {
+	for _, x := range s.bookOf(m) {
 		switch x.Kind {
 		case snapshot.BarrierKind:
 			b, err := snapshot.DecodeBarrier(x.Body)
@@ -661,6 +672,17 @@ func (s *evidenceSet) records(m int) (r evidenceRecords) {
 // whole closure, as after the loss of all nodes. The manifest claims what the
 // records of daemon m say; its signer is a key of this test.
 func (s *evidenceSet) restored(m int) (string, restore.Result, error) {
+	s.e.t.Helper()
+	target, in, err := s.received(m)
+	if err != nil {
+		return target, restore.Result{}, err
+	}
+	out, err := restore.Validate(s.e.t.Context(), in)
+	return target, out, err
+}
+
+// received is what restored validates.
+func (s *evidenceSet) received(m int) (string, restore.Input, error) {
 	t := s.e.t
 	t.Helper()
 	r, target := s.records(m), t.TempDir()
@@ -700,12 +722,11 @@ func (s *evidenceSet) restored(m int) (string, restore.Result, error) {
 	if r.cut.Checkpoint != nil {
 		c, err := s.checkpoint(target, *r.cut.Checkpoint)
 		if err != nil {
-			return target, restore.Result{}, err
+			return target, in, err
 		}
 		in.Checkpoint = c.Object
 	}
-	out, err := restore.Validate(t.Context(), in)
-	return target, out, err
+	return target, in, nil
 }
 
 func openRoot(t *testing.T, dir string) *vfs.OS {
@@ -723,10 +744,13 @@ func (s *evidenceSet) seal(in *restore.Input, stored []snapshot.StorageEntry) {
 	t := s.e.t
 	t.Helper()
 	hash := func(b []byte) string { d := sha256.Sum256(b); return hex.EncodeToString(d[:]) }
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	key, err := s.signer, error(nil)
+	if key == nil {
+		if _, key, err = ed25519.GenerateKey(rand.Reader); err != nil {
+			t.Fatal(err)
+		}
 	}
+	pub := key.Public().(ed25519.PublicKey)
 	m := snapshot.RecoverySet{Schema: snapshot.RecoverySetSchema, Set: s.id.String(), AllowlistSHA256: hash(in.Allowlist), PlanSHA256: s.e.allow.PlanSHA256, Storage: stored, Sections: map[string]json.RawMessage{},
 		Coordination: snapshot.Coordination{Revision: "1", Format: "test/1", SHA256: hash(in.Coordination), Length: strconv.Itoa(len(in.Coordination))}}
 	for _, name := range snapshot.ManifestSections {
