@@ -340,6 +340,8 @@ func memoryHolder(a record.NormalAuthority, origin record.UUID) record.Launch {
 // is positively gone. The refusal for a holder that lives asks for its seal and warns of
 // ending it (O2 of the review of r15 slice 4d-4e): what it holds is in RAM, and if the
 // journal ends in a frame that was cut off, nothing else shows whether A acted on it.
+// The old A is no such holder (C61): it acts on nothing that is not in its own journal,
+// so behind the stop of a takeover it may be ended, and nothing could seal it.
 func (c *lineage) covered(in RecoverInput) error {
 	for _, node := range c.authority.Admitted {
 		if c.copied(in, node) {
@@ -354,7 +356,11 @@ func (c *lineage) covered(in RecoverInput) error {
 			}
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}
-		if m := memoryHolder(c.authority, node); !slices.Contains(in.Gone, m) {
+		m := memoryHolder(c.authority, node)
+		if m == c.authority.Sequencer && !slices.Contains(in.Gone, m) {
+			return fmt.Errorf("%w: launch %x of node %x, the old A, may still hold choices of origin %x. There is no seal of it: what it acted on is in its own journal. Once a takeover has stopped it, not before, start that node again; the launch is then handed in as ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
+		}
+		if !slices.Contains(in.Gone, m) {
 			return fmt.Errorf("%w: launch %x of node %x may still hold choices that the journal of origin %x lost: seal it, do not stop it. Ending it can lose the only copy of an end of that journal that was cut off, and the volume then stays refused for good; only a launch that has ended already is handed in as ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
 		}
 	}
