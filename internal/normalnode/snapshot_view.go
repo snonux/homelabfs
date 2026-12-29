@@ -70,7 +70,8 @@ type SnapshotCut struct {
 }
 
 // SnapshotCut reads the cut for the install generation. The barrier's hold
-// must be in place and A's Machine drained; otherwise it fails.
+// must be in place, otherwise it fails. While A's Machine still has work, it waits
+// as long as ctx lives.
 func (r *Replication) SnapshotCut(ctx context.Context, generation uint64, id record.UUID) (SnapshotCut, error) {
 	out, own, err := r.SnapshotGate(generation).cut(ctx, id)
 	if err != nil {
