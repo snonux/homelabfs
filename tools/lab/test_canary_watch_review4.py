@@ -148,8 +148,13 @@ esac
     def test_no_proof_for_long_and_then_one_signal(self):
         self.tries()
         time.sleep(6)
+        # It speaks again at its twelfth try. A machine where a program starts slowly needs more than
+        # half a second for one try, so the tries are waited for, not a time.
+        until = time.time() + 60
+        while self.said().count('NO SIGUSR1 was sent') < 2 and time.time() < until:
+            time.sleep(0.2)
+        self.assertRegex(self.said(), r'NO SIGUSR1 was sent: .*\(try 12\)', 'it went on in silence')
         self.assertEqual((self.log().count('USR1'), self.log().count('QUIT')), (0, 0))
-        self.assertGreaterEqual(self.said().count('NO SIGUSR1 was sent'), 2, 'it went on in silence')
         self.assertFalse((self.vol / 'life-1/deadman.fired').exists())
         (self.r.fake / 'no-proof').unlink()
         self.assertIsNotNone(self.failed_within(5))
