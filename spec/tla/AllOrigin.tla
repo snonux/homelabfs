@@ -6,17 +6,23 @@ CONSTANTS MaxOps, Scenario, OwnerOrigin, ThirdOrigin, LossNode, DiskNode,
 (* RC06: PairA is the prospective A' ("atomic" keeps the dz3 abstraction in
    which B and C both receive the selected graph inside Activate and serve at
    once); After is the post-activation epilogue. Transition "reboot" is a cold
-   boot of every node, "partner" is B loss under a continuous A. *)
+   boot of every node, "partner" is B loss under a continuous A. "unstaged"
+   and "unstaged2" are X restarts under a continuous A (one or two) with a
+   launch-exact route for a grant that never reached X's disk; there DiskNode
+   "X" sets X's disk back unnoticed instead of losing it. *)
 ASSUME /\ MaxOps \in {2,3}
        /\ Scenario \in {"overwrite","append","create","rename","truncate","chmod","transaction"}
-       /\ Transition \in {"none","crash","handoff","reboot","partner"}
+       /\ Transition \in {"none","crash","handoff","reboot","partner","unstaged","unstaged2"}
        /\ PairA \in {"atomic","B","C"}
        /\ After \in {"none","return","loss"}
        /\ (Transition="reboot" => LossNode="none" /\ DiskNode="none")
        /\ (Transition="partner" => LossNode="B" /\ DiskNode="none" /\ OwnerOrigin /\ PairA="atomic" /\ After="none")
+       /\ (Transition \in {"unstaged","unstaged2"} => LossNode="X" /\ DiskNode \in {"none","X"} /\ MaxOps=2
+              /\ ~OwnerOrigin /\ ~ThirdOrigin /\ PairA="atomic" /\ After="none")
+       /\ (Seed="granted" => Transition \in {"unstaged","unstaged2"})
        /\ (After="return" => Transition="crash" /\ LossNode="A")
        /\ (After="loss" => Transition \in {"crash","reboot"})
-       /\ Seed \in {"fresh","published","replied","pending","decline","staged","result"}
+       /\ Seed \in {"fresh","published","replied","pending","decline","staged","result","granted"}
        /\ (Seed#"fresh" => MaxOps=2 /\ ~OwnerOrigin /\ ~ThirdOrigin /\ Scenario="overwrite")
        /\ LossNode \in {"none","A","B","C","X"}
        /\ DiskNode \in {"none","A","B","C","X"}
@@ -58,9 +64,9 @@ Outcome(i,v) ==
 Seeded == Seed#"fresh"
 SeedVisible == IF Seed \in {"published","replied"} THEN 2 ELSE 1
 SeedSelected == IF Seed \in {"published","replied","result"} THEN 2 ELSE 1
-SeedPhase(i) == IF i=1 THEN 3 ELSE CASE Seed="staged" -> 1
+SeedPhase(i) == IF i=1 THEN 3 ELSE CASE Seed="staged" -> 1 [] Seed="granted" -> 0
                 [] Seed \in {"pending","decline"} -> 2 [] OTHER -> 3
-SeedChoice(i) == IF i=1 THEN "commit" ELSE CASE Seed="staged" -> "none"
+SeedChoice(i) == IF i=1 THEN "commit" ELSE CASE Seed \in {"staged","granted"} -> "none"
                  [] Seed="decline" -> "decline" [] OTHER -> "commit"
 RECURSIVE SeedView(_)
 SeedView(k) == IF k=0 THEN Initial ELSE Outcome(k,SeedView(k-1)).after
@@ -73,7 +79,7 @@ VARIABLES grant, base, plan, status, choice, disk, ram,
           activated, dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply, readCut,
           readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK,
           partner, held, serving, ret, divergent, bootOrder, gen, regGen, lostOps,
-          idRefused, marker, extOK
+          idRefused, marker, extOK, rt
 (* RC06 state. partner: current owner-origin memory node. held: prospective
    pair members that durably hold the complete selected graph. serving: the
    node whose applied tree answers reads. ret: returning former A. divergent:
@@ -89,7 +95,7 @@ vars == <<grant, base, plan, status, choice, disk, ram,
         known, inc, pin, ramLost, diskLost, lossCut, lossSelected,
         originFenced, transition, excluded, reports, archive, frontier, projection,
         activated, dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply, readCut,
-        readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK>> \o extVars
+        readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK>> \o extVars \o <<rt>>
 
 
 (* The owner-origin memory partner is a variable only so that the partner
@@ -204,6 +210,9 @@ Init == /\ grant = (IF Seeded THEN ([i \in Ops |-> i]) ELSE ([i \in Ops |-> 0]))
         /\ idRefused = FALSE
         /\ marker = FALSE
         /\ extOK = TRUE
+        /\ rt = [launch |-> [i \in Ops |-> 0], from |-> [i \in Ops |-> 0], says |-> [i \in Ops |-> "none"], level |-> [i \in Ops |-> 0],
+                 frag |-> [i \in Ops |-> 0], by |-> [i \in Ops |-> 0], got |-> [i \in Ops |-> {}],
+                 ack |-> [i \in Ops |-> 0], phase |-> 0, rep |-> [i \in Ops |-> 0], unres |-> {}, inst |-> 0, ok |-> TRUE, seen |-> FALSE]
 
 Grant(i) ==
     /\ (OldActive /\ OwnerRunning) = TRUE
@@ -883,7 +892,203 @@ OldRequest(i) ==
         recoveryOK, partner, held, serving, ret, divergent, bootOrder, gen, regGen,
         lostOps, marker>>
 
-Next == \/ \E i \in Ops: Grant(i) \/ Stage(i) \/ Emit(i) \/ Deliver(i)
+(* ---- X restart with an unstaged grant (Transition "unstaged", "unstaged2") --
+   The dz3 actions RestartOrigin and ReconcileOrigin do not tell launches
+   apart and refuse a grant that is not on X's disk. These profiles replace
+   X's own steps by launch-exact ones. Launch k of X is the one with inc=k.
+   rt.launch: launch a grant was issued to. rt.from, rt.level,
+   rt.says: launch, level and choice of X's message in flight about a slot
+   (sent stays the highest level ever asserted). rt.frag, rt.by: launch that made
+   the fragment, the choice. rt.got: choices A ever retained. rt.phase:
+   0 none, 1 reported, 2 sealed, 3 installed. rt.rep: disk levels the
+   reconciling launch works from, its report plus its own later frames; the
+   real disk is never consulted again. rt.unres: the seal's Unresolved.
+   rt.inst: newest installed launch. rt.ack:
+   under "unexcluded", the acceptances the old launch still holds. rt.ok: no DECLINE contradicted a durable
+   COMMIT. rt.seen: witness-only fact. *)
+Route == Transition \in {"unstaged","unstaged2"}
+LastLaunch == IF Transition="unstaged2" THEN 2 ELSE 1
+XOps == {i \in Granted: Origin(i)="X"}
+(* A lost launch may go on writing until it is positively excluded; under the
+   mutation "unexcluded" it does so beside its successor. *)
+Lingers(z) == ~originFenced /\ rt.inst>=z /\ (IF up["X"] THEN z+1=inc["X"] ELSE z=inc["X"])
+Lives(z) == (up["X"] /\ "X" \in eligible /\ z=inc["X"]) \/ Lingers(z)
+(* Revocation at A is part of the exclusion: from then on A refuses whatever
+   an older launch sent, whenever it arrives. *)
+Revoked(z) == IF up["X"] THEN z+1<inc["X"] \/ (z<inc["X"] /\ originFenced)
+              ELSE z<inc["X"] \/ originFenced
+(* A's own statements against the report. A PREPARED acceptance (ram=1) states
+   nothing about X's disk; a CHOICE or RESULT acceptance does. *)
+LedgerAgrees == \A i \in XOps: ram[i]>=2 => rt.rep[i]>=ram[i]
+XWrite(i,level,said,says) ==
+    /\ disk' = [disk EXCEPT !["X"][i]=Max2(@,level)]
+    /\ sent' = [sent EXCEPT ![i]=Max2(@,said)]
+    /\ choice' = (IF says="none" THEN choice ELSE [choice EXCEPT ![i]=says])
+    /\ status' = (IF says="decline" THEN [status EXCEPT ![i]="NO_EFFECT"] ELSE status)
+    /\ UNCHANGED <<grant, base, plan, ram, emitted, learned, stamp, selected, visible,
+        view, backing, backingView, replied, acked, mapClosed, up, eligible, known, inc,
+        pin, ramLost, diskLost, lossCut, lossSelected, originFenced, transition,
+        excluded, reports, archive, frontier, projection, activated, dependencyReady,
+        retrySeen, conflictSeen, lateAck, readBeforeApply, readCut, readOnNewOwner,
+        readOK, publishOK, selectionOK, recoveryOK>>
+    /\ UNCHANGED extVars
+(* Steps for a grant of the launch's own lifetime. *)
+XOwn(i,z) == i \in XOps /\ Lives(z) /\ rt.launch[i]=z
+XCandidate(i,z) == (* the prepare is sent before the fragment is synced *)
+    /\ (XOwn(i,z) /\ disk["X"][i]=0 /\ rt.level[i]=0) = TRUE
+    /\ XWrite(i,0,1,"none")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=1]
+XStage(i,z) ==
+    /\ (XOwn(i,z) /\ disk["X"][i]=0) = TRUE
+    /\ XWrite(i,1,1,"none")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=1, !.frag[i]=z]
+XCommit(i,z) ==
+    /\ (XOwn(i,z) /\ disk["X"][i]=1 /\ choice[i]="none") = TRUE
+    /\ (IF Lingers(z) THEN (IF up["X"] THEN rt.ack[i] ELSE learned[i])>=1
+        ELSE learned[i]>=1 /\ Matching(i)) = TRUE
+    /\ XWrite(i,2,2,"commit")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=2, !.says[i]="commit", !.by[i]=z]
+XDecline(i,z) ==
+    /\ (XOwn(i,z) /\ disk["X"][i]=1 /\ choice[i]="none") = TRUE
+    /\ XWrite(i,2,2,"decline")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=2, !.says[i]="decline", !.by[i]=z]
+(* Steps of a successor for a grant of an older lifetime: only one that the
+   seal lists as unresolved, only after its own report is in the stream. It
+   makes the missing fragment from A's exact grant bytes, then the DECLINE. *)
+XOld(i,z) == i \in XOps /\ Lives(z) /\ rt.launch[i]<z /\ rt.phase=3 /\ i \in rt.unres
+(* A mutation has to fail on the new route, not on the staged one. *)
+Restaged(i) == Bug="none" \/ rt.frag[i]>rt.launch[i]
+XRestage(i,z) ==
+    /\ (XOld(i,z) /\ rt.rep[i]=0) = TRUE
+    /\ XWrite(i,1,1,"none")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=1, !.says[i]="none", !.frag[i]=z, !.rep[i]=1,
+              !.seen=@ \/ (Witness="unstaged-accepted" /\ ram[i]=1)]
+XOldDecline(i,z) ==
+    /\ (XOld(i,z) /\ rt.rep[i]=1 /\ Restaged(i)) = TRUE
+    /\ XWrite(i,2,2,"decline")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=2, !.says[i]="decline", !.by[i]=z, !.rep[i]=2,
+              !.ok=@ /\ (choice[i]#"commit" \/ (diskLost /\ rt.got[i]={}))]
+(* Mutation "successor-commit": the successor chooses for an old lifetime. *)
+XOldCommit(i,z) ==
+    /\ (Bug="successor-commit" /\ XOld(i,z) /\ rt.rep[i]=1 /\ Restaged(i) /\ learned[i]>=1 /\ Matching(i)) = TRUE
+    /\ XWrite(i,2,2,"commit")
+    /\ rt' = [rt EXCEPT !.from[i]=z, !.level[i]=2, !.says[i]="commit", !.by[i]=z, !.rep[i]=2]
+XRetain(i,l) ==
+    /\ (Origin(i)#"X" \/ (l<=rt.level[i] /\ (~Revoked(rt.from[i]) \/ Bug="late-message"))) = TRUE
+    /\ Retain(i,l)
+    /\ rt' = (IF Origin(i)="X" /\ l>=2 THEN [rt EXCEPT !.got[i]=@ \cup {rt.says[i]}] ELSE rt)
+(* X's disk is set back, or loses its synced end, and does not say so. It shows
+   when the stream is next opened, so only after the old launch is excluded. *)
+SetBack ==
+    /\ (DiskNode="X" /\ ~diskLost /\ ~up["X"] /\ originFenced) = TRUE
+    /\ \E i \in XOps: \E level \in 0..2:
+         /\ (level<disk["X"][i]) = TRUE
+         /\ disk' = [disk EXCEPT !["X"][i]=level]
+    /\ diskLost' = TRUE
+    /\ UNCHANGED <<grant, base, plan, status, choice, ram, sent, emitted, learned, stamp,
+        selected, visible, view, backing, backingView, replied, acked, mapClosed, up,
+        eligible, known, inc, pin, ramLost, lossCut, lossSelected, originFenced,
+        transition, excluded, reports, archive, frontier, projection, activated,
+        dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply, readCut,
+        readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK, rt>>
+    /\ UNCHANGED extVars
+XRestart ==
+    /\ (~up["X"] /\ "X" \in known /\ inc["X"]<LastLaunch) = TRUE
+    /\ (OldActive /\ OwnerRunning /\ (originFenced \/ Bug="unexcluded")) = TRUE
+    /\ up' = [up EXCEPT !["X"]=TRUE]
+    /\ inc' = [inc EXCEPT !["X"]=@+1]
+    /\ rt' = [rt EXCEPT !.phase=0, !.rep=[i \in Ops |-> 0], !.unres={},
+              !.ack=IF Bug="unexcluded" THEN learned ELSE @]
+    /\ UNCHANGED <<grant, base, plan, status, choice, disk, ram, sent, emitted, learned,
+        stamp, selected, visible, view, backing, backingView, replied, acked, mapClosed,
+        eligible, known, pin, ramLost, diskLost, lossCut, lossSelected, originFenced,
+        transition, excluded, reports, archive, frontier, projection, activated,
+        dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply, readCut,
+        readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK>>
+    /\ UNCHANGED extVars
+(* The verified report, held in memory. Mutation "hidden-choice" shows a disk
+   without the choices that are on it. *)
+XReport ==
+    /\ (up["X"] /\ "X" \notin eligible /\ rt.phase=0) = TRUE
+    /\ rt' = [rt EXCEPT !.phase=1, !.rep=[i \in Ops |-> IF i \notin XOps THEN 0
+                 ELSE IF Bug="hidden-choice" /\ disk["X"][i]>=2 THEN 0 ELSE disk["X"][i]]]
+    /\ UNCHANGED <<grant, base, plan, status, choice, disk, ram, sent, emitted, learned,
+        stamp, selected, visible, view, backing, backingView, replied, acked, mapClosed,
+        up, eligible, known, inc, pin, ramLost, diskLost, lossCut, lossSelected,
+        originFenced, transition, excluded, reports, archive, frontier, projection,
+        activated, dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply,
+        readCut, readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK>>
+    /\ UNCHANGED extVars
+(* A's seal. A report below A's own statement is QUARANTINED: no step here.
+   Mutation "short-seal" drops that comparison. *)
+XSeal ==
+    /\ (rt.phase=1 /\ OldActive /\ OwnerRunning /\ (LedgerAgrees \/ Bug="short-seal")) = TRUE
+    /\ rt' = [rt EXCEPT !.phase=2, !.unres={i \in XOps: rt.rep[i]<2}]
+    /\ UNCHANGED <<grant, base, plan, status, choice, disk, ram, sent, emitted, learned,
+        stamp, selected, visible, view, backing, backingView, replied, acked, mapClosed,
+        up, eligible, known, inc, pin, ramLost, diskLost, lossCut, lossSelected,
+        originFenced, transition, excluded, reports, archive, frontier, projection,
+        activated, dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply,
+        readCut, readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK>>
+    /\ UNCHANGED extVars
+(* INSTALLING: the report is appended, the new launch is pinned, acceptances
+   of the old one are void, and what the disk holds is sent again. Under
+   "late-message" the old launch's message stays the one in flight. *)
+XInstall ==
+    /\ (rt.phase=2 /\ up["X"] /\ OldActive /\ OwnerRunning) = TRUE
+    /\ eligible' = eligible \cup {"X"}
+    /\ known' = known \ {"X"}
+    /\ pin' = [pin EXCEPT !["X"]=inc["X"]]
+    /\ learned' = [i \in Ops |-> IF Origin(i)="X" THEN 0 ELSE learned[i]]
+    /\ rt' = [rt EXCEPT !.phase=3, !.inst=inc["X"],
+              !.from=[i \in Ops |-> IF i \in XOps /\ Bug#"late-message" THEN inc["X"] ELSE @[i]],
+              !.level=[i \in Ops |-> IF i \in XOps /\ Bug#"late-message" THEN rt.rep[i] ELSE @[i]],
+              !.says=[i \in Ops |-> IF i \in XOps /\ rt.rep[i]<2 /\ Bug#"late-message" THEN "none" ELSE @[i]]]
+    /\ UNCHANGED <<grant, base, plan, status, choice, disk, ram, sent, emitted, stamp,
+        selected, visible, view, backing, backingView, replied, acked, mapClosed, up,
+        inc, ramLost, diskLost, lossCut, lossSelected, originFenced, transition,
+        excluded, reports, archive, frontier, projection, activated, dependencyReady,
+        retrySeen, conflictSeen, lateAck, readBeforeApply, readCut, readOnNewOwner,
+        readOK, publishOK, selectionOK, recoveryOK>>
+    /\ UNCHANGED extVars
+(* The first successor is lost too, at any of its steps. *)
+XLoseAgain ==
+    /\ (up["X"] /\ inc["X"]>0 /\ inc["X"]<LastLaunch) = TRUE
+    /\ up' = [up EXCEPT !["X"]=FALSE]
+    /\ eligible' = eligible \ {"X"}
+    /\ originFenced' = FALSE
+    /\ rt' = [rt EXCEPT !.seen=@ \/ (Witness="unstaged-before" /\ rt.phase=3 /\
+              \E i \in rt.unres: rt.launch[i]=0 /\ rt.rep[i]=0)]
+    /\ UNCHANGED <<grant, base, plan, status, choice, disk, ram, sent, emitted, learned,
+        stamp, selected, visible, view, backing, backingView, replied, acked, mapClosed,
+        known, inc, pin, ramLost, diskLost, lossCut, lossSelected, transition, excluded,
+        reports, archive, frontier, projection, activated, dependencyReady, retrySeen,
+        conflictSeen, lateAck, readBeforeApply, readCut, readOnNewOwner, readOK,
+        publishOK, selectionOK, recoveryOK>>
+    /\ UNCHANGED extVars
+RouteNext ==
+    \/ \E i \in Ops: \/ Grant(i) /\ rt' = [rt EXCEPT !.launch[i]=IF Origin(i)="X" THEN inc["X"] ELSE 0]
+                     \/ Origin(i)#"X" /\ (Stage(i) \/ Commit(i) \/ Decline(i)) /\ UNCHANGED rt
+                     \/ (Emit(i) \/ Deliver(i) \/ Select(i) \/ Reply(i)) /\ UNCHANGED rt
+                     \/ Result(i) /\ (Origin(i)#"X" \/ rt.launch[i]=inc["X"] \/ rt.rep[i]>=2)
+                          /\ rt' = (IF Origin(i)="X" THEN [rt EXCEPT !.from[i]=inc["X"], !.level[i]=3] ELSE rt)
+                     \/ \E l \in 1..3: XRetain(i,l)
+                     \/ \E z \in 0..LastLaunch: \/ XCandidate(i,z) \/ XStage(i,z) \/ XCommit(i,z)
+                                                \/ XDecline(i,z) \/ XRestage(i,z)
+                                                \/ XOldDecline(i,z) \/ XOldCommit(i,z)
+    \/ (\E n \in Nodes: Apply(n) \/ LearnLoss(n)) /\ UNCHANGED rt
+    \/ (\E i \in Ops, n \in Nodes: AsyncPersist(i,n)) /\ UNCHANGED rt
+    \/ (\E d \in Domains: ViewBarrier(d) \/ Read(d)) /\ UNCHANGED rt
+    \/ (Publish \/ CloseWritableMap \/ LoseRAM \/ FenceOrigin) /\ UNCHANGED rt
+    \/ SetBack \/ XRestart \/ XReport \/ XSeal \/ XInstall \/ XLoseAgain
+(* A never holds a choice X's history does not have, a DECLINE never overrides
+   a durable COMMIT, and only a grant's own launch COMMITs it. *)
+RouteSafety == /\ rt.ok
+               /\ \A i \in Ops: /\ rt.got[i] \subseteq {choice[i]}
+                                /\ (choice[i]="commit" => rt.by[i]=rt.launch[i])
+
+BaseNext ==
+        \/ \E i \in Ops: Grant(i) \/ Stage(i) \/ Emit(i) \/ Deliver(i)
                   \/ Commit(i) \/ Decline(i) \/ Select(i) \/ Result(i) \/ Reply(i)
                   \/ \E l \in 1..3: Retain(i,l)
         \/ \E n \in Nodes: Apply(n) \/ LearnLoss(n) \/ Exclude(n) \/ Report(n) \/ SaveRAM(n) \/ RecoverReporter(n)
@@ -896,6 +1101,7 @@ Next == \/ \E i \in Ops: Grant(i) \/ Stage(i) \/ Emit(i) \/ Deliver(i)
         \/ CatchUpReturn \/ Failback \/ AcceptLoss \/ RestoreRegistry
         \/ \E n \in Nodes: Materialize(n)
         \/ \E i \in Ops: OldRequest(i)
+Next == IF Route THEN RouteNext ELSE BaseNext /\ UNCHANGED rt
 Spec == Init /\ [][Next]_vars
 (* RC06 safety. Only an accept-loss generation may exclude slots and an
    excluded slot is never selected (AcceptLoss leaves its choice untouched);
@@ -916,6 +1122,7 @@ Safety == /\ selectionOK /\ publishOK /\ readOK /\ recoveryOK
           /\ \A n \in Nodes: backing[n]<=Len(selected)
           /\ \A i \in replied \ lostOps: i \in Range(selected) /\ grant[i]<=visible /\ ResultCorrect(i)
           /\ ExtSafety
+          /\ RouteSafety
           /\ \A i \in Granted: base[i]=grant[i]-1
           /\ \A i,j \in Granted: i=j \/ grant[i]#grant[j]
 (* Reachability checks are expected WitnessAbsent failures, never safety proofs. *)
@@ -941,6 +1148,10 @@ WitnessReached ==
       [] Witness="return" -> ret="replica" /\ ALostRAM /\ divergent#{} /\ readOnNewOwner /\ backing["A"]=Len(selected)
       [] Witness="reboot" -> activated /\ Transition="reboot" /\ Len(bootOrder)=4 /\ bootOrder[4]="A" /\ readOnNewOwner /\ visible=MaxOps
       [] Witness="loss" -> gen=1 /\ lostOps#{} /\ regGen=0 /\ idRefused /\ readOnNewOwner
+      [] Witness \in {"unstaged","unstaged-accepted"} -> visible=MaxOps /\ (Witness="unstaged-accepted" => rt.seen) /\ \E i \in Ops: rt.launch[i]=0 /\ rt.frag[i]=1 /\ rt.by[i]=1 /\ choice[i]="decline" /\ status[i]="NO_EFFECT" /\ i \in replied
+      [] Witness="unstaged-between" -> visible=MaxOps /\ \E i \in Ops: rt.launch[i]=0 /\ rt.frag[i]=1 /\ rt.by[i]=2 /\ choice[i]="decline" /\ i \in replied
+      [] Witness="unstaged-before" -> visible=MaxOps /\ rt.seen /\ \E i \in Ops: rt.launch[i]=0 /\ rt.frag[i]=2 /\ rt.by[i]=2 /\ choice[i]="decline" /\ i \in replied
+      [] Witness="unstaged-short" -> diskLost /\ rt.phase=1 /\ ~LedgerAgrees /\ \E i \in XOps: rt.rep[i]=0 /\ choice[i]="commit" /\ ram[i]=2
       [] OTHER -> FALSE
 WitnessAbsent == ~WitnessReached
 =====================================================================
