@@ -211,8 +211,9 @@ def probe_restart(c):
         begins_with(c, uid, first_confirmed(c, uid))
     c.want('it is the same pod', c.lab.pod(POD)['metadata']['uid'] == uid)
     c.same('over the kill', W1, c.rwo_a, before)
-    states, log = c.supervisor_states(W1, c.rwo_a, seen), c.lab.log_since(host, c.rwo_a, size)
-    c.want('it served on, with no other start', states[-1] == 'serving' and states.count('starting') == 1 and 'refusing' not in states, states)
+    lines = c.lab.supervisor(host, c.rwo_a)[seen:]
+    states, started = [x['supervisor'] for x in lines], {x['pid'] for x in lines if x.get('pid')}
+    c.want('it served on, with no other start', states[-1] == 'serving' and len(started) == 1 and 'refusing' not in states, f'{states}, started {started}')
     finish(c, uid, boot)
 
 
