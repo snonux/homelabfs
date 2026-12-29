@@ -3,6 +3,7 @@ package takeover
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -222,5 +223,50 @@ func TestQuestionToAnotherNode(t *testing.T) {
 		if !c.line.shut {
 			t.Errorf("%s: the session stays open", what)
 		}
+	}
+}
+
+// An emergency that may have come and gone is no wait: no later look says more. A command is refused by that name, and an attempt
+// that has stopped nodes ends by it.
+func TestAChangedEmergencyIsNoWait(t *testing.T) {
+	changed := fmt.Errorf("%w: revision 3", ErrEmergencyChanged)
+	w := newWorld(t)
+	s := w.atC()
+	s.emergency = changed
+	_, err := s.Start(t.Context(), w.command())
+	if !slices.Equal(names(err), []string{BlockEmergencyChanged}) {
+		t.Fatal(err)
+	}
+	safeAdvice(t, err)
+	s.emergency = nil
+	a := s.start(w.command())
+	w.nodes[id(nodeB)].onAsk = func(participant.Request) { s.emergency = changed }
+	if got := s.run(a); got != BlockEmergencyChanged || s.clock.waits != 0 {
+		t.Fatal(got, s.clock.waits)
+	}
+	// What the other node says by that name is known here.
+	if f := (Facts{Blocks: []Line{{Name: BlockEmergencyChanged}}}).bounded(); f.Blocks[0].Name != BlockEmergencyChanged {
+		t.Fatalf("%+v", f.Blocks)
+	}
+}
+
+// The launches of a node come in the order of a message, each once, and too many are a block. Of a damaged attempt log at
+// the other node the operator hears which directory to move there.
+func TestFactsWithLaunches(t *testing.T) {
+	f := Facts{By: launch(nodeC, lifeC), Registry: 1, Launches: []record.Launch{launch(nodeC, 9), launch(nodeA, 77), launch(nodeC, 9), launch(nodeC, 8)}}
+	got, err := factsOf(f.Message(id(1)))
+	if want := []record.Launch{launch(nodeA, 77), launch(nodeC, 8), launch(nodeC, 9)}; err != nil || !slices.Equal(got.Launches, want) || len(got.Blocks) != 0 {
+		t.Fatal(got.Launches, got.Blocks, err)
+	}
+	for i := range record.MaxFactsLaunches - 2 {
+		f.Launches = append(f.Launches, record.Launch{Node: id(nodeB), Incarnation: record.UUID{1, byte(i >> 8), byte(i), 15: 1}})
+	}
+	if got = f.bounded(); len(got.Launches) != record.MaxFactsLaunches || len(got.Blocks) != 1 || got.Blocks[0].Name != BlockLaunches {
+		t.Fatal(len(got.Launches), got.Blocks)
+	}
+	const dir = "transition-v1/x/attempts/y"
+	b := Facts{Blocks: []Line{{Name: BlockAttemptLog, Reason: dir}}}.bounded().Blocks[0]
+	if b.Name != BlockAttemptLog || b.Reason != dir || !strings.Contains(b.Needs, "at that node") || !strings.Contains(b.Needs, RestartCost) {
+		t.Fatal(b)
 	}
 }

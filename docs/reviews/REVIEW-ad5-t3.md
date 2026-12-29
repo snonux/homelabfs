@@ -177,6 +177,19 @@ Independent safety review of the commits of T9c and T9d up to a665fc46 against `
 | 25 | A held node says a closed floor only after its next try to install | low | before 9f |
 | 26 | Eight comments name part 13 for text that is in part 18 | trivial | next change |
 
+**Done** (2026-12-29; none of it was cured by 9e or 9c-2 before). The names below in the text of a finding are those of the review; a test that held the faulty behaviour was turned round.
+
+| | What was done | Commit | Test |
+|---|---|---|---|
+| 19 | cured as proposed: `Store.Takes` says failed, closed and full, and the facts ask it | `5cf880ba` | `TestReviewT9cAFailedStoreBehindAnAnswerIsABlock`, `TestStoreIsBounded` |
+| 20 | cured as proposed: only a look that begins sets `stop` | `5cf880ba` | `TestReviewT9cABusyQuestionLeavesTheStopOfTheLook` |
+| 21 | cured as proposed: `NEEDS_OPERATOR(emergency-changed)`, with its cost in the text. The plan still calls it `EMERGENCY` | `6620ac8d` | `TestReviewT9cAChangedRegistryIsAClassOfItsOwn`, `TestAnEmergencyLookThatFailedIsNoEmergency` |
+| 22 | cured as proposed: a command waits 10 s for the files, and the next one is told that they are still being read | `4145cb9b` | `TestReviewT9dAnOpeningThatHangsHoldsNoCommand` |
+| 23 | cured, each key singly: one right too many, or an etcd without access control, is `DAEMON_MAY_WRITE_ETCD`. Asked with each command, not at the start | `4145cb9b` | `TestTheDaemonsUserHasNoRightToWrite`, `TestCheckWritesNothingAsksEtcd` |
+| 24 | cured as proposed | `831f1d6a` | `TestReviewT9cdTheSelectedSlotHasTheTimeOfALook` |
+| 25 | cured as proposed; a promise of an answered attempt is no block (finding 1 of the review of T19) | `5cf880ba` | `TestReviewT9cAHeldNodeSaysAPromiseBeforeItsNextTry` |
+| 26 | the comments name part 18 | `4145cb9b`, `2760a7d1`, `6a7b8f2b`, `d9d71570` | none |
+
 **19.** `Gates.Held` gives only `ErrGatesStopped` if an answer is stored, and drops the failed store. So the reason is `GATES_STOPPED`, `factsOfNode` takes it for *stopped by an attempt*, and its own question for `participant.ErrFailed` gets the same short answer. D3 is answered, the write of D4 ends uncertainly: the facts name no `STOPPED_HERE`, and the next attempt is refused at the door with `ErrFailed`. The text says that a store that failed stays a block. The next command would reserve and supersede for nothing. *Cure:* the store says by a method of its own whether it can take an answer (failed, closed, and full too: 4,096 answers are 1,024 attempts of four steps, so the list still fits then), and the facts ask that. `TestReviewT9cShowsAFailedStoreBehindAnAnswerIsNoBlock`.
 
 **20.** `factsDisk` calls `endsWith(stop)` before it knows whether its look begins. A second question is refused as busy, but its `stop` has replaced that of the first. At the end of the daemon nobody ends the first look. One of the own node has up to 54 s, `EndSteps` waits 20 s, says that the disk hangs, and the process ends without a close. *Cure:* set `stop` in `begin`, under the same lock, only for a look that began. `TestReviewT9cShowsABusyQuestionTakesTheStopOfTheLook`.

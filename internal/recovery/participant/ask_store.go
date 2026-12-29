@@ -1,7 +1,7 @@
 package participant
 
 // The controller's log of its asks on the disk of its node (T9, slice 9a, task ad5;
-// docs/spec/Takeover/13-building-the-messages.md, "The log of the asks"). What is written and
+// docs/spec/Takeover/18-building-the-controller.md, "The log of the asks"). What is written and
 // how it is read back is here; what the log means for an attempt is in ask_log.go. A Runner of
 // how it is read back is here; what the log means for an attempt is in ask_log.go. The daemon opens one only for
 // a takeover with the keys of a controller (internal/daemoncli/takeovercontrol.go).

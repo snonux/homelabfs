@@ -83,6 +83,56 @@ func TestCheckControllerNeedsEveryRight(t *testing.T) {
 	}
 }
 
+// Only etcd's own refusal of every key counts for the certificate of a daemon: one right is too many, and an etcd without
+// access control refuses nothing. Nothing is written.
+func TestCheckWritesNothingAsksEtcd(t *testing.T) {
+	s := startEtcd(t)
+	f := s.fixture(t)
+	keys, revision := everything(t, s)
+	check := func(what string, want error) {
+		t.Helper()
+		if err := f.daemon.CheckWritesNothing(t.Context(), id(5)); !errors.Is(err, want) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	check("the rights of a daemon", nil)
+	daemons, err := Permissions(f.daemon.cluster, Daemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, capability := range []Capability{Controller, Operator} {
+		permissions, err := Permissions(f.daemon.cluster, capability)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range permissions {
+			if !p.Write {
+				continue
+			}
+			if _, err := s.root.RoleGrantPermission(t.Context(), "daemon-1", p.Start, p.End, clientv3.PermissionType(clientv3.PermReadWrite)); err != nil {
+				t.Fatal(err)
+			}
+			check("with "+p.Start, ErrMayWrite)
+			if _, err := s.root.RoleRevokePermission(t.Context(), "daemon-1", p.Start, p.End); err != nil {
+				t.Fatal(err)
+			}
+			for _, own := range daemons { // the policy is one that it may read
+				if _, err := s.root.RoleGrantPermission(t.Context(), "daemon-1", own.Start, own.End, clientv3.PermissionType(clientv3.PermRead)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("without "+p.Start, nil)
+		}
+	}
+	if _, err := s.root.AuthDisable(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("no access control", ErrMayWrite)
+	if k, r := everything(t, s); k != keys || r != revision {
+		t.Fatalf("etcd has %d keys at revision %d, before %d at %d", k, r, keys, revision)
+	}
+}
+
 // The etcd of the simulation says the same.
 func TestCheckControllerInMemory(t *testing.T) {
 	m, err := NewMemory(id(1))

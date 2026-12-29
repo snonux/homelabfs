@@ -9,34 +9,69 @@ import (
 	"errors"
 	"hash/crc32"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// A disk that hangs under the certificate files holds the command also after its caller left, and each later
-// command is told that one runs, until the daemon is started again.
-func TestReviewT9dShowsAnOpeningThatHangsHoldsEveryCommand(t *testing.T) {
-	in, free := make(chan struct{}), make(chan struct{})
-	r := NewRights(func(context.Context) (RightsClient, error) { close(in); <-free; return nil, errors.New("late") })
-	ctx, cancel := context.WithCancel(t.Context())
-	back := make(chan error, 1)
-	go func() { _, err := r.Begin(ctx, id(volume)); back <- err }()
-	<-in
-	cancel()
-	select {
-	case err := <-back:
-		t.Fatalf("it returns: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	if _, err := r.Begin(t.Context(), id(volume)); !errors.Is(err, ErrRuns) {
-		t.Fatal(err)
-	}
-	close(free)
-	if err := <-back; err == nil {
-		t.Fatal("it has a client")
+// A disk that hangs under the certificate files holds neither the command, whether its caller leaves or stays, nor a later one:
+// each is refused by name, and none opens a second time beside the first. What comes too late is closed, and then a command
+// gets its client.
+func TestReviewT9dAnOpeningThatHangsHoldsNoCommand(t *testing.T) {
+	for _, leaves := range []bool{true, false} {
+		w := newWorld(t)
+		in, free := make(chan struct{}), make(chan struct{})
+		var opened atomic.Int32
+		late := &client{MemoryClient: w.connect(coord.Controller)}
+		r := NewRights(func(context.Context) (RightsClient, error) {
+			if opened.Add(1) > 1 {
+				return leased{&client{MemoryClient: w.connect(coord.Controller)}, &lease{}}, nil
+			}
+			close(in)
+			<-free
+			return leased{late, &lease{}}, nil
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		if r.wait = 50 * time.Millisecond; leaves {
+			r.wait = time.Minute
+			go func() { <-in; cancel() }()
+		}
+		_, err := r.Begin(ctx, id(volume))
+		if leaves && !errors.Is(err, context.Canceled) || !leaves && !slices.Equal(names(err), []string{BlockNoClient}) {
+			t.Fatalf("leaves %v: %v", leaves, err)
+		}
+		cancel()
+		_, err = r.Begin(t.Context(), id(volume))
+		if !slices.Equal(names(err), []string{BlockNoClient}) || !strings.Contains(err.Error(), "that has not ended") || opened.Load() != 1 {
+			t.Fatalf("a later command, %d openings: %v", opened.Load(), err)
+		}
+		safeAdvice(t, err)
+		close(free)
+		var end func() error
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			if end, err = r.Begin(t.Context(), id(volume)); err == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal(err)
+			}
+		}
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			if _, err := late.GetPolicy(t.Context()); errors.Is(err, coord.ErrUnavailable) {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("the client that came too late stays open")
+			}
+		}
+		if err := end(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -138,32 +173,37 @@ func TestReviewT9cBentFacts(t *testing.T) {
 	t.Logf("%d of %d bent messages are taken", taken-1, 12*len(body))
 }
 
-// The merge with T19: the look asks also for the last selected slot, from the disk of this node, and this one
-// read has neither the minute of a look nor a name. Beside a disk that hangs the command never returns.
-func TestReviewT9cdShowsTheSelectedSlotHasNoTimeOfALook(t *testing.T) {
+// The merge with T19: the look asks also for the last selected slot, from the disk of this node. That read has the time of a
+// look and a name: beside a disk that hangs the command returns, and the stand can be read.
+func TestReviewT9cdTheSelectedSlotHasTheTimeOfALook(t *testing.T) {
 	w := closing(t)
-	s := w.atC()
-	s.clock.round = 20 * time.Millisecond
-	in, free := make(chan struct{}), make(chan struct{})
-	was := s.cfg.Close.Selected
-	s.cfg.Close.Selected = func(ctx context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
-		close(in)
+	in, free := make(chan struct{}, 9), make(chan struct{})
+	was := w.close.Selected
+	w.close.Selected = func(ctx context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
+		in <- struct{}{}
 		<-free
 		return was(ctx, a, v)
 	}
-	back := make(chan error, 1)
-	go func() { _, err := s.Start(t.Context(), w.command()); back <- err }()
-	<-in
-	select {
-	case err := <-back:
-		t.Fatalf("it returns: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if _, _, err := s.Last(t.Context(), id(volume)); !errors.Is(err, ErrRuns) {
-		t.Fatalf("the stand can be read: %v", err)
+	s := w.atC()
+	s.clock.round = 20 * time.Millisecond
+	for i := range 2 {
+		if _, err := s.Start(t.Context(), w.command()); !slices.Equal(names(err), []string{BlockDiscovery}) {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Last(t.Context(), id(volume)); err != nil {
+			t.Fatalf("the stand: %v", err)
+		}
+		if len(in) != 1 {
+			t.Fatalf("try %d: %d reads at the disk that hangs", i, len(in))
+		}
 	}
 	close(free)
-	if err := <-back; err != nil {
-		t.Fatal(err)
+	s.clock.round = 0
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := s.Start(t.Context(), w.command()); err == nil {
+			return
+		} else if time.Now().After(until) {
+			t.Fatal(err)
+		}
 	}
 }

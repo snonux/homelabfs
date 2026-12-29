@@ -1,9 +1,9 @@
 package normalnode
 
 // What this node says for D1 and D5 of a takeover (task ad5, T9, slice 9c;
-// docs/spec/Takeover/13-building-the-messages.md, "9c. What a node says"): the facts of a plan, without etcd
-// and without what only the operator or another node knows. It reads and changes nothing. No daemon has a
-// controller yet, so nobody asks.
+// docs/spec/Takeover/18-building-the-controller.md, "9c. What a node says"): the facts of a plan, without etcd
+// and without what only the operator or another node knows. It reads and changes nothing. The
+// controller of this node asks for it, and that of the other one by a takeover session.
 
 import (
 	"cmp"
@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
@@ -48,11 +49,18 @@ func (n *Node) TakeoverFacts(r TakeoverRoute) func(context.Context, record.UUID)
 }
 
 // TakeoverEmergency is takeover.Config.Emergency at this node: nil in normal mode, an
-// ErrEmergencyUnknown if the look failed, and any other error for an emergency that is there.
-func (n *Node) TakeoverEmergency(context.Context) error {
-	err := n.barred()
-	if err == nil || n.isEmergency(err) {
+// ErrEmergencyUnknown if the look failed, an ErrEmergencyChanged if one may have come and gone since the start, and any
+// other error for an emergency that is there.
+func (n *Node) TakeoverEmergency(context.Context) error { return n.emergencyOf(n.barred()) }
+
+// emergencyOf puts an error of barred into its class.
+func (n *Node) emergencyOf(err error) error {
+	changed := n.takeover != nil && n.takeover.emergencyChanged != nil && n.takeover.emergencyChanged(err)
+	switch {
+	case err == nil || n.isEmergency(err):
 		return err
+	case changed:
+		return fmt.Errorf("%w: %w", takeover.ErrEmergencyChanged, err)
 	}
 	return fmt.Errorf("%w: %w", takeover.ErrEmergencyUnknown, err)
 }
@@ -105,12 +113,15 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 		if f.disk.hangs == nil && f.disk.all() {
 			out.Members = transition.Discover(f.disk.discovery(f.authority)).Members
 		}
+		out.Launches = n.factsLaunches(f)
 		out.Epoch, out.Term = n.factsFloor(&l, f.authority)
 		f.factsOfDisk(&l)
 	}
-	// After the gates of planNode: an attempt that stopped them meanwhile is in the list and no block.
+	// After the gates of planNode and the floors: an attempt that stopped or closed them meanwhile is in the list and
+	// no block.
+	shut := n.factsShut(f)
 	out.Answered = n.factsAnswered(&l)
-	n.factsOfNode(&l, f)
+	n.factsOfNode(&l, f, shut.unless(out.Answered))
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}
@@ -127,33 +138,91 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 	grace := min(cmp.Or(n.takeover.looks.grace, planGrace), left/4)
 	ctx, stop := context.WithTimeout(ctx, left-grace-left/20)
 	defer stop()
-	n.takeover.looks.endsWith(stop)
-	return n.diskInTime(ctx, grace, hash, func() planDisk {
+	return n.diskInTime(ctx, stop, grace, hash, func() planDisk {
 		room := n.takeover.noSuccessor
 		if room == nil {
 			room = n.takeover.successors.Room()
 		}
 		d := n.planDisk(ctx, a, hash)
 		d.room = room
+		d.launches, d.launchesErr = n.takeover.begun.Launches(ctx, a.Volumes[0].Volume, hash)
 		return d
 	})
 }
 
+// floorShut is what the promise store alone says against the authority: nil, or why it is closed for good.
+type floorShut struct {
+	err error
+	// by are the attempts whose promises about this very authority closed it. Empty with err: something else did.
+	by []record.UUID
+}
+
+// factsShut asks the store now. What holds a node is of its last try to install, and a promise can be younger.
+func (n *Node) factsShut(f planFacts) (s floorShut) {
+	if !f.known {
+		return s
+	}
+	if s.err = n.promises.Shut(f.authority); !errors.Is(s.err, promise.ErrClosed) {
+		return s
+	}
+	for _, v := range f.authority.Volumes {
+		lineage, _ := n.floorOf(f.authority, v)
+		floor, err := n.promises.Floor(lineage)
+		p, c := floor.Promise, floor.Counter
+		switch {
+		case err != nil:
+			return floorShut{err: s.err}
+		case p == nil && c == nil:
+		case c != nil && c.Epoch > v.Epoch: // a grant above it: a successor was activated, or somebody else has the volume
+			return floorShut{err: s.err}
+		case p == nil || p.Epoch <= v.Epoch:
+		case p.PredecessorAuthority != f.hash:
+			return floorShut{err: s.err}
+		default:
+			s.by = append(s.by, p.Transition)
+		}
+	}
+	return s
+}
+
+// unless is why the authority is closed, nil if only promises of attempts in answered did it: those stopped the node, as
+// by any step, and a later attempt goes on from there. Every other closed floor stays a block.
+func (s floorShut) unless(answered []record.UUID) floorShut {
+	if len(s.by) > 0 && !slices.ContainsFunc(s.by, func(id record.UUID) bool { return !slices.Contains(answered, id) }) {
+		return floorShut{by: s.by}
+	}
+	return floorShut{err: s.err}
+}
+
 // factsOfNode are the blocks of nodeBlocks, but that a takeover stopped the node is none: its attempts are in
-// the list of the answered ones, and a later one goes on from there. A closed floor stays a block.
-func (n *Node) factsOfNode(l *planLines, f planFacts) {
-	if h := f.held; h != nil && byAttempt(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !byAttempt(a.Reason) }) {
-		f.held, f.installed = nil, true
+// the list of the answered ones, and a later one goes on from there. shut is what unless left.
+func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
+	passes := func(reason string) bool { return byAttempt(reason) || reason == HeldClosed && len(shut.by) > 0 }
+	role := roleOf(f.authority, f.self.Node)
+	if h := f.held; h != nil && passes(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !passes(a.Reason) }) {
+		if f.held, f.installed = nil, true; shut.err != nil {
+			reason := heldReason(shut.err)
+			f.held = &admin.NotInstalled{Reason: reason, Error: cutText(shut.err.Error()), Needs: needsOf(reason, h.Floor, role, shut.err)}
+		}
 	}
-	if s := f.stopped; s != nil && byAttempt(s.Reason) {
-		f.stopped = nil
+	if s := f.stopped; s != nil && passes(s.Reason) {
+		if f.stopped = nil; shut.err != nil {
+			reason := heldReason(shut.err)
+			f.stopped = &admin.HeldAlso{Reason: reason, Error: cutText(shut.err.Error()), Needs: needsOf(reason, "", role, shut.err)}
+		}
 	}
-	if err := f.barred; err != nil && !n.isEmergency(err) {
+	switch err := n.emergencyOf(f.barred); {
+	case errors.Is(err, takeover.ErrEmergencyUnknown):
 		f.barred = nil
-		l.add(takeover.BlockEmergencyUnknown, "see to the emergency registry of this node", "this node cannot say whether there is an emergency: %v", err)
+		l.add(takeover.BlockEmergencyUnknown, "see to the emergency registry of this node", "%v", err)
+	case errors.Is(err, takeover.ErrEmergencyChanged):
+		f.barred = nil
+		l.add(takeover.BlockEmergencyChanged, takeover.NeedsChangedEmergency, "%v", err)
 	}
-	if err := n.takeover.answers.Held(f.hash); errors.Is(err, participant.ErrFailed) {
-		l.add(BlockStopped, needsOf(HeldStoreFailed, "", roleOf(f.authority, f.self.Node), err), "this launch answers no step any more: %v", err)
+	if err := n.takeover.answers.Takes(); errors.Is(err, participant.ErrFull) {
+		l.add(BlockStopped, "a person: nothing makes room in the answer store of this node yet", "this launch can keep no further answer: %v", err)
+	} else if err != nil {
+		l.add(BlockStopped, needsOf(HeldStoreFailed, "", role, err), "this launch answers no step any more: %v", err)
 	}
 	f.nodeBlocks(l)
 }
@@ -171,6 +240,31 @@ func (f planFacts) factsOfDisk(l *planLines) {
 	if err := f.disk.room; err != nil {
 		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
 	}
+	damage := new(transition.DamagedLog)
+	switch err := f.disk.launchesErr; {
+	case errors.As(err, &damage): // the reason begins with what a person has to move, as it is cut for a message
+		l.add(takeover.BlockAttemptLog, takeover.NeedsMoved(damage.Dir), "%s: %v", damage.Dir, damage.Unwrap())
+	case err != nil:
+		l.add(BlockDiscovery, "see to the disk of this node", "the attempts that began at this node cannot be read: %v", err)
+	}
+}
+
+// factsLaunches are the launches of the admitted nodes that this one knows under the authority: those of the attempts that began
+// here, those that answered a step about it here, and those that have a session now. What it has forgotten nobody
+// hears of, so the controller takes no list for the whole.
+func (n *Node) factsLaunches(f planFacts) []record.Launch {
+	out := slices.Clone(f.disk.launches)
+	for _, t := range n.takeover.answers.Traces() {
+		if t.Names(f.hash) {
+			out = append(out, t.Launches...)
+		}
+	}
+	for node, l := range f.peers {
+		if slices.Contains(f.authority.Admitted, node) {
+			out = append(out, l)
+		}
+	}
+	return takeover.Distinct(out)
 }
 
 // factsFloor is the highest promise or grant that this node keeps for the volumes of a. One that is not

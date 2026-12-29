@@ -512,6 +512,9 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
 Class 7 is no evidence. An INTENT has nothing else in this list, and none has it but
 those of `C1` and `C2` (T19, 2026-12-29) and, when it is built, of `C3` and `I8`.
 
+The ATTEMPT record of a takeover names the pair that the attempt began with, each launch as class 6 with the digest of its own
+32 bytes, as it has acknowledged nothing yet (2026-12-29). It is only for `C4`, which needs every old launch.
+
 The record holds **digests and locators, never facts**. After a restart the
 controller re-reads every referenced byte string from journals, participants,
 etcd or the broker and re-verifies it; a digest whose bytes cannot be found is

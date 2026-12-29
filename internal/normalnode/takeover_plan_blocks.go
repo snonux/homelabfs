@@ -40,6 +40,7 @@ const (
 	BlockDiskHangs    = takeover.BlockDiskHangs
 	BlockDiscovery    = takeover.BlockDiscovery
 	BlockNoSlot       = takeover.BlockNoSlot
+	BlockNoFrame      = takeover.BlockNoFrame
 	BlockTransaction  = takeover.BlockTransaction
 	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
@@ -214,6 +215,7 @@ func (f planFacts) launchBlocks(l *planLines) {
 	}
 	launch, seen := f.peers[other]
 	switch {
+	case !f.installed && !f.ready(other): // a held node has no session with anybody: that says nothing of the other one (notKnown)
 	case !seen || !f.ready(other):
 		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s has no session with this one that is ready, and there is no pair without it", other)
 	case earlierLaunch(f.authority, launch) != nil:
@@ -259,6 +261,9 @@ func (f planFacts) diskBlocks(l *planLines) {
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "not all frames here are known: %v", d.doubt())
 	case out.Reason == noSelectedSlot:
 		l.add(BlockNoSlot, "nothing was ever selected as far as this node knows: with no write in the volume, begin with a new authority in empty directories", "no journal here, and no checkpoint, has a selected slot")
+	}
+	if _, asked := f.other(); asked && d.all() && !d.ownFrame(f.self.Node) {
+		l.add(BlockNoFrame, "a person: find out why, and keep the disk. C2 of this node would name no last frame, and then no attempt goes on", "no journal of this node has a frame, or a release took them all")
 	}
 	if tied := transition.Discover(d.discovery(f.authority)).Members; len(f.authority.Volumes) == 1 && len(tied) > 1 {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(tied))

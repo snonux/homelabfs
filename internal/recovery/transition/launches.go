@@ -2,6 +2,7 @@ package transition
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,7 @@ import (
 )
 
 // Launches are those that controlled an attempt of this node to end the authority predecessor over
-// volume, in no order. Each of them can have had rights under that authority itself (Takeover, part 18,
+// volume, and the pair that each began with, in no order. Each of them can have had rights under that authority itself (Takeover, part 18,
 // rule 11 of 9b). An attempt that the log of the volume names, and whose own log is gone, counts too: a
 // person may have moved it away. One that is damaged is a DamagedLog.
 func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor record.Hash) (out []record.Launch, err error) {
@@ -42,6 +43,13 @@ func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor re
 		for _, r := range recs {
 			add(r.Controller)
 		}
+		for _, e := range recs[0].Evidence {
+			l, ok := launchOf(e.Locator)
+			if !ok || e.Class != ClassAcknowledge {
+				return nil, damaged(s.attemptDir(id), fmt.Errorf("%w: a launch of the pair", ErrCorrupt))
+			}
+			add(l)
+		}
 	}
 	claims, err := s.read(ctx, s.volumeDir(volume), false)
 	for _, r := range claims {
@@ -50,6 +58,16 @@ func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor re
 		}
 	}
 	return out, err
+}
+
+// launchEvidence names each launch once: class 6 of the evidence table, with the digest of the launch itself, as it
+// has acknowledged nothing yet. A build before reads it as it reads any evidence.
+func launchEvidence(launches []record.Launch) (out []Evidence) {
+	for _, l := range launches {
+		raw := launchBytes(l)
+		out = append(out, Evidence{Class: ClassAcknowledge, Digest: sha256.Sum256(raw), Locator: raw})
+	}
+	return slices.CompactFunc(SortEvidence(out), func(a, b Evidence) bool { return compareEvidence(a, b) == 0 })
 }
 
 // begun is an attempts log, empty if the process that made its directory ended before the first record.

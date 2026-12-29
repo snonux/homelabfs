@@ -70,6 +70,7 @@ type node struct {
 	keeps map[transition.Key]answerOfNode  // the first answer to a key
 	seen  map[transition.Key]record.Launch // who asked
 	bare  bool                             // no journal of it has a frame
+	shut  record.UUID                      // the attempt whose promise closed its floor
 }
 
 type answerOfNode struct {
@@ -139,6 +140,9 @@ func (w *world) facts(ctx context.Context, n record.UUID) (Facts, error) {
 	f := x.facts
 	f.Answered = slices.Clone(f.Answered)
 	f.Blocks = slices.Clone(f.Blocks)
+	if x.shut.Valid() && !slices.Contains(f.Answered, x.shut) { // as a real node (normalnode, factsShut)
+		f.Blocks = append(f.Blocks, Line{Name: BlockStopped, Reason: "CLOSED"})
+	}
 	return f, x.err
 }
 
@@ -217,7 +221,7 @@ func (n *node) promise(t *testing.T, r participant.Request, res *participant.Res
 		res.Outcome, res.Epoch, res.Term = participant.Superseded, n.facts.Epoch, n.facts.Term
 		return
 	}
-	n.facts.Epoch, n.facts.Term = p.Epoch, p.Term
+	n.facts.Epoch, n.facts.Term, n.shut = p.Epoch, p.Term, p.Transition
 	if r.Key.Code == participant.StepPromise {
 		return
 	}

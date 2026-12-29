@@ -183,6 +183,10 @@ func isEmergency(err error) bool {
 	return errors.Is(err, hostreg.ErrEmergency) || errors.Is(err, gate.ErrInEmergency)
 }
 
+// emergencyChanged tells that no emergency is there now, but that this launch can no longer say whether there was one. A
+// later look says the same.
+func emergencyChanged(err error) bool { return errors.Is(err, hostreg.ErrChanged) }
+
 // serveReplication is the serve path's replication wiring. With every W1
 // key absent it is what replication-serve built before task 155: Enabled,
 // the authority file, the role state and a carrier, and nothing else.
@@ -198,8 +202,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
 	if c.AllOriginTakeover {
-		attempts, _ := grants.(participant.Attempts)                                                                      // the client of the grants
-		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, FrontEnd: hasLabNFSKey(c)} // T6, T9
+		attempts, _ := grants.(participant.Attempts)                                                                                                          // the client of the grants
+		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, EmergencyChanged: emergencyChanged, FrontEnd: hasLabNFSKey(c)} // T6, T9
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)

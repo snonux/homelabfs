@@ -53,6 +53,8 @@ type planDisk struct {
 	busy          bool  // or as another look still runs: this one did not begin
 	room          error // why there is no room for a successor; only a look for facts asks
 	unknown       error
+	launches      []record.Launch // of the attempts that began here against the authority; only a look for facts asks
+	launchesErr   error
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
 	selected      uint64 // the highest of which a certificate is known here
@@ -259,6 +261,12 @@ func (n *Node) planCheckpoint(ctx context.Context, a record.NormalAuthority, has
 // all reports whether every frame of every stream that should be here was read.
 func (d planDisk) all() bool {
 	return d.unknown == nil && len(d.streams) > 0 && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil })
+}
+
+// ownFrame is whether a journal of node itself has a frame that was read: C2 has to name the last one
+// (streamLedger.Last).
+func (d planDisk) ownFrame(node record.UUID) bool {
+	return slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream.Origin == node && s.through > 0 })
 }
 
 // onlyLate reports whether nothing but the time of the plan stands against all.

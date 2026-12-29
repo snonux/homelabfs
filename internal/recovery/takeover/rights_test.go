@@ -155,11 +155,12 @@ func TestRightsAreAskedForFirst(t *testing.T) {
 		set  func(*lease)
 		want string
 	}{
-		"no file":        {func(l *lease) { l.err = errors.New("no such file") }, BlockNoClient},
-		"no right":       {func(l *lease) { l.as = coord.Daemon }, BlockEtcdDenied},
-		"no TLS":         {func(l *lease) { l.check = func() error { return fmt.Errorf("%w: %w", coord.ErrUnavailable, tls) } }, BlockNoClient},
-		"no answer":      {func(l *lease) { l.check = func() error { return coord.ErrUnavailable } }, BlockEtcdAnswer},
-		"not to be read": {func(l *lease) { l.check = func() error { return errors.New("bytes") } }, BlockEtcdRead},
+		"no file":              {func(l *lease) { l.err = errors.New("no such file") }, BlockNoClient},
+		"no right":             {func(l *lease) { l.as = coord.Daemon }, BlockEtcdDenied},
+		"no TLS":               {func(l *lease) { l.check = func() error { return fmt.Errorf("%w: %w", coord.ErrUnavailable, tls) } }, BlockNoClient},
+		"a daemon with rights": {func(l *lease) { l.check = func() error { return fmt.Errorf("x: %w", coord.ErrMayWrite) } }, BlockDaemonWrites},
+		"no answer":            {func(l *lease) { l.check = func() error { return coord.ErrUnavailable } }, BlockEtcdAnswer},
+		"not to be read":       {func(l *lease) { l.check = func() error { return errors.New("bytes") } }, BlockEtcdRead},
 	} {
 		w := newWorld(t)
 		l := w.withRights()

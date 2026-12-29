@@ -14,10 +14,12 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -106,6 +108,91 @@ func TestOwnFactsOfALaterLaunch(t *testing.T) {
 	}
 }
 
+// promised is a held node that answered C1 with counters 5.
+func promised(t *testing.T) (*heldNode, *Node) {
+	t.Helper()
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	h.grants.say(nil)
+	if err := n.completeFloor(t.Context(), h.auth); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepPromise)); err != nil {
+		t.Fatal(err)
+	}
+	return h, n
+}
+
+type oneGrant coord.Allocation
+
+func (g oneGrant) GetGrant(context.Context, record.UUID) (coord.Allocation, error) {
+	return coord.Allocation(g), nil
+}
+
+// A grant above the authority is a block also beside such a promise: a successor was activated, or somebody else has the volume.
+func TestOwnFactsBehindAGrantAboveThePromise(t *testing.T) {
+	h, n := promised(t)
+	v := h.auth.Volumes[0]
+	grant := coord.Allocation{Revision: 9, Grant: coord.Grant{Format: 1, Cluster: h.auth.Cluster, Volume: v.Volume, Owner: id(4), Incarnation: id(40),
+		History: cluster.History{Generation: h.auth.RecoveryGeneration, Configuration: id(16), Epoch: 7, CoordinatorTerm: 7}}}
+	lineage := promise.Lineage{Cluster: h.auth.Cluster, Generation: h.auth.RecoveryGeneration, Volume: v.Volume}
+	if st, err := n.promises.TryStartup(t.Context(), lineage, nil, oneGrant(grant)); err != nil || st != promise.StartupRecoveryOnly {
+		t.Fatal(st, err)
+	}
+	if f := h.facts(n); f.Epoch != 7 || !slices.Contains(factNames(f), BlockNotInstalled) {
+		t.Fatalf("%d %v", f.Epoch, factNames(f))
+	}
+}
+
+// A floor that the promise of an answered attempt closed is no block, at once and for a later launch, and the epoch says it. A
+// promise above it of an attempt that this node never answered is one.
+func TestOwnFactsBehindAPromise(t *testing.T) {
+	h, n := promised(t)
+	for _, again := range []bool{false, true} {
+		if again {
+			if err := n.Close(); err != nil {
+				t.Fatal(err)
+			}
+			n = h.start()
+			h.held(n, HeldClosed, FloorComplete)
+		}
+		if f := h.facts(n); f.Epoch != 5 || !slices.Equal(f.Answered, []record.UUID{id(90)}) || slices.Contains(factNames(f), BlockStopped) || again && !slices.Equal(factNames(f), noJournals) {
+			t.Fatalf("again %v: %d %v %+v", again, f.Epoch, f.Answered, f.Blocks)
+		}
+	}
+	p, err := record.DecodeTransitionPromise(h.promiseOf(laterAttempt, 6, h.auth.RegistryRevision))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := n.Promises().Promise(t.Context(), h.auth, p, h.grants); err != nil || r.Outcome != promise.Accepted {
+		t.Fatal(r, err)
+	}
+	if f := h.facts(n); f.Epoch != 6 || !slices.Contains(factNames(f), BlockNotInstalled) {
+		t.Fatalf("a promise of nobody: %d %v", f.Epoch, factNames(f))
+	}
+}
+
+// What closed the floor besides: each is a block, whatever was answered.
+func TestOnlyAPromiseOfAnAnsweredAttemptIsNoBlock(t *testing.T) {
+	why := fmt.Errorf("x: %w", promise.ErrClosed)
+	for what, c := range map[string]struct {
+		s     floorShut
+		block bool
+	}{
+		"open":                   {floorShut{}, false},
+		"of an answered attempt": {floorShut{why, []record.UUID{id(90)}}, false},
+		"of another one":         {floorShut{why, []record.UUID{id(91)}}, true},
+		"of both":                {floorShut{why, []record.UUID{id(90), id(91)}}, true},
+		"by no promise":          {floorShut{err: why}, true},
+		"retired":                {floorShut{err: promise.ErrRetired}, true},
+	} {
+		if got := c.s.unless([]record.UUID{id(90)}); (got.err != nil) != c.block || c.block && len(got.by) != 0 {
+			t.Errorf("%s: %+v", what, got)
+		}
+	}
+}
+
 // An answer that cannot be read is a block, and its attempt is in the list.
 func TestOwnFactsWithAnUnreadableAnswer(t *testing.T) {
 	h := gateAnswered(t)
@@ -142,22 +229,25 @@ func TestOwnFactsRoom(t *testing.T) {
 
 // Only an emergency that is there is one. What a look came to otherwise is a wait, never a leave.
 func TestAnEmergencyLookThatFailedIsNoEmergency(t *testing.T) {
-	there := errors.New("there")
+	there, changed := errors.New("there"), errors.New("changed")
 	var says error
-	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond, Barred: func() error { return says }, IsEmergency: func(err error) bool { return errors.Is(err, there) }})
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond, Barred: func() error { return says }, IsEmergency: func(err error) bool { return errors.Is(err, there) },
+		EmergencyChanged: func(err error) bool { return errors.Is(err, changed) }})
 	n := h.start()
 	for _, c := range []struct {
 		says  error
 		block string
-	}{{nil, ""}, {fmt.Errorf("x: %w", there), BlockEmergency}, {errors.New("slow"), takeover.BlockEmergencyUnknown}} {
+	}{{nil, ""}, {fmt.Errorf("x: %w", there), BlockEmergency}, {fmt.Errorf("x: %w", changed), takeover.BlockEmergencyChanged}, {errors.New("slow"), takeover.BlockEmergencyUnknown}} {
 		says = c.says
 		err := n.TakeoverEmergency(t.Context())
-		if !errors.Is(err, says) || errors.Is(err, takeover.ErrEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) {
+		if !errors.Is(err, says) || errors.Is(err, takeover.ErrEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) || errors.Is(err, takeover.ErrEmergencyChanged) != (c.block == takeover.BlockEmergencyChanged) {
 			t.Errorf("%v: %v", says, err)
 		}
 		names := factNames(h.facts(n))
-		if slices.Contains(names, BlockEmergency) != (c.block == BlockEmergency) || slices.Contains(names, takeover.BlockEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) {
-			t.Errorf("%v: %v", says, names)
+		for _, name := range []string{BlockEmergency, takeover.BlockEmergencyUnknown, takeover.BlockEmergencyChanged} {
+			if slices.Contains(names, name) != (c.block == name) {
+				t.Errorf("%v: %v", says, names)
+			}
 		}
 	}
 	n.takeover.isEmergency, says = nil, there
@@ -209,10 +299,9 @@ func TestTheEndOfADaemonEndsALookForFacts(t *testing.T) {
 	begun, over := make(chan struct{}), make(chan struct{})
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	defer stop()
-	n.takeover.looks.endsWith(stop)
 	go func() {
 		defer close(over)
-		n.diskInTime(ctx, time.Minute, h.hash(), func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
+		n.diskInTime(ctx, stop, time.Minute, h.hash(), func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
 	}()
 	<-begun
 	since := time.Now()
@@ -304,6 +393,68 @@ func TestAskingAnotherNodeForItsFacts(t *testing.T) {
 	}()
 	if _, err := ask(3); err == nil || !strings.Contains(err.Error(), "ended the session at the question") {
 		t.Fatalf("an earlier build: %v", err)
+	}
+}
+
+// A node says every launch that its own logs know under the authority: the controller and the pair of an attempt that began here
+// in an earlier launch, and whoever answered a step. A damaged log is a block that names what to move, also for the other
+// node, and one that is away again is none.
+func TestOwnFactsHaveTheLaunchesOfTheLogs(t *testing.T) {
+	h := gateAnswered(t)
+	hash, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier, b := record.Launch{Node: id(2), Incarnation: id(61)}, record.Launch{Node: id(3), Incarnation: id(62)}
+	root, err := vfs.NewOS(t.Context(), h.cfg.ControlDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	store, err := transition.NewStore(root, id(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := func(attempt byte, by record.Launch, of record.Hash, supersedes ...record.UUID) {
+		_, err := store.Create(t.Context(), id(attempt), by, transition.AttemptHeader{Trigger: transition.TriggerSequencer, Members: []record.UUID{h.auth.Volumes[0].Volume}, Predecessors: []record.Hash{of}, Supersedes: supersedes}, by, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin(80, record.Launch{Node: id(2), Incarnation: id(63)}, record.Hash{9}) // against another authority
+	begin(81, earlier, hash, id(80))
+	n := h.start()
+	answered := n.takeover.answers.Traces()[0].Launches[0]
+	if answered == n.repl.local {
+		t.Fatal("the answer is of this launch")
+	}
+	f := h.facts(n)
+	want := []record.Launch{answered, earlier, b}
+	if len(f.Launches) != len(want) || slices.ContainsFunc(want, func(l record.Launch) bool { return !slices.Contains(f.Launches, l) }) || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("%v, not %v; %v", f.Launches, want, factNames(f))
+	}
+	a, foreign := record.Launch{Node: id(3), Incarnation: id(77)}, record.Launch{Node: id(9), Incarnation: id(78)}
+	if got := n.factsLaunches(planFacts{authority: h.auth, hash: hash, peers: map[record.UUID]record.Launch{a.Node: a, foreign.Node: foreign}}); !slices.Contains(got, a) || slices.Contains(got, foreign) {
+		t.Fatalf("with a session: %v", got)
+	}
+	dir := transition.Directory + "/" + id(1).String() + "/attempts/" + id(81).String()
+	kept := t.TempDir() + "/kept"
+	if err := os.WriteFile(h.cfg.ControlDir+"/"+dir+"/strange", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f = h.facts(n)
+	i := slices.IndexFunc(f.Blocks, func(l takeover.Line) bool { return l.Name == takeover.BlockAttemptLog })
+	if i < 0 || !strings.HasPrefix(f.Blocks[i].Reason, dir) || !strings.Contains(f.Blocks[i].Needs, dir) {
+		t.Fatalf("damage: %+v", f.Blocks)
+	}
+	if m := f.Message(id(1)).Blocks[i]; m.Name != takeover.BlockAttemptLog || !strings.Contains(m.Reason, dir) {
+		t.Fatalf("for the other node: %+v", m)
+	}
+	if err := os.Rename(h.cfg.ControlDir+"/"+dir, kept); err != nil {
+		t.Fatal(err)
+	}
+	if f = h.facts(n); !slices.Equal(factNames(f), noJournals) || !slices.Contains(f.Launches, earlier) {
+		t.Fatalf("moved away: %v %v", f.Launches, factNames(f))
 	}
 }
 

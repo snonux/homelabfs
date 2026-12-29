@@ -30,11 +30,13 @@ type planLooks struct {
 	since time.Time
 	done  chan struct{} // closed at the end of the last look, nil before the first
 	ended bool
-	stop  context.CancelFunc // of the last look for facts: nobody else ends its context with the daemon
+	stop  context.CancelFunc // of the last look, nil unless it was for facts: nobody else ends its context with the daemon
 }
 
-// begin runs look by itself, unless an earlier one still runs. The value comes only from this look.
-func (p *planLooks) begin(look func() planDisk) (<-chan planDisk, error) {
+// begin runs look by itself, unless an earlier one still runs. The value comes only from this look. The end of the
+// daemon calls stop, which may be nil, and only that of a look that began: a question that is told busy must not take
+// the place of the look that runs.
+func (p *planLooks) begin(stop context.CancelFunc, look func() planDisk) (<-chan planDisk, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ended {
@@ -48,22 +50,13 @@ func (p *planLooks) begin(look func() planDisk) (<-chan planDisk, error) {
 		}
 	}
 	done, out := make(chan struct{}), make(chan planDisk, 1)
-	p.since, p.done = time.Now(), done
+	p.since, p.done, p.stop = time.Now(), done, stop
 	go func() {
 		disk := look()
 		close(done) // first: who has the answer may begin the next look at once
 		out <- disk
 	}()
 	return out, nil
-}
-
-// endsWith has stop called at the end of the daemon.
-func (p *planLooks) endsWith(stop context.CancelFunc) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.stop = stop; p.ended {
-		stop()
-	}
 }
 
 // end lets no look begin any more, and waits for the one that runs until then at the latest. Its
@@ -97,11 +90,12 @@ func (p *planLooks) end(then time.Time) error {
 // planDiskInTime is planDisk, or what the RAM knows and planDisk.hangs. It returns planGrace
 // behind ctx at the latest.
 func (n *Node) planDiskInTime(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	return n.diskInTime(ctx, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDisk(ctx, a, hash) })
+	return n.diskInTime(ctx, nil, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDisk(ctx, a, hash) })
 }
 
-func (n *Node) diskInTime(ctx context.Context, grace time.Duration, hash record.Hash, look func() planDisk) planDisk {
-	out, err := n.takeover.looks.begin(look)
+// stop is that of planLooks.begin.
+func (n *Node) diskInTime(ctx context.Context, stop context.CancelFunc, grace time.Duration, hash record.Hash, look func() planDisk) planDisk {
+	out, err := n.takeover.looks.begin(stop, look)
 	busy := err != nil
 	if err == nil {
 		select {

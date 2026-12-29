@@ -136,11 +136,15 @@ func (a *Attempt) noEmergency(ctx context.Context) (out transition.Outcome, ok b
 // discover is D1: the look again, now for the attempt, and what it found into the log.
 func (a *Attempt) discover(ctx context.Context) (transition.Outcome, error) {
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
+	a.launches = Distinct(append(a.launches, s.told...))
 	if err != nil {
 		return transition.Outcome{}, err
 	}
 	if len(l) > 0 {
 		return a.against(ctx, l)
+	}
+	if s.pair != a.pair { // the attempt log has to name the pair, for when the log of the asks is moved away
+		return a.stop(ctx, participant.AskSuperseded, "changed:pair")
 	}
 	if asked, ok, err := a.c.asked(a.id); err != nil {
 		return transition.Outcome{}, err
@@ -352,6 +356,7 @@ func (a *Attempt) recheck(ctx context.Context) (transition.Outcome, error) {
 		return out, err
 	}
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
+	a.launches = Distinct(append(a.launches, s.told...))
 	if err != nil {
 		return transition.Outcome{}, err
 	}

@@ -1,6 +1,6 @@
 package takeover
 
-// C1 and C2, and where C3 stands (task ad5, T19; docs/spec/Takeover/13-building-the-messages.md, "T19, the close"): the two
+// C1 and C2, and where C3 stands (task ad5, T19; docs/spec/Takeover/18-building-the-controller.md, "T19, the close"): the two
 // nodes of the pair keep the promise of the attempt, and then close each right under the old authority
 // for good. Both are asked as at D3. A is not: only an exclusion closes it, and that is C3.
 

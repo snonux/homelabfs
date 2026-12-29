@@ -241,6 +241,43 @@ func TestACertificateThatEtcdRefuses(t *testing.T) {
 	}
 }
 
+// Two users can have the same role in etcd, and an etcd without access control refuses nobody. Then the daemon itself could write
+// what only a controller may, and every command is refused; once it is put right, the next one goes on.
+func TestTheDaemonsUserHasNoRightToWrite(t *testing.T) {
+	e, _ := etcdWithRoles(t)
+	c := rightsConfig(t, e, e.endpoints[0])
+	rights := takeoverRights(c, uuidN(1), 5*time.Second)
+	auth := e.servers[0].Server.AuthStore()
+	begins := func(what string, may bool) {
+		t.Helper()
+		end, err := rights.Begin(t.Context(), uuidN(7))
+		if may {
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		var r *takeover.Refused
+		if !errors.As(err, &r) || len(r.Lines) != 1 || r.Lines[0].Name != takeover.BlockDaemonWrites {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	begins("as it should be", true)
+	if _, err := auth.UserGrantRole(&pb.AuthUserGrantRoleRequest{User: "daemon", Role: "controller"}); err != nil {
+		t.Fatal(err)
+	}
+	begins("the role of a controller", false)
+	if _, err := auth.UserRevokeRole(&pb.AuthUserRevokeRoleRequest{Name: "daemon", Role: "controller"}); err != nil {
+		t.Fatal(err)
+	}
+	begins("without it again", true)
+	auth.AuthDisable()
+	begins("no access control", false)
+}
+
 // Without the keys a command is refused, and nothing is opened.
 func TestNoControllersCertificate(t *testing.T) {
 	_, err := takeoverRights(Config{}, uuidN(1), time.Second).Begin(t.Context(), uuidN(7))

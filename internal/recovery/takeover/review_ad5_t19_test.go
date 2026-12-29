@@ -17,41 +17,54 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// asReal lets the model say what a real node says once it kept a promise (TestReviewAd5T19ANodeSaysItsOwnPromiseIsABlock in
-// normalnode): its closed floor is STOPPED_HERE.
-func (w *world) asReal() {
-	for n, x := range w.nodes {
-		x.onAsk = func(r participant.Request) {
-			if r.Key.Code == participant.StepRights {
-				w.mu.Lock()
-				defer w.mu.Unlock()
-				w.nodes[n].facts.Blocks = []Line{{Name: BlockStopped, Reason: "CLOSED"}}
-			}
-		}
-	}
-}
-
-// Finding 1. With nodes that speak as the real ones do, no attempt comes to C3: the look right before it takes the promise
-// of this very attempt for a block. And no later attempt begins, so the volume is lost for a takeover.
-func TestReviewAd5T19ThePromiseBlocksItsOwnAttempt(t *testing.T) {
+// Finding 1. A node that kept a promise says what a real one does (TestReviewAd5T19ANodeSaysItsOwnPromiseIsNoBlock in
+// normalnode): its closed floor is no block for the attempt that closed it, nor for the next one. So the look right before C3
+// passes, and a later command comes as far. A floor that somebody closed whom the node never answered still ends both.
+func TestReviewAd5T19ThePromiseDoesNotBlockItsOwnAttempt(t *testing.T) {
 	w, b := fenced(t)
-	w.asReal()
 	s := w.atC()
 	a := s.start(w.command())
-	if got := s.run(a); got != "NEEDS_OPERATOR("+BlockStopped+")" || b.asked != 0 {
-		t.Fatalf("cured? %s, C3 was asked %d times", got, b.asked)
+	if got := s.run(a); got != atC4 || b.asked != 1 {
+		t.Fatalf("%s, C3 was asked %d times", got, b.asked)
+	}
+	for n, x := range w.nodes {
+		if x.shut != a.ID() || x.facts.Epoch < 2 {
+			t.Fatalf("node %s kept no promise: %+v", n, x.facts)
+		}
 	}
 	cmd := w.command()
 	cmd.Supersedes = []record.UUID{a.ID()}
+	next := s.start(cmd)
+	if got := s.run(next); got != atC4 || b.asked != 2 {
+		t.Fatalf("the next attempt: %s, C3 was asked %d times", got, b.asked)
+	}
+	w.nodes[id(nodeB)].shut = id(201)
+	cmd.Supersedes = []record.UUID{next.ID()}
 	if _, err := s.Start(t.Context(), cmd); !slices.Contains(names(err), BlockStopped) {
-		t.Fatalf("cured? %v", err)
+		t.Fatalf("a promise of nobody: %v", err)
+	}
+}
+
+// The same right before C3: the floor of B is closed by somebody else behind C2, and no guest is stopped.
+func TestAnotherPromiseBehindC2EndsTheAttemptBeforeC3(t *testing.T) {
+	w, b := fenced(t)
+	s := w.atC()
+	w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
+		if r.Key.Code == participant.StepRights { // C is the last one that is asked
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.nodes[id(nodeB)].shut = id(201)
+		}
+	}
+	if got := s.run(s.start(w.command())); got != "NEEDS_OPERATOR("+BlockStopped+")" || b.asked != 0 {
+		t.Fatalf("%s, C3 was asked %d times", got, b.asked)
 	}
 }
 
 // Finding 2. X ran at B with the launch 34 of C. C is started again, and a person moves the damaged directory of X out of
-// the log of the asks, as rule 9 of 9a says. The next attempt at B is complete at C4, and nothing says that launch 34 was missed.
-func TestReviewAd5T19AMovedAskLogLosesALaunch(t *testing.T) {
-	w, _ := fenced(t)
+// the log of the asks, as rule 9 of 9a says. The attempt log still names the pair of X, so C4 misses launch 34 by name.
+func TestReviewAd5T19AMovedAskLogLosesNoLaunch(t *testing.T) {
+	w, b := fenced(t)
 	s := w.atB()
 	x := s.start(w.command())
 	if got := s.run(x); got != atC4 {
@@ -66,17 +79,46 @@ func TestReviewAd5T19AMovedAskLogLosesALaunch(t *testing.T) {
 	s = w.sit(s.self, s.disk) // the same launch opens the log again
 	cmd := w.command()
 	cmd.Supersedes = []record.UUID{x.ID()}
-	a := s.start(cmd)
-	if got := s.waits(a); got != atC4 {
-		t.Fatalf("cured? %s", got)
+	s.missed(b, s.start(cmd), launch(nodeC, lifeC))
+}
+
+// C starts again between the command and D1. The attempt log has the pair of the command, so the attempt ends, and nobody
+// was asked for it.
+func TestAPairOtherThanInTheAttemptLogEndsIt(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	w.nodes[id(nodeC)].facts.By = launch(nodeC, 90)
+	if got := s.run(a); got != "SUPERSEDED(changed:pair)" || len(w.asked) != 0 {
+		t.Fatal(got, len(w.asked))
 	}
-	if _, ok := s.closedBy(t, a)[fence.Key{Kind: fence.OriginChoice, Launch: launch(nodeC, lifeC), Predecessor: w.hash}]; ok {
-		t.Fatal("cured? the launch before is closed")
+	if by, _ := w.reservedByNow(); by.Valid() {
+		t.Fatalf("%v has the volume in etcd", by)
+	}
+}
+
+// missed is an attempt that knows of a launch which C3 does not name, then of one that nothing closes, and then of its end.
+func (s *seat) missed(b *broker, a *Attempt, l record.Launch) {
+	t := s.w.t
+	t.Helper()
+	if got := s.waits(a); got != BlockDiscovery || !strings.Contains(a.detail, l.Incarnation.String()) {
+		t.Fatalf("C3 does not know the launch: %s, %s", got, a.detail)
+	}
+	b.knows = append(b.knows, l)
+	if got := s.waits(a); got != "WAITING(close:"+l.Node.String()+")" {
+		t.Fatalf("nothing closes the launch: %s", got)
+	}
+	b.proofs = append(b.proofs, proof(l, 200))
+	if got := s.run(a); got != atC4 {
+		t.Fatal(got)
+	}
+	if c := s.closedBy(t, a)[fence.Key{Kind: fence.OriginChoice, Launch: l, Predecessor: s.w.hash}]; c.Ref != (record.Hash{200}) {
+		t.Fatalf("the launch is closed by %+v", c)
 	}
 }
 
 // Finding 2, the other way: C began X before D2, was started again, and began Y, which etcd has; then it was started once
-// more. The controller at B finds only Y in etcd. The log at C has the launch of X, and nobody asks C for it.
+// more. The controller at B finds only Y in etcd. The log at C has the launch of X, and the facts of C say it.
 func TestReviewAd5T19ALaunchOnlyTheOtherNodeKnows(t *testing.T) {
 	w, b := fenced(t)
 	c := w.atC()
@@ -95,40 +137,52 @@ func TestReviewAd5T19ALaunchOnlyTheOtherNodeKnows(t *testing.T) {
 	if _, err := y.Run(t.Context()); err == nil {
 		t.Fatal("no end")
 	}
-	w.nodes[id(nodeC)].facts.By = launch(nodeC, 91)
+	c.disk.Left = -1
+	known, err := c.cfg.Attempts.Launches(t.Context(), id(volume), w.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.nodes[id(nodeC)].facts.By, w.nodes[id(nodeC)].facts.Launches = launch(nodeC, 91), known
 	s := w.atB()
 	cmd.Supersedes, cmd.NodesGone = []record.UUID{y.ID()}, []record.UUID{id(nodeC)}
-	b.proofs = append(b.proofs, proof(launch(nodeC, 90), 2))
-	a := s.start(cmd)
-	if got := s.waits(a); got != atC4 {
-		t.Fatalf("cured? %s", got)
-	}
-	if _, ok := s.closedBy(t, a)[fence.Key{Kind: fence.OriginChoice, Launch: launch(nodeC, lifeC), Predecessor: w.hash}]; ok {
-		t.Fatal("cured? the first launch is closed")
-	}
+	b.knows, b.proofs = []record.Launch{launch(nodeC, 90)}, append(b.proofs, proof(launch(nodeC, 90), 2))
+	s.missed(b, s.start(cmd), launch(nodeC, lifeC))
 }
 
-// Finding 3. A was started again under the authority: that launch has the choice right of its node. If C3 does not name it,
-// C4 is complete with it alive. Named, it is missed.
+// Finding 3. A was started again under the authority: that launch has the choice right of its node. If a node knows it, C4
+// misses it until C3 names it and proves its end, also if only the first look heard of it. If no node knows it, only C3 can:
+// named, it is missed; and if it does not, nothing here can tell (rule 4 of T19b).
 func TestReviewAd5T19ALaterLaunchOfA(t *testing.T) {
 	later := launch(nodeA, 77)
-	for _, named := range []bool{false, true} {
+	for _, told := range []bool{false, true} {
 		w, b := fenced(t)
-		if k := participant.Rights(w.authority, w.hash, later); len(k) != 1 || k[0].Kind != fence.OriginChoice {
-			t.Fatal(k)
-		} else if named {
-			b.domains = []fence.Domain{{Key: k[0]}}
-		}
 		s := w.atC()
-		if got := s.waits(s.start(w.command())); got != map[bool]string{false: atC4, true: waitsFor(nodeA)}[named] {
-			t.Fatalf("named %v: %s", named, got)
+		if told {
+			w.nodes[id(nodeB)].facts.Launches = []record.Launch{later}
+			a := s.start(w.command())
+			w.nodes[id(nodeB)].facts.Launches = nil // the session is over
+			s.missed(b, a, later)
+			continue
+		}
+		k := participant.Rights(w.authority, w.hash, later)
+		if len(k) != 1 || k[0].Kind != fence.OriginChoice {
+			t.Fatalf("%v", k)
+		}
+		a := s.start(w.command())
+		b.domains = []fence.Domain{{Key: k[0]}}
+		if got := s.waits(a); got != waitsFor(nodeA) {
+			t.Errorf("named: %s", got)
+		}
+		b.domains = nil
+		if got := s.run(a); got != atC4 {
+			t.Errorf("not named: %s", got)
 		}
 	}
 }
 
-// Finding 4. What is only for views closes the rights of A too: replies that C3 brings for the gate and the choice of A, with the
-// promise of the attempt, are complete without any attestation.
-func TestReviewAd5T19ARightOfAIsClosedByAReplyOfC3(t *testing.T) {
+// Finding 4. A reply that C3 brings closes a view and nothing else: one for the gate and the choice of A, with the
+// promise of the attempt, is dropped, and C4 waits for the attestation. A refusal still counts, whatever it is about.
+func TestReviewAd5T19AReplyOfC3ClosesNoRightOfA(t *testing.T) {
 	w, b := fenced(t)
 	b.proofs = nil
 	s := w.atC()
@@ -138,59 +192,92 @@ func TestReviewAd5T19ARightOfAIsClosedByAReplyOfC3(t *testing.T) {
 			b.replies = append(b.replies, fence.Reply{Domain: k, Answer: fence.AnswerClosed, Promise: w.sent(a.ID())[0]})
 		}
 	}
-	if got := s.waits(a); got != atC4 {
-		t.Fatalf("cured? %s", got)
+	if got := s.waits(a); got != waitsFor(nodeA) || len(b.replies) == 0 {
+		t.Fatalf("%s with %d replies", got, len(b.replies))
 	}
-	for k, c := range s.closedBy(t, a) {
-		if c.Method != fence.Cooperative {
-			t.Fatalf("%s: %+v", k, c)
+	for k := range s.closedBy(t, a) {
+		if k.Launch == launch(nodeA, lifeA) {
+			t.Fatalf("%s is closed", k)
+		}
+	}
+	b.replies[0].Answer = fence.AnswerConflict
+	if got := s.run(a); got != "QUARANTINED(conflict-at-C3)" {
+		t.Fatal(got)
+	}
+}
+
+// Finding 5. A damaged log of an old attempt is seen by the look: a command is refused by its directory before anybody is asked, and
+// one that is damaged after D5 ends the attempt before C3, with A not stopped. Once the directory is moved a command goes on.
+func TestReviewAd5T19AnOldDamagedLogIsFoundBeforeTheStop(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		w, b := fenced(t)
+		s := w.atC()
+		first := s.start(w.command())
+		if got := s.run(first); got != atC4 {
+			t.Fatal(got)
+		}
+		cmd := w.command()
+		cmd.Supersedes = []record.UUID{first.ID()}
+		second := s.start(cmd)                                  // from here the log of the volume names another attempt
+		cmd.Supersedes = []record.UUID{second.ID(), first.ID()} // etcd has the first one
+		dir := "transition-v1/" + id(theCluster).String() + "/attempts/" + first.ID().String()
+		bend := func() { damage(t, s, dir+fmt.Sprintf("/r%020d.hfsntrx", 3)) }
+		asks, before := len(w.asked), b.asked
+		if late {
+			a := s.start(cmd)
+			w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
+				if r.Key.Code == participant.StepRights { // C is the last one that is asked
+					bend()
+				}
+			}
+			if got := s.run(a); got != BlockAttemptLog || b.asked != before {
+				t.Fatalf("%s, C3 was asked %d times", got, b.asked-before)
+			}
+			cmd.Supersedes = []record.UUID{a.ID()}
+			asks = len(w.asked)
+			w.nodes[id(nodeC)].onAsk = nil
+		} else {
+			bend()
+		}
+		_, err := s.Start(t.Context(), cmd)
+		refused := new(Refused)
+		if !slices.Equal(names(err), []string{BlockAttemptLog}) || !errors.As(err, &refused) || !strings.Contains(refused.Lines[0].Needs, dir+",") || len(w.asked) != asks || b.asked != before {
+			t.Fatalf("late %v: %v, %d asks", late, err, len(w.asked)-asks)
+		}
+		if err := errors.Join(s.disk.Rename(t.Context(), dir, "kept-for-a-person"), s.disk.SyncDir(t.Context(), ".")); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.run(s.start(cmd)); got != atC4 {
+			t.Fatalf("late %v, moved: %s", late, got)
 		}
 	}
 }
 
-// Finding 5. A damaged log of an old attempt is seen by C4 only, behind the stop of A and with B and C closed.
-func TestReviewAd5T19AnOldDamagedLogIsFoundAfterTheStop(t *testing.T) {
-	w, b := fenced(t)
-	s := w.atC()
-	first := s.start(w.command())
-	if got := s.run(first); got != atC4 {
-		t.Fatal(got)
-	}
-	cmd := w.command()
-	cmd.Supersedes = []record.UUID{first.ID()}
-	second := s.start(cmd) // from here the log of the volume names another attempt
-	damage(t, s, "transition-v1/"+id(theCluster).String()+"/attempts/"+first.ID().String()+fmt.Sprintf("/r%020d.hfsntrx", 3))
-	cmd.Supersedes = []record.UUID{second.ID(), first.ID()}
-	before := b.asked
-	a, err := s.Start(t.Context(), cmd)
-	if err != nil {
-		t.Fatalf("cured? %v", err)
-	}
-	if got := s.run(a); got != BlockAttemptLog || b.asked != before+1 {
-		t.Fatalf("cured? %s, C3 was asked %d times", got, b.asked-before)
-	}
-}
-
-// Finding 6. One view of B answers with another promise, and an exclusion covers all of B. C4 takes the answers as a whole launch, so
-// it closes a part by them and never looks at the exclusion.
-func TestReviewAd5T19AWrongAnswerHidesTheExclusion(t *testing.T) {
+// Finding 6. One view of B answers with another promise, and an exclusion covers all of B. The answer is none, so the
+// exclusion closes the launch as a whole.
+func TestReviewAd5T19AWrongAnswerHidesNoExclusion(t *testing.T) {
 	w, b := fenced(t)
 	b.domains = []fence.Domain{{Key: fence.Key{Kind: fence.View, Launch: launch(nodeB, lifeB), View: id(50), Predecessor: w.hash}}}
 	b.replies = []fence.Reply{{Domain: b.domains[0].Key, Answer: fence.AnswerClosed, Promise: []byte("of another attempt")}}
-	b.proofs = append(b.proofs, proof(launch(nodeB, lifeB), 2, id(50)))
 	s := w.atC()
 	a := s.start(w.command())
 	if got := s.waits(a); got != waitsFor(nodeB) {
-		t.Fatalf("cured? %s", got)
+		t.Fatal("without the exclusion:", got)
+	}
+	b.proofs = append(b.proofs, proof(launch(nodeB, lifeB), 2, id(50)))
+	if got := s.run(a); got != atC4 {
+		t.Fatal(got)
 	}
 	n := 0
-	for k := range s.closedBy(t, a) {
+	for k, c := range s.closedBy(t, a) {
 		if k.Launch == launch(nodeB, lifeB) {
-			n++
+			if n++; c.Method != fence.Fenced {
+				t.Errorf("%s: %+v", k, c)
+			}
 		}
 	}
-	if n != 2 {
-		t.Fatalf("cured? %d of 3 domains of B are closed", n)
+	if n != 3 {
+		t.Fatalf("%d of 3 domains of B are closed", n)
 	}
 }
 
