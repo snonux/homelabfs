@@ -85,8 +85,14 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_snapshot_checkpoints requires all_origin_snapshot_holder and all_origin_retention and excludes all_origin_transition")
 	case c.AllOriginRetention && (!c.AllOriginPromises || !c.AllOriginAdmin):
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
-	case c.AllOriginClientIO && (!c.AllOriginRetention || c.AllOriginSnapshotHolder != ""):
-		return fmt.Errorf("all_origin_client_io requires all_origin_retention and excludes all_origin_snapshot_holder")
+	case c.AllOriginClientIO && !c.AllOriginRetention:
+		return fmt.Errorf("all_origin_client_io requires all_origin_retention")
+	case c.AllOriginClientIO && c.AllOriginSnapshotHolder != "" && !c.AllOriginSnapshotCheckpoints:
+		return fmt.Errorf("all_origin_client_io with all_origin_snapshot_holder requires all_origin_snapshot_checkpoints")
+	case c.AllOriginNFSLab && c.AllOriginSnapshotHolder != "": // its run ends with the first refusal
+		return fmt.Errorf("all_origin_nfs_lab excludes all_origin_snapshot_holder")
+	case c.AllOriginCheckpoints && c.AllOriginSnapshotHolder != "": // two producers over one store
+		return fmt.Errorf("all_origin_checkpoints excludes all_origin_snapshot_holder")
 	case c.AllOriginCheckpoints && !c.AllOriginClientIO:
 		return fmt.Errorf("all_origin_checkpoints requires all_origin_client_io")
 	case c.AllOriginRetirement && !c.AllOriginCheckpoints:
@@ -178,7 +184,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
 	}
 	if c.AllOriginSnapshotCheckpoints {
-		r.Checkpoints, r.PlanSnapshotRequests = &normalnode.CheckpointOptions{FromCatchUp: true}, true // 9b5
+		r.Checkpoints, r.PlanSnapshotRequests = &normalnode.CheckpointOptions{FromCatchUp: true}, !c.AllOriginClientIO // 9b5: clients have a planner
 	}
 	if c.AllOriginClientIO {
 		r.Client = &normalnode.ClientOptions{Retirement: c.AllOriginRetirement} // 9d5
