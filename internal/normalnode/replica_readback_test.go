@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -30,6 +31,8 @@ func TestReplicaInstalledBytesBeforePinRelease(t *testing.T) {
 	if why, held := pinWhy(t, b, stream, through); held {
 		t.Fatal(why)
 	}
+	// This lifetime has credited the checkpoint. The clock goes on to its next readback.
+	later := readbacksLater(c, b)
 	v := w.authority.Volumes[0]
 	root := fmt.Sprintf("%s/root-%x/", receiver.GatedDirectory(w.authority.Cluster, v.Volume, v.Generation), h.Checkpoint())
 	bad := func() {
@@ -37,17 +40,35 @@ func TestReplicaInstalledBytesBeforePinRelease(t *testing.T) {
 		if cuts, err := closureCuts(ctx, disk, w.authority); err == nil || len(cuts) != 0 {
 			t.Errorf("missing proof gave %d cuts, %v", len(cuts), err)
 		}
+		known := b.roles.cfg.Journals
+		b.roles.cfg.Journals = NewSharedJournals(disk, trimLimits)
 		if _, err := b.partnerPins(ctx, stream, through); err == nil {
-			t.Error("credited a damaged checkpoint for B's pin")
+			t.Error("the first credit of a lifetime was for a damaged checkpoint")
 		}
-		if err := driveReplicaResync(ctx, c); err == nil {
-			t.Error("accepted a damaged root on retry")
+		b.roles.cfg.Journals = known
+		later()
+		for range 2 { // no error is forgotten
+			if _, err := b.partnerPins(ctx, stream, through); err == nil {
+				t.Error("credited a damaged checkpoint for B's pin")
+			}
+			if err := driveReplicaResync(ctx, c); err == nil {
+				t.Error("accepted a damaged root on retry")
+			}
 		}
 	}
 	checkInstalledDamage(t, disk, root+m.Baseline.Name, bad)
 	if why, held := pinWhy(t, b, stream, through); held {
 		t.Fatal("restored file failed readback", why)
 	}
+}
+
+// readbacksLater returns what makes every readback that c, its receiver and b remember too old.
+func readbacksLater(c *CatchUp, b *Replication) func() {
+	var ahead time.Duration
+	clock := func() time.Time { return time.Now().Add(ahead) }
+	c.journals.installed.Now = clock
+	b.roles.cfg.Journals.(*SharedJournals).installed.Now = clock
+	return func() { ahead += receiver.InstalledRecheck }
 }
 
 func checkInstalledDamage(t *testing.T, disk *gcDisk, name string, check func()) {

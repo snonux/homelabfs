@@ -64,18 +64,27 @@ func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, fr
 }
 
 // heldFrames remembers the first frame that was asked for and is not held: that
-// is no contradiction, for this node may just not have it.
+// is no contradiction, for this node may just not have it. It is one if the node
+// holds another frame in that place, which only a source with holdsOther tells.
 type heldFrames struct {
 	verify.Frames
 	missing *record.NormalRef
 }
 
+type holdsOther interface {
+	// HoldsOther reports whether another frame than ref is held in its place.
+	HoldsOther(ref record.NormalRef) bool
+}
+
 func (h *heldFrames) Frame(ref record.NormalRef) ([]byte, bool) {
 	raw, ok := h.Frames.Frame(ref)
-	if !ok && h.missing == nil {
+	if ok || h.missing != nil {
+		return raw, ok
+	}
+	if o, tells := h.Frames.(holdsOther); !tells || !o.HoldsOther(ref) {
 		h.missing = &ref
 	}
-	return raw, ok
+	return nil, false
 }
 
 // The proof of a publication names a grant, not the storage afterimages

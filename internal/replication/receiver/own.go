@@ -256,15 +256,17 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 	return nil
 }
 
-// ErrNotPermitted ends a flush pass: Config.Permitted allows no more appends. What is
-// left stays pending.
-var ErrNotPermitted = errors.New("receiver: this node may not append to its own stream now")
+// ErrNotPermitted ends a flush pass, or an install before it changes a copy: Config.Permitted
+// says no. What is left stays pending.
+var ErrNotPermitted = errors.New("receiver: this node may not append to its own stream or install now")
+
+func (r *Receiver) permitted() bool { return r.cfg.Permitted == nil || r.cfg.Permitted() }
 
 // appendOwn asks for permission before each frame, not once in a pass: a promise that
 // closes the authority during a pass of thousands of checkpoints is followed by the one
 // frame at most whose write it met.
 func (r *Receiver) appendOwn(ctx context.Context, data []byte) (record.NormalRef, error) {
-	if r.cfg.Permitted != nil && !r.cfg.Permitted() {
+	if !r.permitted() {
 		return record.NormalRef{}, ErrNotPermitted
 	}
 	return r.cfg.Own.Append(ctx, data)

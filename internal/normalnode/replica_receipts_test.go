@@ -148,3 +148,55 @@ func TestReplicaSuffixWithoutTheReceiptOfTheFragment(t *testing.T) {
 		})
 	}
 }
+
+// The certificate names a choice that is not the frame which B holds in that place. That is a
+// contradiction. Behind the end of the journal B holds nothing, and cannot say so.
+func TestAnotherChoiceInAHeldPlaceIsStale(t *testing.T) {
+	w := newReleasedWorld(t, 6813)
+	if s := w.asks("own").status(); !effect(s) {
+		t.Fatalf("the write: %+v", s)
+	}
+	h, want := w.historyOfB(t)
+	for name, test := range map[string]struct {
+		change func(*record.NormalRef)
+		want   error
+	}{
+		"another frame":  {func(ref *record.NormalRef) { ref.SHA256[0] ^= 1 }, fsapi.Stale},
+		"behind the end": {func(ref *record.NormalRef) { ref.Sequence += 1000 }, fsapi.Unavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proof, err := record.DecodeNormal(want.Evidence.Proof)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := proof.Payload.(record.SlotSelection)
+			test.change(&p.Choice)
+			proof.Payload = p
+			forged, e := want, *want.Evidence
+			forged.Evidence = &e
+			if e.Proof, err = record.EncodeNormal(proof); err != nil {
+				t.Fatal(err)
+			}
+			if e.Selected.Certificate, err = record.NormalReference(e.Proof); err != nil {
+				t.Fatal(err)
+			}
+			check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, w.authority, h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := check(t.Context(), storage.Image{}, forged); !errors.Is(err, test.want) {
+				t.Fatal(err)
+			}
+		})
+	}
+	receipt := want.Evidence.Acceptances[1] // only in B's RAM
+	if h.HoldsOther(receipt) {
+		t.Fatal("the receipt itself is another one")
+	}
+	if receipt.SHA256[0] ^= 1; !h.HoldsOther(receipt) {
+		t.Fatal("another receipt in a held place")
+	}
+	if receipt.Sequence += 1000; h.HoldsOther(receipt) {
+		t.Fatal("no receipt is held there")
+	}
+}
