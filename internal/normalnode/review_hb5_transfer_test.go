@@ -15,13 +15,15 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Review of the transfer from files (730e16891), my own attacks. Three tests fail on
-// that commit and each shows a finding: ScanSurvivesANewCheckpoint,
-// ScanSurvivesASlowReplica and ReadsBelowHalfTheIdleLimit. The others hold.
+// Review of the transfer from files (730e16891), my own attacks. Three tests failed on
+// that commit and each showed a finding: ScanSurvivesANewCheckpoint,
+// ScanSurvivesASlowReplica and ReadsBelowHalfTheIdleLimit. The others held. Since the fix
+// a fetch waits much longer for a holder at work, so the first two run twice: with the
+// limits as they are, and with a fetch that ends before the scan as it did then.
 
 // longNet is a bigHolderNet whose baseline has chunks chunks. The idle limit is short, and
 // everything that follows from it keeps the daemon's proportions: a turn is a sixth of it,
-// a fetch ends after four, the holder forgets after ten.
+// a reply may take four, the holder forgets after ten.
 func longNet(t *testing.T, idle time.Duration, chunks int) *bigHolderNet {
 	t.Helper()
 	b := newBigHolderNetWith(t, patient(idle))
@@ -58,11 +60,15 @@ func (b *bigHolderNet) next(t *testing.T) {
 }
 
 // rounds asks for the table as the passes of the resync driver do: a fetch that fails ends
-// the pass, between happens, and the next pass asks again. It returns how many it took.
-func (b *bigHolderNet) rounds(t *testing.T, most int, between func()) int {
+// the pass, between happens, and the next pass asks again. It returns how many it took. busy is how
+// long a fetch waits for a holder at work, 0 for the daemon's limit.
+func (b *bigHolderNet) rounds(t *testing.T, busy time.Duration, most int, between func()) int {
 	t.Helper()
 	for n := 1; ; n++ {
 		p := dialRole(t, b.catchUpNet, roleB, roleA)
+		if busy != 0 {
+			p.(*bulkPeer).limits.busy = busy
+		}
 		start := time.Now()
 		got, err := b.h.Fetch(t.Context(), receiver.StageRequest{Checkpoint: b.d, Part: receiver.PartTable, Artifact: b.ref.Name, Count: 1})
 		if err == nil && got[0].Code == receiver.StageOK {
@@ -83,14 +89,15 @@ func (b *bigHolderNet) rounds(t *testing.T, most int, between func()) int {
 const (
 	longIdle   = 300 * time.Millisecond
 	longChunks = 18
-	longPerMiB = 25 * time.Millisecond // a scan of 1.8 s; a fetch ends after 1.2 s
+	longPerMiB = 25 * time.Millisecond // a scan of 1.8 s
+	longBusy   = 4 * longIdle          // 1.2 s, so a fetch ends before the scan
 )
 
 // The control of the two tests below: a scan longer than one fetch ends in a later one.
 func TestReviewTransferScanEndsInALaterFetch(t *testing.T) {
 	b := longNet(t, longIdle, longChunks)
 	b.slow(longPerMiB)
-	if n := b.rounds(t, 5, func() {}); n < 2 {
+	if n := b.rounds(t, longBusy, 5, func() {}); n < 2 {
 		t.Fatalf("%d rounds", n)
 	}
 }
@@ -100,11 +107,13 @@ func TestReviewTransferScanEndsInALaterFetch(t *testing.T) {
 // one (policyForSelf). It names the same artifact, but the table is kept by checkpoint:
 // the scan begins again each time and never ends.
 func TestReviewTransferScanSurvivesANewCheckpoint(t *testing.T) {
-	b := longNet(t, longIdle, longChunks)
-	d := b.slow(longPerMiB)
-	if n := b.rounds(t, 5, func() { b.next(t) }); n == 0 {
-		read, _ := d.read()
-		t.Fatalf("after 5 passes B has no table of an artifact of %d bytes, of which A read %d", len(b.baseline), read)
+	for _, busy := range []time.Duration{0, longBusy} {
+		b := longNet(t, longIdle, longChunks)
+		d := b.slow(longPerMiB)
+		n := b.rounds(t, busy, 5, func() { b.next(t) })
+		if read, _ := d.read(); n == 0 || (n == 1) != (busy == 0) {
+			t.Fatalf("after %d passes, limit %v, B has a table of an artifact of %d bytes, of which A read %d", n, busy, len(b.baseline), read)
+		}
 	}
 }
 
@@ -112,10 +121,12 @@ func TestReviewTransferScanSurvivesANewCheckpoint(t *testing.T) {
 // (Receiver.stage, ensureChunks). If that takes longer than shelfIdle, A has forgotten the
 // scan each time, though CURRENT never moved.
 func TestReviewTransferScanSurvivesASlowReplica(t *testing.T) {
-	b := longNet(t, longIdle, longChunks)
-	b.slow(longPerMiB)
-	if n := b.rounds(t, 4, func() { time.Sleep((shelfIdle + 1) * longIdle) }); n == 0 {
-		t.Fatal("after 4 passes B has no table")
+	for _, busy := range []time.Duration{0, longBusy} {
+		b := longNet(t, longIdle, longChunks)
+		b.slow(longPerMiB)
+		if n := b.rounds(t, busy, 4, func() { time.Sleep((shelfIdle + 1) * longIdle) }); n == 0 || (n == 1) != (busy == 0) {
+			t.Fatalf("limit %v: B has the table after %d passes", busy, n)
+		}
 	}
 }
 
@@ -374,7 +385,7 @@ func TestReviewTransferFloodOfRequests(t *testing.T) {
 // confuse a fetch of several chunks, and one that is always BUSY for the second does not
 // hold it for ever.
 func TestReviewTransferBusyInTheMiddle(t *testing.T) {
-	limits := stageLimits{silence: 300 * time.Millisecond, chunk: 2 * time.Second, remind: 100 * time.Millisecond, pause: 5 * time.Millisecond}
+	limits := stageLimits{silence: 300 * time.Millisecond, chunk: 2 * time.Second, busy: 2 * time.Second, remind: 100 * time.Millisecond, pause: 5 * time.Millisecond}
 	busy := 3
 	h := newOddHolder(t, limits, func(ctx context.Context, h *oddHolder, corr record.UUID, req record.StageRequest) {
 		c := record.StageChunk{Checkpoint: req.Checkpoint, Part: 1, Length: stageChunkBytes + 5, Data: make([]byte, 1<<19)}

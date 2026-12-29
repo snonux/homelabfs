@@ -21,10 +21,11 @@ import (
 // connection's queue, and one chunk in memory, whatever the size of the reply.
 //
 // A holder that said nothing for the connection's idle limit would lose the
-// connection. So a request that is not answered after three turns, two of waiting for
-// the disk and one of reading, gets StageBusy. The fetcher asks again, and the work goes
-// on where it was. Only a single read of 4 MiB that takes as long as the rest of the
-// idle limit still ends the connection.
+// connection. So a request waits two turns for the disk at most, and begins no read after
+// one more turn; then it gets StageBusy. The fetcher asks again, and the work goes on
+// where it was. That is half of the idle limit. The other half is for the last read, of
+// 4 MiB, and the way of the first piece: a disk that needs longer for them can still end
+// the connection.
 
 const (
 	// stageTurns is how many turns an idle limit has. A turn is 5 s in the daemon.
@@ -218,7 +219,7 @@ func (t *catchUpTransport) holdPiece(ctx context.Context, req receiver.StageRequ
 	}
 	got, err := h.piece(ctx, c.journals.backend, req, more)
 	if ctx.Err() == nil {
-		t.tellDamage(h, req, got.Code == receiver.StageOK, err)
+		t.tellDamage(req, got.Code == receiver.StageOK, err)
 	}
 	return got
 }

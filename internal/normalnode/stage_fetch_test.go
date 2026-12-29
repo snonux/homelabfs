@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -103,7 +104,7 @@ func every(ctx context.Context, d time.Duration, do func(i int) bool) {
 // Whatever a holder sends instead of the chunk, the fetch ends in a bounded time. What it
 // still sends for it is harmless: the next fetch on the same connection gets its chunk.
 func TestFetchEndsWithoutTheChunk(t *testing.T) {
-	limits := stageLimits{silence: 300 * time.Millisecond, chunk: 900 * time.Millisecond, remind: 100 * time.Millisecond, pause: 5 * time.Millisecond}
+	limits := stageLimits{silence: 300 * time.Millisecond, chunk: 900 * time.Millisecond, busy: 900 * time.Millisecond, remind: 100 * time.Millisecond, pause: 5 * time.Millisecond}
 	for name, tc := range map[string]struct {
 		want  error
 		reply func(ctx context.Context, h *oddHolder, corr record.UUID, i int) bool
@@ -150,7 +151,7 @@ func TestFetchEndsWithoutTheChunk(t *testing.T) {
 // A slow holder that goes on sending is waited for, longer than it may be silent. The
 // fetch repeats its request meanwhile, so the holder's side hears something too.
 func TestFetchWaitsForASlowHolder(t *testing.T) {
-	limits := stageLimits{silence: 400 * time.Millisecond, chunk: 20 * time.Second, remind: 50 * time.Millisecond, pause: time.Millisecond}
+	limits := stageLimits{silence: 400 * time.Millisecond, chunk: 20 * time.Second, busy: 20 * time.Second, remind: 50 * time.Millisecond, pause: time.Millisecond}
 	busy := 0
 	h := newOddHolder(t, limits, func(ctx context.Context, h *oddHolder, corr record.UUID, _ record.StageRequest) {
 		if busy++; busy <= 5 {
@@ -222,6 +223,11 @@ func TestStageLimitsFitTheIdleLimit(t *testing.T) {
 	}
 	if pieces := (int64(record.ClosureChunkSize) + int64(daemonLimits(t).Message) - 1) / int64(daemonLimits(t).Message); l.chunk < time.Duration(pieces)*idle {
 		t.Fatalf("%v for %d pieces", l.chunk, pieces)
+	}
+	// A pass outlasts the scan of the largest artifact, whatever the idle limit is, and the
+	// shelf outlasts a pass.
+	if scan := time.Duration(closurestore.MaxArtifact/slowDisk) * time.Second; l.busy < 2*scan || stageLimitsOf(time.Second).busy != l.busy || shelfIdle*shelfScan*idle <= l.busy {
+		t.Fatalf("%v for a scan of %v", l.busy, scan)
 	}
 }
 

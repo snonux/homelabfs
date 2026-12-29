@@ -27,9 +27,11 @@ import (
 // which may take minutes: the caller limits how long one request may read, gets
 // StageBusy, and the next request goes on where this one ended.
 //
-// In memory are the manifest, 32 bytes for each chunk, and during the scan of a
-// baseline that names claim artifacts its bytes, at most 64 MiB. It is not safe for
-// concurrent use, and a reply may share its memory.
+// In memory are the manifest, also decoded, 32 bytes for each chunk that was scanned,
+// and one chunk while a request runs. The scan of a baseline that names claim artifacts
+// keeps its bytes too, at most 64 MiB; when it ends they are decoded once, which takes
+// as much again for the files in it and more for its ledgers, and all of that is free
+// after the request. It is not safe for concurrent use, and a reply may share its memory.
 type StageFiles struct {
 	b        segment.Backend
 	d        record.Hash
@@ -40,13 +42,19 @@ type StageFiles struct {
 	listed   bool                          // the baseline was asked for the artifacts that it names
 	listErr  error                         // it did not say, though its bytes are right
 	scans    map[string]*tableScan
+	known    map[record.ArtifactRef]*tableScan // of other checkpoints (Share)
+
+	// Of the request that runs: whether it may read on, and how often it has.
+	more  func() bool
+	reads int
 }
 
 // tableScan is the table of one artifact, as far as it was read.
 type tableScan struct {
 	table []byte
 	whole bool   // and it matches ChunkRoot
-	base  []byte // the bytes so far of a baseline that names artifacts (learn)
+	names bool   // it is of a baseline that names artifacts
+	base  []byte // and these are its bytes so far (learn)
 	// err is why the scan failed. It counts for scanRetry: a scan is expensive and a
 	// peer asks again soon, but a file may be mended.
 	err    error
@@ -95,8 +103,33 @@ func (h *StageFiles) add(refs []record.ArtifactRef) error {
 	return nil
 }
 
-// Piece answers for the chunk req.Index; req.Count does not matter. more says
-// whether the caller lets it read on, and is asked between two reads of a scan.
+// Share lets h use the tables of o, whole or not, for the artifacts that both name.
+// They must be used by one caller at a time together. The baseline that names claim
+// artifacts is left out: it names its cut too, so no other checkpoint has it.
+func (h *StageFiles) Share(o *StageFiles) {
+	if h.known == nil {
+		h.known = map[record.ArtifactRef]*tableScan{}
+	}
+	for name, s := range o.scans {
+		if len(s.table) > 0 && !s.names {
+			h.known[o.refs[name]] = s
+		}
+	}
+}
+
+// Unfinished reports whether a scan has begun and not ended that is worth to be kept: one
+// that needs no room and may have taken long.
+func (h *StageFiles) Unfinished() bool {
+	for _, s := range h.scans {
+		if !s.whole && !s.names && len(s.table) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Piece answers for the chunk req.Index; req.Count does not matter. It reads once if it
+// has to, and each further time only if more allows it; else the answer is StageBusy.
 // The error is why something that D names is not held, or that of ctx.
 func (h *StageFiles) Piece(ctx context.Context, req StageRequest, more func() bool) (StageChunk, error) {
 	c := StageChunk{Checkpoint: req.Checkpoint, Part: req.Part, Artifact: req.Artifact, Index: req.Index, Code: StageNotHeld}
@@ -112,7 +145,8 @@ func (h *StageFiles) Piece(ctx context.Context, req StageRequest, more func() bo
 	if req.Part != PartTable && req.Part != PartChunk {
 		return c, nil
 	}
-	err := h.artifactPiece(ctx, &c, more)
+	h.more, h.reads = more, 0
+	err := h.artifactPiece(ctx, &c)
 	if errors.Is(err, errStageTurn) {
 		c.Code, err = StageBusy, nil
 	}
@@ -129,10 +163,10 @@ func cutPart(c *StageChunk, part []byte) {
 	c.Code, c.Data = StageOK, part[start:min(start+stagePiece, c.Length)]
 }
 
-func (h *StageFiles) artifactPiece(ctx context.Context, c *StageChunk, more func() bool) error {
+func (h *StageFiles) artifactPiece(ctx context.Context, c *StageChunk) error {
 	a, ok := h.refs[c.Artifact]
 	if !ok {
-		if err := h.list(ctx, more); err != nil {
+		if err := h.list(ctx); err != nil {
 			return err
 		}
 		if a, ok = h.refs[c.Artifact]; !ok {
@@ -143,7 +177,7 @@ func (h *StageFiles) artifactPiece(ctx context.Context, c *StageChunk, more func
 	if c.Part == PartTable {
 		c.Length = chunkCount(a) * sha256.Size
 	}
-	table, err := h.table(ctx, a, more)
+	table, err := h.table(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -164,13 +198,13 @@ func (h *StageFiles) artifactPiece(ctx context.Context, c *StageChunk, more func
 
 // list learns the artifacts that only the baseline names (StageArtifacts). A scan
 // of the baseline has done it on the way.
-func (h *StageFiles) list(ctx context.Context, more func() bool) error {
+func (h *StageFiles) list(ctx context.Context) error {
 	a := h.m.Baseline
-	table, err := h.table(ctx, a, more)
+	table, err := h.table(ctx, a)
 	if err != nil || h.listed {
 		return errors.Join(err, h.listErr)
 	}
-	data, err := h.chunk(ctx, a, table, 0) // it has only this one
+	data, err := h.chunk(ctx, a, table, 0) // it has only this one, or is shared and names none
 	if err != nil {
 		return err
 	}
@@ -192,10 +226,12 @@ func (h *StageFiles) learn(data []byte) {
 }
 
 // table is the verified table of a.
-func (h *StageFiles) table(ctx context.Context, a record.ArtifactRef, more func() bool) ([]byte, error) {
+func (h *StageFiles) table(ctx context.Context, a record.ArtifactRef) ([]byte, error) {
 	s := h.scans[a.Name]
 	if s == nil {
-		s = &tableScan{}
+		if s = h.known[a]; s == nil {
+			s = &tableScan{}
+		}
 		h.scans[a.Name] = s
 	}
 	if s.whole {
@@ -205,14 +241,14 @@ func (h *StageFiles) table(ctx context.Context, a record.ArtifactRef, more func(
 		return nil, s.err
 	}
 	s.err = nil
-	err := h.scan(ctx, a, s, more)
+	err := h.scan(ctx, a, s)
 	switch {
 	case err == nil:
 		s.whole, s.base = true, nil
 		return s.table, nil
 	case ctx.Err() != nil || errors.Is(err, errStageTurn):
 		return nil, err // the next request goes on
-	case len(s.base) > 0 || uint64(len(s.table)) == chunkCount(a)*sha256.Size:
+	case s.names || uint64(len(s.table)) == chunkCount(a)*sha256.Size:
 		*s = tableScan{} // a wrong table says nothing about where; a short baseline is not worth its room
 	}
 	s.err, s.failed = err, time.Now() // else the scan goes on at the chunk that did not read
@@ -220,7 +256,7 @@ func (h *StageFiles) table(ctx context.Context, a record.ArtifactRef, more func(
 }
 
 // scan reads a from where s ended.
-func (h *StageFiles) scan(ctx context.Context, a record.ArtifactRef, s *tableScan, more func() bool) error {
+func (h *StageFiles) scan(ctx context.Context, a record.ArtifactRef, s *tableScan) error {
 	n := chunkCount(a)
 	if n == 1 {
 		s.table = append([]byte(nil), a.SHA256[:]...)
@@ -235,11 +271,11 @@ func (h *StageFiles) scan(ctx context.Context, a record.ArtifactRef, s *tableSca
 		sum := sha256.Sum256(buf)
 		s.table = append(s.table, sum[:]...)
 		// A baseline over the bound names nothing that a receiver takes (discoverClaims).
-		if lists && (len(s.base) > 0 || i == 0 && baseline.IsBaseline(buf) && a.Length <= maxStagePart) {
-			s.base = append(s.base, buf...)
+		if lists && i == 0 && baseline.IsBaseline(buf) && a.Length <= maxStagePart {
+			s.names, s.base = true, make([]byte, 0, a.Length)
 		}
-		if i+1 < n && !more() {
-			return errStageTurn
+		if s.names {
+			s.base = append(s.base, buf...)
 		}
 	}
 	if !validTable(a, s.table) {
@@ -269,10 +305,15 @@ func (h *StageFiles) chunk(ctx context.Context, a record.ArtifactRef, table []by
 
 // read reads chunk i of a, into buf if that has room. It opens the file each time,
 // since a transfer may last long and the file may be mended or removed meanwhile.
+// Every read of an artifact is one of these, so none begins after the caller's turn.
 func (h *StageFiles) read(ctx context.Context, a record.ArtifactRef, i uint64, buf []byte) (_ []byte, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if h.reads > 0 && !h.more() {
+		return nil, errStageTurn
+	}
+	h.reads++
 	f, err := h.b.Open(ctx, h.path(a), os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err

@@ -465,12 +465,13 @@ same correlation is no new one: the fetcher repeats it while it waits, so that
 the holder's side of the connection is not silent, and the holder ignores it.
 
 `BUSY` says that the holder is still at work on the request, or that another
-one has its disk. It answers so within half of the connection's idle limit, 30 s
-in the daemon, and the fetcher asks again. What the holder has read by then it
-keeps. The fetcher gives up a request when no new piece came for the idle limit,
-or when the reply took four idle limits for each chunk asked for, with every
-`BUSY` before it. The connection stays open; what still comes for that request
-is dropped.
+one has its disk. It begins no read later than half of the connection's idle
+limit (30 s in the daemon) after the request, and then answers so. The fetcher
+asks again, and the holder goes on where it was. The fetcher gives up when no
+new piece came for the idle limit, when one reply took four idle limits for each
+chunk asked for, or when the holder still says `BUSY` after 34 minutes: twice
+the time to read the largest artifact, 1 GiB, at 1 MiB/s. The connection stays
+open; what still comes for that request is dropped.
 
 ## Transition kinds 17 and 18 (RC02 addendum)
 
