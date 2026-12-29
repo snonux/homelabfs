@@ -137,11 +137,11 @@ func TestReview4m5FetchPartRefusesAManifestPastTheStageBound(t *testing.T) {
 
 func TestReview4m5CatchUpStepSkipsResyncWhenNotPermitted(t *testing.T) {
 	src := catchUpStepSource(t)
-	if !strings.Contains(src, "Permitted(c.self) == 0") || !strings.Contains(src, "driveReplicaResync") {
+	if !strings.Contains(src, "Permitted(c.self) == 0") || !strings.Contains(src, "c.driveResync(") {
 		t.Fatal("catch-up step no longer shows the Permitted gate and the resync drive")
 	}
 	perm := strings.Index(src, "Permitted(c.self) == 0")
-	drive := strings.Index(src, "driveReplicaResync")
+	drive := strings.Index(src, "c.driveResync(")
 	if perm < 0 || drive < 0 || perm > drive {
 		t.Fatal("replica resync is not behind the Permitted==0 return")
 	}

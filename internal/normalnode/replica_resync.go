@@ -35,6 +35,8 @@ func (p replicaCapacity) permits(hash record.Hash) bool {
 
 var errNeedPredecessor = errors.New("normalnode: the checkpoint names a predecessor that neither this disk nor a holder has")
 
+// driveReplicaResync does this node's part once. A step of the catch-up runs a replica's
+// part beside itself (resync_run.go).
 func driveReplicaResync(ctx context.Context, c *CatchUp) error {
 	if c == nil || c.repl == nil || c.repl.roles == nil || c.repl.roles.cfg.runs == nil {
 		return nil
@@ -46,7 +48,7 @@ func driveReplicaResync(ctx context.Context, c *CatchUp) error {
 	if c.self.Node == a.Sequencer.Node {
 		return writeReplicaPolicies(ctx, c, a)
 	}
-	return fetchAndInstall(ctx, c, a)
+	return fetchAndInstall(ctx, c, c.current(), a)
 }
 
 func writeReplicaPolicies(ctx context.Context, c *CatchUp, a record.NormalAuthority) error {
@@ -167,8 +169,8 @@ func policySuffix(m record.ClosureCheckpoint, replica record.UUID) []record.Stre
 	return out
 }
 
-func fetchAndInstall(ctx context.Context, c *CatchUp, a record.NormalAuthority) error {
-	r := c.current()
+// fetchAndInstall brings the checkpoint of A's policy to the disk of r's receiver.
+func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.NormalAuthority) error {
 	if r == nil || r.receiver == nil {
 		return nil
 	}
