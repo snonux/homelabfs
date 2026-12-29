@@ -101,7 +101,8 @@ type labEnd interface {
 type labNFS struct {
 	labNFSSettings
 	auth     *nfsfront.Authority
-	launches int // of this node before this one
+	launches int      // of this node before this one
+	facts    labFacts // what the admin socket says of it
 
 	mu     sync.Mutex
 	closed bool
@@ -148,12 +149,15 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	}
 	t := time.NewTicker(s.opts.tick)
 	defer t.Stop()
+	defer l.facts.stop()
 	away := false
 	for !l.told {
 		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && r.Away() != away {
 			if away = !away; away {
+				l.facts.saw(labAway)
 				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart; it can come back once")
 			} else if !r.Failed() {
+				l.facts.saw(labServes)
 				s.log.Info("lab NFS: node C is back with its data")
 			}
 		}
@@ -161,10 +165,12 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 			s.report("lab NFS export", fsapi.UUID{}, l.start(ctx, s))
 		} else if err := l.stopped(); err != nil && ctx.Err() == nil {
 			l.told = true
+			l.facts.saw(labEnded)
 			l.endpoint.Lost() // the client cannot come back, so the other end stops too
 			s.log.Error("lab NFS: the run is over: this node's export stopped by itself; every call gets an error from now on", "err", err)
 		} else if l.endpoint.Failed() && ctx.Err() == nil {
 			l.told = true
+			l.facts.saw(labEnded)
 			if l.again && !s.opts.restart {
 				if _, ok := l.endpoint.(*normalnode.LabMount); ok {
 					s.log.Error("lab NFS: this node's export is over: an answer or its confirmation is in doubt, or the session with A ended; every call gets an error from now on. The run can go on: stop this node, reboot it and start it with --restart")
@@ -192,6 +198,7 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	front, endpoint, err := l.front(ctx, client)
 	if errors.Is(err, fsapi.Unsupported) {
 		l.told = true
+		l.facts.saw(labNoPart)
 		s.log.Info("lab NFS: this node is B and has no export")
 		return nil
 	}
@@ -204,12 +211,14 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	if serving, err := l.serve(client, front); err != nil || !serving {
 		if err != nil && l.mount { // else a hard mount at the other node would wait for this one for ever
 			l.told = true
+			l.facts.saw(labEnded)
 			endpoint.Lost()
 			err = fmt.Errorf("the run is over: %w", err)
 		}
 		return err
 	}
 	l.endpoint = endpoint
+	l.facts.serves(ctx, s.log)
 	s.log.Info("lab NFS export ready", "listen", l.listen.String(), "client", l.client.String())
 	return nil
 }

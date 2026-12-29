@@ -387,7 +387,7 @@ func (s *replicationServe) startServices(ctx context.Context, c Config) (err err
 	if s.watch, err = s.openEtcdWatch(ctx, c); err != nil {
 		return err
 	}
-	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch)
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.lab)
 	return err
 }
 

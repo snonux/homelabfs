@@ -233,9 +233,9 @@ func grantReader(client *coord.Client) promise.GrantReader {
 
 // startServeAdmin opens the replication-serve admin socket when
 // all_origin_admin is set. Status names the node and no volume (the serve
-// path serves no filesystem); readiness and transition are admitted only
+// path serves no filesystem), except with a lab mount (labstatus.go); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, lab *labNFS) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -256,6 +256,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
 	addServeHooks(&config, c, node, snapshot, catchUp, watch)
+	addLabStatus(&config, c, node, lab)
 	if c.AllOriginTakeover {
 		config.TakeoverPlan = takeoverPlanHook(ctx, c, node)
 	}
