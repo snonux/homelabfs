@@ -35,11 +35,16 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 		// The empty suffix needs no frames. Any grant lookup will fail.
 		frames = verify.FrameMap{}
 	}
-	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: &m.Cut})
+	pos, err := cutPositions(m)
 	if err != nil {
 		return nil, err
 	}
-	pos, err := cutPositions(m)
+	return checkPublications(a, &m.Cut, frames, pos)
+}
+
+// checkPublications checks what follows trusted, or with nil all from slot 1 on.
+func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, frames verify.Frames, pos positions) (logicalview.CheckPublication, error) {
+	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: trusted})
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +153,7 @@ func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos position
 		return false
 	}
 	p, ok := cert.Payload.(record.SlotSelection)
-	if !ok || p.Slot != g.Slot || p.Predecessor == nil || g.Previous == nil || *p.Predecessor != *g.Previous || len(p.Volumes) != 1 || p.Volumes[0] != g.Origin.Volume {
+	if !ok || p.Slot != g.Slot || !pos.follows(g, p) || len(p.Volumes) != 1 || p.Volumes[0] != g.Origin.Volume {
 		return false
 	}
 	if (p.Outcome == 2) != e.NoEffect || p.Acceptance != e.Acceptances[0] || p.Choice.Creator != g.OriginLaunch || p.Choice.Stream != g.Origin {

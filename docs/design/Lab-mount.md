@@ -79,3 +79,75 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same
   connection, or on A behind any change, waits with it.
+
+## The view of a replica at one slot
+
+Built 2026-12-29 in `internal/normalnode/replica_view.go`, for the
+[digest of the replicas](../Live-smoke-tests.md#the-inspected-side). `replicaView` changes
+nothing on the disk, serves nobody and releases nothing.
+
+**What it does.** A node of the volume rebuilds the committed view at exactly one asked slot, from its
+own disk: its copies of the other nodes' journals, and its own journal. It works on B and C, and in the
+same way on A. It starts from the empty volume and repeats every write from slot 1 on, so it is for a
+volume without checkpoints, trims and restarts with data, as here. A node
+with an installed checkpoint has `rebuildReplica` instead: that one goes only to A's newest word, needs
+`runs`, and takes B's receipts from RAM too. Neither gives an older slot behind a checkpoint.
+
+### What A must have said
+
+A copied journal shows what A selected, not what it published. Only A's own word does. It is the newest of:
+
+- the cut in A's manifest of the present READY session;
+- the answers to this node's own writes;
+- the cuts of A's replies to reads of this node.
+
+If the word does not reach the slot, the node reads the root from A once, as any client does, and takes the
+cut of the reply. This is how a node that only listens hears anything new. On A the word is what
+its view shows, as in its manifests. A word that is still older is the error `errViewBehind`.
+Before its first publication A answers no read, so there the call ends with `Unavailable` after the read's
+time limit (5 s).
+
+The certificate of the slot is then found **from the word backwards**: each certificate names the exact one
+before it, and A publishes in the order of the slots. No certificate counts because it lies in a journal. Two
+different ones for a slot are an error.
+
+The node keeps that word for a retry: one that writes hears of each new cut before its copies have the frames.
+
+### What is checked
+
+- **Baseline.** Every node can make the empty volume of an authority (`EmptyBaseline.Shared`). Its hash must
+  be the one in every grant that is repeated.
+- **Each slot**, slot 1 too, with the code for the writes behind a checkpoint: `CheckReplicaPublications` and
+  `CheckGenesisPublications` share it. That is the real verifier over grant, fragment, choice, receipts,
+  certificate and result; one use of each journal position; one journal for each lifetime; and the storage
+  operation, computed again from the grant on the image before it. The cut before the first slot is the only difference:
+  a checkpoint names it, and slot 1 must have none.
+- **The view itself** has the same verifier. Its delegate allows only the baseline and reads.
+- **At the end** the same install must still be in place, and still no checkpoint.
+- A slot without an effect (DECLINE) is a slot like any other: the files stay, the cut moves.
+
+### What is refused
+
+| Case | Error |
+| --- | --- |
+| Slot 0 | `Invalid` |
+| A did not publish the slot, as far as it told | `errViewBehind` |
+| A frame is missing, damaged or not here yet; the disk lost frames before | `Unavailable` or the read's error |
+| Another certificate, another baseline, a frame that does not fit | `Stale` or `Invalid` |
+| A checkpoint, a trimmed journal, a resync anchor, `runs`, a baseline that only A knows | `errViewStart` (`Unsupported`) |
+| A slot of a transaction, a slot that a successor finished, another writer within a journal | `Stale` |
+| More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
+| Another install before or during the rebuild, no session with A | `ErrNotReady` |
+
+On a node that restarted, its own earlier journals are not read. If a slot needs one, the rebuild is refused.
+
+### Room, time and locks
+
+- One rebuild runs at a time on a node. A second one waits as long as its context.
+- It has a budget of its own for one view with the limits of the node's roles. With those of the lab (64 writes,
+  64 KiB) that is 14 MiB, and 50 MiB for the recovery that every view reserves. It takes nothing from the view
+  that serves. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
+- The view takes no further write. Its claims are copies, so they do not hold back `Close`
+  (`logicalview.ReplayGenesis`).
+- It holds no lock of the receiver or of a journal while it reads, so frames keep arriving. An install does not
+  wait for it. The end of the catch-up round cancels it and waits for one frame or one step of the replay.
