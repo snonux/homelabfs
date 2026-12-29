@@ -129,9 +129,10 @@ volume at the checkpoint of L07, and compares it with the digest that the contro
 expects. This section specifies the form of that digest, where both sides get the values,
 and what an equal digest does not prove.
 
-**State (2026-12-27):** the form is specified and computed by
-`internal/labrunner/treedigest`. Nothing calls it: no daemon can inspect a replica and the
-adapter refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
+**State (2026-12-29):** both sides can compute the digest, in tests: the controller from its
+records (`internal/smokeadapter/expected.go`), an inspection from a committed view
+(`internal/viewdigest`). No daemon answers for a replica yet, so the adapter still
+refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
 [What is missing](#what-a6-still-needs) is listed at the end.
 
 ### Form of the digest
@@ -143,7 +144,7 @@ and big-endian. A *text* is its length in bytes as u32, then its bytes, unchange
 |---|---|
 | Form | `hfs-live-tree-v1` and a line feed |
 | Volume | The volume's UUID, 16 bytes |
-| Checkpoint | u64, not 0: the `checkpoint` of the L07 receipt |
+| Checkpoint | u64, not 0: the `checkpoint` of the L07 receipt, the serial of the selected slot |
 | Count | u32: number of objects |
 | Objects | One after another, ordered by their first name |
 
@@ -206,8 +207,8 @@ the root, and one directory for each of L02 to L06. L09 runs later.
 The bytes of a SQLite file are not determined by the plan. The only outside witness is the
 client: after the last close the probe reads both files back from the server, not from its
 cache, and reports size and SHA-256. The adapter takes them only if the owner's journal,
-which it replays itself in the same step, has the same. It writes them down once, with
-the end of L06. A missing or different value fails L06; L07 then never runs. For these two
+which it replays itself in the same step, has the same. Then it writes them down in
+`smoke-seen.VOLUME.STEP.json`. A missing or different value fails L06; L07 then never runs. For these two
 files L08 therefore proves that a replica has what the client read, not what a plan foretold.
 
 Anything else in the volume, a `.nfs*` name too, is not in the expected tree and makes L08
@@ -215,7 +216,8 @@ fail. No name is ever skipped on either side.
 
 ### The inspected side
 
-The inspection of a replica must:
+The inspection of a replica must do the following. `viewdigest.Inspect` meets 2 to 5 for a view
+that it is given; 1 is for the daemon that builds the view, and 6 for its answer.
 
 1. **read this replica's own applied state** from its own disk, with its block checksums checked. Not the
    owner's memory, not another node, and no digest that it was sent or has stored;
@@ -236,13 +238,32 @@ unknown request, an old daemon or a lost connection is a missing answer, and so 
 
 ### What A6 still needs
 
-- The daemon: the inspection above, and a durable and an applied position of each replica
-  for the run's writes.
-- The adapter: L07 and L08; modes and owners of all files and directories in the
-  record of a step; a replay of the
-  replicated volume's journal, since today's reads only that of a volume without replicas.
-- The probe: `umask 022` set by itself, because today modes depend on the login; size and
-  SHA-256 of L06's files after the last close.
+Looked at again on 2026-12-29, with the [kernel mount](design/Lab-mount.md) of a shared
+volume. Built since then: the inspection of a view, the expected digest from the
+controller's records, and in the probe a fixed umask and the read-back of L06's files.
+Tests compare them with what the probe leaves, with what a client writes over the mount's
+service, and with a node B that rebuilt the volume from its own disk.
+
+**What the mount's limits block:**
+
+- **No view of a replica.** Only A has a committed view, in RAM. B can rebuild one from its
+  disk (`rebuildReplica`), but only from an installed checkpoint, and the lab mount refuses
+  `all_origin_checkpoints`. No daemon calls the rebuild either (`hb5`).
+- **L06 does not fit.** L02 to L05 make 25 changes and need about 8 KiB. L06 removes files
+  whose space stays taken: SQLite's two `-shm` files alone have 32 KiB each, and the volume
+  has 64 KiB. By its system calls L06 also needs more than the 38 changes that are left. L09 comes after it.
+- **The mount check refuses the mount.** It demands `actimeo=1` and `lookupcache=positive`;
+  two clients of a shared volume need `noac` and `lookupcache=none`. This needs a
+  decision on what a smoke volume is mounted with, not a wider check.
+
+No locks, one client address and no restart block nothing here: L05 needs only the guest's own locks.
+
+**What is missing besides:**
+
+- The daemon: an operation that answers for its own replica, with a durable and an applied position.
+- The adapter: L07 and L08; `create` for a volume of three nodes, since it makes only one
+  of a single node; a replay of the replicated volume's journal, since today's reads only that of a
+  volume without replicas.
 
 ## What the daemon says (`daemon_facts`)
 
