@@ -44,7 +44,11 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 		return nil, err
 	}
 	return func(ctx context.Context, before storage.Image, claim logicalview.Claim) error {
-		if !ordinaryPublication(claim, frames, pos) {
+		held := &heldFrames{Frames: frames}
+		if !ordinaryPublication(claim, held, pos) {
+			if ref := held.missing; ref != nil {
+				return fmt.Errorf("%w: slot %d: this node does not hold frame %d of origin %s", fsapi.Unavailable, claim.Stage.Slot.Serial, ref.Sequence, ref.Stream.Origin)
+			}
 			return fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
 		}
 		if err := v.Check(ctx, logicalview.Check{Authority: a, Phase: logicalview.Publication, Stage: claim.Stage, Evidence: *claim.Evidence}); err != nil {
@@ -52,6 +56,21 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 		}
 		return checkPublishedRedo(ctx, before, claim, frames)
 	}, nil
+}
+
+// heldFrames remembers the first frame that was asked for and is not held: that
+// is no contradiction, for this node may just not have it.
+type heldFrames struct {
+	verify.Frames
+	missing *record.NormalRef
+}
+
+func (h *heldFrames) Frame(ref record.NormalRef) ([]byte, bool) {
+	raw, ok := h.Frames.Frame(ref)
+	if !ok && h.missing == nil {
+		h.missing = &ref
+	}
+	return raw, ok
 }
 
 // The proof of a publication names a grant, not the storage afterimages
