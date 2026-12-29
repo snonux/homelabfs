@@ -1,0 +1,290 @@
+package normalnode
+
+// The report of a node for a takeover (steps S1 and S2, task ad5, T8;
+// docs/spec/Takeover/13-building-the-messages.md, "The report of a node"). A library: no message asks for it yet
+// and no daemon calls it (T8b). A node that promised the attempt, and lives stopped or was started again, reads its
+// disk, seals what it found and writes that once behind its own journal.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"time"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/ctxlock"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+)
+
+var (
+	// ErrReportEarly: this node has not refused the old authority for this attempt, or not all of it has ended.
+	ErrReportEarly = errors.New("normalnode: this node makes no report before it has stopped for the attempt")
+	// ErrNoOwnJournal: a launch that serves makes its journal before all else. So this disk lost it, or never served, and nothing
+	// here tells which.
+	ErrNoOwnJournal = errors.New("normalnode: this node has no journal of its own under the authority, and so nothing that it could report")
+	// ErrTwoReports: one attempt has one report of a node.
+	ErrTwoReports = errors.New("normalnode: there are two whole reports for one attempt on this disk")
+)
+
+// SealedReport is the one report of this node for an attempt: the frames of it in this node's journal, and what they were
+// made of, for a decision at this node.
+type SealedReport struct {
+	Set    survey.Set
+	Report survey.Report
+}
+
+// nodeReport makes it.
+type nodeReport struct {
+	authority record.NormalAuthority
+	promise   record.TransitionPromise
+	self      record.Launch
+	current   record.UUID     // the journal of this launch
+	lifetimes []record.Launch // every start of this node, this one too
+	lostRAM   bool
+	journals  *SharedJournals
+	seals     reportSeals
+	look      func(context.Context) planDisk
+	now       func() time.Time
+}
+
+// SealReport is step S1 for the attempt of p at this node. A repeat gives the same report and writes nothing, also in
+// a later launch. A report whose state is UNKNOWN is one too: the disk has a mark, and a person decides. An error is
+// no report; the caller may ask again.
+func (n *Node) SealReport(ctx context.Context, p record.TransitionPromise) (SealedReport, error) {
+	r, done, err := n.reportFor(ctx, p)
+	if err != nil {
+		return SealedReport{}, err
+	}
+	defer done()
+	return r.seal(ctx)
+}
+
+// reportFor holds the preconditions of a report against this node, and keeps every other one away until done.
+func (n *Node) reportFor(ctx context.Context, p record.TransitionPromise) (r *nodeReport, done func(), err error) {
+	if n.takeover == nil {
+		return nil, nil, ErrNoTakeover
+	}
+	if err := ctxlock.Lock(ctx, &n.takeover.reporting); err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if err != nil {
+			n.takeover.reporting.Unlock()
+		}
+	}()
+	if err := n.barred(); err != nil {
+		return nil, nil, err
+	}
+	a, hash, ok := n.takeoverAuthority()
+	if !ok || hash != p.PredecessorAuthority {
+		return nil, nil, fmt.Errorf("%w: the authority here is another one than that of the attempt", ErrReportEarly)
+	}
+	if err := n.hasPromised(a, p); err != nil {
+		return nil, nil, err
+	}
+	served, err := n.hasEnded(ctx, a, hash)
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err = n.newReport(ctx, a, p, served)
+	return r, n.takeover.reporting.Unlock, err
+}
+
+func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record.TransitionPromise, served bool) (*nodeReport, error) {
+	c, id := n.catchUp.Load(), n.lifetime.Identity()
+	if c == nil {
+		return nil, errNoLedger
+	}
+	hash := p.PredecessorAuthority
+	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
+		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now}
+	starts, err := cluster.Launches(ctx, n.takeover.root)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range starts {
+		r.lifetimes = append(r.lifetimes, record.Launch{Node: id.Node, Incarnation: s})
+	}
+	if !slices.Contains(r.lifetimes, self) {
+		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
+	}
+	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
+	r.lostRAM = len(r.lifetimes) > 1 || !served
+	if !r.lostRAM {
+		_, ram, err := n.ledgerFor(a, self).Preserve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.lostRAM = ram != participant.RAMEmpty
+	}
+	return r, nil
+}
+
+// hasPromised: the control root closes a for exactly this attempt, in every volume.
+func (n *Node) hasPromised(a record.NormalAuthority, p record.TransitionPromise) error {
+	want, err := record.EncodeTransitionPromise(p)
+	if err != nil {
+		return err
+	}
+	if err := n.promises.Shut(a); err == nil {
+		return fmt.Errorf("%w: its promise floor does not close the authority", ErrReportEarly)
+	} else if !errors.Is(err, promise.ErrClosed) {
+		return err // a loss record or damage: a person decides
+	}
+	for _, v := range a.Volumes {
+		f, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume})
+		if err != nil {
+			return err
+		}
+		if string(f.PromiseBytes) != string(want) {
+			return fmt.Errorf("%w: it has promised volume %s to no attempt, or to another one", ErrReportEarly, v.Volume)
+		}
+	}
+	return nil
+}
+
+// hasEnded: every right that this launch had under a is stopped, and what began before is over. served is whether it
+// had any; a launch that never installed a gave none out.
+func (n *Node) hasEnded(ctx context.Context, a record.NormalAuthority, hash record.Hash) (served bool, err error) {
+	n.repl.mu.Lock()
+	served = n.repl.everInstalled
+	n.repl.mu.Unlock()
+	if !served {
+		return false, nil
+	}
+	if !n.speaks() {
+		return true, fmt.Errorf("%w: its roles have no rights that a step could stop", ErrReportEarly)
+	}
+	rights, err := n.rightsUnder(a, hash)
+	if err != nil {
+		return true, err
+	}
+	for _, r := range rights {
+		select {
+		case <-r.Stopped():
+		default:
+			return true, fmt.Errorf("%w: the right %s is not stopped", ErrReportEarly, r.Domain().Kind)
+		}
+		if err := r.Drain(ctx); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// seal gives the report that is on the disk, or makes it. The seal is durable before the first frame is written.
+func (r *nodeReport) seal(ctx context.Context) (SealedReport, error) {
+	d, out, err := r.standing(ctx)
+	if !errors.Is(err, errNoReport) {
+		return out, err
+	}
+	if out, err = r.sealAnew(ctx, d); err != nil {
+		return SealedReport{}, err
+	}
+	return out, r.write(ctx, out.Set.Frames)
+}
+
+// errNoReport: the disk was read whole, and no whole report is on it.
+var errNoReport = fmt.Errorf("%w: its own report is not on its disk yet", ErrReportEarly)
+
+// standing is the disk and the report that is on it, held against each other.
+func (r *nodeReport) standing(ctx context.Context) (*reportDisk, SealedReport, error) {
+	if err := r.endWork(ctx); err != nil {
+		return nil, SealedReport{}, err
+	}
+	d, err := r.read(ctx)
+	switch {
+	case err != nil:
+		return nil, SealedReport{}, err
+	case len(d.whole) == 0:
+		return d, SealedReport{}, errNoReport
+	case len(d.whole) > 1:
+		return d, SealedReport{}, ErrTwoReports
+	}
+	report, err := d.whole[0].Confirm(r.authority, d.disk)
+	if err != nil {
+		return d, SealedReport{}, err
+	}
+	return d, SealedReport{d.whole[0], report}, nil
+}
+
+// endWork ends what this launch may still write. It comes before the look, and before this launch makes its journal:
+// that one would hide that there was none.
+func (r *nodeReport) endWork(ctx context.Context) error {
+	own, err := EarlierStreams(ctx, segment.ReadOnly(r.journals.backend), r.authority, r.self.Node, record.UUID{})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrReportDisk, err)
+	}
+	if len(own) == 0 {
+		return ErrNoOwnJournal
+	}
+	if err := r.journals.EndWork(ctx, r.authority, r.self.Node); err != nil {
+		return err
+	}
+	_, err = streamLedger{r.journals, r.authority, r.self.Node, r.current}.own(ctx)
+	return err
+}
+
+// sealAnew is the seal that this launch made before an append failed, or a new one.
+func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport, error) {
+	seals, err := r.sealed(ctx)
+	if err != nil {
+		return SealedReport{}, err
+	}
+	if s, ok := seals[r.self.Incarnation]; ok {
+		report, err := s.Confirm(r.authority, d.disk)
+		return SealedReport{s, report}, err
+	}
+	report, err := survey.Seal(r.authority, r.promise, d.disk)
+	if err != nil {
+		return SealedReport{}, err
+	}
+	if report.Disk.Unread != "" {
+		return SealedReport{}, fmt.Errorf("%w: %s", ErrReportDisk, report.Disk.Unread)
+	}
+	first := uint64(1)
+	for _, j := range d.disk.Journals {
+		if j.Stream == r.own() && len(j.Frames) > 0 {
+			ref, err := record.NormalReference(j.Frames[len(j.Frames)-1])
+			if err != nil {
+				return SealedReport{}, err
+			}
+			first = ref.Sequence + 1
+		}
+	}
+	now := r.now()
+	set, err := survey.Encode(r.own(), first, record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}, report)
+	if err != nil {
+		return SealedReport{}, err
+	}
+	return SealedReport{set, report}, r.seals.keep(ctx, r.self.Incarnation, set)
+}
+
+// own is the stream that this launch reports in: that of the closure's first volume.
+func (r *nodeReport) own() record.OriginStream {
+	v := r.authority.Volumes[0]
+	return record.OriginStream{Cluster: r.authority.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: r.self.Node, Journal: r.current}
+}
+
+// write appends the frames, each synced. One that is there already is taken again.
+func (r *nodeReport) write(ctx context.Context, frames [][]byte) error {
+	j, err := r.journals.Journal(ctx, r.own())
+	if err != nil {
+		return err
+	}
+	return j.Exclusive(ctx, func() error {
+		for _, raw := range frames {
+			if _, err := j.Append(ctx, raw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

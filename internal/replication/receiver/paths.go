@@ -35,6 +35,10 @@ func streamSuffix(s record.OriginStream) string {
 // replicaDirectory names the byte-exact copy of foreign stream s.
 func replicaDirectory(s record.OriginStream) string { return replicaRoot + "/" + streamSuffix(s) }
 
+// CopyDirectory is where a node keeps its copy of foreign stream s, for whoever makes it durable without opening it
+// (segment.SyncDirectory).
+func CopyDirectory(s record.OriginStream) string { return replicaDirectory(s) }
+
 // volumeDirectory is the copy tree prefix shared by every stream of one
 // volume history (cluster, volume, generation, configuration, epoch).
 func volumeDirectory(s record.OriginStream) string {
