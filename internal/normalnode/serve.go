@@ -164,7 +164,15 @@ func (n *Node) Cluster() fsapi.UUID { return n.lifetime.Identity().Cluster }
 // restart; an installed authority is never replaced (R17/R19). A file that
 // is present but not canonical, not private or of another cluster is an
 // error and installs nothing.
+//
+// It does not end at a stop. A daemon calls InstallAuthorityWithin.
 func (n *Node) InstallAuthority() (bool, error) {
+	return n.InstallAuthorityWithin(context.Background())
+}
+
+// InstallAuthorityWithin is InstallAuthority, which ends with ctx's error once ctx ends
+// before the install changes anything: the looks at the disk can take long (S1).
+func (n *Node) InstallAuthorityWithin(ctx context.Context) (bool, error) {
 	if n.repl == nil {
 		return false, fmt.Errorf("normalnode: replication wiring off")
 	}
@@ -188,20 +196,20 @@ func (n *Node) InstallAuthority() (bool, error) {
 		n.takeover.hold(HeldNoAuthority, nil)
 		return false, nil
 	case n.takeover != nil:
-		_, err := n.installOrHold(context.Background(), authority)
+		_, err := n.installOrHold(ctx, authority)
 		return err == nil, err
 	}
-	if err := n.refuseStoppedGates(context.Background(), authority); err != nil {
+	if err := n.refuseStoppedGates(ctx, authority); err != nil {
 		return false, err // before the promise floor writes anything, as the next one
 	}
-	if err := n.refuseEarlierData(context.Background(), authority); err != nil {
+	if err := n.refuseEarlierData(ctx, authority); err != nil {
 		return false, err // before the promise floor writes anything
 	}
-	// The grant read is bounded by the coordination client's own deadline
-	// (InstallAuthority takes no context); without a floor it is skipped.
-	if err := n.promiseStartup(context.Background(), authority); err != nil {
+	// The grant read is bounded by the coordination client's own deadline too;
+	// without a floor it is skipped.
+	if err := n.promiseStartup(ctx, authority); err != nil {
 		return false, err
 	}
-	err = n.repl.Install(authority)
+	err = n.repl.install(ctx, authority)
 	return err == nil, err
 }

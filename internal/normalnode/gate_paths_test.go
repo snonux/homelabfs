@@ -141,6 +141,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: hold.serial",
 		},
 		"a CREATE, or a store with one writer": {
+			"lab_mount.go LabMount.create: Flags.Exclusive",
 			"client_intent.go commandOf: a.Exclusive",
 			"client_intent.go intentOf: Flags.Exclusive",
 			"roles.go StoreBaseline.Baseline: b.Exclusive",
@@ -250,6 +251,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go Replication.SlotWait: serial.stopped",
 		},
 		"without the right": {
+			"sync_route.go closure.endSync: machine.EndBarrier", // for CANCEL, also on a stopped A: it writes and tells nothing
 			"client_release.go Replication.HeldResults: recipient.Settled",
 			"client_release.go closure.releasePublished: recipient.Release",
 			"client_release.go closure.releasePublished: recipient.Settled",
@@ -314,7 +316,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
 		"a replica: how far A's view shows, in A's session manifest": {
-			"coverage.go roleState.coverage: view.Frontiers",
+			"coverage.go roleState.coverage: view.Shown",
 		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
@@ -364,6 +366,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_calls.go Client.claim: c.view",
 			"client_calls.go Client.plan: c.view",
 			"client_calls.go Client.readUntil: c.view",
+			"lab_mount.go LabMount.open: client.view",    // the namespace view's ID, which every request names
+			"lab_mount.go LabMount.resolve: client.view", // the same
 			"client_release.go ownCopies.VerifyCoverage: memory.Coverage",
 			"closure.go roleState.view: c.view",
 			"coverage.go Replication.coverageLocked: deps.Coverage",
@@ -451,6 +455,8 @@ func TestWhoAnswersAClient(t *testing.T) {
 		"hands on": {
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
+			"lab_mount.go LabMount.run: r.Completion",
+			"lab_mount.go LabMount.Dispatch: r.Completion",
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",

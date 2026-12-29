@@ -11,6 +11,7 @@ import (
 
 // Neither side retires a barrier yet. Bound the outstanding and retained
 // operations for the entire install, including those that lost an answer.
+// The lab mount has its own bound (maxMountBarriers).
 const maxClientBarriers = 32
 
 func checkSync(q fsapi.Command) error {
@@ -29,7 +30,7 @@ func checkSync(q fsapi.Command) error {
 func (c *Client) syncCall(call clientCall) fsapi.Result {
 	ctx, cancel := context.WithTimeout(c.ctx, c.timeout)
 	defer cancel()
-	if c.syncs >= maxClientBarriers {
+	if c.syncs >= c.barrierLimit {
 		return failed(fsapi.Busy)
 	}
 	mode := call.command.Durability

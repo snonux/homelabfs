@@ -79,6 +79,7 @@ type barrierOp struct {
 	ref      *record.NormalRef
 	code     fsapi.Errno
 	finished bool
+	why      error // for BarrierBlocked: what gated the origin
 	done     chan struct{}
 }
 
@@ -254,6 +255,7 @@ func (o *Origin) gate(err error) {
 	}
 	for _, b := range o.barriers {
 		if !b.finished {
+			b.why = err
 			b.finish(BarrierBlocked)
 		}
 	}
@@ -340,8 +342,8 @@ func (o *Origin) BarrierStatus(id record.UUID) (BarrierStatus, bool) {
 // WaitBarrier blocks until the barrier is done, uncertain, refused or
 // blocked. Uncertain returns ErrUncertain, refused ErrBarrierRefused wrapping
 // A's code, and blocked the origin's gating error: the first one, except that
-// any other replaces ErrAway. Return never lifts the gate of an origin with a
-// blocked barrier, so this is never nil. Cancelling ctx only detaches the waiter.
+// any other replaces ErrAway. It is never nil, also when Return lifted the gate
+// or A's answer dropped the barrier since. Cancelling ctx only detaches the waiter.
 func (o *Origin) WaitBarrier(ctx context.Context, id record.UUID) (BarrierStatus, error) {
 	o.mu.Lock()
 	b := o.barriers[id]
@@ -360,16 +362,19 @@ func (o *Origin) WaitBarrier(ctx context.Context, id record.UUID) (BarrierStatus
 	case <-ctx.Done():
 		return BarrierStatus{}, ctx.Err()
 	}
-	st, _ := o.BarrierStatus(id)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st := b.status()
 	switch st.State {
 	case BarrierUncertain:
 		return st, ErrUncertain
 	case BarrierRefused:
 		return st, fmt.Errorf("%w: %w", ErrBarrierRefused, st.Code)
 	case BarrierBlocked:
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		return st, o.blocked
+		if o.blocked != nil {
+			return st, o.blocked
+		}
+		return st, b.why
 	}
 	return st, nil
 }

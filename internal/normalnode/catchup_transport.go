@@ -78,8 +78,10 @@ type catchUpTransport struct {
 	// connection on it.
 	takes map[record.UUID]record.Launch
 	reads sync.WaitGroup
-	// staging has room for the one request that reads a checkpoint (readStage).
+	// staging has room for the one request that reads a checkpoint (readStage). It
+	// guards shelf, the checkpoints that this node serves.
 	staging chan struct{}
+	shelf   stageShelf
 }
 
 // newCatchUpTransport takes the carrier's PROGRESS from here on. The carrier
@@ -102,6 +104,7 @@ func (t *catchUpTransport) close() {
 	t.mu.Unlock()
 	t.cancel()
 	t.reads.Wait()
+	t.dropShelf()
 }
 
 // dial implements delivery.Dialer: a bulk connection to exactly that replica
@@ -122,7 +125,8 @@ func (t *catchUpTransport) dial(ctx context.Context, replica record.Launch) (del
 	if i.Class != transport.Bulk || i.Session != l.header.Session || i.Peer != replica.Node || i.Incarnation != replica.Incarnation {
 		return nil, errors.Join(fmt.Errorf("%w: bulk connection of another session", ErrNotReady), conn.Close())
 	}
-	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{})}
+	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{}),
+		fetching: make(chan struct{}, 1), limits: stageLimitsOf(conn.IdleLimit())}
 	watch, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
 	t.mu.Lock()
@@ -145,7 +149,8 @@ type bulkPeer struct {
 	ended            chan struct{}
 	stageMu          sync.Mutex
 	stage            *stageAssembly // of the fetch that runs
-	fetchMu          sync.Mutex
+	fetching         chan struct{}  // has room for the one fetch at a time
+	limits           stageLimits
 }
 
 // watch notices the end of the connection, which the replica closes to make

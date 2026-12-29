@@ -30,10 +30,11 @@ type stageAssembly struct {
 	err         error
 	over        bool
 	done        chan struct{}
+	more        chan struct{} // has an item if a piece was taken since the fetch looked
 }
 
 func newStageAssembly(correlation record.UUID, req receiver.StageRequest) *stageAssembly {
-	return &stageAssembly{correlation: correlation, req: req, done: make(chan struct{})}
+	return &stageAssembly{correlation: correlation, req: req, done: make(chan struct{}), more: make(chan struct{}, 1)}
 }
 
 // take adds one piece. The first bad one ends the assembly and drops what it has.
@@ -44,6 +45,10 @@ func (a *stageAssembly) take(c record.StageChunk) {
 	if err := a.add(c); err != nil {
 		a.whole, a.data, a.err = nil, nil, fmt.Errorf("%w: %w", receiver.ErrNoHolder, err)
 	} else if len(a.whole) < int(a.req.Count) {
+		select {
+		case a.more <- struct{}{}:
+		default:
+		}
 		return
 	}
 	a.over = true
