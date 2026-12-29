@@ -1,5 +1,9 @@
 # Review of ad5, slice T18: the successor authority on disk
 
+> **Summary (not normative; the text below decides).** What: four independent reviews of slices of task `ad5`. When: before
+> work on one of these slices, for what is still due. Sections: T18, the successor authority on disk (up to "What ran, what
+> did not"); T17, the first authority in etcd; T19, the close; T9c-2, a node that opened no journal.
+
 Independent safety review of 2026-12-27, commit ae40937f (`ad5-t18`) against its parent. Report only: no product code or
 spec text changed. My tests: `internal/normalnode/review_ad5_t18_test.go`. Where one names a finding it holds what the
 code does today, and the cure turns it round.
@@ -144,3 +148,42 @@ An independent review of 2026-12-29 at a665fc46: `C1` with `C2`, and `C4`, with 
 
 My 10 tests, plain and with `-race`; the packages `fence`, `handoff`, `loss` and `fencebroker`; `TestFenceF0` of `simtest`; `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests, a real
 node behind a controller up to `C2`, a real disk, power cut or etcd, FreeBSD, the build before on a new log. The power cuts at the nodes were not attacked: T19 does not change their code.
+
+## Part T9c-2: a node that opened no journal
+
+An independent review of 2026-12-29 at ee7cbfaf: commits f3e24510 and d2833ad3, and the merge of `closureCuts`. Report only. My tests:
+`internal/normalnode/review_ad5_t9c2_test.go`. One with *Shows* in its name holds what the code does today, and the cure turns it round.
+
+**Verdict: PASS with conditions.** Before the merge: the text of 1. Before 9f: the code of 1. I found no way in which the look writes, stays beside a
+writer, or calls a disk whole that an open would refuse. What it does not see, an open does not see either.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 1 | **Medium** | **A disk that is known to be set back is called whole.** The words of a node about its copies lie on the same disk. If own journals and copies were set back together, nothing is missing. After a clean stop the next start does see it, by the note of the ends, and writes `replica-lost-v3`. The look never asks for that directory: the facts say that every frame is known, and no line names the trace (tested). An open round does not ask either. No write is lost by it here, as [part 01](../spec/Takeover/01-recovery-unit-and-restart.md#t2-short-seal), rule 3, wants the mark in the report of the node. But it is then found behind `C1`, with B and C closed, and only a person ends that wait. The text says *what a disk lost is not taken for all there was* | text: before the merge; code: before 9f | the facts and the plan name the trace, of an open round too, as a wait or block of its own, so before `D3`. Text: only what a word that is still on this disk names is compared |
+| 2 | Low now | **A word about a node that left S is a wait for good.** The look skips the copies of such a node, as an open does, but keeps the words about them: *confirmed frames of it, and nothing of it is here*. An open of the same disk is content (tested). The first version wants three admitted nodes, so nothing meets it today | before a set of nodes can shrink | in `compareWords` drop the words whose origin is not in `Admitted`, as is done for `covered` |
+| 3 | Low | **A released beginning that the checkpoint does not cover counts as read.** `readAll` asks only whether there is a checkpoint, not whether it covers the stream up to its first frame (tested, for the look and for an open round). It takes a checkpoint older than the trim. `planDisk` can hand over one: it reads the checkpoint before it asks `still`, so a round that ends in between leaves an old one (by reading). For a stream that the checkpoint does name the comparison of the words notices it | before T11 | want `Through` of the cut at or above `first - 1`; ask `still` before the checkpoint is read |
+| 4 | Low | **A C that was resynced once waits for good,** until a later release puts another anchor there, also if the install was finished long ago. The text says it, and rule 11 leaves C no other way on | with T11 | compare the anchor with the root pointer, as `resyncBase` does; that only reads |
+| 5 | Low | **The look has less time than the text says.** It opens each frame's file three times, five times in a journal with a cut end, against two in an open round (counted). 3,900 small frames took 0.7 s here from the cache. *At least twice* is true, but a journal that an open round just reads in its 12 s is a wait for good at a node that was restarted | text, with 1 | say three and five. Later: take slots, words and transactions in the pass that verifies |
+
+### The questions
+
+- **Does the look agree with an open?** 3,000 disks with one to three random faults each (shortened, flipped, zeroed, removed or foreign files, a stream set back, a cut
+  write, a directory gone, another mode), over two earlier launches of which the second confirmed more: wherever the look knew all, a real `receiver.Open` over a copy of that disk found no loss
+  and the same last frames; wherever the open was content, the look was too. The one difference is meant: copies without an own journal are a wait. Without the comparison of the words the test fails.
+- **A healthy node that was trimmed** (both own journals and a copy, by the real trims) does not wait, and has the bounds of the open round.
+- **Beside a writer:** an install that is over again, and a round that is over again, at each single call to the disk: thrown away each time, with nothing kept. A `D4` at each call: the result is whole. By reading: the
+  number of installs rises under the lock before any role gets rights, and a round counts itself before its first directory. The repair commands are kept out by the lock on the directory.
+- **Does it write?** No write, sync or directory in any of those disks. The backend below it refuses each such call.
+- **Open files:** none, with the time ending at each of the calls to the disk; that was never called damage, and never whole.
+- **Frames that were never synced** are counted, and the text says so. It is safe as long as facts are only facts. Whoever takes a frame of a *copy* from this look as durable, as `Config.Close.Selected`
+  may, has to sync it first: `D4` syncs the own journals only. Due with 9f.
+- **Memory and bounds:** one frame at a time, 4,096 streams, and one look at a time. By reading.
+- **An ordinary daemon:** `OpenRollingOriginSource` makes the same calls in the same order as before. `begin` takes one more short lock, which waits for no disk, as there is no round then. By reading.
+- **The merge of `closureCuts`** is right. `CheckCurrent` verifies the same bytes as `ReadCurrent`, which did not decode the baseline either. The memory of a readback is used only for the installed checkpoint, and only by the
+  one caller that asks for it. By reading.
+- **FreeBSD and ZFS:** the same calls as an open. A dataset that was rolled back is finding 1.
+
+### What ran, what did not
+
+My 8 tests, plain and with `-race` (400 disks there); `TestCl5EveryPlaceThatLearnsOfALossIsInTheTable`; `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests, any whole package, a daemon, a FreeBSD VM, a real power
+cut, a slow disk, a real set-back through the start of a daemon (I wrote the trace by the function that the start calls). Not attacked: a store with a checkpoint of its own beside the look, other than by a cut handed to it.
