@@ -71,6 +71,7 @@ type CatchUp struct {
 	closeOnce sync.Once
 	closeErr  error
 	late      time.Duration // when a release that still runs is reported (release)
+	resync    resyncMemory  // of the replica resync, from one step to the next
 
 	// mu guards round, lost and wasUnknown. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.

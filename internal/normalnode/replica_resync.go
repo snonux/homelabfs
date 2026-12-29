@@ -5,12 +5,12 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"slices"
 	"time"
 
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -51,17 +51,34 @@ func driveReplicaResync(ctx context.Context, c *CatchUp) error {
 	return fetchAndInstall(ctx, c, c.current(), a)
 }
 
+// writeReplicaPolicies reads the pointer, the manifest and the new frames of
+// A's journal. A policy tells its replica to give up the frames for the
+// checkpoint, so before the first one that names it every artifact is read too.
 func writeReplicaPolicies(ctx context.Context, c *CatchUp, a record.NormalAuthority) error {
-	h, m, err := storeHolder(ctx, c.journals.backend, a)
-	if err != nil || h == nil {
+	at, ok, err := closurestore.ReadCurrentManifest(ctx, c.journals.backend, a.Cluster, a.Closure)
+	if err != nil || !ok {
 		return err
 	}
 	own, err := c.ownJournal(ctx, a)
 	if err != nil {
 		return err
 	}
+	k, policy := &c.resync, c.repl.roles.cfg.runs.capacity
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	latest, err := k.policies.read(ctx, own.OriginSource)
+	if err != nil {
+		return err
+	}
+	due, err := duePolicies(latest, c.self, a, at.Manifest, at.Digest, policy)
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	if whole, err := k.checked.whole(ctx, c.journals.backend, a, at.Digest); err != nil || !whole {
+		return err
+	}
 	return own.Exclusive(ctx, func() error {
-		return appendMissingPolicies(ctx, own, c.self, a, m, h.Checkpoint(), c.repl.roles.cfg.runs.capacity)
+		return appendMissingPolicies(ctx, own, &k.policies, c.self, a, at.Manifest, at.Digest, policy)
 	})
 }
 
@@ -72,69 +89,50 @@ func (c *CatchUp) ownJournal(ctx context.Context, a record.NormalAuthority) (*Sh
 	return c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal))
 }
 
-func appendMissingPolicies(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, policy replicaCapacity) error {
-	hash, err := record.NormalAuthorityHash(a)
-	if err != nil || !policy.permits(hash) || self != a.Sequencer || m.Authority != hash {
-		return errors.New("normalnode: no matching installed resync policy")
-	}
-	latest, err := latestPolicies(ctx, own.OriginSource)
+// appendMissingPolicies looks at the journal again: the caller has excluded
+// every other append only now.
+func appendMissingPolicies(ctx context.Context, own *SharedJournal, scan *policyScan, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, policy replicaCapacity) error {
+	latest, err := scan.read(ctx, own.OriginSource)
 	if err != nil {
 		return err
 	}
-	for _, replica := range a.Volumes[0].Replicas {
-		if replica == self.Node {
-			continue
+	due, err := duePolicies(latest, self, a, m, d, policy)
+	if err != nil {
+		return err
+	}
+	for _, replica := range due {
+		raw, err := encodePolicy(own, self, a, m, d, replica, latest[replica], policy.digest)
+		if err != nil {
+			return err
 		}
-		if err := appendPolicyIfDue(ctx, own, self, a, m, d, replica, latest[replica], policy); err != nil {
+		if _, err := own.Append(ctx, raw); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func appendPolicyIfDue(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt, policy replicaCapacity) error {
-	if prev.raw != nil && (prev.p.Authority != policy.authority || prev.p.Approval != policy.digest || prev.p.Reason != record.PolicyReasonCapacity) {
-		return errors.New("normalnode: resync needs an explicit policy transition")
+// duePolicies are the replicas whose latest policy does not name the
+// checkpoint d with the manifest m.
+func duePolicies(latest map[record.UUID]policyAt, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, policy replicaCapacity) ([]record.UUID, error) {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil || !policy.permits(hash) || self != a.Sequencer || m.Authority != hash {
+		return nil, errors.New("normalnode: no matching installed resync policy")
 	}
-	if prev.raw != nil && prev.p.Policy == record.PolicyBaselineRequired && prev.p.Checkpoint != nil && *prev.p.Checkpoint == d {
-		return nil
-	}
-	raw, err := encodePolicy(own, self, a, m, d, replica, prev, policy.digest)
-	if err != nil {
-		return err
-	}
-	_, err = own.Append(ctx, raw)
-	return err
-}
-
-type policyAt struct {
-	raw []byte
-	ref record.NormalRef
-	p   record.ReplicaPolicy
-}
-
-func latestPolicies(ctx context.Context, src *segment.OriginSource) (map[record.UUID]policyAt, error) {
-	cur, err := src.Cursor(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	out := map[record.UUID]policyAt{}
-	for {
-		frame, ref, err := cur.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			return out, nil
+	var due []record.UUID
+	for _, replica := range a.Volumes[0].Replicas {
+		if replica == self.Node {
+			continue
 		}
-		if err != nil {
-			return nil, err
+		prev, ok := latest[replica]
+		if ok && (prev.p.Authority != policy.authority || prev.p.Approval != policy.digest || prev.p.Reason != record.PolicyReasonCapacity) {
+			return nil, errors.New("normalnode: resync needs an explicit policy transition")
 		}
-		rec, err := record.DecodeNormal(frame)
-		if err != nil {
-			return nil, err
-		}
-		if p, ok := rec.Payload.(record.ReplicaPolicy); ok {
-			out[p.Replica] = policyAt{raw: frame, ref: ref, p: p}
+		if !ok || prev.p.Policy != record.PolicyBaselineRequired || prev.p.Checkpoint == nil || *prev.p.Checkpoint != d {
+			due = append(due, replica)
 		}
 	}
+	return due, nil
 }
 
 func encodePolicy(own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt, approval record.Hash) ([]byte, error) {
@@ -174,7 +172,7 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.
 	if r == nil || r.receiver == nil {
 		return nil
 	}
-	policy, d, err := policyForSelf(ctx, r.receiver, a, c.self.Node, c.repl.roles.cfg.runs.capacity)
+	policy, d, err := c.resync.policyForSelf(ctx, r.receiver, a, c.self.Node, c.repl.roles.cfg.runs.capacity)
 	if err != nil || policy == nil {
 		return err
 	}
@@ -203,23 +201,9 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.
 	return nil
 }
 
+// policyForSelf reads the whole copy.
 func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID, policy replicaCapacity) ([]byte, record.Hash, error) {
-	src := copyOf(rcv, a, a.Sequencer.Node)
-	if src == nil {
-		return nil, record.Hash{}, nil
-	}
-	latest, err := latestPolicies(ctx, src)
-	if err != nil {
-		return nil, record.Hash{}, err
-	}
-	got, ok := latest[self]
-	if !ok || got.p.Policy != record.PolicyBaselineRequired || got.p.Checkpoint == nil {
-		return nil, record.Hash{}, nil
-	}
-	if got.p.Authority != policy.authority || got.p.Reason != record.PolicyReasonCapacity || got.p.Approval != policy.digest {
-		return nil, record.Hash{}, errors.New("normalnode: checkpoint policy differs from the installed capacity policy")
-	}
-	return got.raw, *got.p.Checkpoint, nil
+	return new(resyncMemory).policyForSelf(ctx, rcv, a, self, policy)
 }
 
 // copyOf returns the copy of the journal that origin writes under a. Copies

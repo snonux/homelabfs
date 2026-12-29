@@ -214,10 +214,10 @@ func writePoliciesOnA(t *testing.T, w *coveredWorld) error {
 		return err
 	}
 	own := &SharedJournal{OriginSource: src, stream: stream}
-	if err := appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{}); err == nil {
+	if err := appendMissingPolicies(t.Context(), own, new(policyScan), a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{}); err == nil {
 		t.Fatal("appended policies with no installed capacity policy")
 	}
-	return appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{authority: m.Authority, digest: record.Hash{1}})
+	return appendMissingPolicies(t.Context(), own, new(policyScan), a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{authority: m.Authority, digest: record.Hash{1}})
 }
 
 func copyJournalsTo(t *testing.T, w *coveredWorld, rcv *receiver.Receiver) {

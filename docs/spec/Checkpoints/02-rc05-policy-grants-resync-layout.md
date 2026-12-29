@@ -284,6 +284,13 @@ override**):
 - **Retirement** (task ib5): `Receiver.RetireResync`, only when called. The
   newer stage must be installed, not just `INSTALLING`:
   [what is removed](../Checkpoints-W3-cleanup.md#superseded-resync-stages).
+- **Policy driver** (`normalnode.driveReplicaResync`, once a second, off by default).
+  Before A writes the first policy that names D it reads D whole from its store. If
+  that fails there is no policy, and D is read again after a minute. While every
+  replica has its policy for D, a step reads only `CURRENT` and the manifest. Both
+  sides remember in RAM where their scan of A's journal ended, with the latest
+  policy of each replica; another source, a trim or an error starts it anew. A
+  policy below the base of the journal or copy counts as none.
 - **Not implemented.** A manifest cannot name policies yet, because the RC22 verifier refuses any
   `Policies` entry.
 
