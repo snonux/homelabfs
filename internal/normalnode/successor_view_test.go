@@ -46,7 +46,6 @@ type lastUser struct {
 	objects map[string]fsapi.ObjectID
 	doubt   map[string]string // before the call in doubt, that call done; nil if none
 	calls   int
-	stopped fsapi.Errno // of the call in doubt
 }
 
 func newLastWorld(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *lastWorld {
