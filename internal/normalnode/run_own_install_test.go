@@ -257,8 +257,15 @@ func TestASecondInstallBuildsTheOriginOfAnotherNodeAnew(t *testing.T) {
 // back, which it returns.
 func (r *runWorld) heldAcceptance(t *testing.T, phase uint8) (ownAsk, []byte) {
 	t.Helper()
+	w, f := r.heldEnvelope(t, phase)
+	return w, f.Body
+}
+
+// heldEnvelope is heldAcceptance with the whole envelope, for A's carrier (Deliver).
+func (r *runWorld) heldEnvelope(t *testing.T, phase uint8) (ownAsk, transport.Frame) {
+	t.Helper()
 	var mu sync.Mutex
-	var held []byte
+	var held transport.Frame
 	b := r.nodes[roleB].launch
 	r.net.lose.set(func(f transport.Frame) bool {
 		rec, err := record.DecodeNormal(f.Body)
@@ -271,14 +278,14 @@ func (r *runWorld) heldAcceptance(t *testing.T, phase uint8) (ownAsk, []byte) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		held = f.Body
+		held = f
 		return true
 	})
 	w := r.asks("own")
 	r.net.lose.set(nil)
 	mu.Lock()
 	defer mu.Unlock()
-	if held == nil {
+	if held.Body == nil {
 		t.Fatalf("B sent no acceptance of phase %d; the origin is %+v", phase, w.status())
 	}
 	return w, held

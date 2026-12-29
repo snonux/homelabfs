@@ -273,10 +273,7 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 		return Event{}, reject(fsapi.Invalid, "budget dispatched a lease this machine did not queue")
 	}
 	delete(m.queued, lease)
-	m.slot = &outstanding{phase: planned, request: r, lease: lease}
-	if err := m.plan(ctx); err != nil {
-		return m.deny(ctx, err)
-	}
+	m.slot = &outstanding{request: r, lease: lease}
 	return m.issue(ctx)
 }
 
@@ -364,11 +361,24 @@ func wireCode(code fsapi.Errno) fsapi.Errno {
 	return code
 }
 
-// issue stages the candidate (once), installs the grant and sends it.
+// denyUnstaged answers the request at the head, which has no grant, and leaves nothing of it in
+// the view.
+func (m *Machine) denyUnstaged(ctx context.Context, code fsapi.Errno) (Event, error) {
+	if err := m.unstage(); err != nil {
+		return Event{}, err
+	}
+	return m.deny(ctx, code)
+}
+
+// issue plans the request, stages the candidate (once), installs the grant and sends it. After
+// Issued.Stop it denies the request instead, before it plans or stages anything.
 func (m *Machine) issue(ctx context.Context) (Event, error) {
 	s := m.slot
+	if m.config.Issued.Stopped() {
+		return m.denyUnstaged(ctx, fsapi.Unavailable)
+	}
 	if s.phase == idle {
-		// A transient planning failure: plan again on the unchanged cut.
+		// The first look, or a transient planning failure: the cut is unchanged since.
 		s.phase = planned
 		if err := m.plan(ctx); err != nil {
 			return m.deny(ctx, err)
@@ -384,10 +394,7 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.waited, s.full = false, false
 	}
 	if s.stage.Recipient == m.config.Authority.OwnerPartner && m.runs.refusesB() {
-		if err := m.unstage(); err != nil {
-			return Event{}, err
-		}
-		return m.deny(ctx, fsapi.Unavailable)
+		return m.denyUnstaged(ctx, fsapi.Unavailable)
 	}
 	if !s.staged && noRoom(m.config.Ledger, s.grantRaw) {
 		// New work waits first when the stream is full: no grant exists and
@@ -423,6 +430,9 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.digest, s.staged = digest, true
 	}
 	if err := m.counted(s.stage.Slot.Serial, func() error { return m.install(ctx, s.grant, s.grantRaw) }); err != nil {
+		if errors.Is(err, ErrGrantsStopped) { // since the look above
+			return m.denyUnstaged(ctx, fsapi.Unavailable)
+		}
 		if s.waited = errors.Is(err, segment.ErrNoRoom); s.waited {
 			m.waitsForRoom(s)
 		}
