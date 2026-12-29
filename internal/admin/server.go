@@ -131,11 +131,11 @@ func (s *Server) handle(c *net.UnixConn) {
 		return
 	}
 	if response, ok := s.serveClaim(peer, raw); ok {
-		_ = writeFrame(c, response)
+		answerLate(c, response)
 		return
 	}
 	if response, ok := s.serveRefused(peer, raw); ok {
-		_ = writeFrame(c, response)
+		answerLate(c, response)
 		return
 	}
 	request, err := decodeRequest(raw)

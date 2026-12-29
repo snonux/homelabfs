@@ -86,7 +86,7 @@ Earlier trials with other builds, not the proof: r1 (`b4a1a5140`), ended by plan
 
 ## What it does not show
 
-- **Times.** Emulated VMs are many times slower, so the gaps of up to 104.5 s say nothing about f3 or the real pair. But each start took about 7 to 13 s longer than the one before, up to 99 s (r78), and the supervisor gives up at 120 s. That starts grow with the history is the product's, as in [r2](../20261226-restart-pair-r2/README.md);
+- **Times.** Emulated VMs are many times slower, so the gaps of up to 104.5 s say nothing about f3 or the real pair. But each start took about 7 to 13 s longer than the one before, up to 99 s (r78), and the supervisor gives up at 120 s. Most of that was the test itself (found later on 2026-12-29): `until_true` of `restart-pair.sh` looked ten times a second and took three quarters of the VM's one CPU. That starts grow with the history is the product's, as in [r2](../20261226-restart-pair-r2/README.md);
 - a power cut, two kills without a SIGHUP between them, `ln`, `rmdir`, `symlink`, and the other cases that the [sheet](../../Restart-pair.md#k2-kills-that-land-inside-a-call) names;
 - a later build: start, recovery and supervisor have changed since `16385cf0f`;
 - for `fsync`, whether a call that was hit had been carried out: nobody can tell.
