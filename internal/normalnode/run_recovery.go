@@ -80,8 +80,8 @@ var errUnproved = fmt.Errorf("WAITING(run-evidence): nothing was handed in that 
 // item 8).
 var errOldLook = fmt.Errorf("the look at this node's disk is older than what was installed since: %w", fsapi.Stale)
 
-// errAuthorityEnded refuses an authority that ended for a record that was kept, see mayKeep.
-var errAuthorityEnded = fmt.Errorf("a recovery for a later authority has kept where this one ended, so this one is not installed any more: %w", fsapi.Stale)
+// errAuthorityEnded refuses an authority that ended for a later one, see mayKeep.
+var errAuthorityEnded = fmt.Errorf("a recovery for a later authority has begun to keep what it rests on, so this one is not installed any more: %w", fsapi.Stale)
 
 // begin finds out what authority a begins from on this node. An error refuses the install.
 // mayKeep is asked before anything is kept (Replication.mayKeep).
@@ -207,6 +207,10 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 		r.mu.Unlock()
 		return runLook{}, nil
 	}
+	if r.ended[hash] { // it comes late: what is installed stays
+		r.mu.Unlock()
+		return runLook{}, fmt.Errorf("normalnode: %w", errAuthorityEnded)
+	}
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads, r.confirmed = nil, nil, nil
@@ -238,8 +242,8 @@ type runLook struct {
 // disk without the lock. Roles that were installed since may have written behind it, and
 // answered clients: a history without that would lose it, and no error would say so.
 //
-// An authority that has ended for a record that was kept is refused too, whatever its look
-// says (mayKeep).
+// An authority that has ended for a later one is refused too, whatever its look says
+// (mayKeep).
 //
 // Every install that gets the lock makes a new generation, so the same generation means
 // that the node had no roles in between. If the very same authority is installed now, by a
@@ -258,8 +262,9 @@ func (l runLook) stillHoldsLocked(r *Replication, hash record.Hash) (*runStart, 
 	return nil, oldLook()
 }
 
-// mayKeep decides, right before a recovery keeps the places where the authorities before its
-// successor ended, that they have ended on this node. Such a record cannot be taken back.
+// mayKeep decides, right before a recovery keeps what it rests on, that the authorities
+// before its successor have ended on this node, until its process ends. What it keeps can be
+// the place where one of them ended, and that record cannot be taken back.
 // If one of them were installed behind it and answered a client, the record would refuse
 // every later authority for good. So in one step under the lock: if anything was installed
 // since the look, the look is old and nothing is kept; if not, none of them is installed

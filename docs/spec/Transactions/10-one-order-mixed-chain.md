@@ -206,8 +206,8 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      nothing (`TransactionRecovery.Accept` comes first): the place that it would leave
      stands against every later one, also over every disk. For the same reason a node decides
      in one step, before it keeps, that nothing was installed since the recovery looked, and
-     that none of the authorities before the successor is installed from then on
-     (`Replication.mayKeep`). What is left to whoever wires it:
+     that none of the authorities before the successor is installed on it until its process
+     ends (`Replication.mayKeep`). Another node is held back by the seal of its disk alone. What is left to whoever wires it:
      - the store's place is not under the journals' root, whose look refuses unknown files,
        and is on a file system that `poolWaits` checks;
      - A's `Keep` puts the same records on B's disk too, before it returns, or A's disk is

@@ -160,7 +160,7 @@ type Replication struct {
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
 	generation uint64
-	ended      map[record.Hash]bool // authorities that a kept record says have ended (mayKeep)
+	ended      map[record.Hash]bool // authorities before one whose recovery began to keep (mayKeep)
 	snapshot   *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh       bool                 // sessions with every admitted node (joinMesh)
 	clients    bool                 // the client path runs (startClient)
