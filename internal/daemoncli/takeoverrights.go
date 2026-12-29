@@ -1,6 +1,6 @@
 package daemoncli
 
-// The controller's own rights in etcd (ad5, T9d; docs/spec/Takeover/13-building-the-messages.md, "9d,
+// The controller's own rights in etcd (ad5, T9d; docs/spec/Takeover/18-building-the-controller.md, "9d,
 // the rights"): the keys of a second certificate, and the client that a command opens with it. The
 // client of the daemon itself keeps the rights of a daemon, which may write nothing. What begins
 // a command is in takeovercontrol.go.
@@ -111,7 +111,12 @@ func openController(ctx context.Context, c Config, cluster fsapi.UUID, timeout t
 		return nil, fmt.Errorf("the configuration has no %s and %s", takeoverCertField, takeoverKeyField)
 	}
 	config := etcdConfig(c, cluster, timeout)
-	config.Capability, config.Quiet = coord.Controller, true // quiet: an attempt repeats its calls and reports itself
+	config.Quiet = true // an attempt repeats its calls and reports itself
+	daemon, err := coord.NewEtcd(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("the certificate of this daemon: %w", err)
+	}
+	config.Capability = coord.Controller
 	config.CertFile, config.KeyFile = c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey
 	g := &reopeningGrants{open: func() (grantClient, error) {
 		if err := checkTakeoverCertificate(c); err != nil {
@@ -119,19 +124,25 @@ func openController(ctx context.Context, c Config, cluster fsapi.UUID, timeout t
 		}
 		return coord.NewEtcd(ctx, config)
 	}}
-	var err error
 	if g.client, err = g.open(); err != nil {
-		return nil, err
+		return nil, errors.Join(err, daemon.Close())
 	}
-	return &controllerEtcd{g}, nil
+	return &controllerEtcd{g, daemon}, nil
 }
 
 // controllerEtcd is a client with the controller's rights that is opened anew after a call that etcd did not
 // answer, as that of the daemon: an attempt that has stopped nodes must not miss an etcd that is back.
 // No call is repeated by it.
-type controllerEtcd struct{ *reopeningGrants }
+type controllerEtcd struct {
+	*reopeningGrants
+	daemon *coord.Client // with the certificate of the daemon, only for CheckController
+}
 
 var _ takeover.RightsClient = (*controllerEtcd)(nil)
+
+func (e *controllerEtcd) Close() error {
+	return errors.Join(e.reopeningGrants.Close(), e.daemon.Close())
+}
 
 func asController[T any](ctx context.Context, e *controllerEtcd, call func(takeover.RightsClient) (T, error)) (T, error) {
 	return readReopening(ctx, e.reopeningGrants, func(c grantClient) (T, error) {
@@ -156,7 +167,15 @@ func (e *controllerEtcd) Reserve(ctx context.Context, q coord.ReserveRequest) (c
 	return asController(ctx, e, func(c takeover.RightsClient) (coord.AttemptRecord, error) { return c.Reserve(ctx, q) })
 }
 
+// CheckController asks for the rights of the controller, and that etcd refuses them to the certificate of the daemon. The
+// configuration compares the two only by their names, and etcd can give both users the same role.
 func (e *controllerEtcd) CheckController(ctx context.Context, volume fsapi.UUID) error {
 	_, err := asController(ctx, e, func(c takeover.RightsClient) (struct{}, error) { return struct{}{}, c.CheckController(ctx, volume) })
-	return err
+	if err != nil {
+		return err
+	}
+	if err := e.daemon.CheckWritesNothing(ctx, volume); err != nil {
+		return fmt.Errorf("all_origin_etcd_cert: %w", err)
+	}
+	return nil
 }

@@ -1,6 +1,6 @@
 package takeover
 
-// The controller's rights in etcd (slice 9d; docs/spec/Takeover/13-building-the-messages.md, "9d, the
+// The controller's rights in etcd (slice 9d; docs/spec/Takeover/18-building-the-controller.md, "9d, the
 // rights"). A daemon has them only while a command needs them.
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -20,10 +21,18 @@ var ErrNoRights = errors.New("takeover: no command has the controller's rights i
 // BlockNoClient is the refusal of a command whose certificate gives no connection to etcd.
 const BlockNoClient = "NO_CONTROLLER_CLIENT"
 
+// BlockDaemonWrites is the refusal of a command while etcd gives the certificate of the daemon itself a right of the
+// controller.
+const BlockDaemonWrites = "DAEMON_MAY_WRITE_ETCD"
+
+// openingTime is how long a command waits for its client, which is a few small files.
+const openingTime = 10 * time.Second
+
 // RightsClient is a client with the certificate of the controller (coord.Client).
 type RightsClient interface {
 	EtcdClient
-	// CheckController writes nothing. It is an error unless etcd lets the certificate write as a controller.
+	// CheckController writes nothing. It is an error unless etcd lets the certificate write as a controller, and
+	// coord.ErrMayWrite if it lets that of the daemon do so.
 	CheckController(ctx context.Context, volume record.UUID) error
 	Close() error
 }
@@ -32,19 +41,24 @@ type RightsClient interface {
 // the Controller stays, since only it knows which attempt is the current one. New takes it once.
 type Rights struct {
 	open func(context.Context) (RightsClient, error)
+	wait time.Duration // openingTime, less in a test
 
 	mu     sync.Mutex // never held over an opening, a call or a Close
 	client RightsClient
 	begins bool // a Begin is at work
 	used   int  // Start and Run that are at work
 	owned  bool // by its Controller
+	// opens is when an opening began that still runs, zero for none. Its command can have left it.
+	opens time.Time
 }
 
 var _ EtcdClient = (*Rights)(nil)
 
 // NewRights opens nothing. Each Begin calls open, so that a certificate that a person replaced is read
 // again without a restart. What open gives must not end with the context: see Begin.
-func NewRights(open func(context.Context) (RightsClient, error)) *Rights { return &Rights{open: open} }
+func NewRights(open func(context.Context) (RightsClient, error)) *Rights {
+	return &Rights{open: open, wait: openingTime}
+}
 
 // Begin opens the client for a command over volume and asks etcd whether it has the rights. An error
 // has written nothing, and a *Refused says what a person can do. The end of ctx does not end the
@@ -102,7 +116,10 @@ func (r *Rights) checked(ctx context.Context, volume record.UUID) (RightsClient,
 	}
 	const needs = "see to the certificate and the key of the controller, or to that of etcd if the reason names it; every command reads the files anew. " + RestartCost
 	var l lines
-	client, err := r.open(context.WithoutCancel(ctx))
+	client, err := r.opened(ctx)
+	if ctx.Err() != nil && err != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		l.add(BlockNoClient, needs, "%v", err)
 		return nil, &Refused{Lines: l}
@@ -116,10 +133,54 @@ func (r *Rights) checked(ctx context.Context, volume record.UUID) (RightsClient,
 	}
 	if refused := coord.RefusedTLS(""); errors.As(err, &refused) {
 		l.add(BlockNoClient, needs, "%v", err)
+	} else if errors.Is(err, coord.ErrMayWrite) {
+		l.add(BlockDaemonWrites, "a person: take every right to write from the etcd user of all_origin_etcd_cert, and see that the access control of etcd is on; every command asks again. "+RestartCost, "the certificate of this daemon: %v", err)
 	} else {
 		l.unread(fmt.Errorf("the controller's certificate: %w", err))
 	}
 	return nil, &Refused{Lines: l}
+}
+
+// opened calls open beside itself, as that reads files: at a disk that hangs it does not return, and a command must. One
+// opening runs at a time. What comes after its command left is closed.
+func (r *Rights) opened(ctx context.Context) (RightsClient, error) {
+	r.mu.Lock()
+	if since := r.opens; !since.IsZero() {
+		r.mu.Unlock()
+		return nil, fmt.Errorf("an earlier command began to read the files of the certificate %v ago, and that has not ended", time.Since(since).Round(time.Second))
+	}
+	r.opens = time.Now()
+	r.mu.Unlock()
+	var client RightsClient
+	var err error
+	done, left := make(chan struct{}), false // both, and what open gave, under r.mu
+	go func() {
+		c, e := r.open(context.WithoutCancel(ctx))
+		r.mu.Lock()
+		client, err, r.opens = c, e, time.Time{}
+		unused := left && e == nil
+		close(done)
+		r.mu.Unlock()
+		if unused {
+			_ = c.Close()
+		}
+	}()
+	late := time.NewTimer(r.wait)
+	defer late.Stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-late.C:
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	select {
+	case <-done:
+		return client, err
+	default:
+	}
+	left = true
+	return nil, fmt.Errorf("the files of the certificate were not read in %v, and the read still runs", r.wait)
 }
 
 // end takes the client out and closes it. While Start or Run is at work it is ErrRuns and takes nothing

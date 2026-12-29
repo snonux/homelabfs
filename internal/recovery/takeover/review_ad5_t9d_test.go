@@ -9,34 +9,69 @@ import (
 	"errors"
 	"hash/crc32"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// A disk that hangs under the certificate files holds the command also after its caller left, and each later
-// command is told that one runs, until the daemon is started again.
-func TestReviewT9dShowsAnOpeningThatHangsHoldsEveryCommand(t *testing.T) {
-	in, free := make(chan struct{}), make(chan struct{})
-	r := NewRights(func(context.Context) (RightsClient, error) { close(in); <-free; return nil, errors.New("late") })
-	ctx, cancel := context.WithCancel(t.Context())
-	back := make(chan error, 1)
-	go func() { _, err := r.Begin(ctx, id(volume)); back <- err }()
-	<-in
-	cancel()
-	select {
-	case err := <-back:
-		t.Fatalf("it returns: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	if _, err := r.Begin(t.Context(), id(volume)); !errors.Is(err, ErrRuns) {
-		t.Fatal(err)
-	}
-	close(free)
-	if err := <-back; err == nil {
-		t.Fatal("it has a client")
+// A disk that hangs under the certificate files holds neither the command, whether its caller leaves or stays, nor a later one:
+// each is refused by name, and none opens a second time beside the first. What comes too late is closed, and then a command
+// gets its client.
+func TestReviewT9dAnOpeningThatHangsHoldsNoCommand(t *testing.T) {
+	for _, leaves := range []bool{true, false} {
+		w := newWorld(t)
+		in, free := make(chan struct{}), make(chan struct{})
+		var opened atomic.Int32
+		late := &client{MemoryClient: w.connect(coord.Controller)}
+		r := NewRights(func(context.Context) (RightsClient, error) {
+			if opened.Add(1) > 1 {
+				return leased{&client{MemoryClient: w.connect(coord.Controller)}, &lease{}}, nil
+			}
+			close(in)
+			<-free
+			return leased{late, &lease{}}, nil
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		if r.wait = 50 * time.Millisecond; leaves {
+			r.wait = time.Minute
+			go func() { <-in; cancel() }()
+		}
+		_, err := r.Begin(ctx, id(volume))
+		if leaves && !errors.Is(err, context.Canceled) || !leaves && !slices.Equal(names(err), []string{BlockNoClient}) {
+			t.Fatalf("leaves %v: %v", leaves, err)
+		}
+		cancel()
+		_, err = r.Begin(t.Context(), id(volume))
+		if !slices.Equal(names(err), []string{BlockNoClient}) || !strings.Contains(err.Error(), "that has not ended") || opened.Load() != 1 {
+			t.Fatalf("a later command, %d openings: %v", opened.Load(), err)
+		}
+		safeAdvice(t, err)
+		close(free)
+		var end func() error
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			if end, err = r.Begin(t.Context(), id(volume)); err == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal(err)
+			}
+		}
+		for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			if _, err := late.GetPolicy(t.Context()); errors.Is(err, coord.ErrUnavailable) {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("the client that came too late stays open")
+			}
+		}
+		if err := end(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
