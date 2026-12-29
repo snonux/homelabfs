@@ -408,3 +408,111 @@ func TestReviewPart4PolicyOfBBesideNewFrames(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// Second look. A run is cancelled at each place where the driver opens a file to read, with
+// the copies closed by an install that stopped at ROOT: while it opens A's copy or C's, reads
+// the stage, or reads the installed files back. The same receiver goes on, and nobody takes
+// the cut for damage of the disk.
+func TestReviewPart4ACancelAtEveryReadOfTheDriver(t *testing.T) {
+	cut := 0
+	for k := 1; ; k += 3 {
+		w := newReadbackWorld(t, 7870)
+		w.copyOfA()
+		w.d.rename = func(to string) error {
+			if path.Base(to) == "ROOT" {
+				return errInjected
+			}
+			return nil
+		}
+		if err := w.drive(); !errors.Is(err, errInjected) {
+			t.Fatal(err)
+		}
+		w.d.rename = nil
+		ctx, cancel := context.WithCancel(t.Context())
+		seen := 0
+		at := ""
+		w.d.open = func(name string) error {
+			if seen++; seen == k {
+				at = name
+				cancel()
+			}
+			return ctx.Err()
+		}
+		err := driveReplicaResync(ctx, w.c)
+		cancel()
+		w.d.open = nil
+		if at == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		cut++
+		if err := w.drive(); err != nil {
+			t.Fatalf("read %d, %s: %v", k, at, err)
+		}
+		w.installed()
+		w.freed()
+		for name := range diskFiles(t, w.d.gcDisk) {
+			if strings.HasPrefix(name, receiver.LostRoot+"/") {
+				t.Fatalf("read %d, %s: the cut left the note %s", k, at, name)
+			}
+		}
+	}
+	if cut < 10 {
+		t.Fatalf("only %d reads", cut)
+	}
+}
+
+// The pin and the runs ask at once while the readback fails now and then. No credit comes
+// before a whole readback, none is stale behind an error that lasts, and nothing races.
+func TestReviewPart4PinAndRunsShareTheReadback(t *testing.T) {
+	w, c, d := readyRootWorld(t, 7871)
+	b := c.repl
+	c.journals = NewSharedJournals(d, trimLimits)
+	b.roles.cfg.Journals = c.journals
+	stream := originStream(w.authority, b.local.Node, b.roles.cfg.Journal)
+	src, err := segment.OpenRollingOriginSource(t.Context(), d, stream, trimLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.round.receiver, err = receiver.Open(t.Context(), receiver.Config{Backend: d, Self: b.local, Authority: w.authority, Volume: w.authority.Volumes[0].Volume,
+		Own: src, OwnStream: stream, OwnLimits: trimLimits, CopyLimits: trimLimits, Readback: &c.journals.installed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.o.Report = func(string, record.UUID, error) {}
+	const lasts = 1 << 20
+	as := originStream(w.authority, w.authority.Sequencer.Node, w.nodes[roleA].r.roles.cfg.Journal)
+	last := c.round.receiver.Status(as).Through
+	d.fail.Store(lasts)
+	c.reviewRun(t.Context(), w.authority) // ROOT is there and was never read back
+	for round := range 6 {
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() {
+				for range 20 {
+					if pins, err := b.partnerPins(t.Context(), as, last); round%2 == 0 && err == nil {
+						t.Errorf("round %d: a credit without a readback: %v", round, pins)
+						return
+					}
+				}
+			})
+		}
+		for range 5 {
+			c.reviewRun(t.Context(), w.authority)
+		}
+		wg.Wait()
+		if round%2 == 0 {
+			d.fail.Store(1) // one more error, then it reads
+		} else {
+			if pins, err := b.partnerPins(t.Context(), as, last); err != nil || len(pins) != 0 {
+				t.Fatalf("round %d: %v, %v", round, pins, err)
+			}
+			d.fail.Store(lasts)
+			if _, _, err := c.round.receiver.InstalledCheckpoint(t.Context()); err == nil {
+				t.Fatal("no error")
+			}
+		}
+	}
+}
