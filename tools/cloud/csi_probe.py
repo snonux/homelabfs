@@ -24,7 +24,7 @@ RESTARTS = 'restarting the daemon by itself, once'
 PROBE = {'exec': {'command': ['sh', '-c', 'echo "begin $(date +%s)" >>/tmp/probes; dd if=$DIRS/probe-$NAME of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && echo "good $(date +%s)" >>/tmp/probes']},
          'periodSeconds': PROBE_S, 'timeoutSeconds': PROBE_S, 'failureThreshold': PROBES}
 WRITER = 'echo up >$DIRS/probe-$NAME\n' + pods.WRITER
-IO = re.compile(r'Input/output error|I/O error')
+IO = re.compile(r'input/output error|I/O error', re.I)  # of dd in C, of the container runtime in Go
 FAULT = re.compile(r'BUG:|Oops|Kernel panic|general protection|WARNING: |corruption|Out of memory|refcount_t|Killed process')
 SLOW = re.compile(r'soft lockup|hard LOCKUP|rcu.*(?:stall|starved)|hrtimer: interrupt took|clocksource', re.I)  # a starved emulated CPU makes these by itself
 HUNG = re.compile(r'task (\S+):\d+ (?:is )?blocked (?:in I/O wait )?for more than (\d+) seconds')
