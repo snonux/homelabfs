@@ -176,3 +176,60 @@ func TestClaimSlowStore(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestClaimAnsweredLate: a store and an audit that together take longer than the connection's
+// first deadline. The caller still hears that the claim may be there (8m5, run r4 of K2).
+func TestClaimAnsweredLate(t *testing.T) {
+	c, _, a := claimConfig(t, "", nil)
+	c.Audit = func(ctx context.Context, e Event) error {
+		if e.Outcome == "uncertain" {
+			time.Sleep(ioTimeout - claimTimeout + 100*time.Millisecond)
+		}
+		return a.record(ctx, e)
+	}
+	c.ProvisionClaim = func(ctx context.Context) (CSIClaim, error) {
+		<-ctx.Done()
+		return CSIClaim{}, errors.Join(ErrUncertain, ctx.Err())
+	}
+	testServer(t, c)
+	_, err := CallCSIClaim(t.Context(), c.SocketPath, claimRequest())
+	if err == nil || errors.Is(err, ErrNoAnswer) || !strings.Contains(err.Error(), ErrUncertain.Error()) {
+		t.Fatal(err)
+	}
+}
+
+// TestClaimWithoutAnswer: a server that ends the connection may have made the
+// claim. A read that got nothing is no malformed frame.
+func TestClaimWithoutAnswer(t *testing.T) {
+	path := testConfig(t).SocketPath
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = readFrame(conn)
+			_ = conn.Close()
+		}
+	}()
+	_, err = CallCSIClaim(t.Context(), path, claimRequest())
+	if !errors.Is(err, ErrUncertain) || !errors.Is(err, ErrNoAnswer) || strings.Contains(err.Error(), "newline") {
+		t.Fatal(err)
+	}
+	_, err = CallCSIRefusedEnd(t.Context(), path, CSIRefusedRequest{Stage: 1})
+	if !errors.Is(err, ErrUncertain) || !errors.Is(err, ErrNoAnswer) {
+		t.Fatal(err)
+	}
+	// Nothing was asked to change here, so nothing is uncertain.
+	if _, err = Call(t.Context(), path, Request{Version: 1, Operation: "status"}); !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrUncertain) {
+		t.Fatal(err)
+	}
+}

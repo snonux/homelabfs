@@ -278,7 +278,7 @@ func CallSnapshot(ctx context.Context, path string, r SnapshotRequest) (Snapshot
 		return SnapshotReply{}, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c); err != nil {
+	if err := exchangeDeadline(ctx, c, ioTimeout); err != nil {
 		return SnapshotReply{}, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })

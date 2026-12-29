@@ -189,12 +189,14 @@ begin() {
 
 # --- the processes --------------------------------------------------------------------
 
+# Each look starts some programs. For 3 s it looks ten times a second, then once: in a slow VM with one CPU the looks
+# took three quarters of it from the daemon that they waited for (task 8m5, K3).
 until_true() { # SECONDS COMMAND...
-	end=$(($(now) + $1))
+	end=$(($(now) + $1)) often=$(($(now) + 3))
 	shift
 	until "$@" 2>/dev/null; do
 		[ "$(now)" -lt "$end" ] || return 1
-		sleep 0.1
+		if [ "$(now)" -lt "$often" ]; then sleep 0.1; else sleep 1; fi
 	done
 }
 # our_jail: the jail with that name is this run's, not one of an earlier run.

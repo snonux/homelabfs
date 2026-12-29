@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -54,15 +55,24 @@ func callProcess(ctx context.Context, path string, request Request, expectedPID 
 	return exchange(ctx, path, request, expectedPID)
 }
 
+// ErrNoAnswer: the request was sent and nothing came back. The server may have
+// done what it asked for.
+var ErrNoAnswer = errors.New("the daemon did not answer")
+
 // exchange sends one request of any type within the admin1.0 frame bound.
 func exchange(ctx context.Context, path string, request any, expectedPID int) (Response, error) {
+	return exchangeWithin(ctx, path, request, expectedPID, ioTimeout)
+}
+
+// exchangeWithin is exchange for a request whose answer may take up to limit.
+func exchangeWithin(ctx context.Context, path string, request any, expectedPID int, limit time.Duration) (Response, error) {
 	var response Response
 	c, err := dialPrivate(ctx, path, expectedPID)
 	if err != nil {
 		return response, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c); err != nil {
+	if err := exchangeDeadline(ctx, c, limit); err != nil {
 		return response, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
@@ -71,6 +81,9 @@ func exchange(ctx context.Context, path string, request any, expectedPID int) (R
 		return response, err
 	}
 	raw, err := readFrame(c)
+	if errors.Is(err, errNoFrame) {
+		return response, fmt.Errorf("%w: %w", ErrNoAnswer, err)
+	}
 	if err != nil {
 		return response, err
 	}
@@ -106,8 +119,14 @@ func (r Request) MarshalJSON() ([]byte, error) {
 	return json.Marshal(wire{Version: r.Version, Operation: r.Operation, Fault: r.Fault, Enabled: enabled, ExpectedNode: r.ExpectedNode, ExpectedVolume: r.ExpectedVolume, ExpectedGeneration: r.ExpectedGeneration})
 }
 
+// errNoFrame: the time was over, or the peer closed, before its first byte.
+var errNoFrame = errors.New("no admin frame came")
+
 func readFrame(r io.Reader) ([]byte, error) {
 	raw, err := bufio.NewReaderSize(io.LimitReader(r, maxFrame+1), maxFrame+1).ReadSlice('\n')
+	if err != nil && len(raw) == 0 {
+		return nil, fmt.Errorf("%w: %w", errNoFrame, err)
+	}
 	if err != nil || len(raw) > maxFrame {
 		return nil, fmt.Errorf("admin frame must be one newline-terminated JSON object, at most %d bytes", maxFrame)
 	}

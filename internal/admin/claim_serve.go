@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"slices"
 	"time"
 )
@@ -24,8 +26,29 @@ const (
 	CSIClaimExists  = "exists" // nothing was changed
 )
 
-// claimTimeout is shorter than the connection's deadline: the answer must fit too.
-const claimTimeout = ioTimeout - 500*time.Millisecond
+const (
+	// claimTimeout is the time for the claim store. The audit and the answer come after it, so
+	// the server then gives its connection ioTimeout anew (answerLate).
+	claimTimeout = ioTimeout - 500*time.Millisecond
+	// claimAnswer is how long the caller waits: longer than the server needs at most.
+	claimAnswer = claimTimeout + 2*ioTimeout
+)
+
+// answerLate writes an answer that a slow claim store may have held up until the deadline of
+// the connection. Without a new one the caller would get none, and not hear why.
+func answerLate(c *net.UnixConn, response Response) {
+	if c.SetDeadline(time.Now().Add(ioTimeout)) == nil {
+		_ = writeFrame(c, response)
+	}
+}
+
+// uncertain adds to an error without an answer what the caller must know: the effect may be there.
+func uncertain(err error) error {
+	if errors.Is(err, ErrNoAnswer) {
+		return fmt.Errorf("%w (%w; the claim store may be slow)", ErrUncertain, err)
+	}
+	return err
+}
 
 // ErrUncertain in a hook's error means that the effect may have happened.
 var ErrUncertain = errors.New("outcome unknown; ask again")
@@ -124,9 +147,9 @@ func (s *Server) provisionClaim(ctx context.Context, peer Peer, r CSIClaimReques
 // checks as Call.
 func CallCSIClaim(ctx context.Context, path string, r CSIClaimRequest) (CSIClaim, error) {
 	r.Version, r.Operation = protocolVersion, OpCSIClaimProvision
-	response, err := exchange(ctx, path, r, 0)
+	response, err := exchangeWithin(ctx, path, r, 0, claimAnswer)
 	if err != nil {
-		return CSIClaim{}, err
+		return CSIClaim{}, uncertain(err)
 	}
 	if response.CSIClaim == nil {
 		return CSIClaim{}, errors.New("admin claim answer missing")

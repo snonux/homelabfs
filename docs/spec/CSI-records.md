@@ -258,6 +258,8 @@ over the [admin socket](Administration.md#socket-and-authentication), operation
 - **Never overwrites.** The write needs the key to be absent. Any claim that exists,
   free or held, stays as it is; the answer is `exists` with its worker, `stage` and
   `highest`, and exit status 0. So a repeat is harmless.
+- **A slow claim store.** The daemon gives it 1.5 s. If no answer came by then, or the daemon itself does not answer
+  within 5.5 s, the command fails with "outcome unknown; ask again": the claim may be there. Ask again; `exists` means that it is.
 - **Not for a lost claim.** If this host's records ever allocated a stage
   (`LastStage` is not 0), a missing claim is a lost one and the command refuses. No
   tool restores a lost claim. A record directory that was made anew no longer shows it;
