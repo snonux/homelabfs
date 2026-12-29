@@ -23,6 +23,10 @@ type Server struct {
 	once     sync.Once
 	closeErr error
 	control  sync.Mutex
+
+	inspecting sync.Mutex      // held by the one replica inspection
+	closing    context.Context // of an inspection: Close ends it
+	stop       context.CancelFunc
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved.
@@ -60,17 +64,19 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{config: c, listener: l, socket: st, slots: make(chan struct{}, maxConnections), done: make(chan struct{})}
+	s.closing, s.stop = context.WithCancel(context.Background())
 	go s.accept()
 	return s, nil
 }
 
-// Close stops admission, drains in-flight requests and removes only this
+// Close stops admission, cancels a replica inspection, drains in-flight requests and removes only this
 // listener's unchanged socket. Network inactivity is bounded; injected callbacks
 // and native audit I/O retain their own cancellation behavior. Replacements survive.
 func (s *Server) Close() error {
 	s.once.Do(func() {
 		s.closeErr = s.listener.Close()
 		<-s.done
+		s.stop()
 		s.workers.Wait()
 		st, err := os.Lstat(s.config.SocketPath)
 		if err == nil && os.SameFile(st, s.socket) {
@@ -131,6 +137,10 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, response)
 		return
 	}
+	if response, ok := s.serveInspect(c, peer, raw); ok {
+		_ = writeFrame(c, response)
+		return
+	}
 	request, err := decodeRequest(raw)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request"})
@@ -173,6 +183,10 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 	}
 	if len(raw) > limit {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
+		return
+	}
+	if response, ok := s.serveInspect(c, peer, raw); ok {
+		_ = writeFrame(c, response)
 		return
 	}
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {

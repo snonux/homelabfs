@@ -150,7 +150,11 @@ func dialPrivate(ctx context.Context, path string, expectedPID int) (*net.UnixCo
 // exchangeDeadline bounds one exchange by ioTimeout or the context's
 // earlier deadline.
 func exchangeDeadline(ctx context.Context, c *net.UnixConn) error {
-	deadline := time.Now().Add(ioTimeout)
+	return exchangeWithin(ctx, c, ioTimeout)
+}
+
+func exchangeWithin(ctx context.Context, c *net.UnixConn, limit time.Duration) error {
+	deadline := time.Now().Add(limit)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

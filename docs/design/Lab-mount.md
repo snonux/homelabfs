@@ -75,3 +75,60 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
 | Restart of any node | the node stays out; the data is on its disk, but not served |
+
+## Inspect a replica
+
+For the smoke check L08 (`cw3`, `hb5`), off by default: a running `replication-serve`
+rebuilds the volume at one slot from its own disk and tells its digest.
+[What the digest covers](../Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6).
+
+`all_origin_replica_inspect` (bool) needs `all_origin_client_io`, which brings the copies, the
+admin socket and an empty volume that every node knows. It goes with `all_origin_nfs_lab`
+and `all_origin_nfs_lab_mount`. Each node may have it on or off.
+
+The rebuild needs every journal from its first frame. So the key excludes
+`all_origin_checkpoints`, `all_origin_retirement`, `all_origin_snapshot_holder`,
+`all_origin_takeover`, `all_origin_emergency` and `trim`, and with them every key that needs one of these.
+
+Without the key the request is refused as on a daemon that does not know it: `invalid request`.
+
+### Request and answer
+
+```
+homelabfs replica-inspect --config FILE --volume UUID --slot N
+```
+
+It asks the [replication-serve socket](../spec/Administration.md#replication-serve-socket-155) of the configured node and prints
+`replica_inspection`, or prints nothing and ends with an error. On the wire, in one line each:
+
+```
+{"version":1,"operation":"replica-inspect","volume":"UUID","slot":N}
+{"version":1,"replica_inspection":{"node":"UUID","volume":"UUID","slot":N,
+ "certificate":{"stream_origin":"UUID","stream_journal":"UUID","sequence":S,"sha256":"HEX"},
+ "received":N,"durable":N,"applied":N,"journal_received":F,"journal_durable":F,
+ "digest":"HEX","objects":O,"bytes":B}}
+```
+
+The request has exactly these four fields, and N is above 0.
+
+| Field | Meaning |
+|---|---|
+| `received` | A **slot**: this node's disk has A's journal without a gap up to the slot's certificate, which is read now |
+| `durable` | A **slot**: this daemon also confirmed that prefix, with a synced receiver checkpoint in its own journal. At A, whose journal it is, an append is synced before it counts |
+| `applied` | A **slot**: the view was rebuilt up to exactly here. Only this covers the frames that the slot needs from other nodes' journals |
+| `certificate` | The frame of A's journal that selected the slot |
+| `journal_received`, `journal_durable` | **Frame numbers** of A's journal, where the two prefixes end. Never compare them with a slot: they are far higher |
+| `objects`, `bytes` | Only for a person who looks for a difference |
+
+The three slots compare with the checkpoint of L07. Each means "at least". In an answer all three
+are the slot that was asked for: this node looked at no later one, and a node that is not there answers an error.
+
+### Limits of an inspection
+
+- Read level, for the daemon's UID, not audited. It writes nothing to the disk.
+- 30 s for the rebuild and the digest, instead of the 2 s of other requests. A disk that hangs longer
+  than that still holds the one place.
+- One at a time. A second request gets `busy: ...` at once. A caller that goes away does not end
+  the inspection; the stop of the daemon does.
+- An error is a text and never stands beside a digest. While a replica catches up, the answer is an error
+  too: the slot, or this node's word that it is durable, is not here yet. Who waits for it asks again until its own deadline.

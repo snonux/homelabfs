@@ -131,8 +131,8 @@ and what an equal digest does not prove.
 
 **State (2026-12-29):** both sides can compute the digest, in tests: the controller from its
 records (`internal/smokeadapter/expected.go`), an inspection from a committed view
-(`internal/viewdigest`). No daemon answers for a replica yet, so the adapter still
-refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
+(`internal/viewdigest`). A daemon has the [request for it](design/Lab-mount.md#inspect-a-replica), but the adapter does
+not send it and still refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
 [What is missing](#what-a6-still-needs) is listed at the end.
 
 ### Form of the digest
@@ -262,7 +262,7 @@ No locks, one client address and no restart block nothing here: L05 needs only t
 
 **What is missing besides:**
 
-- The daemon: an operation that answers for its own replica, with a durable and an applied position.
+- The daemon: the request that answers for its own replica [is there](design/Lab-mount.md#inspect-a-replica), off by default; it needs the rebuild of B's view above.
 - The adapter: L07 and L08; `create` for a volume of three nodes, since it makes only one
   of a single node; a replay of the replicated volume's journal, since today's reads only that of a
   volume without replicas.

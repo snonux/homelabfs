@@ -66,6 +66,7 @@ type CatchUp struct {
 	journals  *SharedJournals
 	transport *catchUpTransport
 	holders   []receiver.StageSource // tests set in-process holders; production uses the transport
+	viewer    replicaViewer          // tests set it in place of replicaView (catchup_inspect.go)
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once

@@ -24,7 +24,7 @@ type labMounts struct {
 	root []byte
 }
 
-func newLabMounts(t *testing.T) *labMounts {
+func newLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
@@ -32,14 +32,17 @@ func newLabMounts(t *testing.T) *labMounts {
 	x.published = true
 	for m := range x.configs {
 		withLabMount(&x.configs[m], "127.0.0.1:"+itoa(testport.Reserve(t)))
+		for _, set := range more {
+			set(&x.configs[m])
+		}
 		writeAllOrigin(t, configName(x.configs[m]), x.configs[m])
 	}
 	return x
 }
 
-func startLabMounts(t *testing.T) *labMounts {
+func startLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 	t.Helper()
-	x := newLabMounts(t)
+	x := newLabMounts(t, more...)
 	x.run(retentionServeOptions)
 	for _, m := range []int{0, 2} {
 		x.await("an export", func() bool { return strings.Contains(x.logs[m].String(), labReady) })
