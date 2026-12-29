@@ -114,6 +114,13 @@ type installReplica struct {
 	report   record.NormalRef
 	seal     record.Hash
 	appended bool
+	frames   []recovery.Frame // of the stream that was scanned last
+}
+
+func (d *installReplica) Scan(ctx context.Context, s record.OriginStream) (recovery.Scan, error) {
+	scan, err := d.restartDisk.Scan(ctx, s)
+	d.frames = scan.Frames
+	return scan, err
 }
 
 // published says that this node comes back with writes, not empty.
@@ -135,11 +142,14 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	if p.Through == 0 {
 		return !d.published()
 	}
-	// What is beside three frames for each write is a client's sync. A knows how many.
-	n, last := uint64(len(r.Payload.Results)), r.Payload.Last
-	return d.published() && n > 0 && p.Through >= 3*n && r.Payload.Torn == nil &&
+	// What is beside three frames for each write is a client's sync. A only counts
+	// those, as it never sees the bytes here.
+	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
+	n, last := len(r.Payload.Results), r.Payload.Last
+	return ok && d.published() && n > 0 && uint64(len(d.frames)) == p.Through && r.Payload.Torn == nil &&
 		last != nil && last.Sequence == p.Through &&
-		(last.Kind == record.NormalResultKind || last.Kind == record.NormalBarrierKind && p.Through > 3*n)
+		(last.Kind == record.NormalResultKind || last.Kind == record.NormalBarrierKind) &&
+		recovery.OnlySyncsBeside(d.frames, n, h, s.Old, a.Sequencer)
 }
 
 func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (recovery.Sealed, error) {

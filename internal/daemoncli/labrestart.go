@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -71,8 +72,20 @@ func (s *replicationServe) checkLabReturn(ctx context.Context, c Config, node, b
 			return refuse("the etcd gives no answer: %v", err)
 		}
 	}
-	at, err := s.restartAddress(a.Sequencer.Node)
+	at, err := s.restartAddress(node)
 	if err != nil {
+		return err
+	}
+	for _, own := range []netip.AddrPort{at, netip.AddrPortFrom(at.Addr(), s.port), s.lab.listen} {
+		l, err := new(net.ListenConfig).Listen(ctx, "tcp", own.String())
+		if err == nil {
+			err = l.Close()
+		}
+		if err != nil {
+			return refuse("this node cannot listen: %v", err)
+		}
+	}
+	if at, err = s.restartAddress(a.Sequencer.Node); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.opts.timeout)

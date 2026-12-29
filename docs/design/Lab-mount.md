@@ -65,10 +65,11 @@ that yet; `TestLabRestartThreeVMs` does it by its own code.
 **What happens.** The machinery is the ordered restart
 ([restart driver](../spec/Replication-protocol-W1-config.md#restart-driver-355)). C proves
 by its new boot ID that the old daemon is gone, and sends A a report of its journal. A
-compares it with the bytes in its own memory: every write must be published, every sync
-must be one that A completed. Only then does A take the new launch of C, once, and its
-relay binds to it after C has asked A for something. Before that C would refuse a call,
-which would end the session. C does not touch the root's mode again.
+compares it with its own memory: every frame of every write must be the same and
+published, and there must be as many syncs as A completed. A never sees the bytes of
+those, so C checks its own before it reports. Only then does A take the new launch of C,
+once. A passes calls on after C has asked A for something: before that C would refuse
+one, which would end the session. C does not touch the root's mode again.
 
 **The operator.**
 
@@ -77,19 +78,27 @@ which would end the session. C does not touch the root's mode again.
 2. Reboot C. Then start it with `--restart`.
 3. C's log says `lab NFS export ready`, A's `node C is back with its data`.
 
-A start that cannot succeed is refused before it counts: no reboot, an old socket, A or
-the etcd silent, a start without `--restart`, node A or B, a third start.
+These starts are refused before they count: no reboot, an old socket, a port of C that is
+taken, A or the etcd silent, a start without `--restart`, node A or B, a third start.
+
+After a power cut A can take up to 30 s to notice that the old session is gone. C asks
+again for 60 s.
 
 **Limits.**
 
 - Once. The ordered restart takes only C's second launch; after another loss every call
-  gets `NFS3ERR_IO`.
+  gets `NFS3ERR_IO`. So does every call if that launch reached A and does not serve
+  within three minutes.
+- A start that passes these checks and then fails for another reason, such as a full disk
+  or an A that stops at that moment, has used the return up.
 - C that stopped in the middle of a change or a sync stays out: A refuses an open write
-  and a sync that it did not complete. C's log says `restart-inventory`, and A's clients
-  wait until A is stopped. The data stays on C's disk.
+  and a sync that it did not complete. C's log says why the restart driver stopped, and
+  A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
+- If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops
   while C is away, nothing serves the volume again.
 - The room for changes is that of the whole run, both launches of C together.
+- A directory listing that was under way starts again (`BAD_COOKIE`).
 - A client can send a call again that the old launch answered, when it did not get that
   answer. C's new NFS server does not know it, as after the restart of any NFS server: a
   repeated REMOVE says that there is no such file.

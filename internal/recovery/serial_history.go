@@ -304,7 +304,7 @@ func (b *serialBuilder) originOrder(ref record.NormalRef, raw []byte) bool {
 func (b *serialBuilder) syncOrder(ref record.NormalRef, raw []byte, r Report) bool {
 	f, err := record.DecodeNormal(raw)
 	p, ok := f.Payload.(record.NormalBarrier)
-	if err != nil || !ok || b.partner != nil || len(p.Sources) != 1 || !p.MatchesClientBarrier(b.hash, b.l.Old, b.l.Authority.Sequencer) {
+	if err != nil || !ok || b.partner != nil {
 		return false
 	}
 	var last record.NormalRef
@@ -315,11 +315,42 @@ func (b *serialBuilder) syncOrder(ref record.NormalRef, raw []byte, r Report) bo
 	}
 	f, err = record.DecodeNormal(r.Frames[last])
 	result, ok := f.Payload.(record.NormalResult)
-	if err != nil || !ok || p.Cuts[0].Selected != result.Selected {
+	if err != nil || !ok || !soleOriginSync(p, ref, last, result.Selected, b.hash, b.l.Old, b.l.Authority.Sequencer) {
+		return false
+	}
+	_, held := r.Frames[p.Sources[0].Last]
+	return held
+}
+
+// soleOriginSync checks the sync ref of old, the only origin. result is the last one
+// before it. Whether the source's last frame exists is left to the caller.
+func soleOriginSync(p record.NormalBarrier, ref, result record.NormalRef, cut record.SelectedRef, hash record.Hash, old, sequencer record.Launch) bool {
+	if len(p.Sources) != 1 || ref.Creator != old || !p.MatchesClientBarrier(hash, old, sequencer) || p.Cuts[0].Selected != cut {
 		return false
 	}
 	src := p.Sources[0]
-	_, held := r.Frames[src.Last]
-	return held && src.Stream == ref.Stream && src.Holder == b.l.Old && src.Through == src.Last.Sequence &&
-		src.Through >= last.Sequence && src.Through < ref.Sequence && len(src.Dependencies) == 0
+	return src.Stream == ref.Stream && src.Holder == old && src.Through == src.Last.Sequence &&
+		src.Through >= result.Sequence && src.Through < ref.Sequence && len(src.Dependencies) == 0
+}
+
+// OnlySyncsBeside reports whether frames, the whole stream of old in order, hold
+// three frames for each of the writes and beside them only syncs. A report names
+// the frames of the writes alone, so only its sender can look at the others.
+func OnlySyncsBeside(frames []Frame, writes int, hash record.Hash, old, sequencer record.Launch) bool {
+	var last record.NormalRef
+	var cut record.SelectedRef
+	syncs := 0
+	for i, f := range frames {
+		switch p := f.Record.Payload.(type) {
+		case record.NormalResult:
+			last, cut = f.Ref, p.Selected
+		case record.NormalBarrier:
+			if !soleOriginSync(p, f.Ref, last, cut, hash, old, sequencer) || p.Sources[0].Through > uint64(i) ||
+				frames[p.Sources[0].Through-1].Ref != p.Sources[0].Last {
+				return false
+			}
+			syncs++
+		}
+	}
+	return len(frames) == 3*writes+syncs
 }

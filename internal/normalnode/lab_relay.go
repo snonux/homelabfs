@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -23,12 +24,25 @@ type LabRelay struct {
 
 	mu     sync.Mutex
 	link   *carrierLink
-	failed bool // the link has ended
-	again  bool // this is C's second launch, and there is no third
+	failed bool      // the link has ended
+	again  bool      // this is C's second launch, and there is no third
+	limit  time.Time // C's second launch is there by then, or never; zero until it asked for its return
+}
+
+// ReturnWithin says at A that C's second launch asked for its return, which ends
+// one way or the other within d. A relay that still waits for it after that has
+// ended. It does nothing without ClientOptions.LabRestart.
+func (c *Client) ReturnWithin(d time.Duration) {
+	if c == nil || c.relay == nil || !c.restarts {
+		return
+	}
+	c.relay.mu.Lock()
+	defer c.relay.mu.Unlock()
+	c.relay.limit = time.Now().Add(d)
 }
 
 // LabRelay returns A's relay and binds it on the first call. It fails on B and
-// C, and before C has asked for something on the first READY session with it.
+// C, and before the first READY session with C.
 func (c *Client) LabRelay() (*LabRelay, error) {
 	if c == nil || c.relay == nil {
 		return nil, fsapi.Unsupported
@@ -51,10 +65,7 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !c.carrier.lab.listens(link) {
-			return nil, ErrNotReady // C's first call is that of LabMount
-		}
-		l.link = link
+		l.link, l.again = link, !l.limit.IsZero()
 	}
 	return l, nil
 }
@@ -68,6 +79,12 @@ func (l *LabRelay) Relay(ctx context.Context, record []byte) ([]byte, error) {
 		return nil, fsapi.IO
 	}
 	if l.failed && !l.rebind() {
+		return nil, nil
+	}
+	if !l.client.carrier.lab.listens(l.link) { // C would refuse the record, and the session with it
+		if l.look(); l.over() {
+			return nil, fsapi.IO
+		}
 		return nil, nil
 	}
 	id, err := newCorrelation()
@@ -94,7 +111,9 @@ func (l *LabRelay) Lost() {
 }
 
 // over says that no launch of C can serve any more. It needs l.mu, as rebind and end do.
-func (l *LabRelay) over() bool { return l.failed && (l.again || !l.client.restarts) }
+func (l *LabRelay) over() bool {
+	return l.failed && (l.again || !l.client.restarts || !l.limit.IsZero() && time.Now().After(l.limit))
+}
 
 // rebind takes the session with C's next launch, if there is one.
 func (l *LabRelay) rebind() bool {
@@ -103,7 +122,7 @@ func (l *LabRelay) rebind() bool {
 		return false
 	}
 	next, err := l.client.carrier.lab.toC(a)
-	if err != nil || l.link == nil || next.header.Receiver == l.link.header.Receiver || !l.client.carrier.lab.listens(next) {
+	if err != nil || l.link == nil || next.header.Receiver == l.link.header.Receiver {
 		return false
 	}
 	l.link, l.failed, l.again = next, false, true
