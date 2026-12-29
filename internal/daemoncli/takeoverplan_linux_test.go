@@ -357,7 +357,11 @@ func TestTakeoverPlanLaterAuthority(t *testing.T) {
 	policy := livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
 	l.up(planOptions())
 	l.writes(2)
-	p := l.blocks("etcd knows no grant", 1, l.named(), nameless, normalnode.BlockNotFirst, normalnode.BlockNoGrant, normalnode.BlockNoActivation, normalnode.BlockEpoch)
+	want := []string{nameless, normalnode.BlockNotFirst, normalnode.BlockNoGrant, normalnode.BlockNoActivation, normalnode.BlockEpoch}
+	// A write returns with its frame on two disks. That of C goes to A, and B gets its first copy of
+	// that stream later: until then the plan of B rightly waits for the discovery.
+	l.becomes("B has a copy of each stream", 1, want...)
+	p := l.blocks("etcd knows no grant", 1, l.named(), want...)
 	if p.Found.Volumes[0].Epoch != 7 || p.Found.Etcd.NextEpoch != 2 {
 		t.Fatalf("%+v", p.Found)
 	}
