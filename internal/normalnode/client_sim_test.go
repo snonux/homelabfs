@@ -375,14 +375,22 @@ func TestPrepareClientRefuses(t *testing.T) {
 	good := func() ReplicationConfig {
 		return ReplicationConfig{Roles: &RoleConfig{Limits: simLimits}, Carrier: &CarrierOptions{}, Client: &ClientOptions{}}
 	}
+	gated := func(c *ReplicationConfig) {
+		c.SnapshotGate, c.Checkpoints = true, &CheckpointOptions{FromCatchUp: true}
+	}
 	for name, edit := range map[string]func(*ReplicationConfig){
-		"no roles":         func(c *ReplicationConfig) { c.Roles = nil },
-		"no carrier":       func(c *ReplicationConfig) { c.Carrier = nil },
-		"another planner":  func(c *ReplicationConfig) { c.Carrier.Planner = (&memNet{}).plan },
-		"another observer": func(c *ReplicationConfig) { c.Carrier.Observe = (&memNet{}).observe },
-		"snapshot gate":    func(c *ReplicationConfig) { c.SnapshotGate = true },
-		"negative timeout": func(c *ReplicationConfig) { c.Client.ReadTimeout = -1 },
-		"negative wait":    func(c *ReplicationConfig) { c.Client.HolderWait = -1 },
+		"no roles":                      func(c *ReplicationConfig) { c.Roles = nil },
+		"no carrier":                    func(c *ReplicationConfig) { c.Carrier = nil },
+		"another planner":               func(c *ReplicationConfig) { c.Carrier.Planner = (&memNet{}).plan },
+		"another observer":              func(c *ReplicationConfig) { c.Carrier.Observe = (&memNet{}).observe },
+		"snapshot gate":                 func(c *ReplicationConfig) { c.SnapshotGate = true },
+		"gated producer without a gate": func(c *ReplicationConfig) { gated(c); c.SnapshotGate = false },
+		"gate and the own producer":     func(c *ReplicationConfig) { gated(c); c.Client.Checkpoints = &ClientCheckpoints{} },
+		"gate and retirement":           func(c *ReplicationConfig) { gated(c); c.Client.Retirement = true },
+		"gate and numbers":              func(c *ReplicationConfig) { gated(c); c.Client.Numbered = true },
+		"gate and the internal planner": func(c *ReplicationConfig) { gated(c); c.PlanSnapshotRequests = true },
+		"negative timeout":              func(c *ReplicationConfig) { c.Client.ReadTimeout = -1 },
+		"negative wait":                 func(c *ReplicationConfig) { c.Client.HolderWait = -1 },
 	} {
 		c := good()
 		edit(&c)
@@ -398,6 +406,12 @@ func TestPrepareClientRefuses(t *testing.T) {
 	if err != nil || n.client != nil || got.Roles != c.Roles || got.Carrier != c.Carrier || got.Roles.planner != nil {
 		t.Fatalf("without the option: %+v, %v", got, err)
 	}
+	c = good()
+	gated(&c)
+	if _, err = n.prepareClient(c); err != nil || n.client.gateWait == 0 {
+		t.Fatalf("with the gate: %v", err)
+	}
+	n = &Node{}
 	c = good()
 	roles := c.Roles
 	if got, err = n.prepareClient(c); err != nil || roles.planner != nil || got.Roles.planner == nil || got.Carrier.Planner == nil || got.Carrier.Observe == nil {

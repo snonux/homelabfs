@@ -22,7 +22,8 @@ import (
 // so A counts only a node that has its own: the other one's requests are planned otherwise.
 const (
 	earlierRuleClients   uint8 = 1 // the client path
-	earlierRuleSnapshots uint8 = 2 // the snapshot planner (ReplicationConfig.PlanSnapshotRequests)
+	earlierRuleSnapshots uint8 = 2 // the gated producer over the catch-up's copies
+	// Both together are 3.
 )
 
 // earlierRule is the rule of this node.
@@ -33,10 +34,13 @@ func (r *Replication) earlierRule() uint8 {
 }
 
 func (r *Replication) earlierRuleLocked() uint8 {
-	if r.roles != nil && r.roles.cfg.snapshotRequests {
+	switch {
+	case r.roles == nil || !r.roles.cfg.reserveSnapshots:
+		return earlierRuleClients
+	case r.roles.cfg.planner == nil:
 		return earlierRuleSnapshots
 	}
-	return earlierRuleClients
+	return earlierRuleClients | earlierRuleSnapshots
 }
 
 // selfChecked keeps that this node's disk passed the check for the authority hash.
