@@ -232,6 +232,10 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	defer t.isAt("", by)
 	t.isAt("the look at the journals before an install", by)
 	data, shut, gates := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority), n.refuseStoppedGates(ctx, authority)
+	if err := ctx.Err(); err != nil { // a stop, and no reason to hold the node
+		t.door.GiveUpOwn(by)
+		return false, err
+	}
 	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
 		t.isAt("the startup floor", by)
@@ -257,8 +261,11 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	}
 	if err == nil {
 		t.isAt("the install", by)
-		if err = n.repl.installOwn(authority); err == nil {
+		if err = n.repl.installOwn(ctx, authority); err == nil {
 			return false, nil
+		}
+		if ctx.Err() != nil {
+			return false, err // a stop, as above
 		}
 		causes = []error{err}
 		// A promise or a read error between the looks above and this one holds the node too.

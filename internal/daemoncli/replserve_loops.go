@@ -150,8 +150,12 @@ func (s *replicationServe) dialLoop(ctx context.Context) {
 }
 
 func (s *replicationServe) step(ctx context.Context) {
-	installed, err := s.node.InstallAuthority()
+	installed, err := s.node.InstallAuthorityWithin(ctx)
+	if ctx.Err() != nil {
+		return // a stop is no fault
+	}
 	s.report("authority", fsapi.UUID{}, err)
+	s.report("phase slots", fsapi.UUID{}, s.node.LookGap())
 	if !installed || err != nil {
 		return // without err there is none yet, which is no failure
 	}

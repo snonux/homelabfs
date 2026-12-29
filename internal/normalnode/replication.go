@@ -209,8 +209,8 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 type ownTry struct{}
 
 // installOwn is Install for that try.
-func (r *Replication) installOwn(authority record.NormalAuthority) error {
-	return r.install(context.WithValue(context.Background(), ownTry{}, true), authority)
+func (r *Replication) installOwn(ctx context.Context, authority record.NormalAuthority) error {
+	return r.install(context.WithValue(ctx, ownTry{}, true), authority)
 }
 
 func (r *Replication) install(ctx context.Context, authority record.NormalAuthority) error {

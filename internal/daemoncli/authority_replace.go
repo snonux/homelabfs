@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -28,7 +30,10 @@ var authorityReplaceOn = false
 // daemon, and looks at SRC, the cluster, the node and the volume in the same way. It does
 // not look for earlier data: the successor is installed over it, by the node's next start,
 // which decides from the disks or refuses.
-func runAuthorityReplace(ctx context.Context, args []string, output, stderr io.Writer) error {
+//
+// It holds the node's lifetime lock meanwhile and refuses beside a running daemon, which
+// would go on under the replaced authority, and beside another such command (R3).
+func runAuthorityReplace(ctx context.Context, args []string, output, stderr io.Writer) (retErr error) {
 	if !authorityReplaceOn {
 		return fmt.Errorf("authority-replace is switched off: replacing an installed authority needs the key for runs, which is not built")
 	}
@@ -53,6 +58,15 @@ func runAuthorityReplace(ctx context.Context, args []string, output, stderr io.W
 	if err != nil {
 		return err
 	}
+	node, err := fsapi.ParseUUID(c.NodeID)
+	if err != nil {
+		return err
+	}
+	lock, err := cluster.HoldNode(c.ControlDir, node)
+	if err != nil {
+		return fmt.Errorf("authority-replace needs a stopped daemon: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, lock.Close()) }()
 	kept, err := normalnode.ReplaceAuthorityFile(c.AllOriginAuthority, old, a)
 	if err != nil {
 		return err
