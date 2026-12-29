@@ -65,7 +65,7 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 		return nil, err
 	}
 	switch {
-	case s.closed:
+	case s.closed || s.replayed:
 		return nil, fsapi.Unavailable
 	case s.config.NamelessEnd:
 		return nil, errNamelessTransactions

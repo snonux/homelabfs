@@ -35,7 +35,7 @@ import (
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
 	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control",
-	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_snapshot_checkpoints", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover"}
+	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_snapshot_checkpoints", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_replica_inspect", "all_origin_takeover"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -291,6 +291,7 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 		"retirement":  func(c *Config) { off(c); c.AllOriginRetirement = true },
 		"nameless":    func(c *Config) { off(c); c.AllOriginNamelessEnd = true },
 		"etcd watch":  func(c *Config) { off(c); c.AllOriginEtcdWatch = true },
+		"inspection":  func(c *Config) { off(c); c.AllOriginReplicaInspect = true },
 		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
 		"etcd":        func(c *Config) { withEtcd(c); off(c) },
 		"takeover":    func(c *Config) { off(c); c.AllOriginTakeover = true },
@@ -449,7 +450,7 @@ func TestServeAdminSocket(t *testing.T) {
 		response.Readiness != nil || response.Transitions != nil || response.ReplicationLag != nil {
 		t.Fatalf("status: %+v %v", response, err)
 	}
-	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown", "placement",
+	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown", "placement", admin.OpReplicaInspect,
 		admin.OpRecoveryEvidence, admin.OpLossPreview, admin.OpLossApprove, admin.OpAcceptLoss, admin.OpLossStatus, admin.OpLossResume}
 	for _, op := range denied {
 		response, err := admin.Call(t.Context(), socket, admin.Request{Version: 1, Operation: op, Fault: "journal-before-sync", Enabled: op == "test-fault"})

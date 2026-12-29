@@ -968,6 +968,7 @@ interface() { echo lo; }
 tcpdump() { :; }
 start_alone() { :; }
 until_true() { :; }
+at_once() { :; }
 DIR=$3 LABEL=g PORT=1 CLIENT=c CALL_S=1
 '''
 
