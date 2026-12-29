@@ -409,7 +409,7 @@ func TestNoRunBeforeEveryNodeLooked(t *testing.T) {
 		if out := r.register(); out.State != fsapi.SessionRejected {
 			t.Fatalf("with %d of 3 nodes: %+v", i+1, out)
 		}
-		if err := a.peerChecked(id); err != nil {
+		if err := a.peerChecked(id, earlierRuleClients); err != nil {
 			t.Fatal(err)
 		}
 	}

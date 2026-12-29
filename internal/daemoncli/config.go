@@ -103,6 +103,13 @@ type Config struct {
 	// digits, that recovery-set seals must verify against (ab5). Without it
 	// backup-release refuses every REPLACE.
 	AllOriginSnapshotSigner string `json:"all_origin_snapshot_signer,omitempty"`
+	// AllOriginSnapshotCheckpoints gives the barrier what it captures (9b5): while
+	// this node is A it publishes closure checkpoints with admission closed, over
+	// the copies of AllOriginRetention. With AllOriginClientIO a client's write
+	// waits a moment meanwhile. Needs
+	// AllOriginSnapshotHolder and AllOriginRetention. Every node of the cluster sets
+	// it, or none. Absent, every barrier request is refused.
+	AllOriginSnapshotCheckpoints bool `json:"all_origin_snapshot_checkpoints,omitempty"`
 	// AllOriginEtcdWatch lets this node say, in its log and in replication-lag,
 	// when etcd does not answer, has no quorum or names another authority
 	// (ad5, etcdwatch.go); needs the etcd keys. It decides nothing. Absent, no
@@ -119,6 +126,13 @@ type Config struct {
 	// needs AllOriginRetention. Every node of the cluster sets it, or none.
 	// Absent, no client path exists and A refuses every REQUEST.
 	AllOriginClientIO bool `json:"all_origin_client_io,omitempty"`
+	// AllOriginNFSLab serves milestone M1's NFS export at A and at C, for one
+	// uncached test client and one disposable volume (9d5, labnfs.go); needs
+	// AllOriginClientIO and the two addresses, on every node or on none. It takes
+	// only the first start of an empty node. Absent, there is no such export.
+	AllOriginNFSLab       bool   `json:"all_origin_nfs_lab,omitempty"`
+	AllOriginNFSLabListen string `json:"all_origin_nfs_lab_listen,omitempty"`
+	AllOriginNFSLabClient string `json:"all_origin_nfs_lab_client,omitempty"`
 	// AllOriginCheckpoints lets this node, while it is A, publish closure
 	// checkpoints beside the clients (9d5 slice 6b, clientio.go); needs
 	// AllOriginClientIO. Nothing reads or deletes them yet. Absent, no store and
@@ -369,30 +383,43 @@ func privateDir(name string) error {
 	return nil
 }
 
-func readJSON(name string, dest any) error {
-	fields, err := jsonFields(dest)
-	if err != nil {
-		return err
-	}
+// maxJSONFile bounds a private JSON file of this package.
+const maxJSONFile = 64 << 10
+
+// readPrivateFile reads a whole regular file of at most maxJSONFile bytes that
+// only the daemon's own user can read or change.
+func readPrivateFile(name string) ([]byte, error) {
 	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return err
+		return nil, err
 	}
-	if st.Mode != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > 64<<10 {
-		return fmt.Errorf("JSON file must be a private, singly linked, bounded regular file: %s", name)
+	if st.Mode != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > maxJSONFile {
+		return nil, fmt.Errorf("JSON file must be a private, singly linked, bounded regular file: %s", name)
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, (64<<10)+1))
+	raw, err := io.ReadAll(io.LimitReader(f, maxJSONFile+1))
+	if err == nil && len(raw) > maxJSONFile { // it grew since
+		err = fmt.Errorf("JSON must be at most 64 KiB: %s", name)
+	}
+	return raw, err
+}
+
+func readJSON(name string, dest any) error {
+	fields, err := jsonFields(dest)
 	if err != nil {
 		return err
 	}
-	if len(raw) > 64<<10 || !utf8.Valid(raw) {
-		return fmt.Errorf("JSON must be valid UTF-8 and at most 64 KiB")
+	raw, err := readPrivateFile(name)
+	if err != nil {
+		return err
+	}
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("JSON must be valid UTF-8")
 	}
 	if err := checkJSONFields(raw, fields); err != nil {
 		return err
@@ -452,7 +479,7 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_snapshot_checkpoints", "all_origin_retention", "all_origin_client_io", "all_origin_nfs_lab", "all_origin_nfs_lab_listen", "all_origin_nfs_lab_client", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_views", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
 			"metrics", "trim", "remove_old_workspaces"}, nil
 	case *csiFile:

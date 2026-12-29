@@ -11,5 +11,6 @@
 //
 // Encoding proves byte shape only. The barrier machine in
 // internal/snapshot/barrier enforces the per-set chain rules, and nothing
-// here creates a snapshot, a hold or a restore, or grants authority.
+// here creates a snapshot, a hold or a restore, or grants authority. The hold
+// tool, which does create snapshots and holds, is internal/snapshot/zfshold.
 package snapshot

@@ -18,9 +18,8 @@
 Task 155 (the y45 split's Y3, the W1 remainder), 2026-12-17, off by
 default. Configuration keys ([Configuration](Configuration.md)) turn the W1
 options on for `homelabfs replication-serve`; each is allowed only with
-`all_origin` and read by no other command (`serve`, `mount` and the
-controlled runtime still refuse `all_origin`). Code:
-`internal/daemoncli/w1keys.go`.
+`all_origin` and read by no other command (`serve`, `mount` and the controlled
+runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 
 | Key | Effect on the serve path |
 |---|---|
@@ -33,8 +32,9 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
 | `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
 | `all_origin_snapshot_signer` | `barrier.Config.Signer`, the seal's public key; needs the holder key |
+| `all_origin_snapshot_checkpoints` | `ReplicationConfig.Checkpoints` with `FromCatchUp` over the journal root through a second `vfs.OS`, `PlanSnapshotRequests`, `RoleConfig.ExactRequests`, and the shared root, permission view and `clientTrust` of the client path, without a client; needs the holder key and retention, excludes transition; [the key](Checkpoints-W3-producer.md#the-key) |
 | `all_origin_retention` | shared rolling journals, `Node.StartCatchUp` and `admin.Config.ReplicationLag`; needs promises and admin; [daemon wiring](Checkpoints-W3-daemon-wiring.md) |
-| `all_origin_client_io` | `ReplicationConfig.Client` (`Node.Client`), `clientTrust`, a root and a permission view that every node derives, no new authority over earlier data; needs retention, excludes the snapshot holder; [design](../design/Core-client-io.md) |
+| `all_origin_client_io` | `ReplicationConfig.Client` (`Node.Client`), `clientTrust`, a root and a permission view that every node derives, no new authority over earlier data; needs retention, beside the snapshot holder only with the snapshot checkpoints; [design](../design/Core-client-io.md) |
 | `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |

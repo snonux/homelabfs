@@ -49,6 +49,7 @@ type RetainedSmokeVolume struct {
 }
 
 // ReplicaPoint proves a supported inspection at a common committed checkpoint.
+// Digest has the form of docs/Live-smoke-tests.md (The digest of the replicas), as the receipt's OracleDigest does.
 type ReplicaPoint struct {
 	Node     string `json:"node"`
 	Received uint64 `json:"received"`

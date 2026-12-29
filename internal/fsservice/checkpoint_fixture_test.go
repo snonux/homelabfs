@@ -21,7 +21,7 @@ func checkpointEvidence(t *testing.T, f *txFixture, in *TransactionRecovery) clo
 		t.Fatal(err, g.Selected)
 	}
 	raw = maps.Clone(raw)
-	v := closure.View{Authority: in.Evidence.Predecessors[0], Cut: *g.Selected}
+	v := closure.View{Authority: in.Evidence.Predecessors[len(in.Evidence.Predecessors)-1], Cut: *g.Selected}
 	for _, j := range in.Evidence.Journals {
 		for _, frame := range j.Frames {
 			ref, err := record.NormalReference(frame)
@@ -79,6 +79,9 @@ func checkpointWitness(t *testing.T, v closure.View, in *origintxn.RecoverInput)
 	w.Disk.Selected = v.Cut.Slot.Serial
 	w.Disk.Statements = statements
 	for i := range in.Witnesses {
+		if in.Witnesses[i].Authority != w.Authority {
+			continue
+		}
 		if in.Witnesses[i].Disk.Node == j.Node {
 			in.Witnesses[i] = w
 			continue

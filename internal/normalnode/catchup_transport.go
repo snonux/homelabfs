@@ -78,13 +78,15 @@ type catchUpTransport struct {
 	// connection on it.
 	takes map[record.UUID]record.Launch
 	reads sync.WaitGroup
+	// staging has room for the one request that reads a checkpoint (readStage).
+	staging chan struct{}
 }
 
 // newCatchUpTransport takes the carrier's PROGRESS from here on. The carrier
 // may run and have sessions by then; a peer pushes a PROGRESS to this lifetime
 // only after this service opened a bulk connection there (takes).
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
-	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
+	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(), staging: make(chan struct{}, 1),
 		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	take := takeProgress(t.table.take)
@@ -142,13 +144,12 @@ type bulkPeer struct {
 	cancel           context.CancelFunc
 	ended            chan struct{}
 	stageMu          sync.Mutex
-	correlation      record.UUID
-	chunks           chan record.StageChunk
+	stage            *stageAssembly // of the fetch that runs
 	fetchMu          sync.Mutex
 }
 
 // watch notices the end of the connection, which the replica closes to make
-// the creator start again. A StageChunk is a staging reply and does not end it.
+// the creator start again. A StageChunk is part of a staging reply and does not end it.
 func (p *bulkPeer) watch(ctx context.Context) {
 	defer close(p.ended)
 	for {
@@ -309,15 +310,15 @@ func (t *catchUpTransport) roomAgain(room func(record.OriginStream) bool) {
 func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 	dropped := map[record.OriginStream]bool{}
 	taken := map[record.OriginStream]bool{}
+	replies := &stageReplies{t: t, conn: r.conn, from: from}
+	defer replies.end()
 	for {
 		f, err := r.conn.Receive(t.ctx)
 		if err != nil {
 			return nil
 		}
 		if req, ok := stageRequestOf(f); ok {
-			if err := t.replyStage(r.conn, from, f.Correlation, req); err != nil {
-				return err
-			}
+			replies.ask(stageAsk{f.Correlation, req})
 			continue
 		}
 		ref, err := record.NormalReference(f.Body)

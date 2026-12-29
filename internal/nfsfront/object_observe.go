@@ -16,6 +16,9 @@ import (
 // the gate closed. The gate spans all fsapi calls bearing the same XID.
 type ObjectObserver interface {
 	Observed(context.Context, uint32) error
+	// Lost says that an answer went out, or began to, and that its receipt or
+	// its release failed. No RPC follows it. It may repeat a failed Observed.
+	Lost()
 }
 
 type objectKey struct{}
@@ -171,6 +174,7 @@ func (s *Server) observedCall(conn *served, epoch uint64, c *call) error {
 	defer func() {
 		if rpc.dispatched && !confirmed {
 			s.auth.loseObservation()
+			s.c.ObjectObserver.Lost()
 		}
 	}()
 	if err := s.reply(conn, reply, epoch, true); err != nil {

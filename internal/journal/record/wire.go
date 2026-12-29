@@ -374,6 +374,8 @@ func sortKey(value any) ([]byte, error) {
 		return marshal(v.Volume)
 	case NormalCut:
 		return marshal(v.Volume)
+	case MixedImage:
+		return marshal(v.Volume)
 	case NormalRef:
 		return marshal(struct {
 			Stream   OriginStream

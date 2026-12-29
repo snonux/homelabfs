@@ -98,3 +98,13 @@ func InstalledManifest(ctx context.Context, b segment.Backend, a record.NormalAu
 	m, err := r.readManifest(ctx, root.d)
 	return root.d, m, err == nil, err
 }
+
+// StagedManifest reads the manifest d of a stage on this disk, installed or
+// not. Its bytes have the digest d; nothing else about it is checked.
+func StagedManifest(ctx context.Context, b segment.Backend, a record.NormalAuthority, d record.Hash) (record.ClosureCheckpoint, error) {
+	if len(a.Volumes) != 1 {
+		return record.ClosureCheckpoint{}, fmt.Errorf("receiver: staged manifest of %d volumes, not one", len(a.Volumes))
+	}
+	r := &Receiver{cfg: Config{Backend: b, Authority: a}, vol: a.Volumes[0]}
+	return r.readManifest(ctx, d)
+}

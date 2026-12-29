@@ -188,13 +188,21 @@ func TestSnapshotHoldAckRoundTrip(t *testing.T) {
 
 func TestSnapshotStatusEncodes(t *testing.T) {
 	out := "CAPTURED"
-	s := SnapshotBarrierStatus{Set: snapSet, Phase: "RELEASED", Step: "B5", Outcome: &out, Waiting: nil, Pinned: true}
+	s := SnapshotBarrierStatus{Set: snapSet, AllowlistSHA256: hex64, Phase: "RELEASED", Step: "B5", Outcome: &out, Waiting: nil, Pinned: true}
 	b, err := EncodeSnapshotBarrierStatus(s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(b, []byte(`"waiting":[]`)) || !bytes.Contains(b, []byte(`"abort_reason":null`)) {
 		t.Fatalf("status shape: %s", b)
+	}
+	if got, err := DecodeSnapshotBarrierStatus(append(b, '\n')); err != nil || got.AllowlistSHA256 != hex64 || *got.Outcome != out {
+		t.Fatalf("read back: %+v %v", got, err)
+	}
+	for _, bad := range []string{"", "{}", string(b) + "{}", strings.Replace(string(b), hex64, "x", 1), strings.Replace(string(b), "{", `{"more":1,`, 1)} {
+		if _, err := DecodeSnapshotBarrierStatus([]byte(bad)); err == nil {
+			t.Errorf("%q was read", bad)
+		}
 	}
 	s.Step = "B9"
 	if _, err := EncodeSnapshotBarrierStatus(s); err == nil {
