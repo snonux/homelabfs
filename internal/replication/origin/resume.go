@@ -19,7 +19,8 @@ const (
 )
 
 // Resume sends again, on the session that Return bound, what A may have missed
-// of each operation that was in doubt then. The caller calls it once that
+// of each operation that was in doubt then, and CANCEL for each barrier: its Sync has
+// failed, and A may still hold the cut. The caller calls it once that
 // session is READY; further calls do nothing. After an error the caller ends the
 // session, and the next one starts over: A takes every message a second time.
 func (o *Origin) Resume(ctx context.Context) error {
@@ -37,6 +38,13 @@ func (o *Origin) Resume(ctx context.Context) error {
 			continue
 		}
 		if err := o.resend(ctx, op); err != nil {
+			return err
+		}
+	}
+	ends := o.ends
+	o.ends = nil
+	for _, id := range ends {
+		if err := o.sendCancel(ctx, id); err != nil {
 			return err
 		}
 	}
@@ -66,7 +74,7 @@ func (o *Origin) resend(ctx context.Context, op *operation) error {
 	switch op.state {
 	case Submitted, Cancelled:
 		op.cancelled, op.state = true, Cancelled
-		return o.sendCancel(ctx, op)
+		return o.sendCancel(ctx, op.id)
 	case Resulted:
 		return o.sendOwn(ctx, op.own[len(op.own)-1:]) // A certified the rest, so it holds it
 	case Staged:
@@ -94,14 +102,16 @@ func (o *Origin) sendOwn(ctx context.Context, frames [][]byte) error {
 	return o.durable(ctx, last)
 }
 
-func (o *Origin) sendCancel(ctx context.Context, op *operation) error {
+func (o *Origin) sendCancel(ctx context.Context, id record.UUID) error {
 	a := o.cfg.Authority.Sequencer
-	return o.cfg.Peer.Control(ctx, a, o.control(a, record.Cancel{Operation: op.id}))
+	return o.cfg.Peer.Control(ctx, a, o.control(a, record.Cancel{Operation: id}))
 }
 
 // HandleCancelReply takes A's answer to CANCEL. WITHDRAWN and UNKNOWN both say
 // that A holds no grant for the operation. The ID stays: should a grant come all
 // the same, it is staged and declined. For GRANTED the grant itself decides.
+// Of a barrier the answer says that A holds no cut for it and will take none; it
+// goes. A frame of it that this origin synced stays in the stream and proves nothing.
 func (o *Origin) HandleCancelReply(c record.NormalControl) error {
 	r, ok := c.Payload.(record.CancelReply)
 	if !ok {
@@ -114,6 +124,10 @@ func (o *Origin) HandleCancelReply(c record.NormalControl) error {
 	}
 	if c.Header != o.peerHeader() {
 		return refused("CANCEL_REPLY header is not the installed sequencer session")
+	}
+	if b := o.barriers[r.Operation]; b != nil && b.state == BarrierBlocked && (r.State == cancelWithdrawn || r.State == cancelUnknown) {
+		delete(o.barriers, r.Operation)
+		return nil
 	}
 	op := o.ops[r.Operation]
 	if op == nil || op.refused || op.state != Cancelled || op.grantFrame != nil || r.State != cancelWithdrawn && r.State != cancelUnknown {

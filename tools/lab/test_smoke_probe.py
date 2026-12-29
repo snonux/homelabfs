@@ -1,4 +1,5 @@
 """Local-only tests: temporary files, no mounts, guests or remote transports."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -62,6 +63,10 @@ class SmokeProbeTest(unittest.TestCase):
     def test_sqlite_modes_reopen_integrity(self):
         self.probe.databases()
         self.assertEqual(self.probe.checks, ["sqlite-delete-full", "sqlite-wal-full", "sqlite-reopen-integrity"])
+        self.assertEqual([said["name"] for said in self.probe.history], sorted(os.listdir(".")))
+        for said in self.probe.history:
+            data = pathlib.Path(said["name"]).read_bytes()
+            self.assertEqual((said["length"], said["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
 
     def test_bounded_independent_file_mix(self):
         self.probe.mix()

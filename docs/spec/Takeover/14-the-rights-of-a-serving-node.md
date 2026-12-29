@@ -52,7 +52,7 @@ A refused message ends its session, as at every gated origin. The next session i
 | `Submit`, `Resume` | yes |
 | `SubmitBarrier`, `HandleBarrier`, `HandleBarrierDone` | yes |
 | `Cancel`, `Drain` | no: they can write a DECLINE and nothing else |
-| `HandleCancelReply`, `Refused` | no: *A holds no grant* |
+| `HandleCancelReply`, `Refused` | no: *A holds no grant*. For a barrier that failed: *A holds no cut*, and it is dropped |
 | `Wait`, `WaitBarrier` | they wake at the stop, and tell what the paths above noted |
 | `Status`, `BarrierStatus`, `Outcome`, `Unresolved`, `Blocked` | no: they tell what was noted, and `Outcome` only what is done |
 | `Own`, `Newest` (r15 4d-4g part 2: A's own origin beside A's Machine) | no: `Own` gives the bytes of frames that the origin synced before, as evidence for A's closure, and `Newest` the newest slot that was published to it. Neither writes, and neither is an answer; the Machine that they feed asks its own right |
@@ -129,6 +129,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
 | `closure.checkSyncHolder` | the sweep while a barrier is queued or issued, denying waiting writes if overdue | yes, through `checkHolder` |
 | `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |
+| `closure.endSync` | CANCEL of a barrier | none: it gives up a queued barrier or an issued cut, which its origin has failed already. It writes nothing and tells nobody |
 
 **The writers without a right go on after a stop, so A's stream can grow after `Drain`,** and whoever counts on "A writes nothing after `D3`" is wrong. It is safe, for none of them grants, accepts, selects or publishes: a checkpoint of the receiver says only what A has on its disk of *other* streams, a release takes only what a checkpoint and the other nodes have, and the trim deletes only that. A successor that finds them learns nothing false, and they end when the floor closes the authority.
 

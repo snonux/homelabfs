@@ -543,20 +543,8 @@ func (r *Receiver) pointsTo(ctx context.Context, d record.Hash) (bool, error) {
 // that ended before the sync of the directory left one that a power cut takes
 // back to the older root, after this one was reported as installed.
 func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
-	name := r.gatedDir() + "/" + pointerName
-	present, err := exists(ctx, r.cfg.Backend, name)
+	d, policy, present, err := r.readPointerFile(ctx)
 	if err != nil || !present {
-		return nil, err
-	}
-	if err := r.cfg.Backend.SyncDir(ctx, r.gatedDir()); err != nil {
-		return nil, err
-	}
-	raw, err := readBounded(ctx, r.cfg.Backend, name, 4096)
-	if err != nil {
-		return nil, err
-	}
-	d, policy, err := decodePointer(raw)
-	if err != nil {
 		return nil, err
 	}
 	m, err := r.readManifest(ctx, d)
@@ -571,6 +559,23 @@ func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
 		root.cuts[sc.Stream] = sc
 	}
 	return root, nil
+}
+
+// readPointerFile reads the root pointer alone and makes it durable (readPointer).
+func (r *Receiver) readPointerFile(ctx context.Context) (d record.Hash, policy record.NormalRef, present bool, err error) {
+	name := r.gatedDir() + "/" + pointerName
+	if present, err = exists(ctx, r.cfg.Backend, name); err != nil || !present {
+		return d, policy, false, err
+	}
+	if err := r.cfg.Backend.SyncDir(ctx, r.gatedDir()); err != nil {
+		return d, policy, false, err
+	}
+	raw, err := readBounded(ctx, r.cfg.Backend, name, 4096)
+	if err != nil {
+		return d, policy, false, err
+	}
+	d, policy, err = decodePointer(raw)
+	return d, policy, err == nil, err
 }
 
 func (r *Receiver) readManifest(ctx context.Context, d record.Hash) (record.ClosureCheckpoint, error) {

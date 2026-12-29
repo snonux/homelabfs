@@ -48,6 +48,9 @@ type operation struct {
 	// incomplete one of Files is no surprise then either.
 	OnlyIfCut []string  `json:"only_if_cut"`
 	At        time.Time `json:"at"`
+	// seen is what the probe read back of Unpredicted. It is not in this record, which is
+	// older than the probe's run, but in one of its own (seenPath).
+	seen []writtenFile
 }
 
 type writtenFile struct {
@@ -141,7 +144,9 @@ func (a adapter) workload(ctx context.Context, req labrunner.SmokeRequest, f fin
 	report, err := t.mountedProbe(ctx, v, before.NFS, m.Device, checks)
 	if err == nil {
 		r.NFS, r.IOBytes, r.Operations = &report.NFS, report.IOBytes, report.Operations
-		err = report.asPlanned(req, planned)
+		if err = report.asPlanned(req, planned); err == nil {
+			planned.seen, err = report.readBack(planned)
+		}
 	}
 	for _, check := range checks {
 		if err := f.note(check, v.Guest, report, err); err != nil {
@@ -223,6 +228,9 @@ func (a adapter) afterProbe(ctx context.Context, t *Transport, v labrunner.Smoke
 	}
 	if err == nil && !f.open(contentCheck[t.req.Operation]) {
 		kept, err := a.keptByOwner(ctx, t, v, before.Status.Volumes[0].SourcePosition, to, planned, ask)
+		if err == nil && len(planned.seen) != 0 {
+			err = labrunner.WriteJSON(seenPath(t.req), seenFiles{t.req.PlanHash, t.req.Step.ID, v.ID, planned.seen})
+		}
 		if err := f.note(contentCheck[t.req.Operation], v.Owner+" journal", kept, err); err != nil {
 			return err
 		}
