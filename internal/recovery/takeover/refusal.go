@@ -1,5 +1,5 @@
 // Package takeover is the controller of a crash transition up to D5 (task ad5, T9, slice 9b;
-// docs/spec/Takeover/13-building-the-messages.md, "The controller up to D5"). It looks, reserves
+// docs/spec/Takeover/18-building-the-controller.md, "The controller up to D5"). It looks, reserves
 // the closure in etcd, stops the two nodes that are not A, and looks again. Then it ends, unless who
 // makes it asks for the close (Config.Close, slice T19): only then it sends a promise. Nothing here asks
 // for a fence. In a daemon a Runner has it (runner.go).

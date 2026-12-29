@@ -1,7 +1,7 @@
 package participant
 
 // The records of the controller's log of its asks (T9, slice 9a, task ad5;
-// docs/spec/Takeover/13-building-the-messages.md, "The log of the asks").
+// docs/spec/Takeover/18-building-the-controller.md, "The log of the asks").
 
 import (
 	"bytes"

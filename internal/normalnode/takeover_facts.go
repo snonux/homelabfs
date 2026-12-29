@@ -1,9 +1,9 @@
 package normalnode
 
 // What this node says for D1 and D5 of a takeover (task ad5, T9, slice 9c;
-// docs/spec/Takeover/13-building-the-messages.md, "9c. What a node says"): the facts of a plan, without etcd
-// and without what only the operator or another node knows. It reads and changes nothing. No daemon has a
-// controller yet, so nobody asks.
+// docs/spec/Takeover/18-building-the-controller.md, "9c. What a node says"): the facts of a plan, without etcd
+// and without what only the operator or another node knows. It reads and changes nothing. The
+// controller of this node asks for it, and that of the other one by a takeover session.
 
 import (
 	"cmp"

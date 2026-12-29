@@ -1,6 +1,6 @@
 package takeover
 
-// One look at a time, and one minute for it (docs/spec/Takeover/13-building-the-messages.md, "9c. What a
+// One look at a time, and one minute for it (docs/spec/Takeover/18-building-the-controller.md, "9c. What a
 // node says"). A disk that hangs does not hear the end of a context, and every look beside it would hold its
 // memory for as long.
 
