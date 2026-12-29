@@ -47,7 +47,7 @@ func (a *Adoption) Ends(slot OrderedSlot, origin, creator Launch) bool {
 	if a.of(slot, origin) && creator == a.successor {
 		return true
 	}
-	return creator == origin && !(a.of(slot, origin) && a.declines)
+	return creator == origin && (!a.of(slot, origin) || !a.declines)
 }
 
 // Holds reports whether holder speaks for the durable frames of the slot's origin. The

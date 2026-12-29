@@ -126,8 +126,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serial_seal.go closure.writeFirstSeal: serial.Ledger",
 		},
 		"the restarted origin of a lab mount: end its open write inside Sequence, before it is admitted": {
-			"restart_finish.go RestartSeal.Finish: machine.Quiescent",
-			"restart_finish.go RestartSeal.Finish: serial.Sequence",
+			"restart_finish.go RestartSeal.finish: machine.Quiescent",
+			"restart_finish.go RestartSeal.finish: serial.Sequence",
 			"restart_finish.go closure.endResult: machine.Protect",
 			"restart_finish.go closure.endResult: recipient.Result",
 			"restart_finish.go closure.endWrite: machine.Choose",
