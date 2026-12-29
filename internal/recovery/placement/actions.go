@@ -315,13 +315,14 @@ func (a *Actions) refused(ctx context.Context, pred record.NormalAuthority, reas
 	if err != nil {
 		return transition.Outcome{}, err
 	}
-	// The attempts whose place this one took: the plan's and those before it.
+	// The attempts whose place a re-install of this store took: the plan's, and
+	// those it took over from.
 	before := slices.Concat(a.cfg.Plan.Supersedes, v.Superseded)
 	res, err := a.cfg.Coord.GetReservation(ctx, members(pred)[0])
 	if err != nil && !errors.Is(err, coord.ErrNotFound) {
 		return transition.Outcome{}, err
 	}
-	if x := res.Reservation.Attempt; err == nil && x != a.attempt() && !slices.Contains(before, x) && !slices.Contains(v.Ended, x) {
+	if x := res.Reservation.Attempt; err == nil && x != a.attempt() && !slices.Contains(before, x) {
 		return transition.Outcome{Superseded: true}, nil
 	}
 	switch reason {
@@ -416,8 +417,9 @@ func (a *Actions) reserve(ctx context.Context, pred record.NormalAuthority) (tra
 
 // reserveRequest names every member's grant revision and supersedes exactly
 // the attempts that still reserve a member. Such an attempt must be named by
-// the plan (a re-install), activated, or known ended or superseded; otherwise
-// ok is false.
+// the plan (a re-install), known ended or superseded, or the one that activated
+// the authority of the plan; otherwise ok is false. An attempt that activated
+// another authority is a takeover that may still owe its V1.
 func (a *Actions) reserveRequest(ctx context.Context, pred record.NormalAuthority) (coord.ReserveRequest, bool, error) {
 	v, err := a.cfg.View(ctx)
 	if err != nil {
@@ -444,7 +446,7 @@ func (a *Actions) reserveRequest(ctx context.Context, pred record.NormalAuthorit
 		if aerr != nil && !errors.Is(aerr, coord.ErrNotFound) {
 			return req, false, aerr
 		}
-		if !slices.Contains(p.Supersedes, x) && !slices.Contains(v.Ended, x) && !slices.Contains(v.Superseded, x) && (aerr != nil || act.Activation.Attempt != x) {
+		if !slices.Contains(p.Supersedes, x) && !slices.Contains(v.Ended, x) && !slices.Contains(v.Superseded, x) && (aerr != nil || act.Activation.Attempt != x || act.Activation.Authority != hexHash(p.Authority)) {
 			return req, false, nil
 		}
 		req.Supersedes = append(req.Supersedes, x)

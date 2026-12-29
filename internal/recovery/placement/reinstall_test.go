@@ -236,19 +236,72 @@ func TestPolicyIsReadBeforeTheReservation(t *testing.T) {
 func TestReinstallEndsForAReservedTakeover(t *testing.T) {
 	f, p := stuck(t)
 	rc := mustBegin(t, f, f.reinstall(2, p.Attempt))
-	g, err := f.ctl.GetGrant(f.ctx, vol1)
-	if err != nil && !errors.Is(err, coord.ErrNotFound) {
-		t.Fatal(err)
-	}
-	if _, err := f.ctl.Reserve(f.ctx, coord.ReserveRequest{Attempt: uid(8), Controller: coord.Launch{Node: nB, Incarnation: uid(0x7f)}, Trigger: coord.TriggerSequencer,
-		Predecessors: []string{hexHash(f.initial)}, PolicyRevision: f.policy, Members: []coord.MemberRevision{{Volume: vol1, Revision: g.Revision}},
-		Supersedes: []record.UUID{p.Attempt}}); err != nil {
-		t.Fatal(err)
-	}
+	pred, ph := f.activated()
+	reserveByCrashPath(t, f, uid(8), pred, ph)
 	f.registry = 1
 	if s, err := rc.Run(f.ctx); err != nil || rc.Result() != transition.Superseded {
 		t.Fatalf("%v %+v %v", rc.Result(), s, err)
 	}
+}
+
+// beforeReserve runs once, right before the first Reserve.
+type beforeReserve struct {
+	Coordination
+	run func()
+}
+
+func (b *beforeReserve) Reserve(ctx context.Context, req coord.ReserveRequest) (coord.AttemptRecord, error) {
+	if run := b.run; run != nil {
+		b.run = nil
+		run()
+	}
+	return b.Coordination.Reserve(ctx, req)
+}
+
+// A takeover that has activated its authority and not served yet still needs
+// its reservation: an attempt that lost it ends, and with it the V1. D2 takes
+// it from nobody but the attempt that activated the authority of the plan.
+func TestTakeoverKeepsItsReservationUntilItServes(t *testing.T) {
+	takes := func(t *testing.T, f *fixture) (reserve, activate func()) {
+		pred, ph := f.activated()
+		return func() { reserveByCrashPath(t, f, uid(8), pred, ph) }, func() { activateByCrashPath(t, f, uid(8), pred) }
+	}
+	kept := func(t *testing.T, f *fixture, c *transition.Controller) {
+		if s, err := c.Run(f.ctx); err != nil || c.Result() != transition.Superseded {
+			t.Fatalf("%v %+v %v", c.Result(), s, err)
+		}
+		if res, err := f.ctl.GetReservation(f.ctx, vol1); err != nil || res.Reservation.Attempt != uid(8) {
+			t.Fatalf("the takeover lost its reservation: %+v %v", res.Reservation, err)
+		}
+	}
+	t.Run("re-install, between D1 and D2", func(t *testing.T) {
+		f, p := stuck(t)
+		reserve, activate := takes(t, f)
+		c := mustBegin(t, f, f.reinstall(2, p.Attempt))
+		f.at("D2.before-intent", func() { reserve(); activate() })
+		kept(t, f, c)
+	})
+	t.Run("re-install, in its Reserve and before the next try", func(t *testing.T) {
+		f, p := stuck(t)
+		reserve, activate := takes(t, f)
+		f.coord = &beforeReserve{Coordination: f.ctl, run: reserve}
+		c := mustBegin(t, f, f.reinstall(2, p.Attempt))
+		for range 3 { // D1 and the move past it, then D2
+			if _, err := c.Step(f.ctx); errors.Is(err, coord.ErrRediscover) {
+				activate()
+				kept(t, f, c)
+				return
+			}
+		}
+		t.Fatal("no reservation in between")
+	})
+	t.Run("move", func(t *testing.T) {
+		f := newFixture(t, []record.UUID{nA, nB, nC}, vol1)
+		f.serving(mustBegin(t, f, f.admit(1, nD)))
+		c := mustBegin(t, f, f.move(2, vol1, nC, nD))
+		f.at("D2.before-intent", func() { supersedeByCrashPath(t, f, uid(8)) })
+		kept(t, f, c)
+	})
 }
 
 // Only a re-install counts: what a takeover names may be live elsewhere.

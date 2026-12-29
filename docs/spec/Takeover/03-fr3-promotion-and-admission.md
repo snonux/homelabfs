@@ -492,8 +492,8 @@ format 2 is still not read from coordination. Every decision below is
   registry revision) ends the attempt as superseded, and no later step
   reserves, quiesces, installs or activates.
 - **Reservation.** `D2` supersedes a reserving attempt only if the plan names
-  it, its activation is the current one, or the controller's own store shows
-  it ended; otherwise the attempt ends at `D2`. Any later step ends the
+  it, it activated the authority that the plan names, or the controller's own
+  store shows it ended; otherwise the attempt ends at `D2`. Any later step ends the
   attempt as soon as the reservation names another attempt, including after
   `I4`: a completed `I4` whose activation a superseding attempt has replaced
   stays valid evidence, and the next step ends the attempt.
