@@ -52,6 +52,7 @@ type call struct {
 	cred                  fsapi.Cred
 	args                  *decoder
 	epoch                 uint64 // authority epoch it was admitted under; 0 if not
+	record                []byte // the whole message, for a relay (relay.go)
 }
 
 // readRecord assembles one record-marked RPC message (RFC 5531 section 11).
