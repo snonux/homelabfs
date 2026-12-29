@@ -85,18 +85,7 @@ func (v *viewRuns) stop() {
 // the limits of the lab, 64 writes and 64 KiB, that is 14 MiB for the view and
 // 50 MiB for its recovery, which every view reserves. Nothing of a view that
 // serves is in it.
-func viewBudgetFor(l logicalview.Limits) (*admission.Budget, error) {
-	view, recovery, err := l.Room()
-	if err != nil {
-		return nil, err
-	}
-	var c admission.Config
-	for class, bytes := range map[admission.Class]uint64{admission.Memory: view, admission.Recovery: recovery} {
-		r := admission.Resources{Bytes: bytes, OwnerRAM: bytes, Operations: 1}
-		c.Pools[class] = admission.Limits{Global: r, PerPeer: r, PerVolume: r}
-	}
-	return admission.New(c)
-}
+func viewBudgetFor(l logicalview.Limits) (*admission.Budget, error) { return l.PrivateBudget() }
 
 // viewTrust is the trust delegate of a rebuilt view: it may begin and be read.
 // The evidence of each write is for verify and never comes here. That the
