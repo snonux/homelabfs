@@ -4,7 +4,7 @@
 > **When:** before wiring a `PLACEMENT` or `ADMIT` attempt (`n15`), or changing the right `SequencerGate`, the point of no return or a re-install. Roles as there: A sequencer, B its partner, X the node that leaves R(V), D the one that joins.
 > **Sections:** What replaces what; What `I6` stops; The point of no return (and what is asked before it); Who runs the attempt; A restart of A; Between `I3` and `I4`; After `I4`; Transactions; What the model shows; Conditions for `n15`. This summary is not normative; the text below decides.
 
-Specification and model, 2026-12-27, with the findings of an independent review of the same day. **Nothing in a daemon does this.** The unwired `internal/recovery/placement` keeps N2, N7 and N8 since the same day; else it is still as part 3 describes it. *Decided 2026-12-27 under the owner's delegation; the owner may override.*
+Specification and model, 2026-12-27, with the findings of an independent review of the same day. **Nothing in a daemon does this.** The unwired `internal/recovery/placement` keeps N2, N7 and N8 since the same day; else it is still as part 3 describes it. A's own node can stop its grants and answer `I6` since 2026-12-29 (N1, N7), and nobody asks it. *Decided 2026-12-27 under the owner's delegation; the owner may override.*
 
 ## What replaces what
 
@@ -32,6 +32,8 @@ Where the two differ, this part decides. All else in part 3 stands.
 6. **The old rights end at `I8`,** when A keeps the promise: its floor closes the old authority, with reads and choices. From there until A has installed the successor (`I3`) and `V1` has come, the volume answers nobody. This is the pause that users notice. In an attempt that goes well nothing slow stands in it, for `P1` and `P2` are over by then.
    **If B is lost in it, the pause is long:** `PARTNER` copies the history to a new B before its own `I6`, and it counts on an A that serves meanwhile ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)). This A does not, and its normal sessions are over. No text says yet over which session the new B is filled then (N5).
 7. **`V1` lifts no stop.** The stop belongs to the authority that the message of `I6` names, and ends with it. The successor has [rights of its own](14-the-rights-of-a-serving-node.md#the-rights-are-made-at-the-install), made at its install, and `V1` lets A grant under them. That holds for a re-install too: same R and S, but another authority. So a late message of an attempt that is over can neither lift a stop nor shut the gate of the successor.
+
+*In the code* (N1, N7): the stop is part of the count of A's grants under one authority (`sequencer.Issued.Stop`), of which there is one for the life of the launch. So it ends with the authority, an install of the same one does not lift it, and there is no call that does. The one function through which each grant is counted, phase grants too, refuses after it; before that a request is denied before it is planned or staged. `Replication.Quiesce` is A's answer. It refuses three cases *before* it stops anything, and A goes on granting: an authority that is not the installed one, one under which nothing was granted, and an A that can have runs (N3). A slot that is published counts as ended, also if its origin has not heard of it. A's status says `WAITING(quiesce)` in the line of the writes. The narrower rule of `PARTNER` (the end of rule 5) is not built.
 
 *Not chosen:* `D3` with a way back. It would break the rule of part 12 that nothing but a successor opens a stopped gate, for each takeover, to spare one check here.
 
@@ -123,13 +125,13 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 
 | # | Condition | Before |
 | --- | --- | --- |
-| N1 | The stop of new grants is a stop of its own, asked at each place where A grants, phase grants of runs included; `TestWhoAsksTheStreamOfA` names it | `I6` has a caller |
+| N1 | The stop of new grants is a stop of its own, asked at each place where A grants, phase grants of runs included; `TestWhoAsksTheStreamOfA` names it. **Done, 2026-12-29,** without a caller | `I6` has a caller |
 | N2 | `PastQuiesce`, `Live.Quiesced` and the end before `I6` go by the INTENT; a test loses the answer of `I6` and re-installs, and one has a B that is away for one look only. **Done in the unwired code, 2026-12-27** | an operator's command exists |
 | N3 | A plan is refused at every node but A, and for a closure that can have runs | the same |
 | N4 | A node answers a takeover for the activated predecessor while an unactivated successor is installed, **only after the read of [this section](#between-i3-and-i4)**, and closes the rights under both; a test lets `I4` commit between `D1` and `D2` | `I3` of any attempt has a caller |
 | N5 | Messages for `P1`, `P2`, `I6`, `I7` and `I8`. The takeover session knows four steps and the triggers 1 and 3 only. At `ADMIT` D is not in S, so it has no normal session with A; after `I8` A has none with a new B. Answers to `P1` and `P2` stop no right, so [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) must not take them for a hold | the first message |
 | N6 | The pause from `I8` to `V1` is measured, with D slow, D gone and B lost in it | a lab window |
-| N7 | `I6` answers after A's own open slot, and the controller refuses cuts whose highest serial is below the issued frontier (rules 3 and 5; at `PARTNER` but for an unretained head of A's own); a test has a write of A open at `I6`. **Done in the unwired code, 2026-12-27.** Left: A's own node, which must say `ErrNotReady` until its slot has ended, and the same test there | `I6` has a caller |
+| N7 | `I6` answers after A's own open slot, and the controller refuses cuts whose highest serial is below the issued frontier (rules 3 and 5; at `PARTNER` but for an unretained head of A's own); a test has a write of A open at `I6`. **Done in the unwired code, 2026-12-27,** and at A's own node, 2026-12-29. Left: the exception of `PARTNER` | `I6` has a caller |
 | N8 | The questions before the INTENT, and `NEEDS_OPERATOR(policy-changed)` after it. **Done in the unwired code, 2026-12-27.** Left: the source of `View.Published`, the volumes with a slot that A published under the present authority | an operator's command exists |
 | N9 | The offer of `I3` is repeated, and the status says who has not installed; a crash attempt can give a node the activated authority that it lacks, with a test in which A is lost right after `I4` | `I4` has a caller |
 

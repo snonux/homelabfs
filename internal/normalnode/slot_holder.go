@@ -244,10 +244,10 @@ func (w *holderWatch) Close() error {
 	return nil
 }
 
-// SlotWait reports on A that a takeover stopped it, or that one node has held the
-// closure's slot for longer than slotHolderWait, so that writes are refused, or that a
-// decided transaction of an earlier authority is not finished yet, or nil. It takes no lock
-// that a step of A holds for longer than a moment.
+// SlotWait reports on A that a takeover stopped it, or that a move stopped its new grants, or
+// that one node has held the closure's slot for longer than slotHolderWait, so that writes are
+// refused, or that a decided transaction of an earlier authority is not finished yet, or nil.
+// It takes no lock that a step of A holds for longer than a moment.
 func (r *Replication) SlotWait() error {
 	cl := r.clientClosure()
 	if cl == nil {
@@ -255,6 +255,9 @@ func (r *Replication) SlotWait() error {
 	}
 	if err := cl.serial.stopped(); err != nil {
 		return fmt.Errorf("WAITING(sequencer-gate): every write and read is refused until a new authority: %w", err)
+	}
+	if cl.issued != nil && cl.issued.Stopped() {
+		return errors.New("WAITING(quiesce): a move of a replica stopped new writes here; every write is refused until the authority of that move serves")
 	}
 	if err := cl.machine.Unfinished(); err != nil {
 		return err
