@@ -217,10 +217,10 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
-[notes](docs/todo-notes/o15.md) · needs `205`
+[notes](docs/todo-notes/o15.md)
 
-- State: Not started.
-- Next: After `205`.
+- State: Built 2026-12-29, off by default: `all_origin_security_log` ([events](docs/Security.md#security-events-em22)), `all_origin_admin_recovery_dir` with `homelabfs recovery` ([entrance](docs/Security.md#the-recovery-administrators-entrance)), and the [security suite](docs/lab/Security-suite.md) on three VMs with a real WireGuard mesh.
+- Next: The real mesh of f3s, with its filter rules: a lab step, once Paul has decided how lab work goes on.
 
 ### pr3: Harden replication and admin access, SEC01 to SEC10
 

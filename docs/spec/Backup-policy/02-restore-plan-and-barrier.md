@@ -198,11 +198,9 @@ set.
 The `hfsctl snapshot` client (ab5: `homelabfs snapshot`, which also takes
 `--config` and, for `barrier`, `--expected-authority-sha256`) sends these
 operations to the local admin socket of the closure's current sequencer A.
-`hfsctl backup release` does not exist yet, and no Recovery principal can reach
-the operation: the socket is 0600 in a 0700 directory of the daemon's UID, the
-client library requires the server's UID, and the policy never gives that one
-Recovery. Only root could connect, if the policy lists UID 0 and the daemon is
-not root. A client and a socket for the recovery administrator are EW4.
+`hfsctl backup release` does not exist yet. A Recovery principal reaches the operation
+through [the recovery administrator's entrance](../../Security.md#the-recovery-administrators-entrance)
+with `homelabfs recovery --request FILE`, and without that key not at all.
 `homelabfs snapshot` fails when the reply names another set, and
 `release --abort` fails when the set is not `ABORTED`. Another node
 refuses with `not-sequencer`. The four `snapshot-*` operations are served only with an

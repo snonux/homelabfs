@@ -1,6 +1,7 @@
 package secevent
 
 import (
+	"net/netip"
 	"reflect"
 	"strings"
 	"sync"
@@ -42,8 +43,8 @@ func TestEventHasNoPayloadField(t *testing.T) {
 		switch f.Type.Kind() {
 		case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		case reflect.Array:
-			if f.Type != reflect.TypeOf(fsapi.UUID{}) {
-				t.Fatalf("field %s is a non-UUID array %v", f.Name, f.Type)
+			if f.Type != reflect.TypeOf(fsapi.UUID{}) && (f.Name != "Source" || f.Type != reflect.TypeOf([16]byte{})) {
+				t.Fatalf("field %s is neither a UUID nor the source address: %v", f.Name, f.Type)
 			}
 		case reflect.Struct:
 			if f.Type != reflect.TypeOf(time.Time{}) {
@@ -173,5 +174,25 @@ func TestConcurrentRecord(t *testing.T) {
 	wg.Wait()
 	if st := s.Stats(); st.Recorded != 50 || st.Suppressed != 110 || len(s.Snapshot()) != 8 {
 		t.Fatalf("%+v", st)
+	}
+}
+
+// The rendering names an address and a user only where the event is about one.
+func TestSourceAndUserAreRendered(t *testing.T) {
+	plain := event(1).String()
+	if strings.Contains(plain, "source=") || strings.Contains(plain, "uid=") {
+		t.Fatal(plain)
+	}
+	for _, a := range []string{"10.0.0.7", "fd78::7"} {
+		e := Event{Reason: TransportSourceRefused, Source: SourceOf(netip.MustParseAddr(a))}
+		if !strings.HasSuffix(e.String(), " source="+a) {
+			t.Fatal(e)
+		}
+	}
+	if e := (Event{Reason: AdminPeerRefused}); !strings.HasSuffix(e.String(), " uid=0") {
+		t.Fatal(e)
+	}
+	if SourceOf(netip.Addr{}) != ([16]byte{}) {
+		t.Fatal("no address has a source")
 	}
 }

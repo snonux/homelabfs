@@ -48,6 +48,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if args[0] == "emergency" {
 		return runEmergency(ctx, args[1:], stdout, stderr)
 	}
+	if args[0] == "recovery" {
+		return runRecovery(ctx, args[1:], stdout, stderr)
+	}
 	if args[0] == "snapshot" {
 		return runSnapshotCommand(ctx, args[1:], stdout, stderr)
 	}
