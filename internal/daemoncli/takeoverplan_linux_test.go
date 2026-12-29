@@ -184,7 +184,8 @@ func (l *planLab) becomes(what string, m int, want ...string) {
 	})
 }
 
-const nameless = normalnode.BlockNamelessEnd // of every node without a checkpoint of A, today
+// nameless is of every node without a checkpoint of A here: the authorities of these tests say nothing.
+const nameless = normalnode.BlockNamelessEnd
 
 func TestTakeoverPlanRefusals(t *testing.T) {
 	l := newPlanLab(t, nil)
@@ -372,6 +373,22 @@ func TestTakeoverPlanLaterAuthority(t *testing.T) {
 	}
 	l.register(policy)
 	l.blocks("registered", 1, l.named(), nameless)
+}
+
+// An authority that says the setting needs no checkpoint for it: B and C have a plan without a
+// block before A made its first one, and a node with the other key refuses.
+func TestTakeoverPlanWithTheSettingInTheAuthority(t *testing.T) {
+	l := newPlanLab(t, func(m int, c *Config) { c.AllOriginNamelessEnd = m == 2 })
+	l.settings = record.SettingsManifest(false)
+	policy := livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
+	l.up(planOptions())
+	l.writes(4)
+	l.register(policy)
+	l.becomes("the setting of A", 1)
+	l.becomes("another setting", 2, nameless)
+	if p := l.plan(2, l.named()...); p.Found.Slots.Checkpoint != 0 || !strings.Contains(p.Blocks[0].Reason, "ran with false, this node runs with true") {
+		t.Fatalf("%+v", p)
+	}
 }
 
 // With a checkpoint of A on its disk a node knows the setting of A and counts from there: then, and

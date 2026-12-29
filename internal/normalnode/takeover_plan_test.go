@@ -85,6 +85,18 @@ func TestPlanWithoutABlock(t *testing.T) {
 	}
 }
 
+// says gives the old authority a setting of all_origin_nameless_end, and etcd and the request its new hash.
+func (f *planFacts) says(namelessEnd bool) {
+	f.authority.ManifestSHA256 = record.SettingsManifest(namelessEnd)
+	hash, err := record.NormalAuthorityHash(f.authority)
+	if err != nil {
+		panic(err)
+	}
+	f.hash = hash
+	f.ask.Authority = hex.EncodeToString(hash[:])
+	f.etcd.activation.Activation.Authority = f.ask.Authority
+}
+
 // planBlock is one refusal: what makes it, and the names that it gives.
 type planBlock struct {
 	what string
@@ -182,6 +194,12 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},
 		{"4097 slots from the first on", func(f *planFacts) { f.disk.slot, f.disk.checkpoint = 4097, nil }, []string{BlockSlots, BlockNamelessEnd}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
+		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},
+		{"a checkpoint that contradicts the authority", func(f *planFacts) { f.says(true) }, []string{BlockNamelessEnd}},
+		{"a bad checkpoint, and the authority says it", func(f *planFacts) {
+			f.says(false)
+			f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad")
+		}, []string{BlockNamelessEnd}},
 		{"a bad checkpoint", func(f *planFacts) { f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad") }, []string{BlockNamelessEnd}},
 	})
 	f := planGood(t)
@@ -190,6 +208,12 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		if b := f.blocks(); b[0].Name != BlockDiskHangs || !strings.HasPrefix(b[0].Needs, says) {
 			t.Fatalf("busy %v: %+v", busy, b)
 		}
+	}
+	f = planGood(t)
+	f.says(false)
+	f.disk.slot, f.disk.checkpoint = 9, nil
+	if b := f.blocks(); len(b) != 0 {
+		t.Fatalf("no checkpoint yet, and the authority says the setting: %+v", b)
 	}
 	f = planGood(t)
 	f.disk.slot = 4 + 4096

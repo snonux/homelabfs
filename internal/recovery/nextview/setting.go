@@ -14,7 +14,7 @@ var (
 	// of this node is no evidence of what A did.
 	ErrSettingUnknown = errors.New("nextview: the setting of all_origin_nameless_end of the old authority is not known")
 	// ErrSettingDiffers: this node runs with the other setting.
-	ErrSettingDiffers = fmt.Errorf("nextview: all_origin_nameless_end is not what the old authority ran with: %w", logicalview.ErrNamelessEnd)
+	ErrSettingDiffers = fmt.Errorf("nextview: all_origin_nameless_end is not what the authority was made with: %w", logicalview.ErrNamelessEnd)
 	// ErrSettingContradicts: the authority says one setting and its checkpoint the other.
 	ErrSettingContradicts = errors.New("nextview: the old authority and its checkpoint say different settings of all_origin_nameless_end")
 )
@@ -34,6 +34,16 @@ func Setting(old record.NormalAuthority, checkpoint *bool) (bool, error) {
 		return false, fmt.Errorf("%w: %t and %t", ErrSettingContradicts, on, *checkpoint)
 	}
 	return *checkpoint, nil
+}
+
+// CheckStated refuses a node whose key is not what a itself says of its history. A checks it
+// before it makes its first view, so that what the authority says is what A does. One that says
+// nothing passes: it was made before an authority could say it.
+func CheckStated(a record.NormalAuthority, key bool) error {
+	if on, known := a.NamelessEnd(); known && on != key {
+		return fmt.Errorf("%w: it says %t, and this node has %t", ErrSettingDiffers, on, key)
+	}
+	return nil
 }
 
 // CheckSetting is Setting for a node whose key is set to key, which must be the same.

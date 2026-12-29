@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -152,6 +153,9 @@ func (c *CatchUp) newViewRun(ctx context.Context) (*viewRun, error) {
 		return nil, fmt.Errorf("%w: %d volumes", errViewStart, len(a.Volumes))
 	case c.repl.roles == nil || c.repl.roles.cfg.runs != nil:
 		return nil, fmt.Errorf("%w: transactions and phase slots may be among the writes", errViewStart)
+	}
+	if err := nextview.CheckStated(a, c.repl.roles.cfg.NamelessEnd); err != nil {
+		return nil, fmt.Errorf("%w: %w", errViewStart, err)
 	}
 	r := &viewRun{c: c, round: round, cfg: &c.repl.roles.cfg, a: a, hash: hash}
 	return r, r.fitDisk(ctx)
