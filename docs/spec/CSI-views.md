@@ -64,7 +64,7 @@ read-only whole volume. Its listener is always open and answers IO without a sta
   empty shared claim. This only coordinates publication. It supplies neither
   replication nor proof of freshness between hosts. Use identical disposable
   read-only fixtures. Two workers were
-  tried [in VMs](../lab/results/20261227-csi-vms/README.md); the lab is open (`ya5`).
+  tried [in VMs](../lab/results/20261229-csi-vms/about.txt); the lab is open (`ya5`).
 - **The kind never changes under a stage.** If the key was changed while a stage is
   recorded, the daemon refuses the start, in both directions: a mount that promised
   read-only would become writable, or a writer would lose its data to `ROFS`. The

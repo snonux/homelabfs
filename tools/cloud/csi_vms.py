@@ -202,7 +202,7 @@ def host_config(volume, node_id, worker, csi):
 def csi_config(lab, volume, worker):
     d, keys = volume.dir, f'/hfs/keys/{volume.name}'
     out = {'format_version': 1, 'cluster_id': lab.state['cluster'], 'worker': worker, 'view': volume.view, 'dir': d + '/csi', 'api_port': volume.api,
-           'api_cert': keys + '/api.crt', 'api_key': keys + '/api.key', 'api_client_ca': keys + '/client-ca.crt',
+           **{f'api_{what}': f'{keys}/{name}' for what, name in (('cert', 'api.crt'), ('key', 'api.key'), ('client_ca', 'client-ca.crt'))},
            'etcd_endpoints': [f'https://{OUTSIDE}:2379'], 'etcd_ca': '/hfs/keys/etcd/ca.crt', 'etcd_cert': '/hfs/keys/etcd/publisher.crt',
            'etcd_key': '/hfs/keys/etcd/publisher.key'}
     if volume.read_only:

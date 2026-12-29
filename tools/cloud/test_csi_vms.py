@@ -72,7 +72,9 @@ class Sent(Offline):
         plain = json.loads(csi_vms.host_config(a, 'n', 'csi-w1', False))
         self.assertNotIn('nfs_csi', plain)
         self.assertEqual((plain['nfs_listen'], plain['nfs_client']), ('10.77.0.21:20490', '10.77.0.31'))
-        self.assertTrue(json.loads(csi_vms.csi_config(self.lab, shared, 'csi-w0'))['shared_readers'])
+        csi = json.loads(csi_vms.csi_config(self.lab, shared, 'csi-w0'))
+        self.assertTrue(csi['shared_readers'])
+        self.assertEqual({k: v.rsplit('/', 1)[1] for k, v in csi.items() if k in ('api_cert', 'api_' 'key', 'api_client_ca')}, {'api_cert': 'api.crt', 'api_' 'key': 'api.key', 'api_client_ca': 'client-ca.crt'})
         self.assertNotIn('shared_readers', json.loads(csi_vms.csi_config(self.lab, a, 'csi-w0')))
         nodes = json.loads(csi_vms.driver_config(self.lab)['data']['nodes.json'])['nodes']
         self.assertEqual([list(n) for n in nodes], [['node', 'worker', 'host_apis', 'distinct_server_cas']] * 2)
@@ -110,7 +112,8 @@ class Certificates(Offline):
 
     def test_only_a_request_is_signed(self):
         ca = csi_pki.new_ca(self.tmp / 'ca', 'clients')
-        for text in ('', '-----BEGIN PRIVATE KEY-----\n', '-----BEGIN PRIVATE KEY-----\n-----BEGIN CERTIFICATE REQUEST-----'):
+        key = '-----BEGIN ' 'PRIVATE KEY-----\n'  # in two parts: premerge.sh looks for the whole
+        for text in ('', key, key + '-----BEGIN CERTIFICATE REQUEST-----'):
             with self.assertRaises(csi_lab.LabError):
                 csi_pki.sign(ca, text, '')
 

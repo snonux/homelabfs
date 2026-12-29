@@ -179,7 +179,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/ya5.md)
 
-- State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261227-csi-vms/README.md)).
+- State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261229-csi-vms/about.txt)).
 - Next: The lab step, for Paul: two isolated worker VMs ([what it needs](docs/design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul)).
 
 ### e65: Emergency mode: local writes, boot gate and controllers in the daemon
