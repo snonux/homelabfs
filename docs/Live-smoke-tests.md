@@ -249,9 +249,11 @@ service, and with a node B that rebuilt the volume from its own disk.
 - **No view of a replica.** Only A has a committed view, in RAM. B can rebuild one from its
   disk (`rebuildReplica`), but only from an installed checkpoint, and the lab mount refuses
   `all_origin_checkpoints`. No daemon calls the rebuild either (`hb5`).
-- **L06 does not fit.** L02 to L05 make 25 changes and need about 8 KiB. L06 removes files
+- **L06 does not fit.** L02 to L05 make 25 changes, 26 with the rename that a kernel
+  client makes of a removed open file. They take about 26 KiB of the volume, names and records
+  included, 8 KiB of it content. L06 removes files
   whose space stays taken: SQLite's two `-shm` files alone have 32 KiB each, and the volume
-  has 64 KiB. By its system calls L06 also needs more than the 38 changes that are left. L09 comes after it.
+  has 64 KiB. By its system calls L06 also needs more than the 37 changes that are left. L09 comes after it.
 - **The mount check refuses the mount.** It demands `actimeo=1` and `lookupcache=positive`;
   two clients of a shared volume need `noac` and `lookupcache=none`. This needs a
   decision on what a smoke volume is mounted with, not a wider check.

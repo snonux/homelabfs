@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 
@@ -116,13 +118,18 @@ func recordOf(req labrunner.SmokeRequest, name string) (operation, error) {
 	if at < 0 {
 		return operation{}, refused("the plan has no %s for %s", name, req.Volume)
 	}
-	req.Step = req.Plan.Steps[at]
+	req.Step, req.Operation = req.Plan.Steps[at], name
 	var o operation
 	if err := labrunner.ReadJSON(operationPath(req), &o); err != nil {
 		return o, refused("record of %s: %w", name, err)
 	}
 	if o.PlanHash != req.PlanHash || o.Step != req.Step.ID || o.Operation != name || o.Volume != req.Volume {
 		return o, refused("the record of %s is of another step", name)
+	}
+	// The plan alone says what a step leaves, so a record that lost a file is none.
+	want := operationOf(req, nil, o.RootFileID)
+	if o.Directory != want.Directory || !reflect.DeepEqual(o.Files, want.Files) || !slices.Equal(o.Unpredicted, want.Unpredicted) {
+		return o, refused("the record of %s does not name what the step leaves", name)
 	}
 	if len(o.Unpredicted) == 0 {
 		return o, nil
@@ -148,10 +155,10 @@ func (f writtenFile) object(dir string) (treedigest.Object, error) {
 		out.Mode, errs = uint16(mode), append(errs, err)
 	}
 	if f.Owner != nil {
-		if f.Owner.UID < 0 || f.Owner.GID < 0 {
+		if min(f.Owner.UID, f.Owner.GID) < 0 || max(f.Owner.UID, f.Owner.GID) > math.MaxUint32 {
 			errs = append(errs, refused("owner %+v", *f.Owner))
 		}
-		out.UID, out.GID = uint32(f.Owner.UID), uint32(f.Owner.GID) //nolint:gosec // the plan bounds both
+		out.UID, out.GID = uint32(f.Owner.UID), uint32(f.Owner.GID) //nolint:gosec // checked above
 	}
 	digest, err := hex.DecodeString(f.SHA256)
 	if err != nil || len(digest) != len(out.SHA256) || f.Size < 0 {

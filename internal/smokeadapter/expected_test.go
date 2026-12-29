@@ -104,6 +104,16 @@ func TestExpectedDigestNeedsEveryRecord(t *testing.T) {
 			return []byte(strings.Replace(string(raw), from, to, 1))
 		}
 	}
+	without := func(key string) func([]byte) []byte {
+		return func(raw []byte) []byte {
+			fields := map[string]json.RawMessage{}
+			must(t, json.Unmarshal(raw, &fields))
+			delete(fields, key)
+			raw, err := json.Marshal(fields)
+			must(t, err)
+			return raw
+		}
+	}
 	gone := func([]byte) []byte { return nil }
 	l6 := operationPath(at("L06"))
 	for name, tc := range map[string]struct {
@@ -115,6 +125,8 @@ func TestExpectedDigestNeedsEveryRecord(t *testing.T) {
 		"another run's step":      {operationPath(at("L03")), edit(m.req.PlanHash, strings.Repeat("0", 64))},
 		"another step's":          {operationPath(at("L03")), edit(`"L03-0"`, `"L02-0"`)},
 		"another operation":       {operationPath(at("L03")), edit(`"operation": "L03"`, `"operation": "L05"`)},
+		"no list of files":        {operationPath(at("L03")), without("files")},
+		"no list of databases":    {l6, without("unpredicted")},
 		"no digest":               {operationPath(at("L03")), edit(sum([]byte("fi")), "")},
 		"a mode that is none":     {operationPath(at("L04")), edit(`"0600"`, `"0x18"`)},
 		"no read-back":            {seenPath(at("L06")), gone},
