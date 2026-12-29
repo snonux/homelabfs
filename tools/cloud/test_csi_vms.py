@@ -19,6 +19,7 @@ import csi_cases as cases
 import csi_lab
 import csi_pki
 import csi_pods as pods
+import csi_probe as probe
 import csi_vms
 
 PLAN = csi_lab.REPO / 'docs/design/Canary-plan/10-csi-cases.md'
@@ -593,8 +594,8 @@ class Runs(Offline):
         self.assertEqual(self.run_them({'K03-stale': 'FAIL'}), 1)
         text = next((self.lab.dir / 'runs').glob('*/result.txt')).read_text()
         words = [x.split()[0] for x in text.splitlines()[1:-1]]
-        self.assertEqual(words, ['PASS'] * 6 + ['FAIL'] + ['SKIP'] * 10)
-        self.assertIn('total: 6 PASS, 1 FAIL, 10 SKIP, 0 UNTESTED, of 17 cases', text)
+        self.assertEqual(words, ['PASS'] * 8 + ['FAIL'] + ['SKIP'] * 10)
+        self.assertIn('total: 8 PASS, 1 FAIL, 10 SKIP, 0 UNTESTED, of 19 cases', text)
 
     def test_tidy_says_when_something_is_left(self):
         for wrong, code in (('', 0), ('a mount is left', 1)):
@@ -656,6 +657,54 @@ class Verdict(Offline):
             with self.assertRaises(cases.Failed):
                 c.want('not fine', [])
             c.log.close()
+
+
+class Probe(Offline):
+    """csi_probe.py: what it sends and how it reads."""
+
+    def setUp(self):
+        super().setUp()
+        self.c = mock.Mock(lab=self.lab, rwo_a=self.lab.volumes['rwo-a'], dir=self.tmp)
+
+        def want(what, good, seen=''):
+            if not good:
+                raise cases.Failed(what)
+        self.c.want.side_effect = want
+
+    def test_the_key_goes_in_and_out_and_nothing_else_changes(self):
+        old = {'format_version': 1, 'nfs_csi': '/x'}
+        for before, on, after in ((old, True, old | {probe.KEY: True}), (old | {probe.KEY: True}, False, old)):
+            with mock.patch.object(self.lab, 'ssh', return_value=json.dumps(before)), mock.patch.object(self.lab, 'put') as put:
+                probe.set_key(self.c, on)
+            self.assertEqual(json.loads(put.call_args.args[2]), after)
+        self.assertEqual(self.c.hangup.call_count, 2)
+
+    def test_only_a_pod_that_asks_for_it_has_a_probe(self):
+        one = lambda *more: pods.spec(self.lab, 'p', 'csi-w1', ['rwo-a'], probe.WRITER, *more)['spec']['containers'][0]
+        self.assertNotIn('livenessProbe', one())
+        self.assertEqual(one(probe.PROBE)['livenessProbe']['failureThreshold'], 3)
+        self.assertEqual(one()['env'][1]['value'], '/v/rwo-a/data')
+
+    def test_the_kernel_log(self):
+        waits = '[ 9.1] w kernel: INFO: task dd:4711 blocked in I/O wait for more than 122 seconds.\n'
+        with mock.patch.object(self.lab, 'ssh', return_value=waits):
+            probe.kernel(self.c, 1)
+        self.assertIn('dd over 122 s', self.c.step.call_args.args[0])
+        for bad in ('BUG: unable to handle', 'Oops: 0000', 'Kernel panic - not syncing', 'watchdog: BUG: soft lockup'):
+            with mock.patch.object(self.lab, 'ssh', return_value=waits + bad), self.assertRaises(cases.Failed):
+                probe.kernel(self.c, 1)
+
+    def test_waiting_programs(self):
+        with mock.patch.object(self.lab, 'ssh', return_value='D    dd\nDs   cat\nS    sh\nD    kworker/0:1\n'):
+            self.assertEqual(len(probe.waiting(self.c)), 2)
+
+    def test_no_new_daemon_is_no_answer(self):
+        with mock.patch.object(self.lab, 'ssh', return_value=''), self.assertRaises(csi_lab.LabError):
+            probe.hold_new(self.c, 7)
+
+    def test_a_worker_that_panics_at_a_hung_task_is_refused(self):
+        with mock.patch.object(self.lab, 'ssh', return_value='b\n5\n1\n'), self.assertRaises(cases.Failed):
+            probe.worker_facts(self.c)
 
 
 class Plan(unittest.TestCase):
