@@ -33,7 +33,7 @@ func (u *unopened) again(journal byte) {
 	if err := u.n.Close(); err != nil {
 		u.t.Fatal(err)
 	}
-	u.n = u.heldNode.start()
+	u.n = u.start()
 	u.opens(journal)
 }
 
@@ -160,7 +160,7 @@ func TestAControlDirectoryThatWasPutBack(t *testing.T) {
 			u.must(os.RemoveAll(u.cfg.ControlDir))
 			u.must(os.CopyFS(u.cfg.ControlDir, os.DirFS(before)))
 			u.private()
-			u.n = u.heldNode.start()
+			u.n = u.start()
 			u.opens(66)
 			if other {
 				u.promises(u.promiseBody(u.promiseOf(id(95), 5, u.auth.RegistryRevision)))
@@ -174,7 +174,7 @@ func TestAControlDirectoryThatWasPutBack(t *testing.T) {
 			}
 			if other { // a floor that is known already is not asked for again; the next start asks
 				u.must(u.n.Close())
-				u.n = u.heldNode.startWith(u.disk)
+				u.n = u.startWith(u.disk)
 			} else {
 				_ = u.n.completeFloor(t.Context(), u.auth)
 			}
