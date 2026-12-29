@@ -21,8 +21,6 @@ const (
 	lookEnds = 100 * time.Millisecond
 )
 
-var errLookRuns = errors.New("a look still runs, and none is started beside it")
-
 // oneLook has the looks that run: one for each node that is asked, or for each volume.
 type oneLook[T any] struct {
 	clock transport.Clock
@@ -70,7 +68,7 @@ func (o *oneLook[T]) begin(node record.UUID) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if since, ok := o.runs[node]; ok {
-		return fmt.Errorf("%w; it began %v ago", errLookRuns, o.clock.Now().Sub(since).Round(time.Second))
+		return fmt.Errorf("%w; it began %v ago", ErrLookRuns, o.clock.Now().Sub(since).Round(time.Second))
 	}
 	if o.runs == nil {
 		o.runs = map[record.UUID]time.Time{}
@@ -97,7 +95,7 @@ func (c Config) bounded() Config {
 	}
 	c.Emergency = func(ctx context.Context) error {
 		_, err := here.at(ctx, record.UUID{}, func(ctx context.Context) (struct{}, error) { return struct{}{}, emergency(ctx) })
-		if errors.Is(err, errLookRuns) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, ErrLookRuns) || errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("%w: %w", ErrEmergencyUnknown, err)
 		}
 		return err

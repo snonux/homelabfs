@@ -396,7 +396,7 @@ func (s *seat) honest() {
 
 // passes says whether a part of a refusal ends by itself: a daemon that has just started, or a look at a node beside another one.
 func passes(l admin.PlanLine) bool {
-	return l.Name == takeover.BlockPartner || l.Name == takeover.BlockDiscovery || l.Name == normalnode.BlockNotInstalled && strings.Contains(l.Needs, "passes by itself")
+	return l.Name == takeover.BlockOtherLook || l.Name == takeover.BlockPartner || l.Name == takeover.BlockDiscovery || l.Name == normalnode.BlockNotInstalled && strings.Contains(l.Needs, "passes by itself")
 }
 
 // refused gives the command until nothing of its refusal passes by itself.

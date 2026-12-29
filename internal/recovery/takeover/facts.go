@@ -130,7 +130,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	switch m.State {
 	case record.FactsTold:
 	case record.FactsBusy:
-		return Facts{}, errors.New("a look at that node still runs, and it makes no second one beside it")
+		return Facts{}, fmt.Errorf("%w: that node looks for somebody else", ErrLookRuns)
 	case record.FactsRefused:
 		return Facts{}, errors.New("that node does not take this one for a node of its authority")
 	default:

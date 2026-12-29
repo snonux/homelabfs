@@ -34,6 +34,7 @@ const (
 	BlockOtherLaunch = "OTHER_LAUNCH_OVER"
 	BlockPartner     = "WAITING(partner-unavailable)"
 	BlockDiscovery   = "WAITING(discovery)"
+	BlockOtherLook   = "WAITING(" + reasonOtherLook + ")"
 	BlockDiskHangs   = "DISK_HANGS"
 
 	BlockEtcdAnswer   = "ETCD_NO_ANSWER"
@@ -71,6 +72,9 @@ const (
 // reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.
 const reasonUnknown = "emergency-unknown"
 
+// reasonOtherLook: a node looks for somebody else at this moment.
+const reasonOtherLook = "other-look"
+
 // reasonDamaged ends an attempt whose step log cannot be read. The log of the asks is another one.
 const reasonDamaged = "attempt-log-damaged"
 
@@ -95,6 +99,9 @@ var (
 	ErrNoAttempt = errors.New("takeover: this node has no such attempt over the volume")
 	// ErrNotCurrent: a later command of this node took the place of the attempt.
 	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
+	// ErrLookRuns is for Config.Facts: the node looks for somebody else, and makes one look at a time. It says nothing of
+	// itself, and nothing is wrong with it or with the way to it.
+	ErrLookRuns = errors.New("a look still runs, and none is started beside it")
 	// ErrEmergencyUnknown is for Config.Emergency: the look could not be made. The attempt waits for it.
 	ErrEmergencyUnknown = errors.New("takeover: this node cannot say whether there is an emergency")
 	// ErrEmergencyChanged is for Config.Emergency: none is there now, and one may have come and gone since the start of the
@@ -134,6 +141,14 @@ func (l *lines) emergency(err error) {
 	default:
 		l.add(BlockEmergency, "end the emergency first", "%v", err)
 	}
+}
+
+// facts adds why node, as who names it, did not say what it has. name and needs are for every reason but another look.
+func (l *lines) facts(err error, name, needs, who string) {
+	if errors.Is(err, ErrLookRuns) {
+		name, needs = BlockOtherLook, "give the command again: a node makes one look at a time, for another command, a plan or the other controller. Only if this stays so for minutes, see to the disk of that node"
+	}
+	l.add(name, needs, "%s does not say what it has: %v", who, err)
 }
 
 type lines []Line

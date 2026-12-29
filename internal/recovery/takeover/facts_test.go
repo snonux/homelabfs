@@ -24,7 +24,8 @@ type hanging struct {
 func (h *hanging) look(context.Context) { h.begun.Add(1); <-h.free }
 
 // A look that hangs, at either node or at the emergency registry, is a wait by its name. While it
-// runs no second one is begun. When it returns the attempt goes on.
+// runs no second one is begun, and a command beside it is told to come again, not to start a daemon. When it returns the
+// attempt goes on.
 func TestALookThatHangsIsAWaitAndHasNoSecondBesideIt(t *testing.T) {
 	for want, hang := range map[string]func(*world, *seat, func(context.Context)){
 		"WAITING(discovery)":           func(w *world, _ *seat, look func(context.Context)) { w.nodes[id(nodeB)].look = look },
@@ -40,13 +41,20 @@ func TestALookThatHangsIsAWaitAndHasNoSecondBesideIt(t *testing.T) {
 		if got := names(err); !slices.Contains(got, want) || !strings.Contains(err.Error(), "it still runs") {
 			t.Fatalf("%s: %v", want, err)
 		}
+		beside := BlockOtherLook
+		if want == BlockEmergencyUnknown {
+			beside = want
+		}
 		_, err = s.Start(t.Context(), w.command())
-		if got := names(err); !slices.Contains(got, want) || !strings.Contains(err.Error(), errLookRuns.Error()) || h.begun.Load() != 1 {
+		if got := names(err); !slices.Equal(got, []string{beside}) || !strings.Contains(err.Error(), ErrLookRuns.Error()) || h.begun.Load() != 1 {
 			t.Fatalf("%s, the second time: %v after %d looks", want, err, h.begun.Load())
+		}
+		if n := w.needs(err, beside); beside == BlockOtherLook && (!strings.HasPrefix(n, "give the command again") || strings.Contains(n, "start the daemon")) {
+			t.Fatal(n)
 		}
 		s.clock.round = 0
 		close(h.free)
-		for err = errLookRuns; err != nil && strings.Contains(err.Error(), errLookRuns.Error()); time.Sleep(time.Millisecond) {
+		for err = ErrLookRuns; err != nil && strings.Contains(err.Error(), ErrLookRuns.Error()); time.Sleep(time.Millisecond) {
 			_, err = s.Start(t.Context(), w.command())
 		}
 		if err != nil {
@@ -219,6 +227,9 @@ func TestQuestionToAnotherNode(t *testing.T) {
 		f, err := c.line.question(c.peer).Facts(t.Context())
 		if c.want == "" && (err != nil || !reflect.DeepEqual(f, good.bounded())) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %+v %v", what, f, err)
+		}
+		if busy := what == "a look runs there"; errors.Is(err, ErrLookRuns) != busy {
+			t.Errorf("%s: %v", what, err)
 		}
 		if !c.line.shut {
 			t.Errorf("%s: the session stays open", what)

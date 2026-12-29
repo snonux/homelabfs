@@ -173,6 +173,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"bad and late", func(f *planFacts) { f.disk.streams[0].err = errors.Join(errors.New("bad"), errPlanTime) }, []string{BlockDiscovery}},
 		{"own streams unknown", func(f *planFacts) { f.disk.unknown = errOwnUnknown }, []string{BlockDiscovery}},
 		{"no stream", func(f *planFacts) { f.disk.streams = nil }, []string{BlockDiscovery}},
+		{"another look runs", func(f *planFacts) { f.disk = planDisk{hangs: ErrPlanHangs, unknown: ErrPlanHangs, busy: true} }, []string{BlockDiskHangs, BlockNamelessEnd}},
 		{"the trace of a loss", func(f *planFacts) { f.disk.lost = true }, []string{BlockLostFrames}},
 		{"no frame of its own", func(f *planFacts) { f.disk.streams[1].through = 0 }, []string{BlockNoFrame}},
 		{"no journal of its own", func(f *planFacts) { f.disk.streams = f.disk.streams[:1] }, []string{BlockNoFrame}},
@@ -184,6 +185,13 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"a bad checkpoint", func(f *planFacts) { f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad") }, []string{BlockNamelessEnd}},
 	})
 	f := planGood(t)
+	for busy, says := range map[bool]string{false: "see to the disk of this node", true: "make the plan again"} {
+		f.disk = planDisk{hangs: ErrPlanHangs, busy: busy}
+		if b := f.blocks(); b[0].Name != BlockDiskHangs || !strings.HasPrefix(b[0].Needs, says) {
+			t.Fatalf("busy %v: %+v", busy, b)
+		}
+	}
+	f = planGood(t)
 	f.disk.slot = 4 + 4096
 	if b := f.blocks(); len(b) != 0 {
 		t.Fatalf("4096 slots: %+v", b)

@@ -249,7 +249,11 @@ func (f planFacts) pair() ([2]record.Launch, error) {
 func (f planFacts) diskBlocks(l *planLines) {
 	d := f.disk
 	if d.hangs != nil {
-		l.add(BlockDiskHangs, "see to the disk of this node. The plan can be made again once the disk returns", "nothing on the disk of this node is known: %v", d.hangs)
+		needs := "see to the disk of this node. The plan can be made again once the disk returns"
+		if d.busy {
+			needs = "make the plan again: this node makes one look at a time, also for a takeover. Only if this stays so for minutes, see to the disk of this node"
+		}
+		l.add(BlockDiskHangs, needs, "nothing on the disk of this node is known: %v", d.hangs)
 		f.namelessBlock(l)
 		return
 	}
