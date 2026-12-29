@@ -89,7 +89,7 @@ func sealAfterKill(t *testing.T, v volume, want map[string][]byte, kept storage.
 			case c.NextFloor.Slots > kept.Through.Slots:
 				t.Fatalf("SEAL %d before the mark %d has %d slots, more than the mark's %d", at, mark, c.NextFloor.Slots, kept.Through.Slots)
 			case known && c.NextFloor.Slots < slots:
-				t.Fatalf("SEAL %d has %d slots, and %d were applied: receipts go that are needed", at, c.NextFloor.Slots, slots)
+				t.Fatalf("SEAL %d has %d slots, and %d were applied: too few, a later start can be refused", at, c.NextFloor.Slots, slots)
 			case known:
 				over = c.NextFloor.Slots - slots
 			}

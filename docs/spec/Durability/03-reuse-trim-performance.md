@@ -142,7 +142,7 @@ volume that was trimmed before (the pace, below). With it on
   names no new SEAL: the journal may start after `next_floor` already, and
   then nothing else opens the volume. It cannot become wrong with time: it is
   at or below a committed mark, and marks never go back
-  (`TestKeptNextFloorStaysTrue`). After a kill the redo can note a SEAL before
+  (`TestKeptNextFloorStaysTrue`). A restart can note a SEAL before
   the kept mark, with the slot count of the mark, as that at the SEAL was not
   kept. When it becomes the floor, receipts of frames between the two go
   early, though the journal still has them. Nothing needs them: the redo

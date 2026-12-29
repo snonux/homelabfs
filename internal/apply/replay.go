@@ -374,10 +374,11 @@ func (h history) mark(n int, slots uint64) index.Mark {
 // with the slot count applied before that frame (S6: the store's next_floor
 // candidates). The store ignores a SEAL it already has.
 //
-// The first call of a redo can find a SEAL before the kept record's mark. The slots
-// at it were not kept, so it gets those at the mark: as many or too many. Too few
-// would be the dangerous side: a floor below the receipts that are gone already
-// refuses the start (checkThrough). See TestASealBeforeTheMarkAfterAKill.
+// The first call after a restart can find a SEAL before the kept record's mark. The
+// slots at it were not kept, so it gets those at the mark: as many or too many. Too
+// few would be the dangerous side: checkThrough would then refuse a start, for the
+// bound of the window or for receipts that are gone already. See
+// TestASealBeforeTheMarkAfterAKill, whose last check goes if the count is ever exact.
 func (h history) noteSeal(s *storage.Store, n int, slots uint64) {
 	seq := h.entries[h.selected[n]].Reference.Position.Sequence
 	i := sort.Search(len(h.seals), func(i int) bool { return h.seals[i].ref.Position.Sequence >= seq })
