@@ -162,7 +162,7 @@ func TestReviewLateBarrierBehindItsCancel(t *testing.T) {
 	q := reviewRootSync(c, roleC)
 	<-at
 	c.away(roleC, first)
-	c.code(q)
+	_ = c.code(q)
 	var late record.NormalControl
 	c.net.mu.Lock()
 	for _, f := range c.net.sent[from:] {
