@@ -25,12 +25,13 @@ SAYS = {'fsync': 'every fsync succeeded', 'excl': 'O_EXCL never failed for its o
 
 def bytes_before(n):
     """The kill comes when the capture has so many bytes: another moment each time, whatever the machine's speed."""
-    return 70000 + n * 7919 % 40000  # with 50000 most writers of rm and mv had not begun yet on an emulated pair
+    return 20000 + n * 7919 % 45000  # each writer's first call is there at about 10000, and one round of all is about 35000
 
 
 def plan(s, kills=None):
     """All turns; with kills those of a run that ended by plan after so many, because the starts took too long."""
     s.enter()
+    s.r('stock', 1, 'a')
     for n in range(1, (kills or KILLS) + 1):
         s.f('arm')
         s.f('strike', 'a', bytes_before(n))

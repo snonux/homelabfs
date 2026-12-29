@@ -1,6 +1,7 @@
 package origintxn
 
 import (
+	"cmp"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -43,6 +44,17 @@ type Effect struct {
 	Transaction *RecoveredTransaction
 	Own         *OwnWrite
 	Other       *OwnWrite
+}
+
+// PlannedAt is the authority, as an index into RecoverInput.Predecessors, whose A planned the
+// change: the one that granted an ordinary write, and the one of a transaction's first bind.
+// A successor that finishes a COMMIT of before publishes the plan that it read, and no plan
+// of its own. It says nothing of a transaction that a checkpoint left open below a start.
+func (e Effect) PlannedAt() int {
+	if w := cmp.Or(e.Own, e.Other); w != nil {
+		return w.at.chain
+	}
+	return e.Transaction.planned
 }
 
 // Effects lists what Visible and the COMMITs of OwnWrites and OthersWrites have, in the one

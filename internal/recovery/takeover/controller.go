@@ -1,0 +1,406 @@
+package takeover
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// trigger is the only one of the first version: A is lost.
+const trigger = transition.TriggerSequencer
+
+// closeNotBuilt is why every attempt ends behind D5 today.
+const closeNotBuilt = "close-not-built"
+
+const (
+	firstPause = time.Second
+	mostPause  = 30 * time.Second
+	// askRound is how long one round of asks goes on before the activation is read again.
+	askRound = time.Minute
+)
+
+// EtcdClient is etcd with the rights of a controller (coord.Client).
+type EtcdClient interface {
+	Reader
+	participant.Attempts
+	Reserve(context.Context, coord.ReserveRequest) (coord.AttemptRecord, error)
+}
+
+// Config is what a controller works with. It opens nothing itself, and all of it has to live longer.
+type Config struct {
+	// Ask has the launch, the registry revision and the routes to the nodes. Log and Attempts are
+	// set here.
+	Ask participant.AskConfig
+	// Facts asks a node of the authority what it has. An answer that came from another node, or was not of
+	// one look, is an error.
+	Facts func(context.Context, record.UUID) (Facts, error)
+	// Emergency gives nil only while this node knows of no emergency, and ErrEmergencyUnknown if it cannot say.
+	// Any other error ends the attempt.
+	Emergency func(context.Context) error
+	Etcd      EtcdClient
+	Attempts  *transition.Store
+	Asks      *participant.AskStore
+	Clock     transport.Clock
+	NewID     func() (record.UUID, error)
+}
+
+// Controller is the one controller of a node. It has one attempt at a time.
+type Controller struct {
+	cfg Config
+
+	mu      sync.Mutex // held as long as a command or an attempt is at work
+	asker   *participant.Asker
+	current *Attempt
+}
+
+// New starts nothing and reads nothing.
+func New(cfg Config) (*Controller, error) {
+	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil {
+		return nil, errors.New("takeover: incomplete configuration")
+	}
+	cfg.Ask.Log, cfg.Ask.Attempts = cfg.Asks, cfg.Etcd
+	asker, err := participant.NewAsker(cfg.Ask)
+	if err != nil {
+		return nil, err
+	}
+	return &Controller{cfg: cfg, asker: asker}, nil
+}
+
+func (c *Controller) self() record.Launch { return c.cfg.Ask.Self }
+
+// renew replaces an asker that cannot be trusted any more: the log is read again from the disk first,
+// and what a node said and the log does not have yet is written then. The caller holds c.mu.
+func (c *Controller) renew(ctx context.Context) error {
+	if c.asker != nil {
+		return nil
+	}
+	if err := c.cfg.Asks.Reconcile(ctx); err != nil {
+		return err
+	}
+	asker, err := participant.NewAsker(c.cfg.Ask)
+	c.asker = asker
+	return err
+}
+
+// Start looks, and begins an attempt if nothing stands against it. A *Refused has written nothing;
+// after any other error the attempt that it names, if it names one, may have begun, and a later
+// command has to name it too. Nothing is reserved or asked before Run.
+func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
+	if !c.mu.TryLock() {
+		return nil, ErrRuns
+	}
+	defer c.mu.Unlock()
+	if err := c.renew(ctx); err != nil {
+		return nil, err
+	}
+	cmd.Supersedes, cmd.NodesGone = slices.Clone(cmd.Supersedes), slices.Clone(cmd.NodesGone)
+	s, l, err := c.look(ctx, cmd, record.UUID{})
+	if err != nil {
+		return nil, fmt.Errorf("takeover: the look was not finished, and nothing was written: %w", err)
+	}
+	if len(l) > 0 {
+		return nil, &Refused{Lines: l}
+	}
+	id, err := c.cfg.NewID()
+	if err != nil {
+		return nil, err
+	}
+	a := &Attempt{c: c, id: id, cmd: cmd, supersedes: s.supersedes}
+	// Whoever has the old attempt may not go on with it, whatever becomes of the new one.
+	c.current = a
+	a.log, err = c.cfg.Attempts.Create(ctx, id, c.self(), transition.AttemptHeader{Trigger: trigger, Members: []record.UUID{s.volume()},
+		Predecessors: []record.Hash{cmd.Authority}, Supersedes: s.supersedes})
+	if err != nil {
+		a.over = &Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "attempt-not-begun", Over: true}
+		return nil, fmt.Errorf("takeover: attempt %v may have begun: %w", id, err)
+	}
+	if err := c.closeOld(ctx, a); err != nil {
+		return nil, fmt.Errorf("takeover: attempt %v began, and nobody runs it: %w", id, err)
+	}
+	return a, nil
+}
+
+// closeOld ends what this launch began before, in the log of the asks too. An attempt of an earlier
+// launch is closed anyway.
+func (c *Controller) closeOld(ctx context.Context, a *Attempt) error {
+	asked, err := c.cfg.Asks.Attempts()
+	for _, old := range asked {
+		if err == nil && slices.Contains(a.supersedes, old.Attempt) && old.End == nil && !old.Restarted {
+			err = c.cfg.Asks.End(ctx, old.Attempt, participant.AskSuperseded, supersededBy+a.id.String())
+		}
+	}
+	if err != nil {
+		c.asker = nil
+	}
+	return err
+}
+
+// Last is where the attempt stands that has the volume in the log of this node, and false without
+// one. After a restart it is the only thing that is left of an attempt, and it goes no further.
+func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool, error) {
+	if !c.mu.TryLock() {
+		return Stand{}, false, ErrRuns
+	}
+	defer c.mu.Unlock()
+	id, ok, err := c.cfg.Attempts.Owner(ctx, volume)
+	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
+		return c.unreadable(volume)
+	}
+	if err != nil || !ok {
+		return Stand{}, false, err
+	}
+	h, err := c.cfg.Attempts.Header(ctx, id)
+	if err != nil {
+		return Stand{}, false, err
+	}
+	all, err := c.cfg.Asks.Attempts()
+	if err != nil {
+		return Stand{}, false, err
+	}
+	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "controller-restarted", Over: true}
+	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
+	switch {
+	case c.current != nil && c.current.id == id:
+		if s, err = c.current.stand(); err != nil {
+			return Stand{}, false, err
+		}
+	case i >= 0 && all[i].End != nil:
+		s = standOf(id, *all[i].End)
+	case i >= 0 && !all[i].Restarted:
+		s.Reason = "given-up" // for a later command of this launch, which did not begin
+	}
+	return s.complete(all, under(h.Predecessors[0])), true, nil
+}
+
+// unreadable is what is left to say if the log is damaged that says which attempt has the volume. The
+// nodes are those of every attempt over it, as nobody knows under which authority it began.
+func (c *Controller) unreadable(volume record.UUID) (Stand, bool, error) {
+	all, err := c.cfg.Asks.Attempts()
+	if err != nil {
+		return Stand{}, false, err
+	}
+	s := Stand{Hold: transition.NeedsOperator, Reason: reasonDamaged, Over: true}
+	return s.complete(all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
+}
+
+// asked is what the log of the asks has of an attempt.
+func (c *Controller) asked(id record.UUID) (participant.AskedAttempt, bool, error) {
+	all, err := c.cfg.Asks.Attempts()
+	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
+	if err != nil || i < 0 {
+		return participant.AskedAttempt{}, false, err
+	}
+	return all[i], true, nil
+}
+
+// Attempt is one attempt of this launch. No other one goes on with it.
+type Attempt struct {
+	c          *Controller
+	id         record.UUID
+	cmd        Command
+	supersedes []record.UUID
+
+	// The rest is only for who holds c.mu.
+	log      *transition.Log
+	steps    *transition.Controller // nil: the log has to be read again first
+	seen     *seen                  // of D1
+	reserved *coord.AttemptRecord   // of D2, read back
+	over     *Stand
+	asked    []participant.AskedAttempt // as the log had it last, for a Stand while it cannot be read
+}
+
+// ID is what a later command has to name.
+func (a *Attempt) ID() record.UUID { return a.id }
+
+// Run goes on until the attempt can go no further, and says why; then every later call says the same.
+// The end of ctx only interrupts it. After an error Run may be called again: it reads both logs
+// from the disk first.
+func (a *Attempt) Run(ctx context.Context) (Stand, error) {
+	c := a.c
+	if !c.mu.TryLock() {
+		return Stand{}, ErrRuns
+	}
+	defer c.mu.Unlock()
+	if c.current != a {
+		return Stand{}, ErrNotCurrent
+	}
+	pause := firstPause
+	for {
+		s, moved, err := a.once(ctx)
+		a.note()
+		s = s.complete(a.asked, under(a.cmd.Authority))
+		if err != nil {
+			// The disk may not have what was to be written, or have it without our knowing.
+			a.steps, a.log, c.asker = nil, nil, nil
+			return s, err
+		}
+		if s.Over {
+			return s, nil
+		}
+		if moved {
+			pause = firstPause
+			continue
+		}
+		if err := c.wait(ctx, pause); err != nil {
+			return s, err
+		}
+		pause = min(2*pause, mostPause)
+	}
+}
+
+// note keeps what the asks say now. A Stand needs it also while their log has failed.
+func (a *Attempt) note() {
+	if all, err := a.c.cfg.Asks.Attempts(); err == nil {
+		a.asked = all
+	}
+}
+
+// once makes one step of the attempt, unless it is over. moved is false if it has to wait.
+func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
+	if err := a.ready(ctx); err != nil {
+		return Stand{Attempt: a.id}, false, err
+	}
+	if s, err := a.stand(); err != nil || s.Over {
+		return s, false, err
+	}
+	st, err := a.steps.Step(ctx)
+	s = Stand{Attempt: a.id}
+	if st.Transition != nil {
+		s.Step = st.Transition.Step
+	}
+	var pass *passing
+	switch {
+	case ctx.Err() == nil && errors.As(err, &pass):
+		s.Hold, s.Reason = transition.Waiting, pass.reason
+		return s, false, nil
+	case err != nil:
+		return s, false, err
+	case !st.OperatorNeeded && a.steps.Result() == transition.Active && st.Transition.Hold != "":
+		s.Hold, s.Reason = transition.Waiting, st.WaitReason
+		return s, false, nil
+	case !st.OperatorNeeded && a.steps.Result() == transition.Active:
+		return s, true, nil
+	}
+	if s, err := a.stand(); err != nil || s.Over {
+		return s, true, err
+	}
+	// The step rule itself ended it, for example evidence that is not there any more.
+	action, why := participant.AskNeedsOperator, st.WaitReason
+	if rest, ok := strings.CutPrefix(why, "quarantined:"); ok {
+		action, why = participant.AskQuarantined, rest
+	} else if a.steps.Result() == transition.Superseded {
+		action = participant.AskSuperseded
+	}
+	if err := a.end(ctx, action, why); err != nil {
+		return s, false, err
+	}
+	return *a.over, true, nil
+}
+
+func (a *Attempt) ready(ctx context.Context) error {
+	if a.over != nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := a.c.renew(ctx); err != nil {
+		return err
+	}
+	err := a.reopen(ctx)
+	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
+		return a.end(ctx, participant.AskNeedsOperator, reasonDamaged)
+	}
+	return err
+}
+
+// end is an end that no reply to an ask made. Before D1 left its record nobody but this process
+// knows the attempt, and nothing of it is anywhere but in its own log.
+func (a *Attempt) end(ctx context.Context, action participant.AskAction, problem string) error {
+	problem = reasonText(problem)
+	_, ok, err := a.c.asked(a.id)
+	if err == nil && ok {
+		err = a.c.cfg.Asks.End(ctx, a.id, action, problem)
+	}
+	if err != nil {
+		return err
+	}
+	s := standOf(a.id, participant.AskEnd{Action: action, Problem: problem})
+	a.over = &s
+	return nil
+}
+
+// stand is the end of the attempt, if it has one. That both logs do not say the same is no
+// contradiction: they are written one after the other, and the end is right.
+func (a *Attempt) stand() (Stand, error) {
+	if a.over != nil {
+		return *a.over, nil
+	}
+	asked, ok, err := a.c.asked(a.id)
+	if err != nil {
+		return Stand{Attempt: a.id}, err
+	}
+	s := Stand{Attempt: a.id}
+	if ok && asked.End != nil {
+		s = standOf(a.id, *asked.End)
+	} else if a.log != nil && slices.ContainsFunc(a.log.Records(), func(r transition.Record) bool { return r.Type == transition.TypeComplete && r.Step == codeD5 }) {
+		s.Step, s.Hold, s.Reason, s.Over = "D5", transition.Waiting, closeNotBuilt, true
+	}
+	if s.Over {
+		a.over = &s
+	}
+	return s, nil
+}
+
+// reopen reads the log of the attempt from the disk, if this process may not know what is in it.
+func (a *Attempt) reopen(ctx context.Context) (err error) {
+	if a.steps != nil {
+		return nil
+	}
+	if a.log == nil {
+		if a.log, err = a.c.cfg.Attempts.Load(ctx, a.id, a.c.self()); err != nil {
+			return err
+		}
+	}
+	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: unbuilt{}, Surveyor: unbuilt{}, Selector: unbuilt{},
+		Materializer: unbuilt{}, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
+	return err
+}
+
+func (c *Controller) wait(ctx context.Context, d time.Duration) error {
+	t := c.cfg.Clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C():
+		return nil
+	}
+}
+
+var errNotBuilt = errors.New("takeover: this step is not built")
+
+// unbuilt stands for every phase behind D5. Run ends before one of them is asked.
+type unbuilt struct{}
+
+func (unbuilt) Participants(context.Context, transition.Request) ([]record.UUID, error) {
+	return nil, errNotBuilt
+}
+
+func (unbuilt) Perform(context.Context, transition.Request) (transition.Outcome, error) {
+	return transition.Outcome{}, errNotBuilt
+}
+
+func (unbuilt) Verify(context.Context, transition.Request, []transition.Evidence) (bool, error) {
+	return false, errNotBuilt
+}

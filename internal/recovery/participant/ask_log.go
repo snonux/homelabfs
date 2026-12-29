@@ -1,0 +1,341 @@
+package participant
+
+// What the log of the asks means for an attempt (T9, slice 9a, task ad5): which record may follow
+// which, and the calls of the controller and its Asker.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+)
+
+var (
+	// ErrAttemptOver: the attempt ended or is held for good. It asks nobody any more.
+	ErrAttemptOver = errors.New("participant: the attempt goes no further")
+	// ErrControllerRestarted: the attempt is of an earlier launch of this node.
+	ErrControllerRestarted = errors.New("participant: NEEDS_OPERATOR(controller-restarted): the attempt is of an earlier launch of its controller")
+	// ErrNoAsk: the log has no such attempt or request.
+	ErrNoAsk = errors.New("participant: the log of the asks has no such request")
+)
+
+// askKey is one key of an attempt.
+type askKey struct {
+	request Request
+	notYet  time.Time
+	stored  Response
+	gone    bool
+}
+
+// askAttempt is what the records of one attempt come to.
+type askAttempt struct {
+	hashes   []record.Hash // of each record
+	found    AskFound
+	reserved *AskReserved
+	asks     map[transition.Key]*askKey
+	promises map[record.Hash][]byte // the one promise of each predecessor
+	stops    []record.UUID          // the nodes with a request for D3
+	end      *AskEnd
+}
+
+func newAskAttempt() *askAttempt {
+	return &askAttempt{asks: map[transition.Key]*askKey{}, promises: map[record.Hash][]byte{}}
+}
+
+var _ AskLog = (*AskStore)(nil)
+
+// allows tells why r may not follow the records of a. It is asked for before a record is written
+// and again when it is read, so that no log says what the controller could not have written.
+func (a *askAttempt) allows(r askRecord) error {
+	bad := func(what string) error { return fmt.Errorf("%w: log of the asks: %s", ErrInvalid, what) }
+	first := len(a.hashes) == 0
+	k := a.asks[r.key()]
+	switch {
+	case first != (r.Kind == askFound):
+		return bad("an attempt begins once, with what D1 found")
+	case a.raises(r):
+		return nil
+	case a.end != nil:
+		return fmt.Errorf("%w: %s", ErrAttemptOver, a.end.Problem)
+	case r.Kind == askReserved && a.reserved != nil:
+		return bad("a second reservation")
+	case r.Kind == askEnd && r.Step == 0:
+		return nil // of no reply
+	case r.Kind > askReserved && a.reserved == nil:
+		return bad("an ask before D2")
+	case r.Kind == askIntent && k != nil:
+		return bad("a second request under one key")
+	case r.Kind == askIntent:
+		return a.allowsIntent(r.Request)
+	case r.Kind > askIntent && k == nil:
+		return bad("a reply without a request")
+	case r.Kind > askIntent && (len(k.stored.Answer) != 0 || k.gone):
+		return bad("a second reply under one key")
+	case r.Kind == askNotYet && !k.notYet.IsZero():
+		return bad("a second first NOT_YET")
+	case r.Kind == askAnswer:
+		return sameAction(k.request, r.Response, AskAnswered)
+	case r.Kind == askEnd && len(r.End.Response.Answer) != 0:
+		return sameAction(k.request, r.End.Response, r.End.Action)
+	}
+	return nil
+}
+
+// raises: the attempt was ended by somebody else while a node was asked, and the reply of that node has a
+// higher registry revision. The first end stays; only the revision counts.
+func (a *askAttempt) raises(r askRecord) bool {
+	return a.end != nil && r.Kind == askEnd && r.Step != 0 && r.End.Floor.Revision > a.end.Floor.Revision
+}
+
+// allowsIntent holds a request against D1 and D2, as the node that is asked will.
+func (a *askAttempt) allowsIntent(r Request) error {
+	bad := func(what string) error { return fmt.Errorf("%w: request with %s", ErrInvalid, what) }
+	if r.Trigger != a.found.Trigger {
+		return bad("another trigger than the attempt")
+	}
+	for _, c := range r.Closes {
+		if !slices.Contains(a.found.Predecessors, c.Predecessor) {
+			return bad("a predecessor that is not of the attempt")
+		}
+		if !samePromise(a.promises[c.Predecessor], c.Promise) {
+			return bad("other bytes for a promise that was stored before")
+		}
+		if len(c.Promise) == 0 {
+			continue
+		}
+		p, err := record.DecodeTransitionPromise(c.Promise)
+		if err != nil {
+			return err
+		}
+		if p.Epoch != a.reserved.Epoch || p.Term != a.reserved.Term || p.RegistryRevision != a.found.Revision {
+			return bad("a promise with other counters than were reserved, or another registry revision")
+		}
+	}
+	return nil
+}
+
+// sameAction: the reply answers exactly this request, and it means what the record says of it.
+func sameAction(r Request, resp Response, want AskAction) error {
+	n, err := answerNote(r, resp)
+	if err == nil && n.Action != want {
+		err = fmt.Errorf("%w: the answer means another action than %d", ErrInvalid, want)
+	}
+	return err
+}
+
+func (a *askAttempt) apply(r askRecord, hash record.Hash) {
+	a.hashes = append(a.hashes, hash)
+	switch k := a.asks[r.key()]; r.Kind {
+	case askFound:
+		a.found = r.Found
+	case askReserved:
+		a.reserved = &r.Reserved
+	case askIntent:
+		a.asks[r.key()] = &askKey{request: r.Request}
+		if r.Step == StepGate {
+			a.stops = append(a.stops, r.Node)
+		}
+		for _, c := range r.Request.Closes {
+			if len(c.Promise) != 0 {
+				a.promises[c.Predecessor] = c.Promise
+			}
+		}
+	case askNotYet:
+		k.notYet = r.At
+	case askAnswer:
+		k.stored = r.Response
+	case askGone:
+		k.gone = true
+	case askEnd:
+		if a.end != nil { // what Attempts gave to others is not changed
+			first := *a.end
+			first.Floor = r.End.Floor
+			r.End = first
+		}
+		a.end = &r.End
+		a.forget()
+	}
+}
+
+// forget drops the bytes of an attempt that asks nobody any more. The disk has them.
+func (a *askAttempt) forget() { a.asks, a.promises = nil, nil }
+
+// attempt gives an attempt of this launch that goes on. The caller holds s.mu.
+func (s *AskStore) attempt(id record.UUID) (*askAttempt, error) {
+	if err := s.usable(); err != nil {
+		return nil, err
+	}
+	a := s.attempts[id]
+	switch {
+	case a == nil:
+		return nil, fmt.Errorf("%w: attempt %v", ErrNoAsk, id)
+	case a.end != nil:
+		return nil, fmt.Errorf("%w: attempt %v: %s", ErrAttemptOver, id, a.end.Problem)
+	case a.found.Controller != s.self:
+		return nil, fmt.Errorf("%w: %v", ErrControllerRestarted, id)
+	}
+	return a, nil
+}
+
+// Found begins an attempt of this launch, before D2. The same again is no second one.
+func (s *AskStore) Found(ctx context.Context, attempt record.UUID, f AskFound) error {
+	if f.Controller != s.self {
+		return fmt.Errorf("%w: an attempt of another launch", ErrInvalid)
+	}
+	f.Members, f.Predecessors, f.Activations = slices.Clone(f.Members), slices.Clone(f.Predecessors), slices.Clone(f.Activations)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a, err := s.attempt(attempt); err == nil && reflect.DeepEqual(a.found, f) {
+		return nil
+	} else if err != nil && !errors.Is(err, ErrNoAsk) {
+		return err
+	}
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askFound, Found: f})
+}
+
+// Reserved notes what D2 reserved, read back from etcd. The same again is no second one.
+func (s *AskStore) Reserved(ctx context.Context, attempt record.UUID, v AskReserved) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil {
+		return err
+	}
+	if a.reserved != nil && *a.reserved == v {
+		return nil
+	}
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askReserved, Reserved: v})
+}
+
+// Prepare syncs a request before its first send. If the key has one already it has to be the same,
+// byte for byte, and nothing is written: what is sent is what Load gives, never r.
+func (s *AskStore) Prepare(ctx context.Context, r Request) error {
+	if err := r.check(); err != nil {
+		return err
+	}
+	r, err := r.own()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(r.Key.Attempt)
+	if err != nil {
+		return err
+	}
+	if k := a.asks[r.Key]; k != nil {
+		if k.request.digest() != r.digest() || k.request.Closure != r.Closure {
+			return ErrOtherRequest
+		}
+		return nil
+	}
+	return s.append(ctx, askRecord{Attempt: r.Key.Attempt, Kind: askIntent, Step: r.Key.Code, Node: r.Key.Instance, Request: r})
+}
+
+// Load implements AskLog.
+func (s *AskStore) Load(ctx context.Context, key transition.Key) (AskIntent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return AskIntent{}, err
+	}
+	a, err := s.attempt(key.Attempt)
+	if err != nil {
+		return AskIntent{}, err
+	}
+	k := a.asks[key]
+	if k == nil {
+		return AskIntent{}, fmt.Errorf("%w: step %d at node %v", ErrNoAsk, key.Code, key.Instance)
+	}
+	r, err := k.request.own()
+	return AskIntent{Controller: a.found.Controller, Request: r, Members: slices.Clone(a.found.Members), FirstNotYet: k.notYet,
+		Stored: Response{By: k.stored.By, Answer: bytes.Clone(k.stored.Answer)}, Gone: k.gone}, err
+}
+
+// Sync implements AskLog. It waits for the disk, not for ctx: the reply is known already. That a launch is gone is said again by each later reply, and is noted once.
+func (s *AskStore) Sync(ctx context.Context, key transition.Key, n AskNote) error {
+	n = n.copy()
+	r := askRecord{Attempt: key.Attempt, Step: key.Code, Node: key.Instance}
+	switch n.Action {
+	case AskRepeat:
+		r.Kind, r.At = askNotYet, n.FirstNotYet
+	case AskAnswered:
+		r.Kind, r.Response = askAnswer, n.Response
+	case AskExclude:
+		r.Kind = askGone
+	case AskSuperseded, AskQuarantined, AskNeedsOperator:
+		r.Kind = askEnd
+		r.End = AskEnd{Step: key.Code, Node: key.Instance, Action: n.Action, Response: n.Response, Floor: n.Floor, Problem: askProblem(n.Problem), At: time.Now()}
+	default:
+		return fmt.Errorf("%w: action %d is not for the log", ErrInvalid, n.Action)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reply(ctx, r)
+}
+
+// End ends an attempt of this launch, or holds it for good, for a reason that is no reply to an ask.
+func (s *AskStore) End(ctx context.Context, attempt record.UUID, action AskAction, problem string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.attempt(attempt); err != nil {
+		return err
+	}
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askEnd, End: AskEnd{Action: action, Problem: askProblem(problem), At: time.Now()}})
+}
+
+// Highest implements AskLog, over the attempts of every launch.
+func (s *AskStore) Highest(ctx context.Context, volumes []record.UUID) (RevisionFloor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := errors.Join(ctx.Err(), s.usable()); err != nil {
+		return RevisionFloor{}, err
+	}
+	var top RevisionFloor
+	for _, id := range s.order() {
+		a := s.attempts[id]
+		if a.end != nil && a.end.Floor.Revision > top.Revision && slices.ContainsFunc(volumes, func(v record.UUID) bool { return slices.Contains(a.found.Members, v) }) {
+			top = a.end.Floor
+		}
+	}
+	return top, nil
+}
+
+func (s *AskStore) order() []record.UUID {
+	return slices.SortedFunc(maps.Keys(s.attempts), func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+}
+
+// AskedAttempt is what the log has of one attempt.
+type AskedAttempt struct {
+	Attempt  record.UUID
+	Found    AskFound
+	Reserved *AskReserved
+	End      *AskEnd
+	// Stops are the nodes that a D3 was meant for. Each may have it, also without an answer: a request is
+	// synced before it is sent. Who has it stays stopped, whatever becomes of the attempt.
+	Stops []record.UUID
+	// Restarted: it is of an earlier launch of this node, and goes no further.
+	Restarted bool
+}
+
+// Attempts lists every attempt in the log, by its ID. What it gives is not to be changed.
+func (s *AskStore) Attempts() ([]AskedAttempt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.usable(); err != nil {
+		return nil, err
+	}
+	var out []AskedAttempt
+	for _, id := range s.order() {
+		a := s.attempts[id]
+		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Stops: slices.Clone(a.stops), Restarted: a.found.Controller != s.self})
+	}
+	return out, nil
+}

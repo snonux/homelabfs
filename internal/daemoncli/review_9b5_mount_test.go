@@ -512,7 +512,7 @@ func reviewLostNode(t *testing.T, try int, held bool) (hit bool) {
 		t.Error("a Sync that holds up a cut was confirmed, or the cut went on after its time")
 	}
 	start = time.Now()
-	phase := s.reviewHeld(0xe0)
+	phase := s.reviewHeld(0xe0, 3*time.Second)
 	t.Logf("a barrier then: %s after %v", phase, time.Since(start))
 	if phase == "HELD" || time.Since(start) > 10*time.Second {
 		t.Errorf("a barrier beside the lost Sync: %s after %v", phase, time.Since(start))

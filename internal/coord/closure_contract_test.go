@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -503,5 +504,37 @@ func testPlacementReserves(t *testing.T, f fixture) {
 	}
 	if _, err := f.controller.Activate(ctx, activateRequest(y)); err != nil {
 		t.Fatalf("PLACEMENT activation: %v", err)
+	}
+}
+
+// The evidence of D2 is made from the decoded records. It has to be of the very bytes that are stored
+// under these keys.
+func TestAttemptAndReservationAreStoredAsTheyMarshal(t *testing.T) {
+	m, err := NewMemory(id(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err1 := m.Connect(Operator)
+	controller, err2 := m.Connect(Controller)
+	s, err3 := operator.PutPolicy(t.Context(), 0, policy(id(1)))
+	if err := errors.Join(err1, err2, err3); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := controller.Reserve(t.Context(), ReserveRequest{Attempt: id(40), Controller: Launch{Node: id(2), Incarnation: id(30)}, Trigger: TriggerSequencer,
+		Members: []MemberRevision{{Volume: id(5)}}, Predecessors: []string{hash(0xa1)}, PolicyRevision: s.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err1 := controller.GetAttempt(t.Context(), id(40))
+	r, err2 := controller.GetReservation(t.Context(), id(5))
+	if err := errors.Join(err1, err2); err != nil || a.Revision != rec.Revision || r.Revision != rec.Revision {
+		t.Fatal(err, a.Revision, r.Revision)
+	}
+	for key, v := range map[string]any{AttemptKey(id(1), id(40)): a.Attempt, ReservationKey(id(1), id(5)): r.Reservation} {
+		want, err := json.Marshal(v)
+		got, err2 := controller.store.get(t.Context(), key)
+		if err := errors.Join(err, err2); err != nil || string(got.bytes) != string(want) {
+			t.Fatalf("%s: %v\n%s\n%s", key, err, got.bytes, want)
+		}
 	}
 }

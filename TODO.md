@@ -71,15 +71,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
 
-- State: Steps up to T6 step 7 on `main` as libraries and with one held node; no daemon selects a successor or asks for a fence.
-- Next: After M1: T6 step 8, the controller's log (T9), then real dispatch. C89 and C90 before the key, C91 in T9, T17. Fail closed without proof of a fence.
+- State: T6 with all its steps (8: the asks between three real daemons), T3 (`takeover-plan`, read only), T17 (`authority-register`), T18 (the successor on disk) and T9a and T9b (the controller's log and its steps up to `D5`) built and reviewed; T18 and T9 are libraries. No daemon selects a successor or asks for a fence.
+- Next: T9c to T9f and T19 ([part 13](docs/spec/Takeover/13-building-the-messages.md)) with [the conditions of T18](docs/design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18), a builder of a first authority for an ordered formation, then T7, T8 and T13. C89 and C90 before the key, C91 in T9. Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1 and R1 to R3 of the key (part 6, item 8) are met. No daemon sets `runs`.
-- Next: What a trim below a start needs (part 11, item 6), and the records of `keepstore` below it. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), the proof with the captured view of any authority, a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1 and R1 to R3 of the key (part 6, item 8) are met. No daemon sets `runs`.
+- Next: Waits. A trim below a start (part 11, item 6), with the records of `keepstore` below it, needs `hb5`; who runs a recovery in a daemon needs `9d5` and `ad5`; the 3.5 image on the wire needs `lz3`. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -130,8 +130,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/8m5.md)
 
-- State: The "File exists" fault after a kill is fixed on `main`. Kill test K2 is on `main` too, reviewed twice, with `restart_pair_total.py` to add up runs.
-- Next: Runs of K2 on a FreeBSD and a Rocky VM until the total has 20 kills inside each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
+- State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
+- Next: K1 needs a pod on k3s, K3 a long history (each start took longer than the last), K5 the host. Some K2 runs with the build that gets the key. The first claim hides a timeout of the claim store.
 
 ### rc5: Trim: give back the space of the journal
 

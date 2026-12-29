@@ -201,9 +201,16 @@ func preparedRoomCluster(t *testing.T, bounded int, reserve bool, edits ...func(
 	return e
 }
 
+// awaitAdmission waits until A grants. Three daemons can be READY before each has said to A that
+// its disk holds no earlier data, and until then A refuses every write as Unavailable. A node
+// without the key never says it, so with such a node there is nothing to wait for.
 func (e *evidenceCluster) awaitAdmission(a int) {
 	e.t.Helper()
-	e.await("admission", func() bool { return e.allReady() && len(e.serves[a].node.Replication().SnapshotHolds()) == 0 })
+	says := !slices.ContainsFunc(e.configs[:], func(c Config) bool { return !c.AllOriginSnapshotCheckpoints })
+	e.await("admission", func() bool {
+		r := e.serves[a].node.Replication()
+		return e.allReady() && len(r.SnapshotHolds()) == 0 && (!says || r.FirstWriteWait() == nil)
+	})
 }
 
 func (e *evidenceCluster) assemble(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig) {

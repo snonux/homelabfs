@@ -302,4 +302,4 @@ off. The tests here use a client of their own, not a kernel mount.
   safe side; [what the jail needs](../lab/Restart-pair.md#a-jail-and-its-pool) is not checked before a kill.
 - **Not known:** both memory peaks on FreeBSD. M1 to M8 have a
   [run sheet for a local pair](../lab/Restart-pair.md), run on 2026-12-26: [r2 passed](../lab/results/20261226-restart-pair-r2/README.md).
-  M7 needs k3s. What is due before the key is in the [review](../reviews/20261226-mc5-pair-evidence.md), task `8m5`.
+  M7 needs k3s. K2, kills inside a call, [passed on emulated pairs](../lab/results/20261229-restart-pair-k2/README.md). What is due before the key is in the [review](../reviews/20261226-mc5-pair-evidence.md), task `8m5`.

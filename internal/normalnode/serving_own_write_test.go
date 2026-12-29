@@ -186,8 +186,8 @@ func TestAStoppedMemoryTakesNoOwnWrite(t *testing.T) {
 				if sent.Load() != 0 || len(after.Accepted) != len(before.Accepted) || held != (name != "the fragment") {
 					t.Fatalf("a stopped B sent %d answers, holds the slot %v and has %d acceptances after %d", sent.Load(), held, len(after.Accepted), len(before.Accepted))
 				}
-				if !r.partner().Known().Lost || r.closure().machine.RunsBlocked() == nil {
-					t.Fatalf("B says %+v, and A %v", r.partner().Known(), r.closure().machine.RunsBlocked())
+				if !r.partner().Known().Lost || r.closure().runsBlocked() == nil {
+					t.Fatalf("B says %+v, and A %v", r.partner().Known(), r.closure().runsBlocked())
 				}
 				if held && !b.roles.partners.Holds(b.hash) {
 					t.Fatal("B says that it kept nothing, over a slot of its ordinary role")
