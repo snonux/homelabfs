@@ -99,7 +99,7 @@ func TestLabRestartThreeVMs(t *testing.T) {
 	}()
 	v.on(3, nil, "set -e; cd "+a+"; mkdir d; head -c 10000 /dev/urandom >/run/hfs-kept; dd if=/run/hfs-kept of=d/kept bs=4096 conv=fsync status=none; echo old >d/text; chmod 640 d/text; mv d/text d/name; sync -f d")
 	v.host("cut", 2)
-	_ = <-v.exits[2] // of the ssh
+	<-v.exits[2] //nolint:errcheck // the ssh of a VM that is gone
 	v.daemons[2] = nil
 	v.logged(0, "node C is gone")
 	v.on(3, nil, "nohup sh -c 'cd "+a+" && echo during >d/during && cat d/name d/during >/run/hfs-waited' </dev/null >/run/hfs-waiter 2>&1 & sleep 5; ! test -s /run/hfs-waited")
