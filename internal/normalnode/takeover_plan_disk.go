@@ -48,6 +48,8 @@ type planStream struct {
 // planDisk is what was read. unknown is why there may be more streams than these.
 type planDisk struct {
 	hangs         error // nothing was read, as the disk does not return
+	busy          bool  // or as another look still runs: this one did not begin
+	room          error // why there is no room for a successor; only a look for facts asks
 	unknown       error
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
@@ -215,31 +217,32 @@ func (d *planDisk) frame(s *planStream, raw []byte, ref record.NormalRef, hash r
 }
 
 // planCheckpoint is the current checkpoint of this node's own store, nil if there is none, and
-// an error if it cannot be used. Its baseline is read whole; its claims, which are in artifacts of
-// their own, are not.
+// an error if it cannot be used. Every byte of its baseline is verified, in parts, and its header is
+// read: decoded, the largest one does not fit in the memory of a node. The claims, which are in
+// artifacts of their own, are not looked at.
 func (n *Node) planCheckpoint(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*planCheckpoint, error) {
 	if n.journal == nil {
 		return nil, nil
 	}
-	m, raw, err := closurestore.ReadCurrent(ctx, n.journal, a.Cluster, a.Closure)
+	m, head, err := closurestore.CheckCurrent(ctx, n.journal, a.Cluster, a.Closure, baseline.HeadSize)
 	if err != nil {
 		return nil, fmt.Errorf("the checkpoint store cannot be read: %w", err)
 	}
-	if raw == nil {
+	if head == nil {
 		_, _, resynced, err := receiver.InstalledManifest(ctx, n.journal, a)
 		if err == nil && resynced {
 			err = errors.New("the checkpoint of a resync is here, and a plan does not judge it")
 		}
 		return nil, err
 	}
-	b, err := baseline.Decode(m, raw)
+	nameless, err := baseline.Head(m, head, m.Baseline.Length)
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("the baseline of the checkpoint cannot be read: %w", err)
 	case m.Cut.Slot.Authority != hash:
 		return nil, errors.New("the checkpoint here is of another authority")
 	}
-	return &planCheckpoint{slot: m.Cut.Slot.Serial, nameless: b.NamelessEnd()}, nil
+	return &planCheckpoint{slot: m.Cut.Slot.Serial, nameless: nameless}, nil
 }
 
 // all reports whether every frame of every stream that should be here was read.

@@ -6,6 +6,7 @@ package normalnode
 // blocks: a person sees too much rather than too little.
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -29,21 +30,21 @@ const (
 	BlockNotInS       = takeover.BlockNotInS
 	BlockCopies       = takeover.BlockCopies
 	BlockVolumes      = takeover.BlockVolumes
-	BlockNotInstalled = "NOT_INSTALLED"
-	BlockStopped      = "STOPPED_HERE"
+	BlockNotInstalled = takeover.BlockNotInstalled
+	BlockStopped      = takeover.BlockStopped
 	BlockEmergency    = takeover.BlockEmergency
-	BlockLoss         = "LOSS_HOLD"
+	BlockLoss         = takeover.BlockLoss
 	BlockOwnLaunch    = takeover.BlockOwnLaunch
 	BlockOtherLaunch  = takeover.BlockOtherLaunch
 	BlockPartner      = takeover.BlockPartner
 	BlockDiskHangs    = takeover.BlockDiskHangs
 	BlockDiscovery    = takeover.BlockDiscovery
-	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
-	BlockTransaction  = "TRANSACTION"
-	BlockSnapshots    = "SNAPSHOT_HOLDER"
-	BlockFrontEnd     = "MOUNTED_FRONT_END"
-	BlockSlots        = "TOO_MANY_SLOTS"
-	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
+	BlockNoSlot       = takeover.BlockNoSlot
+	BlockTransaction  = takeover.BlockTransaction
+	BlockSnapshots    = takeover.BlockSnapshots
+	BlockFrontEnd     = takeover.BlockFrontEnd
+	BlockSlots        = takeover.BlockSlots
+	BlockNamelessEnd  = takeover.BlockNamelessEnd
 
 	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
 	BlockEtcdDenied   = takeover.BlockEtcdDenied
@@ -271,9 +272,11 @@ func (f planFacts) diskBlocks(l *planLines) {
 // namelessBlock: the setting under which the old authority wrote has to be known from its own
 // evidence, never from this node's key.
 func (f planFacts) namelessBlock(l *planLines) {
-	switch c := f.disk.checkpoint; {
-	case c == nil && f.disk.checkpointErr != nil:
-		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", f.disk.checkpointErr)
+	switch c, err := f.disk.checkpoint, f.disk.checkpointErr; {
+	case c == nil && f.disk.hangs == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
+		l.add(BlockDiscovery, needsMoreTime, "the checkpoint here was not read: %v", errPlanTime)
+	case c == nil && err != nil:
+		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", err)
 	case c == nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
 	case c.nameless != f.nameless:

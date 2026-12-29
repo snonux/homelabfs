@@ -61,6 +61,7 @@ type asked struct {
 type node struct {
 	facts Facts
 	err   error                            // of its facts
+	look  func(context.Context)            // before it says them, for as long as it takes
 	reply func(participant.Request) any    // nil: it does what it is asked; else an error or a refusal
 	onAsk func(participant.Request)        // before it answers
 	keeps map[transition.Key]answerOfNode  // the first answer to a key
@@ -118,8 +119,14 @@ func (w *world) command() Command {
 }
 
 // facts is what a node says; it has to be a copy, as the test may change it.
-func (w *world) facts(_ context.Context, n record.UUID) (Facts, error) {
+func (w *world) facts(ctx context.Context, n record.UUID) (Facts, error) {
 	w.mu.Lock()
+	if x := w.nodes[n]; x != nil && x.look != nil {
+		look := x.look
+		w.mu.Unlock()
+		look(ctx)
+		w.mu.Lock()
+	}
 	defer w.mu.Unlock()
 	x := w.nodes[n]
 	if x == nil {
@@ -324,6 +331,7 @@ type seat struct {
 	emergency error
 	looks     int // how often it was asked for one
 	atLook    int // when there is one, 0 for never
+	hangs     func(context.Context)
 }
 
 func newDisk(t *testing.T, seed uint64, data, names vfs.LossMode) *vfstest.Cut {
@@ -348,7 +356,11 @@ func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 		w.t.Fatal(err)
 	}
 	s.Controller, err = New(Config{Facts: w.facts, Etcd: s.client, Attempts: attempts, Asks: s.asks, Clock: s.clock,
-		Emergency: func(context.Context) error {
+		Emergency: func(ctx context.Context) error {
+			if s.hangs != nil {
+				s.hangs(ctx)
+				return nil // it may be one that was left behind: it counts nowhere
+			}
 			if s.looks++; s.looks == s.atLook {
 				s.emergency = errors.New("a fork")
 			}

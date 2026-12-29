@@ -1,0 +1,177 @@
+package takeover
+
+// What a node says for D1 and D5 (docs/spec/Takeover/13-building-the-messages.md, "9c. What a node
+// says"): the limits of it, its form on a takeover session, and what a controller takes from another node.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+)
+
+// What a node can name against a takeover when it looks at itself, beside those that a controller finds too.
+const (
+	BlockNotInstalled = "NOT_INSTALLED"
+	BlockStopped      = "STOPPED_HERE"
+	BlockLoss         = "LOSS_HOLD"
+	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
+	BlockTransaction  = "TRANSACTION"
+	BlockSnapshots    = "SNAPSHOT_HOLDER"
+	BlockFrontEnd     = "MOUNTED_FRONT_END"
+	BlockSlots        = "TOO_MANY_SLOTS"
+	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
+
+	// Of the facts alone.
+	BlockAnswerUnread = "ANSWER_UNREADABLE"
+	BlockAnswers      = "TOO_MANY_ANSWERED"
+	BlockMore         = "MORE_BLOCKS"
+	BlockUnknown      = "UNKNOWN_BLOCK"
+)
+
+// ofANode are the names that a node may give. A name that is not here can be of a later build, or be made
+// up: it blocks all the same, and is not shown as something that this build knows.
+var ofANode = map[string]bool{
+	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockTransaction: true, BlockSnapshots: true,
+	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true,
+	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
+	BlockAnswerUnread: true, BlockAnswers: true, BlockMore: true,
+}
+
+// planThere is the Needs of a block that came without one: what helps is known at the node itself.
+const planThere = "make a takeover-plan at that node: it says what helps there. " + RestartCost
+
+// bounded has only known names, plain text, and no more than a message takes. What is left out is a block.
+func (f Facts) bounded() Facts {
+	f.Answered = slices.Clone(f.Answered)
+	slices.SortFunc(f.Answered, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	f.Answered = slices.Compact(f.Answered)
+	blocks := lines{}
+	if n := len(f.Answered); n > record.MaxFactsAnswered {
+		f.Answered = f.Answered[:record.MaxFactsAnswered]
+		blocks.add(BlockAnswers, "", "the node gave answers to %d attempts, and %d can be compared with etcd", n, record.MaxFactsAnswered)
+	}
+	for _, b := range f.Blocks {
+		if !ofANode[b.Name] {
+			b = Line{Name: BlockUnknown, Reason: b.Name + ": " + b.Reason}
+		}
+		blocks = append(blocks, b)
+	}
+	if n := len(blocks); n > record.MaxFactsBlocks {
+		blocks = blocks[:record.MaxFactsBlocks-1]
+		blocks.add(BlockMore, "", "%d more things stand against it at the node", n-len(blocks))
+	}
+	for i, b := range blocks {
+		blocks[i].Reason = reasonText(b.Reason)
+		if b.Needs == "" {
+			blocks[i].Needs = planThere
+		}
+	}
+	f.Blocks = blocks
+	return f
+}
+
+// Message is f as the answer to ask. What does not fit is no answer with a part of it.
+func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
+	f = f.bounded()
+	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered}
+	if f.Authority.Cluster != (record.UUID{}) {
+		raw, err := record.EncodeNormalAuthority(f.Authority)
+		if err == nil && len(raw) > record.MaxFactsAuthority {
+			err = fmt.Errorf("the authority has %d bytes, and a message takes %d", len(raw), record.MaxFactsAuthority)
+		}
+		if err != nil {
+			return NotSaid(ask, f.By, err)
+		}
+		m.Authority = raw
+	}
+	if f.Registry == 0 {
+		return NotSaid(ask, f.By, errors.New("the node does not know the revision of its registry"))
+	}
+	m.Members = append(m.Members, f.Members[:min(len(f.Members), 64)]...) // more than one is a block, however many
+	slices.SortFunc(m.Members, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	for _, b := range f.Blocks {
+		m.Blocks = append(m.Blocks, record.FactsBlock{Name: b.Name, Reason: b.Reason})
+	}
+	return m
+}
+
+// NotSaid is the answer of a node that could not look, or cannot say what it saw.
+func NotSaid(ask record.UUID, by record.Launch, why error) record.TakeoverFacts {
+	return record.TakeoverFacts{Ask: ask, State: record.FactsNotSaid, By: by, Detail: reasonText(why.Error())}
+}
+
+// factsOf is what a controller takes from an answer that belongs to its question.
+func factsOf(m record.TakeoverFacts) (Facts, error) {
+	switch m.State {
+	case record.FactsTold:
+	case record.FactsBusy:
+		return Facts{}, errors.New("a look at that node still runs, and it makes no second one beside it")
+	case record.FactsRefused:
+		return Facts{}, errors.New("that node does not take this one for a node of its authority")
+	default:
+		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
+	}
+	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered}
+	if len(m.Authority) > 0 {
+		var err error
+		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {
+			return Facts{}, err
+		}
+	}
+	for _, b := range m.Blocks {
+		f.Blocks = append(f.Blocks, Line{Name: b.Name, Reason: b.Reason})
+	}
+	return f.bounded(), nil
+}
+
+// Question is one question to another node. Authority and Closure are what the asker runs under.
+type Question struct {
+	ID        record.UUID // of this question
+	Node      record.UUID
+	Authority record.Hash
+	Closure   record.UUID
+	Dial      func(context.Context, record.UUID) (participant.Ends, participant.Carrier, error)
+}
+
+// Facts asks once, on a session of its own. Every error is a wait: the node said nothing of itself.
+func (q Question) Facts(ctx context.Context) (Facts, error) {
+	e, c, err := q.Dial(ctx, q.Node)
+	if err != nil {
+		return Facts{}, err
+	}
+	defer func() { _ = c.Close() }() // the answer is there or not, whatever the close says
+	if e.Peer.Node != q.Node {
+		return Facts{}, fmt.Errorf("the session is with node %s", e.Peer.Node)
+	}
+	asked := record.TakeoverQuestion{Ask: q.ID}
+	if err := c.Send(ctx, q.Authority, q.Closure, asked); err != nil {
+		return Facts{}, err
+	}
+	m, err := c.Receive(ctx)
+	if err != nil {
+		return Facts{}, ended(ctx, c, err)
+	}
+	h := record.ControlHeader{Authority: q.Authority, Closure: q.Closure, Session: e.Session, Sender: e.Self, Receiver: e.Peer}
+	answer, err := record.CheckFacts(record.NormalControl{Header: h, Payload: asked}, m)
+	if err != nil {
+		return Facts{}, err
+	}
+	return factsOf(answer)
+}
+
+// ended names what a build without the question does with it: it ends the session, and has no words for it.
+func ended(ctx context.Context, c participant.Carrier, err error) error {
+	select {
+	case <-c.Done():
+		if ctx.Err() == nil {
+			return fmt.Errorf("it ended the session at the question; a build that does not know the question does that, and so does a break of the network: %w", err)
+		}
+	default:
+	}
+	return err
+}

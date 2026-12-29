@@ -197,7 +197,7 @@ func StepDetail(err error) string {
 	return out.String()
 }
 
-// StepControl reports whether payload is one of kinds 49 to 51.
+// StepControl reports whether payload is one of kinds 49 to 53, those of a takeover session.
 func StepControl(payload any) bool { return stepControlKind(payload) != 0 }
 
 func stepPayload(kind uint16) any {
@@ -208,6 +208,10 @@ func stepPayload(kind uint16) any {
 		return StepAnswer{}
 	case ControlStepRefusalKind:
 		return StepRefusal{}
+	case ControlTakeoverQuestionKind:
+		return TakeoverQuestion{}
+	case ControlTakeoverFactsKind:
+		return TakeoverFacts{}
 	}
 	return nil
 }
@@ -220,14 +224,19 @@ func stepControlKind(payload any) uint16 {
 		return ControlStepAnswerKind
 	case StepRefusal:
 		return ControlStepRefusalKind
+	case TakeoverQuestion:
+		return ControlTakeoverQuestionKind
+	case TakeoverFacts:
+		return ControlTakeoverFactsKind
 	}
 	return 0
 }
 
-// inStepField puts the name of the field before an error in one of the three bodies.
+// inStepField puts the name of the field before an error in one of the bodies.
 func inStepField(t reflect.Type, field string, err error) error {
 	switch t {
-	case reflect.TypeFor[StepAsk](), reflect.TypeFor[StepClose](), reflect.TypeFor[StepAnswer](), reflect.TypeFor[StepRefusal]():
+	case reflect.TypeFor[StepAsk](), reflect.TypeFor[StepClose](), reflect.TypeFor[StepAnswer](), reflect.TypeFor[StepRefusal](),
+		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock]():
 		if e, ok := err.(*Error); ok {
 			return &Error{e.Kind, t.Name() + "." + field + ": " + e.Detail}
 		}
@@ -244,7 +253,7 @@ func checkStepSize(kind uint16, body int) error {
 	return nil
 }
 
-// validateStep checks the fields of the three bodies, each refusal with the field's name.
+// validateStep checks the fields of the bodies, each refusal with the field's name.
 func validateStep(value any) (err error, ok bool) {
 	switch v := value.(type) {
 	case StepAsk:
@@ -261,6 +270,8 @@ func validateStep(value any) (err error, ok bool) {
 		return nil, true
 	case StepRefusal:
 		return validateStepRefusal(v), true
+	case TakeoverFacts:
+		return validateFacts(v), true
 	}
 	return nil, false
 }

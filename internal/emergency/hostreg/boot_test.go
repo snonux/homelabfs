@@ -194,7 +194,7 @@ func TestBootAuthorizerDeniesOutsideNormalMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Barred(); !errors.Is(err, gate.ErrDenied) {
+	if err := b.Barred(); !errors.Is(err, gate.ErrDenied) || errors.Is(err, gate.ErrInEmergency) {
 		t.Fatalf("no policy yet: %v", err)
 	}
 	n := a.(transport.Negotiator)
