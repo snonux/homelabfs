@@ -100,8 +100,9 @@ every 10 s, up to 10 s, three failures. The mount's line is printed: `hard,timeo
 
 **K01-probe-gap** (M7 of [the steps on Rocky](../../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill)). Before: the same pod.
 1. SIGKILL the daemon, and SIGSTOP the new one before it serves, so that nobody answers until the supervisor's 120 s are over and SIGKILL has ended it 30 s later. 2. SIGHUP the supervisor. 3. Delete the pod.
-- Expect after 1: the supervisor ends the held daemon and refuses, `killed.json` says `refused`, and a read gets an I/O error and no other. kubelet sees the probe fail, ends the container and starts it again; when is recorded. The mount stays.
-- Expect after 2: the same pod is well again by itself, on the same mount, `s` and `g`; each line confirmed before the kill is there.
+- Expect after 1: the supervisor ends the held daemon and refuses, `killed.json` says `refused`, and a read gets an I/O error and no other. kubelet sees the probe fail and ends the container; when is recorded. It
+  cannot start it again while the volume answers I/O errors, because the runtime looks at the mount first; no other error keeps it from that. The mount stays.
+- Expect after 2: the same pod is well again by itself, on the same mount, `s` and `g`, once kubelet's waiting time (up to 5 minutes) is over; each line confirmed before the kill is there.
 - Expect after 3: the pod ends without force; no mount and no program that waits in the kernel stays; the claim is free.
 - For both: `kernel.hung_task_panic` is 0, the worker does not boot, and its kernel log, kept whole between two marks, has no fault. Tasks that it calls blocked are listed.
   A lockup or stall of the emulated CPU without NFS in its trace makes the case `UNTESTED`.

@@ -4,6 +4,7 @@ supervisor (nfs_restart_after_kill). Two cases of docs/design/Canary-plan/10-csi
 The key is on only in the config of rwo-a at csi-h1 and only during the case. A case that fails
 leaves it as it is, like everything else; csi_vms.py tidy takes it away.
 """
+import calendar
 import json
 import re
 import time
@@ -107,13 +108,29 @@ def waiting(c):
 
 # --- the pod ---
 
+def events(c, uid):
+    return json.loads(c.lab.kubectl('-n', c.lab.state['namespace'], 'get', 'events', '-o', 'json', '--field-selector', f'involvedObject.uid={uid}'))['items']
+
+
 def kubelet_said(c, uid):
     """What kubelet reported for the pod: {reason: count}."""
-    events = json.loads(c.lab.kubectl('-n', c.lab.state['namespace'], 'get', 'events', '-o', 'json', '--field-selector', f'involvedObject.uid={uid}'))
     out = {}
-    for e in events['items']:
+    for e in events(c, uid):
         out[e['reason']] = out.get(e['reason'], 0) + ((e.get('series') or {}).get('count') or e.get('count') or 1)
     return out
+
+
+def story(c, uid, since):
+    """What kubelet reported after the kill, each with the seconds from it to the first and the last time."""
+    def after(at):
+        return calendar.timegm(time.strptime(at, '%Y-%m-%dT%H:%M:%SZ')) - since if at else None
+    all_ = sorted((after(e.get('firstTimestamp')) or 0, after(e.get('lastTimestamp')), e['reason'], e.get('count') or 1) for e in events(c, uid))
+    return ', '.join(f'{what} {n} times from {first} s to {last} s' for first, last, what, n in all_ if last is not None and last >= 0)
+
+
+def cannot_start(c, uid):
+    """Why kubelet could not make the next container."""
+    return [e['message'] for e in events(c, uid) if e['reason'] == 'Failed']
 
 
 def restarts(c):
@@ -273,7 +290,7 @@ def probe_gap(c):
     host = host_of(W1)
     uid, before, boot = begin(c)
     seen, size, old = len(c.lab.supervisor(host, c.rwo_a)), c.lab.log_size(host, c.rwo_a), c.lab.daemon(host, c.rwo_a)
-    began = time.monotonic()
+    began, from_ = time.monotonic(), clock(c)
     held = hold_new(c, old, seen)
     c.step(f'the daemon was killed, and the new one ({held}) is stopped before it serves')
     confirmed = first_confirmed(c, uid)
@@ -288,10 +305,13 @@ def probe_gap(c):
     said = until('a read has an answer', lambda: c.lab.ssh(W1, f'timeout 200 dd if={target}/data/probe-{uid} of=/dev/null bs=4096 count=1 iflag=direct 2>&1; echo "exit $?"', timeout=240), 600)
     c.want('the volume answers an I/O error', IO.search(said) and 'exit 0' not in said, said.strip())
     until('kubelet ended the container', lambda: kubelet_said(c, uid).get('Killing'), 400)
-    until('kubelet started it again', lambda: restarts(c) >= 1, 600)
-    told = kubelet_said(c, uid)
+    # A container whose volume answers an I/O error cannot even be made: the runtime looks at the mount first.
+    until('kubelet tried to start it again', lambda: restarts(c) >= 1 or cannot_start(c, uid), 600)
+    why, told = cannot_start(c, uid), kubelet_said(c, uid)
+    c.want('nothing but the I/O error keeps the container from starting', all(IO.search(x) for x in why), [x[-200:] for x in why if not IO.search(x)][:2] or f'{len(why)} reasons, container started again {restarts(c)} times: {why[-1][-120:] if why else ""}')
     c.want('kubelet saw the probe fail and ended the container', told.get('Unhealthy') and told.get('Killing'), told)
     failed = [x for x in pods.written(c.lab.pod_log(W1, uid))[1]]
+    c.step(f'kubelet, in seconds after the kill: {story(c, uid, from_)}')
     c.want('the pod got no other error than I/O errors', all(IO.search(x) for x in failed), [x for x in failed if not IO.search(x)][:3] or f'{len(failed)} failed lines')
     c.want('the mounts stay', sorted((m['id'], m['device'], m['target']) for m in c.lab.mounts(W1, c.rwo_a)) == before['mounts'])
     c.want('nobody started a daemon', c.supervisor_states(W1, c.rwo_a)[-1] == 'refusing')
@@ -299,7 +319,7 @@ def probe_gap(c):
     c.step('SIGHUP: a new daemon serves')
     well_again(c, uid, 0)
     c.want('it is the same pod', c.lab.pod(POD)['metadata']['uid'] == uid, kubelet_said(c, uid))
-    c.step(f'the container was started again {restarts(c)} times in all')
+    c.step(f'the container was started again {restarts(c)} times in all; kubelet, in seconds after the kill: {story(c, uid, from_)}')
     c.same('after the gap', W1, c.rwo_a, before)
     begins_with(c, uid, confirmed)
     finish(c, uid, boot)

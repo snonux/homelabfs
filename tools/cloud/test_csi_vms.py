@@ -769,6 +769,12 @@ class Probe(Offline):
         for silent in ([], ok[:2], ok + ['ERR 6']):
             self.assertRaises(self.failureException, self.well, silent)
 
+    def test_the_story_of_a_pod(self):
+        found = [{'reason': 'Started', 'firstTimestamp': '1970-01-01T00:01:00Z', 'lastTimestamp': '1970-01-01T00:01:00Z'},
+                 {'reason': 'Unhealthy', 'count': 2, 'firstTimestamp': '1970-01-01T00:01:50Z', 'lastTimestamp': '1970-01-01T00:02:00Z'}, {'reason': 'Odd', 'eventTime': 'x'}]
+        with mock.patch.object(probe, 'events', return_value=found):
+            self.assertEqual(probe.story(self.c, 'u', 100), 'Unhealthy 2 times from 10 s to 20 s')
+
     def test_the_probes_of_a_container(self):
         with mock.patch.object(pods, 'execute', return_value=mock.Mock(stdout='begin 5\ngood 6\nbegin 15\nbegin 25\ngood 26\n')):
             self.assertEqual(probe.probed(self.c), [(5, 6), (15, None), (25, 26)])
