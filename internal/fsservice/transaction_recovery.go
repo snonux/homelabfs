@@ -39,6 +39,11 @@ type TransactionRecovery struct {
 	Limits   storage.Limits
 	MaxBytes int64
 	Retain   func(context.Context, []origintxn.Equivalent) error
+	// Accept, if set, looks at the finished history before Retain is asked. Its error ends
+	// the recovery with nothing kept. Whatever can still refuse the history belongs here: a
+	// record of a place says that a recovery ended there, and one of a recovery that was
+	// refused would stand against every later one, also over better evidence.
+	Accept func(*TransactionHistory) error
 	// Offered contains the 5c base prepared for the immediate successor of the
 	// checkpoint's authority. Its position names that authority. Its receipts cover
 	// the exact operations projected into that successor's epoch (B1).
@@ -113,6 +118,11 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	}
 	if err := h.replayEffects(ctx, in, effects[at:], successorReplay); err != nil {
 		return nil, err
+	}
+	if in.Accept != nil {
+		if err := in.Accept(h); err != nil {
+			return nil, err
+		}
 	}
 	if kept := recovered.Volatile(); len(kept) > 0 {
 		if in.Retain == nil {

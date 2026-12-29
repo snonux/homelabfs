@@ -47,17 +47,20 @@ type Quiesce struct {
 
 // Quiesced is A's acknowledgement: its issued frontier, one selected cut per
 // closure member (the boundary b once every old slot is published) and the
-// origin of an unpublished outside-origin head slot, if any.
+// origin of an unpublished outside-origin head slot, if any. It exists only
+// once no slot of A's own is open: see settled.
 type Quiesced struct {
 	IssuedThrough uint64
 	Boundary      []record.NormalCut
 	Head          *record.UUID
 }
 
-// OriginClose is I7 at W, the origin of the unpublished head slot.
+// OriginClose is I7 at W, the origin of the unpublished head slot. The cuts of
+// its answer reach IssuedThrough, the issued frontier of A's I6 answer.
 type OriginClose struct {
-	Attempt record.UUID
-	Origin  record.UUID
+	Attempt       record.UUID
+	Origin        record.UUID
+	IssuedThrough uint64
 }
 
 // ReadinessRequest is P2 at D: the kind-29 record through the boundary cut of
@@ -142,8 +145,8 @@ func operationFor(k transition.Key) record.UUID {
 // Gate is A's placement quiesce gate. I6 closes it for an attempt; only the
 // V1 of the attempt holding it reopens it. An attempt with a higher reserved
 // epoch adopts a closed gate (supersession); a lower or equal one is refused.
-// Gate is in memory only: it does not survive a restart of A, and a wiring
-// that needs the closed gate across A's restart must persist and reload it.
+// Gate is in memory only and need not survive a restart of A: the authority
+// names A's launch, so a restarted A grants nothing (Takeover, part 17).
 type Gate struct {
 	closed, served bool
 	holder         record.UUID
@@ -178,4 +181,24 @@ func (g *Gate) Open(attempt record.UUID) error {
 	}
 	g.closed, g.served = false, true
 	return nil
+}
+
+// settled reports that A (node a) has no slot of its own open: the cuts reach
+// the issued frontier, but for at most one head slot, which is then named with
+// another origin and is I7's work.
+func (q Quiesced) settled(a record.UUID) bool {
+	top := highest(q.Boundary)
+	if q.Head == nil {
+		return top == q.IssuedThrough
+	}
+	return *q.Head != a && top <= q.IssuedThrough && q.IssuedThrough-top <= 1
+}
+
+// highest is the highest serial over the cuts of all member volumes.
+func highest(cuts []record.NormalCut) uint64 {
+	var out uint64
+	for _, c := range cuts {
+		out = max(out, c.Selected.Slot.Serial)
+	}
+	return out
 }

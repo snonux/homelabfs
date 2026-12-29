@@ -256,6 +256,9 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 	if !gated(c) {
 		return s.nfs(ctx, c)
 	}
+	if s.c.Relay != nil {
+		return s.relay(ctx, c)
+	}
 	if s.c.ObjectMode {
 		return s.objectCall(ctx, c)
 	}
