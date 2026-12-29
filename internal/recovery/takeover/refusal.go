@@ -80,6 +80,12 @@ var (
 	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
 )
 
+// RestartCost is said wherever somebody could think of a restart, or could need one.
+const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
+
+// noRaise is the short form of participant.WayOut.
+const noRaise = "raise nothing and stop no guest: there is no safe way yet to raise a registry (docs/spec/Takeover/12-participant-messages.md, What is missing for a raised registry). " + RestartCost
+
 type lines []Line
 
 func (l *lines) add(name, needs, reason string, args ...any) {

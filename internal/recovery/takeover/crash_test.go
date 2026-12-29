@@ -99,6 +99,60 @@ func TestTheControllerEndsAtEveryWrite(t *testing.T) {
 	}
 }
 
+// The same at B. Its launch had the RAM of the old authority, so nothing goes on after it: at both nodes a
+// command is refused by that name, wherever the process ended, and nobody is asked any more.
+func TestAControllerAtBEndsAtEveryWrite(t *testing.T) {
+	for _, power := range []bool{false, true} {
+		points, begun := 0, 0
+		for at := 0; ; at++ {
+			w := newWorld(t)
+			disk := newDisk(t, uint64(at+1), vfs.Tear, vfs.Random)
+			s := w.sit(launch(nodeB, lifeB), disk)
+			disk.Left, disk.Part = at, 1
+			a, err := s.Start(t.Context(), w.command())
+			if err == nil {
+				_, err = a.Run(t.Context())
+			}
+			if disk.Hit != (err != nil) {
+				t.Fatalf("at %d: %v", at, err)
+			}
+			if !disk.Hit {
+				break
+			}
+			points++
+			disk.Left = -1
+			_ = s.asks.Close()
+			if power {
+				disk.Crash()
+			}
+			w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
+			next, asks, cmd := w.sit(launch(nodeB, 90), disk), len(w.asked), w.command()
+			last, ok, err := next.Last(t.Context(), id(volume))
+			if err != nil || ok && last.String() != "NEEDS_OPERATOR(controller-restarted)" || a != nil && !ok {
+				t.Fatalf("at %d: %v %v %v", at, last, ok, err)
+			}
+			if ok {
+				begun++
+				cmd.Supersedes = []record.UUID{last.Attempt}
+			}
+			if _, err := next.Start(t.Context(), cmd); !slices.Equal(names(err), []string{BlockOwnLaunch}) {
+				t.Fatalf("at %d, at B: %v", at, err)
+			}
+			cmd.NodesGone = []record.UUID{id(nodeB)}
+			if _, err := w.atC().Start(t.Context(), cmd); !slices.Contains(names(err), BlockOtherLaunch) {
+				t.Fatalf("at %d, at C: %v", at, err)
+			}
+			if len(w.asked) != asks {
+				t.Fatalf("at %d: somebody was asked after the restart", at)
+			}
+			_ = next.asks.Close()
+		}
+		if points < 40 || begun < 30 {
+			t.Fatalf("only %d writes, %d of them of an attempt", points, begun)
+		}
+	}
+}
+
 // One write fails and the process lives. It reads both logs again and goes on with the same attempt,
 // with one reservation and the same requests.
 func TestOneWriteFails(t *testing.T) {

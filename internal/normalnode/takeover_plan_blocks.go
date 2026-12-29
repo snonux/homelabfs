@@ -121,10 +121,10 @@ func (f planFacts) nodeBlocks(l *planLines) {
 		l.add(BlockLoss, "follow the loss record; a takeover does not go on from an authority that it retired", "a loss record retired the authority")
 	}
 	if f.snapshots {
-		l.add(BlockSnapshots, "end the snapshots and run without the snapshot barrier", "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
+		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
 	}
 	if f.o.FrontEnd {
-		l.add(BlockFrontEnd, "unmount and stop the FUSE or NFS front end of the volume", "this node serves a mounted front end, and nothing closes one in a takeover yet")
+		l.add(BlockFrontEnd, "unmount the volume. A front end that is part of the daemon goes only with a restart, and then there is no way today. "+takeover.RestartCost, "this node serves a mounted front end, and nothing closes one in a takeover yet")
 	}
 }
 
@@ -277,6 +277,6 @@ func (f planFacts) namelessBlock(l *planLines) {
 	case c == nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
 	case c.nameless != f.nameless:
-		l.add(BlockNamelessEnd, "set the key of this node as the old authority had it, and restart it", "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
+		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
 	}
 }

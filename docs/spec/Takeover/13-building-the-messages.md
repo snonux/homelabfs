@@ -95,7 +95,10 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 8. **`D3` and `D4`** go to the two nodes of the pair, the own one without a session. A is not asked. Another launch at one of them breaks the pair: `NEEDS_OPERATOR(other-launch:<node>)`.
 9. **`D5` looks again** and compares volumes, predecessors, pair, activation, grant and policy with `D1`, and the reservation with `D2`. A difference ends the attempt. A node that is stopped is no block then: this attempt stopped it.
 10. **After `D5` it stops.** `WAITING(close-not-built)` is all that it says, and no INTENT of `C1` is written.
-11. **After a restart** no attempt goes on: `NEEDS_OPERATOR(controller-restarted)`. The way on is a new command that names the old attempt.
+11. **After a restart** no attempt goes on: `NEEDS_OPERATOR(controller-restarted)`. What is left depends on the node.
+    - **It was B: there is no way on, at no node.** Only that launch had the RAM of the old authority. A command is `OWN_LAUNCH_OVER` at B and `OTHER_LAUNCH_OVER` at C, and the nodes that stopped stay stopped. The first version has nothing for it.
+    - **It was C:** a new command at C that names the old attempt comes to `D5`. But the old launch of C may have rights under the old authority too, so `C4` needs an exclusion of its own for it. The *found* record of the old attempt (9a) has that launch, as the controller; if `D1` did not come so far, the header in the attempt log has it. `C4` has to read it there.
+    - So a command is better given at C, and no refusal advises a restart.
 12. **A write that fails, or a caller that leaves, only interrupts.** The next call reads both logs again from the disk and goes on with the same attempt, the same reservation and the same requests. `D2` is never made a second time once its record was read.
 
 ### 9c to 9f, not built

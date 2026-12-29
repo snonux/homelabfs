@@ -80,7 +80,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.node(cmd, f)
 	}
 	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {
-		l.add(BlockRegistry, "bring the registry files of both nodes to one revision and restart them", "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
+		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
 	if err := c.cfg.Emergency(ctx); err != nil {
 		l.add(BlockEmergency, "end the emergency first", "%v", err)
@@ -121,7 +121,7 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
 	}
 	if f.By != self {
-		l.add(BlockOwnLaunch, "restart this node", "the facts of this node are of launch %s, and it runs as %s", f.By.Incarnation, self.Incarnation)
+		l.add(BlockOwnLaunch, "a person: this is a fault in the daemon. "+RestartCost, "the facts of this node are of launch %s, and it runs as %s", f.By.Incarnation, self.Incarnation)
 	}
 	if len(*l) > 0 {
 		return other, false
@@ -155,7 +155,7 @@ func (l *lines) node(cmd Command, f Facts) {
 		*l = append(*l, b)
 	}
 	if hash, err := record.NormalAuthorityHash(f.Authority); err != nil || hash != cmd.Authority {
-		l.add(BlockAuthority, "bring both nodes under one authority first", "node %s runs under authority %x (%v)", at, hash[:], err)
+		l.add(BlockAuthority, "none yet: nothing hands an authority to a node that missed it", "node %s runs under authority %x (%v)", at, hash[:], err)
 	}
 	switch {
 	case slices.Equal(f.Members, []record.UUID{cmd.Volume}):
@@ -165,7 +165,7 @@ func (l *lines) node(cmd Command, f Facts) {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
 	}
 	if !f.Room {
-		l.add(BlockRoom, "a person: look which stored successors can go", "node %s has no room for one more successor authority", at)
+		l.add(BlockRoom, "a person: one can go only if etcd does not name it and no attempt goes on that may still activate it", "node %s has no room for one more successor authority", at)
 	}
 }
 
@@ -173,7 +173,7 @@ func (l *lines) node(cmd Command, f Facts) {
 func (c *Controller) kept(ctx context.Context, l *lines, s seen) error {
 	f, err := c.cfg.Asks.Highest(ctx, []record.UUID{s.volume()})
 	if err == nil && f.Revision > c.cfg.Ask.Revision {
-		l.add(BlockKept, "raise the registry of both nodes to that revision and restart them", "node %s keeps a promise of registry revision %d, and this node has %d", f.Node, f.Revision, c.cfg.Ask.Revision)
+		l.add(BlockKept, noRaise, "node %s keeps a promise of registry revision %d, and this node has %d", f.Node, f.Revision, c.cfg.Ask.Revision)
 	}
 	return err
 }
@@ -181,7 +181,7 @@ func (c *Controller) kept(ctx context.Context, l *lines, s seen) error {
 // restored finds the traces of an etcd that was set back (F12): counters that somebody has already,
 // and attempts that were reserved once and are not there. Nothing in transitions/ is ever deleted.
 func (c *Controller) restored(ctx context.Context, l *lines, s seen, nodes ...Facts) error {
-	const needs = "a person: etcd was restored from an old copy, so nothing that it gives can be trusted"
+	const needs = "a person, and there is no way out yet: etcd was restored from an old copy, so nothing that it gives can be trusted"
 	epoch, term := s.etcd.Next(s.volume())
 	above := func(who string, e, t uint64) {
 		if s.etcd.Policy != nil && (epoch <= e || term <= t) {
@@ -235,7 +235,7 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 	if r := s.etcd.Reservation; r != nil {
 		take(r.Reservation.Attempt, "in etcd")
 		if alive[r.Reservation.Attempt] {
-			c.controllerOf(ctx, l, cmd, r.Reservation.Attempt, there)
+			c.controllerOf(ctx, l, *s, cmd, r.Reservation.Attempt, there)
 		}
 	}
 	owner, ok, err := c.cfg.Attempts.Owner(ctx, s.volume())
@@ -252,11 +252,11 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 }
 
 // controllerOf is about the node whose attempt has the volume. This one runs no other command now.
-func (c *Controller) controllerOf(ctx context.Context, l *lines, cmd Command, id record.UUID, there Facts) {
+func (c *Controller) controllerOf(ctx context.Context, l *lines, s seen, cmd Command, id record.UUID, there Facts) {
 	rec, err := c.cfg.Etcd.GetAttempt(ctx, id)
 	if err != nil {
 		if errors.Is(err, coord.ErrNotFound) {
-			l.add(BlockRestored, "a person: etcd lost a record", "attempt %s has the volume, and etcd does not have it", id)
+			l.add(BlockRestored, "a person, and there is no way out yet: etcd lost a record", "attempt %s has the volume, and etcd does not have it", id)
 			return
 		}
 		l.unread(err)
@@ -265,10 +265,18 @@ func (c *Controller) controllerOf(ctx context.Context, l *lines, cmd Command, id
 	switch owner := record.Launch(rec.Attempt.Controller); {
 	case owner.Node == c.self().Node:
 	case owner == there.By:
-		l.add(BlockControllerUp, "give the command on that node, or stop its daemon", "attempt %s is of node %s, and exactly that launch answers", id, owner.Node)
+		l.add(BlockControllerUp, controllerUp(s, owner), "attempt %s is of node %s, and exactly that launch answers", id, owner.Node)
 	case !slices.Contains(cmd.NodesGone, owner.Node):
 		l.add(BlockOtherNode, "find out that no controller runs there, and say so with the command", "attempt %s is of node %s, launch %s", id, owner.Node, owner.Incarnation)
 	}
+}
+
+// controllerUp is what a person can do while the launch lives that has the attempt.
+func controllerUp(s seen, owner record.Launch) string {
+	if owner == s.authority.OwnerPartner {
+		return "give the command on that node, naming the attempt; that is the only way. It is B. " + RestartCost
+	}
+	return "give the command on that node, naming the attempt. " + RestartCost
 }
 
 func sortedKeys(m map[record.UUID]int64) []record.UUID {

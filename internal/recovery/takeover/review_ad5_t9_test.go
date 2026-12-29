@@ -100,9 +100,8 @@ func TestReviewT9ShowsAnEndHidesTheStoppedNodes(t *testing.T) {
 	}
 }
 
-// Finding 2. Rule 11 of 9b: "the way on is a new command that names the old attempt". For a controller at B there is
-// none, at no node.
-func TestReviewT9ShowsNoWayOnAfterARestartOfB(t *testing.T) {
+// Finding 13, cured by the text of rule 11: after a restart of B there is no way on, at no node, and each node says so by name.
+func TestReviewT9NoWayOnAfterARestartOfB(t *testing.T) {
 	w := newWorld(t)
 	s := w.atB()
 	a := s.start(w.command())
@@ -114,15 +113,15 @@ func TestReviewT9ShowsNoWayOnAfterARestartOfB(t *testing.T) {
 		t.Fatal(last, ok, err)
 	}
 	if _, err := next.Start(t.Context(), naming(w, nil, a.ID())); !slices.Contains(names(err), BlockOwnLaunch) {
-		t.Fatalf("the finding is gone at B: %v", err)
+		t.Fatalf("at B: %v", err)
 	}
 	if _, err := w.atC().Start(t.Context(), naming(w, []record.UUID{id(nodeB)}, a.ID())); !slices.Contains(names(err), BlockOtherLaunch) {
-		t.Fatalf("the finding is gone at C: %v", err)
+		t.Fatalf("at C: %v", err)
 	}
 }
 
-// Finding 3. Who follows the advice of CONTROLLER_LIVES at C stops the only launch that has the RAM of the authority.
-func TestReviewT9ShowsTheAdviceEndsTheTakeover(t *testing.T) {
+// Finding 12, cured. At C the refusal CONTROLLER_LIVES says what a stop of B's daemon costs, as after it there is no takeover.
+func TestReviewT9TheAdviceKeepsTheLaunchOfB(t *testing.T) {
 	w := newWorld(t)
 	b := w.atB()
 	a := b.start(w.command())
@@ -130,9 +129,11 @@ func TestReviewT9ShowsTheAdviceEndsTheTakeover(t *testing.T) {
 	c := w.atC()
 	cmd := naming(w, []record.UUID{id(nodeB)}, a.ID())
 	_, err := c.Start(t.Context(), cmd)
-	if needs := w.needs(err, BlockControllerUp); !strings.Contains(needs, "stop its daemon") {
-		t.Fatalf("the finding is gone: %s", needs)
+	if needs := w.needs(err, BlockControllerUp); !strings.HasPrefix(needs, "give the command on that node") || !strings.Contains(needs, "It is B. Do not stop or restart") {
+		t.Fatal(needs)
 	}
+	// What the advice says works, and what it warns of is so.
+	b.again("the command on that node")
 	w.nodes[id(nodeB)].err = errors.New("its daemon was stopped")
 	if _, err := c.Start(t.Context(), cmd); !slices.Contains(names(err), BlockPartner) {
 		t.Fatal(err)
@@ -144,9 +145,9 @@ func TestReviewT9ShowsTheAdviceEndsTheTakeover(t *testing.T) {
 	}
 }
 
-// Finding 3 too. participant.WayOut says of a kept registry revision: raise nothing yet, there is no safe way today, and do not
-// restart the daemons. The controller says the opposite for the same refusal.
-func TestReviewT9ShowsTheAdviceForAKeptRevision(t *testing.T) {
+// Finding 12 too, cured. participant.WayOut says of a kept registry revision: raise nothing yet, there is no safe way today, and do not
+// restart the daemons. The controller says the same.
+func TestReviewT9TheAdviceForAKeptRevision(t *testing.T) {
 	w := newWorld(t)
 	s := w.atB()
 	a := s.start(w.command())
@@ -154,12 +155,28 @@ func TestReviewT9ShowsTheAdviceForAKeptRevision(t *testing.T) {
 	w.nodes[id(nodeC)].reply = func(participant.Request) any { return refusal }
 	s.run(a)
 	_, err := s.Start(t.Context(), naming(w, nil, a.ID()))
-	needs := w.needs(err, BlockKept)
-	if !strings.Contains(needs, "raise the registry of both nodes") || !strings.Contains(needs, "restart them") {
-		t.Fatalf("the finding is gone: %s", needs)
+	if needs := w.needs(err, BlockKept); !strings.HasPrefix(needs, "raise nothing") || !strings.Contains(needs, "no safe way yet to raise a registry") || !strings.Contains(needs, RestartCost) {
+		t.Fatal(needs)
 	}
 	if way := participant.WayOut(refusal); !strings.Contains(way, "Today there is no safe way to raise the registry") {
 		t.Fatal(way)
+	}
+}
+
+// No refusal at all advises a restart, a stop or a raised registry.
+func safeAdvice(t *testing.T, err error) {
+	t.Helper()
+	var r *Refused
+	if !errors.As(err, &r) {
+		return
+	}
+	for _, l := range r.Lines {
+		rest := strings.ReplaceAll(strings.ReplaceAll(l.Needs, noRaise, ""), RestartCost, "")
+		for _, bad := range []string{"restart", "stop", "raise"} {
+			if strings.Contains(rest, bad) {
+				t.Errorf("%s: %s", l.Name, l.Needs)
+			}
+		}
 	}
 }
 

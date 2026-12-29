@@ -111,7 +111,7 @@ func (e Etcd) Blocks(a record.NormalAuthority, hash record.Hash, registry uint64
 		return l
 	}
 	if e.Changed {
-		l.add(BlockEtcdChanged, "make the plan again", "the policy in etcd changed while this plan read grant and activation")
+		l.add(BlockEtcdChanged, "do it again; it passes", "the policy in etcd changed while this plan read grant and activation")
 	}
 	if e.Policy == nil {
 		l.add(BlockNoPolicy, needsRegister, "etcd has no policy of this cluster")
@@ -130,7 +130,7 @@ func (l *lines) unread(err error) {
 	name, needs := BlockEtcdRead, "a person: see to that record in etcd"
 	switch {
 	case errors.Is(err, coord.ErrDenied):
-		name, needs = BlockEtcdDenied, "see to the etcd certificate of this daemon and its rights"
+		name, needs = BlockEtcdDenied, "see to the rights in etcd of the user that this certificate names. "+RestartCost
 	case noAnswer(err):
 		name, needs = BlockEtcdAnswer, "bring etcd back; without a quorum nothing is reserved"
 	}
@@ -146,7 +146,7 @@ func (l *lines) policy(p coord.Policy, a record.NormalAuthority, registry uint64
 		l.add(BlockEmergency, "end the emergency first", "the policy in etcd has mode %q", p.Mode)
 	}
 	if p.Registry.Revision != registry {
-		l.add(BlockRegistry, "bring the registry file of this node and the policy to one revision", "the policy has registry revision %d, this node has %d", p.Registry.Revision, registry)
+		l.add(BlockRegistry, "a person: find out which of the two is wrong; "+noRaise, "the policy has registry revision %d, this node has %d", p.Registry.Revision, registry)
 	}
 	var admitted []record.UUID
 	for _, n := range p.Registry.Nodes {

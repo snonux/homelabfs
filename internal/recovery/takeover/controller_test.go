@@ -132,6 +132,7 @@ func TestARefusedCommandWritesNothing(t *testing.T) {
 		r.set(w, s, &cmd)
 		before := w.etcd.SaveRevision().Revision()
 		a, err := s.Start(t.Context(), cmd)
+		safeAdvice(t, err)
 		if got := names(err); a != nil || !slices.Contains(got, r.want) {
 			t.Errorf("%s: %v %v", r.what, got, err)
 		}
@@ -531,6 +532,8 @@ func TestAnAttemptOfAnotherNode(t *testing.T) {
 	cmd.NodesGone = nil
 	if _, err := s.Start(t.Context(), cmd); !slices.Equal(names(err), []string{BlockOtherNode}) {
 		t.Fatal(err)
+	} else {
+		safeAdvice(t, err)
 	}
 	cmd.Supersedes, cmd.NodesGone = nil, []record.UUID{id(nodeC)}
 	if _, err := s.Start(t.Context(), cmd); !slices.Equal(names(err), []string{BlockAttempt}) {
