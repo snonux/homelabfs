@@ -32,13 +32,13 @@ ended. Otherwise it waits, as it does when A's disk is lost.
 | `C1` to `C4`, `S1` to `S5`, `L1`, `L2` | interfaces `Closer`, `Surveyor`, `Selector` | only stand-ins of the simulation |
 | `M1` to `M4`, `I1` to `I5`, `V1` | `transition.Materialize`, `transition.Install`, `InstallLocal` | library, against interfaces |
 | A node's answers | `normalnode.TransitionParticipant` | answers `I3` and `V1`, from RAM; refuses `I2`, `I5`; no daemon path builds it |
-| Close machine, serving gate | `internal/recovery/fence`: `Closer`, `Participant`, `ServingGate` | library; its records have [bytes](../spec/Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5), but no log |
+| Close machine, serving gate | `internal/recovery/fence`: `Closer`, `Participant`, `ServingGate` | `Closer`: library. The gate: **wired** with `all_origin_etcd_gate` (T13) |
 | Promise floor | `internal/recovery/promise.Store` | **wired** with `all_origin_promises`, as a floor when an authority is installed |
 | Which history wins | `selection.Select` (pure) | used by simulations, `origintxn`, `emergency/activation`; not for a normal transition |
 | Pair, tail, fetch plan | `internal/recovery/promotion`: `Choose`, `PlanTail`, `PlanFetch`, `Serve` | not linked by the daemon |
 | All nodes restarted | `internal/recovery/fullrestart.Coordinator` | not linked by the daemon |
 | Old A comes back | `internal/recovery/rejoin` | not linked by the daemon |
-| Reservation, activation | `coord.Client.Reserve`, `Activate`, `GetActivation` | implemented on etcd; the daemon connects as `coord.Daemon`, which may not write them (`coord.Permissions`) |
+| Reservation, activation | `coord.Client.Reserve`, `Activate`, `GetActivation` | implemented on etcd; the daemon connects as `coord.Daemon`, which may not write them |
 | Stop of a guest, with proof | `internal/fencebroker` and `codec`, `filestore`, `sshexec`, `launchguard` | no command runs the broker, `sshexec.New` refuses, the guard is `GUARD=none`; so no proof exists today |
 | Restart pass | `normalnode.RunRestart`, `daemoncli/w1restart.go` | wired behind `--restart`: a restarted A or B only reports that it waits; every collaborator refuses |
 | Client path, checkpoints, retirement | `9d5` slices 1, 2a, 6a to 6c | wired, off by default |
@@ -49,8 +49,8 @@ What is missing, beyond the interfaces above:
    Seen: three daemons with `all_origin_client_io` and a real etcd acknowledged 54 writes, each with its read, in the 15 s after etcd
    stopped. No log line, all `Ready`. The rule in force is [P7](../spec/Takeover/08-rc01-close-and-notes.md#detected-versus-fence-completed-records-p7): a node
    gates "at once" on a failed read; [part 09](../spec/Takeover/09-v1-authority-and-fence.md#explicit-serving-authority-no-clock-lease-assumption) too says
-   "Stop voluntary serving rather than continue through an etcd outage". **This is a known deviation from P7. It is allowed only until a daemon can reserve
-   an attempt (T9).** Until then no second authority can exist, so it loses nothing.
+   "Stop voluntary serving rather than continue through an etcd outage". **So it is without `all_origin_etcd_gate` (T13), which is off by default. That is allowed only
+   until a daemon can reserve an attempt**; before, no second authority exists.
 2. **No second authority over data.** `Replication.installChanging` asks `earlier` (6a), also for a transition. Seen: `I3` at C, sent
    to its `TransitionParticipant` over C's own data, is refused ("not installed over what the disk already holds"). And a node
    that a transition installed does not tell A that it looked at its disk (`selfChecked`), so A would grant nothing.
@@ -262,7 +262,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T11 | `M1` to `M4` through receiver and segments | T4, T7, T8 | then | kill at each sync; another byte in one copy is found (N5) |
 | T18 | The successor authority on disk (F7): written beside the old one and synced at `I3`; a start uses it only if etcd's activation names it, else it keeps the old one, which the promise floor refuses, and waits | T2 | before T12, as a library | kill before and after each sync, and between `I3` and `I4`; etcd gone at the restart; the activation names a third one. **Built as a library** (`normalnode.SuccessorFiles`, 2026-12-27): [the rules](../spec/Takeover/06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). [What T9 and T12 owe it](#conditions-of-t9-and-t12-from-t18) |
 | T12 | `I1` to `I5`, `V1` in one piece: 6a lets exactly the attempt's successor through, the node says that it looked, B starts from the view (`6e`, second half); [duties 1 to 7](#what-the-node-owes-the-brokers-answers) | T10, T11, T18 | last | **three daemons: write, kill A, take over, read all, write.** R10 with the real participants |
-| T13 | The etcd gate closes at once (P7), and opens again by its three conditions; **the controller that records the withdrawal in normal operation** (F11), without which a short etcd outage closes the volume for good | T1 | before a daemon that can reserve an attempt runs outside a test | F04 with real daemons; a short outage ends open again |
+| T13 | The etcd gate closes at once (P7), and opens again by its three conditions; **the controller that records the withdrawal in normal operation** (F11): the node, with the controller's certificate. **Built,** key `all_origin_etcd_gate` | T1 | before a daemon that can reserve an attempt runs outside a test | F04 with real daemons; a short outage ends open again |
 | T14 | A returns as replica; writes after a takeover; a second takeover | T12, `internal/recovery/rejoin` | then | the open part of R07 |
 | T15 | `COLD` | T12 | then | R09, all orders of restart |
 | T16 | Lab: stop of A's guest, of all guests; a hung guest must block | T14, T15; `mb5` step 6, a lab window | last | rows F01, F02, F04, R01, R09 of the [test matrix](../Integration-tests.md) |
@@ -340,7 +340,7 @@ The safety review kept all but 6, which is changed here. Each is the safest that
 | 4 | Must A's new launch stay until `I3` | yes, every node of S, as written | only A' and B', as for `PARTNER`: A may go after its report, but the text for `SEQUENCER` must change |
 | 5 | A's disk is gone | wait, then accept-loss | prove it from B's side: an owner write is acknowledged only with B's RESULT_ACCEPT, so a B that sealed with unbroken RAM and none shows that A acknowledged none of its own. Saves the volume; needs a new rule in point 4, a model, and B's RAM intact |
 | 6 | Etcd gone, with the key on | gate at the first failed or timed-out read, as P7 says. A delay needs a change of P7 in T2. Reopen only by the [three conditions of P7](../spec/Takeover/08-rc01-close-and-notes.md#detected-versus-fence-completed-records-p7) | serve on, as today: more available, against P7 and part 09 |
-| 7 | The gate before there is a controller | T1 only reports, until T9 is used outside a test; then T13 with its controller must be there (F11) | gate at once now: nobody could record the withdrawal, and a restart meets 6a, so a short outage of etcd would close the volume for good |
+| 7 | The gate before there is a controller | T1 only reports, until T9 is used outside a test; then T13 with its controller must be on at every node (F11) | gate at once without one: a short outage of etcd would close the volume for good |
 | 8 | Where the controller runs | in the daemon that got the command, with a second etcd certificate | a program of its own: fewer rights in the daemon, but the spec says "a role of a node daemon" and its log has to live on a node of S |
 | 9 | `lifetime-exclusion` for a restarted A, without a stop | no | saves the stop of a healthy guest; without mounts neither a new proof for the reads that A had granted nor a changed format seems needed (review, question 7); with mounts both are. The default stays "no" until part 01 is changed for it, with a review of its own |
 | 10 | `PARTNER` before `SEQUENCER`, as it needs no fence | no: today C goes on writing without B, so it brings little | would give an earlier end-to-end run without `mb5`; but A keeps its view, so it proves nothing of T7 |

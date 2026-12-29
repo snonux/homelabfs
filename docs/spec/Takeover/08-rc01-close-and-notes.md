@@ -177,12 +177,11 @@ after it. A later good read opens nothing: only the three conditions below do.
 "immediately ... once detected", and no text said whether one failed read is a
 detection.
 
-*Code:* the daemon gates nothing here. It reads the grants at its start
-(`promiseStartup`) and not again; the gate machine of `internal/recovery/fence` is
-not wired. So **no daemon may be able to reserve an attempt outside a test before it
-gates by this rule.** Condition 3 needs a controller that records the withdrawal,
-and in normal operation there is none. Who that is stays open; until it is decided
-and built, a closed gate stays closed.
+*Code (T13):* with `all_origin_etcd_gate`, off by default, `internal/recovery/etcdgate` looks once a second at the grant, the activation, the reservation and the node's withdrawal, in one read of at most 5 s at one member. Without the key a daemon gates nothing here, so **no daemon may reserve an attempt outside a test unless every node has the key.**
+- **Closed**, the node takes no call and, as A, no new request and no read. What was taken goes on, M's acceptances too; its result waits for the gate. A read then ends `Unavailable` after its time; a mutation waits, and ends in doubt when the daemon stops or the gate is closed for good.
+- **Who records the withdrawal** (decided 2026-12-29, may be overridden): the node itself, in [`withdrawals/`](../Coordination.md#withdrawals), with the controller's certificate, which it opens for that one call. The acknowledgement is a later look that finds it. The gate opens for the first time only once etcd names the authority and lets that certificate write, so a missing right shows before the first outage.
+- **Closed for good under this authority:** another attempt has reserved the volume, or a grant is above it. **Closed until a person looks:** the revisions of etcd went back, so it is an old copy, and what it forgot is not known. The node keeps this in RAM only.
+- **The records** are in `gate-v1/<cluster>/` of the control root, the last 96. After a write that failed the gate stays closed, reads the log again and writes the detection then.
 
 Lab and simulator reports print the two with their own ordinals and times.
 They never derive one from the other. Reestablishing etcd quorum erases
@@ -194,7 +193,7 @@ authority only when all of these hold:
 2. the floor is unchanged, and a fresh `GetGrant` of every member volume
    returns exactly the volume's effective floor counters `(Ef, Tf)`, with
    `Ef` equal to the installed authority's `NormalVolume.Epoch`. A grant above
-   that means an attempt was allocated meanwhile: the
+   that means an attempt was allocated meanwhile, and so does a reservation of another attempt than the activation's, as `D2` writes no grant: at a grant the
    node writes a counter floor (P1c), the old authority is closed, and the
    closure continues only through the full transition;
 3. the node writes `FENCE_REQUEST_WITHDRAWN` (closure, authority hash, launch,
