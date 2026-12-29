@@ -36,7 +36,7 @@ func TestReviewPublishedCreate(t *testing.T) {
 	w := &origintxn.OwnWrite{Operation: grant.Operation, Volume: grant.Origin.Volume, Commit: true, Mutation: grant.Mutation, Serial: grant.Slot.Serial, Grant: ref, Origin: grant.OriginLaunch}
 	h := TransactionHistory{images: slices.Clone(f.config.Baseline)}
 	in := TransactionRecovery{MaxBytes: f.config.Limits.MaxSnapshotBytes}
-	if err := h.replayEffects(t.Context(), in, []origintxn.Effect{{Other: w}}, publishedReplay); err != nil {
+	if err := h.replayEffects(t.Context(), in, []origintxn.Effect{{Other: w}}, replayMode(0)); err != nil {
 		t.Fatal(err)
 	}
 	got := h.images[0].Image.Receipts

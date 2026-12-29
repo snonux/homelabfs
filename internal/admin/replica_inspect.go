@@ -116,7 +116,7 @@ func (s *Server) serveInspect(c *net.UnixConn, peer Peer, raw []byte) (Response,
 		response.Error = "replica inspection: no time limit on the connection"
 		return response, true
 	}
-	ctx, cancel := context.WithTimeout(s.closing, inspectTimeout)
+	ctx, cancel := context.WithTimeout(s.inspectCtx, inspectTimeout)
 	defer cancel()
 	got, err := s.config.InspectReplica(ctx, r.Volume, r.Slot)
 	if err == nil {

@@ -81,7 +81,7 @@ class Together(unittest.TestCase):
         self.assertIn('| mkdir | PASS |', said)
 
     def test_a_run_that_stopped_is_a_fail_of_every_kind(self):
-        stopped = author.run_of(type(self), fault={'k2-017-strike': lambda lines: (1, lines)})
+        stopped = author.run_of(type(self), fault={'k2-018-strike': lambda lines: (1, lines)})
         self.assertEqual(stopped.go(), 1)
         status, said = self.ask(self.named(self.long, 1), self.named(stopped, 2))
         self.assertEqual(status, 1)

@@ -134,7 +134,7 @@ func TestLook5cOwnWritesOfABehindAnOpenTransactionMixedWithCs(t *testing.T) {
 	w.net.lose.set(nil) // B's word may come again; A's own write needs B
 	w.net.carriers[roleB].TellOrder()
 	w.net.settle()
-	t.Logf("after B's word: blocked=%v carrierA=%v carrierB=%v", w.closure().machine.RunsBlocked(), w.net.carriers[roleA].LastError(), w.net.carriers[roleB].LastError())
+	t.Logf("after B's word: blocked=%v carrierA=%v carrierB=%v", w.closure().runsBlocked(), w.net.carriers[roleA].LastError(), w.net.carriers[roleB].LastError())
 	own := w.asks("own")
 	toldOwn := look5cToldA(own)
 	st := own.status()

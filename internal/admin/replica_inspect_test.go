@@ -268,7 +268,7 @@ func TestReplicaInspectTimeLimit(t *testing.T) {
 			}
 			return ReplicaInspection{}, ctx.Err()
 		}}
-		s := &Server{config: c, closing: t.Context()}
+		s := &Server{config: c, inspectCtx: t.Context()}
 		r, ok := s.serveInspect(conn, Peer{UID: uint32(os.Geteuid())}, []byte(`{"version":1,"operation":"replica-inspect","volume":"`+inspectVolume+`","slot":7}`))
 		if !ok || !strings.Contains(r.Error, "deadline exceeded") || r.ReplicaInspection != nil {
 			t.Fatalf("%+v", r)

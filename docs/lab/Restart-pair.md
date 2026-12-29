@@ -5,7 +5,7 @@
 > **K2** is a run of its own: kills that land inside a call. **Sections:** what the pair answers and what only the lab can; where; a jail and its
 > pool; the steps; PASS; K2, over several runs, and how to judge a run again; before the run; the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
 
-**Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
+**Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). **K2 on emulated pairs, to 2026-12-29:** [PASS, 257 kills in 38 runs](results/20261229-restart-pair-k2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
 `hfs-test*` or `rocky.lan`, or any jump host. Both scripts refuse a machine of such a name (Rocky's also plain `rocky`: give the pair's VM another) and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
 VMs in `/dev/vmm`, Rocky's a node of a k3s cluster. They end only processes in the run's own jail.
 `nfs_restart_after_kill` is on in the run's own files only, and stays off by default whatever comes out.
@@ -119,12 +119,13 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 
 [The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. The first whole run on the pair, `r3` of 2026-12-26, was a FAIL of `O_EXCL` (below). 40 kills. At each one
 12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 2 with `O_EXCL`, 2 with `mkdir`, 3 that `rm` files, 3 with `mv`.
-The files for `rm` are made after the kill before, 4 for each writer; then it makes one for each `rm`. In `r3` it made each one itself, and mostly waited for that. **So each kill is a kill under all five kinds**, which keeps the run short; but it comes inside one call of one kind, so [several runs](#k2-over-several-runs) are needed.
+All folders, 4 files for each writer of `rm` and the first file of those of `mv` and `fsync` are made after the kill before; from the fifth on a writer of `rm` makes one for each. So the first call of each writer is one of its kind. In `r3` a writer of `rm` made each file itself, and mostly waited for that. **So each kill is a kill under all five kinds**, which keeps the run short; but it comes inside one call of one kind, so [several runs](#k2-over-several-runs) are needed.
 
 | Turn | |
 |---|---|
+| `stock` | Once, before the first kill: the folders and files that its writers find |
 | `arm` | `tcpdump` begins in the FreeBSD VM, then SIGHUP: every connection is in the capture from its first packet on, and the next restart is allowed |
-| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 70 to 110 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
+| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 20 to 65 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
 | `wire` | `tcpdump` ends; `killed.json`, the alarm. The driver reads the capture and keeps only what it says of the calls (`*.calls`). **The capture stays in the VM**, in the run's folder: it has hardware addresses and names |
 | `audit` | Once, after the last kill, a SIGHUP and a new mount: the whole volume against the writers' logs on Rocky's own disk |
 
@@ -180,7 +181,7 @@ python3 tools/lab/restart-pair-drive.py --run restart-pair-20261226-r3 --freebsd
     --read-again docs/lab/results/20261226-restart-pair-r3 --evidence /tmp/pair-r3-again
 ```
 
-It copies the evidence and makes each `*.calls` anew; `read-again.txt` has the hashes of the tools that did it. **`r3` stopped at "k2-147-wire: no reading dropped"**: the turn looked before `tcpdump`'s last words had come. The
+The checkout must have the plan that the run had: for `r3` and all before 2026-12-27 that is commit `2f2889d7`, as for `r1` to `r3` of that day. It copies the evidence and makes each `*.calls` anew; `read-again.txt` has the hashes of the tools that did it. **`r3` stopped at "k2-147-wire: no reading dropped"**: the turn looked before `tcpdump`'s last words had come. The
 same command asks for that number and keeps it in `k2-147-wire.dropped`. By hand: `F dropped $N k2-144-arm`, with the label of the `arm` before that `wire`; its answer is the whole content of that file.
 **A copy of the run's folder in the VM takes the captures along,** with hardware addresses and names: never into the repository.
 

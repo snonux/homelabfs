@@ -23,6 +23,14 @@ var (
 	ErrNewer = errors.New("participant: record of a newer format")
 )
 
+// mostBytes is the bound of one record.
+func mostBytes(magic string) int {
+	if magic == askMagic {
+		return maxAskBytes
+	}
+	return maxRecordBytes
+}
+
 func corrupt(what string) error { return fmt.Errorf("%w: %s", ErrCorrupt, what) }
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -31,7 +39,7 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 // the body and a CRC32C over everything before it.
 func seal(magic string, body []byte) ([]byte, error) {
 	total := headerBytes + len(body) + 4
-	if total > maxRecordBytes {
+	if total > mostBytes(magic) {
 		return nil, corrupt(fmt.Sprintf("record of %d bytes", total))
 	}
 	b := append(make([]byte, 0, total), magic...)
@@ -50,7 +58,7 @@ func unseal(magic string, b []byte) (*reader, error) {
 	be := binary.BigEndian
 	whole := func() bool { return crc32.Checksum(b[:len(b)-4], castagnoli) == be.Uint32(b[len(b)-4:]) }
 	switch {
-	case len(b) < headerBytes+4 || len(b) > maxRecordBytes || string(b[:8]) != magic:
+	case len(b) < headerBytes+4 || len(b) > mostBytes(magic) || string(b[:8]) != magic:
 		return nil, corrupt("frame")
 	case be.Uint32(b[8:]) > 1<<16 && whole(): // major and minor
 		return nil, fmt.Errorf("%w: version %d.%d", ErrNewer, be.Uint16(b[8:]), be.Uint16(b[10:]))

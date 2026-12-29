@@ -249,9 +249,13 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      The sessions, answers and identities add up over all authorities, and the format holds
      4096 of each. A longer history has no mixed checkpoint, and so no handoff, until
      something retires them.
-     `fsservice` compares offered images at that authority too. Captured images of an
-     authority that is not the first are refused by name: which of its receipts are its own
-     publications and which of the replay it began from is not told apart yet.
+     `fsservice` compares offered images at that authority too. Captured images may be
+     of any authority too (2026-12-29; until then only of the first). What that authority
+     planned has the receipts of its publications. What it began from, and a COMMIT of an
+     earlier authority that it finished, has the receipts of a replay, since it published
+     that from the plan it read. The authority of a transaction's first bind, or of an
+     ordinary write's grant, tells the two apart (`Effect.PlannedAt`). A checkpoint with a
+     start still needs its offered images (part 11, item 5).
      A chain with work of A's own is captured too (2026-12-27). Its memory is B, whose
      acceptances are only in B's RAM, so no journal has them. A writes a certificate only
      after B accepted the choice, a choice with `Prepared` only after B accepted the grant,

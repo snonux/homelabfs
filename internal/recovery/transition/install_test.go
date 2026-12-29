@@ -146,6 +146,16 @@ func TestI1RefusesSuccessorNotNamingPair(t *testing.T) {
 	}
 }
 
+// A successor without a fence of its predecessor would let recovery take a node that came back for fenced.
+func TestI1RefusesASuccessorThatLostAFence(t *testing.T) {
+	w := newRC12World(t)
+	w.nodes.succ.Authority.FenceLineage = []record.Hash{{9}}
+	s, err := w.begin().Run(context.Background())
+	if err != nil || s.Transition.Hold != "NEEDS_OPERATOR" || s.Transition.Step != "I1" {
+		t.Fatalf("%v %+v", err, s)
+	}
+}
+
 func TestI5RefusesStaleFrontendGeneration(t *testing.T) {
 	w := newRC12World(t)
 	w.nodes.succ.OldFrontends = append(w.nodes.succ.OldFrontends, FrontendFor(testAttempt))
