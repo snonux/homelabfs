@@ -8,7 +8,7 @@
 - [docs/Direction.md](Direction.md) (M): Project direction and priorities.
 - [docs/Cloud-handoff.md](Cloud-handoff.md) (S): First steps in a new environment: checks, VMs.
 - [TODO.md](../TODO.md) (M): All open tasks; M1 first.
-- [docs/Handoff-state.md](Handoff-state.md) (M): 27 Dec handoff, tests, branches and gaps.
+- [docs/Handoff-state.md](Handoff-state.md) (S): 27 Dec handoff, tests, branches and gaps.
 - [docs/Progress-report.md](Progress-report.md) (M): Milestones and estimate.
 - [docs/Motivation-and-goals.md](Motivation-and-goals.md) (S): Why HomelabFS exists and why other filesystems do not fit.
 
