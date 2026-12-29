@@ -2,7 +2,7 @@
 
 > **What:** part 13 of [Ownership, fencing and takeover](../Takeover.md), split from [part 12](12-participant-messages.md) on 2026-12-25 (task `ad5`): the steps in which T6 is built,
 > the slices of its step 6 with what falls due in each, and what is open. The rules are in part 12. **When:** before building or reviewing a step or slice of T6.
-> **Sections:** The steps of T6; The slices of step 6, with what 6j does with the sessions; Open. This summary is not normative; the text below decides.
+> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; Open. This summary is not normative; the text below decides.
 
 ## The steps of T6
 
@@ -17,12 +17,31 @@ Each is a change of its own, with its review, and shows that without the key not
 | 5 | **The real `Ledger`:** the node's own stream and RAM behind `MaxPending`, `Preserve` and `Last`. Rules: [What a node says of its frames](12-participant-messages.md#what-a-node-says-of-its-frames). **Built** 2026-12-25: `normalnode/takeover_ledger.go`, on a node without an authority; at a serving node it holds since slice 6g | power cut before and after each sync; frames pending in each role; a later launch |
 | 6 | The node's side, in [slices 6a to 6j](#the-slices-of-step-6) | there |
 | 7 | **Library built** 2026-12-26. `participant.Asker` reads a synced intent, repeats the same request on fresh sessions (C18), and checks each reply (C21, C22). Before each send it reads the D2 reservations again (C20). If a volume names another attempt it ends `SUPERSEDED`. While etcd is away it repeats with a pause (C81). `normalnode.AskSelf` asks the same `participant.Door` without a session. No controller runs. | lost, doubled, late and wrong replies, a change of reservation, the own node through the same door, and a second round below `Kept` refused by `BeforeReserve` |
-| 8 | The proof over three loopback daemons, all four steps | lost, doubled, late; kill at each sync; **power cut between effect and answer**; etcd away and denied; an asker that is not the controller; **two attempts at once**; nodes with and without the key, and of the version before |
+| 8 | The proof over three loopback daemons, all four steps. **Built** 2026-12-29, tests only: `daemoncli/takeoverproof*_linux_test.go`; [what it shows and what not](#what-step-8-shows) | lost, doubled, late; kill at each sync; **power cut between effect and answer**; etcd away and denied; an asker that is not the controller; **two attempts at once**; nodes with and without the key, and of the version before |
 
 **Step 7 at one held node.** The `TestLocalAsker` tests in `normalnode` pass the requester's D3 intent to `Node.AskSelf`. They compare the answer on retry after the first caller leaves, check supersession when the reservation changes between requester and door, and require a failed controller log write to stop both asks and new reservations. Only the participant uses its real answer store. The tests supply D2 and model the controller log in memory. T9 still owns the durable log, reconciliation and the controller.
 
 **The node's own stream promises.** `Startup` gets none today (`nil` in `promiseStartup`), although P3 wants them. That is right as long as no daemon writes a report with a promise into its stream. The first one is written by T8 (`S1`): **T8 hands them to `Startup` before it writes the first**, else a
 control root that was put back is not noticed.
+
+### What step 8 shows
+
+Three real daemons serve one volume over loopback, with clients writing at B and C, a real etcd, and `participant.Asker` over real takeover sessions (`Node.AskSelf` at its own node). At the end the journals are read and a successor's selection is made from them. Shown, for `D3`, `D4`, `C1` and `C2`:
+
+- **Messages:** a lost ask, a lost answer, a doubled ask, a session that ends while the node works, and asks that come after `C2`. A repeat gives equal bytes and writes nothing.
+- **Writes:** none is acknowledged by a node behind its `D3` answer, no completing frame stands behind the last frame that `C2` names, and each acknowledged write is in the selection.
+- **`kill -9`** of B or C as the ask is sent, as the answer is stored, and after it was received. The next launch is held and repeats what was stored. If nothing was stored, the asker hears `OTHER_LAUNCH` and asks the new launch under a new intent.
+- **Power cut** at C after each call that changes or syncs its disk, and at the moment an answer leaves: the answer, its promise and each write that was reported done are there. A real daemon starts on the disk behind each of the four answers.
+- **Etcd** away, and denied to the node; an asker that is not the controller.
+- **Two attempts at once**, superseded before, during and between the asks: one gets all answers, the other ends `SUPERSEDED` or refused, and its `Activate` is refused.
+- **A node without the key, and an [older build](12-participant-messages.md#no-older-build) without it, as C:** no session, no answer, nothing stopped there. The older build is one before 6j, with a new disk.
+
+Not shown:
+
+- **Power.** `kill -9` alone proves nothing about syncs: the kernel keeps the pages. The power cut is a model of the disk, fed with the calls of the real process (`strace`; without it the test is skipped). It is not ZFS and not a real disk, cuts between calls and not within one, and was made at C only.
+- **The controller.** Its log is in memory, so its own crash is not shown (T9). The tests report `SERVING` and exclude the launches that are over (`C3`), which no daemon does yet.
+- **A.** It is asked nothing and has no client. It is not cut off either, as a dead A would be.
+- **A lone stopped node.** After `D3` at B alone, writes at C can wait for a slot that B holds, since a stopped origin takes no grant, not even to decline it ([part 14](14-the-rights-of-a-serving-node.md)). The tests accept that.
 
 ## The slices of step 6
 
