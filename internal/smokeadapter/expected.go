@@ -23,7 +23,7 @@ import (
 const maxDatabase = 8 * 4096
 
 // treeSteps are the steps before L07 that leave a directory. The adapter always takes all of
-// them; the trial in VMs leaves L06 out, which does not fit in the volume of the lab mount.
+// them; a trial in VMs leaves L06 out, which does not fit in a volume of 64 KiB.
 var treeSteps = []string{"L02", "L03", "L04", "L05", "L06"}
 
 // seenFiles is the record of what the client read back of files that no plan determines,

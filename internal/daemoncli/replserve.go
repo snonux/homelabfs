@@ -320,6 +320,9 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		clientRoles(s.roles, s.registry.Cluster())
 		s.roles.ExactRequests = c.AllOriginSnapshotCheckpoints // with clients it is always so
 	}
+	if err == nil && c.AllOriginNFSLabLarge {
+		err = largeRoles(s.roles)
+	}
 	if err == nil && c.AllOriginRetirement {
 		err = retirementRoles(s.roles)
 		s.roles.NamelessEnd = c.AllOriginNamelessEnd
@@ -485,11 +488,15 @@ func serveRoles(journal *vfs.OS) (*normalnode.RoleConfig, error) {
 
 // serveBudget is the serve path's budget, with recovery bytes for one volume.
 func serveBudget(recovery uint64) (*admission.Budget, error) {
+	return admission.New(serveBudgetConfig(recovery))
+}
+
+func serveBudgetConfig(recovery uint64) admission.Config {
 	config := admission.DefaultConfig()
 	pool := &config.Pools[admission.Recovery]
 	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
 	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = recovery, recovery
-	return admission.New(config)
+	return config
 }
 
 // baselineOnlyTrust is the serve path's trust delegate (owner default,

@@ -20,11 +20,13 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 // maxMountBarriers lets every change that A's view has room for have its
-// barrier. Neither side forgets one within an install.
-const maxMountBarriers = 64
+// barrier, also in a view with more room than usual. Neither side forgets one
+// within an install.
+func maxMountBarriers(l logicalview.Limits) int { return max(64, l.Claims) }
 
 // maxMountHandles bounds the open handles; the NFS server has one for each
 // READ or WRITE that runs.
@@ -316,7 +318,7 @@ func (m *LabMount) now(ctx context.Context, cred fsapi.Cred, q *fsapi.Command) f
 // that one could never be confirmed.
 func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	m.mu.Lock()
-	if m.changes+uint64(m.running) >= maxMountBarriers {
+	if m.changes+uint64(m.running) >= uint64(m.client.barrierLimit) {
 		m.mu.Unlock()
 		return failed(fsapi.NoSpace)
 	}
@@ -339,7 +341,7 @@ func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command)
 // A barrier covers the whole volume, and C is its only origin, so one that
 // started after the last change serves every file: no second one is needed. Of
 // callers that come together the first sends it and the others wait. So there are
-// never more barriers than changes, and maxMountBarriers bounds both.
+// never more barriers than changes, and the client's barrierLimit bounds both.
 func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	if err := checkSync(q); err != nil {
 		return failed(err)

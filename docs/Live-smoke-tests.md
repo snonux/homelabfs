@@ -19,8 +19,8 @@ The [Stage 2 runner](Live-smoke-runner.md) implements local planning, a pinned
 deployment-adapter protocol, bounded Rocky probes, evidence validation and
 failure preservation. Deployed management/inspection APIs and their adapter
 remain required inputs; no live execution is implied. A whole run cannot pass today: `create` can make a
-[volume on three nodes](#a-volume-on-three-nodes), but L06 does not fit in it, and nothing proves
-the readiness of the replicas in L01 ([what is missing](#what-a6-still-needs)).
+[volume on three nodes](#a-volume-on-three-nodes), but the steps that write
+cannot read its journal, and nothing proves the readiness of the replicas in L01 ([what is missing](#what-a6-still-needs)).
 
 ## Entry conditions
 
@@ -280,8 +280,8 @@ Built 2026-12-29 (`internal/smokeadapter/formation.go`). Off unless a volume of 
 ```
 
 The addresses belong to `replicas`, in their order; the owner's is `nfs_server`. The plan then needs
-`replica_inspect` and `failed_run`, no `daemon_facts`, three replicas, epoch 1, `max_bytes` 65536 (no key of the
-daemon changes that size), and at least 300 s each for `create` and L10.
+`replica_inspect` and `failed_run`, no `daemon_facts`, three replicas, epoch 1, `max_bytes` 65536 or 524288 (`create` then sets
+[`all_origin_nfs_lab_large`](design/Lab-mount.md#a-larger-volume) on each node), and at least 300 s each for `create` and L10.
 
 **Before the run a person** installs the candidate on all three nodes, makes `/var/db/homelabfs-smoke` there, and puts the
 three etcd files on each. The key must be a plain file of the login user with no access for anybody else. The adapter
