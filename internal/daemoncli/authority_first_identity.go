@@ -43,6 +43,7 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 	f := flag.NewFlagSet("authority-first-identity", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	lab := f.Bool("disposable-validation", false, "a fresh live daemon of one empty disposable volume")
+	ordered := f.Bool("ordered", false, orderedUsage)
 	var config, dst string
 	f.Func("config", "private config of the daemon that runs on this host", onceFlag(&config, "config"))
 	f.Func("output", "new private identity file", onceFlag(&dst, "output"))
@@ -55,7 +56,7 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 	if err := firstOutput(dst); err != nil {
 		return err
 	}
-	x, err := identifyFirst(ctx, config, dst)
+	x, err := identifyFirst(ctx, config, dst, *ordered)
 	if err != nil {
 		return err
 	}
@@ -70,13 +71,13 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 
 // identifyFirst makes every check that authority-first makes of one node of its
 // own host. What the nodes must share is left to the reader of the three files.
-func identifyFirst(ctx context.Context, name, dst string) (firstIdentity, error) {
+func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstIdentity, error) {
 	var zero firstIdentity
 	c, err := withSockets(loadStatusConfig(ctx, name))
 	if err != nil {
 		return zero, err
 	}
-	if err := checkFirstKeys(c); err != nil {
+	if err := checkFirstMode(c, ordered); err != nil {
 		return zero, err
 	}
 	if err := checkFirstPaths(c, dst); err != nil {
@@ -90,12 +91,12 @@ func identifyFirst(ctx context.Context, name, dst string) (firstIdentity, error)
 	if err != nil {
 		return zero, err
 	}
-	launch, err := firstLaunch(ctx, c, m)
+	launch, err := firstLaunch(ctx, c, m, ordered)
 	if err != nil {
 		return zero, fmt.Errorf("authority-first-identity node %s: %w", c.NodeID, err)
 	}
 	t := firstTermsOf(c)
-	return firstIdentity{Version: 1, Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
+	return firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
 		Port: t.port, NFSLab: t.nfsLab, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}, nil
 }
 
@@ -120,7 +121,7 @@ func registryHash(m cluster.Config) (string, error) {
 // (TestFirstIdentityOfAnEndedLaunch). The files need no list of the admitted
 // nodes: each node found itself admitted in a registry of three
 // (identifyFirst), so three distinct ones of the same registry are all of it.
-func identifiedAuthority(names [3]string) (record.NormalAuthority, error) {
+func identifiedAuthority(names [3]string, ordered bool) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
 	var ids [3]firstIdentity
 	var launches [3]record.Launch
@@ -128,7 +129,7 @@ func identifiedAuthority(names [3]string) (record.NormalAuthority, error) {
 	for i, name := range names {
 		var err error
 		if ids[i], err = readFirstIdentity(name); err == nil {
-			m.Cluster, launches[i], err = ids[i].parse()
+			m.Cluster, launches[i], err = ids[i].parse(ordered)
 		}
 		if err == nil {
 			err = ids[i].agree(ids[0])
@@ -152,9 +153,9 @@ func readFirstIdentity(name string) (firstIdentity, error) {
 
 // parse checks every value: the file came from another host, and what follows
 // takes the fields for valid, as it may with those of a loaded config.
-func (x firstIdentity) parse() (clusterID fsapi.UUID, l record.Launch, err error) {
-	if x.Version != 1 {
-		return clusterID, l, fmt.Errorf("unsupported format %d", x.Version)
+func (x firstIdentity) parse(ordered bool) (clusterID fsapi.UUID, l record.Launch, err error) {
+	if want := firstFormat(ordered); x.Version != want {
+		return clusterID, l, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it", x.Version, want)
 	}
 	if hash, err := hex.DecodeString(x.Registry); err != nil || len(hash) != sha256.Size || x.Revision == 0 || x.Port == 0 || x.Port > 65535 {
 		return clusterID, l, errors.New("invalid registry revision or hash, or replication port")

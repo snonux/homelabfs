@@ -4,7 +4,7 @@
 > durable node lifetimes in internal/cluster. **When:** Before changing
 > cluster configuration or node identity. **Sections:** Configuration version
 > 1; Configuration version 2 (EM20 addendum); Exclusive durable local
-> lifetime, including first formation on one host and across three and the first authority in etcd, and Local verification and remaining gates. This summary is not
+> lifetime, including first formation on one host, across three and ordered, and the first authority in etcd, and Local verification and remaining gates. This summary is not
 > normative; the text below decides.
 
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
@@ -242,6 +242,29 @@ that is A, nobody gets ready; if it is B, A grants no write. If it is C, the
 three form: the authority names no launch of C, and C's new launch looks at
 its disk for earlier data before it installs. With `all_origin_nfs_lab` no node starts twice.
 
+### The first authority of an ordered formation
+
+The daemons of an [ordered first launch](Replication-protocol-W1-config.md#ordered-first-launch) need
+`all_origin_readiness`, which both commands above refuse. **`--ordered`** makes them build for such a formation
+(`ad5`), and for no other. Start the three with `--ordered-restart-port` and `--ordered-formation-dir`, then:
+
+1. On each host: `homelabfs authority-first-identity --disposable-validation --ordered --config CONFIG --output FILE`.
+2. On one host: `homelabfs authority-first --disposable-validation --ordered --from-identities --a FILE_A --b FILE_B --c FILE_C --output FILE`.
+   If all three daemons are on one host, leave out step 1 and `--from-identities` and name the configs.
+3. `authority-register` once ([below](#the-first-authority-in-etcd)), **before** any install. The output of step 2 says so (`next`).
+4. `authority-install` on each host, then the attestations and receipts of the ordered first launch.
+
+Instead of the keys for a client path the flag requires readiness, promises, the etcd keys, no trim, and what a
+daemon requires of its keys to take the ordered port. It also requires the record that this one launch
+was started with that port, as a daemon without it never serves, and the file then costs the cluster ID. It cannot
+see whether the daemon has a formation directory. All else is refused as without the flag: a populated volume, an
+installed authority, a journal that is more than a fresh birth record, or the birth of another node or launch, a second launch, a daemon that does
+not run, a registry with other nodes or volumes. An identity file for an ordered formation is of format 2, any other of format 1, and
+neither is taken for the other.
+
+**A daemon with `all_origin_takeover` cannot form this way yet:** that key excludes the ordered port, so `--ordered`
+refuses it too. It follows the daemon's own rule and takes the key once that does.
+
 ### The first authority in etcd
 
 A takeover needs the first authority in etcd (`ad5`, T17). Run once for each formation, on one node, **after
@@ -264,8 +287,7 @@ is there: bring it for this command and take it away afterwards.
 - **One cluster ID takes one file, for good.** If the formation fails after this command, or the file is lost, a file
   that is built again is refused, and so is a second volume. The way out is a new formation with a new cluster ID
   and new control directories. Nothing raises a stored policy yet.
-- **No tool builds a file for an ordered formation yet.** `authority-first` refuses readiness, which that formation
-  and `all_origin_takeover` need. It is due before T9 is used outside a test.
+- **For an ordered formation** build the file with [`--ordered`](#the-first-authority-of-an-ordered-formation).
 - **The same file again is no error** and changes nothing, so repeat the command after a lost answer. Give it
   `all_origin_authority` itself if the source is gone.
 - **Refused before etcd is asked:** another cluster, node or volume; an authority that is not the first (manifest

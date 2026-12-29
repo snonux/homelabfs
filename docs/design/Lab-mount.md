@@ -65,8 +65,8 @@ and B run on, and a client that mounts A waits meanwhile and then goes on.
 and the etcd keys, and every start of every node has the same
 `--ordered-restart-port PORT`. It excludes `all_origin_retention`, and so the snapshot keys, and `all_origin_replica_inspect`. The first start is the
 [ordered first launch](../spec/Replication-protocol-W1-config.md#ordered-first-launch),
-not `authority-first`: the coordinator must have activated the authority. No program does
-that yet; `TestLabRestartThreeVMs` does it by its own code.
+with the file of [`authority-first --ordered`](../spec/Static-cluster.md#the-first-authority-of-an-ordered-formation)
+and `authority-register`. `TestLabRestartThreeVMs` still activates one by its own code.
 
 **What happens.** The machinery is the ordered restart
 ([restart driver](../spec/Replication-protocol-W1-config.md#restart-driver-355)). C proves

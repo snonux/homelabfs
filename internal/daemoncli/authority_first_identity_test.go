@@ -62,7 +62,7 @@ func TestFirstIdentityInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := firstAuthority(t.Context(), [3]string{configName(s.configs[0]), configName(s.configs[1]), configName(s.configs[2])}, dst+".local")
+	want, err := firstAuthority(t.Context(), [3]string{configName(s.configs[0]), configName(s.configs[1]), configName(s.configs[2])}, dst+".local", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestFirstIdentityFile(t *testing.T) {
 	lab := s.configs[1]
 	withLabNFS(&lab, "127.0.0.1:20490")
 	writeAllOrigin(t, configName(lab), lab)
-	if x, err := identifyFirst(t.Context(), configName(lab), files[1]+".lab"); err != nil || !x.NFSLab {
+	if x, err := identifyFirst(t.Context(), configName(lab), files[1]+".lab", false); err != nil || !x.NFSLab {
 		t.Fatalf("with all_origin_nfs_lab: %+v, %v", x, err)
 	}
 	writeAllOrigin(t, configName(lab), s.configs[1])

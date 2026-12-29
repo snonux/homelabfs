@@ -34,6 +34,7 @@ import (
 type firstArgs struct {
 	nodes      [3]string // a, b and c: configs, or identity files
 	identities bool
+	ordered    bool // authority_ordered.go
 	dst        string
 }
 
@@ -42,6 +43,7 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	f.SetOutput(stderr)
 	lab := f.Bool("disposable-validation", false, "three fresh live daemons and one empty disposable volume")
 	identities := f.Bool("from-identities", false, "a, b and c are files of authority-first-identity, for daemons on three hosts; whether they still run is not checked")
+	ordered := f.Bool("ordered", false, orderedUsage)
 	var names [4]string
 	for i, key := range []string{"a", "b", "c", "output"} {
 		f.Func(key, "private daemon config (or identity file) for a, b, c or new authority source for output", onceFlag(&names[i], key))
@@ -52,7 +54,7 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	if !*lab || f.NArg() != 0 || slices.Contains(names[:], "") {
 		return firstArgs{}, errors.New("authority-first requires --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE, or --from-identities with three identity files instead of the configs")
 	}
-	return firstArgs{nodes: [3]string(names[:3]), identities: *identities, dst: names[3]}, firstOutput(names[3])
+	return firstArgs{nodes: [3]string(names[:3]), identities: *identities, ordered: *ordered, dst: names[3]}, firstOutput(names[3])
 }
 
 // onceFlag takes one nonempty value: a repeated flag would silently drop a node.
@@ -81,9 +83,9 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	}
 	var a record.NormalAuthority
 	if o.identities {
-		a, err = identifiedAuthority(o.nodes)
+		a, err = identifiedAuthority(o.nodes, o.ordered)
 	} else {
-		a, err = firstAuthority(ctx, o.nodes, o.dst)
+		a, err = firstAuthority(ctx, o.nodes, o.dst, o.ordered)
 	}
 	if err != nil {
 		return err
@@ -102,10 +104,13 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	if o.identities {
 		report["note"] = identitiesNote
 	}
+	if o.ordered {
+		report["next"] = orderedNext
+	}
 	return json.NewEncoder(output).Encode(report)
 }
 
-func firstAuthority(ctx context.Context, names [3]string, dst string) (record.NormalAuthority, error) {
+func firstAuthority(ctx context.Context, names [3]string, dst string, ordered bool) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
 	var launches [3]record.Launch
 	var configs [3]Config
@@ -116,7 +121,7 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 			return zero, err
 		}
 		configs[i] = c
-		if err := checkFirstConfig(c, configs[0], configs[:i], dst); err != nil {
+		if err := checkFirstConfig(c, configs[0], configs[:i], dst, ordered); err != nil {
 			return zero, err
 		}
 		m, err := firstRegistry(ctx, c)
@@ -129,7 +134,7 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 		if !reflect.DeepEqual(m, members) {
 			return zero, errFirstRegistry
 		}
-		launches[i], err = firstLaunch(ctx, c, m)
+		launches[i], err = firstLaunch(ctx, c, m, ordered)
 		if err != nil {
 			return zero, fmt.Errorf("authority-first node %s: %w", c.NodeID, err)
 		}
@@ -148,8 +153,8 @@ func firstRegistry(ctx context.Context, c Config) (cluster.Config, error) {
 }
 
 // checkFirstConfig is one config beside the others of the same host.
-func checkFirstConfig(c, first Config, prior []Config, dst string) error {
-	if err := checkFirstKeys(c); err != nil {
+func checkFirstConfig(c, first Config, prior []Config, dst string, ordered bool) error {
+	if err := checkFirstMode(c, ordered); err != nil {
 		return err
 	}
 	if err := firstTermsOf(c).agree(firstTermsOf(first)); err != nil {
@@ -217,7 +222,7 @@ func checkFirstPaths(c Config, dst string) error {
 
 // Status identifies the live node. Its single launch must agree with the
 // static registry, the on-disk manifest and the journal birth record.
-func firstLaunch(ctx context.Context, c Config, m cluster.Config) (record.Launch, error) {
+func firstLaunch(ctx context.Context, c Config, m cluster.Config, ordered bool) (record.Launch, error) {
 	var zero record.Launch
 	node, _ := fsapi.ParseUUID(c.NodeID) // loadStatusConfig
 	if !slices.ContainsFunc(m.Nodes, func(n cluster.Node) bool { return n.ID == node && n.Admission == cluster.Admitted }) {
@@ -258,7 +263,8 @@ func firstLaunch(ctx context.Context, c Config, m cluster.Config) (record.Launch
 		return zero, err
 	}
 	id, _ := fsapi.ParseUUID(ids[0]) // incarnations
-	return record.Launch{Node: node, Incarnation: id}, nil
+	l := record.Launch{Node: node, Incarnation: id}
+	return l, checkFirstOrder(ctx, c, m, l, ordered)
 }
 
 // Before installation there must be exactly the three files of a fresh
