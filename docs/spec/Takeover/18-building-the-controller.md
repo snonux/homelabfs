@@ -1,20 +1,20 @@
 # Ownership, fencing and takeover, part 18: building the controller
 
-> **What:** the controller of a takeover (task `ad5`), split from [part 13](13-building-the-messages.md) on 2026-12-29: the slices 9a to 9f of T9 with their rules, and T19, the close (`C1`, `C2`, `C4`), with what is due in each. No daemon starts a controller.
+> **What:** the controller of a takeover (task `ad5`), split from [part 13](13-building-the-messages.md) on 2026-12-29: the slices 9a to 9f of T9 with their rules, and T19, the close (`C1`, `C2`, `C4`), with what is due in each. A daemon has a controller only with a certificate for it, and refuses every start.
 > **When:** before building or reviewing a slice of T9 or T19, or the command that starts a takeover.
-> **Sections:** The slices of T9; 9a, the log of the asks; 9b, the controller up to `D5`; 9c, what a node says for `D1` and `D5`; 9d to 9f, with what is not built; T19, the close. What is open is in [part 13](13-building-the-messages.md#open). This summary is not normative; the text below decides.
+> **Sections:** The slices of T9; 9a, the log of the asks; 9b, the controller up to `D5`; 9c, what a node says for `D1` and `D5`; 9d to 9f, the rights, the command and the proof; T19, the close. What is open is in [part 13](13-building-the-messages.md#open). This summary is not normative; the text below decides.
 
 ## The slices of T9
 
-Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a change and a review of its own, and off. 9a and 9b are libraries that no daemon calls. What only refuses or keeps comes first, and the command last. **Nothing of T9 sends `C1` or anything later,** and nothing of it asks for a fence. *Decided under the owner's delegation; the owner may override.*
+Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a change and a review of its own, and off. What only refuses or keeps comes first, and the command last. **Nothing of T9 sends `C1` or anything later,** and nothing of it asks for a fence. *Decided under the owner's delegation; the owner may override.*
 
 | # | Slice | Due in it | Shown by |
 | --- | --- | --- | --- |
 | 9a | **Built.** **The log of the asks** on the disk of the controller's node: [rules](#9a-the-log-of-the-asks) | the first item of [Open](13-building-the-messages.md#open); the format for answers, `Kept` and the first `NOT_YET` | a power cut before and after each sync; every reply that ends an attempt; a failed append, then the reconciliation |
 | 9b | **Built.** **The controller, `D1` to `D5`, over interfaces:** [rules](#9b-the-controller-up-to-d5) | what T18 and T3 put before `D2`; **C15** (the start of the next attempt); findings 5 and 11 of [T3's review](../../reviews/REVIEW-ad5-t3.md) | etcd's answers lost, late and twice; an old copy of etcd; two controllers; each refusal by its name, with nothing written |
 | 9c | **Built.** **What a node says for `D1` and `D5`:** the facts of the own node, and a message for those of the other one. [Rules](#9c-what-a-node-says-for-d1-and-d5) | the query of `D1`; the memory of a look at a large checkpoint (T3's review) | loopback; a node of another launch, authority or version |
-| 9d | **Built.** **The controller's own rights in etcd:** a second certificate. [Rules](#9d-to-9f-not-built) | decision 8 of the [design](../../design/Takeover-in-the-daemon.md#open-decisions) | a real etcd with roles: the daemon's client can still write nothing |
-| 9e | **The command,** its admin operation and its status. [Rules](#9d-to-9f-not-built) | the text of what an attempt costs ([part 12](12-participant-messages.md#gates-that-stay-stopped)); a way to end an attempt (C49) | the refusals of the design, one by one, through the socket |
+| 9d | **Built.** **The controller's own rights in etcd:** a second certificate. [Rules](#9d-to-9f) | decision 8 of the [design](../../design/Takeover-in-the-daemon.md#open-decisions) | a real etcd with roles: the daemon's client can still write nothing |
+| 9e | **Built, and refused outside of a test.** **The command,** its admin operation and its status. [Rules](#9d-to-9f) | the text of what an attempt costs ([part 12](12-participant-messages.md#gates-that-stay-stopped)); a way to end an attempt (C49) | the refusals of the design, one by one, through the socket |
 | 9f | **The proof:** three daemons, a real etcd | step 8 of T6 | etcd killed around the transaction; `kill -9` of the controller at each point; two commands at once |
 
 **Not T9's, though the notes say so.** T9 ends at `D5`. What concerns the close is a slice of its own between T9 and T10: [T19](#t19-the-close-c1-c2-and-c4). C91 is a rule of `I4` and `I3` (T12): right before each, the node looks at its own emergency registry, as the door does. 9b has that look already, before `D2` and before each ask.
@@ -36,7 +36,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 ## 9b. The controller up to D5
 
-`internal/recovery/takeover`, and no daemon calls it. One for a node, with one attempt at a time. It is given: the facts of a node, the client of etcd with the controller's rights, the two logs, the asker, the emergency look.
+`internal/recovery/takeover`. One for a node, with one attempt at a time. It is given: the facts of a node, the client of etcd with the controller's rights, the two logs, the asker, the emergency look.
 
 1. **First it looks, and writes nothing.** A command names volume, lost node and authority. Each refusal has a name; those of the [plan](15-the-status-of-a-takeover.md#the-plan-of-a-takeover) are the same ones. Only then comes the attempt header, and `D1` looks once more.
 2. **`D1` needs the facts of both nodes that are not A,** each from the launch that will be asked. Both must have the authority that the command names, and exactly its volumes; what one of them cannot tell is a wait or a refusal, as if both could not. They say also: what blocks a takeover at them, whether there is **room for one more successor** (T18), their registry revision, their highest promise, and the attempts that they answered. A node that one of these attempts stopped is no block; one that is stopped for another reason is.
@@ -59,7 +59,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 ## 9c. What a node says for D1 and D5
 
-`normalnode/takeover_facts.go`, `takeover.Question`, and kinds 52 and 53. Nothing asks yet: no daemon has a controller. *Decided under the owner's delegation, the safest default each time; the owner may override.*
+`normalnode/takeover_facts.go`, `takeover.Question`, and kinds 52 and 53. *Decided under the owner's delegation, the safest default each time; the owner may override.*
 
 **The own node** says what its [plan](15-the-status-of-a-takeover.md#the-plan-of-a-takeover) reads, without etcd and without what the operator named, of one look. Beside it: `SuccessorFiles.Room`, asked in the same look; the floors of the promise store; and the attempts that it answered. **Unknown is never *no block*.**
 
@@ -90,11 +90,11 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 - **Before the key is set on a volume in use:** a node of the authority can ask again and again. One look runs at a time, but nothing limits how many follow, and a plan of the operator is told *busy* meanwhile.
 - Without a checkpoint of A every node names `REFUSED(all_origin_nameless_end)`, until T7.
 
-## 9d to 9f, not built
+## 9d to 9f
 
 What the [review of 9a and 9b](../../reviews/REVIEW-ad5-t3.md#what-the-rules-for-9c-to-9f-do-not-have) found missing is decided here. *Decided under the owner's delegation, the safest default each time; the owner may override.*
 
-**9d, the rights. Built** (`takeover.Rights`, `coord.Client.CheckController`, `internal/daemoncli/takeoverrights.go`), and nothing begins a command yet. `all_origin_takeover_etcd_cert` and `all_origin_takeover_etcd_key` name a second certificate and its private key, whose user in etcd has the role `coord.Controller`. Endpoints and CA are those of the daemon.
+**9d, the rights. Built** (`takeover.Rights`, `coord.Client.CheckController`, `internal/daemoncli/takeoverrights.go`). `all_origin_takeover_etcd_cert` and `all_origin_takeover_etcd_key` name a second certificate and its private key, whose user in etcd has the role `coord.Controller`. Endpoints and CA are those of the daemon.
 
 - **What the start refuses:** the keys without `all_origin_takeover`, half of them, paths and a key file that `all_origin_etcd_key` could not have either, a pair that does not match, a certificate without a user (its common name), and **the certificate of the daemon**: the same file, the same public key, or the same user. A certificate that expired is no reason: it must not keep a node from its start.
 - **Set them together with `all_origin_takeover`.** Without them the daemon runs, and a command is refused. To add them later takes a restart, and at B that costs the takeover (rule 11). The files themselves can be replaced at any time: each command reads and compares them anew.
@@ -103,14 +103,20 @@ What the [review of 9a and 9b](../../reviews/REVIEW-ad5-t3.md#what-the-rules-for
 - **One `Controller` for a launch,** made once. One for each command would forget which attempt is the current one, and a replaced attempt could ask again. So what it has as etcd is a holder, in which the client is set and from which it is taken. A second `Controller` over the same holder is refused. Without a client a call is `ErrNoRights`, an error and no wait, and the attempt does not end by it. While `Start` or `Run` is at work the client cannot be taken out, and a second command gets none.
 - **After a call that etcd did not answer the client is opened anew,** as that of the daemon. No call is repeated by that.
 
-**9e, the command.** `takeover-start --volume --lost-node --authority`, with `--supersede` and `--node-gone` for rule 5, on B or C. It answers when the attempt has its header, and the status shows the rest. It says before it begins: *do not restart the daemons of B and C until it is finished*; that nothing takes a `D3` back; and that today no attempt can be finished. As long as that is so it is refused outside of a test, and also as long as T13 is not built. A command that ends an attempt writes the end into the log of 9a.
+**9e, the command. Built** (`takeover.Runner`, `internal/daemoncli/takeovercontrol.go`, `admin/takeover_command.go`), **and every `takeover-start` is refused: `TAKEOVER_NOT_BUILT`.** `takeover-start --volume --lost-node --authority`, with `--supersede` and `--node-gone` for rule 5, on B or C. It answers when the attempt has its header, and the status shows the rest. It says before it is sent: *do not stop or restart the daemons of B and C before it is finished*; that nothing takes a `D3` back; and that no attempt can be finished.
 
-- **It prefers C** (rule 11). At B it is refused with that advice, unless `--on-b` is given. An attempt whose controller is at B can only be replaced there, so the way stays open.
-- **How a waiting attempt is ended.** `Start` is `ErrRuns` while it waits. `takeover-end --volume --attempt`, and `takeover-start --supersede` with the attempt that runs here, first end the context of its `Run`, wait until it has returned, and then write the end. If it does not return, as beside a disk that hangs, the command says so and begins nothing. An end opens no gate.
+- **When the refusal may go:** once an attempt can be finished **and** T13 is built. Until then only a test lifts it, by a field of `serveOptions` that no key, flag or environment variable reaches; a test reads the source for that. `takeover-end` is never refused by it.
+- **There is a controller only with the certificate of 9d.** Without it there is none, no log of the asks is made, and both commands are `NO_CONTROLLER_CLIENT`. Without `all_origin_takeover` both are unknown operations.
+- **It prefers C** (rule 11). At B it is refused with that advice (`COMMAND_ON_B`), unless `--on-b` is given. An attempt whose controller is at B can only be replaced there, so the way stays open.
+- **Both are of the Control level** and are for the volume of the daemon only. The audit has a line *requested* before anything is done, and then *applied*, *rejected* (nothing was done) or *uncertain*. An older build does not start with an audit that has such a line.
+- **One command at a time,** the other one is told which one is at work. A command has just under four minutes, and the end of its connection does not end it. **A start whose time ran out is run by nobody,** as whoever gave it was told that its outcome is unknown.
+- **How a waiting attempt is ended.** `takeover-end --volume --attempt`, and `takeover-start --supersede` with the attempt that runs here, first end the context of its `Run`, wait until it has returned (20 s in a daemon), and then write the end, `ended-by-a-command`. If it does not return, as beside a disk that hangs, the command says so and begins or ends nothing; the attempt stays interrupted until the next command. An end opens no gate and leaves the volume with the attempt: the next start names it. **A start that does not name the attempt that runs here is refused, and that one is not interrupted. One that names it and is refused by the look, or gets no rights, lets it go on.**
 - **Who calls `Run` again:** one goroutine of the daemon, for the one attempt. After an error that is not the end of its own context it calls again, after 1 s and then twice as long each time, 30 s at most. Never after an end, after `ErrNotCurrent`, or after a restart.
-- **A damaged log never stops the daemon,** nor keeps it from its start: at B that would cost the takeover. It serves and answers without a controller, and the status names the damage and the one directory. The next command opens the log again, so no restart is needed after a person moved it.
-- **The status while it runs:** the step, the wait by its name and since when, the stopped nodes (rule 13), and the last error. 9b gives a `Stand` only when `Run` returns, so a hook for each wait is due here.
-- **One attempt log for the process:** takeover and placement get the same `transition.Store`. The lock from the look to the end of a write only keeps a second one from replacing a record; its attempts would still fail in the middle.
+- **A damaged log never stops the daemon,** nor keeps it from its start: at B that would cost the takeover. It serves and answers without a controller, and the [status](15-the-status-of-a-takeover.md#the-controller-of-this-node) names the damage and the one directory. The next command opens the log again, so no restart is needed after a person moved it. If it was the directory of the attempt that runs here, that attempt is over: `NEEDS_OPERATOR(ask-log-damaged)`. Only a command forgets a directory that is gone; for a `Run` it stays damage.
+- **The status while it runs:** the step, the wait by its name and since when, the stopped nodes (rule 13), and the last error. The controller says each step before it is made and each wait, also within a round of asks.
+- **The end of the daemon** ends the command and the `Run` first, then the steps and the sessions that an attempt asks, and closes the logs last. What does not return in 20 s ends the daemon as it is, with nothing closed (C68).
+- **One attempt log for the process:** takeover and placement get the same `transition.Store`. The lock from the look to the end of a write only keeps a second one from replacing a record; its attempts would still fail in the middle. No daemon runs placement yet; what lets it has to take the one of `takeoverControl`.
+- **`journal-repair-tail` and `journal-witness` read** `asks-v1`, `transition-v1` and `participant-v1`: each can name a frame. A file that is damaged or missing in its row gives no answer.
 
 **9f, the proof.** Three daemons and a real etcd, with the controller at B **and** at C, each killed at each point of 9a and 9b. For each point it shows what the operator is told and what they can do then: after C the next command at C comes to `D5`, after B there is none (rule 11).
 

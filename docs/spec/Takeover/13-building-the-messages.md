@@ -72,7 +72,7 @@ Cut on 2026-12-25. Each is a change and a review of its own, behind the key, and
 
 ## Open
 
-- **The caller of the log (T9):** the log is there ([9a](18-building-the-controller.md#9a-the-log-of-the-asks)), the controller over it is [9b](18-building-the-controller.md#9b-the-controller-up-to-d5). It advances only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. After a failed append only `Reconcile` and a new asker go on. No daemon starts a controller.
+- **The caller of the log (T9):** the log is there ([9a](18-building-the-controller.md#9a-the-log-of-the-asks)), the controller over it is [9b](18-building-the-controller.md#9b-the-controller-up-to-d5). It advances only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. After a failed append only `Reconcile` and a new asker go on.
 - **A daemon with the key does not become READY by itself.** The key needs `all_origin_readiness`, and no daemon runs the recovery that reports a closure as SERVING; tests report it. So today no volume that a daemon serves with the key takes a write.
 - **Nothing joins the rights that `D3` stops to the paths that serve.** No append, choice or acceptance of the daemon runs between `Admit` and its end today; only tests do that. A node without an authority has no such path. At a node that serves, a `D3` that is
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f-1;** 6f-2 for transactions, built.

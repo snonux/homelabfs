@@ -328,7 +328,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 Before an operator starts a takeover, the command says so: *do not restart the daemons of B and C until it is finished.*
 
 **What shows it:** [part 15](15-the-status-of-a-takeover.md#attempts), at every node, also at one that nobody asks any more. A line without a request for ten minutes is marked, for a person; the mark opens nothing. **All this is about a stop with a stored answer.** Where a step stopped the gates and stored none, [a restart helps](15-the-status-of-a-takeover.md#why-a-node-holds).
-How the next attempt is started, and that the command names these costs, is T9.
+The command, which names these costs: [9e](18-building-the-controller.md#9d-to-9f).
 
 ## What the asker does
 
