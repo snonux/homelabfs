@@ -195,11 +195,12 @@ func (s floorShut) unless(answered []record.UUID) floorShut {
 }
 
 // factsOfNode are the blocks of nodeBlocks, but that a takeover stopped the node is none: its attempts are in
-// the list of the answered ones, and a later one goes on from there. shut is what unless left.
+// the list of the answered ones, and a later one goes on from there. shut is what unless left. A floor
+// that is not complete yet is a wait, and factsFloor has it.
 func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
 	passes := func(reason string) bool { return byAttempt(reason) || reason == HeldClosed && len(shut.by) > 0 }
 	role := roleOf(f.authority, f.self.Node)
-	if h := f.held; h != nil && passes(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !passes(a.Reason) }) {
+	if h := f.held; h != nil && passes(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !passes(a.Reason) && a.Reason != HeldStartupFloor }) {
 		if f.held, f.installed = nil, true; shut.err != nil {
 			reason := heldReason(shut.err)
 			f.held = &admin.NotInstalled{Reason: reason, Error: cutText(shut.err.Error()), Needs: needsOf(reason, h.Floor, role, shut.err)}

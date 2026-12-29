@@ -99,6 +99,7 @@ type serveOptions struct {
 	// unfinishedTakeover lets takeover-start begin an attempt, which this version cannot finish. No configuration, flag or
 	// environment sets it, only tests.
 	unfinishedTakeover bool
+	takeoverSeams      takeoverSeams // where a test ends the controller of a takeover; only tests set one
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second, etcdWatch: 10 * time.Second}

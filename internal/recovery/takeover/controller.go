@@ -208,16 +208,24 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
 		return c.unreadable(volume, damage.Dir)
 	}
-	if err != nil || !ok {
-		return Stand{}, false, err
-	}
-	h, err := c.cfg.Attempts.Header(ctx, id)
 	if err != nil {
 		return Stand{}, false, err
 	}
 	all, err := c.cfg.Asks.Attempts()
 	if err != nil {
 		return Stand{}, false, err
+	}
+	var old record.Hash
+	if ok {
+		h, err := c.cfg.Attempts.Header(ctx, id)
+		if err != nil {
+			return Stand{}, false, err
+		}
+		old = h.Predecessors[0]
+	} else if i := lastReserved(all, volume); i >= 0 {
+		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
+	} else {
+		return Stand{}, false, nil
 	}
 	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
 	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
@@ -231,7 +239,19 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 	case i >= 0 && !all[i].Restarted:
 		s.Reason = "given-up" // for a later command of this launch, which did not begin
 	}
-	return s.complete(all, under(h.Predecessors[0])), true, nil
+	return s.complete(all, under(old)), true, nil
+}
+
+// lastReserved is the attempt that etcd has for a volume that no attempt here has, below zero if there is none. A process that
+// ended while a command took the volume from one attempt for the next leaves it so, and what was stopped stays stopped.
+func lastReserved(all []participant.AskedAttempt, volume record.UUID) int {
+	last := -1
+	for i, a := range all {
+		if a.Reserved != nil && slices.Contains(a.Found.Members, volume) && (last < 0 || a.Reserved.Epoch > all[last].Reserved.Epoch) {
+			last = i
+		}
+	}
+	return last
 }
 
 // unreadable is what is left to say if the log is damaged that says which attempt has the volume. The
