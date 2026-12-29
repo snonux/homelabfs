@@ -64,6 +64,11 @@ func TestFormationThreeVMs(t *testing.T) {
 		Targets: []labrunner.Target{{Name: trial.Guest, Host: trial.Owner, Kernel: strings.TrimSpace(read(Guest, "uname -r")), Packages: "sha256:" + hex.EncodeToString(packages[:])}},
 		Live: &labrunner.LivePlan{KnownHosts: "keys", Probe: "probe", Candidate: "candidate", DeploymentEvidence: "deployment", Volumes: []labrunner.SmokeVolume{v},
 			MaxOperations: 1000, UID: 21001, GID: 21001, DeniedUID: 21002, FailedRun: true, ReplicaInspect: true}}}
+	for _, name := range vmSteps {
+		l.req.Plan.Steps = append(l.req.Plan.Steps, labrunner.Step{ID: name + "-0", Test: name, Contract: "live-smoke-v1:" + name + ":" + id, TimeoutSeconds: 200})
+	}
+	// The runner's journal of a run in which no step failed: here no runner writes one.
+	must(t, labrunner.WriteJSON(filepath.Join(l.req.Plan.StateDir, journalName), labrunner.State{PlanHash: bare.PlanHash}))
 	l.pin(t, "keys", known)
 	l.pin(t, "probe", string(probe))
 	l.req.Plan.Artifacts = append(l.req.Plan.Artifacts, labrunner.Artifact{ID: "candidate", Version: strings.TrimSpace(read(Host, daemonBinary+" -version")), SHA256: strings.TrimSpace(read(Host, "sha256 -q "+daemonBinary))})
@@ -83,15 +88,14 @@ func TestFormationThreeVMs(t *testing.T) {
 	if r := step("create", 20*time.Minute); !r.Success {
 		t.Fatalf("create: %s", r.Evidence)
 	}
-	l.req.PreserveFailedData = true
 	kept := false
 	defer func() {
 		if !kept { // end what create started, whatever failed
+			l.req.PreserveFailedData = true
 			step("L10", 10*time.Minute)
 		}
 	}()
-	l.req.PreserveFailedData = false
-	if r := step("L01", 5*time.Minute); !slices.Equal(r.Checks, []string{"live-mount-chain", "versions", "owner-ready", "nfs-mount-options"}) {
+	if r := step("L01", 5*time.Minute); !slices.Equal(r.Checks, []string{"live-mount-chain", "nfs-mount-options", "owner-ready", "versions"}) {
 		t.Errorf("L01: %s", r.Evidence)
 	}
 
