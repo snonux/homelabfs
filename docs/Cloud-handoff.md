@@ -92,6 +92,11 @@ tools/cloud/vm.sh ssh n0 'zpool list'
   [Canary rehearsal](lab/Canary-rehearsal.md), "The two VMs").
 - `tools/cloud/csi_vms.py` makes two FreeBSD hosts and two Rocky workers with k3s and runs the
   [CSI cases](design/Canary-plan/10-csi-cases.md) on them. Without KVM: 25 minutes to install, about an hour to run.
+- `tools/cloud/three-nodes.sh` is milestone M1 in VMs: it makes and starts what is
+  missing of `n0`, `n1`, `n2` (FreeBSD) and `r0` (Rocky, the client) and runs
+  `TestLabNFSThreeVMs` on them. The etcd runs in the test, on this machine. Without KVM
+  the first start of the four took 10 minutes on 4 CPUs and a run 2 minutes
+  (2026-12-27).
 - FreeBSD programs: `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/homelabfs`.
 
 ## What only Paul's lab can do

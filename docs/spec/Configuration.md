@@ -134,19 +134,14 @@ are further keys allowed only with `all_origin:true` and read only by
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
 - `all_origin_placement` (bool): the placement request counters and the
-  exchange of their summaries with the sequencer once a minute, which only
-  shows what it would propose (task q15,
-  [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since
-  `replication-serve` serves no filesystem, every count is zero. Alone,
-  set it on the sequencer A's node first: without it A drops the summaries
-  (older software closes the session on one), and a sender stops after two
-  without an answer, then tries one an hour. Together with
-  `all_origin_snapshot_holder`, restart A last: its new install resets the
-  senders.
+  exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
+  [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since `replication-serve` serves no filesystem, every count is zero. Alone,
+  set it on the sequencer A's node first: without it A drops the summaries (older software closes the session on one), and a sender stops after two
+  without an answer, then tries one an hour. Together with `all_origin_snapshot_holder`, restart A last: its new install resets the senders.
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
-  ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a
-  checkpoint producer the daemon refuses every barrier request. **Set it on
+  ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without
+  `all_origin_snapshot_checkpoints` the daemon refuses every barrier request. **Set it on
   every node**: with it, A admits work only once B has exchanged the snapshot
   records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
   without the key, or of a version without bb5, closes the session on A's first
@@ -180,6 +175,10 @@ are further keys allowed only with `all_origin:true` and read only by
   `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
   seals. Without it `backup-release` refuses every REPLACE
   ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
+- `all_origin_snapshot_checkpoints` (bool, needs `all_origin_snapshot_holder` and `all_origin_retention`, excludes `all_origin_transition`):
+  A publishes checkpoints in `closure-v3/` of the journal directory, and a barrier can capture ([what it starts](Checkpoints-W3-producer.md#the-key)).
+  Beside `all_origin_client_io` a write waits up to 3 s while A captures ([how](Checkpoints-W3-producer.md#beside-clients)). **No front end runs beside it yet**, so every barrier is refused, as `nothing is published`. Disposable volumes only: an authority takes at most 63 mutations. After a restart of A or B, or if any node ends inside a write (a clean stop waits about 5 s for it), it takes no write and no barrier until `ad5`; a restarted C stays out; data is never overwritten ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
+  Set it on every node or on none, all of this version: A grants nothing while a node has another key, and older software closes the session. `checkpoint producer` in the log names a failed pass; `WAITING(slot-holder)` a node that keeps a write open. Nothing deletes a checkpoint.
 - `all_origin_retention` (bool, needs `all_origin_promises` and
   `all_origin_admin`): rolling journals, delivery of every node's stream to every
   replica, copies there, and `replication-lag` on the admin socket
@@ -189,8 +188,8 @@ are further keys allowed only with `all_origin:true` and read only by
   that writes nothing itself stops confirming new frames after about 150,000
   checkpoints per lifetime, or 20 hours beside two busy nodes, as nothing is trimmed
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
-- `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
-  `all_origin_snapshot_holder`): the client path through the distributed core,
+- `all_origin_client_io` (bool, needs `all_origin_retention`, beside
+  `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core,
   slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
   calls it yet**: no mount, no NFS, no socket. Set it on every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
@@ -201,7 +200,7 @@ are further keys allowed only with `all_origin:true` and read only by
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
-  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it. `all_origin_nfs_lab` (bool) with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on every node or on none: the [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) at A and C for one uncached test client. Disposable data only; a node that ran before refuses to start with it. Excludes readiness, checkpoints, emergency, accept-loss and trim.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory

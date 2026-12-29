@@ -41,7 +41,7 @@ import (
 // serveOptions are the serve path's fixed resources. Owner defaults of
 // 2026-12-15 (standing rule; no calibrated profile exists): a 30 s transport
 // timeout, which is also how long an idle normal session lives (no PING on
-// 3.0), a 1 s dial tick, which redials a closed session, and a failed
+// 3.0, except with all_origin_nfs_lab), a 1 s dial tick, which redials a closed session, and a failed
 // dial's backoff doubling from the tick up to 30 s (review round 1).
 // etcdTimeout (task 155) is the grant client's dial and request timeout.
 // restart is the --restart flag (task 355, w1restart.go), off by default.
@@ -69,18 +69,16 @@ type serveOptions struct {
 	// exists (C4), so outside tests every gated boot refuses at the guard.
 	guard hostreg.GuardReader
 	// capture builds the snapshot barrier's capturer of one install in place of
-	// the node's checkpoint producer (fb5). No configuration sets it or starts a
-	// producer, so outside tests every barrier request is refused before any
-	// effect.
+	// the node's checkpoint producer (all_origin_snapshot_checkpoints). Only tests
+	// set it.
 	capture func(r *normalnode.Replication, generation uint64) barrier.Capturer
 	// trackSnapshotPins records local signs of a lost snapshot book. Only
 	// tests enable it. It supplies neither a lease nor a survey of other nodes.
 	trackSnapshotPins bool
 	// assemble completes the replication wiring right before the node starts.
-	// No configuration sets it: what it stands in for, the checkpoint producer
-	// with its journals and copies, a REQUEST planner and a trust delegate, is
-	// not wired in this daemon (docs/spec/Checkpoints-W3-producer.md,
-	// "Evidence for a snapshot barrier").
+	// No configuration sets it. It stands in for other journals and copies, a
+	// REQUEST planner and a trust delegate than those of
+	// all_origin_snapshot_checkpoints.
 	assemble func(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig)
 	// grants replaces the etcd grant client and journals the size limits of
 	// the journals with all_origin_retention. Only tests set them.
@@ -93,6 +91,9 @@ type serveOptions struct {
 	// checkpoints changes the producer of all_origin_checkpoints. Only tests set
 	// it.
 	checkpoints func(*normalnode.ClientCheckpoints)
+	// snapshotCheckpoints changes the producer of all_origin_snapshot_checkpoints.
+	// Only tests set it.
+	snapshotCheckpoints func(*normalnode.CheckpointOptions)
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
 }
@@ -112,7 +113,7 @@ type replicationServe struct {
 	journal  *vfs.OS
 	// controlDir is set once the journal root is open: a clean stop notes the journals' ends there.
 	controlDir       string
-	store            *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
+	store            *vfs.OS  // a checkpoint producer's: the journal root again, or nil
 	inUse            *os.File // holds the journal's directory against a start with trim
 	log              *slog.Logger
 	opts             serveOptions
@@ -125,6 +126,7 @@ type replicationServe struct {
 	snapshot         *snapshotServe      // all_origin_snapshot_holder, or nil; the node closes it
 	catchUp          *normalnode.CatchUp // all_origin_retention, or nil; the node closes it
 	watch            *etcdWatch          // all_origin_etcd_watch, or nil
+	lab              *labNFS             // all_origin_nfs_lab, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -257,6 +259,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil && opts.formationDir != "" {
 		err = s.beginFormation(ctx, newRoot)
 	}
+	if err == nil {
+		s.lab, err = openLabNFS(c, newRoot, local)
+	}
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
@@ -294,14 +299,15 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 	if err == nil { // again, now that a start with trim can see this node's journal
 		err = checkTrimData(ctx, c)
 	}
-	if err == nil && c.AllOriginCheckpoints {
+	if err == nil && (c.AllOriginCheckpoints || c.AllOriginSnapshotCheckpoints) {
 		s.store, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
-	if err == nil && c.AllOriginClientIO {
+	if err == nil && (c.AllOriginClientIO || c.AllOriginSnapshotCheckpoints) {
 		clientRoles(s.roles, s.registry.Cluster())
+		s.roles.ExactRequests = c.AllOriginSnapshotCheckpoints // with clients it is always so
 	}
 	if err == nil && c.AllOriginRetirement {
 		err = retirementRoles(s.roles)
@@ -341,6 +347,9 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	if r.Client != nil {
 		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
 		s.clientCheckpoints(r.Client.Checkpoints)
+	}
+	if c.AllOriginSnapshotCheckpoints {
+		s.snapshotCheckpoints(r.Checkpoints)
 	}
 	if r.Takeover != nil {
 		r.Takeover.Pause = startupPauseTicks * s.opts.tick
@@ -500,11 +509,13 @@ func (s *replicationServe) run(ctx context.Context) error {
 		wg.Go(func() { s.acceptRestart(ctx) })
 	}
 	wg.Go(func() { s.watch.run(ctx) })
+	wg.Go(func() { s.lab.run(ctx, s) })
 	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
 	endAsks := s.serveAsks(ctx)
 	dialed := make(chan struct{})
 	go func() { defer close(dialed); s.dialLoop(ctx) }()
 	<-ctx.Done()
+	labErr := s.lab.close() // first: its last answer needs the sessions
 	endSteps := (*normalnode.Node).EndSteps
 	if s.opts.endSteps != nil {
 		endSteps = s.opts.endSteps
@@ -521,7 +532,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	if err != nil {
 		s.security.tell()
 		s.log.Error(endsAsItIs, "error", cutError(err))
-		return err
+		return errors.Join(err, labErr)
 	}
 	if s.admin != nil {
 		err = s.admin.close()
@@ -535,5 +546,5 @@ func (s *replicationServe) run(ctx context.Context) error {
 		}
 	}
 	s.security.tell() // the last of them, now that nothing is left that refuses
-	return s.closeJournal(err)
+	return s.closeJournal(errors.Join(err, labErr))
 }

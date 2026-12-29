@@ -1,7 +1,9 @@
 package daemoncli
 
-// M1 first formation on one host. The three private config and control
-// trees must stay under exclusive administration throughout the exchange.
+// M1 first formation. On one host the command reads the three private config
+// and control trees itself; for three hosts it reads what each node said about
+// itself (authority_first_identity.go). The trees and those files must stay
+// under exclusive administration throughout the exchange.
 // The command writes only a source for authority-install. Each daemon
 // checks the startup floor and the earlier-data reports as usual.
 
@@ -29,34 +31,60 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Writer) error {
+type firstArgs struct {
+	nodes      [3]string // a, b and c: configs, or identity files
+	identities bool
+	dst        string
+}
+
+func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	f := flag.NewFlagSet("authority-first", flag.ContinueOnError)
 	f.SetOutput(stderr)
-	lab := f.Bool("disposable-validation", false, "three fresh local daemons and one empty disposable volume")
+	lab := f.Bool("disposable-validation", false, "three fresh live daemons and one empty disposable volume")
+	identities := f.Bool("from-identities", false, "a, b and c are files of authority-first-identity, for daemons on three hosts; whether they still run is not checked")
 	var names [4]string
 	for i, key := range []string{"a", "b", "c", "output"} {
-		f.Func(key, "private daemon config for a, b, c or new authority source for output", func(s string) error {
-			if names[i] != "" || s == "" {
-				return fmt.Errorf("need one nonempty --%s", key)
-			}
-			names[i] = s
-			return nil
-		})
+		f.Func(key, "private daemon config (or identity file) for a, b, c or new authority source for output", onceFlag(&names[i], key))
 	}
 	if err := f.Parse(args); err != nil {
-		return err
+		return firstArgs{}, err
 	}
 	if !*lab || f.NArg() != 0 || slices.Contains(names[:], "") {
-		return errors.New("authority-first requires --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE")
+		return firstArgs{}, errors.New("authority-first requires --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE, or --from-identities with three identity files instead of the configs")
 	}
-	dst := names[3]
+	return firstArgs{nodes: [3]string(names[:3]), identities: *identities, dst: names[3]}, firstOutput(names[3])
+}
+
+// onceFlag takes one nonempty value: a repeated flag would silently drop a node.
+func onceFlag(dst *string, key string) func(string) error {
+	return func(s string) error {
+		if *dst != "" || s == "" {
+			return fmt.Errorf("need one nonempty --%s", key)
+		}
+		*dst = s
+		return nil
+	}
+}
+
+// firstOutput admits a new file in a private directory.
+func firstOutput(dst string) error {
 	if !filepath.IsAbs(dst) || filepath.Clean(dst) != dst {
 		return errors.New("authority-first requires a clean absolute output path")
 	}
-	if err := privateDir(filepath.Dir(dst)); err != nil {
+	return privateDir(filepath.Dir(dst))
+}
+
+func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Writer) error {
+	o, err := parseAuthorityFirst(args, stderr)
+	if err != nil {
 		return err
 	}
-	a, err := firstAuthority(ctx, [3]string(names[:3]), dst)
+	var a record.NormalAuthority
+	if o.identities {
+		a, err = identifiedAuthority(o.nodes)
+	} else {
+		a, err = firstAuthority(ctx, o.nodes, o.dst)
+	}
 	if err != nil {
 		return err
 	}
@@ -67,10 +95,14 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := normalnode.InstallAuthorityFile(dst, a); err != nil {
+	if err := normalnode.InstallAuthorityFile(o.dst, a); err != nil {
 		return err
 	}
-	return json.NewEncoder(output).Encode(map[string]string{"source": dst, "cluster_id": a.Cluster.String(), "authority_hash": hexHash(hash)})
+	report := map[string]string{"source": o.dst, "cluster_id": a.Cluster.String(), "authority_hash": hexHash(hash)}
+	if o.identities {
+		report["note"] = identitiesNote
+	}
+	return json.NewEncoder(output).Encode(report)
 }
 
 func firstAuthority(ctx context.Context, names [3]string, dst string) (record.NormalAuthority, error) {
@@ -79,7 +111,7 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 	var configs [3]Config
 	var members cluster.Config
 	for i, name := range names {
-		c, err := loadStatusConfig(ctx, name)
+		c, err := withSockets(loadStatusConfig(ctx, name))
 		if err != nil {
 			return zero, err
 		}
@@ -87,15 +119,15 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 		if err := checkFirstConfig(c, configs[0], configs[:i], dst); err != nil {
 			return zero, err
 		}
-		m, err := (cluster.JSONFile{Path: c.AllOriginCluster}).Load(ctx)
+		m, err := firstRegistry(ctx, c)
 		if err != nil {
 			return zero, err
 		}
 		if i == 0 {
 			members = m
 		}
-		if !reflect.DeepEqual(m, members) || len(m.Nodes) != 3 || len(m.Volumes) != 0 {
-			return zero, errors.New("authority-first needs one static registry with three nodes and no earlier volumes")
+		if !reflect.DeepEqual(m, members) {
+			return zero, errFirstRegistry
 		}
 		launches[i], err = firstLaunch(ctx, c, m)
 		if err != nil {
@@ -105,19 +137,64 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 	return newFirstAuthority(configs[0], members, launches)
 }
 
-func checkFirstConfig(c, first Config, prior []Config, dst string) error {
-	if !c.AllOriginClientIO || c.AllOriginPort == 0 || c.AllOriginCluster == "" ||
-		c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
-		return errors.New("authority-first needs all_origin_client_io with a static cluster and port, without readiness, checkpoints, emergency, accept-loss or trim")
+var errFirstRegistry = errors.New("authority-first needs one static registry with three nodes and no earlier volumes")
+
+func firstRegistry(ctx context.Context, c Config) (cluster.Config, error) {
+	m, err := (cluster.JSONFile{Path: c.AllOriginCluster}).Load(ctx)
+	if err == nil && (len(m.Nodes) != 3 || len(m.Volumes) != 0) {
+		err = errFirstRegistry
 	}
-	if c.VolumeID != first.VolumeID || c.AllOriginPromiseGeneration != first.AllOriginPromiseGeneration || c.AllOriginPort != first.AllOriginPort {
-		return errors.New("authority-first needs a common volume, promise generation and replication port")
+	return m, err
+}
+
+// checkFirstConfig is one config beside the others of the same host.
+func checkFirstConfig(c, first Config, prior []Config, dst string) error {
+	if err := checkFirstKeys(c); err != nil {
+		return err
+	}
+	if err := firstTermsOf(c).agree(firstTermsOf(first)); err != nil {
+		return err
 	}
 	for _, other := range prior {
 		if other.NodeID == c.NodeID || other.AllOriginAuthority == c.AllOriginAuthority {
 			return errors.New("authority-first needs three distinct nodes and installation paths")
 		}
 	}
+	return checkFirstPaths(c, dst)
+}
+
+func checkFirstKeys(c Config) error {
+	if !c.AllOriginClientIO || c.AllOriginPort == 0 || c.AllOriginCluster == "" ||
+		c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+		return errors.New("authority-first needs all_origin_client_io with a static cluster and port, without readiness, checkpoints, emergency, accept-loss or trim")
+	}
+	return nil
+}
+
+// firstTerms are the keys that the configs of the three nodes must share.
+type firstTerms struct {
+	volume, promise string
+	port            uint64
+	nfsLab          bool
+}
+
+func firstTermsOf(c Config) firstTerms {
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab} //nolint:gosec // checkAllOrigin bounds the port
+}
+
+func (t firstTerms) agree(first firstTerms) error {
+	if t.nfsLab != first.nfsLab {
+		return errors.New("authority-first needs all_origin_nfs_lab on every node or on none")
+	}
+	if t != first {
+		return errors.New("authority-first needs a common volume, promise generation and replication port")
+	}
+	return nil
+}
+
+// checkFirstPaths is what one node's disk must look like before the first start
+// of its volume, and keeps the output away from it.
+func checkFirstPaths(c Config, dst string) error {
 	for _, path := range []string{c.ControlDir, c.VolumeDir, c.Mountpoint, c.AllOriginAuthority} {
 		if containsPath(path, dst) || containsPath(dst, path) {
 			return errors.New("authority-first output must be outside every daemon tree and installation path")
@@ -235,7 +312,7 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 	seen := map[fsapi.UUID]bool{}
 	for _, id := range []fsapi.UUID{m.Cluster, volume, recovery, ids[0], ids[1], ids[2]} {
 		if !id.Valid() || seen[id] {
-			return record.NormalAuthority{}, errors.New("ambiguous first formation identities")
+			return record.NormalAuthority{}, errors.New("ambiguous first formation identities: need three distinct nodes, and a cluster, volume and promise generation of their own")
 		}
 		seen[id] = true
 	}

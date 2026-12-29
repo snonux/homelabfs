@@ -122,7 +122,7 @@ func TestTransitionOverEarlierData(t *testing.T) {
 	look := func(disk segment.Backend) *Replication {
 		n := c.hosts[roleC]
 		n.earlier = earlierFinding{} // another disk: another daemon
-		if err := n.takeJournal(&ClientOptions{Journal: disk}); err != nil {
+		if err := n.takeJournal(ReplicationConfig{Client: &ClientOptions{Journal: disk}}); err != nil {
 			t.Fatal(err)
 		}
 		return n.repl
@@ -150,7 +150,7 @@ func TestTransitionOverEarlierData(t *testing.T) {
 func TestRefusedInstallLeavesTheRunningOne(t *testing.T) {
 	c, _, _ := written(t, 9833)
 	n := c.hosts[roleA]
-	if err := n.takeJournal(&ClientOptions{Journal: c.disks[roleA]}); err != nil {
+	if err := n.takeJournal(ReplicationConfig{Client: &ClientOptions{Journal: c.disks[roleA]}}); err != nil {
 		t.Fatal(err)
 	}
 	view := n.repl.clientClosure()
@@ -190,7 +190,7 @@ func TestEverySecondLookIsKept(t *testing.T) {
 	c, _, ofC := written(t, 9834)
 	disk := &looks{Backend: diskWith(t, ofC)}
 	n := c.hosts[roleC]
-	if err := n.takeJournal(&ClientOptions{Journal: disk}); err != nil {
+	if err := n.takeJournal(ReplicationConfig{Client: &ClientOptions{Journal: disk}}); err != nil {
 		t.Fatal(err)
 	}
 	next := another(c.authority)
@@ -238,7 +238,7 @@ func TestStartWithAReadErrorInTheSecondLook(t *testing.T) {
 	defer func() { _ = life.Close() }()
 	n := &Node{repl: r, lifetime: life, authorityFile: filepath.Join(dir, "authority")}
 	n.answered.controlDir = dir
-	if err := errors.Join(os.WriteFile(n.authorityFile, raw, 0o600), n.takeJournal(&ClientOptions{Journal: disk})); err != nil {
+	if err := errors.Join(os.WriteFile(n.authorityFile, raw, 0o600), n.takeJournal(ReplicationConfig{Client: &ClientOptions{Journal: disk}})); err != nil {
 		t.Fatal(err)
 	}
 	start := func() {

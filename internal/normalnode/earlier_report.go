@@ -17,8 +17,31 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
-// earlierDataRule is the version of CheckEarlierData's rule that a node reports.
-const earlierDataRule = 1
+// The rules that a node reports: CheckEarlierData looks for the same with both, and the
+// number says with which key the node looked. Each key must be on at every node or at none,
+// so A counts only a node that has its own: the other one's requests are planned otherwise.
+const (
+	earlierRuleClients   uint8 = 1 // the client path
+	earlierRuleSnapshots uint8 = 2 // the gated producer over the catch-up's copies
+	// Both together are 3.
+)
+
+// earlierRule is the rule of this node.
+func (r *Replication) earlierRule() uint8 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.earlierRuleLocked()
+}
+
+func (r *Replication) earlierRuleLocked() uint8 {
+	switch {
+	case r.roles == nil || !r.roles.cfg.reserveSnapshots:
+		return earlierRuleClients
+	case r.roles.cfg.planner == nil:
+		return earlierRuleSnapshots
+	}
+	return earlierRuleClients | earlierRuleSnapshots
+}
 
 // selfChecked keeps that this node's disk passed the check for the authority hash.
 func (r *Replication) selfChecked(hash record.Hash) {
@@ -36,15 +59,16 @@ func (r *Replication) tellsChecked(peer record.Launch) bool {
 }
 
 // peerChecked takes the word of the peer of session id. The Authorizer has bound
-// it to that session, the peer's launch and the installed authority.
-func (r *Replication) peerChecked(id fsapi.UUID) error {
+// it to that session, the peer's launch and the installed authority. A peer that looked
+// under another rule stays one that did not say it (FirstWriteWait).
+func (r *Replication) peerChecked(id fsapi.UUID, rule uint8) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, err := r.sessionLocked(id)
 	if err != nil {
 		return err
 	}
-	s.checked = true
+	s.checked = rule == r.earlierRuleLocked()
 	r.confirmLocked(s)
 	return nil
 }
@@ -60,14 +84,14 @@ func (r *Replication) confirmLocked(s *session) {
 	r.confirmed[s.peer.Node] = true
 }
 
-// unconfirmed lists, on A with the client path, the nodes the authority names
+// unconfirmed lists, on an A that looks itself (takeJournal), the nodes the authority names
 // that did not say yet that they looked for earlier data: absent ones have no
 // READY session now, silent ones have one. A looks itself. Once a node said it,
 // its later absence changes nothing.
 func (r *Replication) unconfirmed() (absent, silent []fsapi.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil {
+	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil && r.earlier == nil {
 		return nil, nil
 	}
 	ready := []fsapi.UUID{r.local.Node}
@@ -107,7 +131,7 @@ func (r *Replication) FirstWriteWait() error {
 	}
 	var why []string
 	if len(silent) > 0 {
-		why = append(why, fmt.Sprintf("connected, but did not say that they looked: %v (all_origin_client_io is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
+		why = append(why, fmt.Sprintf("connected, but did not say that they looked under A's key: %v (that key, all_origin_client_io or all_origin_snapshot_checkpoints, is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
 	}
 	if len(absent) > 0 {
 		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority because it holds data; A cannot tell which, only the log of that node does)", absent))

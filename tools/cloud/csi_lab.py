@@ -149,13 +149,12 @@ class Lab:
 
     def vm_start(self, vm):
         """Starts a VM; a worker gets a third card on the wire that only the workers have."""
-        extra = []
+        env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': str(pathlib.Path.home()), 'HFS_VMS': str(self.vms), 'MEM': str(MEMORY[vm])}
         if vm in WORKERS:
             mac = f'52:54:00:03:00:{SSH_PORTS[vm] % 200 + 10:02x}'
-            extra = ['-netdev', 'socket,id=n2,mcast=230.77.0.2:7701,localaddr=127.0.0.1', '-device', f'virtio-net-pci,netdev=n2,mac={mac}']
+            env['HFS_VM_ARGS'] = f'-netdev socket,id=n2,mcast=230.77.0.2:7701,localaddr=127.0.0.1 -device virtio-net-pci,netdev=n2,mac={mac}'
         with open(self.dir / f'{vm}.start.log', 'a', encoding='utf-8') as log:
-            return subprocess.Popen([VM_SH, 'start', vm, *extra], stdout=log, stderr=log, env={
-                'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': str(pathlib.Path.home()), 'HFS_VMS': str(self.vms), 'MEM': str(MEMORY[vm])})
+            return subprocess.Popen([VM_SH, 'start', vm], stdout=log, stderr=log, env=env)
 
     # --- hosts ---
 

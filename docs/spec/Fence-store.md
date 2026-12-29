@@ -221,16 +221,16 @@ records. It reads text: a command put together at run time can escape it.
 | `vms.sh`: `start-guest0`, `start-lab` | through the switch |
 | `guest-vm-host.sh`: `start-lab` (hfs-test1) | through the switch |
 | `launch.go` (`hfs-fence launch`) | the guard itself |
-| `vms.sh`: `start-rocky` | starts Rocky by its literal name, no fence target |
+| `vms.sh`: `start-rocky`; `three-nodes.sh` | Rocky by its literal name; QEMU VMs of the machine the script runs on (`tools/cloud/vm.sh`). No fence targets |
 | `fence-host.sh`, `power-cut-host.sh`; dry-run texts of the two scripts above; `canary_rehearse.py`, which refuses such words for f3 | only text or help |
-| `restart-pair-rocky.py`: `systemctl reboot` in a local Rocky VM | an NFS client, no fence target; the script refuses a lab host |
+| `restart-pair-rocky.py`: `systemctl reboot` in a local Rocky VM; `cl5_cuts.py` and `package-vm.sh`: a start or restart by `tools/cloud/vm.sh` | an NFS client, no fence target, and the script refuses a lab host; a throwaway VM under QEMU, and `vm.sh` reaches no lab host |
 | `Fence-store.md`, the runbook | hfs-test0, typed once by a person to see that it ends without a guest |
 | `guest-vm-window.sh`: `shutdown -r now` in hfs-test0 | **open until f3 is changed.** Then hfs-test0 stays down, and the case starts it through `vms.sh` |
 | not in the repository: any other reboot from inside, `vm restart` typed on f3 | **open until f3 is changed** |
 | not in the repository: `vm start` typed on f3 | **open until f3 is changed** |
 | not in the repository: start of f3 (`vm_list`) | names only Rocky today, and `inspect` refuses autostart of a guest; **open until f3 is changed** |
 
-Client and text exceptions require the exact reviewed path and line. While any
+Client, text and QEMU exceptions require the exact reviewed path and line. While any
 path is open the guard proves nothing, `GUARD` stays `none` and `sshexec.New` refuses.
 
 ### Closing the open paths

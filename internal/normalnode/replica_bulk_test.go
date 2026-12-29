@@ -65,14 +65,14 @@ func TestRefusedBatchOnBulkTerminates(t *testing.T) {
 
 func TestLateStageReplyDoesNotConsumeTheNextFetch(t *testing.T) {
 	p := new(bulkPeer)
-	ch := make(chan record.StageChunk, 1)
-	p.setStage(record.UUID{2}, ch)
-	p.routeChunk(record.UUID{1}, record.StageChunk{Index: 1})
-	p.routeChunk(record.UUID{2}, record.StageChunk{Index: 2})
+	next := newStageAssembly(record.UUID{2}, receiver.StageRequest{Index: 2, Count: 1})
+	p.setStage(next)
+	p.routeChunk(record.UUID{1}, record.StageChunk{Index: 1, Code: uint16(receiver.StageNotHeld)})
+	p.routeChunk(record.UUID{2}, record.StageChunk{Index: 2, Code: uint16(receiver.StageNotHeld)})
 	select {
-	case got := <-ch:
-		if got.Index != 2 {
-			t.Fatal(got)
+	case <-next.done:
+		if next.err != nil || len(next.whole) != 1 || next.whole[0].Index != 2 {
+			t.Fatal(next.whole, next.err)
 		}
 	default:
 		t.Fatal("no reply to second request")

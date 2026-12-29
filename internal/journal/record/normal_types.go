@@ -463,9 +463,10 @@ type PlacementAck struct {
 // EarlierDataChecked is control kind 14, from a node to the sequencer A: before
 // the sender installed the header's authority, it read its own journal root and
 // found no data of the authority's volumes from another authority. A node that
-// did not look sends nothing. Rule is the version of what it looked for.
+// did not look sends nothing. Rule says under which key it looked: 1 the client path,
+// 2 the gated checkpoint producer, 3 both. All look for the same.
 type EarlierDataChecked struct {
-	Rule uint8 `wire:"min=1,max=1"`
+	Rule uint8 `wire:"min=1,max=3"`
 }
 
 // FormationVote phases.

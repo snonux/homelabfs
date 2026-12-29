@@ -2,6 +2,7 @@ package fsservice
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
@@ -14,6 +15,8 @@ import (
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -52,6 +55,8 @@ type paceChild struct {
 	Hook      failpoint.Name
 	Nth       uint64
 	Large     bool // largeVolume and largeWrite, not paceVolume and churn
+	Full      bool // die only when the commit that is held stops the writes
+	Killed    int  // historyLoad.killed at the start
 }
 
 var paceHooks = []failpoint.Name{
@@ -125,18 +130,22 @@ func TestKilledRunsNeverFillHistory(t *testing.T) {
 			setupIn(t, f)
 			paceVolume(&f.c)
 			rng := rand.New(rand.NewPCG(seed, 5))
+			killed := 0
 			for run := range kills {
-				spec := paceChild{Paths: f.paths, Selection: f.c.Selection, Run: uint64(run), Hook: paceHooks[rng.IntN(len(paceHooks))], Nth: 2 + rng.Uint64N(5)}
+				spec := paceChild{Paths: f.paths, Selection: f.c.Selection, Run: uint64(run), Killed: killed, Hook: paceHooks[rng.IntN(len(paceHooks))], Nth: 2 + rng.Uint64N(5)}
 				if spec.Hook == failpoint.StorageApplyMerged {
 					spec.Nth = 10 + rng.Uint64N(100)
 				}
-				runPaceChild(t, spec)
+				killed++
+				if runPaceChild(t, spec) {
+					killed = 0
+				}
 			}
 			f.start()
 			// Numbers no killed run used: one that died between a create and
 			// its remove left the name.
 			first := kills * paceRunNames
-			l := &historyLoad{f: f, name: "after the kills", i: first, want: make([]byte, loadBytes)}
+			l := &historyLoad{f: f, name: "after the kills", i: first, want: make([]byte, loadBytes), killed: killed}
 			h, code := openFile(f, "kept")
 			if code != fsapi.OK {
 				t.Fatal(code)
@@ -150,19 +159,87 @@ func TestKilledRunsNeverFillHistory(t *testing.T) {
 	}
 }
 
-func runPaceChild(t *testing.T, spec paceChild) {
+// TestEarlyKillsAddUp: the commit of a start raises no floor and drops no
+// receipts (I7). So a run that is killed before the commit of its first step
+// after that leaves the step on top of all that it found, and several such runs
+// in a row hold more than paceHeld steps. The first run that lives brings the
+// history back.
+func TestEarlyKillsAddUp(t *testing.T) {
+	f := &fixture{t: t, backend: "os", counter: 20000, base: t.TempDir()}
+	setupIn(t, f)
+	paceVolume(&f.c)
+	f.start()
+	l := &historyLoad{f: f, name: "before the kills"}
+	for l.open(); f.service.Trim().Trims < 4; {
+		l.write()
+	}
+	f.stop()
+	killed := 0
+	for run := range uint64(5) {
+		// The first commit is the start's; run 0 has nothing to redo, so there it
+		// is the first step's. The second is held before its index transaction:
+		// inside it, a write would wait to put its checksums.
+		spec := paceChild{Paths: f.paths, Selection: f.c.Selection, Run: run, Hook: failpoint.StorageCommitFloorChosen, Nth: 2, Full: true, Killed: killed}
+		if runPaceChild(t, spec) {
+			t.Fatalf("run %d dropped what the runs before it left", run)
+		}
+		killed++
+	}
+	f.start()
+	l = &historyLoad{f: f, name: "after the kills", i: 5 * paceRunNames, want: make([]byte, loadBytes), killed: killed}
+	held, err := f.service.heldHistory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if most := l.most(paceHeld); held.effects <= most.effects {
+		t.Fatalf("%+v held after %d kills: within %d steps, %+v, so the test shows nothing", held, killed, paceHeld, most)
+	}
+	h, code := openFile(f, "kept")
+	if code != fsapi.OK {
+		t.Fatal(code)
+	}
+	for l.h = h; l.i < 5*paceRunNames+200; {
+		l.write()
+		l.churn()
+	}
+	l.trimmed()
+}
+
+// runPaceChild lets one child run until its death. It reports whether that run
+// dropped the receipts of all that the record before it held. That comes one
+// commit after the floor rose above them (trimReceipts).
+func runPaceChild(t *testing.T, spec paceChild) bool {
 	t.Helper()
+	before := paceRecord(t, spec)
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestPaceChild$", "-test.count=1")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute) // a run takes a second
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPaceChild$", "-test.count=1")
 	cmd.Env = append(os.Environ(), paceChildEnv+"="+string(raw))
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != opidChildExit {
 		t.Fatalf("run %d did not die at hit %d of %s: %v\n%s", spec.Run, spec.Nth, spec.Hook, err, out)
 	}
+	after := paceRecord(t, spec)
+	return after.Through.Slots-after.Totals.Receipts >= before.Through.Slots
+}
+
+// paceRecord is the checkpoint record on the disk, zero before the first.
+func paceRecord(t *testing.T, spec paceChild) index.Checkpoint {
+	t.Helper()
+	data, err := vfs.NewOS(t.Context(), spec.Paths[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := storage.KeptRecord(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
 }
 
 // TestPaceChild is the child process of TestKilledRunsNeverFillHistory and
@@ -223,6 +300,11 @@ func killAt(t *testing.T, spec paceChild, started <-chan *Service) *failpoint.Re
 			<-at.Triggered()
 			end := time.After(200 * time.Millisecond)
 			var s *Service
+			if spec.Full {
+				s = <-started
+				waitWritesStop(s)
+				os.Exit(opidChildExit)
+			}
 			for s == nil || !s.sourceCut.TryLock() {
 				select {
 				case s = <-started:
@@ -237,9 +319,24 @@ func killAt(t *testing.T, spec paceChild, started <-chan *Service) *failpoint.Re
 	return reg
 }
 
+// waitWritesStop returns with the source lock held once the journal stood still
+// for 100 ms: the next step waits for the commit that is held.
+func waitWritesStop(s *Service) {
+	for last := int64(-1); ; {
+		time.Sleep(100 * time.Millisecond)
+		s.sourceCut.Lock()
+		frames := s.writer.Usage().Frames
+		if frames == last {
+			return
+		}
+		last = frames
+		s.sourceCut.Unlock()
+	}
+}
+
 func runUntilKilled(t *testing.T, f *fixture, spec paceChild) {
 	t.Helper()
-	l := &historyLoad{f: f, name: "killed run", i: int(spec.Run) * paceRunNames, want: make([]byte, loadBytes)}
+	l := &historyLoad{f: f, name: "killed run", i: int(spec.Run) * paceRunNames, want: make([]byte, loadBytes), killed: spec.Killed}
 	h, code := openFile(f, "kept")
 	switch code {
 	case fsapi.OK:

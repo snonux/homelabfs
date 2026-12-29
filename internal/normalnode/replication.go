@@ -90,7 +90,7 @@ type ReplicationConfig struct {
 	Placement      *PlacementOptions
 	SnapshotGate   bool
 	// PlanSnapshotRequests enables class 2 planning against the installed
-	// single-volume authority on a gated producer. No daemon selects it.
+	// single-volume authority on a gated producer.
 	PlanSnapshotRequests bool
 	Checkpoints          *CheckpointOptions
 	Client               *ClientOptions
@@ -146,7 +146,7 @@ type Replication struct {
 	checked   record.Hash                  // the authority this node's own disk passed the check for
 	confirmed map[fsapi.UUID]bool          // nodes that said so of theirs, under hash (unconfirmed)
 	// earlier refuses an authority over data on this node's disk, whoever installs it.
-	// Set before the first install, and only with the client path (takeJournal); or nil.
+	// Set before the first install, and only by takeJournal; or nil.
 	earlier func(context.Context, record.NormalAuthority) error
 	// before is Node.beforeInstall, or nil without a Node.
 	before    func(context.Context, record.NormalAuthority) (done func(installed bool), err error)

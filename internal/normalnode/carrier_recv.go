@@ -224,7 +224,7 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	case record.FormationVote:
 		return s.repl.formationVote(id, c)
 	case record.EarlierDataChecked:
-		return s.repl.peerChecked(id)
+		return s.repl.peerChecked(id, c.Payload.(record.EarlierDataChecked).Rule)
 	case record.SnapshotAsk, record.SnapshotAnswer:
 		return s.repl.snapshotControl(ctx, s, l, c)
 	case record.OrderKnown, record.OrderCertificates:
@@ -262,7 +262,7 @@ func (s *SessionCarrier) peerManifest(ctx context.Context, l carrierLink, raw []
 	if !s.repl.tellsChecked(l.launch) {
 		return nil
 	}
-	return s.controlTo(ctx, l.launch, record.EarlierDataChecked{Rule: earlierDataRule})
+	return s.controlTo(ctx, l.launch, record.EarlierDataChecked{Rule: s.repl.earlierRule()})
 }
 
 // read serves one READ_REQUEST and sends its reply. A read the server

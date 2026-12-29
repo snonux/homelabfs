@@ -24,7 +24,7 @@ func TestEveryMethodOfTheOrigin(t *testing.T) {
 		"HandleAcceptance": right, "HandleBarrier": right, "HandleBarrierDone": right, "HandleGrant": right, "HandlePublished": right,
 		"HandleSelection": right, "Resume": right, "Submit": right, "SubmitBarrier": right,
 		"Cancel": decline, "Drain": decline,
-		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told,
+		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "ForgetBarrier": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told,
 		"Refused": told, "Return": told, "Revoke": told, "Status": told, "Stop": told, "Unresolved": told, "Wait": told, "WaitBarrier": told,
 	}
 	entered := map[string]bool{}
@@ -70,7 +70,7 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 	want := []string{
 		"internal/checkpoint/closure/capture.go newIndex: OriginChoice",                // a map of those that it reads
 		"internal/fsservice/transaction_service.go buildTransactionService: NewOrigin", // not joined, and refused beside the rights (C36)
-		"internal/normalnode/client_calls.go sendID: Submit",                           // the answer is made in settle
+		"internal/normalnode/client_calls.go sendOnce: Submit",                         // the answer is made in settle
 		"internal/normalnode/client_calls.go settle: Outcome",
 		"internal/normalnode/client_calls.go settle: Status", // whether it was admitted, and is in doubt
 		"internal/normalnode/client_sync.go syncBarrier: SubmitBarrier",
