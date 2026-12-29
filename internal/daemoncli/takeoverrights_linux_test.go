@@ -26,6 +26,13 @@ func etcdWithRoles(t *testing.T) (e *etcdMembers, policy int64) {
 	t.Helper()
 	e = startEtcdMembers(t, 1)
 	policy = watchPolicy(t, e)
+	e.withRoles(t)
+	return e, policy
+}
+
+// withRoles turns the access control on. Until then every certificate may do everything.
+func (e *etcdMembers) withRoles(t *testing.T) {
+	t.Helper()
 	server, ctx := e.servers[0].Server, t.Context()
 	must := func(_ any, err error) {
 		t.Helper()
@@ -51,7 +58,6 @@ func etcdWithRoles(t *testing.T) (e *etcdMembers, policy int64) {
 		}
 	}
 	must(server.AuthEnable(ctx, &pb.AuthEnableRequest{}))
-	return e, policy
 }
 
 // rightsConfig is a configuration with the certificates of both users.

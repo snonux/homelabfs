@@ -2,8 +2,8 @@ package daemoncli
 
 // The controller's own rights in etcd (ad5, T9d; docs/spec/Takeover/13-building-the-messages.md, "9d,
 // the rights"): the keys of a second certificate, and the client that a command opens with it. The
-// client of the daemon itself keeps the rights of a daemon, which may write nothing. Nothing begins a
-// command yet.
+// client of the daemon itself keeps the rights of a daemon, which may write nothing. What begins
+// a command is in takeovercontrol.go.
 
 import (
 	"context"

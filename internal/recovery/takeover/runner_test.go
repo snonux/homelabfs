@@ -431,9 +431,8 @@ func TestNobodyRunsWhatBeganTooLate(t *testing.T) {
 			ran := x.At().Runs
 			leave()
 			end()
-			_ = <-came
-			if ran && skip < 5 {
-				t.Fatal(skip)
+			if err := <-came; err == nil && !ran || ran && skip < 5 {
+				t.Fatal(skip, err)
 			} else if ran {
 				return // it was the disk of the attempt
 			}

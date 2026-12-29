@@ -1,0 +1,131 @@
+package daemoncli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+
+	"git.buetow.org/homelabfs/internal/admin"
+)
+
+// takeover-start and takeover-end (task ad5, T9, slice 9e; docs/spec/Takeover/18-building-the-controller.md, "9e"). The
+// daemon does the work and goes on with it; the command asks, prints and leaves.
+
+const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
+                               [--supersede UUID]... [--node-gone UUID]... [--on-b]
+
+Begins the takeover of the role of A, which is lost, at the daemon of this node. Give it on C, the
+node that is neither A nor B: if its daemon ends, a later command can still go on there. An
+attempt that began at B ends for good with the daemon of B, so there it needs --on-b.
+
+THIS VERSION REFUSES IT (TAKEOVER_NOT_BUILT): no attempt can be finished yet.
+Look at takeover-plan first, on both nodes.
+
+--supersede  an attempt to give up. Every attempt over the volume that etcd or this node still
+             has must be named.
+--node-gone  a node of which you know that no controller runs there any more.
+`
+
+const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
+
+Gives an attempt up that began at this node: nobody is asked for it any more. It opens no gate,
+and a node that it stopped stays stopped. The next takeover-start has to name it (--supersede).
+`
+
+// takeoverWarning is said before a start is sent, as afterwards it is too late.
+const takeoverWarning = `takeover-start: before it begins, know this:
+  - Do not stop or restart the daemons of B and of C before the takeover is finished. Only the present
+    launch of B has the RAM of the old authority. Without it nobody can ever finish.
+  - Nothing takes back what the attempt stops: from its step D3 on neither node serves under the
+    old authority again, also after takeover-end.
+  - This version can finish no attempt: it stops behind D5, and the nodes stay stopped.
+  - The end of this command does not end the attempt. replication-lag shows it (takeover.controller).
+`
+
+var errTakeoverRefused = errors.New("the command is refused, and nothing was written")
+
+func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writer) error {
+	f, config := takeoverFlags("takeover-start", takeoverStartHelp, stderr)
+	r := admin.TakeoverRequest{Operation: admin.OpTakeoverStart}
+	f.StringVar(&r.Volume, "volume", "", "the volume to take over")
+	f.StringVar(&r.LostNode, "lost-node", "", "the node that is lost, A of the old authority")
+	f.StringVar(&r.Authority, "authority", "", "the hash of the old authority, 64 hexadecimal digits")
+	f.Func("supersede", "an attempt to give up; may be repeated", intoList(&r.Supersede))
+	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
+	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if *config == "" || r.Volume == "" || r.LostNode == "" || r.Authority == "" || f.NArg() != 0 {
+		return errors.New("takeover-start requires --config FILE, --volume, --lost-node and --authority, and no positional arguments")
+	}
+	return giveTakeoverCommand(ctx, *config, r, takeoverWarning, output, stderr)
+}
+
+func runTakeoverEnd(ctx context.Context, args []string, output, stderr io.Writer) error {
+	f, config := takeoverFlags("takeover-end", takeoverEndHelp, stderr)
+	r := admin.TakeoverRequest{Operation: admin.OpTakeoverEnd}
+	f.StringVar(&r.Volume, "volume", "", "the volume of the attempt")
+	f.StringVar(&r.Attempt, "attempt", "", "the attempt to give up")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if *config == "" || r.Volume == "" || r.Attempt == "" || f.NArg() != 0 {
+		return errors.New("takeover-end requires --config FILE, --volume and --attempt, and no positional arguments")
+	}
+	return giveTakeoverCommand(ctx, *config, r, "", output, stderr)
+}
+
+func takeoverFlags(name, help string, stderr io.Writer) (f *flag.FlagSet, config *string) {
+	f = flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(stderr)
+	f.Usage = func() {
+		_, _ = io.WriteString(stderr, help)
+		f.PrintDefaults()
+	}
+	return f, f.String("config", "", "configuration of this node")
+}
+
+func intoList(list *[]string) func(string) error {
+	return func(v string) error {
+		if v == "" {
+			return errors.New("empty")
+		}
+		*list = append(*list, v)
+		return nil
+	}
+}
+
+func giveTakeoverCommand(ctx context.Context, config string, r admin.TakeoverRequest, warning string, output, stderr io.Writer) error {
+	c, err := withSockets(loadStatusConfig(ctx, config))
+	if err != nil {
+		return err
+	}
+	if !c.AllOrigin || !c.AllOriginTakeover {
+		return fmt.Errorf("%s needs all_origin_takeover in the configuration", r.Operation)
+	}
+	if err := checkNode(c); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(stderr, warning); err != nil {
+		return err // whoever did not read it begins nothing
+	}
+	r.ExpectedNode = c.NodeID
+	reply, err := admin.CallTakeoverCommand(ctx, filepath.Join(c.ControlDir, serveAdminSocket), r)
+	if err != nil {
+		return err
+	}
+	e := json.NewEncoder(output)
+	e.SetIndent("", "  ")
+	if err := e.Encode(reply); err != nil {
+		return err
+	}
+	if len(reply.Refused) > 0 {
+		return fmt.Errorf("%w: %d reasons", errTakeoverRefused, len(reply.Refused))
+	}
+	return nil
+}
