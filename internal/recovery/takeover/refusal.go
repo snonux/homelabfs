@@ -232,7 +232,8 @@ func (s Stand) complete(asked []participant.AskedAttempt, counts func(participan
 	slices.SortFunc(s.Stopped, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 	s.Stopped = slices.Compact(s.Stopped)
 	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
-	s.Person = s.Over && !(s.Superseded && (other || len(s.Stopped) == 0))
+	nobody := s.Superseded && (other || len(s.Stopped) == 0)
+	s.Person = s.Over && !nobody
 	return s
 }
 
