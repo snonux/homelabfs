@@ -73,6 +73,8 @@ type CatchUp struct {
 	closeErr  error
 	late      time.Duration // when a release that still runs is reported (release)
 	resync    resyncMemory  // of the replica resync, from one step to the next
+	follow    resyncFollow  // of RoleConfig.Resync (resync_follow.go)
+	asking    sync.Mutex    // held by RequestResync
 	views     viewRuns      // rebuilds of the view at one slot (replica_view.go)
 
 	// mu guards round, lost and wasUnknown. An ingest holds it shared, so the end of a round waits
@@ -285,6 +287,8 @@ func (c *CatchUp) step(ctx context.Context) {
 	c.lookPin(ctx, r.receiver) // before the release, which a full pin refuses
 	if cfg := c.roles.runs; cfg != nil && cfg.capacity.permits(hash) {
 		c.driveResync(ctx, r, a)
+	} else if c.roles.Resync {
+		c.followResync(ctx, r, a, hash)
 	}
 	c.releaseRoles()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
@@ -381,13 +385,13 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
 		// step asked whether this launch may append at all; a promise can close a since.
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
+		// Another authority can come without a promise. The last checkpoints of the round are
+		// still written then, but no copy is changed for the authority that ended.
+		MayInstall: func() bool { return c.repl.stillInstalled(r.generation) },
 		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
 		OwnRoom: func(awaited bool) bool {
 			return c.roles.room.with(c.hold()).sparesCheckpoint(context.Background(), awaited)
 		},
-		// Another authority can come without a promise. The last checkpoints of the round are
-		// still written then, but no copy is changed for the authority that ended.
-		MayInstall: func() bool { return c.repl.stillInstalled(r.generation) },
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		},
