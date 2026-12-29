@@ -57,7 +57,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 | # | Slice | Due in it | Shown by |
 | --- | --- | --- | --- |
-| 9a | **The log of the asks** on the disk of the controller's node: [rules](#9a-the-log-of-the-asks) | the first item of [Open](#open); the format for answers, `Kept` and the first `NOT_YET` | a power cut before and after each sync; every reply that ends an attempt; a failed append, then the reconciliation |
+| 9a | **Built.** **The log of the asks** on the disk of the controller's node: [rules](#9a-the-log-of-the-asks) | the first item of [Open](#open); the format for answers, `Kept` and the first `NOT_YET` | a power cut before and after each sync; every reply that ends an attempt; a failed append, then the reconciliation |
 | 9b | **The controller, `D1` to `D5`, over interfaces:** [rules](#9b-the-controller-up-to-d5) | what T18 and T3 put before `D2`; **C15** (the start of the next attempt); findings 5 and 11 of [T3's review](../../reviews/REVIEW-ad5-t3.md) | etcd's answers lost, late and twice; an old copy of etcd; two controllers; each refusal by its name, with nothing written |
 | 9c | **What a node says for `D1` and `D5`:** the facts of the own node, and a message for those of the other one. [Rules](#9c-to-9f-not-built) | the query of `D1` in [Open](#open); the memory of a look at a large checkpoint (T3's review) | loopback; a node of another launch, authority or version |
 | 9d | **The controller's own rights in etcd:** a second certificate. [Rules](#9c-to-9f-not-built) | decision 8 of the [design](../../design/Takeover-in-the-daemon.md#open-decisions) | a real etcd with roles: the daemon's client can still write nothing |
@@ -106,7 +106,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 ## Open
 
-- **The log and its caller (T9):** [9a and 9b](#the-slices-of-t9). The sync of an `AskLog` must keep the first answer and first `NOT_YET` for the key. It must end or hold the entire attempt on a terminal reply and keep the highest `Kept` and its node for all members in that same write. The controller must serialize reservation with asks, call `BeforeReserve` before D2 and advance only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. A failed sync stops that asker for both asks and reservations. T9 must reconcile the missing note before replacing it. No daemon starts a controller.
+- **The caller of the log (T9):** the log is there ([9a](#9a-the-log-of-the-asks)), the controller over it is [9b](#9b-the-controller-up-to-d5). It advances only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. After a failed append only `Reconcile` and a new asker go on. No daemon starts a controller.
 - **A daemon with the key does not become READY by itself.** The key needs `all_origin_readiness`, and no daemon runs the recovery that reports a closure as SERVING; tests report it. So today no volume that a daemon serves with the key takes a write.
 - **Nothing joins the rights that `D3` stops to the paths that serve.** No append, choice or acceptance of the daemon runs between `Admit` and its end today; only tests do that. A node without an authority has no such path. At a node that serves, a `D3` that is
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f-1;** 6f-2 for transactions, built.

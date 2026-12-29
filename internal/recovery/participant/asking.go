@@ -27,6 +27,7 @@ type AskIntent struct {
 	Members     []record.UUID
 	FirstNotYet time.Time
 	Stored      Response
+	Gone        bool // the launch in Request.To was told to be over (AskExclude)
 }
 
 // RevisionFloor is the highest Kept seen for these volumes and who told it.
@@ -35,7 +36,7 @@ type RevisionFloor struct {
 	Revision uint64
 }
 
-// AskLog is the sync boundary of the controller (disk format in T9).
+// AskLog is the sync boundary of the controller. AskStore is the one on a disk.
 // Load refuses a stopped attempt and returns only a synced intent. It
 // binds Request and the complete ordered Members to the D2 record. Sync
 // commits the first NOT_YET once and the first answer once. It must refuse
@@ -112,6 +113,12 @@ var ErrRegistryBehind = errors.New("participant: registry behind kept revision")
 
 // BeforeReserve checks the proposed closure before D2. Ask checks it again.
 func (a *Asker) BeforeReserve(ctx context.Context, members []record.UUID) error {
+	return a.Reserve(ctx, members, func(context.Context) error { return nil })
+}
+
+// Reserve is BeforeReserve and then reserve, with no ask between or beside the two: the reply to
+// one could name a registry revision that forbids the reservation.
+func (a *Asker) Reserve(ctx context.Context, members []record.UUID, reserve func(context.Context) error) error {
 	if !a.mu.TryLock() {
 		return ErrBusy
 	}
@@ -119,7 +126,10 @@ func (a *Asker) BeforeReserve(ctx context.Context, members []record.UUID) error 
 	if a.stopped != nil {
 		return a.stopped
 	}
-	return a.checkFloor(ctx, members)
+	if err := a.checkFloor(ctx, members); err != nil {
+		return err
+	}
+	return reserve(ctx)
 }
 
 func (a *Asker) checkFloor(ctx context.Context, members []record.UUID) error {
@@ -172,18 +182,30 @@ func (a *Asker) Ask(ctx context.Context, k transition.Key) (AskNote, error) {
 	if err := a.checkFloor(ctx, p.Members); err != nil {
 		return AskNote{}, err
 	}
-	if p.Stored.Answer != nil || p.Stored.By != (record.Launch{}) {
-		n, err := answerNote(p.Request, p.Stored)
-		if err != nil {
-			return AskNote{}, err
-		}
-		n.FirstNotYet = p.FirstNotYet
-		return n, nil
+	if n, ok, err := p.settled(); ok || err != nil {
+		return n, err
 	}
 	if (r.To.Node == a.cfg.Self.Node && a.cfg.AskSelf == nil) || (r.To.Node != a.cfg.Self.Node && a.cfg.Dial == nil) {
 		return AskNote{}, fmt.Errorf("%w: no route to participant", ErrInvalid)
 	}
 	return a.repeat(ctx, p)
+}
+
+// settled is what an earlier Ask came to, if that is in the log. A launch that is gone would say
+// the same again.
+func (p AskIntent) settled() (n AskNote, ok bool, err error) {
+	switch {
+	case p.Stored.Answer != nil || p.Stored.By != (record.Launch{}):
+		if n, err = answerNote(p.Request, p.Stored); err != nil {
+			return AskNote{}, false, err
+		}
+	case p.Gone:
+		n = AskNote{Action: AskExclude, Problem: "the launch is over"}
+	default:
+		return AskNote{}, false, nil
+	}
+	n.FirstNotYet = p.FirstNotYet
+	return n, true, nil
 }
 
 func (a *Asker) repeat(ctx context.Context, p AskIntent) (AskNote, error) {

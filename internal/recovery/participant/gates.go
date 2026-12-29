@@ -110,7 +110,7 @@ func Look(ctx context.Context, root LookRoot, cluster, node record.UUID) (Gates,
 	if r, ok := root.(namer); ok {
 		s.root = lookNames{only, r}
 	}
-	if err := s.newerElsewhere(ctx); err != nil {
+	if err := s.newerElsewhere(ctx, directoryStem, Directory); err != nil {
 		return Gates{}, err
 	}
 	if _, err := root.Stat(ctx, Directory); errors.Is(err, fs.ErrNotExist) {
