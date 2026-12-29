@@ -302,12 +302,18 @@ func TestAStoppedMemoryAtEveryMessage(t *testing.T) {
 	}
 }
 
+// runsBlocked asks A's machine under the stream lock, as the carrier's goroutine changes it.
+func (c *closure) runsBlocked() (why error) {
+	_ = c.serial.quiet(func() error { why = c.machine.RunsBlocked(); return nil })
+	return why
+}
+
 // Between two runs a stopped B takes no more of them, and the writes of others go on.
 func TestAStoppedMemoryLeavesTheWritesOfOthers(t *testing.T) {
 	r := newRunWorldWith(t, 9720, func(_ int, c *RoleConfig) { withRunRights(c) })
 	r.ready()
 	stopAll(t, r.nodes[roleB].r, fence.PartnerMemory)
-	for deadline := time.Now().Add(gcWait); r.closure().machine.RunsBlocked() == nil; r.net.settle() { // B says it by itself
+	for deadline := time.Now().Add(gcWait); r.closure().runsBlocked() == nil; r.net.settle() { // B says it by itself
 		if time.Now().After(deadline) {
 			t.Fatal("A does not hear that B is stopped")
 		}
