@@ -428,9 +428,9 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 
 | Item asks | 6b needs | There already | Waits |
 |---|---|---|---|
-| 7: where a write waits while the gate is closed; no `BUSY` | nothing waits and nothing is refused | `Machine`, view and stream end change only under A's stream lock | the gated capture stays without clients; a barrier beside clients stays excluded |
+| 7: where a write waits while the gate is closed | nothing waits and nothing is refused | `Machine`, view and stream end change only under A's stream lock | with the gated producer instead: [the wait at the client](../spec/Checkpoints-W3-producer.md#beside-clients) |
 | 10: a stream that is full at an install gets no checkpoint | nothing: 6b trims nothing, and a request that waits for room does not hold a capture up | the leaser's use of the checkpoint before | 6e: a new install gets its K |
-| 12: a barrier record refused by a full stream | nothing: the client path excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
+| 12: a barrier record refused by a full stream | nothing: this producer excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
 | 14: one transaction frame stops the trim | nothing: no survey runs, and the client path writes no transaction | the fixed list `plainFrame` | whoever writes such frames |
 | 15: the cost of the survey | not the survey's, but the capture's own: about 0.4 ms under the stream lock with a full view of small files, 0.1 s in all (in memory, `TestClientCheckpointFullView`) | | a leaser; a slow disk |
 | 16: an origin in doubt does not come back | nothing more | done with the key (1d5, slice 2a) | 6c: once A published, its close and another install end with `BUSY` |
