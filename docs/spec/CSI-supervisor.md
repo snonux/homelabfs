@@ -107,6 +107,7 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
 |---|---|
 | "restarting the daemon by itself, once" | The state is `starting`, then `serving` once the daemon answers the guest from the volume. If it does not within 120 s of the kill, or answers IO, it is ended and the export refuses |
 | "the restarted daemon says that it is ready" | Only for people: it still has to serve before the 120 s are over |
+| WARN "this start was slow" | A start, whatever its reason, took more than 30 s, a quarter of the 120 s. [Each start reads the whole history](Durability/06-old-workspaces.md#how-long-a-start-takes), so it gets slower as the volume is used. `start_ms` is in it and in each "the daemon serves the export under supervision" |
 | "not restarting the daemon by itself", with `because` | Refuse-all, as without the key. The first reason against it is also in `reason` |
 
 - **All conditions** and their reasons are in [the design](../design/Restart-after-kill.md#wait-or-io). What
