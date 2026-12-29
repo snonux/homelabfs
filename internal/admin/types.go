@@ -30,6 +30,8 @@ type Peer struct {
 	UID uint32 `json:"uid"`
 	GID uint32 `json:"gid"`
 	PID *int32 `json:"pid,omitempty"`
+
+	entrance bool // came in by the recovery entrance, where the daemon's user has no rights of its own
 }
 
 // Position preserves the entire journal identity; sequence is not a backing slot.
@@ -149,7 +151,7 @@ type Event struct {
 
 // Config supplies observations and narrowly scoped hooks. Recovery is
 // denied but for the operations of Emergency and BackupRelease.
-// Authorize is an additional restriction on the daemon UID, never an expansion.
+// Authorize is an additional restriction, never an expansion.
 // Audit must durably record control requests or return an error before side effects.
 // Callbacks must honor context; kernel file synchronization may remain uninterruptible.
 // ReplicationLag, nil by default, admits the Read-level "replication-lag"
@@ -201,6 +203,9 @@ type Config struct {
 	// TakeoverPlan, nil by default, serves the Read-level takeover-plan (ad5, T3,
 	// takeover_plan.go). It only reads.
 	TakeoverPlan func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error)
+	// Recovery, nil by default, opens the entrance of the recovery administrator (o15,
+	// entrance.go).
+	Recovery *RecoveryEntrance
 	// TakeoverCommand, nil by default, serves takeover-start and takeover-end (ad5, 9e,
 	// takeover_command.go); nil keeps the admin1.0 denial.
 	TakeoverCommand TakeoverHook

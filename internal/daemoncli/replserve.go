@@ -141,7 +141,8 @@ type replicationServe struct {
 	backoff   dialBackoff  // dial loop only
 	ledger    ledgerLog    // dial loop only
 	faults    *faultLog    // what report logs
-	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover
+	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover and all_origin_security_log
+	takeovers bool         // all_origin_takeover
 }
 
 // runReplicationServe is "replication-serve --config FILE": it runs the
@@ -206,7 +207,7 @@ const endsAsItIs = "takeover: something is most likely at a disk that does not r
 func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replicationServe {
 	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
 	s.faults = newFaultLog(time.Now, s.logFault)
-	if c.AllOriginTakeover {
+	if s.takeovers = c.AllOriginTakeover; s.takeovers || c.AllOriginSecurityLog {
 		s.security = newSecurityLog(log)
 	}
 	return s
@@ -398,7 +399,7 @@ func (s *replicationServe) startServices(ctx context.Context, c Config) (err err
 	if s.takeover, err = s.openTakeoverControl(ctx, c); err != nil {
 		return err
 	}
-	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.takeover, s.lab)
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.takeover, s.lab, s.security.hook())
 	return err
 }
 
@@ -423,6 +424,13 @@ func (s *replicationServe) localAddress(ctx context.Context, loader cluster.Load
 // it, and compares the journals with the note of the last clean stop before anything is
 // written to one (journal_ends.go).
 func (s *replicationServe) openJournal(ctx context.Context, c Config) (newRoot bool, err error) {
+	node, err := fsapi.ParseUUID(c.NodeID)
+	if err == nil {
+		err = cluster.CheckNode(c.ControlDir, node)
+	}
+	if err != nil {
+		return false, err
+	}
 	dir := filepath.Join(c.ControlDir, "normal-journal")
 	if s.inUse, s.journal, err = openServedJournal(ctx, dir); err != nil {
 		return false, err

@@ -1,0 +1,314 @@
+#!/bin/sh
+# security-guest.sh: the VM's side of tools/cloud/security-suite.sh (docs/lab/Security-suite.md).
+# Runs as root in the VMs n0 to n2, always on stdin:  ssh VM '/bin/sh -s -- ACTION RUN ARGS' <this
+#
+#   setup RUN                 the run's dataset hfsdata0/sec-DATE-rN with a child for the daemons' state,
+#                             and WireGuard keys; prints the public ones
+#   enable RUN SHA SHA        check the uploaded homelabfs and hfs-native
+#   mesh RUN KEY KEY KEY KEY  wg0 to the other two nodes, and to the outsider (the fourth key)
+#   outsider RUN KEY KEY      n2: a jail with a network stack of its own, its own key, and wg1 to n0 and n1
+#   via RUN tunnel|host       how the outsider reaches n0: its own tunnel, or n2 as a router
+#   nat RUN                   n2: what the outsider sends into wg0 gets n2's address
+#   guard RUN on|off          the filter that keeps the tunnel's addresses inside wg0
+#   tunnel RUN down|up|gone   wg0 goes down, comes up, or is destroyed (mesh makes it again)
+#   detour RUN on|off PEER    the route to PEER's tunnel address over the private wire
+#   strong RUN 1|0            FreeBSD's own rule: a packet counts only on the card that has its address
+#   family RUN 6|4            the daemons' addresses in the tunnel
+#   listen RUN PART           fact: where the daemon's port is open
+#   watch RUN LABEL           tcpdump on both cards outside of the tunnel; unwatch RUN PART LABEL: facts
+#   crypt RUN STEP PART       SEC09: make, lock, look, unlock, send, wrong, restore (see there)
+#   snap|rollback RUN         of the daemons' state
+#   jail RUN COMMAND ARGS     hfs-native inside the outsider's jail
+#   tool RUN COMMAND ARGS     hfs-native here
+#   keep RUN PART             a snapshot, and PART's record as a tar on stdout
+#   undo RUN                  all of it back, but the dataset; repeatable
+set -eu
+umask 077
+LC_ALL=C TZ=UTC0
+export LC_ALL TZ
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+NET=172.31.253 TUN=10.78.0 TUN6=fd78:: OUT=172.31.254 PORT=32443 WG=51820 JAIL=hfsout POOL=hfsdata0
+BAD=0
+
+refuse() {
+	echo "REFUSED $*" >&2
+	exit 2
+}
+bad() {
+	echo "BAD $*"
+	BAD=1
+}
+match() { printf '%s\n' "$1" | grep -Eqx -- "$2"; }
+tool() {
+	command=$1
+	shift
+	"$ROOT/bin/hfs-native" "$command" -root "$ROOT" "$@"
+}
+fact() { tool fact -part "$1" -name "$2" -number "$(($3))" -want "$4"; } # PART NAME NUMBER TEXT
+module() { kldload -n "$1"; }
+
+setup() {
+	! zfs list -H -o name "$SET" >/dev/null 2>&1 && [ ! -e "$ROOT" ] || refuse "$SET exists: a run is never reused"
+	zfs create -o quota=2G -o mountpoint="$ROOT" "$SET"
+	mkdir -p "$ROOT/bin" "$ROOT/conf" "$ROOT/parts" "$ROOT/run"
+	zfs create "$SET/state"
+	chmod 0700 "$ROOT" "$ROOT/state"
+	wg genkey >"$ROOT/conf/wg.key"
+	wg pubkey <"$ROOT/conf/wg.key"
+	[ "$N" != 2 ] || { wg genkey >"$ROOT/conf/outsider.key" && wg pubkey <"$ROOT/conf/outsider.key"; }
+}
+enable() {
+	for f in homelabfs hfs-native; do
+		[ "$(sha256 -q "$ROOT/bin/$f.new")" = "$1" ] || refuse "the uploaded $f differs"
+		chmod 0500 "$ROOT/bin/$f.new"
+		mv "$ROOT/bin/$f.new" "$ROOT/bin/$f"
+		shift
+	done
+}
+
+# --- the network ---------------------------------------------------------------------
+mesh() {
+	module if_wg
+	echo "$*" >"$ROOT/conf/wg.peers"
+	ifconfig wg0 create
+	wg set wg0 private-key "$ROOT/conf/wg.key" listen-port $WG
+	for n in 0 1 2; do
+		if [ "$n" != "$N" ]; then
+			wg set wg0 peer "$1" endpoint "$NET.1$((n + 1)):$WG" allowed-ips "$TUN.$((n + 1))/32,$TUN6$((n + 1))/128"
+		fi
+		shift
+	done
+	wg set wg0 peer "$1" allowed-ips "$TUN.9/32,${TUN6}9/128"
+	ifconfig wg0 inet "$TUN.$((N + 1))/24"
+	ifconfig wg0 inet6 "$TUN6$((N + 1))/64" no_dad
+	ifconfig wg0 up
+	[ "$N" = 2 ] || route -n get "$OUT.2" 2>/dev/null | grep -q "gateway: $NET.13" || route add -net "$OUT.0/30" "$NET.13"
+}
+outsider() {
+	module if_epair
+	sysctl net.inet.ip.forwarding=1
+	card=$(ifconfig epair create)
+	echo "$card" >"$ROOT/run/epair"
+	jail -c name=$JAIL vnet persist path=/
+	ifconfig "${card%a}b" vnet $JAIL
+	ifconfig "$card" inet "$OUT.1/30" up
+	j() { jexec $JAIL "$@"; }
+	j ifconfig lo0 127.0.0.1 up
+	j ifconfig "${card%a}b" inet "$OUT.2/30" up
+	j route add default "$OUT.1"
+	j ifconfig wg1 create
+	j wg set wg1 private-key "$ROOT/conf/outsider.key" listen-port $WG
+	for n in 0 1; do
+		j wg set wg1 peer "$1" endpoint "$NET.1$((n + 1)):$WG" allowed-ips "$TUN.$((n + 1))/32,$TUN6$((n + 1))/128" persistent-keepalive 5
+		shift
+	done
+	j ifconfig wg1 inet "$TUN.9/24"
+	j ifconfig wg1 inet6 "${TUN6}9/64" no_dad
+	# n2's own addresses, borrowed: its key is not the one that n0 knows for them.
+	j ifconfig wg1 inet "$TUN.3/32" alias
+	j ifconfig wg1 inet6 "${TUN6}3/128" no_dad alias
+	j ifconfig wg1 up
+	# n1's own address, borrowed on the card without a tunnel.
+	j ifconfig "${card%a}b" inet "$TUN.2/32" alias
+}
+via() {
+	case $1 in
+	host) jexec $JAIL route add -host "$TUN.1" "$OUT.1" ;;
+	tunnel) jexec $JAIL route delete -host "$TUN.1" ;;
+	*) refuse "via $1" ;;
+	esac
+}
+filter() { # stdin: the rules. Only what a rule names is blocked; everything else passes.
+	module pf
+	pfctl -q -f -
+	pfctl -q -s info | grep -q 'Status: Enabled' || pfctl -q -e
+}
+nat() {
+	[ "$N" = 2 ] || refuse 'only n2 is a router'
+	echo "nat on wg0 inet from $OUT.0/30 to any -> $TUN.3" | filter
+}
+guard() {
+	case $1 in
+	on)
+		filter <<-R
+			set skip on lo0
+			block drop quick on ! wg0 inet from $TUN.0/24 to any
+			block drop quick on ! wg0 inet from any to $TUN.0/24
+			block drop quick on ! wg0 inet6 from $TUN6/64 to any
+			block drop quick on ! wg0 inet6 from any to $TUN6/64
+		R
+		;;
+	off) ! kldstat -q -n pf || pfctl -q -d 2>/dev/null || true ;;
+	*) refuse "guard $1" ;;
+	esac
+}
+tunnel() {
+	case $1 in
+	down) ifconfig wg0 down ;;
+	up) ifconfig wg0 up ;;
+	gone) ifconfig wg0 destroy ;;
+	again)
+		# shellcheck disable=SC2046 # four keys
+		mesh $(cat "$ROOT/conf/wg.peers")
+		;;
+	*) refuse "tunnel $1" ;;
+	esac
+}
+detour() {
+	match "$2" '[012]' && [ "$2" != "$N" ] || refuse "peer $2"
+	case $1 in
+	on) route add -host "$TUN.$(($2 + 1))" "$NET.1$(($2 + 1))" ;;
+	off) route delete -host "$TUN.$(($2 + 1))" ;;
+	*) refuse "detour $1" ;;
+	esac
+}
+strong() {
+	match "$1" '[01]' || refuse "strong $1"
+	sysctl net.inet.ip.rfc1122_strong_es="$1"
+}
+family() {
+	[ -e "$ROOT/conf/topology4.json" ] || { cp "$ROOT/conf/topology.json" "$ROOT/conf/topology4.json" && cp "$ROOT/conf/cluster.json" "$ROOT/conf/cluster4.json"; }
+	cp "$ROOT/conf/topology$1.json" "$ROOT/conf/topology.json"
+	cp "$ROOT/conf/cluster$1.json" "$ROOT/conf/cluster.json"
+}
+
+# --- what is measured ---------------------------------------------------------------------
+listen() {
+	at=$(sockstat -l -P tcp -p $PORT | awk 'NR > 1 {print $6}' | sort | paste -sd ' ' -)
+	fact "$1" listen 0 "$at"
+}
+watch() {
+	for c in vtnet0 vtnet1; do
+		daemon -f -p "$ROOT/run/$c.pid" tcpdump -n -p -U -i $c -w "$ROOT/run/$1-$c.pcap" "tcp port $PORT or net $TUN.0/24 or ip6 net $TUN6/64"
+	done
+	sleep 2
+}
+# unwatch: "clear" is every packet of the replication outside of the tunnel, "data" those that carry something.
+unwatch() {
+	sleep 2
+	for c in vtnet0 vtnet1; do
+		kill -INT "$(cat "$ROOT/run/$c.pid")"
+	done
+	sleep 2
+	all=0 data=0 text=
+	for c in vtnet0 vtnet1; do
+		tcpdump -n -t -r "$ROOT/run/$2-$c.pcap" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
+		a=$(wc -l <"$ROOT/run/$2-$c.txt") d=$(grep -c 'Flags.*length [1-9]' "$ROOT/run/$2-$c.txt" || true)
+		all=$((all + a)) data=$((data + d)) text="$text $c: $((a)) packets, $((d)) with data;"
+	done
+	text="$text first: $(cat "$ROOT/run/$2-vtnet0.txt" "$ROOT/run/$2-vtnet1.txt" | head -n 1 | cut -c 1-160)"
+	fact "$1" "clear-$2" $all "$text"
+	fact "$1" "data-$2" $data ''
+}
+
+# --- SEC09: the state on an encrypted dataset ------------------------------------------------
+crypt() {
+	C=$SET/state/crypt P=$2 at=$ROOT/state/$2/control R=$ROOT/restored key=$ROOT/conf/crypt.key
+	looks() { fact "$P" "$1" "$(find "$at" -mindepth 1 2>/dev/null | wc -l)" "keystatus $(zfs get -H -o value keystatus "$C"), mounted $(zfs get -H -o value mounted "$C")"; }
+	open_at() { # DATASET DIRECTORY
+		zfs set mountpoint="$2" "$1"
+		[ "$(zfs get -H -o value mounted "$1")" = yes ] || zfs mount "$1"
+	}
+	case $1 in
+	make) # what prepare and seed wrote moves onto a new encrypted dataset, mounted in its place
+		dd if=/dev/urandom of="$key" bs=32 count=1 2>/dev/null
+		zfs create -o encryption=aes-256-gcm -o keyformat=raw -o keylocation="file://$key" -o compression=off -o mountpoint="$at.new" "$C"
+		tar -cf - -C "$at" . | tar -xpf - -C "$at.new"
+		rm -r "$at"
+		open_at "$C" "$at"
+		rmdir "$at.new" 2>/dev/null || true
+		;;
+	lock)
+		zfs unmount "$C"
+		zfs unload-key "$C"
+		looks locked
+		;;
+	look) looks "after-$3" ;;
+	nodir) # the mountpoint itself is missing too, and what a refused start left there; never a file
+		find -d "$at" -type d -empty -delete
+		[ ! -e "$at" ] || refuse "there are files below $at"
+		;;
+	unlock)
+		zfs load-key "$C"
+		open_at "$C" "$at"
+		looks unlocked
+		;;
+	send)
+		zfs snapshot "$C@backup"
+		id=$(sed -n 's/.*"node_id": *"\([^"]*\)".*/\1/p' "$at/node.json")
+		[ -n "$id" ] || refuse 'no node ID to look for'
+		fact "$P" plain-in-send "$(zfs send "$C@backup" | grep -ac "$id" || true)" 'lines of a decrypted stream with the node ID'
+		fact "$P" plain-in-raw "$(zfs send -w "$C@backup" | grep -ac "$id" || true)" 'lines of the raw stream with the node ID'
+		;;
+	stream) exec zfs send -w "$C@backup" ;;
+	key) exec cat "$key" ;;
+	receive) exec zfs receive -u "$SET/restored" ;;
+	take-key) cat >"$ROOT/run/offline.key" ;;
+	wrong)
+		dd if=/dev/urandom of="$ROOT/run/wrong.key" bs=32 count=1 2>/dev/null
+		if zfs load-key -L "file://$ROOT/run/wrong.key" "$SET/restored" >"$ROOT/run/wrong.txt" 2>&1; then rc=0; else rc=1; fi
+		if zfs mount "$SET/restored" >>"$ROOT/run/wrong.txt" 2>&1; then rc=0; fi
+		fact "$P" wrong-key $rc "$(paste -sd ' ' "$ROOT/run/wrong.txt" | cut -c 1-300)"
+		;;
+	restore) # node 0's configuration is in $R/conf; only its disk is read here
+		zfs load-key -L "file://$ROOT/run/offline.key" "$SET/restored"
+		mkdir -p "$R/state/$P" "$R/parts/$P" "$R/run"
+		open_at "$SET/restored" "$R/state/$P/control"
+		"$ROOT/bin/hfs-native" inspect -root "$R" -part "$P"
+		cp "$R/parts/$P/frames.json" "$ROOT/parts/$P/restored.json"
+		;;
+	*) refuse "crypt $1" ;;
+	esac
+}
+
+snap() { zfs snapshot "$SET/state@old"; }
+rollback() { zfs rollback "$SET/state@old"; }
+
+keep() {
+	zfs snapshot "$SET@$1" >&2 || echo "NOTE no snapshot of $SET for $1" >&2
+	exec tar -cf - -C "$ROOT/parts" "$1"
+}
+
+undo() {
+	[ -d "$ROOT/run" ] || return 0
+	for c in vtnet0 vtnet1; do
+		[ ! -e "$ROOT/run/$c.pid" ] || ! pgrep -q -F "$ROOT/run/$c.pid" tcpdump || kill "$(cat "$ROOT/run/$c.pid")"
+	done
+	[ ! -x "$ROOT/bin/hfs-native" ] || [ ! -e "$ROOT/conf/self" ] || tool end-all || BAD=1
+	guard off
+	strong 0
+	for n in 0 1 2; do
+		if route -n get -host "$TUN.$((n + 1))" 2>/dev/null | grep -q "gateway: $NET"; then detour off "$n"; fi
+	done
+	if jls -j $JAIL >/dev/null 2>&1; then jail -r $JAIL; fi
+	if [ -e "$ROOT/run/epair" ]; then
+		sleep 1 # the cards of a jail come back when it is gone
+		ifconfig "$(cat "$ROOT/run/epair")" destroy && rm "$ROOT/run/epair" || BAD=1
+		sysctl net.inet.ip.forwarding=0
+	fi
+	[ "$N" = 2 ] || route -n get "$OUT.2" 2>/dev/null | grep -q "gateway: $NET.13" && route delete -net "$OUT.0/30" || true
+	! ifconfig wg0 >/dev/null 2>&1 || ifconfig wg0 destroy
+	at=$(sockstat -l -P tcp -p $PORT,32379,32380,32444 | awk 'NR > 1')
+	[ -z "$at" ] || bad "still open: $at"
+}
+
+action=${1-} run=${2-} N=
+match "$run" 'security-suite-[0-9]{8}-r[0-9]{1,2}' || refuse 'run name'
+for n in 0 1 2; do
+	if ifconfig vtnet1 | grep -q "inet $NET.1$((n + 1)) "; then N=$n; fi
+done
+[ -n "$N" ] || refuse 'this is none of the three VMs'
+SET=$POOL/sec-${run#security-suite-} ROOT=/sec-${run#security-suite-}
+shift 2
+case $action in
+setup | enable | mesh | outsider | via | nat | guard | tunnel | detour | strong | family | listen | watch | unwatch | crypt | snap | rollback | keep | undo) "$action" "$@" ;;
+tool) tool "$@" ;;
+jail)
+	command=$1
+	shift
+	jexec $JAIL "$ROOT/bin/hfs-native" "$command" -root "$ROOT" "$@"
+	;;
+*) refuse "action $action" ;;
+esac
+exit "$BAD"

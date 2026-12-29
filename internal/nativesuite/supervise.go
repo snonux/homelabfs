@@ -27,6 +27,8 @@ import (
 //	reach   an echo from node Name was tried; OK says that it came
 //	build   the build Name is about to start; Text has its program's hash and the arguments
 //	probe   node Name was greeted in a later wire version; OK says that it hung up
+//	knock   a connection was tried as Name says: TCP and OK (a session) say how far it came
+//	fact    the guest's script measured Name: Text, or the number Code
 //	note    anything else worth reading
 type Event struct {
 	T      time.Time `json:"t"`
@@ -38,6 +40,7 @@ type Event struct {
 	Code   int       `json:"code,omitempty"`
 	Asked  bool      `json:"asked,omitempty"`
 	OK     bool      `json:"ok,omitempty"`
+	TCP    string    `json:"tcp,omitempty"`
 	Text   string    `json:"text,omitempty"`
 }
 

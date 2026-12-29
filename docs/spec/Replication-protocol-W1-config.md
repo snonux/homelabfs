@@ -28,6 +28,8 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_etcd_endpoints`, `_ca`, `_cert`, `_key` | the promise floor's `GrantReader`: `coord.NewEtcd` with the daemon capability and verified mutual TLS, for the static registry's cluster |
 | `all_origin_etcd_watch` | `etcdWatch`, report only; needs the etcd keys; [below](#etcd-watch-ad5-t1) |
 | `all_origin_admin` | the replication-serve admin socket ([Administration](Administration.md#replication-serve-socket-155)), with `admin.Config.Readiness` when readiness is on, and `InspectReplica` with `all_origin_replica_inspect` ([replica inspection](../design/Lab-mount.md#inspect-a-replica); needs client io) |
+| `all_origin_admin_recovery_dir` | `admin.Config.Recovery`; needs the policy; [the entrance](../Security.md#the-recovery-administrators-entrance) |
+| `all_origin_security_log` | `transport.Config.SecurityEvents` and the Authorizer's hook, into the log; [the events](../Security.md#security-events-em22) |
 | `all_origin_transition` | `admin.Config.Transition` (`Node.AdminTransitions`); needs admin and readiness |
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
 | `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
@@ -556,9 +558,7 @@ Tests: `TestServeAcceptLossKey`, `TestAcceptLossCommandRefusesRecovery`, the key
 
 ## EW1 keys
 
-Task EW1a (l15), 2026-12-18, both off by default (the rest of EW1 is task
-e65, EW1b), read only by
-replication-serve. `all_origin_admin_policy` (clean absolute path, needs
+Task EW1a (l15), 2026-12-18, both off by default (the rest is task e65). `all_origin_admin_policy` (clean absolute path, needs
 `all_origin_admin`, may not overlap `volume_dir` or `mountpoint`) loads the
 EM24 policy at startup, fail closed, and applies it to the socket and to the
 accept-loss command; `all_origin_emergency` (needs `all_origin_admin` and the

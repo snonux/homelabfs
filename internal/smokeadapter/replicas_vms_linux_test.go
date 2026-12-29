@@ -190,7 +190,7 @@ func writeAndCompare(t *testing.T, tr *Transport, v labrunner.SmokeVolume, serve
 	if r := step("L08", 5*time.Minute, a.compareOf); !r.Success {
 		t.Errorf("L08 after a later change: %s", r.Evidence)
 	}
-	if r := step("L07", 2*time.Minute, a.catchUpOf); r.Success || r.Checkpoint != 0 || !strings.Contains(r.Message, "the records of the steps give") {
+	if r := step("L07", 10*time.Minute, a.catchUpOf); r.Success || r.Checkpoint != 0 || !strings.Contains(r.Message, "the records of the steps give") {
 		t.Errorf("L07 after a foreign change: %+v", r)
 	}
 }

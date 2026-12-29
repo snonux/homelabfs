@@ -49,6 +49,7 @@ type Conn struct {
 	place         connPlace
 	dialled       bool
 	offerTakeover bool
+	unready       bool // accepted without an offer by an endpoint that is Normal: errUnready
 	lastRead      atomic.Pointer[time.Time]
 }
 

@@ -125,12 +125,13 @@ are further keys allowed only with `all_origin:true` and read only by
   operations on that socket (W2,
   [W1 configuration](Replication-protocol-W1-config.md#accept-loss-key-w2)).
   The daemon has no evidence source or loss side effects yet and, without
-  a policy, admits the Recovery level for no peer (EM24), so every
-  operation is refused and the Recovery-level ones are audited `denied`.
+  a policy, admits Recovery for no peer (EM24), so every operation is refused.
 - `all_origin_admin_policy` (absolute path, needs `all_origin_admin`) and
   `all_origin_emergency` (bool, needs both): the EM24 policy applied to that
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
+- `all_origin_admin_recovery_dir` (absolute path, needs the policy): [the recovery entrance](../Security.md#the-recovery-administrators-entrance).
+- `all_origin_security_log` (bool): logs [what the node refused](../Security.md#security-events-em22).
 - `all_origin_placement` (bool): the placement request counters and the
   exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since `replication-serve` serves no filesystem, every count is zero. Alone,
