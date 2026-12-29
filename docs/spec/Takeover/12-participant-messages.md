@@ -341,4 +341,4 @@ How the next attempt is started, and that the command names these costs, is T9.
 | `PERSON` | holds. Asks for no stop of the guest because of it |
 | `OTHER_LAUNCH` | leaves the old launch to `C3` |
 
-The last rule of `NEVER` is not kept today: `fence.Closer` forgets `ErrRediscover`, takes an exclusion afterwards and is complete, so a healthy guest could be stopped for a dead attempt (finding 12). Due before a controller uses `Closer` (T19).
+`fence.Closer` keeps the last rule of `NEVER` since T19: once it is told to rediscover, or of a conflict, it takes no exclusion and is never complete (finding 12, C14).

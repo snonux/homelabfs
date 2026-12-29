@@ -154,18 +154,23 @@ What the [review of 9a and 9b](../../reviews/REVIEW-ad5-t3.md#what-the-rules-for
 
 ### T19, the close: C1, C2 and C4
 
-A slice of its own, after T9 and before T10 (`C3`), as [the steps](06-rc02-steps-and-partner-trigger.md) have both sides of `C3` and nobody owned them. Off, and no daemon calls it before T10 is there: a promise stays for good, and as A is lost, `C4` always needs an exclusion that only `C3` can bring. It may be cut in two, `C1` with `C2` and then `C4`.
+A slice of its own, after T9 and before T10 (`C3`), as [the steps](06-rc02-steps-and-partner-trigger.md) have both sides of `C3` and nobody owned them. Off, and no daemon calls it before T10 is there: a promise stays for good, and as A is lost, `C4` always needs an exclusion that only `C3` can bring. Cut in two: **T19a**, `C1` with `C2`, built 2026-12-29; **T19b**, `C4`. *Decided under the owner's delegation, the safest default each time; the owner may override.*
 
-| Due in it | What |
-| --- | --- |
-| The bytes of the promise | with their exclusions, synced before the INTENT of `C1`, which has their SHA-256 ([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)). Every repeat sends these bytes. Missing or other ones: `QUARANTINED` |
-| **C2** | `C4` counts **every** old launch, a later one of the same node too, and that of a restarted C (rule 11 of 9b): [one close per old launch](08-rc01-close-and-notes.md#t2-close-per-launch). Its launch is in the log of 9a, or in the header of its attempt |
-| **C5** | what completes a `C2` that has no last frame. Until that is decided it does not complete |
-| **C14** | `fence.Closer` ends at *rediscover* and takes no exclusion afterwards. Before anything uses it |
-| **C32** | the last frame is no frontier, and *none* proves no absence. The code that reads it takes neither for that |
-| An answer *superseded* or *conflict* | gets its reason into the log of 9a; today it is empty there. And whether another attempt has the volume, for *nobody needs to look* (rule 13) |
+**T19a, `C1` and `C2`** (`takeover/close.go`).
 
-Shown by: a kill and a power cut around each sync, and between the bytes and the INTENT; a node or C started again before `C4`; an answer of a later launch that does not close the earlier one; a higher promise at one node.
+1. **It has to be asked for.** `takeover.Config.Close` is nil in every daemon, and then an attempt still ends at `WAITING(close-not-built)` behind `D5`. With it an attempt goes on to `C2` and ends there with `WAITING(exclusion-not-built)`; no INTENT of `C3` is written.
+2. **No selected slot, no takeover.** The promise [lists](07-rc09-rc12-rc01-promise-store.md#t2-exclusions) the certificate of the last selected slot that this node has. `Config.Close.Selected` gives it, from a verified copy on the own disk. Without one the look refuses with `NEEDS_OPERATOR(no-selected-slot)`, before anything is written. Only tests give it today; 9c reads the same journals and is to bring the real one.
+3. **Bytes first.** A record of its own in the log of 9a has the exact bytes of every promise. It is written once, behind `D2`, and `C1` and `C2` can carry no other bytes. The INTENT of each has their SHA-256 ([class 7](05-rc04-generations-rc02-entry.md#controller-record-layout)). The controller asks for the digests before the first INTENT and again before each repeat. Bytes that are stored and in no INTENT yet are used, not built again. If an INTENT names a promise and the log has none, or another one, the attempt is `QUARANTINED(bytes:<step>)`; if the log of the asks is found damaged after the promise was stored, `QUARANTINED(ask-log-damaged)`. Nothing more is sent then.
+4. **Both nodes of the pair are asked,** first both for `C1`, then both for `C2`, with the same looks before each ask as at `D3` (rule 7 of 9b). A is not asked.
+5. **A launch that is over ends the attempt,** also if the later one hands on its answer: `NEEDS_OPERATOR(other-launch:<node>)`. The answer is in the log and closes the launch that made it. But the pair is never changed, and the later launch has a right that nobody closed. So there is no reason to go on to `C3` and stop a guest.
+6. **C5, decided: a `C2` that names no last frame never completes.** The attempt ends with `NEEDS_OPERATOR(no-last-frame:<node>)`, since the answer to a key never changes. The rights are closed by the answer, but nothing in it shows what the node has, and *none* is said also where a journal was set aside or is gone. Only a report of `S1` that is proved empty could take its place, and nothing proves one before T8 (C61). Both nodes have stopped, as after every end.
+7. **C32.** The frame is evidence that this frame is there, and no code reads it for more. The controller takes no frontier from it.
+8. **C14, cured.** `fence.Closer` is over once a participant said *superseded*, *registry revision too low* or *conflict*: no answer, no exclusion and no request any more, and never complete, also if every domain was closed before.
+9. **Why an answer ended the attempt** is in the log of 9a: `floor-above:<epoch>:<term>` or `conflict-with:<attempt>`. After *superseded* the asker reads the reservation once more. Only if etcd names another attempt, that is the reason instead, and *nobody needs to look* (rule 13 of 9b). An etcd that does not answer then leaves the floor as the reason, and a person looks.
+
+Shown: the process ends, and the power is cut, before each write and sync of the controller, also between the bytes and the INTENT; each write fails while the process lives, and a certificate that is another one at each look; etcd away, and another attempt, at each call; a node started again before `C1` and `C2`, with and without an answer; a higher floor and another promise at one node. Not shown: a real node behind the controller (the tests have a model of one; the real steps are in [step 8](#what-step-8-shows)), and a real disk.
+
+**T19b, `C4`, not built.** It counts **every** old launch, a later one of the same node too, and that of a restarted C (rule 11 of 9b): [one close per old launch](08-rc01-close-and-notes.md#t2-close-per-launch). That launch is in the log of 9a, or in the header of its attempt (**C2**).
 
 ## Open
 
@@ -175,8 +180,8 @@ Shown by: a kill and a power cut around each sync, and between the bytes and the
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f-1;** 6f-2 for transactions, built.
 - **An answer that cannot be read holds every authority, a successor too.** That stays so (decided 2026-12-25), and only a person ends it: [what they may do](15-the-status-of-a-takeover.md#an-answer-that-cannot-be-read) (C34, written). The way over an exclusion is closed until one can be recorded and shown (T9, T12).
 - **A build before 6a does not know the rule** and would open the gates: [no older build](12-participant-messages.md#no-older-build), and the upgrade order (C33, written). No code cures it.
-- **Whoever first uses the last frame or the *none* of a `C2` ([T19](#t19-the-close-c1-c2-and-c4))** takes neither for a frontier or for absence (C32). The text says so everywhere since 2026-12-25; the code that reads it is still to come.
+- **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](#t19-the-close-c1-c2-and-c4)); T8 is next to read them.
 - **The seal of a stopped A that lives (C61, due in T8, before anybody hands in evidence):** the code gives it, proved empty by the code and not by the caller's word; or the refusal of `Recover` says for such a node that it may be ended. Today the recovery waits for the old A (finding 59).
-- What completes a `C2` that has no last frame: [T19](#t19-the-close-c1-c2-and-c4).
+- A `C2` without a last frame completes nothing ([T19](#t19-the-close-c1-c2-and-c4)). Whether a report that is proved empty may stand for the frame is for T8 to say, with C61.
 - The query of `D1`, reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 52 to 55 are free for them.
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

@@ -395,9 +395,9 @@ said that a retry is never a new request, while
 request follow `UNKNOWN`. No text said when the bytes of a promise are fixed.
 
 *Code:* `locatorShape` in `transition/codec.go` refuses a nonce that has not 16
-bytes, so `C3` cannot complete with a real attestation. The controller writes one
-INTENT per instance, without that digest, and has no place for the stored bytes. The slices that send a
-promise or a request add these, reviewed, before the first one is sent outside a
+bytes, so `C3` cannot complete with a real attestation. `C1` and `C2` do it by this rule
+since [T19](13-building-the-messages.md#t19-the-close-c1-c2-and-c4). `I8` and `C3` do not: the slice that sends
+a request adds it, and a place for those bytes, reviewed, before the first one is sent outside a
 test. No such log exists outside tests, so the record version stays 1.0.
 
 ### RC01 decision summary

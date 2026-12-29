@@ -299,8 +299,8 @@ another node's. So the bytes are built once and stored before they are sent
 ([part 6](06-rc02-steps-and-partner-trigger.md#open-after-rc02)) left its meaning at
 `C1` to RC01, and RC01 did not give one.
 
-*Code:* `placement.Actions` builds it this way. Nothing checks it at `D1`. For `C1` nothing outside the simulator
-builds a promise, and the simulator lists an invented close ref. No store or verifier
+*Code:* `placement.Actions` builds it this way, and for `C1` the takeover controller, which also checks it at `D1`
+([T19](13-building-the-messages.md#t19-the-close-c1-c2-and-c4)); no daemon runs that. The simulator lists an invented close ref. No store or verifier
 of a promise looks at what the field names.
 
 **Volume scope.** A participant applies a promise to every volume of its
