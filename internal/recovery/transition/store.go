@@ -127,11 +127,11 @@ func (s *Store) Load(ctx context.Context, attempt record.UUID, ctrl record.Launc
 	}
 	for _, r := range recs {
 		if r.Attempt != attempt {
-			return nil, fmt.Errorf("%w: foreign attempt in log", ErrCorrupt)
+			return nil, damaged(l.dir, fmt.Errorf("%w: foreign attempt in log", ErrCorrupt))
 		}
 	}
 	if err := checkTriggerSteps(recs); err != nil {
-		return nil, err
+		return nil, damaged(l.dir, err)
 	}
 	l.records, l.last = recs, last
 	if terminal(recs) {

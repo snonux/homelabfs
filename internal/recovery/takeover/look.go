@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
 // Command is what the operator says. It names what is to end, so that nobody ends another thing.
@@ -239,6 +240,11 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 		}
 	}
 	owner, ok, err := c.cfg.Attempts.Owner(ctx, s.volume())
+	var damage *transition.DamagedLog
+	if errors.As(err, &damage) {
+		l.add(BlockAttemptLog, "a person: with no command at work, move the directory "+damage.Dir+", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. "+RestartCost, "%v", err)
+		return nil
+	}
 	if ok && !slices.Contains(s.supersedes, owner) {
 		take(owner, "in the log of this node")
 	}

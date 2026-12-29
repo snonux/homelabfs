@@ -152,6 +152,9 @@ func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool,
 	}
 	defer c.mu.Unlock()
 	id, ok, err := c.cfg.Attempts.Owner(ctx, volume)
+	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
+		return c.unreadable(volume)
+	}
 	if err != nil || !ok {
 		return Stand{}, false, err
 	}
@@ -175,7 +178,18 @@ func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool,
 	case i >= 0 && !all[i].Restarted:
 		s.Reason = "given-up" // for a later command of this launch, which did not begin
 	}
-	return s.complete(all, h.Predecessors[0]), true, nil
+	return s.complete(all, under(h.Predecessors[0])), true, nil
+}
+
+// unreadable is what is left to say if the log is damaged that says which attempt has the volume. The
+// nodes are those of every attempt over it, as nobody knows under which authority it began.
+func (c *Controller) unreadable(volume record.UUID) (Stand, bool, error) {
+	all, err := c.cfg.Asks.Attempts()
+	if err != nil {
+		return Stand{}, false, err
+	}
+	s := Stand{Hold: transition.NeedsOperator, Reason: reasonDamaged, Over: true}
+	return s.complete(all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
 }
 
 // asked is what the log of the asks has of an attempt.
@@ -223,7 +237,7 @@ func (a *Attempt) Run(ctx context.Context) (Stand, error) {
 	for {
 		s, moved, err := a.once(ctx)
 		a.note()
-		s = s.complete(a.asked, a.cmd.Authority)
+		s = s.complete(a.asked, under(a.cmd.Authority))
 		if err != nil {
 			// The disk may not have what was to be written, or have it without our knowing.
 			a.steps, a.log, c.asker = nil, nil, nil
@@ -303,7 +317,11 @@ func (a *Attempt) ready(ctx context.Context) error {
 	if err := a.c.renew(ctx); err != nil {
 		return err
 	}
-	return a.reopen(ctx)
+	err := a.reopen(ctx)
+	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
+		return a.end(ctx, participant.AskNeedsOperator, reasonDamaged)
+	}
+	return err
 }
 
 // end is an end that no reply to an ask made. Before D1 left its record nobody but this process

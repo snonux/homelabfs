@@ -202,15 +202,8 @@ func safeAdvice(t *testing.T, err error) {
 	}
 }
 
-// Finding 4. One damaged record of the attempt log at B: no command at B, by no name, and none at C as B lives.
-// Moving that log away by hand is a way out that works; no text has it.
-func TestReviewT9ShowsDamageOfTheAttemptLogHasNoNamedWayOut(t *testing.T) {
-	w := newWorld(t)
-	s := w.atB()
-	a := s.start(w.command())
-	s.run(a)
-	root := "transition-v1/" + id(theCluster).String()
-	name := root + "/attempts/" + a.ID().String() + "/r" + fmt.Sprintf("%020d", 3) + ".hfsntrx"
+func damage(t *testing.T, s *seat, name string) {
+	t.Helper()
 	f, err := s.disk.Open(t.Context(), name, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -221,21 +214,68 @@ func TestReviewT9ShowsDamageOfTheAttemptLogHasNoNamedWayOut(t *testing.T) {
 	if err := errors.Join(f.Sync(t.Context()), f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Start(t.Context(), naming(w, nil, a.ID()))
-	t.Log("at B:", err)
-	if err == nil || names(err) != nil {
-		t.Fatal("the finding is gone")
+}
+
+// Finding 17, cured. One damaged record of the attempt log at B, of the attempt or of the volume: the refusal and the stand have a
+// name, and the refusal the one directory. Moved away by hand, with the daemon running, the next command that names the attempt
+// of etcd comes to D5. What was moved is whole for a person.
+func TestReviewT9DamageOfTheAttemptLogHasAWayOut(t *testing.T) {
+	for _, of := range []string{"attempts", "volumes"} {
+		w := newWorld(t)
+		s := w.atB()
+		a := s.start(w.command())
+		s.run(a)
+		dir, ordinal := "transition-v1/"+id(theCluster).String()+"/"+of+"/"+a.ID().String(), 3
+		if of == "volumes" {
+			dir, ordinal = "transition-v1/"+id(theCluster).String()+"/volumes/"+id(volume).String(), 1
+		}
+		damage(t, s, fmt.Sprintf("%s/r%020d.hfsntrx", dir, ordinal))
+		cmd := naming(w, nil, a.ID())
+		_, err := s.Start(t.Context(), cmd)
+		needs := w.needs(err, BlockAttemptLog)
+		if !strings.Contains(needs, "move the directory "+dir+", and no other, out of the control root and keep it") || !strings.Contains(needs, RestartCost) {
+			t.Fatal(needs)
+		}
+		last, ok, err := s.Last(t.Context(), id(volume))
+		if err != nil || !ok || last.Name() != BlockAttemptLog || !last.Person || !slices.Equal(last.Stopped, []record.UUID{id(nodeB), id(nodeC)}) {
+			t.Fatal(last, ok, err)
+		}
+		if _, err := w.atC().Start(t.Context(), naming(w, []record.UUID{id(nodeB)}, a.ID())); !slices.Equal(names(err), []string{BlockControllerUp}) {
+			t.Fatal(err)
+		}
+		if err := errors.Join(s.disk.Rename(t.Context(), dir, "kept-for-a-person"), s.disk.SyncDir(t.Context(), dir[:strings.LastIndexByte(dir, '/')]), s.disk.SyncDir(t.Context(), ".")); err != nil {
+			t.Fatal(err)
+		}
+		b := s.again("with the log moved away: " + of)
+		if by, _ := w.reservedBy(); by != b.ID() {
+			t.Fatal(by)
+		}
+		_ = s.asks.Close()
+		s.disk.Crash()
+		w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
+		if last, ok, err := w.sit(launch(nodeB, 90), s.disk).Last(t.Context(), id(volume)); err != nil || !ok || last.Attempt != b.ID() {
+			t.Fatal(last, ok, err)
+		}
 	}
-	if _, _, err := s.Last(t.Context(), id(volume)); err == nil {
-		t.Fatal("the stand can be read")
+}
+
+// The damage comes while an attempt is interrupted: it ends by that name, and asks nobody any more.
+func TestReviewT9DamageUnderAnAttempt(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	ctx, leave := context.WithCancel(t.Context())
+	w.nodes[id(nodeC)].onAsk = func(participant.Request) { leave() }
+	if _, err := a.Run(ctx); err == nil {
+		t.Fatal("not interrupted")
 	}
-	if _, err := w.atC().Start(t.Context(), naming(w, []record.UUID{id(nodeB)}, a.ID())); !slices.Equal(names(err), []string{BlockControllerUp}) {
-		t.Fatal(err)
+	w.nodes[id(nodeC)].onAsk = nil
+	damage(t, s, "transition-v1/"+id(theCluster).String()+"/attempts/"+a.ID().String()+fmt.Sprintf("/r%020d.hfsntrx", 2))
+	asks := len(w.asked)
+	at, err := a.Run(t.Context())
+	if err != nil || at.Name() != BlockAttemptLog || !at.Person || len(at.Stopped) != 2 || len(w.asked) != asks {
+		t.Fatal(at, err, w.asked)
 	}
-	if err := errors.Join(s.disk.Rename(t.Context(), root, "kept-for-a-person"), s.disk.SyncDir(t.Context(), ".")); err != nil {
-		t.Fatal(err)
-	}
-	s.again("with the log moved away")
 }
 
 // Finding 5. The own node could not say in time what it has. The wait is called one for etcd.

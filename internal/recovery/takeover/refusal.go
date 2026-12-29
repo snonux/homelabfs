@@ -59,7 +59,11 @@ const (
 	BlockOtherNode    = "ATTEMPT_OF_ANOTHER_NODE"
 	BlockControllerUp = "CONTROLLER_LIVES"
 	BlockRestored     = "NEEDS_OPERATOR(etcd-restored)"
+	BlockAttemptLog   = "NEEDS_OPERATOR(" + reasonDamaged + ")"
 )
+
+// reasonDamaged ends an attempt whose step log cannot be read. The log of the asks is another one.
+const reasonDamaged = "attempt-log-damaged"
 
 // Line is one thing that stands against a takeover. Needs is what a person can do.
 type Line struct{ Name, Reason, Needs string }
@@ -123,7 +127,7 @@ func (l lines) hold() (transition.Hold, string) {
 
 // Stand is where an attempt is.
 type Stand struct {
-	Attempt    record.UUID
+	Attempt    record.UUID     // zero if the log is damaged that says which one has the volume
 	Step       string          // the one it is at, empty if no step ended it
 	Hold       transition.Hold // Running with Superseded
 	Reason     string
@@ -190,11 +194,11 @@ const (
 	supersededBy = "superseded by "
 )
 
-// complete adds what the asks of this node say, over every attempt that was to end the same authority.
-func (s Stand) complete(asked []participant.AskedAttempt, authority record.Hash) Stand {
+// complete adds what the asks of this node say, over every attempt that counts.
+func (s Stand) complete(asked []participant.AskedAttempt, counts func(participant.AskFound) bool) Stand {
 	s.Stopped = nil
 	for _, a := range asked {
-		if slices.Contains(a.Found.Predecessors, authority) {
+		if counts(a.Found) {
 			s.Stopped = append(s.Stopped, a.Stops...)
 		}
 	}
@@ -203,6 +207,11 @@ func (s Stand) complete(asked []participant.AskedAttempt, authority record.Hash)
 	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
 	s.Person = s.Over && !(s.Superseded && (other || len(s.Stopped) == 0))
 	return s
+}
+
+// under is every attempt that was to end the authority.
+func under(authority record.Hash) func(participant.AskFound) bool {
+	return func(f participant.AskFound) bool { return slices.Contains(f.Predecessors, authority) }
 }
 
 // reasonText makes a reason that both logs take: printable ASCII, 128 bytes at most.
