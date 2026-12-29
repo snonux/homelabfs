@@ -55,48 +55,70 @@ func naming(w *world, gone []record.UUID, attempts ...record.UUID) Command {
 	return cmd
 }
 
-// Finding 1. Nodes have stopped for the attempt, and where it ended names none of them. With a kept registry revision
-// it even reads SUPERSEDED, of which Stand says that nobody needs to look, though no other attempt has the volume.
-func TestReviewT9ShowsAnEndHidesTheStoppedNodes(t *testing.T) {
-	for what, c := range map[string]struct {
+// Finding 14, cured. Where an attempt ended names every node that may have stopped, the one that was being asked, and
+// whether a person has to look. A kept registry revision still reads SUPERSEDED, but not that nobody needs to look.
+func TestReviewT9AnEndNamesTheStoppedNodes(t *testing.T) {
+	b, c := id(nodeB), id(nodeC)
+	for what, x := range map[string]struct {
 		set        func(w *world)
 		superseded bool
-		stops      int
+		stopped    []record.UUID
+		node       record.UUID
+		person     bool
 	}{
 		"a transaction at D5": {func(w *world) {
-			w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
+			w.nodes[c].onAsk = func(r participant.Request) {
 				if r.Key.Code == participant.StepPreserve {
-					w.nodes[id(nodeC)].facts.Blocks = []Line{{Name: "TRANSACTION"}}
+					w.nodes[c].facts.Blocks = []Line{{Name: "TRANSACTION"}}
 				}
 			}
-		}, false, 2},
+		}, false, []record.UUID{b, c}, record.UUID{}, true},
 		"C keeps a higher registry": {func(w *world) {
-			w.nodes[id(nodeC)].reply = func(participant.Request) any {
+			w.nodes[c].reply = func(participant.Request) any {
 				return record.StepRefusal{Verdict: record.StepNever, Reason: record.StepNeverRevision, Kept: 9}
 			}
-		}, true, 1},
+		}, true, []record.UUID{b, c}, c, true},
+		"another attempt has the volume": {func(w *world) {
+			w.nodes[b].onAsk = func(r participant.Request) {
+				if r.Key.Code == participant.StepGate {
+					w.other([]record.UUID{r.Key.Attempt})
+				}
+			}
+		}, true, []record.UUID{b}, record.UUID{}, false},
 	} {
 		w := newWorld(t)
 		s := w.atB()
 		a := s.start(w.command())
-		c.set(w)
+		x.set(w)
 		at, err := a.Run(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		stopped := 0
-		for n, x := range w.nodes {
-			if _, ok := x.keeps[transition.Key{Attempt: a.ID(), Code: participant.StepGate, Instance: n}]; ok {
-				stopped++
+		again, _, err := s.Last(t.Context(), id(volume))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for which, at := range map[string]Stand{"Run": at, "Last": again} {
+			if which == "Last" && at.Attempt != a.ID() {
+				continue
 			}
-			if strings.Contains(fmt.Sprintf("%+v", at), n.String()) {
-				t.Errorf("%s: the finding is gone, %v names node %v", what, at, n)
+			if at.Superseded != x.superseded || !slices.Equal(at.Stopped, x.stopped) || at.Node != x.node || at.Person != x.person {
+				t.Errorf("%s, %s: %v", what, which, at)
+			}
+			for _, n := range x.stopped {
+				if !strings.Contains(at.String(), n.String()) {
+					t.Errorf("%s: %v does not name node %v", what, at, n)
+				}
+			}
+			if strings.Contains(at.String(), "nobody needs to look") == x.person {
+				t.Errorf("%s: %v", what, at)
 			}
 		}
-		if by, _ := w.reservedBy(); stopped != c.stops || by != a.ID() || at.Superseded != c.superseded {
-			t.Errorf("%s: %d nodes stopped, reserved by %v, %+v", what, stopped, by, at)
+		for n, x := range w.nodes { // the real stops are among those named
+			if _, ok := x.keeps[transition.Key{Attempt: a.ID(), Code: participant.StepGate, Instance: n}]; ok && !slices.Contains(at.Stopped, n) {
+				t.Errorf("%s: node %v stopped, and %v", what, n, at)
+			}
 		}
-		t.Logf("%s: %d nodes stopped: %+v", what, stopped, at)
 	}
 }
 
@@ -109,7 +131,7 @@ func TestReviewT9NoWayOnAfterARestartOfB(t *testing.T) {
 	_ = s.asks.Close()
 	w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
 	next := w.sit(launch(nodeB, 90), s.disk)
-	if last, ok, err := next.Last(t.Context(), id(volume)); err != nil || !ok || last.String() != "NEEDS_OPERATOR(controller-restarted)" {
+	if last, ok, err := next.Last(t.Context(), id(volume)); err != nil || !ok || last.Name() != "NEEDS_OPERATOR(controller-restarted)" {
 		t.Fatal(last, ok, err)
 	}
 	if _, err := next.Start(t.Context(), naming(w, nil, a.ID())); !slices.Contains(names(err), BlockOwnLaunch) {

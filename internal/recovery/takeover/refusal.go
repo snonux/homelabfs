@@ -5,8 +5,10 @@
 package takeover
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -121,16 +123,41 @@ func (l lines) hold() (transition.Hold, string) {
 
 // Stand is where an attempt is.
 type Stand struct {
-	Attempt record.UUID
-	Step    string // the one it is at, empty if no step ended it
-	// Hold is Running with Superseded: that attempt is over, and nobody needs to look.
-	Hold       transition.Hold
+	Attempt    record.UUID
+	Step       string          // the one it is at, empty if no step ended it
+	Hold       transition.Hold // Running with Superseded
 	Reason     string
 	Superseded bool
 	Over       bool // it goes no further, whatever happens
+	// Node was being asked as the attempt ended, zero if nobody was. Reason is what it said, or what
+	// etcd said right before.
+	Node record.UUID
+	// Stopped are the nodes that this controller asked to stop under the authority, for this attempt or an earlier
+	// one. Each may have stopped, also if it never answered, and then serves nothing until a successor
+	// authority is installed. What the controller of another node stopped is not here.
+	Stopped []record.UUID
+	// Person: somebody has to look. An attempt that is over needs nobody only if it stopped no node or if
+	// another attempt has the volume, as that one now has the nodes too.
+	Person bool
 }
 
+// String is the name, and then what the name does not say.
 func (s Stand) String() string {
+	out := s.Name()
+	if s.Node != (record.UUID{}) {
+		out += "; ended as node " + s.Node.String() + " was asked"
+	}
+	for i, n := range s.Stopped {
+		out += [...]string{"; asked to stop, and stopped until a successor is installed: ", ", "}[min(i, 1)] + n.String()
+	}
+	if s.Over && !s.Person {
+		out += "; nobody needs to look"
+	}
+	return out
+}
+
+// Name is the hold and its reason, as a status has them.
+func (s Stand) Name() string {
 	switch {
 	case s.Superseded:
 		return "SUPERSEDED(" + s.Reason + ")"
@@ -142,7 +169,7 @@ func (s Stand) String() string {
 
 // standOf is the end of an attempt that its log of the asks has.
 func standOf(attempt record.UUID, e participant.AskEnd) Stand {
-	s := Stand{Attempt: attempt, Reason: e.Problem, Over: true}
+	s := Stand{Attempt: attempt, Reason: e.Problem, Over: true, Node: e.Node}
 	if st, ok := transition.StepByCode(e.Step); ok {
 		s.Step = st.ID
 	}
@@ -154,6 +181,27 @@ func standOf(attempt record.UUID, e participant.AskEnd) Stand {
 	default:
 		s.Hold = transition.NeedsOperator
 	}
+	return s
+}
+
+// The reasons with which another attempt has the volume, before its ID.
+const (
+	reservedBy   = "reserved-by "
+	supersededBy = "superseded by "
+)
+
+// complete adds what the asks of this node say, over every attempt that was to end the same authority.
+func (s Stand) complete(asked []participant.AskedAttempt, authority record.Hash) Stand {
+	s.Stopped = nil
+	for _, a := range asked {
+		if slices.Contains(a.Found.Predecessors, authority) {
+			s.Stopped = append(s.Stopped, a.Stops...)
+		}
+	}
+	slices.SortFunc(s.Stopped, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	s.Stopped = slices.Compact(s.Stopped)
+	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
+	s.Person = s.Over && !(s.Superseded && (other || len(s.Stopped) == 0))
 	return s
 }
 

@@ -41,6 +41,7 @@ type askAttempt struct {
 	reserved *AskReserved
 	asks     map[transition.Key]*askKey
 	promises map[record.Hash][]byte // the one promise of each predecessor
+	stops    []record.UUID          // the nodes with a request for D3
 	end      *AskEnd
 }
 
@@ -130,6 +131,9 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 		a.reserved = &r.Reserved
 	case askIntent:
 		a.asks[r.key()] = &askKey{request: r.Request}
+		if r.Step == StepGate {
+			a.stops = append(a.stops, r.Node)
+		}
 		for _, c := range r.Request.Closes {
 			if len(c.Promise) != 0 {
 				a.promises[c.Predecessor] = c.Promise
@@ -308,6 +312,9 @@ type AskedAttempt struct {
 	Found    AskFound
 	Reserved *AskReserved
 	End      *AskEnd
+	// Stops are the nodes that a D3 was meant for. Each may have it, also without an answer: a request is
+	// synced before it is sent. Who has it stays stopped, whatever becomes of the attempt.
+	Stops []record.UUID
 	// Restarted: it is of an earlier launch of this node, and goes no further.
 	Restarted bool
 }
@@ -322,7 +329,7 @@ func (s *AskStore) Attempts() ([]AskedAttempt, error) {
 	var out []AskedAttempt
 	for _, id := range s.order() {
 		a := s.attempts[id]
-		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Restarted: a.found.Controller != s.self})
+		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Stops: slices.Clone(a.stops), Restarted: a.found.Controller != s.self})
 	}
 	return out, nil
 }

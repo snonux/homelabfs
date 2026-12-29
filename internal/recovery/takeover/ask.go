@@ -57,6 +57,7 @@ func (a *Attempt) prepare(ctx context.Context, key transition.Key) error {
 	if to.Node != key.Instance {
 		to = asked.Found.Pair[1]
 	}
+	defer a.note()
 	return a.c.cfg.Asks.Prepare(ctx, participant.Request{Cluster: a.c.cfg.Ask.Cluster, Key: key, To: to, Trigger: trigger,
 		Closes: []participant.Close{{Predecessor: a.cmd.Authority}}, Closure: a.seen.authority.Closure})
 }

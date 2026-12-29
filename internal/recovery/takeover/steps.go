@@ -272,7 +272,7 @@ func (a *Attempt) readReserved(ctx context.Context) (rec coord.AttemptRecord, wh
 	case err != nil:
 		return rec, "", err
 	case r.Reservation.Attempt != a.id:
-		return rec, "reserved-by " + r.Reservation.Attempt.String(), nil
+		return rec, reservedBy + r.Reservation.Attempt.String(), nil
 	case r.Revision != rec.Revision || r.Reservation.History != x.Reserved[0].History:
 		return rec, reasonRestored, nil
 	}

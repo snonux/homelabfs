@@ -150,6 +150,17 @@ func (s *Store) Owner(ctx context.Context, volume record.UUID) (record.UUID, boo
 	return s.owner(ctx, volume)
 }
 
+// Header is what an attempt of this node began with. It changes nothing.
+func (s *Store) Header(ctx context.Context, attempt record.UUID) (AttemptHeader, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recs, err := s.read(ctx, s.attemptDir(attempt), true)
+	if err != nil {
+		return AttemptHeader{}, err
+	}
+	return *recs[0].Header, nil
+}
+
 func terminal(recs []Record) bool {
 	t := recs[len(recs)-1].Type
 	return t == TypeFinished || t == TypeSuperseded

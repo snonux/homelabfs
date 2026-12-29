@@ -561,7 +561,7 @@ func TestTwoControllersAtOnce(t *testing.T) {
 		for i, a := range attempts {
 			wg.Go(func() {
 				at, err := a.Run(t.Context())
-				ends[i] = at.String()
+				ends[i] = at.Name()
 				if err != nil {
 					t.Error(err)
 				}
@@ -692,5 +692,85 @@ func TestD2IsMadeOnce(t *testing.T) {
 	}
 	if made < 20 {
 		t.Fatalf("only %d writes behind the transaction", made)
+	}
+}
+
+// A node that never answered may have stopped, and so may one that an earlier attempt asked. Also a wait and an
+// interrupted run name them, and what is said while the log of the asks has failed.
+func TestAStandNamesWhoMayHaveStopped(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	s.clock.round = 50 * time.Millisecond
+	a := s.start(w.command())
+	w.nodes[id(nodeC)].reply = func(participant.Request) any { return errors.New("the line is cut") }
+	ctx, leave := context.WithCancel(t.Context())
+	s.clock.onWait = func(n int) {
+		if n == 2 {
+			leave()
+		}
+	}
+	both := []record.UUID{id(nodeB), id(nodeC)}
+	at, err := a.Run(ctx)
+	if err == nil || at.Over || at.Person || !slices.Equal(at.Stopped, both) {
+		t.Fatalf("interrupted: %v %v", at, err)
+	}
+	s.clock.onWait = nil
+	// The next attempt loses at its D1, before it asked anybody. The nodes of the first are stopped all the same.
+	b := s.start(naming(w, nil, a.ID()))
+	w.nodes[id(nodeC)].facts.Blocks = []Line{{Name: "TRANSACTION"}}
+	at, err = b.Run(t.Context())
+	if err != nil || at.Name() != "NEEDS_OPERATOR(TRANSACTION)" || !at.Person || !slices.Equal(at.Stopped, both) || len(w.steps(b.ID())) != 0 {
+		t.Fatalf("the next one: %v %v", at, err)
+	}
+	// And so after a restart.
+	_ = s.asks.Close()
+	w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
+	at, ok, err := w.sit(launch(nodeB, 90), s.disk).Last(t.Context(), id(volume))
+	if err != nil || !ok || !at.Person || !slices.Equal(at.Stopped, both) {
+		t.Fatalf("after a restart: %v %v %v", at, ok, err)
+	}
+}
+
+func TestAStandNamesTheStoppedWhileTheLogFails(t *testing.T) {
+	for left := 0; ; left++ {
+		w := newWorld(t)
+		s := w.atB()
+		a := s.start(w.command())
+		w.nodes[id(nodeB)].onAsk = func(participant.Request) {
+			w.nodes[id(nodeB)].onAsk = nil
+			s.disk.Left = left
+		}
+		at, err := a.Run(t.Context())
+		if err == nil {
+			if left < 10 {
+				t.Fatalf("only %d writes", left)
+			}
+			return
+		}
+		asked := map[record.UUID]bool{}
+		for _, x := range w.asked {
+			asked[x.to] = true
+		}
+		for n := range asked {
+			if !slices.Contains(at.Stopped, n) {
+				t.Fatalf("write %d: node %v was asked, and %v: %v", left, n, at, err)
+			}
+		}
+	}
+}
+
+// Who asked nobody and lost needs nobody.
+func TestALostRaceNeedsNobody(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	s.client.before = func(call string) {
+		if call == "reserve" {
+			w.other(nil)
+		}
+	}
+	at, err := a.Run(t.Context())
+	if err != nil || !at.Superseded || at.Person || len(at.Stopped) != 0 || !strings.HasSuffix(at.String(), "; nobody needs to look") {
+		t.Fatal(at, err)
 	}
 }

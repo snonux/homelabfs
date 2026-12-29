@@ -65,6 +65,9 @@ const (
 	AskLeave // the attempt belongs to another node
 )
 
+// AskReservedElse is the problem of an AskSuperseded for which etcd names another attempt.
+const AskReservedElse = "another attempt reserved the volume"
+
 // AskNote describes the reply, if any. Refusal is for display only.
 // The controller acts on Action, never on a raw reason number or Detail.
 type AskNote struct {

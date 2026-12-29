@@ -401,7 +401,7 @@ func (s *seat) run(a *Attempt) string {
 	if at.Attempt != a.ID() || !at.Over {
 		s.w.t.Fatalf("%+v", at)
 	}
-	return at.String()
+	return at.Name()
 }
 
 // names are those of a refusal, nil if err is none.

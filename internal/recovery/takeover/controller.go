@@ -135,7 +135,7 @@ func (c *Controller) closeOld(ctx context.Context, a *Attempt) error {
 	asked, err := c.cfg.Asks.Attempts()
 	for _, old := range asked {
 		if err == nil && slices.Contains(a.supersedes, old.Attempt) && old.End == nil && !old.Restarted {
-			err = c.cfg.Asks.End(ctx, old.Attempt, participant.AskSuperseded, "superseded by "+a.id.String())
+			err = c.cfg.Asks.End(ctx, old.Attempt, participant.AskSuperseded, supersededBy+a.id.String())
 		}
 	}
 	if err != nil {
@@ -155,22 +155,27 @@ func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool,
 	if err != nil || !ok {
 		return Stand{}, false, err
 	}
-	if c.current != nil && c.current.id == id {
-		s, err := c.current.stand()
-		return s, err == nil, err
-	}
-	asked, _, err := c.asked(id)
+	h, err := c.cfg.Attempts.Header(ctx, id)
 	if err != nil {
 		return Stand{}, false, err
 	}
-	if asked.End != nil {
-		return standOf(id, *asked.End), true, nil
+	all, err := c.cfg.Asks.Attempts()
+	if err != nil {
+		return Stand{}, false, err
 	}
 	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "controller-restarted", Over: true}
-	if asked.Attempt == id && !asked.Restarted {
+	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
+	switch {
+	case c.current != nil && c.current.id == id:
+		if s, err = c.current.stand(); err != nil {
+			return Stand{}, false, err
+		}
+	case i >= 0 && all[i].End != nil:
+		s = standOf(id, *all[i].End)
+	case i >= 0 && !all[i].Restarted:
 		s.Reason = "given-up" // for a later command of this launch, which did not begin
 	}
-	return s, true, nil
+	return s.complete(all, h.Predecessors[0]), true, nil
 }
 
 // asked is what the log of the asks has of an attempt.
@@ -196,6 +201,7 @@ type Attempt struct {
 	seen     *seen                  // of D1
 	reserved *coord.AttemptRecord   // of D2, read back
 	over     *Stand
+	asked    []participant.AskedAttempt // as the log had it last, for a Stand while it cannot be read
 }
 
 // ID is what a later command has to name.
@@ -216,6 +222,8 @@ func (a *Attempt) Run(ctx context.Context) (Stand, error) {
 	pause := firstPause
 	for {
 		s, moved, err := a.once(ctx)
+		a.note()
+		s = s.complete(a.asked, a.cmd.Authority)
 		if err != nil {
 			// The disk may not have what was to be written, or have it without our knowing.
 			a.steps, a.log, c.asker = nil, nil, nil
@@ -232,6 +240,13 @@ func (a *Attempt) Run(ctx context.Context) (Stand, error) {
 			return s, err
 		}
 		pause = min(2*pause, mostPause)
+	}
+}
+
+// note keeps what the asks say now. A Stand needs it also while their log has failed.
+func (a *Attempt) note() {
+	if all, err := a.c.cfg.Asks.Attempts(); err == nil {
+		a.asked = all
 	}
 }
 

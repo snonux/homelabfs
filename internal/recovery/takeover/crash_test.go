@@ -71,7 +71,7 @@ func TestTheControllerEndsAtEveryWrite(t *testing.T) {
 			if a != nil {
 				begun++
 				last, ok, err := next.Last(t.Context(), id(volume))
-				if err != nil || !ok || last.String() != "NEEDS_OPERATOR(controller-restarted)" || last.Attempt != a.ID() {
+				if err != nil || !ok || last.Name() != "NEEDS_OPERATOR(controller-restarted)" || last.Attempt != a.ID() {
 					t.Fatalf("%+v at %d: %v %v %v", loss, at, last, ok, err)
 				}
 				if _, err := next.Start(t.Context(), w.command()); !slices.Contains(names(err), BlockAttempt) {
@@ -128,7 +128,7 @@ func TestAControllerAtBEndsAtEveryWrite(t *testing.T) {
 			w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
 			next, asks, cmd := w.sit(launch(nodeB, 90), disk), len(w.asked), w.command()
 			last, ok, err := next.Last(t.Context(), id(volume))
-			if err != nil || ok && last.String() != "NEEDS_OPERATOR(controller-restarted)" || a != nil && !ok {
+			if err != nil || ok && last.Name() != "NEEDS_OPERATOR(controller-restarted)" || a != nil && !ok {
 				t.Fatalf("at %d: %v %v %v", at, last, ok, err)
 			}
 			if ok {
@@ -284,7 +284,7 @@ func TestRunIsInterruptedAtEveryCall(t *testing.T) {
 		got, err := a.Run(ctx)
 		leave()
 		if err == nil {
-			if got.String() != atD5 || at < 20 {
+			if got.Name() != atD5 || at < 20 {
 				t.Fatalf("call %d: %v, %d calls", at, got, calls)
 			}
 			return

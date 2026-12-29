@@ -100,6 +100,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
     - **It was C:** a new command at C that names the old attempt comes to `D5`. But the old launch of C may have rights under the old authority too, so `C4` needs an exclusion of its own for it. The *found* record of the old attempt (9a) has that launch, as the controller; if `D1` did not come so far, the header in the attempt log has it. `C4` has to read it there.
     - So a command is better given at C, and no refusal advises a restart.
 12. **A write that fails, or a caller that leaves, only interrupts.** The next call reads both logs again from the disk and goes on with the same attempt, the same reservation and the same requests. `D2` is never made a second time once its record was read.
+13. **Where an attempt is always says who may have stopped:** every node that this controller meant a `D3` for under the authority, also without an answer and also for an earlier attempt, and the node that was being asked when it ended. Such a node serves nothing until a successor is installed. *Nobody needs to look* is said only if no node was asked, or if another attempt has the volume. What the controller of another node stopped is not in this log; the status of each node says it.
 
 ### 9c to 9f, not built
 
