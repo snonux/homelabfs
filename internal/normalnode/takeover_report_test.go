@@ -97,10 +97,14 @@ func (r *reported) frames() (out [][]byte) {
 		r.t.Fatal(err)
 	}
 	for _, s := range own {
-		if err := segment.ScanOriginSource(r.t.Context(), r.disk, s, r.limits, func(_ record.NormalRef, raw []byte) error {
-			out = append(out, raw)
-			return nil
-		}); err != nil {
+		src, _, err := segment.LookAtOriginSource(r.t.Context(), r.disk, s, r.limits)
+		if err == nil {
+			_, err = src.EachBack(r.t.Context(), func(raw []byte, _ record.NormalRef) (bool, error) {
+				out = append(out, raw)
+				return true, nil
+			})
+		}
+		if err != nil {
 			r.t.Fatal(err)
 		}
 	}

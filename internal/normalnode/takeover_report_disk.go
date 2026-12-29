@@ -5,10 +5,10 @@ package normalnode
 // more: each own journal is named, all of it is durable, and nothing that is only not known is taken for a loss.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -176,8 +176,9 @@ func (r *nodeReport) mark(ctx context.Context, lost bool, own []record.OriginStr
 	return nil
 }
 
-// behindTheSeal reports whether a cut end is surely no work: it is the beginning of the very frame that a seal has at
-// that place, or it comes behind a whole report, where a journal takes only what a recovery writes.
+// behindTheSeal reports whether a cut end is surely no work. Only the launch of a journal writes there. When it made its
+// seal the journal ended before the first frame of that, and took no more work: whatever lies at the place of a frame
+// of the seal is what is left of that frame. The same goes for what comes behind a whole report.
 func (r *nodeReport) behindTheSeal(end *segment.OwnCutEnd, whole []survey.Set, seals map[record.UUID]survey.Set) bool {
 	for _, s := range whole {
 		if s.Stream == end.Stream {
@@ -187,13 +188,9 @@ func (r *nodeReport) behindTheSeal(end *segment.OwnCutEnd, whole []survey.Set, s
 			return true // of a later launch
 		}
 	}
-	for _, s := range seals {
-		if s.Stream != end.Stream || end.Sequence < s.First || end.Sequence >= s.After() {
-			continue
-		}
-		return end.Seal || bytes.HasPrefix(s.Frames[end.Sequence-s.First], end.Bytes)
-	}
-	return false
+	return slices.ContainsFunc(slices.Collect(maps.Values(seals)), func(s survey.Set) bool {
+		return s.Stream == end.Stream && end.Sequence >= s.First && end.Sequence < s.After()
+	})
 }
 
 // sealed are the seals of this attempt at this node. One that is no report of it is damage, and refused.
