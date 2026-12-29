@@ -1,0 +1,11 @@
+38 runs, 257 kills; commit 16385cf0f435a27b9eef0954e715fcad33925ad5
+Runs: restart-pair-20261227-r5, restart-pair-20261227-r6, restart-pair-20261227-r7, restart-pair-20261227-r8, restart-pair-20261227-r9, restart-pair-20261227-r10, restart-pair-20261227-r11, restart-pair-20261227-r12, restart-pair-20261227-r14, restart-pair-20261227-r15, restart-pair-20261227-r16, restart-pair-20261227-r17, restart-pair-20261227-r32, restart-pair-20261227-r33, restart-pair-20261227-r34, restart-pair-20261227-r35, restart-pair-20261227-r36, restart-pair-20261227-r37, restart-pair-20261227-r38, restart-pair-20261229-r61, restart-pair-20261229-r62, restart-pair-20261229-r63, restart-pair-20261229-r64, restart-pair-20261229-r65, restart-pair-20261229-r66, restart-pair-20261229-r67, restart-pair-20261229-r68, restart-pair-20261229-r69, restart-pair-20261229-r70, restart-pair-20261229-r71, restart-pair-20261229-r72, restart-pair-20261229-r73, restart-pair-20261229-r74, restart-pair-20261229-r75, restart-pair-20261229-r76, restart-pair-20261229-r77, restart-pair-20261229-r78, restart-pair-20261229-r81
+LEFT OUT, of the same program and beside these: restart-pair-20261227-r13, restart-pair-20261227-r18, restart-pair-20261227-r19, restart-pair-20261227-r39, restart-pair-20261227-r4
+
+| Kind | Verdict | Kills inside a call, of 20 wanted | Calls that had been carried out | Runs with a FAIL |
+|---|---|---|---|---|
+| fsync | PASS | 50 | nobody can tell | - |
+| excl | PASS | 29 | 22 | - |
+| mkdir | PASS | 46 | 26 | - |
+| rm | PASS | 62 | 44 | - |
+| mv | PASS | 20 | 11 | - |

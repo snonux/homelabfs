@@ -17,6 +17,7 @@ docs/lab/Restart-pair.md binds. Runs as root on Rocky, on stdin, called by resta
   finish RUN NAME V      ask it to stop, wait until it has ended, and say what it did. It first makes a few
                          calls more, so that a call that waited for the server is not its last; may be asked again
   verify RUN NAME V      read back what it wrote, with O_DIRECT where it wrote bytes
+  stock RUN N V          K2: the folders and files that the writers of burst N find: before the first; later the burst before makes them
   burst RUN N V          K2: writers of all kinds in INSIDE, without a pause, until the connection breaks and each has
                          gone on after it; what they saw. It must have begun before the kill, and ends by itself
   audit RUN V            K2: the volume against the logs of all bursts
@@ -64,7 +65,7 @@ KINDS = {
 }
 INSIDE = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # K2: so many writers of each kind at every kill
 SIZE = 512    # K2: a record of "sync"
-STOCK = 4     # K2: so many files a writer of rm finds, made after the kill before: else it mostly waits in its own CREATE
+STOCK = 4     # K2: so many files a writer of rm finds: else it mostly waits in its own CREATE
 OPS = 400     # K2: a writer that sees no kill ends after so many: each start reads all that was ever done
 FINISH_S, CALL_S = 300, 120
 AFTER = 3  # so many calls a writer begins after it was asked to stop
@@ -447,8 +448,9 @@ class Inside:
         self.p, self.n, self.v, self.writer, self.broken = p, n, v, writer, broken
         self.dir = '%s/k2-%02d/%s' % (p.mnt(v), n, writer)
         path, self.fd = p.file('k2-%02d-%s' % (n, writer), v, 'log'), None
-        self.stock = len(entries(p, n, v, writer)) if os.path.exists(path) else 0
-        self.log = open(path, 'a' if self.stock else 'x', buffering=1)
+        there = os.path.exists(path)
+        self.stock = len(lines_of(p, n, v, writer)) if there else 0  # what stock() has made of it already
+        self.log = open(path, 'a' if there else 'x', buffering=1)
 
     def name(self, i):
         return '%s-%06d' % (self.writer, i)
@@ -500,12 +502,14 @@ class Inside:
 
     def rounds(self):
         kind = self.writer.split('-')[0]
-        if kind == 'sync':
+        if kind == 'sync' and self.stock:
+            self.fd = os.open(self.dir + '/data', os.O_WRONLY)
+        elif kind == 'sync':
             self.note('first', 'data', self.first)
             if self.fd is None:  # "exists": it is this writer's own all the same. What that means is for the judge
                 self.again = open(self.dir + '/data', 'wb', buffering=0)
                 self.fd = self.again.fileno()
-        if kind == 'mv':
+        if kind == 'mv' and not self.stock:
             self.make(0)
         for i in range(OPS):
             last = self.broken[0]
@@ -554,15 +558,25 @@ def folders(p, n, v, writers):
 
 
 def stock(p, n, v):
-    """Files that the writers of rm find at kill n: made while no kill comes, in their own folders and logs."""
-    writers = [w for w in inside_writers() if w.startswith('rm-')]
-    new = folders(p, n, v, writers)
-    for writer in writers:
-        one = Inside(p, n, v, writer, b'\0')
-        with one.log:
-            for i in range(STOCK):
-                one.make(i)
-    return new, len(writers) * STOCK
+    """What the writers of kill n find, made while no kill comes, in their own folders and logs: all folders, the files for rm,
+    the first file of mv and of fsync. So from its first call on each writer does what it is for: without this most kills
+    of an emulated pair came while folders were made, and none hit a rm, a mv or a writer's mkdir."""
+    new, files = folders(p, n, v, inside_writers()), 0
+    for writer in inside_writers():
+        kind = writer.split('-')[0]
+        many = {'rm': STOCK, 'mv': 1, 'sync': 1}.get(kind, 0)
+        if many:
+            one = Inside(p, n, v, writer, b'\0')
+            with one.log:
+                for i in range(many):
+                    if kind == 'sync':
+                        one.note('first', 'data', one.first)
+                    else:
+                        one.make(i)
+            if one.fd is not None:
+                os.close(one.fd)
+        files += many
+    return new, files
 
 
 def made(p, n, v, had, new):
@@ -576,7 +590,7 @@ def made(p, n, v, had, new):
 
 def burst(p, n, v):
     n = int(n)
-    had = {w: len(entries(p, n, v, w)) for w in inside_writers() if os.path.exists(p.file('k2-%02d-%s' % (n, w), v, 'log'))}
+    had = {w: len(lines_of(p, n, v, w)) for w in inside_writers() if os.path.exists(p.file('k2-%02d-%s' % (n, w), v, 'log'))}
     new = folders(p, n, v, inside_writers())
     if not connected(v):
         raise Stop('no connection to the server is seen')
@@ -641,7 +655,7 @@ def audit_one(p, n, v, writer):
 
 def audit(p, v):
     for n in itertools.count(1):
-        if not os.path.exists(p.file('k2-%02d-%s' % (n, inside_writers()[0]), v, 'log')):
+        if not os.path.exists(p.file('k2-%02d-excl-1' % n, v, 'log')):  # it finds nothing made before, so it has no log without a burst
             return
         for writer in inside_writers():
             say('AUDIT %d %s %d %d %d %d' % (n, writer, *audit_one(p, n, v, writer)))
@@ -761,7 +775,7 @@ KIND, VOLUME, SHA = 'm[0-9a-z]{1,3}-(?:%s)' % '|'.join(KINDS), '|'.join(PORTS), 
 # action: (function, a pattern for each argument)
 ACTIONS = {
     'setup': (setup,), 'clock': (clock,), 'ready': (ready, SHA), 'leave': (leave,), 'back': (back,),
-    'burst': (burst, '[1-9][0-9]?', VOLUME), 'audit': (audit, VOLUME),
+    'stock': (lambda p, n, v: stock(p, int(n), v), '[1-9][0-9]?', VOLUME), 'burst': (burst, '[1-9][0-9]?', VOLUME), 'audit': (audit, VOLUME),
     'mount': (mount, VOLUME), 'umount': (umount, VOLUME), 'io': (io, VOLUME), 'works': (works, VOLUME),
     'begin': (begin, KIND, VOLUME), 'finish': (finish, KIND, VOLUME), 'verify': (verify, KIND, VOLUME),
     **{name: (lambda p, v, name=name: role(p, name, v), VOLUME) for name in ('stage', 'unstage', 'unstage-booted')},
