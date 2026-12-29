@@ -441,7 +441,10 @@ const (
 
 	ControlStepAskKind     uint16 = 49 // ad5 T6: a takeover's controller asks a node for a step
 	ControlStepAnswerKind  uint16 = 50 // the node's stored answer
-	ControlStepRefusalKind uint16 = 51 // or its refusal; 52 to 55 are reserved
+	ControlStepRefusalKind uint16 = 51 // or its refusal
+
+	ControlTakeoverQuestionKind uint16 = 52 // ad5 T9: a takeover's controller asks what a node has
+	ControlTakeoverFactsKind    uint16 = 53 // and the node says it; 54 and 55 are reserved
 )
 
 // MaxPlacementSummary bounds a PlacementSummary's bytes. The largest valid one
