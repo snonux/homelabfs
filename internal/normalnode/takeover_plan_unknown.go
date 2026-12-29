@@ -46,7 +46,7 @@ func (f planFacts) notKnown() []admin.PlanLine {
 		l.add(UnknownFrames, needsMoreTime, "the slots and transactions in at least %d frames here, as %v", f.disk.left(), errPlanTime)
 	}
 	if f.disk.checkpoint != nil {
-		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read: the plan reads its baseline only")
+		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")
 	}
 	return l
 }
