@@ -263,7 +263,8 @@ func (d planDisk) all() bool {
 
 // onlyLate reports whether nothing but the time of the plan stands against all.
 func (d planDisk) onlyLate() bool {
-	return !d.all() && d.unknown == nil && len(d.streams) > 0 && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil && s.err.Error() != errPlanTime.Error() })
+	listed := d.unknown == nil && len(d.streams) > 0
+	return !d.all() && (listed || d.unknown == errPlanTime) && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil && s.err.Error() != errPlanTime.Error() })
 }
 
 // base is the slot that a replay could begin after.

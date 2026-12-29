@@ -50,7 +50,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 10. **After `D5` it stops.** `WAITING(close-not-built)` is all that it says, and no INTENT of `C1` is written.
 11. **After a restart** no attempt goes on: `NEEDS_OPERATOR(controller-restarted)`. What is left depends on the node.
     - **It was B: there is no way on, at no node.** Only that launch had the RAM of the old authority. A command is `OWN_LAUNCH_OVER` at B and `OTHER_LAUNCH_OVER` at C, and the nodes that stopped stay stopped. The first version has nothing for it.
-    - **It was C:** a new command at C that names the old attempt comes to `D5`. But the old launch of C may have rights under the old authority too, so `C4` needs an exclusion of its own for it. The *found* record of the old attempt (9a) has that launch, as the controller; if `D1` did not come so far, the header in the attempt log has it. `C4` has to read it there.
+    - **It was C:** a new command at C that names the old attempt comes to `D5`, if the journals of C can be read ([9c](#a-node-that-opened-no-journal)): an own one whose last write was cut off needs `journal-repair-tail` first. But the old launch of C may have rights under the old authority too, so `C4` needs an exclusion of its own for it. The *found* record of the old attempt (9a) has that launch, as the controller; if `D1` did not come so far, the header in the attempt log has it. `C4` has to read it there.
     - So a command is better given at C, and no refusal advises a restart.
 12. **A write that fails, or a caller that leaves, only interrupts.** The next call reads both logs again from the disk and goes on with the same attempt, the same reservation and the same requests. `D2` is never made a second time once its record was read.
 13. **Where an attempt is always says who may have stopped:** every node that this controller meant a `D3` for under the authority, also without an answer and also for an earlier attempt, and the node that was being asked when it ended. Such a node serves nothing until a successor is installed. *Nobody needs to look* is said only if no node was asked, or if another attempt has the volume. What the controller of another node stopped is not in this log; the status of each node says it.
@@ -86,9 +86,20 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 **Open:**
 
-- **Before 9f: a restarted C.** Its journals are not open, as it runs under no authority, so it says `WAITING(discovery)` for ever and rule 11 is not true yet. It needs a look at journals that nobody has opened.
 - **Before the key is set on a volume in use:** a node of the authority can ask again and again. One look runs at a time, but nothing limits how many follow, and a plan of the operator is told *busy* meanwhile.
 - Without a checkpoint of A every node names `REFUSED(all_origin_nameless_end)`, until T7.
+
+### A node that opened no journal
+
+A node that was started again behind its answer runs under no authority, so nobody opens its journals and copies in that launch. Its facts and its plan read them all the same (`takeover_unopened.go`), and so they do after a promise that came before the first round. Promises, answers, room and the closure checkpoint need no open journal, and are said as before.
+
+- **It writes nothing:** no directory, no sync, no lock, no cut and no quarantine. It verifies every frame, seal and anchor as an open does.
+- **Not beside a writer.** In the daemon only the roles of an install and a round of the catch-up write there. A look begins only while there is neither, and all that it read is thrown away if one of them began before its end. So neither waits for a look. A journal that `D4` has opened is read as it is open. The commands that repair journals need the daemon stopped, by the lock on the directory of the journals.
+- **What a disk lost is not taken for all there was.** Each copy has to have the last frame that a receiver checkpoint in the own journals confirms, and what the closure checkpoint covers. If an own journal cannot be read, no copy counts as known.
+- **A cut end.** In a copy it is no wait, unless this node confirmed that frame: an open sets it aside. In an own journal it is a wait, as at a node that opened it. `journal-repair-tail`, with the daemon stopped, sets it aside.
+- **A wait too, each with its name:** a damaged, missing or foreign file, a gap, a copy in conflict, copies without an own journal, and a copy that begins with a resync, as only an open tells whether that was finished. Journals of another authority hold the node by the check before an install, and that is a block.
+- **Time and memory** are those of a look. It holds one frame at a time, and reads each journal at least twice, so that the time is over sooner than at a node that has them open. That is a wait.
+- **Whole is not yet durable.** A frame that the launch before wrote and did not sync is seen like any other. `D4` syncs the own journals before it tells of them.
 
 ## 9d to 9f, not built
 

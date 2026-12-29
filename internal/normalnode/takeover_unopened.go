@@ -74,7 +74,9 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 		seen[l.Stream.Origin] = true
 		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err)})
 	}
-	d.streams = append(d.streams, withoutCopy(a, seen)...)
+	if cerr == nil {
+		d.streams = append(d.streams, withoutCopy(a, seen)...)
+	}
 	d.readAll(ctx, hash)
 	c.compareWords(ctx, a, d)
 	if now, ok := c.still(); !ok || now != before {
@@ -182,6 +184,9 @@ func (c *CatchUp) compareWords(ctx context.Context, a record.NormalAuthority, d 
 		if l, ok := lost[s.stream]; ok {
 			s.doubts(fmt.Errorf("it ended at %d when it was opened, and this node had confirmed %d", l.Through, l.Confirmed))
 		}
+	}
+	if d.unknown != nil {
+		return // it says that there may be more streams than these
 	}
 	gone := slices.AppendSeq(slices.Collect(maps.Keys(d.words)), maps.Keys(covered))
 	slices.SortFunc(gone, compareStreams)
