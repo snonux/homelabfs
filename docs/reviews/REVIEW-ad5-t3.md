@@ -133,6 +133,8 @@ Independent safety review of 0f22d3ab against b6cb34ae, 2026-12-29: the log of t
 
 ### What the rules for 9c to 9f do not have
 
+**Written into part 13** on 2026-12-29: a decision for each point under 9c to 9f, and T19 for `C1`, `C2` and `C4`.
+
 - **Nobody owns `C1`, `C2` and `C4`.** Part 13 gives their duties to *the first slice that sends `C1`*, and the design's T10 is `C3` alone. The slice table needs one before T10: the promise's bytes with their exclusions, the send of `C1` and `C2`, a `C2` without a last frame, and `C4` over **every** launch, that of a restarted C too. An answer *superseded* or *conflict* gets no reason in the log today; that is due there.
 - **9c:** a time bound for `Facts` and for the emergency look; names of blocks only from the known list, and text of the other node cut and printable; a stored answer that cannot be read is a block, not a missing entry of `Answered`; a bound for that list. An emergency look that merely failed ends an attempt for good, also after `D3`: say whether it may.
 - **9d:** the client is opened for a command, but `Config` takes one for the life of the controller. A `Controller` for each command would undo *not the current one*. So: one `Controller` for a launch, and the client is changed in it.

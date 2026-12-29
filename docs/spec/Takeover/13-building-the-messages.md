@@ -2,7 +2,7 @@
 
 > **What:** part 13 of [Ownership, fencing and takeover](../Takeover.md), split from [part 12](12-participant-messages.md) on 2026-12-25 (task `ad5`): the steps in which T6 is built,
 > the slices of its step 6 with what falls due in each, the slices of T9 with their rules, and what is open. The rules of the messages are in part 12. **When:** before building or reviewing a step or slice of T6 or T9.
-> **Sections:** The steps of T6; The slices of step 6, with what 6j does with the sessions; The slices of T9 (the log of the asks, the controller up to `D5`, what is not built); Open. This summary is not normative; the text below decides.
+> **Sections:** The steps of T6; The slices of step 6, with what 6j does with the sessions; The slices of T9 (the log of the asks, the controller up to `D5`, what is not built, and T19, the close); Open. This summary is not normative; the text below decides.
 
 ## The steps of T6
 
@@ -64,7 +64,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 | 9e | **The command,** its admin operation and its status. [Rules](#9c-to-9f-not-built) | the text of what an attempt costs ([part 12](12-participant-messages.md#gates-that-stay-stopped)); a way to end an attempt (C49) | the refusals of the design, one by one, through the socket |
 | 9f | **The proof:** three daemons, a real etcd | step 8 of T6 | etcd killed around the transaction; `kill -9` of the controller at each point; two commands at once |
 
-**Not T9's, though the notes say so.** T9 ends at `D5`, so what concerns the close goes to the first slice that sends `C1`, before `C3` (T10): C2 (`C4` counts later launches), C5 (a `C2` without a last frame), C14 (`fence.Closer` after *rediscover*), C32, and the digest of the stored bytes in the INTENT of `C1` ([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)). C91 is a rule of `I4` and `I3` (T12): right before each, the node looks at its own emergency registry, as the door does. 9b has that look already, before `D2` and before each ask.
+**Not T9's, though the notes say so.** T9 ends at `D5`. What concerns the close is a slice of its own between T9 and T10: [T19](#t19-the-close-c1-c2-and-c4). C91 is a rule of `I4` and `I3` (T12): right before each, the node looks at its own emergency registry, as the door does. 9b has that look already, before `D2` and before each ask.
 
 ### 9a. The log of the asks
 
@@ -106,10 +106,47 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 ### 9c to 9f, not built
 
-- **9c, the facts.** The own node: from what the plan reads, with `SuccessorFiles.Room` and the floors of the promise store. The other node: a question and an answer on the takeover session (kinds 52 and 53), read only, and only for an admitted node; the answer names the launch that looked, and is of one look. A node without that kind says so, and `D1` waits. Unknown is never *no block*. A look holds a whole baseline in RAM: its size is measured on 2 GiB first.
-- **9d, the rights.** Keys for a second certificate and its private key, whose user in etcd has the role `coord.Controller`. They need `all_origin_takeover`; half of them is refused at the start, as is the certificate that the daemon itself uses. The client with these rights is opened for a command and closed after `D5`; the floor, the status and the door go on with that of a daemon. A certificate that etcd refuses is a refusal before anything is written.
-- **9e, the command.** `takeover-start --volume --lost-node --authority`, with `--supersede` and `--node-gone` for rule 5, on B or C. It answers when the attempt has its header, and the status shows the rest; 9b says only where an attempt ended, so the wait of a running one is due here. It says before it begins: *do not restart the daemons of B and C until it is finished*; that nothing takes a `D3` back; and that today no attempt can be finished. As long as that is so it is refused outside of a test, and also as long as T13 is not built. A command that ends an attempt writes the end into the log of 9a.
-- **A second takeover** needs more: a node that missed `I3` still has the authority before, so its facts differ and `D1` refuses. Somebody has to hand it the active one first, for which kind 49 has no field (T14, [part 17](17-moving-a-replica.md)).
+What the [review of 9a and 9b](../../reviews/REVIEW-ad5-t3.md#what-the-rules-for-9c-to-9f-do-not-have) found missing is decided here. *Decided under the owner's delegation, the safest default each time; the owner may override.*
+
+**9c, the facts.** The own node: from what the plan reads, with `SuccessorFiles.Room` and the floors of the promise store. The other node: a question and an answer on the takeover session (kinds 52 and 53), read only, and only for an admitted node; the answer names the launch that looked, and is of one look. A node without that kind says so, and `D1` waits. Unknown is never *no block*. A look holds a whole baseline in RAM: its size is measured on 2 GiB first.
+
+- **Time.** `Facts` of each node and the emergency look have one minute each. Later is a wait by its name (rule 15). A look that still runs is not started a second time beside itself, or a disk that hangs would fill the RAM; the next one is told so, and waits.
+- **What the other node says is not trusted as text.** The name of a block counts only if it is in the known list. Any other name is a block too, called `UNKNOWN_BLOCK`. Reasons are cut to 128 bytes of printable ASCII, and *Needs* is always the own text, so that no node gives an operator advice that this one does not know. More than 32 blocks: the first 31, and one that says so.
+- **An answer in the store that cannot be read is a block,** never a missing entry of *answered*: it can be of an attempt that etcd has lost.
+- **At most 1024 answered attempts.** With more the node says so as a block. The list is never cut silently.
+- **An emergency look that merely failed ends nothing,** also after `D3`: `ErrEmergencyUnknown`, and the attempt waits. Only an emergency that is there ends it.
+
+**9d, the rights.** Keys for a second certificate and its private key, whose user in etcd has the role `coord.Controller`. They need `all_origin_takeover`; half of them is refused at the start, as is the certificate that the daemon itself uses. The client with these rights is opened for a command and closed after `D5`; the floor, the status and the door go on with that of a daemon. A certificate that etcd refuses is a refusal before anything is written.
+
+- **One `Controller` for a launch,** made once. One for each command would forget which attempt is the current one, and a replaced attempt could ask again. So what it has as etcd is a holder, in which the client is set when a command begins and taken out when its `Run` has ended for good. Without a client a call is an error, and no wait.
+
+**9e, the command.** `takeover-start --volume --lost-node --authority`, with `--supersede` and `--node-gone` for rule 5, on B or C. It answers when the attempt has its header, and the status shows the rest. It says before it begins: *do not restart the daemons of B and C until it is finished*; that nothing takes a `D3` back; and that today no attempt can be finished. As long as that is so it is refused outside of a test, and also as long as T13 is not built. A command that ends an attempt writes the end into the log of 9a.
+
+- **It prefers C** (rule 11). At B it is refused with that advice, unless `--on-b` is given. An attempt whose controller is at B can only be replaced there, so the way stays open.
+- **How a waiting attempt is ended.** `Start` is `ErrRuns` while it waits. `takeover-end --volume --attempt`, and `takeover-start --supersede` with the attempt that runs here, first end the context of its `Run`, wait until it has returned, and then write the end. If it does not return, as beside a disk that hangs, the command says so and begins nothing. An end opens no gate.
+- **Who calls `Run` again:** one goroutine of the daemon, for the one attempt. After an error that is not the end of its own context it calls again, after 1 s and then twice as long each time, 30 s at most. Never after an end, after `ErrNotCurrent`, or after a restart.
+- **A damaged log never stops the daemon,** nor keeps it from its start: at B that would cost the takeover. It serves and answers without a controller, and the status names the damage and the one directory. The next command opens the log again, so no restart is needed after a person moved it.
+- **The status while it runs:** the step, the wait by its name and since when, the stopped nodes (rule 13), and the last error. 9b gives a `Stand` only when `Run` returns, so a hook for each wait is due here.
+- **One attempt log for the process:** takeover and placement get the same `transition.Store`. The lock from the look to the end of a write only keeps a second one from replacing a record; its attempts would still fail in the middle.
+
+**9f, the proof.** Three daemons and a real etcd, with the controller at B **and** at C, each killed at each point of 9a and 9b. For each point it shows what the operator is told and what they can do then: after C the next command at C comes to `D5`, after B there is none (rule 11).
+
+**A second takeover** needs more: a node that missed `I3` still has the authority before, so its facts differ and `D1` refuses. Somebody has to hand it the active one first, for which kind 49 has no field (T14, [part 17](17-moving-a-replica.md)).
+
+### T19, the close: C1, C2 and C4
+
+A slice of its own, after T9 and before T10 (`C3`), as [the steps](06-rc02-steps-and-partner-trigger.md) have both sides of `C3` and nobody owned them. Off, and no daemon calls it before T10 is there: a promise stays for good, and as A is lost, `C4` always needs an exclusion that only `C3` can bring. It may be cut in two, `C1` with `C2` and then `C4`.
+
+| Due in it | What |
+| --- | --- |
+| The bytes of the promise | with their exclusions, synced before the INTENT of `C1`, which has their SHA-256 ([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)). Every repeat sends these bytes. Missing or other ones: `QUARANTINED` |
+| **C2** | `C4` counts **every** old launch, a later one of the same node too, and that of a restarted C (rule 11 of 9b): [one close per old launch](08-rc01-close-and-notes.md#t2-close-per-launch). Its launch is in the log of 9a, or in the header of its attempt |
+| **C5** | what completes a `C2` that has no last frame. Until that is decided it does not complete |
+| **C14** | `fence.Closer` ends at *rediscover* and takes no exclusion afterwards. Before anything uses it |
+| **C32** | the last frame is no frontier, and *none* proves no absence. The code that reads it takes neither for that |
+| An answer *superseded* or *conflict* | gets its reason into the log of 9a; today it is empty there. And whether another attempt has the volume, for *nobody needs to look* (rule 13) |
+
+Shown by: a kill and a power cut around each sync, and between the bytes and the INTENT; a node or C started again before `C4`; an answer of a later launch that does not close the earlier one; a higher promise at one node.
 
 ## Open
 
@@ -119,8 +156,8 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f-1;** 6f-2 for transactions, built.
 - **An answer that cannot be read holds every authority, a successor too.** That stays so (decided 2026-12-25), and only a person ends it: [what they may do](15-the-status-of-a-takeover.md#an-answer-that-cannot-be-read) (C34, written). The way over an exclusion is closed until one can be recorded and shown (T9, T12).
 - **A build before 6a does not know the rule** and would open the gates: [no older build](12-participant-messages.md#no-older-build), and the upgrade order (C33, written). No code cures it.
-- **Whoever first uses the last frame or the *none* of a `C2` (T9)** takes neither for a frontier or for absence (C32). The text says so everywhere since 2026-12-25; the code that reads it is still to come.
+- **Whoever first uses the last frame or the *none* of a `C2` ([T19](#t19-the-close-c1-c2-and-c4))** takes neither for a frontier or for absence (C32). The text says so everywhere since 2026-12-25; the code that reads it is still to come.
 - **The seal of a stopped A that lives (C61, due in T8, before anybody hands in evidence):** the code gives it, proved empty by the code and not by the caller's word; or the refusal of `Recover` says for such a node that it may be ended. Today the recovery waits for the old A (finding 59).
-- What completes a `C2` that has no last frame: the first slice that sends `C1`.
+- What completes a `C2` that has no last frame: [T19](#t19-the-close-c1-c2-and-c4).
 - The query of `D1`, reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 52 to 55 are free for them.
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).
