@@ -82,6 +82,9 @@ func askLife(t testing.TB) []func(context.Context, *AskStore) error {
 		func(ctx context.Context, s *AskStore) error {
 			return s.StoreClosed(ctx, id(9), closedBy(rights, 1, fence.OriginChoice))
 		},
+		func(ctx context.Context, s *AskStore) error {
+			return s.StoreTold(ctx, id(9), []record.Launch{launch(nodeC, life2), launch(nodeB, life2)})
+		},
 		sync(rights, AskNote{Action: AskSuperseded, Problem: "NEVER(registry-revision)", Floor: RevisionFloor{Node: id(nodeC), Revision: 37}}),
 	}
 }
@@ -105,7 +108,7 @@ func askSays(t testing.TB, s *AskStore) string {
 			e.At = time.Time{}
 			a.End = &e
 		}
-		fmt.Fprintf(&b, "%v %+v %+v %+v\n", a.Attempt, a.Found, a.Reserved, a.End)
+		fmt.Fprintf(&b, "%v %+v %+v %+v %+v\n", a.Attempt, a.Found, a.Reserved, a.Told, a.End)
 	}
 	for _, step := range fourSteps {
 		for _, node := range []byte{nodeB, nodeC} {
@@ -428,17 +431,17 @@ func TestAskStoreRefuses(t *testing.T) {
 		"no promises":                         {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), nil) }, ErrInvalid},
 		"a promise for one predecessor only":  {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes[:1]) }, ErrInvalid},
 		"promises of another attempt":         {0, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrNoAsk},
-		"promises after the end":              {12, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrAttemptOver},
+		"promises after the end":              {13, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrAttemptOver},
 		"a close for another promise": {9, func(s *AskStore) error {
 			c := closedBy(rights, 0, fence.OriginChoice)
 			c.Promise = later[0].Promise
 			return s.StoreClosed(ctx, id(9), c)
 		}, ErrInvalid},
 		"a close before the promise": {7, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.OriginChoice)) }, ErrInvalid},
-		"a close after the end":      {12, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.PartnerMemory)) }, ErrAttemptOver},
-		"an ask after the end":       {12, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
-		"a load after the end":       {12, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
-		"a second end":               {12, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
+		"a close after the end":      {13, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.PartnerMemory)) }, ErrAttemptOver},
+		"an ask after the end":       {13, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
+		"a load after the end":       {13, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
+		"a second end":               {13, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
 		"an end that is none":        {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
 	} {
 		disk := newDisk(t, 1, vfs.Lose)

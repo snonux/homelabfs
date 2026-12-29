@@ -14,13 +14,28 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
+// ErrNoPair: an attempt log of a build that did not write the pair yet. One of its launches can be missing.
+var ErrNoPair = errors.New("transition: an attempt log does not name the pair of its attempt")
+
 // Launches are those that controlled an attempt of this node to end the authority predecessor over
-// volume, and the pair that each began with, in no order. Each of them can have had rights under that authority itself (Takeover, part 18,
+// volume, and those that each began with, its pair first of all, in no order. Each of them can have had rights under that authority itself (Takeover, part 18,
 // rule 11 of 9b). An attempt that the log of the volume names, and whose own log is gone, counts too: a
-// person may have moved it away. One that is damaged is a DamagedLog.
-func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor record.Hash) (out []record.Launch, err error) {
+// person may have moved it away. One that is damaged is a DamagedLog, and one without a pair ErrNoPair, unless it is in asked, the
+// attempts whose pair the caller knows from the log of the asks.
+//
+// A writer with another Store, as in another process, can add records while this one lists them. That can look like
+// damage or like a file that is gone, so an error is told only if a second look has one too.
+func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor record.Hash, asked ...record.UUID) ([]record.Launch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	out, err := s.launches(ctx, volume, predecessor, asked)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrNoPair) {
+		return s.launches(ctx, volume, predecessor, asked)
+	}
+	return out, err
+}
+
+func (s *Store) launches(ctx context.Context, volume record.UUID, predecessor record.Hash, asked []record.UUID) (out []record.Launch, err error) {
 	add := func(l record.Launch) {
 		if !slices.Contains(out, l) {
 			out = append(out, l)
@@ -31,6 +46,7 @@ func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor re
 		return nil, err
 	}
 	known := map[record.UUID]bool{}
+	var pairless error
 	for _, id := range attempts {
 		recs, err := s.begun(ctx, id)
 		if err != nil {
@@ -42,6 +58,9 @@ func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor re
 		}
 		for _, r := range recs {
 			add(r.Controller)
+		}
+		if len(recs[0].Evidence) == 0 && !slices.Contains(asked, id) {
+			pairless = fmt.Errorf("%w: %v", ErrNoPair, id)
 		}
 		for _, e := range recs[0].Evidence {
 			l, ok := launchOf(e.Locator)
@@ -57,7 +76,10 @@ func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor re
 			add(r.Controller)
 		}
 	}
-	return out, err
+	if err = errors.Join(err, pairless); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Meant is an attempt that began at this node, and the nodes for which it has an INTENT of one step.

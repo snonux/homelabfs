@@ -44,6 +44,7 @@ type askAttempt struct {
 	promises []Close            // one for each predecessor, before C1
 	closed   []fence.Completion // one for each domain, by their ordinals
 	stops    []record.UUID      // the nodes with a request for D3
+	told     []record.Launch    // each once
 	end      *AskEnd
 }
 
@@ -70,6 +71,8 @@ func (a *askAttempt) allows(r askRecord) error {
 		return bad("a second reservation")
 	case r.Kind == askEnd && r.Step == 0:
 		return nil // of no reply
+	case r.Kind == askTold:
+		return a.allowsTold(r.Told)
 	case r.Kind > askReserved && a.reserved == nil:
 		return bad("an ask before D2")
 	case r.Kind == askPromises:
@@ -149,6 +152,16 @@ func (a *askAttempt) allowsClosed(c fence.Completion) error {
 	return nil
 }
 
+// allowsTold: a launch is noted once.
+func (a *askAttempt) allowsTold(launches []record.Launch) error {
+	for i, l := range launches {
+		if slices.Contains(a.told, l) || slices.Contains(launches[:i], l) {
+			return fmt.Errorf("%w: launch %v of node %v is told twice", ErrInvalid, l.Incarnation, l.Node)
+		}
+	}
+	return nil
+}
+
 func (a *askAttempt) hasClosed(k fence.Key) bool {
 	return slices.ContainsFunc(a.closed, func(c fence.Completion) bool { return c.Domain == k })
 }
@@ -178,6 +191,8 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 		a.promises = r.Promises
 	case askClosed:
 		a.closed = append(a.closed, r.Closed)
+	case askTold:
+		a.told = append(a.told, r.Told...)
 	case askNotYet:
 		k.notYet = r.At
 	case askAnswer:
@@ -311,6 +326,29 @@ func (s *AskStore) Closed(attempt record.UUID) ([]fence.Completion, error) {
 	return out, nil
 }
 
+// StoreTold syncs the launches that nodes told of and that the attempt does not have yet. They stay for every later
+// attempt, also once this one is over.
+func (s *AskStore) StoreTold(ctx context.Context, attempt record.UUID, launches []record.Launch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil {
+		return err
+	}
+	var news []record.Launch
+	for _, l := range launches {
+		if !slices.Contains(a.told, l) && !slices.Contains(news, l) {
+			news = append(news, l)
+		}
+	}
+	for part := range slices.Chunk(news, maxAskTold) {
+		if err := s.append(ctx, askRecord{Attempt: attempt, Kind: askTold, Told: part}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Prepare syncs a request before its first send. If the key has one already it has to be the same,
 // byte for byte, and nothing is written: what is sent is what Load gives, never r.
 func (s *AskStore) Prepare(ctx context.Context, r Request) error {
@@ -418,6 +456,8 @@ type AskedAttempt struct {
 	// Stops are the nodes that a D3 was meant for. Each may have it, also without an answer: a request is
 	// synced before it is sent. Who has it stays stopped, whatever becomes of the attempt.
 	Stops []record.UUID
+	// Told are the launches under the authority that nodes told this attempt of, beside those of Found.
+	Told []record.Launch
 	// Restarted: it is of an earlier launch of this node, and goes no further.
 	Restarted bool
 }
@@ -429,10 +469,14 @@ func (s *AskStore) Attempts() ([]AskedAttempt, error) {
 	if err := s.usable(); err != nil {
 		return nil, err
 	}
-	var out []AskedAttempt
+	return s.asked(), nil
+}
+
+func (s *AskStore) asked() (out []AskedAttempt) {
 	for _, id := range s.order() {
 		a := s.attempts[id]
-		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Stops: slices.Clone(a.stops), Restarted: a.found.Controller != s.self})
+		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Stops: slices.Clone(a.stops), Told: slices.Clone(a.told),
+			Restarted: a.found.Controller != s.self})
 	}
-	return out, nil
+	return out
 }

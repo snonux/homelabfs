@@ -139,7 +139,6 @@ func (a *Attempt) noEmergency(ctx context.Context) (out transition.Outcome, ok b
 // discover is D1: the look again, now for the attempt, and what it found into the log.
 func (a *Attempt) discover(ctx context.Context) (transition.Outcome, error) {
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
-	a.launches = Distinct(append(a.launches, s.told...))
 	if err != nil {
 		return transition.Outcome{}, err
 	}
@@ -158,6 +157,9 @@ func (a *Attempt) discover(ctx context.Context) (transition.Outcome, error) {
 		return transition.Outcome{}, err
 	}
 	a.seen = &s
+	if err := a.keep(ctx); err != nil {
+		return transition.Outcome{}, err
+	}
 	return transition.Outcome{Members: []record.UUID{s.volume()}, Evidence: authorityEvidence(a.cmd.Authority)}, nil
 }
 
@@ -359,8 +361,7 @@ func (a *Attempt) recheck(ctx context.Context) (transition.Outcome, error) {
 		return out, err
 	}
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
-	a.launches = Distinct(append(a.launches, s.told...))
-	if err != nil {
+	if err = errors.Join(err, a.keep(ctx)); err != nil { // first of all, as what comes next can end the attempt
 		return transition.Outcome{}, err
 	}
 	for _, by := range s.launches { // before the lines, which would only say that B is another one

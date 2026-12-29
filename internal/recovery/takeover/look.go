@@ -54,8 +54,7 @@ type seen struct {
 	launches   [2]record.Launch // that said something, also if lines stand against them
 	pair       [2]record.Launch // A' and B'
 	etcd       Etcd
-	supersedes []record.UUID   // every attempt that has the volume in etcd or in the log of this node
-	told       []record.Launch // Facts.Launches of both nodes
+	supersedes []record.UUID // every attempt that has the volume in etcd or in the log of this node
 }
 
 func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
@@ -73,6 +72,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		return s, l, nil
 	}
 	s.authority = here.Authority
+	c.tells(cmd.Authority, here.Launches)
 	there, err := c.cfg.Facts(ctx, other)
 	if err == nil && there.By.Node != other {
 		err = errors.New("the answer is of another node")
@@ -81,7 +81,10 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.facts(err, BlockPartner, "start the daemon of that node and see to the network between the two", "node "+other.String())
 		return s, l, ctx.Err()
 	}
-	s.launches, s.told = [2]record.Launch{here.By, there.By}, slices.Concat(here.Launches, there.Launches)
+	s.launches = [2]record.Launch{here.By, there.By}
+	if hash, err := record.NormalAuthorityHash(there.Authority); err == nil && hash == cmd.Authority { // else it tells about another one
+		c.tells(hash, there.Launches)
+	}
 	l.launches(&s, here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
@@ -91,9 +94,12 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
 	l.selected(ctx, c.cfg.Close, s.authority)
-	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read has to be known before a node is
-	// stopped, and before A is.
-	if _, err := c.cfg.Attempts.Launches(ctx, s.volume(), cmd.Authority); err != nil && !l.damaged(err) {
+	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read, or does not name its pair, has to be
+	// known before a node is stopped, and before A is.
+	switch _, err := c.begun(ctx, s.volume(), cmd.Authority); {
+	case errors.Is(err, transition.ErrNoPair):
+		l.add(BlockDiscovery, needsNoPair, "%v", err)
+	case err != nil && !l.damaged(err):
 		return s, l, errors.Join(err, ctx.Err())
 	}
 	l.emergency(c.cfg.Emergency(ctx))

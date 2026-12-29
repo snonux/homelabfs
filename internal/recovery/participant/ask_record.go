@@ -23,6 +23,8 @@ const (
 	maxAskMembers = 32
 	// maxAskProblem is the bound of a reason in the attempt log.
 	maxAskProblem = 128
+	// maxAskTold is more than two nodes can tell in one look (record.MaxFactsLaunches).
+	maxAskTold = 4096
 )
 
 type askKind uint8
@@ -37,6 +39,7 @@ const (
 	askEnd                         // the whole attempt ended, or holds for good
 	askPromises                    // the exact bytes of every promise, before the INTENT of C1
 	askClosed                      // FENCE_COMPLETED: one domain of an old launch is closed
+	askTold                        // launches under the authority that a node told of, before C4 relies on them
 )
 
 // AskFound is what D1 found, synced before D2 reserves anything. Activations are the revisions of
@@ -80,6 +83,7 @@ type askRecord struct {
 	Request          Request
 	Promises         []Close
 	Closed           fence.Completion
+	Told             []record.Launch
 	At               time.Time
 	Response         Response
 	End              AskEnd
@@ -123,6 +127,11 @@ func encodeAsk(r askRecord) ([]byte, error) {
 			return nil, err
 		}
 		b = appendBytes(b, raw)
+	case askTold:
+		b = be.AppendUint32(b, uint32(len(r.Told)))
+		for _, l := range r.Told {
+			b = appendLaunch(b, l)
+		}
 	}
 	return seal(askMagic, b)
 }
@@ -189,6 +198,10 @@ func readAsk(r *reader) askRecord {
 		var err error
 		a.Closed, err = DecodeCompletion(r.bytes())
 		r.bad = r.bad || err != nil
+	case askTold:
+		for range r.count(32) {
+			a.Told = append(a.Told, r.launch())
+		}
 	}
 	return a
 }
@@ -219,7 +232,7 @@ func (r askRecord) check() error {
 	switch {
 	case !r.Cluster.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || (r.Ordinal == 1) != (r.Previous == record.Hash{}):
 		return corrupt("ask identity")
-	case r.Kind < askFound || r.Kind > askClosed || (r.Ordinal == 1) != (r.Kind == askFound):
+	case r.Kind < askFound || r.Kind > askTold || (r.Ordinal == 1) != (r.Kind == askFound):
 		return corrupt("ask kind")
 	case r.Kind.keyed() && (!isStep(r.Step) || !r.Node.Valid()) && !r.ofNoReply():
 		return corrupt("ask key")
@@ -248,6 +261,10 @@ func (r askRecord) check() error {
 	case askPromises:
 		if checkCloses(r.Promises, r.Attempt, true) != nil {
 			return corrupt("ask promises")
+		}
+	case askTold:
+		if len(r.Told) == 0 || len(r.Told) > maxAskTold || slices.ContainsFunc(r.Told, func(l record.Launch) bool { return !validLaunch(l) }) {
+			return corrupt("ask launches")
 		}
 	}
 	return nil

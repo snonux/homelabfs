@@ -272,21 +272,12 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 	return out, nil
 }
 
-// oldLaunches are A, B, everybody whom a look at the two nodes told of, and everybody whom this node or etcd knows
-// from an attempt to end the authority: the pair of each, and its controller. A C that was started again had an earlier launch, which can have rights
+// oldLaunches are A, B, and everybody whom this node or etcd knows from an attempt to end the authority: the pair of each,
+// its controller, and whom the nodes told it of, as recheck keeps that before C4 comes here. A C that was started again had an earlier launch, which can have rights
 // that no answer of the later one closes.
 func (a *Attempt) oldLaunches(ctx context.Context) ([]record.Launch, error) {
-	out := append([]record.Launch{a.seen.authority.Sequencer, a.seen.authority.OwnerPartner}, a.launches...)
-	all, err := a.c.cfg.Asks.Attempts()
-	if err != nil {
-		return nil, err
-	}
-	for _, x := range all {
-		if under(a.cmd.Authority)(x.Found) {
-			out = append(out, x.Found.Controller, x.Found.Pair[0], x.Found.Pair[1])
-		}
-	}
-	began, err := a.c.cfg.Attempts.Launches(ctx, a.seen.volume(), a.cmd.Authority)
+	out := []record.Launch{a.seen.authority.Sequencer, a.seen.authority.OwnerPartner}
+	began, err := a.c.begun(ctx, a.seen.volume(), a.cmd.Authority)
 	if err != nil {
 		return nil, err
 	}
