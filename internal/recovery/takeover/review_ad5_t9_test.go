@@ -1,0 +1,370 @@
+package takeover
+
+// Attacks of the independent review of T9a and T9b (docs/reviews/REVIEW-ad5-t3.md, "T9a and T9b").
+// A test with Shows in its name passes while the finding is there; the cure turns it round.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+func (w *world) needs(err error, name string) string {
+	w.t.Helper()
+	var r *Refused
+	if errors.As(err, &r) {
+		for _, l := range r.Lines {
+			if l.Name == name {
+				return l.Needs
+			}
+		}
+	}
+	w.t.Fatalf("no line %s: %v", name, err)
+	return ""
+}
+
+// lastWait lets the caller leave in a wait, which then does not end.
+type lastWait struct {
+	*clock
+	last  int
+	leave func()
+}
+
+func (c *lastWait) NewTimer(d time.Duration) transport.Timer {
+	if c.last--; c.last > 0 {
+		return c.clock.NewTimer(d)
+	}
+	c.leave()
+	return make(timer)
+}
+
+func naming(w *world, gone []record.UUID, attempts ...record.UUID) Command {
+	cmd := w.command()
+	cmd.Supersedes, cmd.NodesGone = attempts, gone
+	return cmd
+}
+
+// Finding 1. Nodes have stopped for the attempt, and where it ended names none of them. With a kept registry revision
+// it even reads SUPERSEDED, of which Stand says that nobody needs to look, though no other attempt has the volume.
+func TestReviewT9ShowsAnEndHidesTheStoppedNodes(t *testing.T) {
+	for what, c := range map[string]struct {
+		set        func(w *world)
+		superseded bool
+		stops      int
+	}{
+		"a transaction at D5": {func(w *world) {
+			w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
+				if r.Key.Code == participant.StepPreserve {
+					w.nodes[id(nodeC)].facts.Blocks = []Line{{Name: "TRANSACTION"}}
+				}
+			}
+		}, false, 2},
+		"C keeps a higher registry": {func(w *world) {
+			w.nodes[id(nodeC)].reply = func(participant.Request) any {
+				return record.StepRefusal{Verdict: record.StepNever, Reason: record.StepNeverRevision, Kept: 9}
+			}
+		}, true, 1},
+	} {
+		w := newWorld(t)
+		s := w.atB()
+		a := s.start(w.command())
+		c.set(w)
+		at, err := a.Run(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopped := 0
+		for n, x := range w.nodes {
+			if _, ok := x.keeps[transition.Key{Attempt: a.ID(), Code: participant.StepGate, Instance: n}]; ok {
+				stopped++
+			}
+			if strings.Contains(fmt.Sprintf("%+v", at), n.String()) {
+				t.Errorf("%s: the finding is gone, %v names node %v", what, at, n)
+			}
+		}
+		if by, _ := w.reservedBy(); stopped != c.stops || by != a.ID() || at.Superseded != c.superseded {
+			t.Errorf("%s: %d nodes stopped, reserved by %v, %+v", what, stopped, by, at)
+		}
+		t.Logf("%s: %d nodes stopped: %+v", what, stopped, at)
+	}
+}
+
+// Finding 2. Rule 11 of 9b: "the way on is a new command that names the old attempt". For a controller at B there is
+// none, at no node.
+func TestReviewT9ShowsNoWayOnAfterARestartOfB(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	s.run(a)
+	_ = s.asks.Close()
+	w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
+	next := w.sit(launch(nodeB, 90), s.disk)
+	if last, ok, err := next.Last(t.Context(), id(volume)); err != nil || !ok || last.String() != "NEEDS_OPERATOR(controller-restarted)" {
+		t.Fatal(last, ok, err)
+	}
+	if _, err := next.Start(t.Context(), naming(w, nil, a.ID())); !slices.Contains(names(err), BlockOwnLaunch) {
+		t.Fatalf("the finding is gone at B: %v", err)
+	}
+	if _, err := w.atC().Start(t.Context(), naming(w, []record.UUID{id(nodeB)}, a.ID())); !slices.Contains(names(err), BlockOtherLaunch) {
+		t.Fatalf("the finding is gone at C: %v", err)
+	}
+}
+
+// Finding 3. Who follows the advice of CONTROLLER_LIVES at C stops the only launch that has the RAM of the authority.
+func TestReviewT9ShowsTheAdviceEndsTheTakeover(t *testing.T) {
+	w := newWorld(t)
+	b := w.atB()
+	a := b.start(w.command())
+	b.run(a)
+	c := w.atC()
+	cmd := naming(w, []record.UUID{id(nodeB)}, a.ID())
+	_, err := c.Start(t.Context(), cmd)
+	if needs := w.needs(err, BlockControllerUp); !strings.Contains(needs, "stop its daemon") {
+		t.Fatalf("the finding is gone: %s", needs)
+	}
+	w.nodes[id(nodeB)].err = errors.New("its daemon was stopped")
+	if _, err := c.Start(t.Context(), cmd); !slices.Contains(names(err), BlockPartner) {
+		t.Fatal(err)
+	}
+	w.nodes[id(nodeB)].err = nil
+	w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
+	if _, err := c.Start(t.Context(), cmd); !slices.Contains(names(err), BlockOtherLaunch) {
+		t.Fatal(err)
+	}
+}
+
+// Finding 3 too. participant.WayOut says of a kept registry revision: raise nothing yet, there is no safe way today, and do not
+// restart the daemons. The controller says the opposite for the same refusal.
+func TestReviewT9ShowsTheAdviceForAKeptRevision(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	refusal := record.StepRefusal{Verdict: record.StepNever, Reason: record.StepNeverRevision, Kept: 9}
+	w.nodes[id(nodeC)].reply = func(participant.Request) any { return refusal }
+	s.run(a)
+	_, err := s.Start(t.Context(), naming(w, nil, a.ID()))
+	needs := w.needs(err, BlockKept)
+	if !strings.Contains(needs, "raise the registry of both nodes") || !strings.Contains(needs, "restart them") {
+		t.Fatalf("the finding is gone: %s", needs)
+	}
+	if way := participant.WayOut(refusal); !strings.Contains(way, "Today there is no safe way to raise the registry") {
+		t.Fatal(way)
+	}
+}
+
+// Finding 4. One damaged record of the attempt log at B: no command at B, by no name, and none at C as B lives.
+// Moving that log away by hand is a way out that works; no text has it.
+func TestReviewT9ShowsDamageOfTheAttemptLogHasNoNamedWayOut(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	s.run(a)
+	root := "transition-v1/" + id(theCluster).String()
+	name := root + "/attempts/" + a.ID().String() + "/r" + fmt.Sprintf("%020d", 3) + ".hfsntrx"
+	f, err := s.disk.Open(t.Context(), name, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(t.Context(), []byte{0xff, 0xff}, 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(f.Sync(t.Context()), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Start(t.Context(), naming(w, nil, a.ID()))
+	t.Log("at B:", err)
+	if err == nil || names(err) != nil {
+		t.Fatal("the finding is gone")
+	}
+	if _, _, err := s.Last(t.Context(), id(volume)); err == nil {
+		t.Fatal("the stand can be read")
+	}
+	if _, err := w.atC().Start(t.Context(), naming(w, []record.UUID{id(nodeB)}, a.ID())); !slices.Equal(names(err), []string{BlockControllerUp}) {
+		t.Fatal(err)
+	}
+	if err := errors.Join(s.disk.Rename(t.Context(), root, "kept-for-a-person"), s.disk.SyncDir(t.Context(), ".")); err != nil {
+		t.Fatal(err)
+	}
+	s.again("with the log moved away")
+}
+
+// Finding 5. The own node could not say in time what it has. The wait is called one for etcd.
+func TestReviewT9ShowsASlowNodeIsCalledEtcd(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	facts, looks := s.cfg.Facts, 0
+	s.cfg.Facts = func(ctx context.Context, n record.UUID) (Facts, error) {
+		if looks++; looks == 5 { // the command and D1 look at two nodes each; then D1 verifies
+			return Facts{}, fmt.Errorf("the disk of this node: %w", context.DeadlineExceeded)
+		}
+		return facts(ctx, n)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	s.cfg.Clock = &lastWait{clock: s.clock, last: 1, leave: leave}
+	a := s.start(w.command())
+	at, err := a.Run(ctx)
+	if err == nil || at.Reason != BlockEtcdAnswer {
+		t.Fatalf("the finding is gone: %v %v", at, err)
+	}
+}
+
+// An old copy of etcd comes at each call, and in it another attempt reserves, and may activate. The attempt never comes to
+// D5 then, and at most the ask that already ran goes out.
+func TestReviewT9AnOldCopyWithAnotherAttemptAtEveryCall(t *testing.T) {
+	for _, activate := range []bool{false, true} {
+		calls := 0
+		for at := 1; ; at++ {
+			w := newWorld(t)
+			s := w.atB()
+			before := w.etcd.SaveRevision()
+			a := s.start(w.command())
+			n, asks, hit := 0, 0, false
+			s.client.before = func(string) {
+				if n++; n != at {
+					return
+				}
+				hit, asks = true, len(w.asked)
+				if err := w.etcd.RestoreRevision(before); err != nil {
+					t.Error(err)
+				}
+				w.other(nil)
+				if activate {
+					w.activate(id(200))
+				}
+			}
+			got := s.run(a)
+			if !hit {
+				calls = at
+				break
+			}
+			if got == atD5 && n > at || len(w.asked) > asks+1 {
+				t.Errorf("activate %v, call %d of %d: %s, %d asks before and %d in all", activate, at, n, got, asks, len(w.asked))
+			}
+		}
+		if calls < 30 {
+			t.Fatalf("only %d calls", calls)
+		}
+	}
+}
+
+// The controller at C ends at every write, the power goes, and then etcd comes from a copy of before the attempt. Once
+// anybody was asked the next command is refused, with nothing asked.
+func TestReviewT9EndsAtEveryWriteThenAnOldCopy(t *testing.T) {
+	refused, free := 0, 0
+	for _, power := range []bool{false, true} {
+		for at := 0; ; at++ {
+			w := newWorld(t)
+			before := w.etcd.SaveRevision()
+			disk := newDisk(t, uint64(at+1), vfs.Tear, vfs.Random)
+			s := w.sit(launch(nodeC, lifeC), disk)
+			disk.Left, disk.Part = at, 1
+			a, err := s.Start(t.Context(), w.command())
+			if err == nil {
+				_, err = a.Run(t.Context())
+			}
+			if !disk.Hit {
+				if err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+			disk.Left = -1
+			_ = s.asks.Close()
+			if power {
+				disk.Crash()
+			}
+			if err := w.etcd.RestoreRevision(before); err != nil {
+				t.Fatal(err)
+			}
+			w.nodes[id(nodeC)].facts.By = launch(nodeC, 90)
+			next, asked := w.sit(launch(nodeC, 90), disk), len(w.asked)
+			cmd := w.command()
+			if last, ok, err := next.Last(t.Context(), id(volume)); err != nil {
+				t.Fatal(err)
+			} else if ok {
+				cmd.Supersedes = []record.UUID{last.Attempt}
+			}
+			_, err = next.Start(t.Context(), cmd)
+			switch {
+			case slices.Contains(names(err), BlockRestored):
+				refused++
+			case err != nil:
+				t.Fatalf("write %d: %v", at, err)
+			case asked != 0:
+				t.Fatalf("write %d: %d asks were sent, and a restored etcd is taken for good", at, asked)
+			default:
+				free++
+			}
+			_ = next.asks.Close()
+		}
+	}
+	if refused == 0 || free == 0 {
+		t.Fatalf("%d refused, %d not", refused, free)
+	}
+}
+
+// A controller at a node may not take what another process of the same launch has open, and an Attempt that a later command
+// replaced asks nobody, at whatever point it was left.
+func TestReviewT9AReplacedAttemptAsksNobody(t *testing.T) {
+	for at := 1; at < 40; at++ {
+		w := newWorld(t)
+		s := w.atB()
+		a := s.start(w.command())
+		ctx, leave := context.WithCancel(t.Context())
+		n := 0
+		s.client.before = func(string) {
+			if n++; n == at {
+				leave()
+			}
+		}
+		_, err := a.Run(ctx)
+		leave()
+		if err == nil {
+			break
+		}
+		s.client.before = nil
+		asks := len(w.steps(a.ID()))
+		b := s.again("after call " + fmt.Sprint(at))
+		if _, err := a.Run(t.Context()); !errors.Is(err, ErrNotCurrent) || len(w.steps(a.ID())) != asks || !slices.Equal(w.steps(b.ID()), fourAsks) {
+			t.Fatalf("call %d: %v, %v", at, err, w.asked)
+		}
+	}
+}
+
+// deaf is a log whose write of a reply came too late (finding 7).
+type deaf struct{ participant.AskLog }
+
+func (deaf) Sync(context.Context, transition.Key, participant.AskNote) error {
+	return context.DeadlineExceeded
+}
+
+// Finding 7, at the controller: its Asker has stopped, and it waits for etcd, for good.
+func TestReviewT9ShowsAStoppedAskerWaitsForEtcd(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	cfg := s.cfg.Ask
+	cfg.Log = deaf{s.asks}
+	asker, err := participant.NewAsker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.asker = asker
+	ctx, leave := context.WithCancel(t.Context())
+	s.cfg.Clock = &lastWait{clock: s.clock, last: 50, leave: leave}
+	at, err := a.Run(ctx)
+	if err == nil || at.Reason != BlockEtcdAnswer || len(w.asked) != 1 {
+		t.Fatalf("the finding is gone: %v %v, %d asks", at, err, len(w.asked))
+	}
+}

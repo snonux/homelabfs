@@ -81,3 +81,64 @@ Not checked: a real disk that hangs, below a real daemon (by the code, and in tw
 | Another hook left behind? | No. Only `planInTime` hears `closing`. A status that runs is waited for, with and without the plan's hook (`TheEndStillWaitsForOtherHooks`); snapshot, emergency and fault hooks take the same way by the code |
 
 Ran: all `TestReviewT3` of `internal/normalnode`, `internal/admin` and `internal/daemoncli`, also with `-race`; the three real daemons that end amid plans six times with `-race`, each time in under 50 ms. Not run: a real daemon at a disk that hangs, and the author's tests.
+
+## T9a and T9b
+
+Independent safety review of 0f22d3ab against b6cb34ae, 2026-12-29: the log of the asks, the controller `D1` to `D5`, the new write path of the attempt log, `SuccessorFiles.Room`, the shared check of etcd, and [part 13](../spec/Takeover/13-building-the-messages.md#the-slices-of-t9). Report only, no product code changed. Tests: `review_ad5_t9_test.go` in `internal/recovery/takeover`, `participant` and `transition`; `Shows` in a name as above.
+
+**Verdict: PASS with conditions.** I found no way to a second reservation that anybody acts on, to other bytes under a key, to an ask of a dead attempt, or to a lost first answer. No daemon calls any of it. What is wrong is mostly **what an operator is told**: three texts lead into a takeover that can never end. Findings 12 and 13 are due before the merge; both cures are text.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| 12 | The advice at three refusals ends the takeover for good, or is what the spec forbids | medium | before the merge |
+| 13 | Rule 11 names a way on that a controller at B does not have | medium | before the merge |
+| 14 | An end does not say which nodes stay stopped, and can say that nobody needs to look | medium | before 9e |
+| 15 | Two `Store`s over one control root replace each other's records; before this change the second was refused | medium, no caller | before a daemon opens the attempt log |
+| 16 | A `Kept` can be lost without the log counting as failed; the controller then waits for etcd for ever | medium, needs a second user of the log | before 9e |
+| 17 | A damaged attempt log blocks the volume, and no text has the way out | medium | before 9e |
+| 18 | A timeout of anything is called `ETCD_NO_ANSWER` | low | before 9e |
+
+**12.** (a) `REGISTRY_BEHIND_KEPT` says *raise the registry of both nodes to that revision and restart them*. `participant.WayOut` and [part 15](../spec/Takeover/15-the-status-of-a-takeover.md#what-a-refusal-needs) say of the same refusal: raise nothing, there is no safe way today, do not restart. (b) `CONTROLLER_LIVES` says *or stop its daemon*. If that is B, its RAM is gone, and each later command is `OTHER_LAUNCH_OVER`. (c) `OTHER_REGISTRY_REVISION` says *restart them*, B too. *Cure:* (a) the text of `WayOut`; (b) and (c) never B's daemon, and say what its restart costs. Tests: `ShowsTheAdviceForAKeptRevision`, `ShowsTheAdviceEndsTheTakeover`.
+
+**13.** *The way on is a new command that names the old attempt.* If the controller was at B, its restart is the end of B's launch: at B the command is `OWN_LAUNCH_OVER`, at C `OTHER_LAUNCH_OVER`. The author's test that ends the process at every write sits at C only. At C the new attempt does come to `D5`, but C's old launch is over too and still needs its own exclusion at `C4`; nothing notes that launch. *Cure:* rule 11 says so for both nodes, and the command of 9e prefers C. Test: `ShowsNoWayOnAfterARestartOfB`.
+
+**14.** After four answered asks the end can be `NEEDS_OPERATOR(TRANSACTION)`, and no field of `Stand` says that B and C have stopped and serve nothing until a successor is installed. After `NEVER(registry-revision)` it is `SUPERSEDED`, of which `Stand.Hold` says *nobody needs to look*, though no other attempt has the volume. The node that refused is in the log (`AskEnd.Node`) but not in `Stand`. Each node's own status does show its stop. *Cure:* `Stand` lists every node that was sent a `D3` (also without an answer) and the one that refused; *nobody needs to look* only if none was asked or another attempt has the volume. Test: `ShowsAnEndHidesTheStoppedNodes`.
+
+**15.** `write` was an exclusive create under the final name. Now it is a look and then a rename, and a rename replaces. The comment says *the log has one writer*, but nothing holds it: `transition.Store` has no lock, `placement.Begin` takes a `Store` of its own, and the lock of `asks-v1` keeps out only another takeover. Two at once: both own the volume, and the synced record of one is gone. With the store of b6cb34ae the same order is refused with *file exists*. *Cure:* the lock of the directory, as `AskStore` has it, or one `Store` for the process and a test for that. Test: `ShowsASecondStoreReplacesARecord`.
+
+**16.** `Asker.save` gives the write one read timeout. `AskStore.append` asks that context first, and returns without marking the log. If the lock was held for so long, as by the `End` of a command at a disk that hangs, the end with its `Kept` is only in RAM, `Reconcile` has nothing to write, and the next `Asker` reserves. The controller does not even come so far: the error is a `DeadlineExceeded`, which `noAnswer` takes for etcd, so the stopped asker is kept and never replaced. Today the controller is the only user, so it cannot happen; 9e gives the log a second one. *Cure:* `Sync` marks the log failed, with its record pending, whenever it returns without having written a reply; a stopped asker is never a wait. Tests: `ShowsAKeptRevisionLostWithoutAFailedLog`, `ShowsAStoppedAskerWaitsForEtcd`.
+
+**17.** One bad byte in the last attempt's log at B: `Start` and `Last` give a bare error without a name; a command at C is `CONTROLLER_LIVES` as long as B lives, so no node can take over. Rule 9 has a way out for `asks-v1` only. Moving `transition-v1/<cluster>` away by hand works: the next command, naming the attempt, comes to `D5`. *Cure:* a name for it, and that way out in part 13. Test: `ShowsDamageOfTheAttemptLogHasNoNamedWayOut`.
+
+**18.** `noAnswer` takes every deadline that is over. The `Verify` of `D1` and `D5` asks the own node; if its disk is slow, the wait is called one for etcd. *Cure:* mark the errors of etcd where they are read. Test: `ShowsASlowNodeIsCalledEtcd`.
+
+### The questions of T9
+
+| Question | Answer |
+|---|---|
+| Can a repeat send other bytes, or the first answer get lost? | No. The request is read from the log, and another one under the key is refused. Every byte of a record counts |
+| Can the highest `Kept` get lost? | With the process, before the reconciliation: yes, as rule 7 says; it costs a round. With two failures in a row, each at every operation, and a power cut behind them: no. Else only 16 |
+| A second `D2` for one attempt? | Only if the first one's answer is lost **and** an old etcd comes before the record is read. Then nobody has seen the first, so nobody can act on it. Once the record was read: never |
+| A restarted or a second controller? | An earlier launch gets no intent. A replaced attempt asks nobody, wherever it was left. A second process is kept out by the lock of `asks-v1`. For a second `Controller` in one process see 9d below |
+| An old etcd between any two calls? | Put back at every call, also with another attempt reserved or activated in it: never `D5`, and at most the ask that was already on its way. Also after a crash at every write and a power cut: once anybody was asked, the next command is `etcd-restored`. If nobody was, it is taken, which is safe |
+| An `I4` between `D1` and `D2`, `D2` and `D3`, `D3` and `D5`? | The first loses the race, as `D2` compares the grant. Behind `D2` the other attempt has no reservation any more, so its `I4` fails; one that is there all the same ends ours before the next ask |
+| Gates stopped and the operator not told? | Yes: 14 |
+| Two attempts that both stop nodes, and neither can end? | No. Only the one that reserved asks. The loser has asked nobody. The other node cannot replace a winner whose launch lives; if that launch is over at B, nobody can go on: 13 |
+| Does damage block for good? | `asks-v1`: the way out is written. The attempt log: 17 |
+| Is each wait bounded or named? | A round of asks and each call to etcd are bounded. Nothing bounds `Facts`, `Emergency` and the disk. A wait has a name, but `Run` gives it only when it ends |
+| A new `Asker` without the reconciliation? | Not over a log that failed. Over one that does not know it: 16 |
+| Does the new write path harm others? | A log written before is read as before. A build before it would call a left `.tmp` damage, but no daemon of any build opens this log. A left file, of any content or mode, is never in the way. Placement: 15. The emergency and promotion do not use this store |
+| The check of etcd that the plan shares? | The same lines as before, by reading; the plan drops only the ID of the store |
+| `Room`? | Reads names only, refuses after a failed sync. It says nothing of the free space of the disk |
+
+### What the rules for 9c to 9f do not have
+
+- **Nobody owns `C1`, `C2` and `C4`.** Part 13 gives their duties to *the first slice that sends `C1`*, and the design's T10 is `C3` alone. The slice table needs one before T10: the promise's bytes with their exclusions, the send of `C1` and `C2`, a `C2` without a last frame, and `C4` over **every** launch, that of a restarted C too. An answer *superseded* or *conflict* gets no reason in the log today; that is due there.
+- **9c:** a time bound for `Facts` and for the emergency look; names of blocks only from the known list, and text of the other node cut and printable; a stored answer that cannot be read is a block, not a missing entry of `Answered`; a bound for that list. An emergency look that merely failed ends an attempt for good, also after `D3`: say whether it may.
+- **9d:** the client is opened for a command, but `Config` takes one for the life of the controller. A `Controller` for each command would undo *not the current one*. So: one `Controller` for a launch, and the client is changed in it.
+- **9e:** how a command ends an attempt that waits (`Start` is `ErrRuns` meanwhile); who calls `Run` again after an error, and when; that a damaged log keeps the daemon running, with the damage in its status; the wait and the stopped nodes while it runs; one attempt log for takeover and placement (15).
+- **9f:** the controller at B **and** at C, each killed at each point, with what the operator can do then.
+
+### What ran for T9
+
+The tests above, also with `-race`; `ShowsASecondStoreReplacesARecord` also over the store of b6cb34ae, where it fails as it should; two of T3's turned tests; `go vet` for Linux and FreeBSD. Not repeated: the author's tests. Not checked: a real etcd or a real restore of one, a real disk, FreeBSD at run time, ZFS, three daemons. No quick set and no suite.
