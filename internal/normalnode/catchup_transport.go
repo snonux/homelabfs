@@ -59,7 +59,10 @@ type catchUpTransport struct {
 	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
-	out     map[record.UUID]*bulkPeer      // dialled delivery connections, for staging
+	// out has the latest connection opened here, by peer node, and dials the turn to open one
+	// (bulk_dial.go). mu guards both.
+	out   map[record.UUID]*bulkPeer
+	dials map[record.UUID]chan struct{}
 	// last is, by peer node, the stream that a push cut by pushFrames sent last.
 	// The next one goes on behind it, also on a new session. The one that went first
 	// out of turn (pushOne) does not count. It is of push's goroutine too.
@@ -89,54 +92,23 @@ type catchUpTransport struct {
 // only after this service opened a bulk connection there (takes).
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(), staging: make(chan struct{}, 1),
-		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}}
+		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}, dials: map[record.UUID]chan struct{}{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	take := takeProgress(t.table.take)
 	carrier.progress.Store(&take)
 	return t
 }
 
-// close ends every accepted bulk connection and waits for its reader. The
-// peers a sender dialled are closed by the sender.
+// close ends every bulk connection, accepted or opened here, and waits for their readers.
+// From now on none is opened.
 func (t *catchUpTransport) close() {
 	t.mu.Lock()
 	t.closed = true
 	t.mu.Unlock()
 	t.cancel()
+	t.keepPeers(nil)
 	t.reads.Wait()
 	t.dropShelf()
-}
-
-// dial implements delivery.Dialer: a bulk connection to exactly that replica
-// lifetime, on the READY session with it.
-func (t *catchUpTransport) dial(ctx context.Context, replica record.Launch) (delivery.Peer, error) {
-	l, err := t.carrier.link(replica)
-	if err != nil {
-		return nil, err
-	}
-	if !t.carrier.repl.SessionReady(l.header.Session) {
-		return nil, fmt.Errorf("%w: session with %v", ErrNotReady, replica.Node)
-	}
-	conn, err := t.dialer(ctx, replica.Node)
-	if err != nil {
-		return nil, err
-	}
-	i := conn.Info()
-	if i.Class != transport.Bulk || i.Session != l.header.Session || i.Peer != replica.Node || i.Incarnation != replica.Incarnation {
-		return nil, errors.Join(fmt.Errorf("%w: bulk connection of another session", ErrNotReady), conn.Close())
-	}
-	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{}),
-		fetching: make(chan struct{}, 1), limits: stageLimitsOf(conn.IdleLimit())}
-	watch, cancel := context.WithCancel(context.Background())
-	p.cancel = cancel
-	t.mu.Lock()
-	if t.out == nil {
-		t.out = map[record.UUID]*bulkPeer{}
-	}
-	t.out[replica.Node] = p
-	t.mu.Unlock()
-	go p.watch(watch)
-	return p, nil
 }
 
 // bulkPeer is a delivery.Peer over one bulk connection.
@@ -147,6 +119,7 @@ type bulkPeer struct {
 	table            *progressTable
 	cancel           context.CancelFunc
 	ended            chan struct{}
+	sender           bool // the Sender has it; the transport's mu guards it
 	stageMu          sync.Mutex
 	stage            *stageAssembly // of the fetch that runs
 	fetching         chan struct{}  // has room for the one fetch at a time
@@ -192,27 +165,27 @@ func (p *bulkPeer) Deliver(ctx context.Context, frame []byte) (delivery.Progress
 // Need returns the replica's latest PROGRESS of this session, or fails once
 // the connection has ended, so the sender opens a new one.
 func (p *bulkPeer) Need(ctx context.Context, s record.OriginStream) (delivery.Progress, error) {
-	select {
-	case <-p.ended:
+	if p.over() {
 		return delivery.Progress{}, fmt.Errorf("%w: the replica closed the bulk connection", ErrNotReady)
-	default:
 	}
 	return p.table.on(p.session, p.replica, s), ctx.Err()
 }
 
+// over reports whether the connection has ended.
+func (p *bulkPeer) over() bool {
+	select {
+	case <-p.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Close ends the connection and waits for its reader. A second call does nothing.
 func (p *bulkPeer) Close() error {
 	p.cancel()
 	<-p.ended
 	return nil
-}
-
-func (t *catchUpTransport) peerTo(node record.UUID) *bulkPeer {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.out == nil {
-		return nil
-	}
-	return t.out[node]
 }
 
 // serve reads one accepted bulk connection on its own goroutine until it ends.

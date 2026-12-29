@@ -610,6 +610,10 @@ func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, 
 // install runs E5 INSTALLING: (1) the verified artifacts into a fresh private
 // install root, (2) per foreign stream the install-time seal and RESYNC
 // anchor, (3) the root pointer, then reopens the copies from their anchors.
+// ctx does not cut steps 2 and 3, which are short: a copy that is changed takes no frame
+// until the pointer is there. The readback behind them takes as long as the disk needs
+// for the whole checkpoint, and ctx ends it. The pointer is durable then, and the next
+// call or Open goes on from it.
 func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.installRoot(ctx, p); err != nil {
 		return err
@@ -619,12 +623,16 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.installCopies(ctx, p); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	whole := context.WithoutCancel(ctx)
+	if err := r.installCopies(whole, p); err != nil {
 		return err
 	}
 	// Even a failed publication can have renamed ROOT before a sync failed.
 	r.pendingRoot = &pendingInstall{p.d, p.basis, p.m.Sources}
-	if err := r.publishPointer(ctx, p); err != nil {
+	if err := r.publishPointer(whole, p); err != nil {
 		return err
 	}
 	root, err := r.readPointer(ctx)
