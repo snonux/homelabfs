@@ -116,7 +116,9 @@ type Response struct {
 	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
 	// CSIRefused is the reply of a served csi-refused-end (fc5).
 	CSIRefused *CSIRefusedEnded `json:"csi_refused,omitempty"`
-	metrics    []byte           // a served metrics read (metrics.go), sent as it is
+	// TakeoverPlan is the reply of a served takeover-plan (ad5, T3).
+	TakeoverPlan *TakeoverPlan `json:"takeover_plan,omitempty"`
+	metrics      []byte        // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -187,4 +189,7 @@ type Config struct {
 	// (p15, metrics.go) and returns its complete reply object; nil keeps the
 	// admin1.0 denial.
 	Metrics func(context.Context) ([]byte, error)
+	// TakeoverPlan, nil by default, serves the Read-level takeover-plan (ad5, T3,
+	// takeover_plan.go). It only reads.
+	TakeoverPlan func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error)
 }

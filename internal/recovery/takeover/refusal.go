@@ -1,0 +1,254 @@
+// Package takeover is the controller of a crash transition up to D5 (task ad5, T9, slice 9b;
+// docs/spec/Takeover/13-building-the-messages.md, "The controller up to D5"). It looks, reserves
+// the closure in etcd, stops the two nodes that are not A, and looks again. Then it ends: nothing
+// here sends C1 or asks for a fence. No daemon calls it.
+package takeover
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+)
+
+// The names of what stops a takeover. Those that a plan gives too are the same ones
+// (docs/spec/Takeover/15-the-status-of-a-takeover.md).
+const (
+	BlockVolume      = "OTHER_VOLUME"
+	BlockAuthority   = "OTHER_AUTHORITY"
+	BlockLostNode    = "LOST_NODE_NOT_A"
+	BlockOnA         = "COMMAND_ON_A"
+	BlockNotInS      = "NODE_NOT_IN_S"
+	BlockCopies      = "NOT_THREE_COPIES"
+	BlockVolumes     = "MORE_THAN_ONE_VOLUME"
+	BlockEmergency   = "EMERGENCY"
+	BlockOwnLaunch   = "OWN_LAUNCH_OVER"
+	BlockOtherLaunch = "OTHER_LAUNCH_OVER"
+	BlockPartner     = "WAITING(partner-unavailable)"
+	BlockDiscovery   = "WAITING(discovery)"
+	BlockDiskHangs   = "DISK_HANGS"
+
+	BlockEtcdAnswer   = "ETCD_NO_ANSWER"
+	BlockEtcdDenied   = "ETCD_DENIED"
+	BlockEtcdRead     = "ETCD_UNREADABLE"
+	BlockEtcdChanged  = "POLICY_CHANGED_MEANWHILE"
+	BlockNoPolicy     = "NO_POLICY"
+	BlockPolicyVolume = "VOLUME_NOT_IN_POLICY"
+	BlockGeneration   = "OTHER_RECOVERY_GENERATION"
+	BlockSet          = "SET_CHANGED"
+	BlockRegistry     = "OTHER_REGISTRY_REVISION"
+	BlockNoGrant      = "NO_GRANT"
+	BlockNoActivation = "NO_ACTIVATION"
+	BlockNotFirst     = "AUTHORITY_NOT_FIRST"
+	BlockGrant        = "OTHER_GRANT"
+	BlockActivation   = "OTHER_ACTIVATION"
+	BlockTwoWrites    = "GRANT_WITHOUT_ITS_ACTIVATION"
+	BlockEpoch        = "EPOCH_NOT_ABOVE"
+	BlockAttempt      = "ATTEMPT_LIVE"
+
+	// Of the controller alone.
+	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
+	BlockKept             = "REGISTRY_BEHIND_KEPT"
+	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
+	BlockOtherNode        = "ATTEMPT_OF_ANOTHER_NODE"
+	BlockControllerUp     = "CONTROLLER_LIVES"
+	BlockRestored         = "NEEDS_OPERATOR(etcd-restored)"
+	BlockEmergencyUnknown = "WAITING(" + reasonUnknown + ")"
+	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
+)
+
+// reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.
+const reasonUnknown = "emergency-unknown"
+
+// reasonDamaged ends an attempt whose step log cannot be read. The log of the asks is another one.
+const reasonDamaged = "attempt-log-damaged"
+
+// Line is one thing that stands against a takeover. Needs is what a person can do.
+type Line struct{ Name, Reason, Needs string }
+
+// Refused is a command that nothing was written for.
+type Refused struct{ Lines []Line }
+
+func (r *Refused) Error() string {
+	var out []string
+	for _, l := range r.Lines {
+		out = append(out, l.Name+": "+l.Reason)
+	}
+	return "takeover: refused, and nothing was written: " + strings.Join(out, "; ")
+}
+
+var (
+	// ErrRuns: this node has a command at work. Nothing was looked at.
+	ErrRuns = errors.New("takeover: another command runs at this node")
+	// ErrNotCurrent: a later command of this node took the place of the attempt.
+	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
+	// ErrEmergencyUnknown is for Config.Emergency: the look could not be made. The attempt waits for it.
+	ErrEmergencyUnknown = errors.New("takeover: this node cannot say whether there is an emergency")
+)
+
+// RestartCost is said wherever somebody could think of a restart, or could need one.
+const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
+
+// noRaise is the short form of participant.WayOut.
+const noRaise = "raise nothing and stop no guest: there is no safe way yet to raise a registry (docs/spec/Takeover/12-participant-messages.md, What is missing for a raised registry). " + RestartCost
+
+// passing is an error of a check that the step rule makes: what could not be read can come back. Whoever reads
+// knows whom it waits for; a deadline alone does not say.
+type passing struct {
+	reason string
+	error
+}
+
+func (e *passing) Unwrap() error { return e.error }
+
+// emergency adds what the emergency look of this node said, if it is not a leave.
+func (l *lines) emergency(err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrEmergencyUnknown), errors.Is(err, context.DeadlineExceeded):
+		l.add(BlockEmergencyUnknown, "see to the emergency registry of this node", "%v", err)
+	default:
+		l.add(BlockEmergency, "end the emergency first", "%v", err)
+	}
+}
+
+type lines []Line
+
+func (l *lines) add(name, needs, reason string, args ...any) {
+	*l = append(*l, Line{Name: name, Reason: fmt.Sprintf(reason, args...), Needs: needs})
+}
+
+// waits are the names of what can pass by itself, beside every WAITING(...).
+var waits = map[string]bool{BlockEtcdAnswer: true, BlockEtcdChanged: true, BlockDiskHangs: true}
+
+// hold is what a line means for an attempt that has begun.
+func (l Line) hold() (transition.Hold, string) {
+	for prefix, h := range map[string]transition.Hold{"WAITING(": transition.Waiting, "NEEDS_OPERATOR(": transition.NeedsOperator} {
+		if inner, ok := strings.CutPrefix(l.Name, prefix); ok {
+			return h, strings.TrimSuffix(inner, ")")
+		}
+	}
+	if waits[l.Name] {
+		return transition.Waiting, l.Name
+	}
+	return transition.NeedsOperator, l.Name
+}
+
+// hold is that of all lines: a wait only if every one of them can pass.
+func (l lines) hold() (transition.Hold, string) {
+	h, reason := l[0].hold()
+	for _, x := range l[1:] {
+		if y, why := x.hold(); h == transition.Waiting && y != transition.Waiting {
+			h, reason = y, why
+		}
+	}
+	return h, reason
+}
+
+// Stand is where an attempt is.
+type Stand struct {
+	Attempt    record.UUID     // zero if the log is damaged that says which one has the volume
+	Step       string          // the one it is at, empty if no step ended it
+	Hold       transition.Hold // Running with Superseded
+	Reason     string
+	Superseded bool
+	Over       bool // it goes no further, whatever happens
+	// Node was being asked as the attempt ended, zero if nobody was. Reason is what it said, or what
+	// etcd said right before.
+	Node record.UUID
+	// Stopped are the nodes that this controller asked to stop under the authority, for this attempt or an earlier
+	// one. Each may have stopped, also if it never answered, and then serves nothing until a successor
+	// authority is installed. What the controller of another node stopped is not here.
+	Stopped []record.UUID
+	// Person: somebody has to look. An attempt that is over needs nobody only if it stopped no node or if
+	// another attempt has the volume, as that one now has the nodes too.
+	Person bool
+}
+
+// String is the name, and then what the name does not say.
+func (s Stand) String() string {
+	out := s.Name()
+	if s.Node != (record.UUID{}) {
+		out += "; ended as node " + s.Node.String() + " was asked"
+	}
+	for i, n := range s.Stopped {
+		out += [...]string{"; asked to stop, and stopped until a successor is installed: ", ", "}[min(i, 1)] + n.String()
+	}
+	if s.Over && !s.Person {
+		out += "; nobody needs to look"
+	}
+	return out
+}
+
+// Name is the hold and its reason, as a status has them.
+func (s Stand) Name() string {
+	switch {
+	case s.Superseded:
+		return "SUPERSEDED(" + s.Reason + ")"
+	case s.Hold == transition.Running:
+		return "RUNNING(" + s.Step + ")"
+	}
+	return s.Hold.String() + "(" + s.Reason + ")"
+}
+
+// standOf is the end of an attempt that its log of the asks has.
+func standOf(attempt record.UUID, e participant.AskEnd) Stand {
+	s := Stand{Attempt: attempt, Reason: e.Problem, Over: true, Node: e.Node}
+	if st, ok := transition.StepByCode(e.Step); ok {
+		s.Step = st.ID
+	}
+	switch e.Action {
+	case participant.AskSuperseded:
+		s.Superseded = true
+	case participant.AskQuarantined:
+		s.Hold = transition.Quarantined
+	default:
+		s.Hold = transition.NeedsOperator
+	}
+	return s
+}
+
+// The reasons with which another attempt has the volume, before its ID.
+const (
+	reservedBy   = "reserved-by "
+	supersededBy = "superseded by "
+)
+
+// complete adds what the asks of this node say, over every attempt that counts.
+func (s Stand) complete(asked []participant.AskedAttempt, counts func(participant.AskFound) bool) Stand {
+	s.Stopped = nil
+	for _, a := range asked {
+		if counts(a.Found) {
+			s.Stopped = append(s.Stopped, a.Stops...)
+		}
+	}
+	slices.SortFunc(s.Stopped, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	s.Stopped = slices.Compact(s.Stopped)
+	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
+	nobody := s.Superseded && (other || len(s.Stopped) == 0)
+	s.Person = s.Over && !nobody
+	return s
+}
+
+// under is every attempt that was to end the authority.
+func under(authority record.Hash) func(participant.AskFound) bool {
+	return func(f participant.AskFound) bool { return slices.Contains(f.Predecessors, authority) }
+}
+
+// reasonText makes a reason that both logs take: printable ASCII, 128 bytes at most.
+func reasonText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII || !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
+	return s[:min(len(s), 128)]
+}

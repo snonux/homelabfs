@@ -136,8 +136,9 @@ func (c *Client) Allocate(ctx context.Context, req Request) (Allocation, error) 
 	}
 	key, reservation := c.grantKey(req.Volume), c.prefix+"configurations/"+history.Configuration.String()
 	// A volume that ever had a closure reservation changes only through
-	// closure transitions (Coordination.md "Allocate while reserved").
-	checks := []condition{{c.prefix + "policy", snapshot.Revision}, {key, req.ExpectedGrant}, {reservation, 0}, {c.reservationKey(req.Volume), 0}}
+	// closure transitions (Coordination.md "Allocate while reserved"). So does one with an
+	// activation: a registered first authority has no reservation (ad5, T17).
+	checks := []condition{{c.prefix + "policy", snapshot.Revision}, {key, req.ExpectedGrant}, {reservation, 0}, {c.reservationKey(req.Volume), 0}, {c.activationKey(req.Volume), 0}}
 	revision, err := c.store.commit(ctx, checks, []update{{key, data}, {reservation, data}})
 	if err != nil {
 		return Allocation{}, err

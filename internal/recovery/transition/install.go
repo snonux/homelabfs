@@ -351,8 +351,8 @@ func (in *Install) Verify(ctx context.Context, r Request, ev []Evidence) (bool, 
 }
 
 // checkSuccessor is the I1 rule. The successor binds M1's pair, its hash is
-// new, the predecessors are exactly the header's, the promise closes one of
-// them, and every successor volume's epoch equals the promise epoch and
+// new, the predecessors are exactly the header's, it has the fences of each, the
+// promise closes one of them, and every successor volume's epoch equals the promise epoch and
 // exceeds that of every predecessor holding the volume (RC01 G-P3). It
 // returns the authority hash, or a hold reason.
 func checkSuccessor(s Successor, p Pair, h AttemptHeader) (record.Hash, string) {
@@ -364,7 +364,7 @@ func checkSuccessor(s Successor, p Pair, h AttemptHeader) (record.Hash, string) 
 	preds := make([]record.Hash, 0, len(s.Predecessors))
 	for _, pa := range s.Predecessors {
 		ph, err := record.NormalAuthorityHash(pa)
-		if err != nil || ph == hash || pa.Cluster != a.Cluster || pa.RecoveryGeneration != a.RecoveryGeneration {
+		if err != nil || ph == hash || pa.Cluster != a.Cluster || pa.RecoveryGeneration != a.RecoveryGeneration || !record.InheritsFences(a, pa) {
 			return hash, reasonSuccessor
 		}
 		preds = append(preds, ph)
