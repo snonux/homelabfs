@@ -84,6 +84,10 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 	if err := a.hostHealth(ctx, t, v, f); err != nil {
 		return err
 	}
+	if v.Formation != nil {
+		f.lacks("volume-deleted", "kept with its daemons: nothing removes a volume of three nodes")
+		return nil
+	}
 	if !f.provenBut(req, "volume-deleted", "no-residue") {
 		f.lacks("volume-deleted", "kept with its daemon, because another check is not proven")
 		return nil
@@ -221,7 +225,7 @@ func (t *Transport) residue(ctx context.Context, v labrunner.SmokeVolume, f find
 	if _, err := t.script(ctx, Guest, script{name: "mount-point", body: rmdirBody, args: []string{v.GuestMount}, effects: true}); err != nil {
 		return f.note("no-residue", v.Guest, nil, err)
 	}
-	control := labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID)
+	control := v.ControlDir(t.req.Plan.RunID)
 	for _, q := range []struct {
 		m     Machine
 		name  string

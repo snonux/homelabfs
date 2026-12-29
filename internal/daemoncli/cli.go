@@ -147,6 +147,10 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		identity, err := initVolume(ctx, c)
 		return encodeVolume(output, identity, err)
 	case "inspect":
+		if hasLabStatus(c) {
+			identity, err := inspectLabVolume(c)
+			return encodeVolume(output, identity, err)
+		}
 		identity, err := inspectVolume(c)
 		return encodeVolume(output, identity, err)
 	case "volume-repair-tail":
@@ -252,7 +256,7 @@ func runStatus(ctx context.Context, configPath string, output io.Writer) error {
 	if err := checkNode(c); err != nil {
 		return err
 	}
-	response, err := admin.Call(ctx, socketPath(c), admin.Request{Version: 1, Operation: "status"})
+	response, err := admin.Call(ctx, statusSocket(c), admin.Request{Version: 1, Operation: "status"})
 	if err != nil {
 		return err
 	}

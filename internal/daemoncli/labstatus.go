@@ -1,0 +1,152 @@
+package daemoncli
+
+// What replication-serve says of its lab mount export (keys all_origin_nfs_lab_mount with
+// all_origin_admin; docs/design/Lab-mount.md, "What a node says of its export"): the commands
+// nfs-status, status and inspect answer for such a configuration as they do beside nfs-serve,
+// so that who looks after a run needs to know only one way to ask. The answers are read from
+// memory and change nothing.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"sync/atomic"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/normalnode"
+)
+
+// labState is what the loop of an export last saw of it. A question reads it and never waits
+// for the export, whose locks a call holds for as long as the other node takes.
+type labState int32
+
+const (
+	labStarts labState = iota // no export yet
+	labServes
+	labAway   // at A: node C is gone and may come back
+	labEnded  // for good
+	labNoPart // this node is B
+)
+
+// labWaits are the wait reasons of a volume that is not served here.
+var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over"}
+
+// labClosed is the wait reason while the daemon stops: its loop does not see that.
+const labClosed = "the lab export is closed"
+
+type labFacts struct {
+	state  atomic.Int32
+	binary ownBinary
+	end    func() // of the reading of the binary; of the loop alone
+}
+
+func (f *labFacts) saw(s labState) { f.state.Store(int32(s)) }
+
+// serves is saw(labServes) for a new export. Only then the daemon reads its own program, as
+// nfs-serve does, and the export does not wait for it.
+func (f *labFacts) serves(ctx context.Context, log *slog.Logger) {
+	f.saw(labServes)
+	f.end = f.binary.start(ctx, takeOwnBinary, log)
+}
+
+func (f *labFacts) stop() {
+	if f.end != nil {
+		f.end()
+	}
+}
+
+// hasLabStatus says whether the daemon of c answers for a lab mount.
+func hasLabStatus(c Config) bool { return c.AllOriginNFSLabMount && c.AllOriginAdmin }
+
+// addLabStatus gives the admin socket the answers of the lab mount, if this is its daemon.
+func addLabStatus(config *admin.Config, c Config, node *normalnode.Node, l *labNFS) {
+	if l == nil || !hasLabStatus(c) {
+		return
+	}
+	config.NFS = l.observation
+	plain := config.Status
+	config.Status = func(ctx context.Context) (admin.Status, error) {
+		s, err := plain(ctx)
+		if v, ok := l.volume(node.Client()); err == nil && ok {
+			s.Volumes = append(s.Volumes, v)
+		}
+		return s, err
+	}
+}
+
+// observation is the answer to nfs-status. On B, and until the export has started, only the
+// configured addresses are known.
+func (l *labNFS) observation(ctx context.Context) (admin.NFS, error) {
+	if err := ctx.Err(); err != nil {
+		return admin.NFS{}, err
+	}
+	state := labState(l.facts.state.Load())
+	epoch, granted := l.auth.Serving()
+	n := admin.NFS{Enabled: state != labNoPart, Listen: l.listen.String(), Client: l.client.String(), LogicalBytes: serveViewLimits.WithDefaults().MaxSnapshotBytes,
+		Epoch: epoch, Serving: granted && state == labServes, DomainClosed: l.auth.Quiesced(), BinarySHA256: l.facts.binary.SHA256()}
+	l.mu.Lock()
+	server := l.server
+	l.mu.Unlock()
+	if server != nil {
+		st := server.Stats()
+		n.Open, n.Accepted, n.Refused, n.Limited, n.Calls, n.Jukebox, n.Dropped = st.Open, st.Accepted, st.Refused, st.Limited, st.Calls, st.Jukebox, st.Dropped
+		n.Leaked, n.RootFileID = server.LeakedReferences(), server.RootFileID()
+	}
+	return n, nil
+}
+
+// volume is the volume as status shows it. There is none before the authority is installed:
+// authority-first takes only a node that has none. B has a copy and serves nobody, so it
+// shows none either.
+func (l *labNFS) volume(client *normalnode.Client) (admin.VolumeStatus, bool) {
+	at, err := client.LabPosition()
+	state := labState(l.facts.state.Load())
+	if err != nil || state == labNoPart {
+		return admin.VolumeStatus{}, false
+	}
+	v := admin.VolumeStatus{VolumeID: at.Volume.String(), Generation: at.Generation.String(), State: "SERVING", Profile: labProfile, SourcePosition: adminPosition(at)}
+	if _, granted := l.auth.Serving(); state != labServes {
+		v.State, v.WaitReason = "BLOCKED", labWaits[state]
+	} else if !granted {
+		v.State, v.WaitReason = "BLOCKED", labClosed
+	}
+	return v, true
+}
+
+// labProfile is the profile of a volume that three nodes keep for a lab mount. It has no
+// volume_dir, and no other daemon opens it.
+const labProfile = "disposable-lab-mount"
+
+// inspectLabVolume is inspect for a node of a lab mount: who it is and which volume the
+// installed authority gives it. Like inspect it reads the disk alone, with or without a daemon.
+func inspectLabVolume(c Config) (volumeIdentity, error) {
+	var v volumeIdentity
+	if err := checkNode(c); err != nil {
+		return v, err
+	}
+	a, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority)
+	if err == nil && !ok {
+		err = errors.New("no authority is installed, so this node has no volume yet")
+	}
+	if err == nil {
+		err = checkAuthorityNode(c, a)
+	}
+	if err == nil && len(a.Volumes) != 1 {
+		err = fmt.Errorf("the authority names %d volumes", len(a.Volumes))
+	}
+	if err != nil {
+		return v, err
+	}
+	return volumeIdentity{FormatVersion: formatVersion, Profile: labProfile, NodeID: c.NodeID, VolumeID: c.VolumeID,
+		Generation: a.Volumes[0].Generation.String(), Configuration: a.Volumes[0].Configuration.String()}, nil
+}
+
+// statusSocket is the admin socket that status and nfs-status ask.
+func statusSocket(c Config) string {
+	if hasLabStatus(c) {
+		return filepath.Join(c.ControlDir, serveAdminSocket)
+	}
+	return socketPath(c)
+}
