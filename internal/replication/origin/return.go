@@ -132,18 +132,6 @@ func (o *Origin) Forget(id record.UUID) {
 	}
 }
 
-// ForgetBarrier drops a barrier that A refused before any body, and reports whether it did.
-func (o *Origin) ForgetBarrier(id record.UUID) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	b := o.barriers[id]
-	if b == nil || b.state != BarrierRefused {
-		return false
-	}
-	delete(o.barriers, id)
-	return true
-}
-
 // Blocked returns what gates the origin, or nil. It does not wait for a handler
 // whose sync hangs: the caller may be the one that reports it.
 func (o *Origin) Blocked() error {

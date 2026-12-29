@@ -86,8 +86,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9b5.md)
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
-- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). No front end runs beside it yet, so in a daemon every barrier is still refused.
-- Next: The NFS mount beside the barrier: lift the exclusion of `all_origin_nfs_lab` (item 7 of "Not done" there says what its numbered requests and its Sync need). A restart with data waits for `9d5`.
+- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). The kernel mount (`all_origin_nfs_lab_mount`) runs beside it: changes come again after the release, and reads can wait behind them.
+- Next: `cb5`. A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -331,7 +331,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Not started.
-- Next: After the NFS mount runs beside the barrier (`9b5`, its next step): S01 steps 1 to 3 and 7, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
+- Next: S01 steps 1 to 3 and 7 with the kernel mount beside the barrier, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
