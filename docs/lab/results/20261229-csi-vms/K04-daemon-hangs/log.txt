@@ -1,0 +1,17 @@
+18:37:19 seen: after the refused stop: no write failed (25 confirmed)
+18:37:20 seen: after the refused stop: the container was started 1 times (1)
+18:39:07 seen: the write waits, without an error (29 -> 29 lines in a hang of 106 s)
+18:39:08 seen: the mounts stay
+18:39:08 seen: no second server was started (['1730'])
+18:39:11 seen: nothing was written into the directory below the mount ([])
+18:39:14 seen: after the hang: no write failed (35 confirmed)
+18:39:16 seen: after the hang: the container was started 1 times (1)
+18:39:16 seen: it is the same daemon
+18:39:20 seen: after the hang: the same stage, publications and mounts (s=9 g=[12] 2 mounts)
+18:39:21 seen: the pod has confirmed lines and no failed one (48)
+18:39:25 seen: UUID-11.log can be read
+18:39:25 seen: every confirmed line is in the file once (48 lines)
+18:39:53 seen: afterwards nothing is left
+18:39:53 seen: every claim of rwo-a was free before the next (3 revisions)
+18:39:53 seen: every claim of rwo-b was free before the next (1 revisions)
+18:39:53 PASS K04-daemon-hangs

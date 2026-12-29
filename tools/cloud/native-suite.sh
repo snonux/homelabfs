@@ -46,12 +46,14 @@ vms_up() {
 	[ "$bad" = 0 ] || { echo 'a VM did not start' >&2; exit 2; }
 }
 
-# build DIR: the daemon and the tool, for here and for the guests.
+# build DIR: the daemon and the tool, for here and for the guests. The same source gives the
+# same bytes, from whatever folder: mixed-versions.sh compares two builds by them.
+SAME=(-trimpath -buildvcs=false)
 build() {
 	local c
 	for c in homelabfs hfs-native; do
-		CGO_ENABLED=0 go -C "$TOP" build -ldflags="-s -w" -o "$1/$c" "./cmd/$c"
-		CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go -C "$TOP" build -ldflags="-s -w" -o "$1/$c.freebsd" "./cmd/$c"
+		CGO_ENABLED=0 go -C "$TOP" build "${SAME[@]}" -ldflags="-s -w" -o "$1/$c" "./cmd/$c"
+		CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go -C "$TOP" build "${SAME[@]}" -ldflags="-s -w" -o "$1/$c.freebsd" "./cmd/$c"
 	done
 }
 
@@ -131,6 +133,8 @@ suite() {
 		--guest-tool "$BUILD/hfs-native.freebsd" --evidence "$OUT" --private "$VMS_DIR/native-suite/$RUN_NAME_HERE.private"
 	fence_plan
 	fence_parse window --run "$RUN_NAME_HERE" --evidence "$OUT" --private "$PRIV" --apply ${PARTS_ONLY:+--parts "$PARTS_ONLY"}
+	# mixed-versions.sh has a part of its own.
+	[ "$(type -t more_parts)" != function ] || more_parts
 	trap on_end EXIT
 	trap 'exit 130' INT TERM HUP
 	STOPPED_AT=$(now)
@@ -142,4 +146,4 @@ suite() {
 	say "evidence: $E"
 	exit "$rc"
 }
-suite
+[ "${BASH_SOURCE[0]}" != "$0" ] || suite
