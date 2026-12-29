@@ -45,6 +45,9 @@ func (a *Actions) accept(ctx context.Context, code uint16, to record.Launch, req
 		if ans.Quiesced == nil || ans.Digest != ackDigest(code, to, *ans.Quiesced) {
 			return bad("quiesce acknowledgement")
 		}
+		if !ans.Quiesced.settled(to.Node) {
+			return bad("a slot of the sequencer itself is still open")
+		}
 		if ans.Quiesced.Head == nil {
 			return checkBoundary(*ans.Quiesced, pred, p.Authority)
 		}
