@@ -33,6 +33,9 @@ const (
 // labWaits are the wait reasons of a volume that is not served here.
 var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over"}
 
+// labClosed is the wait reason while the daemon stops: its loop does not see that.
+const labClosed = "the lab export is closed"
+
 type labFacts struct {
 	state  atomic.Int32
 	binary ownBinary
@@ -104,8 +107,10 @@ func (l *labNFS) volume(client *normalnode.Client) (admin.VolumeStatus, bool) {
 		return admin.VolumeStatus{}, false
 	}
 	v := admin.VolumeStatus{VolumeID: at.Volume.String(), Generation: at.Generation.String(), State: "SERVING", Profile: labProfile, SourcePosition: adminPosition(at)}
-	if state != labServes {
+	if _, granted := l.auth.Serving(); state != labServes {
 		v.State, v.WaitReason = "BLOCKED", labWaits[state]
+	} else if !granted {
+		v.State, v.WaitReason = "BLOCKED", labClosed
 	}
 	return v, true
 }

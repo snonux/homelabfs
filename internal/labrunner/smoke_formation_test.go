@@ -16,6 +16,8 @@ func formedPlan(t *testing.T) Plan {
 	v.ReplicaSSH = []SmokeSSH{v.HostSSH, {Address: "192.0.2.21", Port: 22, User: "operator", HostKeyAlias: "f1"}, {Address: "192.0.2.22", Port: 22, User: "operator", HostKeyAlias: "f2"}}
 	v.Formation = &SmokeFormation{Addresses: []string{v.NFSServer, "172.31.254.2", "172.31.254.3"}, Port: 7640,
 		Etcd: SmokeEtcd{Endpoints: []string{"https://172.31.254.20:2379"}, CA: "/etc/hfs/ca.pem", Cert: "/etc/hfs/etcd.crt", Key: "/etc/hfs/etcd.key"}}
+	p.Steps = SmokeSteps(p, SmokeFormedSeconds)
+	p.Budget.RuntimeSeconds, p.Budget.CleanupSeconds = 86400, 86400
 	return p
 }
 
@@ -60,6 +62,9 @@ func TestSmokeFormationKey(t *testing.T) {
 		"etcd without TLS":   {func(_ *Plan, v *SmokeVolume) { v.Formation.Etcd.Endpoints[0] = "http://172.31.254.20:2379" }, "must be https://"},
 		"etcd with a user":   {func(_ *Plan, v *SmokeVolume) { v.Formation.Etcd.Endpoints[0] = "https://a:b@172.31.254.20:2379" }, "must be https://"},
 		"a path for a shell": {func(_ *Plan, v *SmokeVolume) { v.Formation.Etcd.Key = "/etc/hfs/$(id)" }, "plain absolute paths"},
+		"one file for all":   {func(_ *Plan, v *SmokeVolume) { v.Formation.Etcd.Cert = v.Formation.Etcd.Key }, "must be three files"},
+		"no time for create": {func(p *Plan, _ *SmokeVolume) { p.Steps[1].TimeoutSeconds-- }, "needs at least 300 s, not 299"},
+		"no time for L10":    {func(p *Plan, _ *SmokeVolume) { p.Steps[len(p.Steps)-1].TimeoutSeconds = 60 }, "needs at least 300 s, not 60"},
 		"a key in the run":   {func(_ *Plan, v *SmokeVolume) { v.Formation.Etcd.Key = v.HostDir + "/key" }, "outside the volumes'"},
 	} {
 		p := formedPlan(t)

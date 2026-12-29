@@ -249,7 +249,7 @@ exit $s
 func (m *machines) step(t *testing.T, operation string) (labrunner.SmokeReceipt, error) {
 	t.Helper()
 	m.req.Operation, m.req.Step.ID = operation, operation+"-0"
-	return m.adapter.handle(within(t, time.Minute), m.req)
+	return m.adapter.handle(within(t, 3*time.Minute), m.req)
 }
 
 // sent are the scripts that went out, by their names.

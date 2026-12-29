@@ -135,3 +135,17 @@ func TestLabStatusNeedsTheMount(t *testing.T) {
 		t.Errorf("nfs-status: %v", err)
 	}
 }
+
+// While a daemon stops it has closed its export before its loop ends. status must not say
+// anything else of that than nfs-status.
+func TestLabStatusOfAClosedExport(t *testing.T) {
+	fakeOwnBinary(t)
+	x := startLabMounts(t)
+	if err := x.serves[2].lab.auth.Revoke(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a := x.answers(2)
+	if v := a.status.Volumes[0]; a.nfs.Serving || v.State != "BLOCKED" || v.WaitReason != labClosed {
+		t.Errorf("%+v, %+v", a.nfs, v)
+	}
+}

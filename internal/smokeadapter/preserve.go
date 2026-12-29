@@ -108,6 +108,12 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 		return f.note("normal-unpublish", v.Guest, commands.incompleteCreate(),
 			refused("create did not end or its mount record is missing or invalid. The mount and daemon are for a person to check (%w)", err))
 	}
+	if err == nil && v.Formation != nil {
+		if perr := m.peersOf(v); perr != nil { // before the unmount: then all stays as it was
+			return f.note("normal-unpublish", v.Owner, nil, perr)
+		}
+	}
+	f.needs("retained-inventory", v.Owner)
 	t, cerr := a.connect(ctx, req, v, "connection", f)
 	if t == nil {
 		return cerr

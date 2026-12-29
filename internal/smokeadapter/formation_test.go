@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -190,6 +191,7 @@ func TestFormVolumeStops(t *testing.T) {
 		want   string
 		last   string // the script that is sent last
 	}{
+		"a key for all at B":    {func(t *testing.T, m *machines) { must(t, os.Chmod(m.path("nodes/f2/key"), 0o640)) }, "failed: private key file", "etcd-files"},
 		"no key at B":           {func(t *testing.T, m *machines) { must(t, os.Remove(m.path("nodes/f2/key"))) }, "failed: file", "etcd-files"},
 		"no root at A":          {func(t *testing.T, m *machines) { must(t, os.Remove(m.path("nodes/f1/db"))) }, "failed: root", "host-dir-a"},
 		"one ID twice":          {func(t *testing.T, m *machines) { m.file(t, "nodes/f2/node", nodeIDs["f1"]) }, "have the same node ID", "node-init-b"},
@@ -251,6 +253,66 @@ func TestKeepNodesRefuses(t *testing.T) {
 				t.Errorf("%q, %v", r.Message, err)
 			}
 		})
+	}
+}
+
+// A daemon that died by itself did not end normally, whichever L10 finds that. What it kept is
+// kept all the same, once nothing says any more that it runs.
+func TestKeepNodesAfterADeath(t *testing.T) {
+	m := threeNodes(t)
+	m.mustCreate(t)
+	raw, err := os.ReadFile(m.path("nodes/f2/" + m.formedAt() + ".pid"))
+	must(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	must(t, err)
+	must(t, syscall.Kill(pid, syscall.SIGKILL))
+	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	m.req.PreserveFailedData = true
+	r, err := m.step(t, "L10")
+	if err != nil || r.PreservedFailedData || slices.Contains(r.Checks, "normal-unpublish") || slices.Contains(r.Checks, "retained-inventory") || !strings.Contains(r.Message, "f2 stop") {
+		t.Fatalf("the first: %+v, %v", r, err)
+	}
+	// daemon(8) removes the PID file of a daemon that dies; after a boot a person has to.
+	if err := os.Remove(m.path("nodes/f2/" + m.formedAt() + ".pid")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	before := len(m.sent(t))
+	r, err = m.step(t, "L10")
+	if err != nil || !r.PreservedFailedData || slices.Contains(r.Checks, "normal-unpublish") || !slices.Contains(r.Checks, "failed-data-preserved") || !strings.Contains(r.Message, "f2 stop: an earlier L10 could not stop") {
+		t.Errorf("the second: %+v, %v", r, err)
+	}
+	if got := m.since(t, before); !slices.Equal(got, []string{"views-after", "kept", "kept", "kept"}) {
+		t.Errorf("sent %q", got)
+	}
+}
+
+// With too little time left no daemon is told to stop, since a stop that is cut has no end; and
+// a record of create that lacks a daemon stops L10 before the unmount.
+func TestKeepNodesSendsNothingInVain(t *testing.T) {
+	m := threeNodes(t)
+	m.mustCreate(t)
+	record := madePath(m.req)
+	raw, err := os.ReadFile(record)
+	must(t, err)
+	var made map[string]any
+	must(t, json.Unmarshal(raw, &made))
+	delete(made["peers"].(map[string]any), "f2")
+	must(t, os.Remove(record))
+	must(t, labrunner.WriteJSON(record, made))
+	m.req.PreserveFailedData = true
+	before := len(m.sent(t))
+	if r, err := m.step(t, "L10"); err != nil || r.PreservedFailedData || !strings.Contains(r.Message, "names no daemon of f2") || len(m.since(t, before)) != 0 {
+		t.Errorf("a record without f2: %q, %v, sent %q", r.Message, err, m.since(t, before))
+	}
+	must(t, os.WriteFile(record, raw, 0o600))
+	r, err := m.adapter.handle(within(t, (stopSeconds-2)*time.Second), m.req)
+	if err != nil || r.PreservedFailedData || !strings.Contains(r.Message, "it was not told to stop") || slices.Contains(m.sent(t), "stop") || !m.exists("serving") {
+		t.Errorf("no time: %q, %v", r.Message, err)
+	}
+	if r, err := m.step(t, "L10"); err != nil || !r.PreservedFailedData || !slices.Contains(r.Checks, "normal-unpublish") || m.exists("serving") {
+		t.Errorf("then: %+v, %v", r, err)
 	}
 }
 

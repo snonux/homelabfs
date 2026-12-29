@@ -35,6 +35,10 @@ type SmokeEtcd struct {
 // SmokeFormedBytes is the size of a volume on three nodes. The daemon has no key for it.
 const SmokeFormedBytes = 64 << 10
 
+// SmokeFormedSeconds is the least time for the steps that make and end such a volume: create
+// starts three daemons one after the other, and L10 waits for the end of each.
+const SmokeFormedSeconds = 300
+
 // SmokeFormedRoot holds the control directories of volumes on three nodes. Their journals are
 // in there, so unlike SmokeControlRoot it must survive a boot, and it is as short because of
 // the socket's name.
@@ -79,6 +83,11 @@ func (p Plan) checkSmokeFormation(v SmokeVolume) error {
 			return fmt.Errorf("formation address %q of %s: nfs_server is the owner's address and nobody else's", address, v.Replicas[i])
 		}
 	}
+	for _, s := range p.Steps {
+		if (s.Contract == "live-smoke-v1:create:"+v.ID || s.Contract == "live-smoke-v1:L10:"+v.ID) && s.TimeoutSeconds < SmokeFormedSeconds {
+			return fmt.Errorf("step %s makes or ends a volume on three nodes and needs at least %d s, not %d", s.ID, SmokeFormedSeconds, s.TimeoutSeconds)
+		}
+	}
 	return f.Etcd.check()
 }
 
@@ -91,6 +100,9 @@ func (e SmokeEtcd) check() error {
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || endpoint != "https://"+u.Host {
 			return fmt.Errorf("formation etcd endpoints must be https://HOST:PORT: %q", endpoint)
 		}
+	}
+	if e.CA == e.Cert || e.CA == e.Key || e.Cert == e.Key {
+		return errors.New("formation etcd files must be three files")
 	}
 	for _, file := range []string{e.CA, e.Cert, e.Key} {
 		if !plainSmokePath.MatchString(file) || filepath.Clean(file) != file || pathOverlap(file, SmokeHostRoot) || pathOverlap(file, SmokeFormedRoot) {

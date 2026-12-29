@@ -25,20 +25,30 @@ const (
 	formedNodeInit = `umask 077; mkdir ` + labrunner.SmokeFormedRoot + ` 2>/dev/null; [ -L ` + labrunner.SmokeFormedRoot + ` ] && no link; [ -O ` + labrunner.SmokeFormedRoot + ` ] || no control root; ` + nodeInitEnd
 	// $1 host directory, $2 file name, $3 SHA-256 of what is on stdin.
 	newFileBody = `umask 077; set -C; cd "$1" || no directory; cat >"$2" || no new file; [ "$(sha256 -q "$2")" = "$3" ] || no whole file`
-	// $1, $2 and $3 the etcd files. They are only looked for.
-	etcdFilesBody = `for f in "$1" "$2" "$3"; do [ -f "$f" ] || no file "$f"; done; [ -O "$3" ] || no own key file`
-	// $1 host directory, $2 the daemon's socket, $3 PID file. A new daemon makes its socket when
-	// it is ready to say who it is. It prints the identity.
-	identityBody = `umask 077; i=0; until [ -S "$2" ]; do [ -e "$3" ] || { tail -c 400 "$1/daemon.log" >&2; no daemon; }; [ $i -lt 60 ] || no admin socket after 60 s; i=$((i+1)); sleep 1; done; ` +
-		daemonBinary + ` authority-first-identity --disposable-validation --config "$1/config.json" --output "$1/identity.json" >/dev/null || no identity; cat "$1/identity.json"`
+	// $1, $2 and $3 the etcd files. They are only looked at from outside. The daemon takes the
+	// key only as a plain file of its own that nobody else may touch (checkPrivateKeyFile).
+	etcdFilesBody = `for f in "$1" "$2" "$3"; do [ -f "$f" ] || no file "$f"; done; [ -L "$3" ] && no key file but a link; [ -O "$3" ] || no own key file; ` +
+		`[ "$(find "$3" -prune -not -perm -1 -not -perm -2 -not -perm -4 -not -perm -10 -not -perm -20 -not -perm -40)" ] || no private key file`
+	// $1 host directory, $2 the daemon's socket, $3 PID file, $4 seconds. A new daemon makes its
+	// socket when it is ready to say who it is. It prints the identity.
+	identityBody = `umask 077; i=0; until [ -S "$2" ]; do [ -e "$3" ] || { tail -c 400 "$1/daemon.log" >&2; no daemon; }; [ $i -lt "$4" ] || no admin socket after "$4" s; i=$((i+1)); sleep 1; done; ` +
+		daemonBinary + ` authority-first-identity --disposable-validation --config "$1/config.json" --output "$1/identity.json" >/dev/null || no identity; cat "$1/identity.json" || no whole identity`
 	// $1 host directory of node A. It prints the authority in hexadecimal digits.
 	authorityBody = `umask 077; ` + daemonBinary + ` authority-first --disposable-validation --from-identities --a "$1/a.json" --b "$1/b.json" --c "$1/c.json" --output "$1/` + authorityFile + `" >/dev/null || no authority; ` +
-		`od -An -v -tx1 "$1/` + authorityFile + `"`
+		`od -An -v -tx1 "$1/` + authorityFile + `" || no whole authority`
 	// $1 host directory, $2 cluster.
 	installBody = daemonBinary + ` authority-install --config "$1/config.json" --authority "$1/` + authorityFile + `" --cluster "$2" >/dev/null || no installed authority`
 
 	authorityFile = "authority.new"
 	serveSocket   = "replication-admin.sock"
+
+	// A script that the time limit of the step cuts has no certain end, and then nobody may send
+	// anything more. So these two know what is left: a new daemon gets at most socketSeconds,
+	// and as much stays for the command after it as commandSeconds; formedStop, which waits 40 s,
+	// is not sent with less than stopSeconds.
+	socketSeconds  = 60
+	commandSeconds = 10
+	stopSeconds    = 45
 )
 
 // peer is a daemon beside the owner's.
@@ -195,8 +205,16 @@ func (t *Transport) serveNode(ctx context.Context, v labrunner.SmokeVolume, n fo
 func (t *Transport) joinNodes(ctx context.Context, v labrunner.SmokeVolume, nodes []formed) error {
 	control, first := v.ControlDir(t.req.Plan.RunID), nodes[0]
 	for _, n := range nodes {
+		left, err := remoteSeconds(ctx)
+		if err == nil && left <= commandSeconds {
+			err = refused("%s was not asked who it is: %d s are left of the step", n.name, left)
+		}
+		if err != nil {
+			return err
+		}
+		wait := strconv.Itoa(min(socketSeconds, left-commandSeconds))
 		var said []byte
-		_, err := t.script(ctx, n.on, script{name: n.command("identity"), body: identityBody, args: []string{v.HostDir, control + "/" + serveSocket, pidFile(control)}, effects: true, check: func(out string) error {
+		_, err = t.script(ctx, n.on, script{name: n.command("identity"), body: identityBody, args: []string{v.HostDir, control + "/" + serveSocket, pidFile(control), wait}, effects: true, check: func(out string) error {
 			id, err := identity(out, "node_id")
 			if err == nil && id != n.id {
 				err = fmt.Errorf("%s says that it is node %s, not %s", n.name, id, n.id)
@@ -345,26 +363,24 @@ func (m made) peersOf(v labrunner.SmokeVolume) error {
 // keepFormed is keep for a volume on three nodes. unknown says why the used bytes are not known:
 // these daemons do not say them.
 func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, unknown error, f findings, r *labrunner.SmokeReceipt) error {
-	if err := t.keepNodes(ctx, v, m, commands, f); err != nil || f.open("normal-unpublish", "failed-data-preserved") {
+	if unknown != nil {
+		f.lacks("retained-inventory", unknown.Error())
+	}
+	if kept, err := t.keepNodes(ctx, v, m, commands, f); err != nil || !kept {
 		return err
 	}
 	r.PreservedFailedData = true
 	_ = f.note("clients-stopped", v.Owner, map[string]string{"daemon": "ended"}, nil)
 	r.ClientsStopped = true
-	if unknown != nil {
-		f.lacks("retained-inventory", unknown.Error())
-	}
 	return f.note("retained-inventory", v.Owner, keptOnDisk{HostDir: v.HostDir, VolumeID: m.VolumeID, MaxBytes: v.MaxBytes, RetainUntil: retainUntil(t.req.Plan)}, nil)
 }
 
 // keepNodes stops every daemon that no earlier L10 told to stop, the owner's first, so that
-// nobody serves any more, and then looks at what each node keeps. A daemon that was told
-// before and did not end shows in that look.
-func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, f findings) error {
+// nobody serves any more. Then it looks at what each node keeps, and reports whether all is
+// there and at rest. A daemon whose stop failed before gets no second signal. That look shows
+// that it ended, but not how, so its normal end stays unproven: it may have died alone.
+func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, f findings) (kept bool, err error) {
 	control, config := v.ControlDir(t.req.Plan.RunID), v.HostDir+"/config.json"
-	if err := m.peersOf(v); err != nil {
-		return f.note("normal-unpublish", v.Owner+" stop", nil, err)
-	}
 	nodes := formedNodes(v)
 	slices.Reverse(nodes)
 	recorded := func(n formed) peer {
@@ -373,18 +389,30 @@ func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m ma
 		}
 		return m.Peers[n.name]
 	}
+	var failed []formed
 	for _, n := range nodes {
-		if commands.any(n.command("stop"), wasSent) {
+		name := n.command("stop")
+		if commands.any(name, did) {
+			continue
+		}
+		if commands.any(name, wasSent) {
+			failed = append(failed, n)
 			continue
 		}
 		pid := recorded(n).DaemonPID
-		_, err := t.script(ctx, n.on, script{name: n.command("stop"), body: formedStop, args: []string{config, pidFile(control), strconv.Itoa(pid)}, effects: true})
+		left, err := remoteSeconds(ctx)
+		if err == nil && left < stopSeconds {
+			err = refused("it was not told to stop: %d s are left of the step, and it may take %d", left, stopSeconds)
+		}
+		if err == nil {
+			_, err = t.script(ctx, n.on, script{name: name, body: formedStop, args: []string{config, pidFile(control), strconv.Itoa(pid)}, effects: true})
+		}
 		if err := f.note("normal-unpublish", n.name+" stop", map[string]int{"daemon_pid": pid}, err); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if f.open("normal-unpublish") {
-		return nil
+		return false, nil
 	}
 	for _, n := range nodes {
 		k := keptNode{ControlDir: control, NodeID: m.Nodes[n.name]}
@@ -398,8 +426,12 @@ func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m ma
 			err = t.sameNode(ctx, v, n.on, m.VolumeID, k.NodeID)
 		}
 		if err := f.note("failed-data-preserved", n.name+" node", k, err); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	for _, n := range failed {
+		_ = f.note("normal-unpublish", n.name+" stop", map[string]int{"daemon_pid": recorded(n).DaemonPID},
+			refused("an earlier L10 could not stop this daemon normally, so nobody knows how it ended"))
+	}
+	return !f.open("failed-data-preserved"), nil
 }
