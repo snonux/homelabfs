@@ -2,6 +2,8 @@ package logicalview
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/admission"
@@ -223,6 +225,22 @@ func (s *Store) inherit(ctx context.Context, in Inherited, proof []byte) error {
 		return err
 	}
 	return s.config.Verifier.Check(ctx, Check{Phase: Recovery, Authority: authority, Recovery: &state, Evidence: Evidence{Proof: proof}, Domains: s.config.Domains})
+}
+
+// BaselineHash is the name of the files that an authority began with, as each of its grants
+// has it: a domain-separated SHA-256 over the canonical image and each payload.
+func BaselineHash(s storage.Snapshot, limits storage.Limits) (record.Hash, error) {
+	image, err := storage.EncodeImage(s.Image, limits)
+	if err != nil {
+		return record.Hash{}, err
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte("HOMELABFS-NORMAL-BASELINE\x00"))
+	for _, part := range append([][]byte{image}, s.Data...) {
+		_ = binary.Write(h, binary.BigEndian, uint64(len(part)))
+		_, _ = h.Write(part)
+	}
+	return record.Hash(h.Sum(nil)), nil
 }
 
 // PrivateBudget has room for exactly one view of one volume with these limits, and no more in

@@ -131,20 +131,27 @@ func (s publishedSlot) claim(ctx context.Context, before storage.Image, h Replic
 	if err != nil {
 		return logicalview.Claim{}, fmt.Errorf("slot %d: %w", s.cut.Slot.Serial, err)
 	}
-	op, err := publishedOperation(ctx, before, g)
+	stage, err := GrantedStage(ctx, before, s.selection.Grant, g)
 	if err != nil {
 		return logicalview.Claim{}, err
+	}
+	stage.Slot, stage.Previous = s.cut.Slot, s.selection.Predecessor
+	return logicalview.ResolvedClaim(stage, e)
+}
+
+// GrantedStage is what the view of A staged for g, whose exact frame is ref, over the files
+// before. Only the intent differs: A never sends its own, so this one names the grant.
+func GrantedStage(ctx context.Context, before storage.Image, ref record.NormalRef, g record.NormalGrant) (logicalview.Stage, error) {
+	op, err := publishedOperation(ctx, before, g)
+	if err != nil {
+		return logicalview.Stage{}, err
 	}
 	intent, err := json.Marshal(struct {
 		Version uint16
 		Grant   string
-	}{2, hex.EncodeToString(s.selection.Grant.SHA256[:])})
-	if err != nil {
-		return logicalview.Claim{}, err
-	}
-	stage := logicalview.Stage{Slot: s.cut.Slot, Previous: s.selection.Predecessor, Origin: g.Origin, OriginLaunch: g.OriginLaunch, Recipient: g.Recipient,
-		Claim: g.Operation, Intent: intent, Operations: []storage.Operation{op}}
-	return logicalview.ResolvedClaim(stage, e)
+	}{2, hex.EncodeToString(ref.SHA256[:])})
+	return logicalview.Stage{Slot: g.Slot, Previous: g.Predecessor, Origin: g.Origin, OriginLaunch: g.OriginLaunch, Recipient: g.Recipient,
+		Claim: g.Operation, Intent: intent, Operations: []storage.Operation{op}}, err
 }
 
 // evidence finds the two frames that nothing before them names: the result,
