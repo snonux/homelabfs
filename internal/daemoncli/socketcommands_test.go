@@ -51,6 +51,7 @@ var socketCommands = map[string]struct{ does, args string }{
 	"nfs-supervise":       {sockAsks, "--config FILE --disposable-validation"},
 	"replication-serve":   {sockAsks, "--config FILE"},
 	"emergency":           {sockAsks, "--config FILE --status"},
+	"recovery":            {sockOwnRoot, ""}, // no configuration; admin.CallRecovery checks --socket
 	"snapshot":            {sockAsks, "status --config FILE --set 44444444-4444-4444-8444-444444444444"},
 	"replica-inspect":     {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --slot 1"},
 	"metrics":             {sockAsks, "--config FILE --textfile DIR"},

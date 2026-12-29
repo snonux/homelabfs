@@ -28,6 +28,7 @@ type Server struct {
 	inspecting sync.Mutex      // held by the one replica inspection
 	inspectCtx context.Context // of an inspection: Close ends it
 	stop       context.CancelFunc
+	entrance   *entrance // Config.Recovery, or nil
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved.
@@ -65,8 +66,16 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{config: c, listener: l, socket: st, slots: make(chan struct{}, maxConnections), done: make(chan struct{}), closing: make(chan struct{})}
+	if c.Recovery != nil {
+		if s.entrance, err = openEntrance(*c.Recovery); err != nil {
+			return nil, errors.Join(err, l.Close(), os.Remove(c.SocketPath))
+		}
+	}
 	s.inspectCtx, s.stop = context.WithCancel(context.Background())
 	go s.accept()
+	if s.entrance != nil {
+		go s.acceptRecovery(s.entrance)
+	}
 	return s, nil
 }
 
@@ -78,9 +87,16 @@ func (s *Server) Close() error {
 	s.once.Do(func() {
 		close(s.closing)
 		s.closeErr = s.listener.Close()
+		if e := s.entrance; e != nil {
+			s.closeErr = errors.Join(s.closeErr, e.listener.Close())
+			<-e.done
+		}
 		<-s.done
 		s.stop()
 		s.workers.Wait()
+		if s.entrance != nil {
+			s.closeErr = errors.Join(s.closeErr, s.entrance.remove())
+		}
 		st, err := os.Lstat(s.config.SocketPath)
 		if err == nil && os.SameFile(st, s.socket) {
 			s.closeErr = errors.Join(s.closeErr, os.Remove(s.config.SocketPath))
@@ -115,6 +131,11 @@ func (s *Server) handle(c *net.UnixConn) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "peer credentials unavailable"})
 		return
 	}
+	s.serve(c, peer)
+}
+
+// serve reads and answers the one request of peer.
+func (s *Server) serve(c *net.UnixConn, peer Peer) {
 	if s.config.Loss != nil || s.config.Emergency != nil {
 		s.handleLossFrame(c, peer, maxLossFrame)
 		return
@@ -222,9 +243,10 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 	_ = writeResponse(c, s.dispatch(ctx, peer, request))
 }
 
-// authorized admits only the daemon's UID, further restricted by Authorize.
+// authorized admits only the daemon's UID, and to read whom the policy of a recovery entrance
+// lists for that, both further restricted by Authorize.
 func (s *Server) authorized(peer Peer, level Level) bool {
-	return peer.UID == uint32(os.Geteuid()) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
+	return (peer.UID == uint32(os.Geteuid()) || s.readsFor(peer, level)) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
 }
 func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 	response := Response{Version: protocolVersion}

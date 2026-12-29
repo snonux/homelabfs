@@ -107,12 +107,8 @@ are further keys allowed only with `all_origin:true` and read only by
   with promises; each path absolute, clean, outside and not an ancestor of
   `volume_dir` and `mountpoint`): the etcd grant client (daemon capability,
   verified mutual TLS) that supplies the promise floor's grant reads. Each
-  endpoint must be an `https` authority (no user, path, query or fragment),
-  and the key file a regular file (not a symlink) owned by the daemon's
-  effective UID with no group or other access, as ssh requires of a private
-  key; `loadConfig` refuses anything else (status admission does not inspect
-  the key). Without these keys coordination is unreachable and no authority
-  is installed.
+  endpoint is an `https` authority (no user, path, query or fragment), and the key a regular file owned by the daemon's
+  effective UID with no group or other access. Without these keys no authority is installed.
 - `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in `replication-lag` when etcd does not answer, has no quorum or names
   another authority. It decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
 - `all_origin_admin` (bool): the replication-serve admin socket
@@ -126,12 +122,13 @@ are further keys allowed only with `all_origin:true` and read only by
   operations on that socket (W2,
   [W1 configuration](Replication-protocol-W1-config.md#accept-loss-key-w2)).
   The daemon has no evidence source or loss side effects yet and, without
-  a policy, admits the Recovery level for no peer (EM24), so every
-  operation is refused and the Recovery-level ones are audited `denied`.
+  a policy, admits Recovery for no peer (EM24), so every operation is refused.
 - `all_origin_admin_policy` (absolute path, needs `all_origin_admin`) and
   `all_origin_emergency` (bool, needs both): the EM24 policy applied to that
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
+- `all_origin_admin_recovery_dir` (absolute path, needs the policy): [the recovery entrance](../Security.md#the-recovery-administrators-entrance).
+- `all_origin_security_log` (bool): logs [what the node refused](../Security.md#security-events-em22).
 - `all_origin_placement` (bool): the placement request counters and the
   exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since `replication-serve` serves no filesystem, every count is zero. Alone,

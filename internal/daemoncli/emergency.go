@@ -22,9 +22,9 @@ package daemoncli
 //
 // This is EW1a (l15). The rest of EW1 (registry, boot gate, local-only
 // path, LaunchEvidence verifier, controllers, approval replay, audit
-// lines) is task e65 (EW1b). Only the daemon UID can use admin's client
-// today (socket owner and server UID checks), so no recovery principal
-// reaches the Recovery path through it yet (EW4).
+// lines) is task e65 (EW1b). Only the daemon UID can use the clients that
+// read the configuration. A recovery principal comes through the entrance
+// (o15, recoveryentrance.go).
 //
 // Nothing calls either but a peer's request on the socket.
 
@@ -102,6 +102,7 @@ func applyAdminPolicy(c Config, config *admin.Config, audit *admin.AuditLog, ins
 		}
 		policy = &p
 		config.Authorize = p.Authorize()
+		config.Recovery = openRecovery(c, p)
 		if config.BackupRelease != nil {
 			config.BackupRelease.Policy = p
 		}

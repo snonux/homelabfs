@@ -145,7 +145,7 @@ type Event struct {
 
 // Config supplies observations and narrowly scoped hooks. Recovery is
 // denied but for the operations of Emergency and BackupRelease.
-// Authorize is an additional restriction on the daemon UID, never an expansion.
+// Authorize is an additional restriction, never an expansion.
 // Audit must durably record control requests or return an error before side effects.
 // Callbacks must honor context; kernel file synchronization may remain uninterruptible.
 // ReplicationLag, nil by default, admits the Read-level "replication-lag"
@@ -197,4 +197,7 @@ type Config struct {
 	// TakeoverPlan, nil by default, serves the Read-level takeover-plan (ad5, T3,
 	// takeover_plan.go). It only reads.
 	TakeoverPlan func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error)
+	// Recovery, nil by default, opens the entrance of the recovery administrator (o15,
+	// entrance.go).
+	Recovery *RecoveryEntrance
 }

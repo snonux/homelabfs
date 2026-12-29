@@ -23,6 +23,7 @@ var sites = map[string]struct {
 }{
 	"internal/admin/server.go":                   {1, "Listen: Check before the bind; every admin socket of the daemon and of the lab supervisors is bound here"},
 	"internal/admin/loss_serve.go":               {1, "dialPrivate: Check before the dial; every Call* dials here"},
+	"internal/admin/entrance.go":                 {3, "openEntrance and dialRecovery: Check before the bind and before the dial"},
 	"internal/daemoncli/admin.go":                {1, "admin-VOLUME.sock in control_dir: configSockets, checked by every command that binds or dials (withSockets)"},
 	"internal/daemoncli/w1keys.go":               {1, "replication-admin.sock in control_dir: configSockets"},
 	"internal/daemoncli/supervise.go":            {1, "dials socketPath of a loaded configuration"},
