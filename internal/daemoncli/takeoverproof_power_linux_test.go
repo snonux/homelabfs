@@ -77,6 +77,16 @@ func TestProofPowerCut(t *testing.T) {
 	}
 }
 
+// powerStride: a cut behind each call, and behind each eighth under the race detector. The replay is one goroutine, in
+// which the detector finds nothing, and with it the replay takes more than a minute. An answer or a write that is done
+// is looked at in both.
+func powerStride() int {
+	if proofRace {
+		return 8
+	}
+	return 1
+}
+
 // startsOn starts C on what a cut left of its disk right behind the first answers: it is held, and gives them again.
 func (x *powerCut) startsOn(dir string, answers int) {
 	x.t.Helper()
@@ -110,7 +120,9 @@ func (x *powerCut) cuts() {
 	x.t.Helper()
 	n := 0
 	x.model.replayTrace(x.t, x.marked(), func(c call) {
-		n++
+		if n++; n%powerStride() != 0 {
+			return
+		}
 		x.look(fmt.Sprintf("cut %d after %s", n, c.name))
 	}, x.says)
 	raw, err := os.ReadFile(x.p.configs[x.victim].AllOriginAuthority) // the test wrote it, and not the daemon
@@ -121,7 +133,7 @@ func (x *powerCut) cuts() {
 	x.model.root.now["authority"].data = raw
 	x.model.requireEqual(x.t)
 	x.t.Logf("%d calls, %d different disks, %d writes done", n, x.states, len(x.done))
-	if x.states < 50 || len(x.starts) != len(liveSteps) || len(x.given) != len(liveSteps) || len(x.done) < proofWrites {
+	if x.states < 50/powerStride() || len(x.starts) != len(liveSteps) || len(x.given) != len(liveSteps) || len(x.done) < proofWrites {
 		x.t.Fatalf("the trace is not what this test is for: %v", x.given)
 	}
 }
