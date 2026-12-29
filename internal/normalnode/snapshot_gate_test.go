@@ -110,6 +110,17 @@ func TestSnapshotGateHoldsEveryInstall(t *testing.T) {
 	}
 }
 
+// wantNoCutYet wants a cut at the held gate to wait for A's accepted work until
+// its context ends.
+func (g *gateWorld) wantNoCutYet(state string) {
+	g.w.t.Helper()
+	ctx, stop := context.WithTimeout(g.w.t.Context(), 30*time.Millisecond)
+	defer stop()
+	if _, err := g.a.SnapshotCut(ctx, g.in.Generation, g.id); !errors.Is(err, context.DeadlineExceeded) {
+		g.w.t.Fatalf("cut read %s: %v", state, err)
+	}
+}
+
 // Close refuses new work at once and returns nil only when the accepted
 // request is published. The session survives, so the origin can finish it.
 func TestSnapshotGateDrainsAcceptedWork(t *testing.T) {
@@ -122,9 +133,7 @@ func TestSnapshotGateDrainsAcceptedWork(t *testing.T) {
 		t.Fatalf("closed over an outstanding grant: %v", err)
 	}
 	g.wantRefused("while draining", true)
-	if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err == nil {
-		t.Fatal("cut read before the drain")
-	}
+	g.wantNoCutYet("before the drain")
 	g.settle()
 	if err := g.gate.Close(t.Context(), g.id); err != nil {
 		t.Fatal(err)
@@ -425,15 +434,12 @@ func TestSnapshotCutCaptures(t *testing.T) {
 		g.wantRefused(name, false)
 		g.settle()
 	}
-	outside := func(state string) {
-		if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err == nil || !strings.Contains(err.Error(), "closed, drained gate") {
-			t.Fatalf("cut read %s: %v", state, err)
-		}
+	if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err == nil || !strings.Contains(err.Error(), "outside a closed gate") {
+		t.Fatalf("cut read without the hold: %v", err)
 	}
-	outside("without the hold")
 	g.wantRefused("three", false)
 	g.a.snapshot.hold(holdBarrier)
-	outside("before the drain")
+	g.wantNoCutYet("before the drain")
 	g.settle()
 	if err := g.gate.Close(t.Context(), g.id); err != nil {
 		t.Fatal(err)
@@ -483,9 +489,7 @@ func TestSnapshotCutNeedsADrainedGate(t *testing.T) {
 	g.settle()
 	g.wantRefused("accepted", false)
 	g.a.snapshot.hold(holdBarrier)
-	if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err == nil || !strings.Contains(err.Error(), "drained") {
-		t.Fatalf("cut with accepted work left: %v", err)
-	}
+	g.wantNoCutYet("with accepted work left")
 	g.settle()
 	if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err != nil {
 		t.Fatal(err)

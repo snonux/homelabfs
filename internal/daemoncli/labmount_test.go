@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/testport"
 )
@@ -57,6 +58,7 @@ func startLabMounts(t *testing.T) *labMounts {
 // nfs calls proc at daemon m and returns the status and what follows it.
 func (x *labMounts) nfs(m int, proc uint32, args []byte) (uint32, []byte) {
 	x.t.Helper()
+	_ = x.rpc[m].conn.SetDeadline(time.Now().Add(30 * time.Second)) // for each call
 	body, err := x.rpc[m].call(100003, 3, proc, args)
 	if err != nil || len(body) < 4 {
 		x.t.Fatalf("procedure %d at daemon %d: %v", proc, m, err)

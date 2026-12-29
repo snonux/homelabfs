@@ -57,7 +57,7 @@ and B run on, and a client that mounts A waits meanwhile and then goes on.
 
 **Setup.** The key needs the mount's keys, `all_origin_readiness`, `all_origin_promises`
 and the etcd keys, and every start of every node has the same
-`--ordered-restart-port PORT`. It excludes `all_origin_retention`. The first start is the
+`--ordered-restart-port PORT`. It excludes `all_origin_retention`, and so the snapshot keys. The first start is the
 [ordered first launch](../spec/Replication-protocol-W1-config.md#ordered-first-launch),
 not `authority-first`: the coordinator must have activated the authority. No program does
 that yet; `TestLabRestartThreeVMs` does it by its own code.
@@ -134,3 +134,8 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
 | Restart of a node | C once, with its own key ([above](#node-c-comes-back)); any other stays out, its data is on its disk, but not served |
+
+**Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
+during a snapshot is told to come again and has no effect; the client waits until the
+release. Each change is held for up to 3 s first, and a read behind it on the same
+connection, or on A behind any change, waits with it.

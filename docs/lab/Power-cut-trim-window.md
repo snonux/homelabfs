@@ -302,6 +302,9 @@ In a container, on 2026-12-24, without the lab:
   misses the point in all three rounds and then needs the second window of section 4.
 - **`TestReviewShareOfStarts`**: a `daemon.starts` job has a start open for 78 % of the time in the
   container (the review measured 76 %). Not measured on the guest.
+- **Since the faster start (6m5) fewer cuts fall into a start:** 4, 3, 2 and 4 of 6 on a quiet cloud machine
+  (2026-12-29; 2 are needed), and none on a loaded one with the race detector (2026-12-27). One of the four was
+  INCONCLUSIVE for another sample. No data case failed. Take more rounds rather than repeat a short run.
 - `TestRealDaemonCutsATornTail`: the real `volume-repair-tail` on a daemon volume with half a frame.
 - `test_power_cut.py`: the driver with fakes of f3 and the guest: the new window as a whole, a
   bound that does not hold, a daemon that does not run, binaries that were not planned.
