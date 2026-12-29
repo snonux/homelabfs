@@ -169,8 +169,8 @@ func TestReviewT3TheEndStillWaitsForOtherHooks(t *testing.T) {
 		closed := make(chan error, 1)
 		go func() { closed <- s.Close() }()
 		select {
-		case <-closed:
-			t.Fatal("the end left a status behind")
+		case err := <-closed:
+			t.Fatalf("the end left a status behind: %v", err)
 		case <-time.After(200 * time.Millisecond):
 		}
 		close(out)
