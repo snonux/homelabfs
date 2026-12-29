@@ -203,8 +203,8 @@ func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluste
 // registerFirst uses the endpoints and the trust root of the daemon, and the certificate of
 // the operator: the daemon's own may write none of this.
 func registerFirst(ctx context.Context, c Config, o registerArgs, p coord.Policy, first coord.First) (_ coord.Observation, retErr error) {
-	if err := checkPrivateKeyFile(o.key); err != nil {
-		return coord.Observation{}, fmt.Errorf("--etcd-key: %w", err)
+	if err := checkPrivateKeyFile("--etcd-key", o.key); err != nil {
+		return coord.Observation{}, err
 	}
 	config := etcdConfig(c, o.cluster, defaultServeOptions.etcdTimeout)
 	config.CertFile, config.KeyFile = o.cert, o.key

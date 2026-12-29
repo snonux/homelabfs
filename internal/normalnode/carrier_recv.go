@@ -196,7 +196,7 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	id := l.header.Session
 	switch c.Payload.(type) {
 	case record.Request, record.ReadRequest:
-		s.lab.heard(id)
+		s.lab.heard(l)
 	}
 	switch c.Payload.(type) {
 	case record.SessionManifest:

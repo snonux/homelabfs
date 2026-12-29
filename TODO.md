@@ -72,8 +72,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
 
-- State: T6 with all its steps (8: the asks between three real daemons), T3 (`takeover-plan`, read only), T17 (`authority-register`), T18 (the successor on disk) and T9a and T9b (the controller's log and its steps up to `D5`) built and reviewed; T18 and T9 are libraries. No daemon selects a successor or asks for a fence.
-- Next: T9c to T9f and T19 ([part 13](docs/spec/Takeover/13-building-the-messages.md)) with [the conditions of T18](docs/design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18), a builder of a first authority for an ordered formation, then T7, T8 and T13. C89 and C90 before the key, C91 in T9. Fail closed without proof of a fence.
+- State: Built and reviewed: T6, T3 (`takeover-plan`), T17 (`authority-register`), T18, T9 (the controller up to `D5`, with `takeover-start`, `takeover-end` and the proof with three daemons, a real etcd and a kill at each point) and T19 (`C1`, `C2`, `C4`, a library; no daemon goes past `D5`). A released daemon refuses `takeover-start` (`TAKEOVER_NOT_BUILT`). No daemon selects a successor or asks for a fence.
+- Next: T7, T8 and T13, and a builder of a first authority for an ordered formation. Then T10 with [what T19 leaves to it](docs/spec/Takeover/18-building-the-controller.md#t19-the-close-c1-c2-and-c4), T11, T12 with [the conditions of T18](docs/design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18), T14 and T15. C89 and C90 before the key, C91 in T12. Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 
@@ -161,8 +161,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). In VMs the questions, the search for the checkpoint and the comparison work on three real daemons after L02 to L05; no whole step ran there.
-- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): `create` for a volume of three nodes, `nfs-status` from `replication-serve`, and a shared volume of more than 64 KiB for L06 (`9d5`).
+- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). `create` can form a [volume on three nodes](docs/Live-smoke-tests.md#a-volume-on-three-nodes), off by default, and `replication-serve` answers `nfs-status`. In VMs `create`, L01 and L10 ran as whole steps, and the replicas are equal after L02 to L05.
+- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): a shared volume of more than 64 KiB for L06 (`9d5`), the replay of a replicated volume's journal for L02 to L06, `replicas-ready` in L01, and the removal of a volume of three nodes.
 
 ### tr3: FreeBSD package with rc script and boot order
 

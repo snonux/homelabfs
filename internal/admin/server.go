@@ -82,7 +82,7 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 // Close stops admission, cancels a replica inspection, drains in-flight requests and removes only this
 // listener's unchanged socket. Network inactivity is bounded; injected callbacks
 // and native audit I/O retain their own cancellation behavior; only a takeover plan is
-// left behind. Replacements survive.
+// left behind, and a takeover command has its own end (TakeoverHook). Replacements survive.
 func (s *Server) Close() error {
 	s.once.Do(func() {
 		close(s.closing)
@@ -153,7 +153,7 @@ func (s *Server) serve(c *net.UnixConn, peer Peer) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
-	if s.refusesHere(c, peer, raw) || s.serveTakeoverPlan(c, peer, raw) {
+	if s.refusesHere(c, peer, raw) || s.serveTakeoverPlan(c, peer, raw) || s.serveTakeoverCommand(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveClaim(peer, raw); ok {
@@ -219,7 +219,7 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 		_ = writeFrame(c, response)
 		return
 	}
-	if s.serveTakeoverPlan(c, peer, raw) {
+	if s.serveTakeoverPlan(c, peer, raw) || s.serveTakeoverCommand(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {

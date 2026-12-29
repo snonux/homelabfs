@@ -536,34 +536,39 @@ func completes(payload any) bool {
 	return strings.Contains(fmt.Sprintf("%T", payload), "Selection")
 }
 
-// selects surveys the disks as a successor does (S1 to L2). Every acknowledged write is a commit in its cut. There is
-// no cut while nobody has excluded an earlier launch of a node. The test knows that they are over, as C3 would.
 func (l *lead) selects(journals [3][]survey.Journal) {
 	l.t.Helper()
-	promise, err := record.DecodeTransitionPromise(l.result(participant.StepRights, 1).Promise)
+	l.p.selects(l.result(participant.StepRights, 1).Promise, journals)
+}
+
+// selects surveys the disks as a successor does (S1 to L2). Every acknowledged write is a commit in its cut. There is
+// no cut while nobody has excluded an earlier launch of a node. The test knows that they are over, as C3 would.
+func (p *proof) selects(raw []byte, journals [3][]survey.Journal) {
+	p.t.Helper()
+	promise, err := record.DecodeTransitionPromise(raw)
 	if err != nil {
-		l.t.Fatal(err)
+		p.t.Fatal(err)
 	}
 	var reports []survey.Report
 	var over []record.Launch
-	for m, lives := range l.p.lives {
-		r, err := survey.Seal(l.auth, promise, survey.Disk{Reporter: l.p.launch(m), Lifetimes: lives, LostRAM: len(lives) > 1, Journals: journals[m]})
+	for m, lives := range p.lives {
+		r, err := survey.Seal(p.auth, promise, survey.Disk{Reporter: p.launch(m), Lifetimes: lives, LostRAM: len(lives) > 1, Journals: journals[m]})
 		if err != nil || r.Disk.Unread != "" {
-			l.t.Fatalf("the disk of daemon %d: %v, %s", m, err, r.Disk.Unread)
+			p.t.Fatalf("the disk of daemon %d: %v, %s", m, err, r.Disk.Unread)
 		}
 		reports, over = append(reports, r), append(over, lives[:len(lives)-1]...)
 	}
-	if d, err := survey.Decide(survey.Attempt{Authority: l.auth, Promise: promise}, reports); len(over) > 0 && (err != nil || d.Ready()) {
-		l.t.Errorf("a cut without the end of %v: %v", over, err)
+	if d, err := survey.Decide(survey.Attempt{Authority: p.auth, Promise: promise}, reports); len(over) > 0 && (err != nil || d.Ready()) {
+		p.t.Errorf("a cut without the end of %v: %v", over, err)
 	}
-	d, err := survey.Decide(survey.Attempt{Authority: l.auth, Promise: promise, Excluded: over}, reports)
+	d, err := survey.Decide(survey.Attempt{Authority: p.auth, Promise: promise, Excluded: over}, reports)
 	if err != nil || !d.Ready() {
-		l.t.Fatalf("no cut: %v, %+v", err, d.Blocks)
+		p.t.Fatalf("no cut: %v, %+v", err, d.Blocks)
 	}
-	commits := committed(l.t, d.Cut, journals[0][0].Frames)
-	for _, data := range l.p.done() {
+	commits := committed(p.t, d.Cut, journals[0][0].Frames)
+	for _, data := range p.done() {
 		if !commits[data] {
-			l.t.Errorf("%q is acknowledged, and no commit of the cut has it", data)
+			p.t.Errorf("%q is acknowledged, and no commit of the cut has it", data)
 		}
 	}
 }

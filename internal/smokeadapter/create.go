@@ -25,8 +25,8 @@ const (
 	hostDirBody = `umask 077; cd ` + labrunner.SmokeHostRoot + ` || no root; mkdir "$1" 2>/dev/null; [ -L "$1" ] && no link; [ -O "$1" ] || no run directory; ` +
 		`mkdir "$1/$2" || no volume directory; cd "$1/$2" || no volume directory; cat >run.json || no mark; [ "$(sha256 -q run.json)" = "$3" ] || no whole mark`
 	// $1 control directory, $2 PID file.
-	nodeInitBody = `umask 077; mkdir ` + labrunner.SmokeControlRoot + ` 2>/dev/null; [ -L ` + labrunner.SmokeControlRoot + ` ] && no link; [ -O ` + labrunner.SmokeControlRoot + ` ] || no control root; ` +
-		`[ -e "$2" ] && no free PID file; ` + daemonBinary + ` node-init --control "$1" || no node`
+	nodeInitBody = `umask 077; mkdir ` + labrunner.SmokeControlRoot + ` 2>/dev/null; [ -L ` + labrunner.SmokeControlRoot + ` ] && no link; [ -O ` + labrunner.SmokeControlRoot + ` ] || no control root; ` + nodeInitEnd
+	nodeInitEnd  = `[ -e "$2" ] && no free PID file; ` + daemonBinary + ` node-init --control "$1" || no node`
 	// $1 host directory, $2 SHA-256 of the configuration on stdin.
 	configBody = `umask 077; set -C; cd "$1" || no directory; cat >config.json || no new file; [ "$(sha256 -q config.json)" = "$2" ] || no whole file`
 	// $1 configuration.
@@ -34,9 +34,12 @@ const (
 	// $1 configuration, $2 PID file, $3 log. daemon(8) stays, holds the PID file and removes
 	// it when the daemon has ended. If the file is there without the daemon, the end is
 	// unknown: no last words.
-	serveBody = `umask 077; [ -e "$2" ] && no free PID file; ` +
-		`/usr/sbin/daemon -f -p "$2" /bin/sh -c "exec ` + serveCommand + ` >>$3 2>&1" || no start; ` +
-		`i=0; while [ $i -lt 10 ]; do i=$((i+1)); sleep 1; p=$(cat "$2" 2>/dev/null); [ "$p" ] && [ "$(ps -ww -o command= -p "$p")" = "` + serveCommand + `" ] && break; p=; done; ` +
+	serveBody  = serveBegin + serveCommand + serveMiddle + serveCommand + serveEnd
+	serveBegin = `umask 077; [ -e "$2" ] && no free PID file; ` +
+		`/usr/sbin/daemon -f -p "$2" /bin/sh -c "exec `
+	serveMiddle = ` >>$3 2>&1" || no start; ` +
+		`i=0; while [ $i -lt 10 ]; do i=$((i+1)); sleep 1; p=$(cat "$2" 2>/dev/null); [ "$p" ] && [ "$(ps -ww -o command= -p "$p")" = "`
+	serveEnd = `" ] && break; p=; done; ` +
 		`if [ -z "$p" ]; then tail -c 400 "$3" >&2; [ -e "$2" ] && exit ` + failed + `; no daemon; fi; echo "$p"`
 	serveCommand = daemonBinary + ` nfs-serve --config $1 --disposable-validation`
 	failed       = "10" // scriptFailed
@@ -68,14 +71,16 @@ type made struct {
 	VolumeID string `json:"volume_id"`
 	NodeID   string `json:"node_id"`
 	// Nodes are the daemon's IDs of the nodes that keep the volume, by their names in the
-	// plan, the owner too. create makes a volume of one node and leaves it out.
-	Nodes        map[string]string `json:"nodes,omitempty"`
-	MarkSHA256   string            `json:"mark_sha256"`
-	ConfigSHA256 string            `json:"config_sha256"`
-	DaemonPID    int               `json:"daemon_pid"`
-	MountID      int               `json:"mount_id"`
-	Device       string            `json:"device"`
-	Source       string            `json:"source"`
+	// plan, the owner too. A volume of one node leaves it out.
+	Nodes map[string]string `json:"nodes,omitempty"`
+	// Peers are the daemons beside the owner's, by the same names.
+	Peers        map[string]peer `json:"peers,omitempty"`
+	MarkSHA256   string          `json:"mark_sha256"`
+	ConfigSHA256 string          `json:"config_sha256"`
+	DaemonPID    int             `json:"daemon_pid"`
+	MountID      int             `json:"mount_id"`
+	Device       string          `json:"device"`
+	Source       string          `json:"source"`
 	// Before is there only under live.daemon_facts.
 	Before *hostBefore `json:"before,omitempty"`
 }
@@ -96,8 +101,11 @@ func sum(raw []byte) string {
 }
 
 // volumeID is the UUID that a volume of a plan gets.
-func volumeID(planHash, volume string) string {
-	digest := sum([]byte("homelabfs smoke volume\n" + planHash + "\n" + volume))
+func volumeID(planHash, volume string) string { return planID("volume", planHash, volume) }
+
+// planID is a UUID for something of a volume, another one for each what.
+func planID(what, planHash, volume string) string {
+	digest := sum([]byte("homelabfs smoke " + what + "\n" + planHash + "\n" + volume))
 	return digest[:8] + "-" + digest[8:12] + "-4" + digest[13:16] + "-8" + digest[17:20] + "-" + digest[20:32]
 }
 
@@ -128,7 +136,15 @@ func (a adapter) create(ctx context.Context, req labrunner.SmokeRequest, f findi
 	if err != nil {
 		return f.note("dedicated-volume", v.Guest, nil, err)
 	}
-	m, err := t.makeVolume(ctx, v)
+	var m made
+	if v.Formation == nil {
+		m, err = t.makeVolume(ctx, v)
+	} else {
+		if err := a.formable(ctx, t, v, f); err != nil || f.open("connection", "versions", "run-ownership") {
+			return err
+		}
+		m, err = a.formVolume(ctx, t, v)
+	}
 	if err := f.note("run-ownership", v.Owner, m, err); err != nil || f.open("run-ownership") {
 		return err
 	}
@@ -156,16 +172,11 @@ func (f findings) open(checks ...string) bool {
 // daemon.
 func (t *Transport) makeVolume(ctx context.Context, v labrunner.SmokeVolume) (made, error) {
 	run := t.req.Plan.RunID
-	m := made{PlanHash: t.req.PlanHash, Volume: v.ID, VolumeID: volumeID(t.req.PlanHash, v.ID)}
-	if !plainID.MatchString(run) || !plainID.MatchString(v.ID) || v.HostDir != labrunner.SmokeHostDir(run, v.ID) || v.GuestMount != guestRoot+"/"+v.ID {
-		return m, refused("not the directories of a smoke volume: %q, %q", v.HostDir, v.GuestMount)
-	}
-	raw, err := json.Marshal(mark{"hfs-smoke-run-v1", run, t.req.PlanHash, v.ID, m.VolumeID})
+	m, raw, err := t.newVolume(v)
 	if err != nil {
-		return m, refused("%w", err)
+		return m, err
 	}
-	m.MarkSHA256 = sum(raw)
-	control, config := labrunner.SmokeControlDir(run, v.ID), v.HostDir+"/config.json"
+	control, config := v.ControlDir(run), v.HostDir+"/config.json"
 	if _, err := t.script(ctx, Host, script{name: "host-dir", body: hostDirBody, args: []string{run, v.ID, m.MarkSHA256}, stdin: raw, effects: true}); err != nil {
 		return m, err
 	}
@@ -190,14 +201,35 @@ func (t *Transport) makeVolume(ctx context.Context, v labrunner.SmokeVolume) (ma
 	if err != nil {
 		return m, err
 	}
-	_, err = t.script(ctx, Host, script{name: "serve", body: serveBody, args: []string{config, pidFile(control), v.HostDir + "/daemon.log"}, effects: true, daemon: true,
+	m.DaemonPID, err = t.start(ctx, Host, "serve", serveBody, config, pidFile(control), v.HostDir+"/daemon.log")
+	return m, err
+}
+
+// newVolume is what is known of v before anything of it exists, and its mark.
+func (t *Transport) newVolume(v labrunner.SmokeVolume) (made, []byte, error) {
+	run := t.req.Plan.RunID
+	m := made{PlanHash: t.req.PlanHash, Volume: v.ID, VolumeID: volumeID(t.req.PlanHash, v.ID)}
+	if !plainID.MatchString(run) || !plainID.MatchString(v.ID) || v.HostDir != labrunner.SmokeHostDir(run, v.ID) || v.GuestMount != guestRoot+"/"+v.ID {
+		return m, nil, refused("not the directories of a smoke volume: %q, %q", v.HostDir, v.GuestMount)
+	}
+	raw, err := json.Marshal(mark{"hfs-smoke-run-v1", run, t.req.PlanHash, v.ID, m.VolumeID})
+	if err != nil {
+		return m, nil, refused("%w", err)
+	}
+	m.MarkSHA256 = sum(raw)
+	return m, raw, nil
+}
+
+// start starts a daemon and returns its PID.
+func (t *Transport) start(ctx context.Context, on Machine, name, body string, args ...string) (pid int, err error) {
+	_, err = t.script(ctx, on, script{name: name, body: body, args: args, effects: true, daemon: true,
 		check: func(said string) (err error) {
-			if m.DaemonPID, err = strconv.Atoi(strings.TrimSuffix(said, "\n")); err == nil && m.DaemonPID < 2 {
+			if pid, err = strconv.Atoi(strings.TrimSuffix(said, "\n")); err == nil && pid < 2 {
 				err = errors.New("not a PID")
 			}
 			return err
 		}})
-	return m, err
+	return pid, err
 }
 
 // pidFile is beside the control directory, which is the daemon's own.

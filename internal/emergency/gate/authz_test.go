@@ -334,8 +334,8 @@ func TestInstallClosesSessions(t *testing.T) {
 		if err := a.Install(p.normal, c); !errors.Is(err, ErrRollback) {
 			t.Fatalf("older control installed: %v", err)
 		}
-		if a.Mode() != EmergencyMode {
-			t.Fatalf("mode %v", a.Mode())
+		if err := a.Barred(); a.Mode() != EmergencyMode || !errors.Is(err, ErrDenied) || !errors.Is(err, ErrInEmergency) {
+			t.Fatalf("mode %v: %v", a.Mode(), err)
 		}
 		if err := check(a, nodeA, frame(transport.OpenStream, nodeA, nodeB, id(5))); err == nil {
 			t.Fatal("rollback reopened normal sessions")

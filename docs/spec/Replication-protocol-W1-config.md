@@ -40,7 +40,7 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |
-| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which the daemon reads since 6j; `Node.AskSelf` asks this node without a session; `admin.Config.TakeoverPlan`: the [plan](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover); needs retirement, readiness and the etcd keys |
+| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which the daemon reads since 6j; `Node.AskSelf` asks this node without a session; `admin.Config.TakeoverPlan`: the [plan](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover); needs retirement, readiness and the etcd keys. With it `all_origin_takeover_etcd_cert` and `_key`: [the controller](Takeover/18-building-the-controller.md#9d-to-9f), `admin.Config.TakeoverCommand` |
 
 ## Defaults
 
@@ -99,7 +99,7 @@ log says why.
   certificate; if only some did, `last_error` says so.
 - The read is repeated 5 s after the last one ended, with a new client if etcd did not
   answer. So a renewed certificate is found without a restart.
-- **On disk** only `control_dir/participant-v1` is new. If it cannot be read the start fails.
+- **On disk** `control_dir/participant-v1` is new, and with a controller `asks-v1` and `transition-v1`. If the first cannot be read the start fails.
   `blocked_attempts` counts the attempts with a damaged answer; the log names them.
 - **`replication-lag.takeover`**, at every node with the key, also one that serves: [the attempts](Takeover/15-the-status-of-a-takeover.md#attempts) that stopped gates here.
 - As without the key, the admin socket of a killed daemon must be removed before the next

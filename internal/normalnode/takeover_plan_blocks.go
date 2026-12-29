@@ -6,6 +6,7 @@ package normalnode
 // blocks: a person sees too much rather than too little.
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // The names of what blocks; those that the controller of an attempt gives too are its own (docs/spec/Takeover/15-the-status-of-a-takeover.md).
@@ -29,21 +31,23 @@ const (
 	BlockNotInS       = takeover.BlockNotInS
 	BlockCopies       = takeover.BlockCopies
 	BlockVolumes      = takeover.BlockVolumes
-	BlockNotInstalled = "NOT_INSTALLED"
-	BlockStopped      = "STOPPED_HERE"
+	BlockNotInstalled = takeover.BlockNotInstalled
+	BlockStopped      = takeover.BlockStopped
 	BlockEmergency    = takeover.BlockEmergency
-	BlockLoss         = "LOSS_HOLD"
+	BlockLoss         = takeover.BlockLoss
 	BlockOwnLaunch    = takeover.BlockOwnLaunch
 	BlockOtherLaunch  = takeover.BlockOtherLaunch
 	BlockPartner      = takeover.BlockPartner
 	BlockDiskHangs    = takeover.BlockDiskHangs
 	BlockDiscovery    = takeover.BlockDiscovery
-	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
-	BlockTransaction  = "TRANSACTION"
-	BlockSnapshots    = "SNAPSHOT_HOLDER"
-	BlockFrontEnd     = "MOUNTED_FRONT_END"
-	BlockSlots        = "TOO_MANY_SLOTS"
-	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
+	BlockNoSlot       = takeover.BlockNoSlot
+	BlockNoFrame      = takeover.BlockNoFrame
+	BlockLostFrames   = takeover.BlockLostFrames
+	BlockTransaction  = takeover.BlockTransaction
+	BlockSnapshots    = takeover.BlockSnapshots
+	BlockFrontEnd     = takeover.BlockFrontEnd
+	BlockSlots        = takeover.BlockSlots
+	BlockNamelessEnd  = takeover.BlockNamelessEnd
 
 	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
 	BlockEtcdDenied   = takeover.BlockEtcdDenied
@@ -213,6 +217,7 @@ func (f planFacts) launchBlocks(l *planLines) {
 	}
 	launch, seen := f.peers[other]
 	switch {
+	case !f.installed && !f.ready(other): // a held node has no session with anybody: that says nothing of the other one (notKnown)
 	case !seen || !f.ready(other):
 		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s has no session with this one that is ready, and there is no pair without it", other)
 	case earlierLaunch(f.authority, launch) != nil:
@@ -244,9 +249,16 @@ func (f planFacts) pair() ([2]record.Launch, error) {
 func (f planFacts) diskBlocks(l *planLines) {
 	d := f.disk
 	if d.hangs != nil {
-		l.add(BlockDiskHangs, "see to the disk of this node. The plan can be made again once the disk returns", "nothing on the disk of this node is known: %v", d.hangs)
+		needs := "see to the disk of this node. The plan can be made again once the disk returns"
+		if d.busy {
+			needs = "make the plan again: this node makes one look at a time, also for a takeover. Only if this stays so for minutes, see to the disk of this node"
+		}
+		l.add(BlockDiskHangs, needs, "nothing on the disk of this node is known: %v", d.hangs)
 		f.namelessBlock(l)
 		return
+	}
+	if d.lost {
+		l.add(BlockLostFrames, "a person: keep this disk, and "+receiver.LostRoot+" on it. Nothing clears the trace yet, and without it nobody would know of the loss", "this disk lost frames once or was set back: it has "+receiver.LostRoot+". Its report has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed")
 	}
 	if d.transaction != "" {
 		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
@@ -258,6 +270,9 @@ func (f planFacts) diskBlocks(l *planLines) {
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "not all frames here are known: %v", d.doubt())
 	case out.Reason == noSelectedSlot:
 		l.add(BlockNoSlot, "nothing was ever selected as far as this node knows: with no write in the volume, begin with a new authority in empty directories", "no journal here, and no checkpoint, has a selected slot")
+	}
+	if _, asked := f.other(); asked && d.all() && !d.ownFrame(f.self.Node) {
+		l.add(BlockNoFrame, "a person: find out why, and keep the disk. C2 of this node would name no last frame, and then no attempt goes on", "no journal of this node has a frame, or a release took them all")
 	}
 	if tied := transition.Discover(d.discovery(f.authority)).Members; len(f.authority.Volumes) == 1 && len(tied) > 1 {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(tied))
@@ -271,9 +286,11 @@ func (f planFacts) diskBlocks(l *planLines) {
 // namelessBlock: the setting under which the old authority wrote has to be known from its own
 // evidence, never from this node's key.
 func (f planFacts) namelessBlock(l *planLines) {
-	switch c := f.disk.checkpoint; {
-	case c == nil && f.disk.checkpointErr != nil:
-		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", f.disk.checkpointErr)
+	switch c, err := f.disk.checkpoint, f.disk.checkpointErr; {
+	case c == nil && f.disk.hangs == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
+		l.add(BlockDiscovery, needsMoreTime, "the checkpoint here was not read: %v", errPlanTime)
+	case c == nil && err != nil:
+		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", err)
 	case c == nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
 	case c.nameless != f.nameless:

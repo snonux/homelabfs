@@ -17,7 +17,7 @@ func askingOnDisk(t *testing.T) (*askingWorld, *faultFS, *AskStore) {
 	w, disk := asking(t), newDisk(t, 1, vfs.Lose)
 	s := openAsks(t, disk, controller)
 	if err := errors.Join(s.Found(t.Context(), id(9), foundHere(t)), s.Reserved(t.Context(), id(9), AskReserved{2, 2, 7}),
-		s.Prepare(t.Context(), w.log.intent.Request)); err != nil {
+		s.StorePromises(t.Context(), id(9), w.log.intent.Request.Closes), s.Prepare(t.Context(), w.log.intent.Request)); err != nil {
 		t.Fatal(err)
 	}
 	w.config.Log = s
@@ -187,8 +187,8 @@ func TestAKeptRevisionBesideAnotherUser(t *testing.T) {
 func TestAKeptRevisionInAFullLog(t *testing.T) {
 	records := maxAskRecords
 	defer func() { maxAskRecords = records }()
-	w, _, s := askingOnDisk(t) // three records
-	maxAskRecords = 4
+	w, _, s := askingOnDisk(t) // four records
+	maxAskRecords = 5
 	kept := func(revision uint64) error {
 		return s.Sync(t.Context(), w.log.intent.Request.Key, AskNote{Action: AskSuperseded, Problem: "kept", Floor: RevisionFloor{Node: id(nodeC), Revision: revision}})
 	}
@@ -206,7 +206,7 @@ func TestAKeptRevisionInAFullLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	maxAskRecords = 5
+	maxAskRecords = 6
 	if err := s.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

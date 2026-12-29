@@ -160,10 +160,12 @@ func TestReviewRoomOfAFullView(t *testing.T) {
 	}
 	at := freeOf(t, dir)
 	for n := range 300 {
-		if _, err := s.call(1+n%2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)}); !errors.Is(err, fsapi.NoSpace) {
+		if err := s.answered(1+n%2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)}); !errors.Is(err, fsapi.NoSpace) {
 			t.Fatal(err)
 		}
-		s.must(1, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 4096})
+		if err := s.answered(1, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 4096}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if less := int64(at) - int64(freeOf(t, dir)); less > 256<<10 {
 		t.Errorf("refused writes and reads took %d bytes", less)
@@ -190,19 +192,39 @@ func TestReviewSmallDiskKeepsTheFloor(t *testing.T) {
 // daemonLimit is the smallest limit with all_origin_retirement.
 const daemonLimit = 4 * 14_876_672
 
+// answered asks until the session of daemon m with A lasts for a call, for a minute.
+func (s *catchUpCluster) answered(m int, c fsapi.Command) (err error) {
+	for end := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+		var again bool
+		if again, err = s.once(m, c); !again || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
+// once makes one call, and reports whether it only failed for want of a session with A. On a busy
+// machine one can end for silence. Then calls are Unavailable, and a write that was under way is in
+// doubt, which is IO. An IO while the session lasts is a fault.
+func (s *catchUpCluster) once(m int, c fsapi.Command) (again bool, err error) {
+	r := s.serves[m].node.Replication()
+	session, _ := r.SessionWith(s.serves[0].node.Identity().Node)
+	_, err = s.call(m, clientRoot, c)
+	return errors.Is(err, fsapi.Unavailable) || c.Operation == fsapi.Write && errors.Is(err, fsapi.IO) && !r.SessionReady(session), err
+}
+
 // writeUntilFull writes the largest pieces until A has no room, and says how many. It ends
 // at a full disk; the ten minutes are for a hang only. With -race on 4 busy CPUs filling
 // took more than three minutes, and a limit of 60 s stopped it halfway.
 func (s *catchUpCluster) writeUntilFull(file fsapi.ObjectID) (n int) {
 	s.t.Helper()
 	for end := time.Now().Add(10 * time.Minute); time.Now().Before(end); {
-		_, err := s.call(1+n%2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
+		again, err := s.once(1+n%2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
 		switch {
 		case err == nil:
 			n++
 		case errors.Is(err, fsapi.NoSpace):
 			return n
-		case errors.Is(err, fsapi.Unavailable):
+		case again:
 			time.Sleep(5 * time.Millisecond)
 		default:
 			s.t.Fatal(err)

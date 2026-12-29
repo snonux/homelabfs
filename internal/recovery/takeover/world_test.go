@@ -47,6 +47,8 @@ type world struct {
 	nodes     map[record.UUID]*node
 	asked     []asked
 	ids       byte
+	rights    func(*seat) EtcdClient // nil: the seat has its client all the time
+	close     *CloseConfig           // of every seat that is taken after it was set
 }
 
 type asked struct {
@@ -55,16 +57,20 @@ type asked struct {
 	step    uint16
 	to      record.UUID
 	digest  record.Hash
+	promise []byte
 }
 
 // node is a participant as far as the controller sees one.
 type node struct {
 	facts Facts
 	err   error                            // of its facts
+	look  func(context.Context)            // before it says them, for as long as it takes
 	reply func(participant.Request) any    // nil: it does what it is asked; else an error or a refusal
 	onAsk func(participant.Request)        // before it answers
 	keeps map[transition.Key]answerOfNode  // the first answer to a key
 	seen  map[transition.Key]record.Launch // who asked
+	bare  bool                             // no journal of it has a frame
+	shut  record.UUID                      // the attempt whose promise closed its floor
 }
 
 type answerOfNode struct {
@@ -114,12 +120,18 @@ func (w *world) connect(c coord.Capability) *coord.MemoryClient {
 }
 
 func (w *world) command() Command {
-	return Command{Volume: id(volume), LostNode: id(nodeA), Authority: w.hash}
+	return Command{Volume: id(volume), LostNode: id(nodeA), Authority: w.hash, OnB: true}
 }
 
 // facts is what a node says; it has to be a copy, as the test may change it.
-func (w *world) facts(_ context.Context, n record.UUID) (Facts, error) {
+func (w *world) facts(ctx context.Context, n record.UUID) (Facts, error) {
 	w.mu.Lock()
+	if x := w.nodes[n]; x != nil && x.look != nil {
+		look := x.look
+		w.mu.Unlock()
+		look(ctx)
+		w.mu.Lock()
+	}
 	defer w.mu.Unlock()
 	x := w.nodes[n]
 	if x == nil {
@@ -128,6 +140,9 @@ func (w *world) facts(_ context.Context, n record.UUID) (Facts, error) {
 	f := x.facts
 	f.Answered = slices.Clone(f.Answered)
 	f.Blocks = slices.Clone(f.Blocks)
+	if x.shut.Valid() && !slices.Contains(f.Answered, x.shut) { // as a real node (normalnode, factsShut)
+		f.Blocks = append(f.Blocks, Line{Name: BlockStopped, Reason: "CLOSED"})
+	}
 	return f, x.err
 }
 
@@ -148,7 +163,7 @@ func digest(r participant.Request) record.Hash {
 func (w *world) ask(from record.Launch, r participant.Request) (any, record.Launch) {
 	w.mu.Lock()
 	n := w.nodes[r.To.Node]
-	w.asked = append(w.asked, asked{from, r.Key.Attempt, r.Key.Code, r.To.Node, digest(r)})
+	w.asked = append(w.asked, asked{from, r.Key.Attempt, r.Key.Code, r.To.Node, digest(r), r.Closes[0].Promise})
 	onAsk := n.onAsk
 	w.mu.Unlock()
 	reader := w.connect(coord.Daemon)
@@ -181,6 +196,9 @@ func (n *node) answer(t *testing.T, r participant.Request) []byte {
 	if r.Key.Code == participant.StepPreserve {
 		res.RAM = participant.RAMEmpty
 	}
+	if sendsPromise(r.Key.Code) {
+		n.promise(t, r, &res)
+	}
 	raw, err := participant.EncodeAnswer(participant.Answer{Cluster: r.Cluster, Key: r.Key, Launch: r.To, Request: digest(r), Results: []participant.Result{res}})
 	if err != nil {
 		t.Error(err)
@@ -190,6 +208,36 @@ func (n *node) answer(t *testing.T, r participant.Request) []byte {
 		n.facts.Answered = append(n.facts.Answered, r.Key.Attempt)
 	}
 	return raw
+}
+
+// promise is C1 and C2 at the node, with the floor of its facts.
+func (n *node) promise(t *testing.T, r participant.Request, res *participant.Result) {
+	res.Promise = r.Closes[0].Promise
+	p, err := record.DecodeTransitionPromise(res.Promise)
+	if err != nil {
+		t.Error(err)
+	}
+	if p.Epoch < n.facts.Epoch || p.Term < n.facts.Term || r.Key.Code == participant.StepPromise && p.Epoch == n.facts.Epoch {
+		res.Outcome, res.Epoch, res.Term = participant.Superseded, n.facts.Epoch, n.facts.Term
+		return
+	}
+	n.facts.Epoch, n.facts.Term, n.shut = p.Epoch, p.Term, p.Transition
+	if r.Key.Code == participant.StepPromise {
+		return
+	}
+	for _, k := range participant.Rights(n.facts.Authority, p.PredecessorAuthority, r.To) {
+		res.Rights = append(res.Rights, participant.Right{Kind: k.Kind})
+	}
+	if res.LastState = participant.NoLast; !n.bare {
+		last := frame(r.To, record.NormalResultKind, 9)
+		res.LastState, res.Last = participant.HasLast, &last
+	}
+}
+
+// frame is one of a launch's journal, of the volume.
+func frame(by record.Launch, kind uint16, sequence uint64) record.NormalRef {
+	return record.NormalRef{Stream: record.OriginStream{Cluster: id(theCluster), Volume: id(volume), Generation: id(24), Configuration: id(7), Epoch: 1, Origin: by.Node, Journal: by.Incarnation},
+		Sequence: sequence, Creator: by, Kind: kind, SHA256: record.Hash{byte(sequence), 7}}
 }
 
 // carrier is a takeover session with a node.
@@ -287,6 +335,7 @@ type clock struct {
 	waits  int
 	onWait func(n int)
 	round  time.Duration
+	stuck  bool // no wait ends any more
 }
 
 type timer chan time.Time
@@ -304,7 +353,9 @@ func (c *clock) NewTimer(time.Duration) transport.Timer {
 		do(n)
 	}
 	t := make(timer, 1)
-	t <- time.Now()
+	if !c.stuck {
+		t <- time.Now()
+	}
 	return t
 }
 
@@ -324,6 +375,8 @@ type seat struct {
 	emergency error
 	looks     int // how often it was asked for one
 	atLook    int // when there is one, 0 for never
+	hangs     func(context.Context)
+	forgot    []record.UUID // what Config.Forgot heard
 }
 
 func newDisk(t *testing.T, seed uint64, data, names vfs.LossMode) *vfstest.Cut {
@@ -338,17 +391,35 @@ func newDisk(t *testing.T, seed uint64, data, names vfs.LossMode) *vfstest.Cut {
 // sit starts a controller. It is an error only if a log cannot be opened.
 func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 	w.t.Helper()
-	s := &seat{w: w, self: self, disk: disk, client: &client{MemoryClient: w.connect(coord.Controller)}, clock: &clock{}}
-	var err error
-	if s.asks, err = participant.OpenAskStore(w.t.Context(), disk, id(theCluster), self); err != nil {
-		w.t.Fatal(err)
-	}
-	attempts, err := transition.NewStore(disk, id(theCluster))
+	s, err := w.open(w.t.Context(), self, disk, disk, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	s.Controller, err = New(Config{Facts: w.facts, Etcd: s.client, Attempts: attempts, Asks: s.asks, Clock: s.clock,
-		Emergency: func(context.Context) error {
+	return s
+}
+
+// open is sit with an error. The controller sees disk through root.
+func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut, root participant.Root, progress func(Stand)) (*seat, error) {
+	s := &seat{w: w, self: self, disk: disk, client: &client{MemoryClient: w.connect(coord.Controller)}, clock: &clock{}}
+	var err error
+	if s.asks, err = participant.OpenAskStore(ctx, root, id(theCluster), self); err != nil {
+		return nil, err
+	}
+	attempts, err := transition.NewStore(root, id(theCluster))
+	if err != nil {
+		return nil, err
+	}
+	etcd := EtcdClient(s.client)
+	if w.rights != nil {
+		etcd = w.rights(s)
+	}
+	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
+		Forgot: func(a record.UUID) { s.forgot = append(s.forgot, a) },
+		Emergency: func(ctx context.Context) error {
+			if s.hangs != nil {
+				s.hangs(ctx)
+				return nil // it may be one that was left behind: it counts nowhere
+			}
 			if s.looks++; s.looks == s.atLook {
 				s.emergency = errors.New("a fork")
 			}
@@ -374,10 +445,7 @@ func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 				}
 				return participant.Response{By: by, Answer: out.([]byte)}, nil
 			}}})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return s
+	return s, err
 }
 
 func (w *world) atB() *seat { return w.sit(launch(nodeB, lifeB), newDisk(w.t, 1, vfs.Lose, vfs.Lose)) }

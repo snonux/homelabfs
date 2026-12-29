@@ -57,6 +57,8 @@ var socketCommands = map[string]struct{ does, args string }{
 	"metrics":             {sockAsks, "--config FILE --textfile DIR"},
 	"health":              {sockAsks, "--config FILE"},
 	"takeover-plan":       {sockAsks, "--config FILE"},
+	"takeover-start":      {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --lost-node 66666666-6666-4666-8666-666666666666 --authority " + strings.Repeat("0", 64)},
+	"takeover-end":        {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --attempt 77777777-7777-4777-8777-777777777777"},
 	"nfs-csi-claim":       {sockAsks, "--config FILE"},
 	"nfs-csi-end-refused": {sockAsks, "--config FILE --stage 1"},
 	// They ask the running daemons for their launches.
