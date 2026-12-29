@@ -332,14 +332,5 @@ func (a adapter) nodesReady(ctx context.Context, t *Transport, v labrunner.Smoke
 	if err := f.note("workplace", v.Owner, daemon, err); err != nil || f.open("workplace") {
 		return err
 	}
-	for name, e := range otherReplicas(v) {
-		if err := f.note("connection", name, e, t.CheckSystem(ctx, replicaOn(name))); err != nil || f.open("connection") {
-			return err
-		}
-		host, err := t.versionsOn(ctx, replicaOn(name), candidate(t.req.Plan))
-		if err := f.note("versions", name, host, err); err != nil || f.open("versions") {
-			return err
-		}
-	}
-	return nil
+	return a.othersReady(ctx, t, v, f)
 }

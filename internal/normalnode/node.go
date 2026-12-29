@@ -29,6 +29,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/secevent"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -217,6 +218,9 @@ func (n *Node) startEndpoint(ctx context.Context, cfg Config, registry *cluster.
 	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir, cfg.OrderLaunches); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
+	if n.repl != nil && cfg.Transport.SecurityEvents != nil {
+		n.repl.auth.SetEventHook(othersFrames(cfg.Transport.SecurityEvents))
+	}
 	if n.readiness != nil { // W1 first-start formation; touches no file here
 		n.formation = newFormationStore(cfg.ControlDir, registry.Cluster())
 	}
@@ -243,6 +247,16 @@ func (n *Node) startEndpoint(ctx context.Context, cfg Config, registry *cluster.
 		return nil, errors.Join(err, n.Close())
 	}
 	return n, nil
+}
+
+// othersFrames passes what the Authorizer refused of others. That it keeps this node from
+// sending something is no word about anybody else.
+func othersFrames(h secevent.Hook) secevent.Hook {
+	return func(e secevent.Event) {
+		if transport.Direction(e.Direction) != transport.Outgoing {
+			h(e)
+		}
+	}
 }
 
 // normalAuthorizer supplies a Normal Endpoint's Authorizer: this lifetime's
@@ -289,7 +303,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := n.startPromises(ctx, controlDir, clusterID, c.Promises); err != nil {
 		return err
 	}
-	if err := n.startTakeover(ctx, controlDir, clusterID, c.Takeover); err != nil {
+	if err := n.startTakeover(ctx, controlDir, clusterID, c.Takeover, c.AuthorityFile); err != nil {
 		return err
 	}
 	if c.AuthorityFile == "" {

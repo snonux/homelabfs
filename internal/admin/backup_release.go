@@ -166,5 +166,5 @@ func approveBackupRelease(request []byte, confirm string, approver Peer, nonce [
 	}
 	d := sha256.Sum256(request)
 	return EncodeBackupReleaseApproval(BackupReleaseApproval{Schema: BackupReleaseApprovalSchema, Action: OpBackupRelease, Mode: r.Mode, Closure: r.Closure,
-		Set: r.Set, RequestSHA256: hex.EncodeToString(d[:]), Approver: LossApprover(approver), Nonce: hex.EncodeToString(nonce[:])})
+		Set: r.Set, RequestSHA256: hex.EncodeToString(d[:]), Approver: approver.Approver(), Nonce: hex.EncodeToString(nonce[:])})
 }

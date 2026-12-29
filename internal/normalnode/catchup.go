@@ -75,13 +75,17 @@ type CatchUp struct {
 	resync    resyncMemory  // of the replica resync, from one step to the next
 	views     viewRuns      // rebuilds of the view at one slot (replica_view.go)
 
-	// mu guards round, lost and wasUnknown. An ingest holds it shared, so the end of a round waits
+	// mu guards round, lost, wasUnknown, begun and beginning. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
 	mu    sync.RWMutex
 	round *catchUpRound
 	lost  map[record.OriginStream]receiver.LostCopy // see noteLost
 	// wasUnknown: a round of this lifetime had an own stream that did not open (noteLost).
 	wasUnknown bool
+	// begun counts the rounds that were begun, also one that failed, and beginning is true while one is
+	// (takeover_unopened.go).
+	begun     uint64
+	beginning bool
 
 	// trimming is held by the passes over all streams and by the end of a
 	// round, which so waits for them.
@@ -319,6 +323,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	if len(a.Volumes) != 1 {
 		return fmt.Errorf("normalnode: catch-up of %d volumes, not one", len(a.Volumes))
 	}
+	defer c.begins()()
 	r := &catchUpRound{generation: generation, volume: a.Volumes[0]}
 	var err error
 	if r.own, err = c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal)); err != nil {

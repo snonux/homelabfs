@@ -65,7 +65,6 @@ func TestCloserRefusesNonPositiveReplies(t *testing.T) {
 	ctx := t.Context()
 	p := promiseOf(predA, 9, 2, 2)
 	inv := inventory()
-	c, log := newCloser(t, inv, p)
 	choice := inv[3].Key
 	other := choice
 	other.Launch.Incarnation = id(0x77) // a newer incarnation of the same node
@@ -81,14 +80,16 @@ func TestCloserRefusesNonPositiveReplies(t *testing.T) {
 		{"conflict", Reply{Domain: choice, Answer: AnswerConflict, Promise: body(t, promiseOf(predA, 8, 2, 2))}, ErrQuarantine},
 		{"unknown predecessor", Reply{Domain: choice, Answer: AnswerUnknownPredecessor}, ErrNotPositive},
 	}
-	for _, tc := range cases {
+	for _, tc := range cases { // each at a closer of its own, as some of them end it
+		c, log := newCloser(t, inv, p)
 		if err := c.Reply(ctx, tc.r); !errors.Is(err, tc.want) {
 			t.Fatalf("%s: %v, want %v", tc.name, err, tc.want)
 		}
+		if c.State(choice) != Open || len(log.records) != 0 {
+			t.Fatalf("%s: state %v records %v", tc.name, c.State(choice), log.records)
+		}
 	}
-	if c.State(choice) != Open || len(log.records) != 0 {
-		t.Fatalf("state %v records %v", c.State(choice), log.records)
-	}
+	c, _ := newCloser(t, inv, p)
 	// A rejected or unverifiable attestation, or one of another launch, is no input.
 	bad := Attestation{Ref: sha256.Sum256([]byte("bad")), Launch: launch(10), Views: []record.UUID{id(0x40)}}
 	c.verifier = verifier{bad: map[record.Hash]bool{bad.Ref: true}}
@@ -199,5 +200,49 @@ func TestCloserRefusesPromiseWithoutDomain(t *testing.T) {
 	_, err := NewCloser(CloserConfig{Promises: []record.TransitionPromise{promiseOf(predA, 9, 3, 3), promiseOf(predB, 9, 3, 3)}, Inventory: inv, Log: &completions{}, Verifier: verifier{}})
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("promise without a domain: %v", err)
+	}
+}
+
+// An attempt that a participant refused for good closes nothing more, by no answer and by no exclusion, and
+// is never complete (C14): else the broker would stop a healthy guest for a dead attempt.
+func TestCloserEndsWithTheAttempt(t *testing.T) {
+	p := promiseOf(predA, 9, 2, 2)
+	inv := []Domain{dom(OriginChoice, launch(11), record.UUID{}, predA), dom(OriginChoice, launch(12), record.UUID{}, predA)}
+	for name, c := range map[string]struct {
+		r    Reply
+		want error
+		why  string
+	}{
+		"superseded":   {Reply{Answer: AnswerSuperseded, Epoch: 3, Term: 3}, ErrRediscover, "SUPERSEDED"},
+		"low revision": {Reply{Answer: AnswerLowRevision, Epoch: 1, Term: 1}, ErrRediscover, "SUPERSEDED"},
+		"conflict":     {Reply{Answer: AnswerConflict, Promise: body(t, promiseOf(predA, 8, 2, 2))}, ErrQuarantine, "QUARANTINED"},
+	} {
+		for _, whole := range []bool{false, true} { // before and after the last domain closed
+			m, log := newCloser(t, inv, p)
+			for i, d := range inv {
+				if i == 0 || whole {
+					if err := m.Reply(t.Context(), closedReply(t, d.Key, p)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			records := len(log.records)
+			c.r.Domain = inv[1].Key
+			if err := m.Reply(t.Context(), c.r); !errors.Is(err, c.want) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if closed, err := m.Fence(t.Context(), Attestation{Ref: record.Hash{1}, Launch: launch(12)}); !errors.Is(err, c.want) || len(closed) != 0 {
+				t.Errorf("%s: an exclusion afterwards closed %v: %v", name, closed, err)
+			}
+			if err := m.Reply(t.Context(), closedReply(t, inv[1].Key, p)); !errors.Is(err, c.want) {
+				t.Errorf("%s: an answer afterwards: %v", name, err)
+			}
+			if err := m.Request(inv[1].Key); !errors.Is(err, c.want) {
+				t.Errorf("%s: a request afterwards: %v", name, err)
+			}
+			if st := m.Status(); st.Complete || st.Reason != c.why || len(log.records) != records {
+				t.Errorf("%s: %+v, %d records", name, st, len(log.records))
+			}
+		}
 	}
 }

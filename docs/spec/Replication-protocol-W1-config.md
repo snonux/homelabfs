@@ -28,6 +28,8 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_etcd_endpoints`, `_ca`, `_cert`, `_key` | the promise floor's `GrantReader`: `coord.NewEtcd` with the daemon capability and verified mutual TLS, for the static registry's cluster |
 | `all_origin_etcd_watch` | `etcdWatch`, report only; needs the etcd keys; [below](#etcd-watch-ad5-t1) |
 | `all_origin_admin` | the replication-serve admin socket ([Administration](Administration.md#replication-serve-socket-155)), with `admin.Config.Readiness` when readiness is on, and `InspectReplica` with `all_origin_replica_inspect` ([replica inspection](../design/Lab-mount.md#inspect-a-replica); needs client io) |
+| `all_origin_admin_recovery_dir` | `admin.Config.Recovery`; needs the policy; [the entrance](../Security.md#the-recovery-administrators-entrance) |
+| `all_origin_security_log` | `transport.Config.SecurityEvents` and the Authorizer's hook, into the log; [the events](../Security.md#security-events-em22) |
 | `all_origin_transition` | `admin.Config.Transition` (`Node.AdminTransitions`); needs admin and readiness |
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
 | `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
@@ -38,7 +40,7 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |
-| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which the daemon reads since 6j; `Node.AskSelf` asks this node without a session; `admin.Config.TakeoverPlan`: the [plan](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover); needs retirement, readiness and the etcd keys |
+| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which the daemon reads since 6j; `Node.AskSelf` asks this node without a session; `admin.Config.TakeoverPlan`: the [plan](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover); needs retirement, readiness and the etcd keys. With it `all_origin_takeover_etcd_cert` and `_key`: [the controller](Takeover/18-building-the-controller.md#9d-to-9f), `admin.Config.TakeoverCommand` |
 
 ## Defaults
 
@@ -97,7 +99,7 @@ log says why.
   certificate; if only some did, `last_error` says so.
 - The read is repeated 5 s after the last one ended, with a new client if etcd did not
   answer. So a renewed certificate is found without a restart.
-- **On disk** only `control_dir/participant-v1` is new. If it cannot be read the start fails.
+- **On disk** `control_dir/participant-v1` is new, and with a controller `asks-v1` and `transition-v1`. If the first cannot be read the start fails.
   `blocked_attempts` counts the attempts with a damaged answer; the log names them.
 - **`replication-lag.takeover`**, at every node with the key, also one that serves: [the attempts](Takeover/15-the-status-of-a-takeover.md#attempts) that stopped gates here.
 - As without the key, the admin socket of a killed daemon must be removed before the next
@@ -556,9 +558,7 @@ Tests: `TestServeAcceptLossKey`, `TestAcceptLossCommandRefusesRecovery`, the key
 
 ## EW1 keys
 
-Task EW1a (l15), 2026-12-18, both off by default (the rest of EW1 is task
-e65, EW1b), read only by
-replication-serve. `all_origin_admin_policy` (clean absolute path, needs
+Task EW1a (l15), 2026-12-18, both off by default (the rest is task e65). `all_origin_admin_policy` (clean absolute path, needs
 `all_origin_admin`, may not overlap `volume_dir` or `mountpoint`) loads the
 EM24 policy at startup, fail closed, and applies it to the socket and to the
 accept-loss command; `all_origin_emergency` (needs `all_origin_admin` and the

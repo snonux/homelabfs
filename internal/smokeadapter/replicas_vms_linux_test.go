@@ -30,13 +30,17 @@ type vmTrial struct {
 	// Nodes and SSH are by the names of the VMs, the guest's too in SSH.
 	Nodes map[string]string `json:"nodes"`
 	SSH   map[string]int    `json:"ssh"`
+	// Addresses of all VMs among each other and Etcd are only for TestFormationThreeVMs.
+	Addresses map[string]string   `json:"addresses,omitempty"`
+	Etcd      labrunner.SmokeEtcd `json:"etcd,omitzero"`
 }
 
-// vmTransport is a real one, to the VMs' ports on the loopback, with an agent that has their keys.
-func vmTransport(t *testing.T, vms string, trial vmTrial, req labrunner.SmokeRequest) *Transport {
+// vmAccess are the ways to the VMs' ports on the loopback, by name, with an agent that has
+// their keys and the known hosts under their names.
+func vmAccess(t *testing.T, vms string, trial vmTrial) (socket, known string, machines map[string]labrunner.SmokeSSH) {
 	t.Helper()
 	dir := t.TempDir()
-	socket := filepath.Join(dir, "agent")
+	socket = filepath.Join(dir, "agent")
 	agent := exec.Command("ssh-agent", "-D", "-a", socket) //nolint:gosec // the test's own directory
 	must(t, agent.Start())
 	t.Cleanup(func() { _ = agent.Process.Kill(); _ = agent.Wait() })
@@ -46,8 +50,7 @@ func vmTransport(t *testing.T, vms string, trial vmTrial, req labrunner.SmokeReq
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	var known strings.Builder
-	machines := map[Machine]labrunner.SmokeSSH{}
+	machines = map[string]labrunner.SmokeSSH{}
 	for name, port := range trial.SSH {
 		add := exec.Command("ssh-add", "-q", filepath.Join(vms, name, "key")) //nolint:gosec // a key that vm.sh made
 		add.Env = []string{"SSH_AUTH_SOCK=" + socket}
@@ -58,18 +61,28 @@ func vmTransport(t *testing.T, vms string, trial vmTrial, req labrunner.SmokeReq
 		must(t, err)
 		for line := range strings.Lines(string(raw)) {
 			if _, key, ok := strings.Cut(line, " "); ok {
-				known.WriteString(name + " " + key)
+				known += name + " " + key
 			}
 		}
+		machines[name] = labrunner.SmokeSSH{Address: "127.0.0.1", Port: port, User: "root", HostKeyAlias: name}
+	}
+	return socket, known, machines
+}
+
+func vmTransport(t *testing.T, vms string, trial vmTrial, req labrunner.SmokeRequest) *Transport {
+	t.Helper()
+	socket, known, all := vmAccess(t, vms, trial)
+	machines := map[Machine]labrunner.SmokeSSH{}
+	for name, e := range all {
 		m := machineOf(req.Plan.Live.Volumes[0], name)
 		if name == trial.Guest {
 			m = Guest
 		}
-		machines[m] = labrunner.SmokeSSH{Address: "127.0.0.1", Port: port, User: "root", HostKeyAlias: name}
+		machines[m] = e
 	}
 	probe, err := os.ReadFile("../../tools/lab/smoke-probe.py")
 	must(t, err)
-	tr, err := open(sshProgram, socket, []byte(known.String()), probe, machines, req)
+	tr, err := open(sshProgram, socket, []byte(known), probe, machines, req)
 	must(t, err)
 	t.Cleanup(func() { _ = tr.Close() })
 	for m := range machines {
@@ -80,7 +93,7 @@ func vmTransport(t *testing.T, vms string, trial vmTrial, req labrunner.SmokeReq
 
 // L07 and L08 against three real daemons, after the real probe's L02 to L05 on a kernel
 // mount with the options of the deployed profile. L06 does not fit in the volume. What the
-// steps begin with is not tried: replication-serve has no nfs-status, and create made nothing here.
+// steps begin with is not tried, since create made nothing here: see TestFormationThreeVMs.
 func TestReplicasThreeVMs(t *testing.T) {
 	file := os.Getenv("HFS_SMOKE_TRIAL")
 	if file == "" {
@@ -88,7 +101,6 @@ func TestReplicasThreeVMs(t *testing.T) {
 	}
 	var trial vmTrial
 	must(t, labrunner.ReadJSON(file, &trial))
-	steps := []string{"L02", "L03", "L04", "L05"}
 	id := "hfs-smoke-" + trial.RunID + "-" + trial.Owner
 	v := labrunner.SmokeVolume{ID: id, Guest: trial.Guest, Owner: trial.Owner, Epoch: 1, GuestMount: guestRoot + "/" + id, HostDir: labrunner.SmokeHostDir(trial.RunID, id),
 		Export: "/", NFSServer: trial.Server, NFSPort: trial.Port, MaxBytes: 64 << 10} // the volume of the lab mount
@@ -99,7 +111,7 @@ func TestReplicasThreeVMs(t *testing.T) {
 	req := labrunner.SmokeRequest{Protocol: "hfs-live-v2", PlanHash: sum([]byte(trial.RunID)), Volume: id, Plan: labrunner.Plan{Schema: 1, RunID: trial.RunID, Stage: "stage2", Profile: "live-smoke",
 		StateDir: t.TempDir(), Budget: labrunner.Budget{IOBytes: 16 << 20},
 		Live: &labrunner.LivePlan{Volumes: []labrunner.SmokeVolume{v}, MaxOperations: 1000, UID: 21001, GID: 21001, DeniedUID: 21002}}}
-	for _, name := range steps {
+	for _, name := range vmSteps {
 		req.Plan.Steps = append(req.Plan.Steps, labrunner.Step{ID: name + "-0", Test: name, Contract: "live-smoke-v1:" + name + ":" + id, TimeoutSeconds: 200})
 	}
 	tr := vmTransport(t, os.Getenv("HFS_SMOKE_VMS"), trial, req)
@@ -113,26 +125,36 @@ func TestReplicasThreeVMs(t *testing.T) {
 	if len(mounts) != 1 {
 		t.Fatalf("%d mounts at %s", len(mounts), v.GuestMount)
 	}
-	// The daemon does not say the inode of its root (nfs-status), so here the guest does.
+	// No daemon is asked for the inode of its root here, so the guest says it.
 	inode, err := strconv.ParseUint(strings.Fields(root)[2], 10, 64)
 	must(t, err)
 	served := admin.NFS{Listen: net.JoinHostPort(trial.Server, strconv.Itoa(trial.Port)), RootFileID: inode}
-	for i, name := range steps {
-		tr.req.Step, tr.req.Operation = req.Plan.Steps[i], name
+	writeAndCompare(t, tr, v, served, mounts[0].Device, made{VolumeID: trial.VolumeID, NodeID: trial.Nodes[v.Owner], Nodes: trial.Nodes})
+}
+
+// vmSteps are the steps whose changes fit in the volume.
+var vmSteps = []string{"L02", "L03", "L04", "L05"}
+
+// writeAndCompare runs the real probe's vmSteps on the mount and then L07 and L08, all but what
+// these steps begin with, against the nodes in m.
+func writeAndCompare(t *testing.T, tr *Transport, v labrunner.SmokeVolume, served admin.NFS, device string, m made) {
+	t.Helper()
+	for _, name := range vmSteps {
+		tr.req.Step, tr.req.Operation = labrunner.Step{ID: name + "-0", Test: name, Contract: "live-smoke-v1:" + name + ":" + v.ID, TimeoutSeconds: 200}, name
 		tr.ledger = ledgerOf(tr.req) // the adapter is a new process for each step
 		must(t, labrunner.WriteJSON(operationPath(tr.req), operationOf(tr.req, tr.probe, served.RootFileID)))
 		began := time.Now()
-		report, err := tr.mountedProbe(within(t, 4*time.Minute), v, served, mounts[0].Device, probeChecks[name])
+		report, err := tr.mountedProbe(within(t, 4*time.Minute), v, served, device, probeChecks[name])
 		if err != nil {
 			t.Fatalf("%s: %+v, %v", name, report, err)
 		}
 		t.Logf("%s passed on the kernel mount in %v: %q", name, time.Since(began).Round(time.Second), report.Checks)
 	}
-	tree, err := expectedTree(tr.req, steps)
+	tree, err := expectedTree(tr.req, vmSteps)
 	must(t, err)
-	volume, err := fsapi.ParseUUID(trial.VolumeID)
+	volume, err := fsapi.ParseUUID(m.VolumeID)
 	must(t, err)
-	want, m := expected{volume, tree}, made{VolumeID: trial.VolumeID, NodeID: trial.Nodes[v.Owner], Nodes: trial.Nodes}
+	want := expected{volume, tree}
 	must(t, m.nodesOf(v))
 	a := adapter{pause: time.Second}
 	step := func(operation string, d time.Duration, run func(context.Context, *Transport, labrunner.SmokeVolume, made, expected, findings, *labrunner.SmokeReceipt) error) labrunner.SmokeReceipt {
@@ -156,7 +178,7 @@ func TestReplicasThreeVMs(t *testing.T) {
 	}
 	// One change that no step made: the checkpoint of before is still there on every node, and
 	// a new L07 finds that the volume is not what the steps left.
-	_, err = tr.read(within(t, time.Minute), Guest, "a foreign change", "chmod 640 "+v.GuestMount+"/hfs-smoke-"+trial.RunID+"-L05/locked")
+	_, err = tr.read(within(t, time.Minute), Guest, "a foreign change", "chmod 640 "+v.GuestMount+"/hfs-smoke-"+tr.req.Plan.RunID+"-L05/locked")
 	must(t, err)
 	if r := step("L08", 5*time.Minute, a.compareOf); !r.Success {
 		t.Errorf("L08 after a later change: %s", r.Evidence)

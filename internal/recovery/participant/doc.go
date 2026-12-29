@@ -19,8 +19,8 @@
 //   - The codecs also give the P7 records and FENCE_COMPLETED of package fence
 //     their bytes. No log for them is here.
 //   - Asker runs a stored request through a local door or a fresh takeover
-//     session. Its caller supplies the controller log (T9). No daemon starts
-//     it or uses a reply to close a domain.
+//     session. Its caller supplies the controller log (T9). No daemon
+//     uses a reply to close a domain.
 //
 // Views close at C3, which is not here. The requests come by the takeover sessions
 // (session.go), or from the controller at its own node (normalnode.AskSelf), in a daemon

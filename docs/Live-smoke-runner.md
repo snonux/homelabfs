@@ -12,9 +12,9 @@
 > 9p version are refused. **The deployment adapter is built in part**
 > (`preflight`, `create`, L01, the probes that write and the [questions to the replicas](Live-smoke-tests.md#how-the-adapter-asks) if the plan switches them on, and L10 after a clean run; `create` and L02-L06 can pass) and
 > refuses every other operation, so no smoke run is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
-> **The replica checks (`replicas-ready`, L07, L08) cannot pass today**, whatever a
-> plan names as `replicas`: the volume that `create` makes has none. They are mandatory, so
-> the baseline as a whole cannot pass either.
+> **The baseline as a whole cannot pass today**: `replicas-ready` in L01 is mandatory and nothing
+> proves it, and L07 needs L06, which does not fit in a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes).
+> A volume that `create` makes without `formation` has no replicas at all.
 
 `cmd/hfs-lab` supports `stage: "stage2"`, `profile: "live-smoke"` using the
 same hash-bound approval, atomic journal, uncertainty/reconciliation handling,
@@ -103,7 +103,7 @@ the run's volumes, and the adapter never removes it after a failure. The operato
 `nfs_listen`, with its limits: one private address in its usual spelling, and a
 port of 1024-65535 that is not 2049. It must be IPv4: the kernel lists a mount over
 IPv6 with `proto=tcp6`, which the mount check does not accept. `nfs_client` is the one address of the guest that the daemon answers, private IPv4
-too, and `max_bytes` becomes the daemon's `nfs_logical_bytes`: 4-128 whole MiB. The daemon exports
+too, and `max_bytes` becomes the daemon's `nfs_logical_bytes`: 4-128 whole MiB (64 KiB with a [`formation`](Live-smoke-tests.md#a-volume-on-three-nodes)). The daemon exports
 only `/`, so server and port, not the path, tell volumes apart: no two volumes of a
 plan may name the same pair, also not on two hosts that use one host-only address. Controller state and evidence directories cannot overlap each other
 or these mounts. Neither raw backing trees nor existing application volumes
@@ -253,7 +253,7 @@ that writes):
 | Check | Missing |
 |---|---|
 | `health-before` | An operation that reports the health of a host before it has a volume. The adapter only sees that nothing is mounted at the guest mount yet |
-| `replicas-ready` | Replicas behind NFS (A6) |
+| `replicas-ready` | Nothing asks the replicas in L01 yet (A6) |
 
 ### Create and L10 (slice A3)
 
@@ -577,7 +577,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. `health-unchanged` needs `live.daemon_facts`; without it a real L10 keeps the volume |
 | A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | `bounded-resources` and the used bytes of the retained inventory need `live.daemon_facts` |
 | A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. A successful receipt for an existing volume still requires an observed mount. Without a usable mount record, L10 reports [command outcomes](#create-and-l10-slice-a3) and leaves the volume alone |
-| A6 Replicas: L07 and L08 (built, off; tried in VMs without `create`); `replicas-ready` | [How the adapter asks](Live-smoke-tests.md#how-the-adapter-asks): the checkpoint, the positions of every replica, and its digest compared with the one from the external record | A volume that has both the owner's facts and replicas. `create` makes one node's volume. `replication-serve` can serve a [kernel mount](design/Lab-mount.md) of a shared volume, of 64 KiB, but answers no `nfs-status`. [What is missing](Live-smoke-tests.md#what-a6-still-needs) |
+| A6 Replicas: `create` on three nodes, L07 and L08 (built, off; tried in VMs); `replicas-ready` | [How the adapter asks](Live-smoke-tests.md#how-the-adapter-asks): the checkpoint, the positions of every replica, and its digest compared with the one from the external record | A shared volume of more than 64 KiB, and an operation that removes one. [What is missing](Live-smoke-tests.md#what-a6-still-needs) |
 
 Order: A1, A2, A3, A4, A5; the rest of A6 waits for the distributed core behind NFS. Until then the
 baseline cannot pass, because L07 and L08 are mandatory. Defaults recorded here

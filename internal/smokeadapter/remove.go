@@ -14,7 +14,9 @@ import (
 const (
 	// $1 configuration, $2 PID file, $3 PID. The daemon ends by itself after SIGTERM and is
 	// never killed.
-	stopBody = `[ "$(cat "$2")" = "$3" ] || no recorded PID; [ "$(ps -ww -o command= -p "$3")" = "` + serveCommand + `" ] || no such daemon; kill -TERM "$3" || no signal; ` +
+	stopBody  = stopBegin + serveCommand + stopEnd
+	stopBegin = `[ "$(cat "$2")" = "$3" ] || no recorded PID; [ "$(ps -ww -o command= -p "$3")" = "`
+	stopEnd   = `" ] || no such daemon; kill -TERM "$3" || no signal; ` +
 		`i=0; while kill -0 "$3" 2>/dev/null || [ -e "$2" ]; do [ $i -lt 15 ] || no end after 15 s; i=$((i+1)); sleep 1; done`
 	// $1 the daemon's log, $2 how many bytes it may have. It prints the log's SHA-256, the
 	// log and a line break.
@@ -91,7 +93,7 @@ const maxLog, maxLogEnd = 240 << 10, 2000
 // run's and that nothing is mounted at its place in the guest, and removes it.
 func (t *Transport) removeVolume(ctx context.Context, v labrunner.SmokeVolume, m made, f findings, r *labrunner.SmokeReceipt) error {
 	const check = "volume-deleted"
-	control, config := labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID), v.HostDir+"/config.json"
+	control, config := v.ControlDir(t.req.Plan.RunID), v.HostDir+"/config.json"
 	_, err := t.script(ctx, Host, script{name: "stop", body: stopBody, args: []string{config, pidFile(control), strconv.Itoa(m.DaemonPID)}, effects: true})
 	if err != nil {
 		return f.note(check, v.Owner, nil, err)
@@ -118,13 +120,17 @@ func (t *Transport) removeVolume(ctx context.Context, v labrunner.SmokeVolume, m
 // sameVolume asks the volume's directory, with the daemon stopped, whether it holds the
 // recorded volume.
 func (t *Transport) sameVolume(ctx context.Context, v labrunner.SmokeVolume, m made) error {
-	out, err := t.read(ctx, Host, "inspect", daemonBinary+" inspect --config "+v.HostDir+"/config.json")
+	return t.sameNode(ctx, v, Host, m.VolumeID, m.NodeID)
+}
+
+func (t *Transport) sameNode(ctx context.Context, v labrunner.SmokeVolume, on Machine, volumeID, nodeID string) error {
+	out, err := t.read(ctx, on, "inspect", daemonBinary+" inspect --config "+v.HostDir+"/config.json")
 	if err != nil {
 		return err
 	}
 	volume, verr := identity(out, "volume_id")
 	node, nerr := identity(out, "node_id")
-	if verr != nil || nerr != nil || volume != m.VolumeID || node != m.NodeID {
+	if verr != nil || nerr != nil || volume != volumeID || node != nodeID {
 		return refused("the directory holds another volume: %.300q", out)
 	}
 	return nil

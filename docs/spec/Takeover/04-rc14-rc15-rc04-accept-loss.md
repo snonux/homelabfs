@@ -432,11 +432,10 @@ scope, feature deferred); the owner may override.* Off by default.
   UID is still denied Recovery (`TestServeAdminPolicyAppliesToLoss`,
   `TestCommandPolicyAdmitsOnlyListedRecoveryPrincipal`,
   `TestApplyAdminPolicyAdmitsRecoveryPrincipalToLoss`). That is EW1a (l15);
-  the rest of EW1 is task e65 (EW1b). Only the daemon UID can use
-  `admin.CallLoss` today (socket owner and server UID checks), so a
-  recovery principal cannot reach the command yet (EW4). The checks below apply to an
-  admitted request, today only in the simulator. `admin.CallLoss` is the client; the `hfsctl
-  recovery` CLI is deferred.
+  the rest of EW1 is task e65 (EW1b). `admin.CallLoss` serves the
+  daemon UID only. A recovery principal reaches the command with `homelabfs recovery` through
+  [the entrance](../../Security.md#the-recovery-administrators-entrance) (`o15`); in the daemon it is
+  then rejected, as nothing is wired behind it. The checks below apply to an admitted request.
 - **Typed-back confirmation.** A served command must have
   `Command.VolumeID` (`Serve` refuses without it) and also requires, on `loss-approve`, `accept-loss` and `loss-resume`,
   `confirm_volume` equal to the daemon's volume ID and `confirm_evidence`
@@ -454,10 +453,10 @@ scope, feature deferred); the owner may override.* Off by default.
   `loss-approve`, `accept-loss` and `loss-resume` are denied (above), and
   even if admitted would be rejected (`loss.ErrUnwired`). The full sequence over a real socket runs against
   the R08 simulator world (`TestW2AcceptLossOverAdminSocket`).
-- **Not done.** opening the socket to a recovery principal (EW4), coord
+- **Not done.** coord
   `loss_hold` and the namespace serial, a durable step
   store, a daemon evidence source, the typed request-identity wire version,
-  the CLI client, and releasing or superseding a held reservation.
+  and releasing or superseding a held reservation.
 
 **Sequence (RC17).** Each step persists intent before acting and verified
 completion after it. A crash at any point resumes the same transition.

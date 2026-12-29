@@ -46,6 +46,12 @@ Persistent connections are useful with either transport. Use bounded, framed str
 
 TLS would not require a handshake for every write either: persistent TLS sessions amortize connection setup. Reusing WireGuard is recommended for operational simplicity in f3s, not because TLS inherently requires per-write handshakes or because a performance advantage has been measured. No stunnel service is needed for the proposed replication path.
 
+**What the hosts must do for it** (seen on three FreeBSD VMs on 2026-12-29,
+[security suite](lab/Security-suite.md#what-the-hosts-have-to-do)): a filter must keep the tunnel
+addresses inside the tunnel, in both directions. Without one, a wrong route to a peer's tunnel address, or a
+tunnel that is gone, sends replication **in clear** over another card, and both sides go on. No NAT into
+the tunnel on a storage node, and AllowedIPs of one address for each peer. HomelabFS checks none of these.
+
 ## Membership and volume authorization
 
 An explicit admitted-node list is an agreed requirement. Default to denying nodes absent from that list; network reachability and possession of a WireGuard key do not enroll a node.
@@ -95,6 +101,36 @@ If CSI or another remote control service needs an API, use authenticated service
 For the dedicated etcd service, use its existing client/peer TLS authentication and RBAC rather than creating a custom authentication layer. Restrict listeners to the intended network and separate credentials for controllers, daemons, and operators. Grant only the necessary HomelabFS key ranges/actions; keep the ability to change admission or emergency policy out of routine replica credentials. Key-range RBAC cannot validate the semantic correctness of an ownership value, so the trusted coordinator and storage protocol must still enforce transitions. Mutual TLS over WireGuard is acceptable here for service identity even when replication itself uses WireGuard only. [etcd TLS authentication](https://etcd.io/docs/v3.6/op-guide/security/), [etcd RBAC](https://etcd.io/docs/v3.6/op-guide/authentication/rbac/).
 
 Plan certificate/key rotation and expiry monitoring before deployment. Expired credentials or revoked nodes must fail closed and recover after authorized renewal without permitting stale ownership. Never disable verification to recover connectivity. Certificate expiry is a clock-based admission check for new sessions only: it does not end a live session, a paused process or cached reads, and a successor must never treat an old node's expired credential as proof that its serving rights ended. Ending those rights needs a positive close or fence ([Takeover P6](spec/Takeover.md#per-domain-close-handshake-p6)).
+
+### The recovery administrator's entrance
+
+Task `o15`, 2026-12-29, off by default. *Decided under the owner's delegation; the owner may
+override.* The [policy](spec/Administration.md#privilege-levels-and-the-recovery-administrator-em24) never
+lists the daemon's own user for the Recovery level, and nobody else reaches the socket in the private
+control directory. `all_origin_admin_recovery_dir` opens a second listener of the same server, with
+the same target, order of controls and audit log:
+
+- **The operator makes the directory**, outside `control_dir`: owner the daemon's user, group one that
+  only the recovery administrators are in (and on Linux the daemon's user, if that is not root), mode
+  exactly 0750. Every directory above it belongs to root or the daemon's user and nobody else may write
+  there, `/tmp`-like ones excepted: who can swap the directory could turn the daemon's `chmod` on another
+  file. The daemon makes
+  `replication-recovery.sock` in it, with that group and mode 0660. Anything else refuses the start,
+  as does a socket that is there already (as for the [admin socket](spec/Administration.md#socket-and-authentication):
+  look, then remove it) and a policy without a Recovery principal.
+- **The group lets a user knock, and gives no right.** The kernel's UID decides, by the policy: Read and
+  Recovery operations as listed, Control never, not even for the daemon's user. Who is not listed is
+  refused before a byte is read, with an event and without an audit line. So is a reader who asks for
+  more than to read: the audit log is bounded, and a full one ends every control. The entrance has 16
+  places of its own, 8 of them for those who may recover. Who knocks without end can still fill the
+  kernel's queue and keep others waiting, so let nobody else into the group.
+- **The client** is `homelabfs recovery --socket PATH --daemon-uid N (--status | --request FILE)`, run
+  as the administrator's user. It needs no configuration, which is private to the daemon. It checks
+  the owner and mode of directory and socket, and that the kernel says the server is user N. The file has
+  one admin request: an emergency, accept-loss, `backup-release` or Read operation. After `no usable
+  answer from the daemon` look at the status before you ask again: it may have been done.
+- **What it can do today:** `backup-release` works. Every emergency and accept-loss effect is still
+  refused, since the daemon has nothing behind them.
 
 ## Filesystem and guest isolation
 
@@ -234,8 +270,9 @@ Each SEC row splits into a part that local or simulated tests can prove and a
 part that only the real f3s topology can prove. "Existing" names tests on
 `main` that cover a part today; "Planned" names the task that adds the
 missing local or sim part (written as pre-zq3 work; *historical*, zq3 is
-superseded); "f3s only" is left for the post-gate (b55) security wiring
-(EW4) and must not be claimed from local tests. EM23 (2026-12-13) added its
+superseded); "f3s only" must not be claimed from local tests. For SEC01, SEC03, SEC09 and SEC10 the
+[security suite](lab/Security-suite.md) plays it on three VMs with a real WireGuard mesh and an
+encrypted dataset (`o15`); the real mesh stays open. EM23 (2026-12-13) added its
 rows' tests to the existing column; its "Planned" entries are now done.
 
 | ID | Existing local tests (part covered) | Planned sim/local test | f3s only |
@@ -248,7 +285,7 @@ rows' tests to the existing column; its "Planned" entries are now done.
 | SEC06 | `admin`: `TestSocketKernelCredentialsAndReadControlSeparation`, `TestCallProcessRefusesSameUIDWrongProcessBeforeStatus`, `TestStatusAuthorizationDeniesBeforeObservation`, `TestSocketPreservesExistingPathsAndRejectsPermissions`; `csihostapi` (host publication API, `ra5`): `TestSECHostAPIOperationSet`, `TestSECHostAPIViewAllowlist`, `TestSECHostAPICertificates` (wrong worker, cluster, role, CA, usage, expired), `TestSECHostAPICertificateExpiresOnOpenConnection`, `TestSECHostAPIExclusionRefused` | EM24: privilege-level policy cannot widen beyond listed principals; recovery dispatch stays denied | guest traversal on the guest path (NFS now, 9p historically; outside this map) |
 | SEC07 | `transport`: `TestCodecRoundtripAndPreallocationBound`, `FuzzFrameDecoder`, `TestQueuedWriterCapacityAndRevocation`, `TestPendingDialCapacityAndShutdown`, `TestStalledControlHandoffCannotHideDisconnect`, `TestNegotiatesLowerFiniteLimits`, EM23 `TestSECUnauthenticatedFloodFairness` (unowned sources refused before taking a slot, at most 3 pending handshakes per source), `TestSECMalformedAndOversizedHandshake`, `FuzzHandshakeInput`, `TestSECStalledBulkDoesNotStarveControl`; `csihostapi` (`ra5`): `TestSECHostAPIOversize`, `TestSECHostAPIMalformed`, `FuzzHostAPIRequest`, `TestSECHostAPIExpiredRequest`, `TestSECHostAPIConnectionBounds`, `TestSECHostAPIClientAddress`, `TestSECHostAPINeedsTLS13` | done (EM23, `ra5`) | the host API behind the guest's filter rules |
 | SEC08 | `coord`: `TestEtcdTLSAndRBAC` (embedded etcd, expired client certificate, RBAC write denial) | none | the dedicated f3s etcd service and its certificates |
-| SEC09 | none | none (no HomelabFS code manages ZFS keys) | absent ZFS key, encrypted snapshot/backup restore with offline keys |
+| SEC09 | `daemoncli`: `TestARefusedStartLeavesNothing` (the place of a dataset that is not mounted) | the [security suite](lab/Security-suite.md) on VMs; no HomelabFS code manages ZFS keys | absent ZFS key, encrypted snapshot/backup restore with offline keys |
 | SEC10 | `cluster`: `TestRegistryRejectsInvalidSnapshots` (duplicate node, shared or repeated address); EM23 `TestSECDuplicateIdentityAcrossNodes`, `TestSECRegistryRevisionIsExplicit`; `transport`: `TestRevocationClosesAllClassesAndRegistryReplacement` (older registry refused), EM23 `TestSECAlternateIPv6Path` (two IPv6 paths share one session, pin and revocation; a dropped path is refused; same UUID with another incarnation refused), `TestSECRegistryRollbackReplay` (older, equal, foreign and nil snapshots refused without side effects; a rolled-back peer cannot handshake) | done (EM23) | IPv6 paths through the real WireGuard mesh; credential replay after a ZFS snapshot restore |
 
 ### Security events (EM22)
@@ -261,10 +298,27 @@ so it cannot hold frame bodies, file contents, error text or credentials. The
 `Sink` is a fixed-size ring with a per-interval budget (`Burst` per
 `Interval`); suppressed events are counted per reason, not stored.
 `transport.Config.SecurityEvents` and `authz.Authorizer.SetEventHook` are
-optional hooks, nil by default, called outside the producer's lock; they see
-each stream denial and refused negotiation, and each message that ends a takeover session
-(`transport-stream-denied`, or `takeover-ask-refused` from who serves it), and never change a decision. No
-daemon installs a sink for these two yet (EW4). Decided 2026-12-13 under the owner's
+optional hooks, nil by default, called outside the producer's lock; they never change a
+decision. `replication-serve` sets both with `all_origin_security_log` (`o15`, off by default) or
+`all_origin_takeover`, and writes one line for each reason and node in 10 s at most, with counts:
+
+| Reason | What was refused |
+|---|---|
+| `transport-source-refused` | a connection from an address of no admitted node, or of a revoked one; closed unread |
+| `transport-source-busy` | one more handshake than the three that an address may have open |
+| `transport-handshake-refused` | what came in a handshake: malformed, or another node, cluster, lifetime, registry revision or version than fits. With `direction=2` this node had opened the connection, so something else answers there |
+| `transport-negotiation-refused`, `authz-negotiation-refused` | a session of a node or lifetime that the authority does not name |
+| `transport-stream-denied`, `authz-frame-denied` | a message, seen by the transport and by the authorizer; the latter knows the volume |
+| `takeover-ask-refused` | what no controller sends, on a takeover session |
+| `admin-peer-refused` | a local user at the recovery entrance whom the policy does not list, or not for what they asked, with `uid` |
+
+A handshake is named by the node that **has the address** and by `source`, never by what it claimed.
+A connection that broke, a time that ran out and two sessions that crossed are no events. After a
+restart of a node some `transport-handshake-refused` for its new lifetime are normal until the others
+have a new authority; at any other time they mean a copy of the node, or old state of it. Addresses and
+users of no node get at most 16 lines together, so that a scan takes no node's line; beyond them only
+the count goes on, and a line that was quiet for a round is free for the next. No event is what this
+node kept itself from sending, nor the right greeting of a node that has its authority at one that has none yet. Decided 2026-12-13 under the owner's
 delegation; the owner may override: events omit the denial's error text, since
 error strings are not bounded by type and may grow to name contents later.
 

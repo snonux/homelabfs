@@ -1,0 +1,27 @@
+The supervisor's log at csi-h1 during the run, only these lines, long texts cut at 260 characters
+{"time": "2026-12-29T22:35:13.501423619Z", "level": "INFO", "msg": "restarting the daemon"}
+{"time": "2026-12-29T22:35:29.529101239Z", "level": "INFO", "msg": "disposable NFS front end ready under CSI publication"}
+{"time": "2026-12-29T22:35:29.546528899Z", "level": "INFO", "msg": "the daemon serves the export under supervision", "pid": 2110, "start_ms": 15921}
+{"time": "2026-12-29T22:36:14.145716449Z", "level": "WARN", "msg": "restarting the daemon by itself, once: it was killed from outside, and nothing speaks against it. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD), then send SIGHUP: until then no other kill is followed by a", "pid": 2110}
+{"time": "2026-12-29T22:36:30.291843268Z", "level": "INFO", "msg": "disposable NFS front end ready under CSI publication"}
+{"time": "2026-12-29T22:36:30.296082488Z", "level": "INFO", "msg": "the restarted daemon says that it is ready: it still has to serve the export", "pid": 2126}
+{"time": "2026-12-29T22:36:31.464714248Z", "level": "INFO", "msg": "the daemon serves the export under supervision", "pid": 2126, "start_ms": 17204}
+{"time": "2026-12-29T22:38:37.855004257Z", "level": "INFO", "msg": "restarting the daemon"}
+{"time": "2026-12-29T22:38:55.017885308Z", "level": "INFO", "msg": "disposable NFS front end ready under CSI publication"}
+{"time": "2026-12-29T22:38:55.022633937Z", "level": "INFO", "msg": "the daemon serves the export under supervision", "pid": 2157, "start_ms": 17051}
+{"time": "2026-12-29T22:39:59.874198597Z", "level": "INFO", "msg": "restarting the daemon"}
+{"time": "2026-12-29T22:40:21.220256317Z", "level": "INFO", "msg": "disposable NFS front end ready under CSI publication"}
+{"time": "2026-12-29T22:40:21.225493947Z", "level": "INFO", "msg": "the daemon serves the export under supervision", "pid": 2179, "start_ms": 21148}
+{"time": "2026-12-29T22:40:21.273167997Z", "level": "INFO", "msg": "one automatic restart after a kill is allowed again"}
+{"time": "2026-12-29T22:41:22.001316057Z", "level": "WARN", "msg": "restarting the daemon by itself, once: it was killed from outside, and nothing speaks against it. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD), then send SIGHUP: until then no other kill is followed by a", "pid": 2179}
+{"time": "2026-12-29T22:43:51.333349166Z", "level": "ERROR", "msg": "the daemon does not end", "pid": 2213, "signal": "killed"}
+{"time": "2026-12-29T22:43:51.358309676Z", "level": "WARN", "msg": "not restarting the daemon by itself", "because": "it was never ready"}
+{"time": "2026-12-29T22:43:51.362432406Z", "level": "WARN", "msg": "NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO"}
+{"time": "2026-12-29T22:43:51.441083436Z", "level": "INFO", "msg": "the host API answers Status, Unpublish and Unstage while the export refuses"}
+{"time": "2026-12-29T22:44:13.213458755Z", "level": "INFO", "msg": "stopping NFS refuse-all front end", "reason": "context canceled"}
+{"time": "2026-12-29T22:44:33.134884495Z", "level": "INFO", "msg": "disposable NFS front end ready under CSI publication"}
+{"time": "2026-12-29T22:44:33.160122785Z", "level": "INFO", "msg": "the daemon serves the export under supervision", "pid": 2262, "start_ms": 19944}
+{"time": "2026-12-29T22:44:43.235321835Z", "level": "INFO", "msg": "one automatic restart after a kill is allowed again"}
+{"time": "2026-12-29T22:46:18.742741475Z", "level": "INFO", "msg": "restarting the daemon"}
+{"time": "2026-12-29T22:46:38.737413295Z", "level": "INFO", "msg": "disposable NFS front end ready under CSI publication"}
+{"time": "2026-12-29T22:46:38.740574125Z", "level": "INFO", "msg": "the daemon serves the export under supervision", "pid": 2279, "start_ms": 19929}

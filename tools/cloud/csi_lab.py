@@ -260,9 +260,10 @@ class Lab:
     def container_starts(self, worker, uid):
         return int(self.ssh(worker, f'ls /var/log/pods/*_{uid}/c/ | wc -l'))
 
-    def pod_log(self, worker, uid):
-        """What a pod's container printed, from the worker's disk: also while the cluster cannot be reached."""
-        text = self.ssh(worker, f'cat /var/log/pods/*_{uid}/c/*.log', timeout=60)
+    def pod_log(self, worker, uid, number='*'):
+        """What a pod's container printed, from the worker's disk: also while the cluster cannot be reached. A number
+        is one container only, 0 the first; kubelet keeps the log of the newest and of the one before."""
+        text = self.ssh(worker, f'cat /var/log/pods/*_{uid}/c/{number}.log', timeout=60)
         return [line.split(' ', 3)[3] for line in text.splitlines() if line.count(' ') >= 3]
 
     def driver_unit(self, worker):

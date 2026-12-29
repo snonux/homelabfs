@@ -74,6 +74,10 @@ type SmokeVolume struct {
 	// ReplicaSSH is how the adapter reaches each of Replicas, in their order, the owner too.
 	// Only with live.replica_inspect.
 	ReplicaSSH []SmokeSSH `json:"replica_ssh,omitempty"`
+	// Formation makes create form the volume on its three nodes, each with a replication-serve
+	// of its own. Without it create makes a volume of the owner alone. Left out, it changes no
+	// plan's hash.
+	Formation *SmokeFormation `json:"formation,omitempty"`
 }
 
 // SmokeSteps generates the complete, reviewable baseline schedule. It performs
@@ -201,6 +205,22 @@ func (p Plan) validateSmokeVolumes() error {
 			return fmt.Errorf("live volumes require different NFS servers or ports: %s is named twice", endpoint)
 		}
 		endpoints[endpoint] = true
+		if v.Formation == nil {
+			continue
+		}
+		for j, address := range v.Formation.Addresses { // beside the owner's a node listens here too
+			own := []int{v.Formation.Port}
+			if v.Replicas[j] != v.Owner {
+				own = append(own, v.NFSPort)
+			}
+			for _, port := range own {
+				endpoint := net.JoinHostPort(address, strconv.Itoa(port))
+				if endpoints[endpoint] {
+					return fmt.Errorf("live volumes require different ports on one node: %s is named twice", endpoint)
+				}
+				endpoints[endpoint] = true
+			}
+		}
 	}
 	return p.checkSmokeEndpoints()
 }
@@ -218,8 +238,12 @@ const SmokeControlRoot = "/var/run/homelabfs-smoke"
 
 // SmokeControlDir is a volume's control directory: 12 digits of the SHA-256 of RUN/VOLUME.
 func SmokeControlDir(runID, volume string) string {
+	return SmokeControlRoot + "/" + shortSmokeName(runID, volume)
+}
+
+func shortSmokeName(runID, volume string) string {
 	sum := sha256.Sum256([]byte(runID + "/" + volume))
-	return SmokeControlRoot + "/" + hex.EncodeToString(sum[:6])
+	return hex.EncodeToString(sum[:6])
 }
 
 // packagesDigest is the form in which this repository's plans name a package list.
@@ -244,6 +268,9 @@ func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 		return errors.New("live mount, host directory and export must use the dedicated smoke namespace")
 	}
 	if err := checkSmokeServer(v); err != nil {
+		return err
+	}
+	if err := p.checkSmokeFormation(v); err != nil {
 		return err
 	}
 	if t.Name != v.Guest || t.Host != v.Owner || t.InitialState != "Running" || t.Address == "" || t.Kernel == "" || t.Packages == "" {

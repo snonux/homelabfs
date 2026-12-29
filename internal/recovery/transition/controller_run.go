@@ -21,7 +21,9 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 	}
 	req := c.request(st, instance)
 	act := c.action(st.Phase())
-	if ends, err := c.intent(ctx, act, st, s, req); err != nil {
+	if ends, err := c.intent(ctx, act, st, s, req); errors.Is(err, ErrBytes) {
+		return c.holdSlot(ctx, s, Quarantined, "bytes:"+st.ID)
+	} else if err != nil {
 		return err
 	} else if ends {
 		return c.supersede(ctx)
@@ -61,11 +63,18 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 }
 
 // intent syncs the slot's INTENT once, between its two failpoints, before
-// any side effect. ends reports that the action's IntentGuard ended the
+// any side effect. It is ErrBytes if what the step sends is not what the INTENT names. ends reports that the action's IntentGuard ended the
 // attempt instead; then nothing was written.
 func (c *Controller) intent(ctx context.Context, act Action, st Step, s slot, req Request) (ends bool, err error) {
 	if err := c.failpoint(st, PointBeforeIntent); err != nil {
 		return false, err
+	}
+	sent, err := storedBytes(ctx, act, req)
+	if err != nil {
+		return false, fmt.Errorf("transition: bytes of %s: %w", st.ID, err)
+	}
+	if c.intents[s] && !slices.EqualFunc(sent, c.sent[s], func(a, b Evidence) bool { return a.Digest == b.Digest }) {
+		return false, ErrBytes
 	}
 	if !c.intents[s] {
 		if g, ok := act.(IntentGuard); ok {
@@ -75,12 +84,25 @@ func (c *Controller) intent(ctx context.Context, act Action, st Step, s slot, re
 				return true, nil
 			}
 		}
-		if err := c.cfg.Log.commit(ctx, Record{Type: TypeIntent, Step: st.Code, Instance: req.Instance}); err != nil {
+		if err := c.cfg.Log.commit(ctx, Record{Type: TypeIntent, Step: st.Code, Instance: req.Instance, Evidence: sent}); err != nil {
 			return false, err
 		}
-		c.intents[s] = true
+		c.intents[s], c.sent[s] = true, sent
 	}
 	return false, c.failpoint(st, PointAfterIntent)
+}
+
+// storedBytes are what the INTENT says of the bytes that the step sends, none for most steps.
+func storedBytes(ctx context.Context, act Action, req Request) (out []Evidence, err error) {
+	b, ok := act.(ByteSender)
+	if !ok {
+		return nil, nil
+	}
+	digests, err := b.StoredBytes(ctx, req)
+	for _, d := range digests {
+		out = append(out, Evidence{Class: ClassBytes, Digest: d})
+	}
+	return out, err
 }
 
 func (c *Controller) complete(ctx context.Context, st Step, s slot, req Request, ev []Evidence) error {

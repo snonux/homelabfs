@@ -96,6 +96,10 @@ type serveOptions struct {
 	snapshotCheckpoints func(*normalnode.CheckpointOptions)
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
+	// unfinishedTakeover lets takeover-start begin an attempt, which this version cannot finish. No configuration, flag or
+	// environment sets it, only tests.
+	unfinishedTakeover bool
+	takeoverSeams      takeoverSeams // where a test ends the controller of a takeover; only tests set one
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second, etcdWatch: 10 * time.Second}
@@ -127,6 +131,7 @@ type replicationServe struct {
 	catchUp          *normalnode.CatchUp // all_origin_retention, or nil; the node closes it
 	watch            *etcdWatch          // all_origin_etcd_watch, or nil
 	lab              *labNFS             // all_origin_nfs_lab, or nil
+	takeover         *takeoverControl    // all_origin_takeover, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -136,7 +141,8 @@ type replicationServe struct {
 	backoff   dialBackoff  // dial loop only
 	ledger    ledgerLog    // dial loop only
 	faults    *faultLog    // what report logs
-	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover
+	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover and all_origin_security_log
+	takeovers bool         // all_origin_takeover
 }
 
 // runReplicationServe is "replication-serve --config FILE": it runs the
@@ -201,7 +207,7 @@ const endsAsItIs = "takeover: something is most likely at a disk that does not r
 func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replicationServe {
 	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
 	s.faults = newFaultLog(time.Now, s.logFault)
-	if c.AllOriginTakeover {
+	if s.takeovers = c.AllOriginTakeover; s.takeovers || c.AllOriginSecurityLog {
 		s.security = newSecurityLog(log)
 	}
 	return s
@@ -387,7 +393,10 @@ func (s *replicationServe) startServices(ctx context.Context, c Config) (err err
 	if s.watch, err = s.openEtcdWatch(ctx, c); err != nil {
 		return err
 	}
-	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch)
+	if s.takeover, err = s.openTakeoverControl(ctx, c); err != nil {
+		return err
+	}
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.takeover, s.lab, s.security.hook())
 	return err
 }
 
@@ -412,6 +421,13 @@ func (s *replicationServe) localAddress(ctx context.Context, loader cluster.Load
 // it, and compares the journals with the note of the last clean stop before anything is
 // written to one (journal_ends.go).
 func (s *replicationServe) openJournal(ctx context.Context, c Config) (newRoot bool, err error) {
+	node, err := fsapi.ParseUUID(c.NodeID)
+	if err == nil {
+		err = cluster.CheckNode(c.ControlDir, node)
+	}
+	if err != nil {
+		return false, err
+	}
 	dir := filepath.Join(c.ControlDir, "normal-journal")
 	if s.inUse, s.journal, err = openServedJournal(ctx, dir); err != nil {
 		return false, err
@@ -442,7 +458,7 @@ func (s *replicationServe) closeJournal(err error) error {
 	if s.recoveryEndpoint != nil {
 		err = errors.Join(err, s.recoveryEndpoint.Close())
 	}
-	err = errors.Join(err, s.watch.close(), s.reopening.Close())
+	err = errors.Join(err, s.takeover.close(), s.watch.close(), s.reopening.Close())
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
 	}
@@ -500,7 +516,7 @@ func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
 }
 
 // run runs the accept and dial loops, and with all_origin_takeover reads the
-// asks, until ctx is canceled. Then it ends the takeover steps, after them the
+// asks, until ctx is canceled. Then it ends the controller of a takeover, the takeover steps, after them the
 // takeover sessions (C85), and closes the admin socket (if any), the node (sockets,
 // carrier, replication, lifetime), the grant client (if any) and the journal
 // root. If a takeover step hangs at the disk (C68), or with the key the dial
@@ -527,7 +543,10 @@ func (s *replicationServe) run(ctx context.Context) error {
 		endSteps = s.opts.endSteps
 	}
 	since := time.Now()
-	err := endSteps(s.node)
+	err := s.takeover.stop() // before the steps and the sessions that an attempt of this node asks
+	if err == nil {
+		err = endSteps(s.node)
+	}
 	if err == nil {
 		err = endAsks()
 	}

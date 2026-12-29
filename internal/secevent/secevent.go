@@ -9,6 +9,7 @@ package secevent
 
 import (
 	"fmt"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -51,6 +52,18 @@ const (
 	HostAPIOperationRefused
 	// TakeoverAskRefused: a takeover session carried what no controller sends, and was ended.
 	TakeoverAskRefused
+	// TransportSourceRefused: a connection from an address that no admitted node has, or a
+	// revoked one. It was closed unread. Peer is the revoked node, zero otherwise.
+	TransportSourceRefused
+	// TransportSourceBusy: an admitted node's address has too many handshakes open already.
+	TransportSourceBusy
+	// TransportHandshakeRefused: what came in a handshake is malformed, or claims what does not
+	// fit: another node, cluster, lifetime, registry revision or version. Peer is the node that
+	// has the address, never the claim. Direction says who had opened the connection.
+	TransportHandshakeRefused
+	// AdminPeerRefused: a local user whom the admin policy does not list came to the entrance of
+	// the recovery administrator. UID is the kernel's word.
+	AdminPeerRefused
 	reasonEnd
 )
 
@@ -68,6 +81,10 @@ var reasonNames = [...]string{
 	HostAPIViewRefused:          "hostapi-view-refused",
 	HostAPIOperationRefused:     "hostapi-operation-refused",
 	TakeoverAskRefused:          "takeover-ask-refused",
+	TransportSourceRefused:      "transport-source-refused",
+	TransportSourceBusy:         "transport-source-busy",
+	TransportHandshakeRefused:   "transport-handshake-refused",
+	AdminPeerRefused:            "admin-peer-refused",
 }
 
 // Valid reports whether r is a defined reason.
@@ -83,21 +100,40 @@ func (r Reason) String() string {
 // Event is one bounded security event. Zero identifiers mean "not known at
 // this layer" (the transport, for example, never knows a volume). Kind and
 // Direction are the transport frame kind and direction, when there is one; for
-// a HostAPI reason Kind is the operation's number in csihostapi. At is stamped
-// by the Sink.
+// a HostAPI reason Kind is the operation's number in csihostapi. Source is the
+// observed address of the other side where a handshake or less was all there was,
+// IPv4 as an IPv4-mapped one, and zero elsewhere. UID counts for AdminPeerRefused
+// only. At is stamped by the Sink.
 type Event struct {
 	Reason                Reason
 	Cluster, Peer, Volume fsapi.UUID
 	PeerIncarnation       fsapi.UUID
 	Kind                  uint16
 	Direction             uint8
+	Source                [16]byte
+	UID                   uint32
 	At                    time.Time
+}
+
+// SourceOf is the Source of an observed address.
+func SourceOf(a netip.Addr) [16]byte {
+	if !a.IsValid() {
+		return [16]byte{}
+	}
+	return a.As16()
 }
 
 // String renders only the fixed fields.
 func (e Event) String() string {
-	return fmt.Sprintf("reason=%s cluster=%x peer=%x incarnation=%x volume=%x kind=%d direction=%d",
+	s := fmt.Sprintf("reason=%s cluster=%x peer=%x incarnation=%x volume=%x kind=%d direction=%d",
 		e.Reason, e.Cluster[:], e.Peer[:], e.PeerIncarnation[:], e.Volume[:], e.Kind, e.Direction)
+	if e.Source != ([16]byte{}) {
+		s += " source=" + netip.AddrFrom16(e.Source).Unmap().String()
+	}
+	if e.Reason == AdminPeerRefused {
+		s += fmt.Sprintf(" uid=%d", e.UID)
+	}
+	return s
 }
 
 // Hook receives security events. Implementations must be concurrency safe,

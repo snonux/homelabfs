@@ -31,11 +31,13 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/emergency/gate"
 	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/secevent"
 	"golang.org/x/sys/unix"
 )
 
@@ -49,9 +51,10 @@ const (
 func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
-		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
+		c.AllOriginAdminPolicy != "" || c.AllOriginAdminRecoveryDir != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginTakeover
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginSecurityLog || c.AllOriginTakeover ||
+		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != ""
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -126,20 +129,21 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		}
 	}
 	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey},
-		{"all_origin_admin_policy", c.AllOriginAdminPolicy}, {"all_origin_emergency_control", c.AllOriginEmergencyControl}} {
+		{"all_origin_admin_policy", c.AllOriginAdminPolicy}, {"all_origin_admin_recovery_dir", c.AllOriginAdminRecoveryDir}, {"all_origin_emergency_control", c.AllOriginEmergencyControl}} {
 		if key.path == "" {
 			continue
 		}
-		if !filepath.IsAbs(key.path) || filepath.Clean(key.path) != key.path || key.path == "/" {
-			return fmt.Errorf("%s must be clean, absolute and below root: %q", key.field, key.path)
-		}
-		for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
-			if containsPath(tree.path, key.path) || containsPath(key.path, tree.path) {
-				return fmt.Errorf("%s overlaps %s %s", key.field, tree.field, tree.path)
-			}
+		if err := checkKeyPath(c, key.field, key.path); err != nil {
+			return err
 		}
 	}
+	if err := checkTakeoverRights(c, statusOnly); err != nil {
+		return err
+	}
 	if _, err := labNFSSettingsOf(c); err != nil {
+		return err
+	}
+	if err := checkRecoveryDir(c); err != nil {
 		return err
 	}
 	if err := checkReplicaInspect(c); err != nil {
@@ -148,22 +152,44 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	if statusOnly || c.AllOriginEtcdKey == "" {
 		return nil
 	}
-	return checkPrivateKeyFile(c.AllOriginEtcdKey)
+	return checkPrivateKeyFile("all_origin_etcd_key", c.AllOriginEtcdKey)
+}
+
+// checkKeyPath is the rule for a file that a key names: a clean path outside the served trees.
+func checkKeyPath(c Config, field, path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return fmt.Errorf("%s must be clean, absolute and below root: %q", field, path)
+	}
+	for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
+		if containsPath(tree.path, path) || containsPath(path, tree.path) {
+			return fmt.Errorf("%s overlaps %s %s", field, tree.field, tree.path)
+		}
+	}
+	return nil
 }
 
 // checkPrivateKeyFile refuses a client key that is not a regular file (a
 // symlink included), not owned by the daemon's effective UID, or readable
 // or writable by group or others, as ssh refuses a private key.
-func checkPrivateKeyFile(name string) error {
+func checkPrivateKeyFile(field, name string) error {
 	var st unix.Stat_t
 	if err := unix.Lstat(name, &st); err != nil {
-		return fmt.Errorf("all_origin_etcd_key: %w", err)
+		return fmt.Errorf("%s: %w", field, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0o077 != 0 {
-		return fmt.Errorf("all_origin_etcd_key must be a regular file owned by the daemon uid with no group or other access: %s", name)
+		return fmt.Errorf("%s must be a regular file owned by the daemon uid with no group or other access: %s", field, name)
 	}
 	return nil
 }
+
+// isEmergency tells an emergency that is there from a look at it that failed.
+func isEmergency(err error) bool {
+	return errors.Is(err, hostreg.ErrEmergency) || errors.Is(err, gate.ErrInEmergency)
+}
+
+// emergencyChanged tells that no emergency is there now, but that this launch can no longer say whether there was one. A
+// later look says the same.
+func emergencyChanged(err error) bool { return errors.Is(err, hostreg.ErrChanged) }
 
 // serveReplication is the serve path's replication wiring. With every W1
 // key absent it is what replication-serve built before task 155: Enabled,
@@ -180,8 +206,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
 	if c.AllOriginTakeover {
-		attempts, _ := grants.(participant.Attempts)                 // the client of the grants
-		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts} // T6
+		attempts, _ := grants.(participant.Attempts)                                                                                                          // the client of the grants
+		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, EmergencyChanged: emergencyChanged, FrontEnd: hasLabNFSKey(c)} // T6, T9
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
@@ -233,9 +259,9 @@ func grantReader(client *coord.Client) promise.GrantReader {
 
 // startServeAdmin opens the replication-serve admin socket when
 // all_origin_admin is set. Status names the node and no volume (the serve
-// path serves no filesystem); readiness and transition are admitted only
+// path serves no filesystem), except with a lab mount (labstatus.go); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, takeover *takeoverControl, lab *labNFS, security secevent.Hook) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -255,12 +281,16 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			}
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
-	addServeHooks(&config, c, node, snapshot, catchUp, watch)
+	addServeHooks(&config, c, node, snapshot, catchUp, watch, takeover)
+	addLabStatus(&config, c, node, lab)
 	if c.AllOriginTakeover {
-		config.TakeoverPlan = takeoverPlanHook(ctx, c, node)
+		config.TakeoverPlan, config.TakeoverCommand = takeoverPlanHook(ctx, c, node), takeover.hook()
 	}
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
+	}
+	if config.Recovery != nil {
+		config.Recovery.Refused = func(uid uint32) { security.Emit(secevent.Event{Reason: secevent.AdminPeerRefused, UID: uid}) }
 	}
 	if cmd, ok := config.Emergency.(*emergencyCommand); ok {
 		cmd.boot = boot
@@ -275,7 +305,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 }
 
 // addServeHooks admits the operations whose keys are set.
-func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch) {
+func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, takeover *takeoverControl) {
 	if c.AllOriginReadiness {
 		config.Readiness = node.AdminReadiness
 	}
@@ -292,7 +322,7 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 	if catchUp != nil {
 		lag := catchUp.AdminReplicationLag
 		if c.AllOriginTakeover {
-			lag = notInstalledLag(node, lag)
+			lag = notInstalledLag(node, takeover, lag)
 		}
 		config.ReplicationLag = markedLag(c.ControlDir, watch.lag(lag))
 		if c.AllOriginReplicaInspect {

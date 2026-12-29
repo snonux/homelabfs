@@ -118,7 +118,7 @@ guest's page cache) and the front end's counters (`open_connections`,
 (service references the front end failed to drop, task q55; added, no key changed). So were `root_file_id`, the inode number a client sees for the export's root, and `binary_sha256`, the digest of the program this daemon runs
 (`cw3`): taken in the background once the export answers, for at most a minute, and absent until then; for good, with a warning in the log, if it could not be taken. So do `used_bytes`, `disk_bytes`, `history_disk_bytes`, `disk_age_seconds` and `host`: [what they mean](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
-Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md). `takeover-plan` (ad5, T3), opt-in and Read level too, so without an audit line, may take 20 s and reply up to 128 KiB, one at a time: [the plan of a takeover](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md). `takeover-plan` (ad5, T3), opt-in and Read level too, so without an audit line, may take 20 s and reply up to 128 KiB, one at a time: [the plan of a takeover](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover). `takeover-start` and `takeover-end` (ad5, 9e) are Control operations with audit lines and may take four minutes: [the command](Takeover/18-building-the-controller.md#9d-to-9f). Outside of a test every start is refused.
 
 ## Replication-serve socket (155)
 
@@ -130,13 +130,13 @@ control directory), with the audit log
 `<control_dir>/replication-admin.audit.jsonl`. Socket, authentication,
 framing and audit are those below. Its target identities are `node_id`,
 `volume_id` and, since the serve path opens no local volume, this lifetime's
-incarnation as the generation. `status` names the node and no volume (the
+incarnation as the generation. `status` names the node and no volume, but that of a [lab mount](../design/Lab-mount.md#what-a-node-says-of-its-export) (else the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
 `all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. An existing path at the socket name is preserved and
-refuses the start (the node is closed again). No control is admitted:
+refuses the start (the node is closed again). No control is admitted but the two of a takeover, with `all_origin_takeover`:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence
@@ -170,17 +170,15 @@ requires the connected server PID before sending a request. The native fault
 supervisor uses it while retaining its child unreaped, binding readiness to the
 actual child rather than a same-UID server claiming the same target. A JSON caller
 identity, process name, requested volume or filesystem UID is never trusted as
-administrative authentication. Only the daemon's effective UID is admitted;
+administrative authentication. Only the daemon's effective UID is admitted here;
 root is not an implicit alternate identity for a nonroot daemon.
 
 Read, control and recovery are distinct authorization levels. An embedding
 policy can further restrict the daemon UID for each level, but cannot expand
 access to other UIDs. The disposable CLI admits owner status and, only when
-explicitly configured, its bounded test hook. Recovery authority remains
-unimplemented and denied for every UID and policy. The future recovery-administrator
-identity is decided in
+explicitly configured, its bounded test hook. Who the recovery administrator is says
 [Privilege levels and the recovery administrator](#privilege-levels-and-the-recovery-administrator-em24);
-admin1.0 does not apply that policy. File access and administrative
+how they get in, [the entrance](../Security.md#the-recovery-administrators-entrance). File access and administrative
 access are separate: the disposable data plane rejects other processes, including
 same-UID clients, while its authenticated same-UID status command is allowed.
 
@@ -366,13 +364,11 @@ everyone, while [Emergency](Emergency.md#concrete-operator-interface)
 a separate recovery-administrator privilege checked through OS peer credentials.
 
 - **Identity.** The recovery administrator is a dedicated local OS account,
-  identified only by the kernel peer UID on the existing per-volume socket. No
-  second socket, no group membership (Linux `SO_PEERCRED` reports only the
-  primary GID), no JSON-supplied identity. No second socket because the
-  existing socket already authenticates every connection by kernel UID and
-  keeps one audit stream and one target binding per volume; a second listener
-  would add a path and audit file to protect without separating anything the
-  per-level UID check does not. Remote use is SSH to that account.
+  identified only by the kernel peer UID on the existing per-volume socket (since `o15` on
+  replication-serve: on a second listener of the same server, for the reason below). No group membership (Linux `SO_PEERCRED` reports only the
+  primary GID), no JSON-supplied identity. EM24 wanted no second
+  socket, to keep one audit stream and one target. The entrance keeps both. It is needed because
+  the existing socket lies in the daemon's private directory, which must not be opened. Remote use is SSH to that account.
 - **Policy.** `internal/admin.Policy` (`homelabfs.admin-policy/1`, canonical
   JSON) holds `daemon_uid`, an approval `realm` UUID and the sorted UID sets
   `read`, `control` and `recovery`, each at most 16 entries. `Allows(peer, level)`
@@ -493,21 +489,13 @@ controllers in the daemon, durable approval replay state and the
   `denied` admin Event (also for a listed recovery principal, whose reply
   names the missing registry) and have no effect. `EmergencyEvent` lines are
   not written until a registry is wired.
-- **Reachability.** Only the daemon UID can use the shipped client today,
-  root included in that rule: `privateParent` (`internal/admin/wire.go`)
-  refuses a control directory not owned by the caller with mode 0700,
-  `privateSocket` a socket not owned by the caller with mode 0600, and
-  `dialPrivate` a server whose kernel UID differs from the caller's.
-  Since the policy never lists the daemon UID for recovery, no
-  policy-listed recovery principal can reach the Recovery path through
-  `homelabfs emergency` or `admin.CallLoss`: the client fails locally on
-  directory, socket or config ownership (on a real layout first on the
-  private config file or on "admin directory must be owned mode 0700"),
-  nothing reaches the server and no audit line is written
-  (`TestEmergencyClientRefusesNonOwnerSocket`). Only a
-  hand-written raw client running as root could connect to the 0600 socket.
-  Giving the recovery administrator a usable client is the recovery-level
-  enablement of EW4.
+- **Reachability.** The commands that read the configuration serve the daemon UID only: they
+  refuse a control directory, a socket and a server that are not the caller's own
+  (`TestEmergencyClientRefusesNonOwnerSocket`). The recovery administrator, whom the policy
+  never lets be the daemon UID, comes through an entrance of their own with a client of
+  their own, `homelabfs recovery`, once `all_origin_admin_recovery_dir` names it
+  ([the entrance](../Security.md#the-recovery-administrators-entrance), task `o15`).
+  Without that key nobody reaches the Recovery level.
 - **Policy file location.** The loader checks the file, not its parent
   directory: whoever can write the parent can swap the file before startup.
   Keep the policy in a root- or daemon-owned directory that no other user
@@ -533,8 +521,7 @@ controllers in the daemon, durable approval replay state and the
   listener. It is never derived from the hostname, the machine ID, a PID
   or any other file.
 - **Not done yet** (each fails closed today): the rest of e65 (EW1b; plan:
-  [Emergency-EW1b-plan](../design/Emergency-EW1b-plan.md)), and a client
-  for the recovery administrator (EW4).
+  [Emergency-EW1b-plan](../design/Emergency-EW1b-plan.md)).
 
 ## Snapshot barrier operations (SN08, reserved)
 

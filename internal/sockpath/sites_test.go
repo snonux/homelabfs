@@ -23,6 +23,7 @@ var sites = map[string]struct {
 }{
 	"internal/admin/server.go":                   {1, "Listen: Check before the bind; every admin socket of the daemon and of the lab supervisors is bound here"},
 	"internal/admin/loss_serve.go":               {1, "dialPrivate: Check before the dial; every Call* dials here"},
+	"internal/admin/entrance.go":                 {4, "openEntrance and dialRecovery: Check before the bind and before the dial"},
 	"internal/daemoncli/admin.go":                {1, "admin-VOLUME.sock in control_dir: configSockets, checked by every command that binds or dials (withSockets)"},
 	"internal/daemoncli/w1keys.go":               {1, "replication-admin.sock in control_dir: configSockets"},
 	"internal/daemoncli/supervise.go":            {1, "dials socketPath of a loaded configuration"},
@@ -40,6 +41,7 @@ var sites = map[string]struct {
 	"internal/nativesuite/layout.go":             {2, "names only: Check in StartDaemon and Start"},
 	"internal/nativesuite/daemon.go":             {1, "StartDaemon: Check first"},
 	"internal/nativesuite/supervise.go":          {2, "Start: Check before the supervisor binds; ask dials what was bound"},
+	"internal/smokeadapter/formation.go":         {1, "a name that a script on the lab host waits for, binds and dials nothing"},
 	"tools/lab/canary-pair-vm.sh":                {1, "dials the monitor of a local VM, which QEMU binds beside the VM's disk; with a path too long QEMU does not start"},
 }
 

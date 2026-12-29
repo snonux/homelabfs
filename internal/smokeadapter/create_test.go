@@ -275,7 +275,8 @@ func TestScriptProof(t *testing.T) {
 // Every script is one that any login shell hands to sh unchanged, and that sh can read.
 func TestScriptsArePlain(t *testing.T) {
 	for name, body := range map[string]string{"host-dir": hostDirBody, "node-init": nodeInitBody, "config": configBody, "volume-init": volumeInitBody, "serve": serveBody,
-		"mount": mountBody, "unmount": unmountBody, "views-before": viewsBody, "stop": stopBody, "log": logBody, "remove": removeBody, "mount-point": rmdirBody, "residue": residueBody, "journal": journalBody, "names": namesBody, "kept": keptBody} {
+		"mount": mountBody, "unmount": unmountBody, "views-before": viewsBody, "stop": stopBody, "log": logBody, "remove": removeBody, "mount-point": rmdirBody, "residue": residueBody, "journal": journalBody, "names": namesBody, "kept": keptBody,
+		"formed-node-init": formedNodeInit, "formed-serve": formedServe, "new-file": newFileBody, "etcd-files": etcdFilesBody, "identity": identityBody, "authority": authorityBody, "install": installBody, "formed-stop": formedStop, "formed-kept": formedKept} {
 		c, err := script{name: name, body: body}.command()
 		if err != nil || strings.ContainsAny(body, "'\\!\n") || strings.ContainsAny(rootQuery, "\\!\n") {
 			t.Errorf("%s: %v, %q", name, err, body)

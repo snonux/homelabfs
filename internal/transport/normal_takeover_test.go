@@ -22,6 +22,7 @@ func stepPayloads() []any {
 		record.StepAsk{Ask: uid(40), Attempt: uid(41), Step: 19, To: to, Trigger: 1, Closes: []record.StepClose{{Predecessor: record.Hash{1}}}},
 		record.StepAnswer{Ask: uid(40), Answer: append([]byte("HFSNTPA\x00"), make([]byte, 32)...)},
 		record.StepRefusal{Ask: uid(40), Attempt: uid(41), Step: 19, Verdict: record.StepBusy},
+		record.TakeoverQuestion{Ask: uid(40)},
 	}
 }
 
