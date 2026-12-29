@@ -31,7 +31,7 @@ const (
 	maxOutput      = 256 << 10
 )
 
-// Machine is one of the two machines of a volume.
+// Machine is one of the machines of a volume: the two below, or another replica (replicaOn).
 type Machine string
 
 // The machines, by their role in the plan.
@@ -107,6 +107,9 @@ func openVolume(ssh string, req labrunner.SmokeRequest, volume string) (*Transpo
 		return nil, refused("%w", err)
 	}
 	machines := map[Machine]labrunner.SmokeSSH{Guest: v.GuestSSH, Host: v.HostSSH}
+	for name, e := range otherReplicas(v) {
+		machines[replicaOn(name)] = e
+	}
 	req.Volume = volume
 	return open(ssh, os.Getenv("SSH_AUTH_SOCK"), known, probe, machines, req)
 }
@@ -115,7 +118,7 @@ func openVolume(ssh string, req labrunner.SmokeRequest, volume string) (*Transpo
 func aliases(p labrunner.Plan) []string {
 	var all []string
 	for _, v := range p.Live.Volumes {
-		for _, e := range []labrunner.SmokeSSH{v.GuestSSH, v.HostSSH} {
+		for _, e := range slices.Concat([]labrunner.SmokeSSH{v.GuestSSH, v.HostSSH}, v.ReplicaSSH) {
 			if !slices.Contains(all, e.HostKeyAlias) {
 				all = append(all, e.HostKeyAlias)
 			}

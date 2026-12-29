@@ -100,8 +100,10 @@ const (
 )
 
 // pauseFor waits, unless that would leave too little of the step.
-func pauseFor(ctx context.Context, d time.Duration) bool {
-	if end, ok := ctx.Deadline(); !ok || time.Until(end)-d < keepSeconds*time.Second {
+func pauseFor(ctx context.Context, d time.Duration) bool { return pauseKeeping(ctx, d, keepSeconds) }
+
+func pauseKeeping(ctx context.Context, d time.Duration, seconds int) bool {
+	if end, ok := ctx.Deadline(); !ok || time.Until(end)-d < time.Duration(seconds)*time.Second {
 		return false
 	}
 	select {

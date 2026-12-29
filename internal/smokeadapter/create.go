@@ -63,16 +63,19 @@ type mark struct {
 // made is the controller's record of what create made. L10 touches nothing without it and
 // nothing that differs from it.
 type made struct {
-	PlanHash     string `json:"plan_hash"`
-	Volume       string `json:"volume"`
-	VolumeID     string `json:"volume_id"`
-	NodeID       string `json:"node_id"`
-	MarkSHA256   string `json:"mark_sha256"`
-	ConfigSHA256 string `json:"config_sha256"`
-	DaemonPID    int    `json:"daemon_pid"`
-	MountID      int    `json:"mount_id"`
-	Device       string `json:"device"`
-	Source       string `json:"source"`
+	PlanHash string `json:"plan_hash"`
+	Volume   string `json:"volume"`
+	VolumeID string `json:"volume_id"`
+	NodeID   string `json:"node_id"`
+	// Nodes are the daemon's IDs of the nodes that keep the volume, by their names in the
+	// plan, the owner too. create makes a volume of one node and leaves it out.
+	Nodes        map[string]string `json:"nodes,omitempty"`
+	MarkSHA256   string            `json:"mark_sha256"`
+	ConfigSHA256 string            `json:"config_sha256"`
+	DaemonPID    int               `json:"daemon_pid"`
+	MountID      int               `json:"mount_id"`
+	Device       string            `json:"device"`
+	Source       string            `json:"source"`
 	// Before is there only under live.daemon_facts.
 	Before *hostBefore `json:"before,omitempty"`
 }

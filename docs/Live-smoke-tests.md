@@ -19,8 +19,8 @@ The [Stage 2 runner](Live-smoke-runner.md) implements local planning, a pinned
 deployment-adapter protocol, bounded Rocky probes, evidence validation and
 failure preservation. Deployed management/inspection APIs and their adapter
 remain required inputs; no live execution is implied. The replica checks (L07, L08
-and replica readiness in L01) cannot pass today, because a volume served over NFS has
-no replicas yet ([what is missing](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
+and replica readiness in L01) cannot pass in a run today, because `create` makes no volume
+that has replicas ([what is missing](#what-a6-still-needs)).
 
 ## Entry conditions
 
@@ -131,9 +131,9 @@ and what an equal digest does not prove.
 
 **State (2026-12-29):** both sides can compute the digest, in tests: the controller from its
 records (`internal/smokeadapter/expected.go`), an inspection from a committed view
-(`internal/viewdigest`). A daemon has the [request for it](design/Lab-mount.md#inspect-a-replica), but the adapter does
-not send it and still refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
-[What is missing](#what-a6-still-needs) is listed at the end.
+(`internal/viewdigest`). A daemon answers the [request for it](design/Lab-mount.md#inspect-a-replica), and the adapter
+[sends it](#how-the-adapter-asks) in L07 and L08, off by default. [What is missing](#what-a6-still-needs)
+is listed at the end.
 
 ### Form of the digest
 
@@ -236,36 +236,59 @@ The driver compares ([L07/L08 receipts](Live-smoke-runner.md#deployment-adapter-
 replica, each once, at or past the checkpoint, each digest equal to the expected one. An
 unknown request, an old daemon or a lost connection is a missing answer, and so a failure.
 
+### How the adapter asks
+
+Built 2026-12-29 (`internal/smokeadapter/replicas.go`). Off unless the plan's `live` object has
+`"replica_inspect": true`; then every volume needs `replica_ssh`, one entry like `host_ssh` for each of
+`replicas`, in their order, the owner's too. Left out, both change no hash. The deployment
+authorization then names the nodes beside the owner, in `replicas` of the machine:
+`{"name", "address", "port", "user", "host_key"}`.
+
+L07 and L08 write nothing. Before they contact a machine they need the expected tree from the
+records of L02 to L06, no step with an unknown end, and in the record of `create` the daemon's ID
+of every node (`nodes`). Then they look again at the owner, its daemon and the whole mount, and at
+the installed binary of every other node. On each node they run
+`homelabfs replica-inspect --config HOST_DIR/config.json --volume UUID --slot N`.
+
+| Step | What it does |
+|---|---|
+| L07, `sync-contract` | Finds the **checkpoint**: the newest slot of the owner, by asking for higher slots until the answer is "A has not published this slot". Any other error says nothing about a slot, and is asked again. The owner's digest there must be the expected one: it has every acknowledged write on its own disk, and nothing else |
+| L07, `async-catchup` | Asks every node for the checkpoint, again and again until the step's deadline |
+| L08 | Makes the expected digest once more; it must be the one of L07. Then it asks every node for the checkpoint of L07 and compares |
+
+- An answer counts only if node, volume and slot are the asked ones, all three positions reach the
+  slot, and no name is there twice. An answer about something else is final; an error is asked again.
+- A question needs 58 s of the step: the daemon has 30 s for it. With less left it is not sent. An SSH
+  connection that is lost gives no receipt, as everywhere. A step of several minutes is sensible.
+- `sync-contract` proves what is on the owner's disk when L07 looks, not at the moment of each answer to the client.
+- The daemons beside the owner do not say which program they run; only the installed file is compared.
+
+**Tried in VMs** (2026-12-29, `tools/cloud/three-nodes.sh`, `TestLabInspectThreeVMs`): the Rocky kernel mounts
+the volume at A, and in a second run at C. The real probe's L02 to L05 pass on it over the adapter's own ssh. Then
+the checkpoint is slot 27, C's first change and the 26 of the client, and all three nodes give the digest
+that the records give. After one more change (`chmod`) L08 still passes at slot 27, and L07 fails, because the newest slot
+is another tree. The trial skips what the steps begin with, and takes the root inode from the guest, for the reasons below.
+
 ### What A6 still needs
 
-Looked at again on 2026-12-29, with the [kernel mount](design/Lab-mount.md) of a shared
-volume. Built since then: the inspection of a view, the expected digest from the
-controller's records, and in the probe a fixed umask and the read-back of L06's files.
-Tests compare them with what the probe leaves, with what a client writes over the mount's
-service, and with a node B that rebuilt the volume from its own disk.
+L07 and L08 as whole steps have passed only with fake machines. For a run:
 
-**What the mount's limits block:**
-
-- **The adapter does not ask yet.** Since 2026-12-29 a daemon rebuilds the view of its own replica
-  and tells its digest ([Inspect a replica](design/Lab-mount.md#inspect-a-replica)), without checkpoints.
-  The adapter of the smoke check does not send that request.
+- **`create` for a volume of three nodes.** It makes a volume of one, so its record has no `nodes` and
+  L07 and L08 refuse before they contact anyone. A plan's `max_bytes` begins at 4 MiB, the lab mount's volume has 64 KiB.
+- **What the owner's daemon says.** `replication-serve` does not answer `nfs-status`, from which the adapter takes
+  address, epoch, root inode and running binary. Every step but `preflight` needs that.
 - **L06 does not fit.** L02 to L05 make 25 changes, 26 with the rename that a kernel
   client makes of a removed open file. They take about 26 KiB of the volume, names and records
   included, 8 KiB of it content. L06 removes files
   whose space stays taken: SQLite's two `-shm` files alone have 32 KiB each, and the volume
   has 64 KiB. By its system calls L06 also needs more than the 37 changes that are left. L09 comes after it.
-- **The mount check refuses the mount.** It demands `actimeo=1` and `lookupcache=positive`;
-  two clients of a shared volume need `noac` and `lookupcache=none`. This needs a
-  decision on what a smoke volume is mounted with, not a wider check.
+  L07 always demands the records of L06; only the trial in VMs leaves them out.
+- **A replay of the replicated volume's journal** for L02 to L06: today's reads only a volume without replicas.
+- `replicas-ready` in L01 and `bounded-lag` in L09.
 
-No locks, one client address and no restart block nothing here: L05 needs only the guest's own locks.
-
-**What is missing besides:**
-
-- The daemon: the request that answers for its own replica [is there](design/Lab-mount.md#inspect-a-replica), off by default; it needs the rebuild of B's view above.
-- The adapter: L07 and L08; `create` for a volume of three nodes, since it makes only one
-  of a single node; a replay of the replicated volume's journal, since today's reads only that of a
-  volume without replicas.
+**The mount options are decided:** a smoke volume has one mount, in one guest. So it takes the deployed
+profile (`actimeo=1`, `lookupcache=positive`), as the mount check demands. `noac` and `lookupcache=none` are for two
+clients that change one volume. The trial in VMs ran with the deployed profile.
 
 ## What the daemon says (`daemon_facts`)
 

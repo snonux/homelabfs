@@ -16,13 +16,14 @@ import (
 )
 
 // The expected side of L08 (docs/Live-smoke-tests.md, "The digest of the replicas"): what the
-// controller's own records say a replica must have. L07 will compute it before it asks any
-// replica; until the daemon answers for one, L07 is refused and only tests call this.
+// controller's own records say a replica must have. L07 has the tree before it asks any
+// replica, and both steps compare the answers with its digest (replicas.go).
 
 // maxDatabase is the probe's limit for each SQLite file.
 const maxDatabase = 8 * 4096
 
-// treeSteps are the steps before L07 that leave a directory.
+// treeSteps are the steps before L07 that leave a directory. The adapter always takes all of
+// them; the trial in VMs leaves L06 out, which does not fit in the volume of the lab mount.
 var treeSteps = []string{"L02", "L03", "L04", "L05", "L06"}
 
 // seenFiles is the record of what the client read back of files that no plan determines,
@@ -66,30 +67,36 @@ func validSHA256(text string) bool {
 	return err == nil && len(raw) == 32 && hex.EncodeToString(raw) == text
 }
 
-// expectedDigest is the digest that every replica of the request's volume must have at
-// checkpoint, from the records of create and of the steps alone.
-func expectedDigest(req labrunner.SmokeRequest, checkpoint uint64) (string, error) {
+// expected is what every replica of a volume must have.
+type expected struct {
+	volume fsapi.UUID
+	tree   []treedigest.Object
+}
+
+// expectedOf takes it from the records of create and of steps alone.
+func expectedOf(req labrunner.SmokeRequest, steps []string) (expected, error) {
 	m, err := readMade(req)
 	if err != nil {
-		return "", err
+		return expected{}, err
 	}
 	volume, err := fsapi.ParseUUID(m.VolumeID)
 	if err != nil {
-		return "", err
+		return expected{}, err
 	}
-	tree, err := expectedTree(req)
-	if err != nil {
-		return "", err
-	}
-	return treedigest.Digest(volume, checkpoint, tree)
+	tree, err := expectedTree(req, steps)
+	return expected{volume, tree}, err
 }
 
-// expectedTree needs the record of every step up to L06, each exactly once: the volume was
-// new, so nothing else is in it.
-func expectedTree(req labrunner.SmokeRequest) ([]treedigest.Object, error) {
+func (e expected) digest(checkpoint uint64) (string, error) {
+	return treedigest.Digest(e.volume, checkpoint, e.tree)
+}
+
+// expectedTree needs the record of each of steps exactly once: the volume was new, so nothing
+// else is in it.
+func expectedTree(req labrunner.SmokeRequest, steps []string) ([]treedigest.Object, error) {
 	// A replicated volume starts with this root (normalnode.EmptyBaseline).
 	tree := []treedigest.Object{{Names: []string{""}, Kind: fsapi.Directory, Mode: 0o755}}
-	for _, name := range treeSteps {
+	for _, name := range steps {
 		o, err := recordOf(req, name)
 		if err != nil {
 			return nil, err

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"time"
 
@@ -34,6 +35,8 @@ type authorizedMachine struct {
 	authorizedGuest
 	Owner string `json:"owner"`
 	authorizedOwner
+	// Replicas are the volume's nodes beside the owner, only with live.replica_inspect.
+	Replicas []authorizedReplica `json:"replicas,omitempty"`
 }
 
 // The host keys are fingerprints as ssh-keygen -l shows them.
@@ -51,6 +54,14 @@ type authorizedOwner struct {
 	HostKey string `json:"owner_host_key"`
 }
 
+type authorizedReplica struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+	User    string `json:"user"`
+	HostKey string `json:"host_key"`
+}
+
 // authorizedMachines are the machines of a plan as its record must name them.
 func authorizedMachines(p labrunner.Plan) ([]authorizedMachine, error) {
 	known, err := p.ReadArtifact(p.Live.KnownHosts, 64<<10)
@@ -64,8 +75,12 @@ func authorizedMachines(p labrunner.Plan) ([]authorizedMachine, error) {
 	var all []authorizedMachine
 	for _, v := range p.Live.Volumes {
 		g, o := v.GuestSSH, v.HostSSH
-		all = append(all, authorizedMachine{v.Guest, authorizedGuest{g.Address, g.Port, g.User, fingerprint(keys[g.HostKeyAlias])},
-			v.Owner, authorizedOwner{o.Address, o.Port, o.User, fingerprint(keys[o.HostKeyAlias])}})
+		m := authorizedMachine{v.Guest, authorizedGuest{g.Address, g.Port, g.User, fingerprint(keys[g.HostKeyAlias])},
+			v.Owner, authorizedOwner{o.Address, o.Port, o.User, fingerprint(keys[o.HostKeyAlias])}, nil}
+		for name, e := range otherReplicas(v) {
+			m.Replicas = append(m.Replicas, authorizedReplica{name, e.Address, e.Port, e.User, fingerprint(keys[e.HostKeyAlias])})
+		}
+		all = append(all, m)
 	}
 	return all, nil
 }
@@ -90,7 +105,7 @@ func authorized(p labrunner.Plan) (authorization, error) {
 	if err != nil {
 		return a, refused("%w", err)
 	}
-	if a.Schema != authorizationSchema || a.RunID != p.RunID || a.CandidateSHA256 != candidate(p).SHA256 || !slices.Equal(a.Machines, want) {
+	if a.Schema != authorizationSchema || a.RunID != p.RunID || a.CandidateSHA256 != candidate(p).SHA256 || !reflect.DeepEqual(a.Machines, want) {
 		return a, refused("deployment evidence is about another run, candidate or set of machines")
 	}
 	return a, nil
