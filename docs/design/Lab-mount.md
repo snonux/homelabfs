@@ -144,7 +144,7 @@ The node keeps that word for a retry: one that writes hears of each new cut befo
 | More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
 | Another install before or during the rebuild, no session with A | `ErrNotReady` |
 
-On a node that restarted, its own earlier journals are not read. If a slot needs one, the rebuild is refused.
+On a node that restarted, the rebuild does not use its own earlier journals. If a slot needs one, the rebuild is refused.
 
 ### Room, time and locks
 
@@ -210,7 +210,7 @@ are the slot that was asked for: this node looked at no later one, and a node th
 - 30 s for the rebuild and the digest, instead of the 2 s of other requests. A disk that hangs longer
   than that still holds the one place.
 - A copy that this node may not rest on (in conflict, or once ended before what was confirmed) is an error for
-  every slot.
+  every slot. So is a copy that has no room left.
 - One at a time. A second request gets `busy: ...` at once. A caller that goes away does not end
   the inspection; the stop of the daemon does.
 - An error is a text and never stands beside a digest. While a replica catches up, the answer is an error

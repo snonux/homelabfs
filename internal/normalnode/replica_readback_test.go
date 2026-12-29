@@ -46,6 +46,9 @@ func TestReplicaInstalledBytesBeforePinRelease(t *testing.T) {
 			t.Error("the first credit of a lifetime was for a damaged checkpoint")
 		}
 		b.roles.cfg.Journals = known
+		if _, err := b.partnerPins(ctx, stream, through); err == nil {
+			t.Error("a trim would rest on a readback of before the damage")
+		}
 		later()
 		for range 2 { // no error is forgotten
 			if _, err := b.partnerPins(ctx, stream, through); err == nil {

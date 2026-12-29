@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -40,11 +41,14 @@ const partnerPinDefault = 64 << 20
 // checkpoint of the installed closure covers of each stream.
 type pinEnds []record.SourceCut
 
-// ends reads them, at each step and for each trim. So a checkpoint that a resync installed is
-// read whole before the first frame goes for it, and then again after InstalledRecheck or an
-// error (receiver.InstalledReadback). A node whose journals have no disk that it can look at
+// ends reads them. A checkpoint that a resync installed is read whole; for endsWithin a
+// readback counts that was less than within ago without an error since (receiver.InstalledReadback). A node whose journals have no disk that it can look at
 // has none, so its pins end nowhere.
 func (s *roleState) ends(ctx context.Context, a record.NormalAuthority) (pinEnds, error) {
+	return s.endsWithin(ctx, a, 0)
+}
+
+func (s *roleState) endsWithin(ctx context.Context, a record.NormalAuthority, within time.Duration) (pinEnds, error) {
 	if s.cfg.runs.cuts != nil {
 		return s.cfg.runs.cuts(ctx)
 	}
@@ -52,7 +56,7 @@ func (s *roleState) ends(ctx context.Context, a record.NormalAuthority) (pinEnds
 	if !ok {
 		return nil, nil
 	}
-	return closureCutsWithin(ctx, journals.backend, a, &journals.installed, receiver.InstalledRecheck)
+	return closureCutsWithin(ctx, journals.backend, a, &journals.installed, within)
 }
 
 // covered is the last frame of stream that the checkpoint covers, 0 for none.
@@ -93,7 +97,15 @@ func under(a record.NormalAuthority, stream record.OriginStream) bool {
 //     frames in it (latched): what a launch before released is below that. A first look
 //     that finds the copy empty notes nothing, so a later look pins what the copy then
 //     has. A checkpoint that covers the latched frame frees the copy for good.
+//
+// It is for a trim: the frames go for good, so an installed checkpoint is read whole each time.
 func (r *Replication) partnerPins(ctx context.Context, stream record.OriginStream, last uint64) ([]retention.Pin, error) {
+	return r.partnerPinsWithin(ctx, stream, last, 0)
+}
+
+// partnerPinsWithin is partnerPins for one who deletes nothing (notePin, at each step): a
+// readback less than within ago counts.
+func (r *Replication) partnerPinsWithin(ctx context.Context, stream record.OriginStream, last uint64, within time.Duration) ([]retention.Pin, error) {
 	r.mu.Lock()
 	s, a, hash, local := r.roles, r.authority, r.hash, r.local
 	r.mu.Unlock()
@@ -106,7 +118,7 @@ func (r *Replication) partnerPins(ctx context.Context, stream record.OriginStrea
 	if installed && (local.Node != a.OwnerPartner.Node || stream.Origin != a.Sequencer.Node) {
 		return nil, nil
 	}
-	ends, err := s.ends(ctx, *a)
+	ends, err := s.endsWithin(ctx, *a, within)
 	if err != nil {
 		return nil, fmt.Errorf("the pin of the copy of journal %s: %w", stream.Journal, err)
 	}
@@ -235,7 +247,7 @@ func (r *Replication) pinsCopy(stream record.OriginStream) bool {
 // the receiver, the release and the status. The error is that of a full pin, or of a disk
 // that cannot say what it covers; then the note of before stays, which frees nothing.
 func (r *Replication) notePin(ctx context.Context, stream record.OriginStream, src *segment.OriginSource) error {
-	pins, err := r.partnerPins(ctx, stream, lastOf(src))
+	pins, err := r.partnerPinsWithin(ctx, stream, lastOf(src), receiver.InstalledRecheck)
 	if err != nil {
 		return err
 	}

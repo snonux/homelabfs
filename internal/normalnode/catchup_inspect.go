@@ -160,10 +160,16 @@ func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.Sel
 	return received, durable, nil
 }
 
-// readJournals reads this node's own journal and each copy from frame 1 to its end, and
+// readJournals reads this node's own journals, also those of its earlier starts, and each copy from frame 1 to its end, and
 // returns the ends. The one of at must have exactly that frame.
 func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, at record.NormalRef) (map[record.OriginStream]uint64, error) {
+	if r.unknown != nil {
+		return nil, fmt.Errorf("normalnode: not every earlier journal of this node is known: %w", r.unknown)
+	}
 	sources := map[record.OriginStream]*segment.OriginSource{r.own.Stream(): r.own.OriginSource}
+	for _, j := range r.earlier {
+		sources[j.Stream()] = j.OriginSource
+	}
 	for _, s := range r.receiver.Copies() {
 		src, err := r.receiver.Copy(s)
 		if err != nil {

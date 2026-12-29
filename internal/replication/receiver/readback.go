@@ -10,14 +10,13 @@ import (
 const InstalledRecheck = 10 * time.Minute
 
 // InstalledReadback remembers for one disk which installed checkpoint was read whole last, and
-// when. It is in RAM only. Two things rest on it: that B's copies of the other nodes' frames
-// may go, for the checkpoint has them, and that nothing is left to install.
+// when. It is in RAM only. Two things rest on it: how much of B's copies the node says is
+// pinned, and that nothing is left to install. A trim, which deletes, reads all bytes itself.
 //
 //   - Another checkpoint, another install, an Open and a new lifetime read every byte before
 //     they credit the first frame.
 //   - Damage behind a readback is found by the next one, InstalledRecheck later at most. Until
-//     then the frames that the checkpoint covers count as covered. A trim right behind a
-//     readback has the same gap: no readback says what the disk does afterwards.
+//     then B goes on, but no trim deletes a frame for that checkpoint.
 //   - After any error nothing is remembered, so nothing is credited before a whole readback.
 //
 // The zero value is ready. A nil one remembers nothing.

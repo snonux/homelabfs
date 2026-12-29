@@ -150,8 +150,9 @@ func (w *readbackWorld) installed() {
 
 func (w *readbackWorld) freed() {
 	w.t.Helper()
-	if why, held := pinWhy(w.t, w.b, w.stream, w.through); held {
-		w.t.Fatal(why)
+	pins, err := w.b.partnerPinsWithin(w.t.Context(), w.stream, w.through, receiver.InstalledRecheck) // as notePin does
+	if err != nil || len(pins) != 0 {
+		w.t.Fatal(pins, err)
 	}
 }
 
@@ -205,7 +206,7 @@ func TestThePinAndTheDriverShareAReadback(t *testing.T) {
 	if err := w.drive(); !errors.Is(err, errInjected) {
 		t.Fatal("the driver did not see the damage:", err)
 	}
-	if pins, err := w.b.partnerPins(t.Context(), w.stream, w.through); !errors.Is(err, errInjected) {
+	if pins, err := w.b.partnerPinsWithin(t.Context(), w.stream, w.through, receiver.InstalledRecheck); !errors.Is(err, errInjected) {
 		t.Fatal("the pin credits the damage that the driver saw:", pins, err)
 	}
 	bad = false
@@ -217,6 +218,9 @@ func TestThePinAndTheDriverShareAReadback(t *testing.T) {
 		t.Fatal("the pin counts a readback for too long")
 	}
 	quiet()
+	if got := w.opened(func() { _, _ = pinWhy(t, w.b, w.stream, w.through) }); len(got) == 0 {
+		t.Fatal("a trim rests on a readback of before")
+	}
 	if got := w.opened(w.reopens); len(got) == 0 {
 		t.Fatal("a new round read nothing")
 	}
