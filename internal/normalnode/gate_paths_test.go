@@ -467,5 +467,8 @@ func TestWhoAnswersAClient(t *testing.T) {
 		"no client: this node asks A with a read of its own how far A published": {
 			"replica_frontier.go Replication.askPublished: q.Completion",
 		},
+		"no client: discovery looks at this node's own disk, and nobody calls it yet": {
+			"takeover_discover.go closureDiscoverer.Perform: c.look",
+		},
 	})
 }
