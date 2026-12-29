@@ -789,8 +789,9 @@ func TestTakeoverTellsOfNoGoodMessageAfterTheEnd(t *testing.T) {
 	}
 }
 
-// Bytes that do not decode end a normal session without an event, as before there was a takeover session.
-func TestANormalSessionTellsOfNoBadBytes(t *testing.T) {
+// Bytes that do not decode end a normal session with one event under the peer's name, with takeover sessions and
+// without (SEC07, pr3; until then a normal session told nothing).
+func TestANormalSessionTellsOfBadBytes(t *testing.T) {
 	for _, takeover := range []bool{false, true} {
 		var ev events
 		mine, theirs := normalConfig(t, 2, 3), normalConfig(t, 3, 3)
@@ -803,7 +804,8 @@ func TestANormalSessionTellsOfNoBadBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		<-d.done
-		if got := ev.take(); len(got) != 0 {
+		want := secevent.Event{Reason: secevent.TransportStreamDenied, Cluster: uid(1), Peer: uid(2), PeerIncarnation: uid(12), Direction: uint8(Incoming)}
+		if got := ev.take(); len(got) != 1 || got[0] != want {
 			t.Fatalf("takeover %v: %+v", takeover, got)
 		}
 	}
