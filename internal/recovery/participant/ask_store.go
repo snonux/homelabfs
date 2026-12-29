@@ -6,7 +6,6 @@ package participant
 // no daemon opens one.
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -354,5 +353,3 @@ func (a *askAttempt) last() record.Hash {
 	}
 	return a.hashes[len(a.hashes)-1]
 }
-
-func samePromise(a, b []byte) bool { return len(a) == 0 || len(b) == 0 || bytes.Equal(a, b) }

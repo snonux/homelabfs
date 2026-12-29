@@ -72,6 +72,7 @@ func askLife(t testing.TB) []func(context.Context, *AskStore) error {
 		sync(gate, AskNote{Action: AskAnswered, Response: gateResponse(t, gate)}),
 		prepare(own),
 		sync(own, AskNote{Action: AskExclude}),
+		func(ctx context.Context, s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) },
 		prepare(rights),
 		sync(rights, AskNote{Action: AskSuperseded, Problem: "NEVER(registry-revision)", Floor: RevisionFloor{Node: id(nodeC), Revision: 37}}),
 	}
@@ -99,6 +100,8 @@ func askSays(t testing.TB, s *AskStore) string {
 			fmt.Fprintf(&b, "%d %d %x %d %x %v %v\n", step, node, p.Request.digest(), p.FirstNotYet.UnixNano(), p.Stored.Answer, p.Gone, err)
 		}
 	}
+	promises, err := s.Promises(id(9))
+	fmt.Fprintf(&b, "%x %v\n", promises, err)
 	floor, err := s.Highest(t.Context(), []record.UUID{id(0x30)})
 	fmt.Fprintf(&b, "%+v %v", floor, err)
 	return b.String()
@@ -314,12 +317,11 @@ func TestAskStoreRefuses(t *testing.T) {
 		f(&r)
 		return r
 	}
-	promise := func(epoch uint64, more func(*record.TransitionPromise)) []byte {
-		p, err := record.DecodeTransitionPromise(rights.Closes[0].Promise)
+	promise := func(n int, more func(*record.TransitionPromise)) []byte {
+		p, err := record.DecodeTransitionPromise(rights.Closes[n].Promise)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.Epoch, p.Term = epoch, epoch
 		more(&p)
 		b, err := record.EncodeTransitionPromise(p)
 		if err != nil {
@@ -330,8 +332,13 @@ func TestAskStoreRefuses(t *testing.T) {
 	one := func(b []byte) Request {
 		return edit(rights, func(r *Request) { r.Closes = r.Closes[:1]; r.Closes[0].Promise = b })
 	}
-	none := func(*record.TransitionPromise) {}
+	both := func(more func(*record.TransitionPromise)) []Close {
+		return edit(rights, func(r *Request) { r.Closes[0].Promise, r.Closes[1].Promise = promise(0, more), promise(1, more) }).Closes
+	}
 	answered := AskNote{Action: AskAnswered, Response: gateResponse(t, gate)}
+	later := edit(rights, func(r *Request) {
+		r.Closes[0].Promise = promise(0, func(p *record.TransitionPromise) { p.Exclusions[0].Sequence++ })
+	}).Closes
 	other := edit(gate, func(r *Request) { r.To.Incarnation = id(life2) })
 	conflict := gateResponse(t, gate)
 	conflict.By = launch(nodeC, life2)
@@ -368,9 +375,11 @@ func TestAskStoreRefuses(t *testing.T) {
 		"no closure": {2, func(s *AskStore) error {
 			return s.Prepare(ctx, edit(gate, func(r *Request) { r.Closure = record.UUID{} }))
 		}, ErrInvalid},
-		"other counters": {2, func(s *AskStore) error { return s.Prepare(ctx, one(promise(3, none))) }, ErrInvalid},
+		"other counters": {2, func(s *AskStore) error {
+			return s.StorePromises(ctx, id(9), both(func(p *record.TransitionPromise) { p.Term = 3 }))
+		}, ErrInvalid},
 		"another registry revision": {2, func(s *AskStore) error {
-			return s.Prepare(ctx, one(promise(2, func(p *record.TransitionPromise) { p.RegistryRevision = 2 })))
+			return s.StorePromises(ctx, id(9), both(func(p *record.TransitionPromise) { p.RegistryRevision = 2 }))
 		}, ErrInvalid},
 		"other bytes under a key": {3, func(s *AskStore) error { return s.Prepare(ctx, other) }, ErrOtherRequest},
 		"an answer to another ask": {3, func(s *AskStore) error {
@@ -393,15 +402,22 @@ func TestAskStoreRefuses(t *testing.T) {
 		"a second answer":      {5, func(s *AskStore) error { return s.Sync(ctx, gate.Key, answered) }, ErrInvalid},
 		"gone after an answer": {5, func(s *AskStore) error { return s.Sync(ctx, gate.Key, AskNote{Action: AskExclude}) }, ErrInvalid},
 		"an answer after gone": {7, func(s *AskStore) error { return s.Sync(ctx, key(9, StepGate, nodeB), AskNote{Action: AskAnswered}) }, ErrInvalid},
-		"a second promise": {8, func(s *AskStore) error {
-			r := one(promise(2, func(p *record.TransitionPromise) { p.Exclusions[0].Sequence++ }))
+		"a second promise": {9, func(s *AskStore) error {
+			r := one(promise(0, func(p *record.TransitionPromise) { p.Exclusions[0].Sequence++ }))
 			r.Key.Code = StepPromise
 			return s.Prepare(ctx, r)
 		}, ErrInvalid},
-		"an ask after the end": {9, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
-		"a load after the end": {9, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
-		"a second end":         {9, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
-		"an end that is none":  {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
+		"an ask before its promise is stored": {7, func(s *AskStore) error { return s.Prepare(ctx, rights) }, ErrInvalid},
+		"other promises":                      {8, func(s *AskStore) error { return s.StorePromises(ctx, id(9), later) }, ErrOtherRequest},
+		"promises before D2":                  {1, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrInvalid},
+		"no promises":                         {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), nil) }, ErrInvalid},
+		"a promise for one predecessor only":  {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes[:1]) }, ErrInvalid},
+		"promises of another attempt":         {0, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrNoAsk},
+		"promises after the end":              {10, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrAttemptOver},
+		"an ask after the end":                {10, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
+		"a load after the end":                {10, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
+		"a second end":                        {10, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
+		"an end that is none":                 {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
 	} {
 		disk := newDisk(t, 1, vfs.Lose)
 		s := openAsks(t, disk, controller)
@@ -425,7 +441,7 @@ func TestAskStoreRefuses(t *testing.T) {
 func TestAskStoreTakesARepeat(t *testing.T) {
 	disk, life := newDisk(t, 1, vfs.Lose), askLife(t)
 	s := openAsks(t, disk, controller)
-	for i, call := range life[:8] {
+	for i, call := range life[:9] {
 		if err := call(t.Context(), s); err != nil {
 			t.Fatal(i, err)
 		}
@@ -621,13 +637,17 @@ func TestAskRecordBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	promises, err := encodeAsk(askRecord{Cluster: cluster, Attempt: id(9), Ordinal: 8, Previous: record.Hash{1}, Kind: askPromises, Promises: rightsRequest(t).Closes})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "4846534e41534b00" + "00010000" + "00000000"
 	if got := hex.EncodeToString(b[:16]); got != want {
 		t.Fatal(got)
 	}
-	for i, x := range [][]byte{first, b} {
+	for i, x := range [][]byte{first, b, promises} {
 		sum := sha256.Sum256(x)
-		if got := hex.EncodeToString(sum[:8]); got != []string{"da01087c76996fa6", "ba784b5001f65fed"}[i] {
+		if got := hex.EncodeToString(sum[:8]); got != []string{"da01087c76996fa6", "ba784b5001f65fed", "f5c3248f9edb4192"}[i] {
 			t.Errorf("%d: %s, %d bytes", i, got, len(x))
 		}
 		again, err := decodeAsk(x)

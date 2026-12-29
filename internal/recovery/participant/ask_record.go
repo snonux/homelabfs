@@ -34,6 +34,7 @@ const (
 	askAnswer                      // the first answer under a key
 	askGone                        // the launch that was asked is over
 	askEnd                         // the whole attempt ended, or holds for good
+	askPromises                    // the exact bytes of every promise, before the INTENT of C1
 )
 
 // AskFound is what D1 found, synced before D2 reserves anything. Activations are the revisions of
@@ -63,8 +64,8 @@ type AskEnd struct {
 	At       time.Time
 }
 
-// askRecord is one file. Only the fields of its kind are set. Step and Node are the key of all but
-// the first two kinds.
+// askRecord is one file. Only the fields of its kind are set. Step and Node are the key of the kinds
+// about one request, and of an end.
 type askRecord struct {
 	Cluster, Attempt record.UUID
 	Ordinal          uint64
@@ -75,6 +76,7 @@ type askRecord struct {
 	Step             uint16
 	Node             record.UUID
 	Request          Request
+	Promises         []Close
 	At               time.Time
 	Response         Response
 	End              AskEnd
@@ -84,6 +86,9 @@ func (r askRecord) key() transition.Key {
 	return transition.Key{Attempt: r.Attempt, Code: r.Step, Instance: r.Node}
 }
 
+// keyed: the kind is about the ask of one step at one node.
+func (k askKind) keyed() bool { return k >= askIntent && k <= askEnd }
+
 func encodeAsk(r askRecord) ([]byte, error) {
 	if err := r.check(); err != nil {
 		return nil, err
@@ -91,7 +96,7 @@ func encodeAsk(r askRecord) ([]byte, error) {
 	be := binary.BigEndian
 	b := append(append([]byte(nil), r.Cluster[:]...), r.Attempt[:]...)
 	b = append(append(be.AppendUint64(b, r.Ordinal), r.Previous[:]...), byte(r.Kind))
-	if r.Kind > askReserved {
+	if r.Kind.keyed() {
 		b = append(be.AppendUint16(b, r.Step), r.Node[:]...)
 	}
 	switch r.Kind {
@@ -107,6 +112,8 @@ func encodeAsk(r askRecord) ([]byte, error) {
 		b = appendBytes(appendLaunch(b, r.Response.By), r.Response.Answer)
 	case askEnd:
 		b = r.End.append(b)
+	case askPromises:
+		b = appendCloses(b, r.Promises)
 	}
 	return seal(askMagic, b)
 }
@@ -128,8 +135,12 @@ func (f AskFound) append(b []byte) []byte {
 // appendTo writes what the key of the record and its cluster do not say already.
 func (r Request) appendTo(b []byte) []byte {
 	b = append(append(appendLaunch(b, r.To), byte(r.Trigger)), r.Closure[:]...)
-	b = binary.BigEndian.AppendUint32(b, uint32(len(r.Closes)))
-	for _, c := range r.Closes {
+	return appendCloses(b, r.Closes)
+}
+
+func appendCloses(b []byte, closes []Close) []byte {
+	b = binary.BigEndian.AppendUint32(b, uint32(len(closes)))
+	for _, c := range closes {
 		b = appendBytes(append(b, c.Predecessor[:]...), c.Promise)
 	}
 	return b
@@ -146,7 +157,7 @@ func decodeAsk(b []byte) (askRecord, error) { return decode(askMagic, b, readAsk
 
 func readAsk(r *reader) askRecord {
 	a := askRecord{Cluster: r.uuid(), Attempt: r.uuid(), Ordinal: r.u64(), Previous: r.hash(), Kind: askKind(r.u8())}
-	if a.Kind > askReserved {
+	if a.Kind.keyed() {
 		a.Step, a.Node = r.u16(), r.uuid()
 	}
 	switch a.Kind {
@@ -155,10 +166,7 @@ func readAsk(r *reader) askRecord {
 	case askReserved:
 		a.Reserved = AskReserved{Epoch: r.u64(), Term: r.u64(), Revision: r.u64()}
 	case askIntent:
-		a.Request = Request{Cluster: a.Cluster, Key: a.key(), To: r.launch(), Trigger: transition.Trigger(r.u8()), Closure: r.uuid()}
-		for range r.count(36) {
-			a.Request.Closes = append(a.Request.Closes, Close{Predecessor: r.hash(), Promise: r.bytes()})
-		}
+		a.Request = Request{Cluster: a.Cluster, Key: a.key(), To: r.launch(), Trigger: transition.Trigger(r.u8()), Closure: r.uuid(), Closes: r.closes()}
 	case askNotYet:
 		a.At = r.time()
 	case askAnswer:
@@ -166,8 +174,17 @@ func readAsk(r *reader) askRecord {
 	case askEnd:
 		a.End = AskEnd{Step: a.Step, Node: a.Node, Action: AskAction(r.u8()), Response: Response{By: r.launch(), Answer: r.bytes()},
 			Floor: RevisionFloor{Node: r.uuid(), Revision: r.u64()}, Problem: string(r.bytes()), At: r.time()}
+	case askPromises:
+		a.Promises = r.closes()
 	}
 	return a
+}
+
+func (r *reader) closes() (out []Close) {
+	for range r.count(36) {
+		out = append(out, Close{Predecessor: r.hash(), Promise: r.bytes()})
+	}
+	return out
 }
 
 func (r *reader) time() time.Time { return time.Unix(0, int64(r.u64())) }
@@ -189,9 +206,9 @@ func (r askRecord) check() error {
 	switch {
 	case !r.Cluster.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || (r.Ordinal == 1) != (r.Previous == record.Hash{}):
 		return corrupt("ask identity")
-	case r.Kind < askFound || r.Kind > askEnd || (r.Ordinal == 1) != (r.Kind == askFound):
+	case r.Kind < askFound || r.Kind > askPromises || (r.Ordinal == 1) != (r.Kind == askFound):
 		return corrupt("ask kind")
-	case r.Kind > askReserved && (!isStep(r.Step) || !r.Node.Valid()) && !r.ofNoReply():
+	case r.Kind.keyed() && (!isStep(r.Step) || !r.Node.Valid()) && !r.ofNoReply():
 		return corrupt("ask key")
 	}
 	switch r.Kind {
@@ -215,6 +232,10 @@ func (r askRecord) check() error {
 		}
 	case askEnd:
 		return r.checkEnd()
+	case askPromises:
+		if checkCloses(r.Promises, r.Attempt, true) != nil {
+			return corrupt("ask promises")
+		}
 	}
 	return nil
 }

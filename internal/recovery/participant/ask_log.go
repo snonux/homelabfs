@@ -40,13 +40,13 @@ type askAttempt struct {
 	found    AskFound
 	reserved *AskReserved
 	asks     map[transition.Key]*askKey
-	promises map[record.Hash][]byte // the one promise of each predecessor
+	promises []Close                // one for each predecessor, before C1
 	stops    []record.UUID          // the nodes with a request for D3
 	end      *AskEnd
 }
 
 func newAskAttempt() *askAttempt {
-	return &askAttempt{asks: map[transition.Key]*askKey{}, promises: map[record.Hash][]byte{}}
+	return &askAttempt{asks: map[transition.Key]*askKey{}}
 }
 
 var _ AskLog = (*AskStore)(nil)
@@ -70,6 +70,8 @@ func (a *askAttempt) allows(r askRecord) error {
 		return nil // of no reply
 	case r.Kind > askReserved && a.reserved == nil:
 		return bad("an ask before D2")
+	case r.Kind == askPromises:
+		return a.allowsPromises(r.Promises)
 	case r.Kind == askIntent && k != nil:
 		return bad("a second request under one key")
 	case r.Kind == askIntent:
@@ -104,19 +106,28 @@ func (a *askAttempt) allowsIntent(r Request) error {
 		if !slices.Contains(a.found.Predecessors, c.Predecessor) {
 			return bad("a predecessor that is not of the attempt")
 		}
-		if !samePromise(a.promises[c.Predecessor], c.Promise) {
-			return bad("other bytes for a promise that was stored before")
+		if hasPromise(r.Key.Code) && !slices.ContainsFunc(a.promises, func(p Close) bool { return sameClose(p, c) }) {
+			return bad("a promise whose bytes were not stored first")
 		}
-		if len(c.Promise) == 0 {
-			continue
-		}
-		p, err := record.DecodeTransitionPromise(c.Promise)
-		if err != nil {
-			return err
-		}
-		if p.Epoch != a.reserved.Epoch || p.Term != a.reserved.Term || p.RegistryRevision != a.found.Revision {
-			return bad("a promise with other counters than were reserved, or another registry revision")
-		}
+	}
+	return nil
+}
+
+// allowsPromises: they are written once, whole, and are what D1 and D2 make them.
+func (a *askAttempt) allowsPromises(promises []Close) error {
+	bad := func(what string) error { return fmt.Errorf("%w: promises %s", ErrInvalid, what) }
+	if a.promises != nil {
+		return bad("beside those that were stored first")
+	}
+	if !slices.EqualFunc(promises, a.found.Predecessors, func(c Close, h record.Hash) bool { return c.Predecessor == h }) {
+		return bad("for other predecessors than the attempt has")
+	}
+	p, err := record.DecodeTransitionPromise(promises[0].Promise) // the others have the same counters
+	if err != nil {
+		return err
+	}
+	if p.Epoch != a.reserved.Epoch || p.Term != a.reserved.Term || p.RegistryRevision != a.found.Revision {
+		return bad("with other counters than were reserved, or another registry revision")
 	}
 	return nil
 }
@@ -142,11 +153,8 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 		if r.Step == StepGate {
 			a.stops = append(a.stops, r.Node)
 		}
-		for _, c := range r.Request.Closes {
-			if len(c.Promise) != 0 {
-				a.promises[c.Predecessor] = c.Promise
-			}
-		}
+	case askPromises:
+		a.promises = r.Promises
 	case askNotYet:
 		k.notYet = r.At
 	case askAnswer:
@@ -212,6 +220,44 @@ func (s *AskStore) Reserved(ctx context.Context, attempt record.UUID, v AskReser
 		return nil
 	}
 	return s.append(ctx, askRecord{Attempt: attempt, Kind: askReserved, Reserved: v})
+}
+
+// StorePromises syncs the exact bytes of every promise of an attempt, before the INTENT of C1. They are written
+// once. If the log has some, nothing is written, and other ones are ErrOtherRequest: what is sent is what Promises gives.
+func (s *AskStore) StorePromises(ctx context.Context, attempt record.UUID, promises []Close) error {
+	r, err := Request{Closes: promises}.own()
+	if len(promises) == 0 || err != nil {
+		return errors.Join(fmt.Errorf("%w: promises", ErrInvalid), err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil {
+		return err
+	}
+	if a.promises != nil {
+		if !slices.EqualFunc(a.promises, r.Closes, sameClose) {
+			return ErrOtherRequest
+		}
+		return nil
+	}
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askPromises, Promises: r.Closes})
+}
+
+func sameClose(a, b Close) bool {
+	return a.Predecessor == b.Predecessor && bytes.Equal(a.Promise, b.Promise)
+}
+
+// Promises gives the stored bytes, none before StorePromises.
+func (s *AskStore) Promises(attempt record.UUID) ([]Close, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil || a.promises == nil {
+		return nil, err
+	}
+	r, err := Request{Closes: a.promises}.own()
+	return r.Closes, err
 }
 
 // Prepare syncs a request before its first send. If the key has one already it has to be the same,
