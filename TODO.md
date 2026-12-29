@@ -138,7 +138,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/rc5.md)
 
 - State: Conditions 1 and 2 of five are met, and D3 of `6m5` (cuts in the first starts with trim) in a VM on 2026-12-27; the key stays off.
-- Next: In the cloud: `noteSeal` can name too high a slot for a SEAL before the mark (examine, test, cure); `TestLoopCutTrimmed` no longer gets its cuts into a start. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+- Next: Nothing left in the cloud. On f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
 
 ### cl5: Repair tool `journal-repair-tail`
 
