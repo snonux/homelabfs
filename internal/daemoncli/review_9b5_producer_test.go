@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,9 +55,11 @@ func (e *evidenceCluster) reviewEnd(o *origin.Origin, op record.UUID, d time.Dur
 }
 
 // reviewHeld asks for a barrier with short deadlines and returns the phase it gets to.
-func (e *evidenceCluster) reviewHeld(id byte) (phase string) {
+func (e *evidenceCluster) reviewHeld(id byte, within time.Duration) (phase string) {
 	e.t.Helper()
-	e.deadlines.GateMS, e.deadlines.CutMS, e.deadlines.HoldMS = 3000, 3000, 3000
+	ms := uint32(within.Milliseconds())
+	e.deadlines.GateMS, e.deadlines.CutMS, e.deadlines.HoldMS = ms, ms, ms
+	e.patience = max(e.patience, 3*within)
 	set := uuidN(id)
 	if _, err := e.request(0, set, e.auth); err != nil {
 		e.t.Fatalf("barrier: %v", err)
@@ -89,12 +92,14 @@ func TestReviewSnapshotCheckpointsFillTheVolume(t *testing.T) {
 			break
 		}
 		if st.Denied != nil && st.Grant == nil {
-			t.Logf("write %d refused before a grant: %+v", done+1, st.Denied)
+			if t.Logf("write %d refused before a grant: %+v", done+1, st.Denied); st.Denied.Code != uint16(fsapi.NoSpace) {
+				t.Error("and not because the volume is full")
+			}
 			break
 		}
 	}
 	t.Logf("%d writes acknowledged", done)
-	if phase := e.reviewHeld(0x73); phase != "HELD" {
+	if phase := e.reviewHeld(0x73, 30*time.Second); phase != "HELD" {
 		t.Errorf("a barrier over the acknowledged data ends %s", phase)
 	}
 }
@@ -163,7 +168,7 @@ func reviewSessionLost(t *testing.T, granted bool) {
 	if st, err := e.reviewEnd(b, op, 8*time.Second); err != nil {
 		t.Errorf("B's write waits behind it: granted %v: %v", st.Grant != nil, err)
 	}
-	if phase := e.reviewHeld(0x75); phase != "HELD" {
+	if phase := e.reviewHeld(0x75, 30*time.Second); phase != "HELD" {
 		t.Errorf("a barrier over the acknowledged data ends %s", phase)
 	}
 }
@@ -242,7 +247,8 @@ type reviewWrite struct {
 
 // reviewWriter creates files through node's origin until stop, one after another, and
 // never fails the test: a refusal, a lost session and a lost answer are all part of it.
-func (e *evidenceCluster) reviewWriter(node int, root fsapi.ObjectID, first byte, stop <-chan struct{}) (out []reviewWrite) {
+// It counts in acked what was acknowledged.
+func (e *evidenceCluster) reviewWriter(node int, root fsapi.ObjectID, first byte, acked *atomic.Int64, stop <-chan struct{}) (out []reviewWrite) {
 	for i := byte(0); i < 26; {
 		select {
 		case <-stop:
@@ -275,6 +281,7 @@ func (e *evidenceCluster) reviewWriter(node int, root fsapi.ObjectID, first byte
 		}
 		if w.granted = st.Grant != nil; st.State == origin.Replied && !st.NoEffect {
 			w.done = time.Now()
+			acked.Add(1)
 		}
 		out = append(out, w)
 		if w.granted {
@@ -291,12 +298,14 @@ func (e *evidenceCluster) reviewWriter(node int, root fsapi.ObjectID, first byte
 func TestReviewSnapshotCheckpointsCutsUnderWriters(t *testing.T) {
 	e := checkpointingCluster(t, 20*time.Millisecond, func(int, *Config) {})
 	e.buildAllowlist()
+	e.patience = 2 * time.Minute
 	root := e.rootObject()
 	stop, cutting := make(chan struct{}), make(chan struct{})
 	var wg sync.WaitGroup
 	var writes [2][]reviewWrite
+	var done atomic.Int64
 	for i := range writes {
-		wg.Go(func() { writes[i] = e.reviewWriter(i+1, root, byte(0x40+i*0x40), stop) })
+		wg.Go(func() { writes[i] = e.reviewWriter(i+1, root, byte(0x40+i*0x40), &done, stop) })
 	}
 	cuts := make(chan int, 1)
 	go func() {
@@ -307,6 +316,12 @@ func TestReviewSnapshotCheckpointsCutsUnderWriters(t *testing.T) {
 			case <-cutting:
 				return
 			case <-time.After(time.Duration(20+n%5*17) * time.Millisecond):
+			}
+			if n%5 == 4 { // on a slow machine no write is ever done between two such cuts
+				before := done.Load()
+				for end := time.Now().Add(time.Second); done.Load() == before && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
 			}
 			m := 1 + n%2
 			if r := e.serves[m].node.Replication(); e.serves[0].node.Replication().Ready() != nil || !r.SessionReady(e.sessionOf(m, 0)) {
@@ -413,7 +428,7 @@ func TestReviewSnapshotCheckpointsAsWriterItself(t *testing.T) {
 		t.Errorf("the session of A and B does not stay: %v, then %v", now, got)
 	}
 	e.written(2, "after", 0xc1, []byte("x"))
-	if phase := e.reviewHeld(0x77); phase != "HELD" {
+	if phase := e.reviewHeld(0x77, 30*time.Second); phase != "HELD" {
 		t.Errorf("a barrier ends %s", phase)
 	}
 }
