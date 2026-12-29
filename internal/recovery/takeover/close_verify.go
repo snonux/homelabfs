@@ -1,10 +1,11 @@
 package takeover
 
-// C4 (task ad5, T19; docs/spec/Takeover/13-building-the-messages.md, "T19, the close"): every launch
+// C4 (task ad5, T19; docs/spec/Takeover/18-building-the-controller.md, "T19, the close"): every launch
 // that had anything under the old authority is closed in one of two ways, by its own answers or by an
 // exclusion that covers all of it. How a launch is excluded is C3, which stands behind Exclusion.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -33,7 +34,8 @@ type Exclusion struct {
 	// before the first command is in none of them. What it cannot tell is an error, and C4 waits.
 	Domains func(context.Context, record.NormalAuthority) ([]fence.Domain, error)
 	// Proofs are what C3 got for the attempt, each for a request whose bytes this attempt stored: the
-	// answers of views, and attestations.
+	// answers of views, and attestations. A reply closes a view and nothing else: a right is closed by the C2 of
+	// its launch or by an attestation, so C4 drops a reply that says a right is closed.
 	Proofs func(ctx context.Context, attempt record.UUID) ([]fence.Reply, []fence.Attestation, error)
 	// Verifier looks at each attestation again. C4 takes none that it refuses.
 	Verifier fence.Verifier
@@ -104,14 +106,36 @@ func (a *Attempt) closed(ctx context.Context, log fence.CompletionLog) (fence.St
 	if err != nil {
 		return fence.Status{}, err
 	}
+	replies = slices.DeleteFunc(slices.Clone(replies), func(r fence.Reply) bool {
+		return r.Answer == fence.AnswerClosed && r.Domain.Kind != fence.View
+	})
+	replies, err = promised(append(own, replies...), promises)
+	if err != nil {
+		return fence.Status{}, err
+	}
 	c, err := fence.NewCloser(fence.CloserConfig{Promises: promises, Inventory: inventory, Log: log, Verifier: x.Verifier})
 	if err != nil {
 		return fence.Status{}, err
 	}
-	if err := feed(ctx, c, inventory, append(own, replies...), proofs); err != nil {
+	if err := feed(ctx, c, inventory, replies, proofs); err != nil {
 		return fence.Status{}, err
 	}
 	return c.Status(), nil
+}
+
+// promised are the replies without those that close something under other bytes than the promise of the
+// attempt. Such a one is no answer, and it must not stand before an exclusion of its launch.
+func promised(replies []fence.Reply, promises []record.TransitionPromise) (out []fence.Reply, err error) {
+	for _, p := range promises {
+		sent, bad := record.EncodeTransitionPromise(p)
+		err = errors.Join(err, bad)
+		for _, r := range replies {
+			if r.Domain.Predecessor == p.PredecessorAuthority && (r.Answer != fence.AnswerClosed || bytes.Equal(r.Promise, sent)) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, err
 }
 
 // feed gives the Closer what closes a launch as a whole. Half of the answers of a launch and an exclusion

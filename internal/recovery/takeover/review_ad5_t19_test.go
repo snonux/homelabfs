@@ -139,9 +139,9 @@ func TestReviewAd5T19ALaterLaunchOfA(t *testing.T) {
 	}
 }
 
-// Finding 4. What is only for views closes the rights of A too: replies that C3 brings for the gate and the choice of A, with the
-// promise of the attempt, are complete without any attestation.
-func TestReviewAd5T19ARightOfAIsClosedByAReplyOfC3(t *testing.T) {
+// Finding 4. A reply that C3 brings closes a view and nothing else: one for the gate and the choice of A, with the
+// promise of the attempt, is dropped, and C4 waits for the attestation. A refusal still counts, whatever it is about.
+func TestReviewAd5T19AReplyOfC3ClosesNoRightOfA(t *testing.T) {
 	w, b := fenced(t)
 	b.proofs = nil
 	s := w.atC()
@@ -151,13 +151,17 @@ func TestReviewAd5T19ARightOfAIsClosedByAReplyOfC3(t *testing.T) {
 			b.replies = append(b.replies, fence.Reply{Domain: k, Answer: fence.AnswerClosed, Promise: w.sent(a.ID())[0]})
 		}
 	}
-	if got := s.waits(a); got != atC4 {
-		t.Fatalf("cured? %s", got)
+	if got := s.waits(a); got != waitsFor(nodeA) || len(b.replies) == 0 {
+		t.Fatalf("%s with %d replies", got, len(b.replies))
 	}
-	for k, c := range s.closedBy(t, a) {
-		if c.Method != fence.Cooperative {
-			t.Fatalf("%s: %+v", k, c)
+	for k := range s.closedBy(t, a) {
+		if k.Launch == launch(nodeA, lifeA) {
+			t.Fatalf("%s is closed", k)
 		}
+	}
+	b.replies[0].Answer = fence.AnswerConflict
+	if got := s.run(a); got != "QUARANTINED(conflict-at-C3)" {
+		t.Fatal(got)
 	}
 }
 
@@ -208,26 +212,31 @@ func TestReviewAd5T19AnOldDamagedLogIsFoundBeforeTheStop(t *testing.T) {
 	}
 }
 
-// Finding 6. One view of B answers with another promise, and an exclusion covers all of B. C4 takes the answers as a whole launch, so
-// it closes a part by them and never looks at the exclusion.
-func TestReviewAd5T19AWrongAnswerHidesTheExclusion(t *testing.T) {
+// Finding 6. One view of B answers with another promise, and an exclusion covers all of B. The answer is none, so the
+// exclusion closes the launch as a whole.
+func TestReviewAd5T19AWrongAnswerHidesNoExclusion(t *testing.T) {
 	w, b := fenced(t)
 	b.domains = []fence.Domain{{Key: fence.Key{Kind: fence.View, Launch: launch(nodeB, lifeB), View: id(50), Predecessor: w.hash}}}
 	b.replies = []fence.Reply{{Domain: b.domains[0].Key, Answer: fence.AnswerClosed, Promise: []byte("of another attempt")}}
-	b.proofs = append(b.proofs, proof(launch(nodeB, lifeB), 2, id(50)))
 	s := w.atC()
 	a := s.start(w.command())
 	if got := s.waits(a); got != waitsFor(nodeB) {
-		t.Fatalf("cured? %s", got)
+		t.Fatal("without the exclusion:", got)
+	}
+	b.proofs = append(b.proofs, proof(launch(nodeB, lifeB), 2, id(50)))
+	if got := s.run(a); got != atC4 {
+		t.Fatal(got)
 	}
 	n := 0
-	for k := range s.closedBy(t, a) {
+	for k, c := range s.closedBy(t, a) {
 		if k.Launch == launch(nodeB, lifeB) {
-			n++
+			if n++; c.Method != fence.Fenced {
+				t.Errorf("%s: %+v", k, c)
+			}
 		}
 	}
-	if n != 2 {
-		t.Fatalf("cured? %d of 3 domains of B are closed", n)
+	if n != 3 {
+		t.Fatalf("%d of 3 domains of B are closed", n)
 	}
 }
 
