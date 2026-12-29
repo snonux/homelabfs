@@ -5,7 +5,7 @@
 //
 //	workstation: make, parts, judge
 //	guest:       prepare, seed, start, incarnation, install, wait, stage, reach,
-//	             signal, end, end-all, inspect, etcd-check
+//	             signal, end, end-all, inspect, etcd-check, refuse, probe
 //	             and, under start's supervisor: supervise, observe, etcd, echo, stream
 //
 // Exit status: judge 0 every part held, 1 one failed, 4 one is inconclusive or
@@ -28,12 +28,12 @@ import (
 )
 
 type options struct {
-	root, part, name, run, out, homelabfs, want, incarnationA, incarnationB string
-	a, b, peer, number                                                      int
-	frames                                                                  uint64
-	within                                                                  time.Duration
-	no                                                                      bool
-	args                                                                    []string
+	root, part, name, build, run, out, homelabfs, want, incarnationA, incarnationB string
+	a, b, peer, number                                                             int
+	frames                                                                         uint64
+	within                                                                         time.Duration
+	no                                                                             bool
+	args                                                                           []string
 }
 
 type command func(context.Context, nativesuite.Guest, options) error
@@ -54,7 +54,7 @@ var guestCommands = map[string]command{
 	"start":       start,
 	"incarnation": incarnation,
 	"install": func(_ context.Context, g nativesuite.Guest, o options) error {
-		return answered(g.Install(o.part, o.a, o.b, o.incarnationA, o.incarnationB))
+		return answered(g.Install(o.part, o.build, o.a, o.b, o.incarnationA, o.incarnationB))
 	},
 	"wait":  wait,
 	"stage": func(_ context.Context, g nativesuite.Guest, o options) error { return g.Stage(o.part, o.name) },
@@ -68,6 +68,10 @@ var guestCommands = map[string]command{
 	"end-all":    func(_ context.Context, g nativesuite.Guest, _ options) error { return answered(g.EndAll()) },
 	"inspect":    inspect,
 	"etcd-check": etcdCheck,
+	"refuse":     refuse,
+	"probe": func(ctx context.Context, g nativesuite.Guest, o options) error {
+		return answered(g.Probe(ctx, o.part, o.peer, o.incarnationA))
+	},
 	"supervise": func(_ context.Context, g nativesuite.Guest, o options) error {
 		return g.Supervise(o.part, o.name, o.args)
 	},
@@ -119,6 +123,7 @@ func parse(name string, args []string) (options, error) {
 	f.StringVar(&o.root, "root", "", "the run's directory in the guest")
 	f.StringVar(&o.part, "part", "", "part of the suite")
 	f.StringVar(&o.name, "name", "", "process or stage")
+	f.StringVar(&o.build, "build", "", "old or new, in the part upgrade only")
 	f.StringVar(&o.run, "run", "", "run name")
 	f.StringVar(&o.out, "out", "", "new private folder")
 	f.StringVar(&o.homelabfs, "homelabfs", "", "the daemon for this machine")
@@ -187,7 +192,7 @@ func start(_ context.Context, g nativesuite.Guest, o options) error {
 	}
 	switch o.name {
 	case "daemon":
-		return answered(g.StartDaemon(o.part))
+		return answered(g.StartDaemon(o.part, o.build))
 	case "etcd", "echo":
 		return answered(g.Start(nativesuite.Services, o.name, []string{self, o.name, "-root", g.Root}))
 	case "stream":
@@ -222,6 +227,14 @@ func inspect(ctx context.Context, g nativesuite.Guest, o options) error {
 		return err
 	}
 	return show(held)
+}
+
+func refuse(ctx context.Context, g nativesuite.Guest, o options) error {
+	r, err := g.Refuse(ctx, o.part)
+	if err != nil {
+		return err
+	}
+	return show(r)
 }
 
 func etcdCheck(ctx context.Context, g nativesuite.Guest, o options) error {

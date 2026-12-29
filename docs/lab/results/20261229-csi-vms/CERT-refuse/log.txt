@@ -1,0 +1,35 @@
+19:00:13 wrong: the CA of rwo-a for rwo-b
+19:01:06 seen: the driver does not start: "server CA already used by another volume"
+19:01:22 seen: the driver does not start: "server CA already used by another volume"
+19:01:24 seen: the running pod keeps its mounts
+19:01:24 wrong: the same CA key in a new certificate
+19:02:11 seen: the driver does not start: "server CA already used by another volume"
+19:02:28 seen: the driver does not start: "server CA already used by another volume"
+19:02:29 seen: the running pod keeps its mounts
+19:02:29 wrong: a certificate for csi-w0
+19:03:23 seen: the driver does not start: "the certificate is not worker csi-w1's"
+19:03:40 seen: the driver does not start: "the certificate is not worker csi-w1's"
+19:03:41 seen: the running pod keeps its mounts
+19:03:41 wrong: an expired certificate
+19:04:37 seen: the driver does not start: "is not valid now"
+19:04:54 seen: the driver does not start: "is not valid now"
+19:04:56 seen: the running pod keeps its mounts
+19:04:56 wrong: an unknown CA for the host
+19:05:53 seen: an unknown CA for the host: Unavailable host-unreachable for rwo-b ({('Unavailable', 'host-unreachable'): 3})
+19:05:54 seen: an unknown CA for the host: no container of cert-b ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:05:55 seen: no claim and no mount of rwo-b
+19:06:16 seen: rwo-a still works
+19:06:27 wrong: the right name from a foreign CA
+19:07:20 seen: the right name from a foreign CA: Unavailable host-unreachable for rwo-b ({('Unavailable', 'host-unreachable'): 3})
+19:07:20 seen: the host logged hostapi-handshake-failed
+19:07:20 seen: the right name from a foreign CA: no container of cert-b ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:07:22 seen: no claim and no mount of rwo-b
+19:07:42 seen: rwo-a still works
+19:08:32 seen: after all wrong sets: the same stage, publications and mounts (s=14 g=[16] 2 mounts)
+19:08:35 seen: after all wrong sets: no write failed (961 confirmed)
+19:08:37 seen: after all wrong sets: the container was started 1 times (1)
+19:08:55 with the right set back rwo-b works
+19:09:31 seen: afterwards nothing is left
+19:09:31 seen: every claim of rwo-a was free before the next (3 revisions)
+19:09:31 seen: every claim of rwo-b was free before the next (3 revisions)
+19:09:31 PASS CERT-refuse

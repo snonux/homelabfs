@@ -261,9 +261,9 @@ Left:
 
 - **Subtree views:** a [design only](CSI-views.md#subtree-views-design-only). The front end
   confines them, but nothing resolves the path at `Stage` or records which directory it was.
-- Multi-worker ROX lab validation.
+- ROX from several workers in the lab; [in VMs](../lab/results/20261229-csi-vms/about.txt) it passed with two.
 - **Certificates.** Issuance and [renewal](CSI-deployment.md#renewing-certificates)
-  remain manual. End-to-end verification across workers is open.
+  remain manual. Both were done for two workers in VMs, in the same run.
 - One daemon for several volumes is not needed for any of this, and not planned.
 
 ### Mount options
@@ -514,7 +514,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
 | K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then stage and publish are `UNAVAILABLE`; unpublish and unstage work by a normal unmount, because the supervisor has a [host API of its own](CSI-supervisor.md#the-host-api-while-it-refuses). Without usable records it has none, and pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
 | K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
-| K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
+| K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. That look needs `guest_vm`, which is refused until `qc5` releases it; until then the volume stays blocked for every worker (`other-stage`, `claim-held`). The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
 | K03 repeated, interrupted or stale calls | — | [Generation rules](#generation-scoped-idempotent-publish-and-unpublish-k03) |
 | K04 NFS mount removed, or daemon stopped | Mount gone: an ordinary directory lies underneath. Daemon paused or hanging: the mount stays and I/O waits. Daemon gone: K01, I/O fails | [Identity check](#steps-of-nodestagevolume) before each stage and publish and on the target; mismatch refuses (`mount-gone`, `stacked-mounts`). The way back is a normal unpublish of every pod, unstage and stage. A bind mount keeps the NFS mount alive even if the staging path is unmounted. Matches gate G10 |
@@ -522,6 +522,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 
 K01–K05 run on hosts only on isolated infrastructure under a reviewed plan
 ([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)), not in the native three-guest matrix.
+With kubelets, two workers and a guest's power cut all of them [passed in VMs](../lab/results/20261229-csi-vms/about.txt) ([plan](../design/Canary-plan/10-csi-cases.md)).
 Off the lab, `tools/integration/csi-nfs.sh` runs all but the guest's reboot on one machine ([how](../Test-automation.md#local-nfs-runs-task-665)). It does not show: a cut link between worker and host (K02 kills the processes instead), a retry window that a driver restart does not renew, and a wait on a *hard* mount, except with `HFS_CSI_HARD=1` in a VM.
 
 ## Decisions
@@ -543,7 +544,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 ## Open
 
-- Subtree views (D8) and multi-worker lab validation ([views](CSI-views.md#open)).
+- Subtree views (D8), and several workers in the lab ([views](CSI-views.md#open)).
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   the administrator issues and renews them.

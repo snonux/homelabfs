@@ -1,0 +1,48 @@
+{
+ "count": {
+  "control.0": 56
+ },
+ "held_ms": {
+  "old": 204
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "starts"
+ },
+ "seen": [
+  {
+   "at_ms": 1798376466704,
+   "what": "found",
+   "of": "{\"last\":\"4ead31f8-9429-4ab6-b341-d4e93ee6aa5b\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"23f72b01-b248-4125-865b-0703093fe3d3\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1683841},{\"id\":\"4ead31f8-9429-4ab6-b341-d4e93ee6aa5b\",\"marker\":\"STOPPED\",\"number\":5,\"progress\":true,\"files\":604,\"bytes\":2402526}]}"
+  },
+  {
+   "at_ms": 1798376470356,
+   "what": "starting",
+   "of": "9b8da7ba-4ff7-43e2-a198-db8382105a30"
+  },
+  {
+   "at_ms": 1798376500116,
+   "what": "held",
+   "of": "LAST"
+  },
+  {
+   "at_ms": 1798376500821,
+   "what": "quota",
+   "of": "0 bytes above what is used"
+  },
+  {
+   "at_ms": 1798376501395,
+   "what": "refused",
+   "of": "the daemon did not start: exit status 1: 2026/12/27 13:01:39 fsservice: start: disk reserve 30879856 bytes, 11769610240 are free, 11738730384 are left to grow; 2026/12/27 13:01:40 INFO a workspace of an earlier start stays volume=a782db4b-a419-487c-9751-a91ac0162296 workspace=23f72b01-b248-4125-865b-0703093fe3d3 reason=\"it has no marker: its start failed, or an older program made it\"; {\"time\":\"2026-12-27T13:01:41.097923688Z\",\"level\":\"INFO\",\"msg\":\"NFS front end closed\",\"leaked_references\":0}; 2026/12/27 13:01:41 fsservice: the store stopped serving: IO: index commit 2: write /pc-power-cut-20261227-r5/starts/c4/v/volume/workspaces/9b8da7ba-4ff7-43e2-a198-db8382105a30/data/index.db: disc quota exceeded; homelabfs: listen unix /pc-power-cut-20261227-r5/starts/c4/v/control/admin-a782db4b-a419-487c-9751-a91ac0162296.sock: bind: disc quota exceeded; IO: index commit 2: write /pc-power-cut-20261227-r5/starts/c4/v/volume/workspaces/9b8da7ba-4ff7-43e2-a198-db8382105a30/data/index.db: disc quota exceeded"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798376501657,
+ "errors": null
+}

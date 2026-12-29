@@ -562,7 +562,11 @@ func Report(w io.Writer, dir string, only []string) (int, error) {
 		return 2, err
 	}
 	var verdicts []Verdict
-	for _, p := range Parts {
+	parts := Parts
+	if len(only) > 0 {
+		parts = slices.Concat(Parts, Extra)
+	}
+	for _, p := range parts {
 		if len(only) > 0 && !slices.Contains(only, p.Name) {
 			continue
 		}
