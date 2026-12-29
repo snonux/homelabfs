@@ -135,8 +135,8 @@ serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
-`all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. An existing path at the socket name is preserved and
-refuses the start (the node is closed again). No control is admitted:
+`all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. The one Control operation is [`replica-resync`](Checkpoints.md#ask-a-replica-to-resync), only with `all_origin_replica_resync`. An existing path at the socket name is preserved and
+refuses the start (the node is closed again). No other control is admitted:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence

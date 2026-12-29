@@ -223,13 +223,23 @@ func (c *CatchUp) appendPolicy(ctx context.Context, q resyncAsk, next func(polic
 		// Not cut by ctx: an append that ends in the middle closes the stream until a restart.
 		_, err = own.Append(context.WithoutCancel(ctx), raw)
 		c.follow.idle.Store(0)
-		return err
+		if err != nil {
+			return fmt.Errorf("%w: %w", errPolicyUnsure, err)
+		}
+		return nil
 	})
 	if err != nil {
 		return policyAt{}, err
 	}
-	return c.newestAtALocked(context.WithoutCancel(ctx), q)
+	at, err := c.newestAtALocked(context.WithoutCancel(ctx), q)
+	if err != nil {
+		return policyAt{}, fmt.Errorf("%w: %w", errPolicyUnsure, err)
+	}
+	return at, nil
 }
+
+// errPolicyUnsure: the append began, and the policy may be in the journal.
+var errPolicyUnsure = errors.New("normalnode: the policy may be written; ask again to learn it")
 
 var errOtherHistory = errors.New("normalnode: the replica confirmed a frame that this node does not have there, so no policy is written")
 

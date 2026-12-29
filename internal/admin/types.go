@@ -118,6 +118,8 @@ type Response struct {
 	CSIRefused *CSIRefusedEnded `json:"csi_refused,omitempty"`
 	// ReplicaInspection is there only for a served replica-inspect without an error.
 	ReplicaInspection *ReplicaInspection `json:"replica_inspection,omitempty"`
+	// ReplicaResync is there only for a served replica-resync without an error.
+	ReplicaResync *ReplicaResync `json:"replica_resync,omitempty"`
 	// TakeoverPlan is the reply of a served takeover-plan (ad5, T3).
 	TakeoverPlan *TakeoverPlan `json:"takeover_plan,omitempty"`
 	metrics      []byte        // a served metrics read (metrics.go), sent as it is
@@ -141,6 +143,8 @@ type Event struct {
 	Snapshot *SnapshotAudit `json:"snapshot,omitempty"`
 	// CSIRefused is present only for a served csi-refused-end (fc5).
 	CSIRefused *CSIRefusedAudit `json:"csi_refused,omitempty"`
+	// ReplicaResync is present only for a served replica-resync (hb5).
+	ReplicaResync *ReplicaResyncAudit `json:"replica_resync,omitempty"`
 }
 
 // Config supplies observations and narrowly scoped hooks. Recovery is
@@ -194,6 +198,10 @@ type Config struct {
 	// InspectReplica, nil by default, serves replica-inspect (replica_inspect.go), one at
 	// a time and with a time limit of its own; nil keeps the admin1.0 denial.
 	InspectReplica func(ctx context.Context, volume string, slot uint64) (ReplicaInspection, error)
+	// RequestResync, nil by default, serves the Control-level replica-resync
+	// (replica_resync.go), one at a time and with a time limit of its own; nil keeps the
+	// admin1.0 denial. It gets the volume and the replica's node.
+	RequestResync func(ctx context.Context, volume, replica string) (ReplicaResync, error)
 	// TakeoverPlan, nil by default, serves the Read-level takeover-plan (ad5, T3,
 	// takeover_plan.go). It only reads.
 	TakeoverPlan func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error)
