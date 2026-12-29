@@ -3,6 +3,7 @@ package normalnode
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"go/ast"
 	"go/constant"
@@ -390,3 +391,5 @@ func TestStageAssemblyWithoutData(t *testing.T) {
 		t.Fatal(len(mixed.whole), mixed.err)
 	}
 }
+
+func hexOf(h record.Hash) string { return hex.EncodeToString(h[:]) }

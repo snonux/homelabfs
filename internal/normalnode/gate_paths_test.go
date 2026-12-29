@@ -309,7 +309,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
 		"a replica: how far A's view shows, in A's session manifest": {
-			"coverage.go roleState.coverage: view.Frontiers",
+			"coverage.go roleState.coverage: view.Shown",
 		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",

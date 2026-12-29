@@ -50,7 +50,8 @@ func (r *Replication) coverageLocked(peer record.Launch) (Coverage, error) {
 // selected, but a replica must not take it as published.
 //
 // The caller reads shown from the view before it reads the log, which has
-// each cut first. So shown is never ahead of newest.
+// each cut first. So shown is never ahead of newest. It takes no lock of the
+// view, which may wait for a peer that needs this manifest (Store.Shown).
 func shownCut(shown *record.SelectedRef, newest record.SelectedRef) *record.SelectedRef {
 	if shown == nil || shown.Slot.Authority != newest.Slot.Authority || shown.Slot.Serial > newest.Slot.Serial {
 		return nil
@@ -71,7 +72,7 @@ func (s *roleState) coverage(hash record.Hash, sequencer bool) (Coverage, error)
 		if err != nil {
 			return Coverage{}, err
 		}
-		shown := cl.view.Frontiers().Visible
+		shown := cl.view.Shown()
 		if cut, ok := cl.published.Newest(); ok {
 			c.Selected, c.Visible = &cut, shownCut(shown, cut)
 		}
