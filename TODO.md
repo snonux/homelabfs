@@ -78,16 +78,16 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, and the proof of a checkpoint of any authority (handoffs in a row); no caller. No daemon sets `runs`.
-- Next: A recovery that starts at a proven checkpoint instead of the first baseline (part 10, item 5), then the trim below it. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), and a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)); no caller. No daemon sets `runs`.
+- Next: The keeper for `TransactionRecovery.Retain` with its power cut test (part 10, item 7, 5b), then what a trim below a start needs (part 11, item 6). The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
 [notes](docs/todo-notes/9b5.md)
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
-- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). Nothing in the daemon writes beside it yet, so every barrier is still refused.
-- Next: The barrier beside `all_origin_client_io`: a guest's write waits at the frontend while the gate is closed (item 7 of "Not done" there). A restart with data waits for `9d5`.
+- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). No front end runs beside it yet, so in a daemon every barrier is still refused.
+- Next: The NFS mount beside the barrier: first a Sync that loses its session at the closed gate (item 7 of "Not done" there), then lift the exclusion of `all_origin_nfs_lab`. A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -151,8 +151,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cl5.md)
 
-- State: Slices A and B on `main`. For disposable data only until Paul accepts its six named losses in writing.
-- Next: S1, S3, Z1 and a whole repair on FreeBSD's ZFS; power cuts X2, Z1, half frame and seal, clean stop. All in a VM.
+- State: Slices A and B on `main`. Tried on FreeBSD's ZFS in VMs, with power cuts ([results](docs/spec/Checkpoints-W3-noted-disks.md#on-freebsds-zfs)). For disposable data only until Paul accepts its six named losses in writing.
+- Next: Paul's answer. Without it nothing is left to do here.
 
 ### qc5: Release for guest VMs (`guestVMReleased`)
 
@@ -223,8 +223,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
-- State: Not started.
-- Next: First a short section in `docs/spec/Takeover.md` and a model, then the code; with `n15`.
+- State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them.
+- Next: Conditions N1 to N9 of part 17, with `n15`. N2, N7 and N8 are faults of the unwired code and can be cured before.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
@@ -345,7 +345,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Not started.
-- Next: After `9b5`; first in VMs.
+- Next: After the NFS mount runs beside the barrier (`9b5`, its next step): S01 steps 1 to 3 and 7, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 

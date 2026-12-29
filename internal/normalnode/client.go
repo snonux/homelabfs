@@ -105,8 +105,10 @@ type Client struct {
 	barriers     bool
 	numbers      *requestSeries
 	lab          *LabOrigin
-	entry        *LabEndpoint // with lab, on every node
-	syncs        int          // run only, one call at a time
+	entry        *LabEndpoint  // with lab, on every node
+	syncs        int           // run only, one call at a time
+	gateWait     time.Duration // client_gate.go; zero without the snapshot gate
+	until        time.Time     // run only: when the wait of its call ends
 	replies      clientReplies
 
 	ctx    context.Context
@@ -149,14 +151,20 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
 		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
 	}
-	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
-		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
+	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
+		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer")
+	}
+	if gated := c.Checkpoints != nil && c.Checkpoints.FromCatchUp; c.SnapshotGate != gated || gated && (c.Client.Checkpoints != nil || c.Client.Retirement || c.Client.Numbered || c.Roles.runs != nil || c.PlanSnapshotRequests) {
+		return c, fmt.Errorf("the client path beside the snapshot gate needs the gated producer over the catch-up's copies, without another producer, planner, numbers, retirement or runs")
 	}
 	l := c.Roles.Limits
 	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait), forgets: c.Client.Retirement,
 		replyTimeout: c.Client.ReplyTimeout, replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientJob, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
 	if k.now = c.Client.now; k.now == nil {
 		k.now = time.Now
+	}
+	if c.SnapshotGate {
+		k.gateWait = clientGateWait
 	}
 	if c.Client.Numbered {
 		k.numbers = &requestSeries{}
@@ -328,10 +336,14 @@ func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 	}
 	if !read {
 		select {
-		case c.queue <- clientJob{call, id}:
+		case c.queue <- clientJob{call, id, time.Now().Add(c.gateWait)}:
 			return nil
 		default:
-			return fmt.Errorf("normalnode: %d mutations wait: %w", clientQueue, fsapi.Busy)
+			full := fsapi.Busy
+			if c.gateWait > 0 { // the gate may hold them all: try again later
+				full = fsapi.Unavailable
+			}
+			return fmt.Errorf("normalnode: %d mutations wait: %w", clientQueue, full)
 		}
 	}
 	select {
@@ -401,6 +413,7 @@ func (c *Client) run() {
 				c.finishStopped(job)
 				continue
 			}
+			c.until = job.until
 			result := c.executeJob(job)
 			c.forget()
 			finish(call.request, result)

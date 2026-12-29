@@ -285,7 +285,8 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      fresh receipts, so it also replays the prefix in its own epoch. It then
      applies the effects after the cut once, in order.
      A claim at the cut whose result comes later takes effect at that result.
-     No checkpoint image replaces replay from the first baseline. A trim below the
+     No checkpoint image replaces replay from the first baseline, unless the caller names a
+     start that was proven before (5e). A trim below the
      checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
      cuts and the client producer stay as they were.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
@@ -320,6 +321,8 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      wires this binds it to the sealed journals and to nothing less. The kind-20
      manifest still wants an image without `Decisions` and has no 3.5 image, so nothing here
      goes over the wire.
+   - *5e, the start:* a recovery that begins at a proven checkpoint and reads nothing below it.
+     Built (2026-12-27, off, no caller): [part 11](11-start-at-a-checkpoint.md).
    The key (part 6, item 8, 4d-6) needs 5a to 5c.
 
 Decided: G-13 stays at option (a) (owner, 2026-12-26, by the standing rule; item 2); a recovery

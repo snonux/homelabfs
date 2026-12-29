@@ -65,6 +65,9 @@ type historyLoad struct {
 	want []byte
 	i    int
 	peak history
+	// killed counts the runs that were killed since the last one that dropped the
+	// receipts of the runs before it. Each may have left a step more.
+	killed int
 }
 
 const loadBytes = 16
@@ -80,8 +83,18 @@ func (l *historyLoad) run(c fsapi.Command) fsapi.Result {
 	return r
 }
 
+// most is what that many steps hold at most, each longer by one command.
+func (l *historyLoad) most(steps int64) history {
+	s := l.f.service
+	most := func(limit, command int64) int64 { return steps * (paceStep(limit, paceShare) + command) }
+	m := s.pace.limits
+	return history{most(m.frames, paceFrames), most(m.bytes, int64(s.config.Limits.IOBytes)+paceBytes), most(m.effects, 1), most(m.segments, 1)}
+}
+
 // bounded requires what trimLimits assumes: at most paceHeld steps of
-// each limit are held. It reads the worker's state between two commands.
+// each limit are held. Runs that were killed too early may have left more: that
+// is allowed until this run's third trim, whose commit dropped all of it. It
+// reads the worker's state between two commands.
 func (l *historyLoad) bounded() {
 	l.f.t.Helper()
 	s := l.f.service
@@ -89,9 +102,11 @@ func (l *historyLoad) bounded() {
 	if err != nil {
 		l.f.t.Fatal(err)
 	}
-	most := func(limit, command int64) int64 { return paceHeld * (paceStep(limit, paceShare) + command) }
-	m := s.pace.limits
-	bound := history{most(m.frames, paceFrames), most(m.bytes, int64(s.config.Limits.IOBytes)+paceBytes), most(m.effects, 1), most(m.segments, 1)}
+	steps := int64(paceHeld)
+	if s.Trim().Trims < 3 {
+		steps += int64(l.killed)
+	}
+	bound, m := l.most(steps), s.pace.limits
 	if held.anyOf(bound, func(used, most int64) bool { return used > most }) {
 		l.f.t.Fatalf("%s: command %d: held %+v, bound %+v of %+v", l.name, l.i, held, bound, m)
 	}
