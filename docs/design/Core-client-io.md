@@ -241,7 +241,7 @@ empty volume only (6a); over data it needs `ad5`.
 ### Never an empty volume over earlier data (6a, built)
 
 A's view starts empty under every authority. Over a disk with acknowledged data the volume
-would look empty, and new writes would build on that. So, with `all_origin_client_io`:
+would look empty, and new writes would build on that. So, with `all_origin_client_io` or `all_origin_snapshot_checkpoints`:
 
 - **Each node looks at its own disk before it installs an authority**, before anything is
   written. It reads the whole of `control_dir/normal-journal`: every tree, generation,
@@ -257,7 +257,7 @@ would look empty, and new writes would build on that. So, with `all_origin_clien
 - **A grants nothing until every node that the authority names said that it looked.** The
   node with data may be another one than A. Each says so right after its READY
   (`EarlierDataChecked`, [control kind 14](../spec/Normal-format/02-control-async-release-transition.md)),
-  bound to the session, its launch and the authority. A node without the key, or with older
+  bound to the session, its launch and the authority. A node without A's key, or with older
   software, says nothing and so counts as **not checked**. A itself counts the same way.
   Until then a write gets `Unavailable` and had no effect. Later absence changes nothing.
 - `authority-install` makes the same check, and then does not write the authority file.
@@ -428,9 +428,9 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 
 | Item asks | 6b needs | There already | Waits |
 |---|---|---|---|
-| 7: where a write waits while the gate is closed; no `BUSY` | nothing waits and nothing is refused | `Machine`, view and stream end change only under A's stream lock | the gated capture stays without clients; a barrier beside clients stays excluded |
+| 7: where a write waits while the gate is closed | nothing waits and nothing is refused | `Machine`, view and stream end change only under A's stream lock | with the gated producer instead: [the wait at the client](../spec/Checkpoints-W3-producer.md#beside-clients) |
 | 10: a stream that is full at an install gets no checkpoint | nothing: 6b trims nothing, and a request that waits for room does not hold a capture up | the leaser's use of the checkpoint before | 6e: a new install gets its K |
-| 12: a barrier record refused by a full stream | nothing: the client path excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
+| 12: a barrier record refused by a full stream | nothing: this producer excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
 | 14: one transaction frame stops the trim | nothing: no survey runs, and the client path writes no transaction | the fixed list `plainFrame` | whoever writes such frames |
 | 15: the cost of the survey | not the survey's, but the capture's own: about 0.4 ms under the stream lock with a full view of small files, 0.1 s in all (in memory, `TestClientCheckpointFullView`) | | a leaser; a slow disk |
 | 16: an origin in doubt does not come back | nothing more | done with the key (1d5, slice 2a) | 6c: once A published, its close and another install end with `BUSY` |
@@ -530,7 +530,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 
 ## M1 for one disposable volume
 
-**Works since 2026-12-27, as three processes on one Linux host and in three FreeBSD VMs.** The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. Mounted clients still need a proven G-08 cache barrier.
+**Works since 2026-12-27, as three processes on one Linux host and in three FreeBSD VMs.** The target is a single uncached NFSv3 RPC client with positive receipts, no kernel mount, writeback or retained data. A kernel NFS client is the next step, also built: [Lab mount](Lab-mount.md). FUSE mounts still need a proven G-08 cache barrier.
 A orders, retains and publishes. C admits calls for both endpoints and commits to disk. A's own origin still needs B. A lost A–C session ends the lab run. No partner replacement, restart with data, takeover, retirement, trim or snapshot.
 
 1. **First start.** `authority-first --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE` builds one source from three live daemons of one host. Across hosts each node writes its own `authority-first-identity`, and `authority-first --from-identities` reads the three files ([how](../spec/Static-cluster.md#first-formation-across-three-hosts-m1)). Then `authority-install` on each node. The startup promise checks need a reachable etcd. With the lab key a node that ran before refuses to start and keeps its files (`openLabNFS`).
@@ -579,7 +579,7 @@ Without 6c5 the view retires nothing. Each authority takes at most 63 mutations,
 | Trust: ReadObservation, HandleAdmission, HandleRetirement | slice 1, only with the key, only without mounted domains |
 | Trust: Backing, Retirement, Recovery and the transaction phases | 6c5d, only A's producer for its own turn; else refused |
 | Empty baseline as the only baseline | slice 6 |
-| `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only; slice 7 |
+| `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only ([built](Lab-mount.md) with keys of its own); slice 7 |
 | The controlled runtime with `all_origin` | stays (its 9p callers are removed) |
 | Mounted domains in `allorigin` and `verify` (G-08) | slice 7; public class 1 documents stay refused |
 
@@ -593,7 +593,7 @@ Without 6c5 the view retires nothing. Each authority takes at most 63 mutations,
 - A read waits at most 5 s for A across all its pages. A write waits at most about 5.5 s behind another node's
   slot, or 10.5 s if A's grant to that node hangs (above); beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
-- 6a acts only with this key: without it a new authority over old journals goes on as before.
+- 6a acts only with this key and `all_origin_snapshot_checkpoints`: without one a new authority over old journals goes on as before.
 - 6a asks every named node once, not a majority: any one may hold the only copy.
 - 6a keeps no mark on the disk that a check passed, so a torn first frame stays refused.
 - A without B only with this key, after B's first session; without it, and for A's own writes, A needs B as before.

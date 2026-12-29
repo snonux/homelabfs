@@ -2,6 +2,7 @@ package placement
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -14,10 +15,12 @@ import (
 // one record to the node's own origin stream durably and returns its exact
 // bytes; it must be idempotent per operation. Promise persists the attempt's
 // promise (RC07) and returns ErrSuperseded when a higher one is held.
-// Quiesce runs at A only, CloseOrigin at W only, Catchup and Readiness at D
-// only; their ok results report "not yet". Install verifies and installs
-// (VerifyInstall, then transition.InstallLocal with the node's roles) and
-// returns the installation digest. Serve is V1: at A it reopens grants.
+// Quiesce runs at A only: it stops new grants at once, and returns ErrNotReady
+// until a slot of A's own that was open then is published or resolved; it is
+// asked again until it answers. CloseOrigin runs at W only, Catchup and
+// Readiness at D only; their ok results report "not yet". Install verifies and
+// installs (VerifyInstall, then transition.InstallLocal with the node's roles)
+// and returns the installation digest. Serve is V1: at A it reopens grants.
 type Local interface {
 	Launch() record.Launch
 	Load(ctx context.Context, k transition.Key) (Answer, bool, error)
@@ -73,11 +76,23 @@ func (p *Participant) apply(ctx context.Context, k transition.Key, r Request) (A
 		return Answer{Receipt: &rc, Digest: ackDigest(k.Code, self, rc)}, nil
 	case r.Quiesce != nil:
 		q, err := p.Local.Quiesce(ctx, *r.Quiesce)
-		return Answer{Quiesced: &q, Digest: ackDigest(k.Code, self, q)}, err
+		if err != nil {
+			return Answer{}, err
+		}
+		if err := reaches(q.Boundary, q.IssuedThrough); err != nil && (q.Head == nil || !errors.Is(err, ErrNotReady)) {
+			return Answer{}, err
+		}
+		if !q.settled(self.Node) {
+			return Answer{}, ErrNotReady
+		}
+		return Answer{Quiesced: &q, Digest: ackDigest(k.Code, self, q)}, nil
 	case r.Close != nil:
 		ref, boundary, ok, err := p.Local.CloseOrigin(ctx, *r.Close)
 		if err != nil || !ok {
 			return Answer{}, notReady(err)
+		}
+		if err := reaches(boundary, r.Close.IssuedThrough); err != nil {
+			return Answer{}, err
 		}
 		return Answer{Ref: &ref, Boundary: boundary, Digest: ackDigest(k.Code, self, closeContent{ref, boundary})}, nil
 	case r.Readiness != nil:
@@ -102,6 +117,19 @@ func (p *Participant) apply(ctx context.Context, k transition.Key, r Request) (A
 		return Answer{Digest: ackDigest(k.Code, self, *r.Serve)}, p.Local.Serve(ctx, k.Attempt, *r.Serve)
 	}
 	return Answer{}, fmt.Errorf("placement: empty participant request")
+}
+
+// reaches: the highest cut is the issued frontier. An answer is kept for good,
+// so one that the controller would refuse is not given: below the frontier a
+// slot is still open, and above it the node contradicts itself.
+func reaches(cuts []record.NormalCut, issued uint64) error {
+	switch top := highest(cuts); {
+	case top < issued:
+		return ErrNotReady
+	case top > issued:
+		return fmt.Errorf("placement: a cut at %d is above the issued frontier %d", top, issued)
+	}
+	return nil
 }
 
 type closeContent struct {

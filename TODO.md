@@ -58,7 +58,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
-- Next: The kernel mount instead of the test client. Before data restarts are switched on: check coordination again after slow plan and prefix reads.
+- Next: Restart with data. A stock kernel mount works in VMs with `all_origin_nfs_lab_mount` ([Lab mount](docs/design/Lab-mount.md): 64 changes, no restart). Before data restarts are switched on: check coordination again after slow plan and prefix reads, and read note N2 in the [notes of hb5](docs/todo-notes/hb5.md).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -78,15 +78,16 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, and the proof of a checkpoint of any authority (handoffs in a row); no caller. No daemon sets `runs`.
-- Next: A recovery that starts at a proven checkpoint instead of the first baseline (part 10, item 5), then the trim below it. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), and a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)); no caller. No daemon sets `runs`.
+- Next: The keeper for `TransactionRecovery.Retain` with its power cut test (part 10, item 7, 5b), then what a trim below a start needs (part 11, item 6). The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
 [notes](docs/todo-notes/9b5.md)
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
-- Next: The checkpoint producer in `replication-serve`, behind its own off-by-default key; until then A refuses every barrier. It needs the open points under "FromCatchUp" in [the producer's spec](docs/spec/Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
+- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). No front end runs beside it yet, so in a daemon every barrier is still refused.
+- Next: The NFS mount beside the barrier: first a Sync that loses its session at the closed gate (item 7 of "Not done" there), then lift the exclusion of `all_origin_nfs_lab`. A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -150,8 +151,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cl5.md)
 
-- State: Slices A and B on `main`. For disposable data only until Paul accepts its six named losses in writing.
-- Next: S1, S3, Z1 and a whole repair on FreeBSD's ZFS; power cuts X2, Z1, half frame and seal, clean stop. All in a VM.
+- State: Slices A and B on `main`. Tried on FreeBSD's ZFS in VMs, with power cuts ([results](docs/spec/Checkpoints-W3-noted-disks.md#on-freebsds-zfs)). For disposable data only until Paul accepts its six named losses in writing.
+- Next: Paul's answer. Without it nothing is left to do here.
 
 ### qc5: Release for guest VMs (`guestVMReleased`)
 
@@ -215,15 +216,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
-- State: Not started.
-- Next: After `205`.
+- State: Not started. Its conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N2, N7 and N8 are kept in the library.
+- Next: After `205`, which waits for `ad5` and `hb5`. N4, N5 and N9 build on steps T18, T9 and T12 of `ad5`. Only N1 (a stop of new grants at A) and A's own answer to `I6` (N7) need none of that.
 
 ### nr3: Admit a new node and change a replica set
 
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
-- State: Not started.
-- Next: First a short section in `docs/spec/Takeover.md` and a model, then the code; with `n15`.
+- State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them.
+- Next: Conditions N1 to N9 of part 17, with `n15`. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
@@ -344,7 +345,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Not started.
-- Next: After `9b5`; first in VMs.
+- Next: After the NFS mount runs beside the barrier (`9b5`, its next step): S01 steps 1 to 3 and 7, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 

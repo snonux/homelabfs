@@ -141,6 +141,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: hold.serial",
 		},
 		"a CREATE, or a store with one writer": {
+			"lab_mount.go LabMount.create: Flags.Exclusive",
 			"client_intent.go commandOf: a.Exclusive",
 			"client_intent.go intentOf: Flags.Exclusive",
 			"roles.go StoreBaseline.Baseline: b.Exclusive",
@@ -329,7 +330,7 @@ func TestWhoShowsACut(t *testing.T) {
 		"goes on, and the pointer does not move": {
 			"checkpoint.go checkpointEvidence.Meta: view.Cut",
 			"checkpoint.go checkpointEvidence.Meta: view.Streams",
-			"checkpoint.go checkpointEvidence.Streams: view.CheckpointState",
+			"checkpoint.go checkpointEvidence.settled: view.CheckpointState",
 		},
 		"nobody: a pass, and what it retires under the right": {
 			"checkpoint.go checkpointer.gated: published.Newest",
@@ -354,6 +355,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_calls.go Client.claim: c.view",
 			"client_calls.go Client.plan: c.view",
 			"client_calls.go Client.readUntil: c.view",
+			"lab_mount.go LabMount.open: client.view",    // the namespace view's ID, which every request names
+			"lab_mount.go LabMount.resolve: client.view", // the same
 			"client_release.go ownCopies.VerifyCoverage: memory.Coverage",
 			"closure.go roleState.view: c.view",
 			"coverage.go Replication.coverageLocked: deps.Coverage",
@@ -363,6 +366,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"run_partners.go KeptPartners.For: cfg.Coverage",
 		},
 		"refused: a snapshot, a checkpoint": {
+			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",
@@ -419,7 +423,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client_calls.go Client.mutate: c.send",
 			"client_calls.go Client.send: c.sendID",
 			"client_numbered.go Client.numbered: c.sendID",
-			"client_calls.go Client.sendID: c.settle",
+			"client_calls.go Client.sendOnce: c.settle",
 			"client_names.go Client.mutateNames: c.send",
 		},
 		"an attested barrier, after the read": {
@@ -440,6 +444,8 @@ func TestWhoAnswersAClient(t *testing.T) {
 		"hands on": {
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
+			"lab_mount.go LabMount.run: r.Completion",
+			"lab_mount.go LabMount.Dispatch: r.Completion",
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",

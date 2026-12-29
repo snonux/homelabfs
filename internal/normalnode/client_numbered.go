@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -15,7 +16,8 @@ const maxNumberedRequests = 32
 
 type clientJob struct {
 	clientCall
-	id record.RequestID
+	id    record.RequestID
+	until time.Time // Client.until
 }
 
 type requestSeries struct {
@@ -86,7 +88,7 @@ func (c *Client) checkMutationSession(id fsapi.SessionID) error {
 // error rejects this call and says nothing about an earlier one. Each
 // accepted call needs a fresh Request even when it repeats an ID.
 func (c *Client) DispatchNumbered(ctx context.Context, r *fsapi.Request, id fsapi.TransactionID, q fsapi.Command) error {
-	if c.lab != nil {
+	if c.reserved() {
 		return fsapi.Unsupported
 	}
 	if !id.Valid() {

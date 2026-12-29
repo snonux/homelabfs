@@ -237,8 +237,17 @@ func (s *snapshotServe) config(in normalnode.SnapshotInstall, table *barrier.Mem
 	return c
 }
 
-// errNoCapture refuses every barrier of a daemon without a checkpoint
-// producer: it could close admission but never capture.
+// snapshotCheckpoints gives the producer of all_origin_snapshot_checkpoints its
+// disk and its log, as clientCheckpoints does for the one beside clients.
+func (s *replicationServe) snapshotCheckpoints(o *normalnode.CheckpointOptions) {
+	o.Backend, o.Space, o.Report = s.store, s.store.Space, s.checkpointReport()
+	if s.opts.snapshotCheckpoints != nil {
+		s.opts.snapshotCheckpoints(o)
+	}
+}
+
+// errNoCapture refuses every barrier of a daemon without
+// all_origin_snapshot_checkpoints: it could close admission but never capture.
 var errNoCapture = errors.New("this daemon has no checkpoint producer to capture the closure with")
 
 type noCapture struct{}

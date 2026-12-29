@@ -405,6 +405,14 @@ func (s *Server) read(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	count = min(count, uint32(s.c.IOBytes))
+	var before *fsapi.Attr
+	if s.c.Shared {
+		var err error
+		if before, err = s.attr(ctx, c.cred, id); err != nil {
+			fail(e, c.proc, objectStatus(err))
+			return true
+		}
+	}
 	var data []byte
 	err := s.withOpen(ctx, c.cred, c.epoch, id, fsapi.ReadOnly, func(h fsapi.OpenHandle, g fsapi.UUID) error {
 		res, err := s.do(ctx, c.cred, fsapi.Command{Operation: fsapi.Read, Handle: h, Generation: g, Offset: int64(offset), Size: int64(count)})
@@ -416,17 +424,20 @@ func (s *Server) read(ctx context.Context, c *call, e *encoder) bool {
 		s.postAttr(ctx, e, c.cred, id)
 		return true
 	}
-	a, err := s.attr(ctx, c.cred, id)
-	if err != nil {
-		e.uint32(objectStatus(err))
-		e.bool(false)
-		return true
+	a := before
+	if a == nil {
+		if a, err = s.attr(ctx, c.cred, id); err != nil {
+			e.uint32(objectStatus(err))
+			e.bool(false)
+			return true
+		}
 	}
 	e.uint32(nfs3OK)
 	e.bool(true)
 	s.fattr(e, a)
 	e.uint32(uint32(len(data)))
-	e.bool(int64(offset)+int64(len(data)) >= a.Size)
+	// The file can have become shorter since before: no bytes are its end too.
+	e.bool(int64(offset)+int64(len(data)) >= a.Size || before != nil && len(data) == 0 && count > 0)
 	e.opaque(data)
 	return true
 }
@@ -731,8 +742,16 @@ func (s *Server) postAttr(ctx context.Context, e *encoder, cred fsapi.Cred, id f
 
 // wcc writes wcc_data without pre-operation attributes, so clients
 // revalidate their caches instead of trusting a guessed before-image.
+//
+// With Config.Shared there are no attributes at all. Linux takes those of a WRITE
+// or a REMOVE for what its own call made, and keeps its other pages and names.
+// Another node's change just before the reply would stay hidden behind them.
 func (s *Server) wcc(ctx context.Context, e *encoder, cred fsapi.Cred, id fsapi.ObjectID) {
 	e.bool(false)
+	if s.c.Shared {
+		e.bool(false)
+		return
+	}
 	s.postAttr(ctx, e, cred, id)
 }
 

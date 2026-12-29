@@ -56,7 +56,7 @@ A refused message ends its session, as at every gated origin. The next session i
 | `Wait`, `WaitBarrier` | they wake at the stop, and tell what the paths above noted |
 | `Status`, `BarrierStatus`, `Outcome`, `Unresolved`, `Blocked` | no: they tell what was noted, and `Outcome` only what is done |
 | `Own`, `Newest` (r15 4d-4g part 2: A's own origin beside A's Machine) | no: `Own` gives the bytes of frames that the origin synced before, as evidence for A's closure, and `Newest` the newest slot that was published to it. Neither writes, and neither is an answer; the Machine that they feed asks its own right |
-| `Away`, `Return`, `Revoke`, `Forget`, `ForgetAnswered` | no: they write and tell nothing. `Return` lifts no stop |
+| `Away`, `Return`, `Revoke`, `Forget`, `ForgetAnswered`, `ForgetBarrier` | no: they write and tell nothing. `ForgetBarrier` drops only a barrier that A refused before any body. `Return` lifts no stop |
 | the origin of the transaction service (`origintxn.Origin`) | yes, for each step of the service, [below](#transactions-at-a). Its refusal of a grant that is not its own is a DECLINE, and has the right too |
 | the successor's DECLINE for an old grant (`recovery.Machine`) | none: it acts under the successor. No daemon runs it |
 | the client path (`Client.settle`), the only one that turns an outcome into an answer to a client | none of its own: it asks `Outcome` and `Status` |
@@ -157,7 +157,7 @@ C48. What a client hears comes from one of these. The list is in `TestWhoAnswers
 | numbered mutation (test option) | `sendID` and `settle` as for other writes. An exact retry may return the answer already recorded under this install | replay makes no choice, sends no frame and cannot cross an install. Draining may return a recorded answer, including IO in doubt |
 | remote Sync (test option) | GETATTR at A first, then `SubmitBarrier` and `WaitBarrier` | the read follows the rules above. Submission, the cut and DONE each need `OriginChoice`. A wait can tell an already completed outcome. A stop cannot complete an unconfirmed cut |
 | **UNLINK, RMDIR, RENAME** | they look up the names at A first. **If A refuses that read, its answer is the result of the write, and the origin is never asked** | as a read. Once A is stopped: `Unavailable`, also for a name that is missing. If only this node's `OriginChoice` is stopped and A serves: `NOT_FOUND` for a missing name, `Unavailable` for one that is there |
-| a call of the M1 lab export (`LabOrigin.run`, off by default) | the outcome of the read, write or Sync that it hands to C's client path | as the rows above. An outcome in doubt also ends the lab run |
+| a call of the lab export (`LabOrigin.run`; for a kernel client `LabMount`; off by default) | the outcome of the read, write or Sync that it hands to C's client path | as the rows above. An outcome in doubt also ends the lab run |
 
 So such a `NOT_FOUND` is a read and has its limits: an A that was not reached by a `D3` still gives it, and only `C3` proves that nobody hears it any more. Nothing was sent for it, so no write is lost.
 

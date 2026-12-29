@@ -20,10 +20,12 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 		s.instance = *instance
 	}
 	req := c.request(st, instance)
-	if err := c.intent(ctx, st, s, req); err != nil {
-		return err
-	}
 	act := c.action(st.Phase())
+	if ends, err := c.intent(ctx, act, st, s, req); err != nil {
+		return err
+	} else if ends {
+		return c.supersede(ctx)
+	}
 	out, err := act.Perform(ctx, req)
 	if err != nil {
 		return fmt.Errorf("transition: %s: %w", st.ID, err)
@@ -59,18 +61,26 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 }
 
 // intent syncs the slot's INTENT once, between its two failpoints, before
-// any side effect.
-func (c *Controller) intent(ctx context.Context, st Step, s slot, req Request) error {
+// any side effect. ends reports that the action's IntentGuard ended the
+// attempt instead; then nothing was written.
+func (c *Controller) intent(ctx context.Context, act Action, st Step, s slot, req Request) (ends bool, err error) {
 	if err := c.failpoint(st, PointBeforeIntent); err != nil {
-		return err
+		return false, err
 	}
 	if !c.intents[s] {
+		if g, ok := act.(IntentGuard); ok {
+			if ends, err := g.BeforeIntent(ctx, req); err != nil {
+				return false, fmt.Errorf("transition: before %s: %w", st.ID, err)
+			} else if ends {
+				return true, nil
+			}
+		}
 		if err := c.cfg.Log.commit(ctx, Record{Type: TypeIntent, Step: st.Code, Instance: req.Instance}); err != nil {
-			return err
+			return false, err
 		}
 		c.intents[s] = true
 	}
-	return c.failpoint(st, PointAfterIntent)
+	return false, c.failpoint(st, PointAfterIntent)
 }
 
 func (c *Controller) complete(ctx context.Context, st Step, s slot, req Request, ev []Evidence) error {

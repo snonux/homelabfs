@@ -57,7 +57,7 @@ func reviewPlanBus(t *testing.T, enabled bool, failure error) (*roleBus, *retryR
 	a := w.nodes[roleA].r
 	a.selfChecked(a.hash)
 	for _, role := range []int{roleB, roleC} {
-		if err := a.peerChecked(b.header(role, roleA).Session); err != nil {
+		if err := a.peerChecked(b.header(role, roleA).Session, earlierRuleClients); err != nil {
 			t.Fatal(err)
 		}
 	}

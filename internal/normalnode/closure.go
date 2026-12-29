@@ -66,17 +66,21 @@ var memoryLimits = func() admission.Limits {
 	return admission.Limits{Global: r, PerPeer: r, PerVolume: r}
 }()
 
-// memoryLimits are the limits of A's memory role. On the client path they hold
+// memoryLimits are the limits of A's memory role. With requests that resume they hold
 // the three acceptances (prepared, choice, result) of every claim that the view
-// takes. A memory role that is full refuses after the grant, which leaves the slot
-// open for ever; the view refuses before it. A view that retires claims (client_retire.go)
+// takes, and with client barriers each of those that A takes. A memory role that is full
+// refuses after the grant, which leaves the slot open for ever; the view refuses before it. A view that retires claims (client_retire.go)
 // does so only for slots that the role released before, so the role never holds more slots
 // than the view has claims.
 func (s *roleState) memoryLimits() admission.Limits {
 	l := memoryLimits
-	if s.cfg.planner != nil {
+	if s.cfg.resumes() {
+		held := 3 * uint64(s.cfg.Limits.Claims)
+		if s.cfg.barriers {
+			held += uint64(s.cfg.barrierLimit)
+		}
 		for _, r := range []*admission.Resources{&l.Global, &l.PerPeer, &l.PerVolume} {
-			r.Operations = max(r.Operations, 3*uint64(s.cfg.Limits.Claims))
+			r.Operations = max(r.Operations, held)
 		}
 	}
 	return l
@@ -100,7 +104,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if err := s.spentErr(hash); err != nil {
 		return nil, err
 	}
-	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
+	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.resumes()}
 	c.hold.boundRoomWait = s.cfg.boundRoomWait
 	c.isolateRetries = s.cfg.isolateRetries && s.cfg.runs == nil
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
@@ -329,7 +333,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	}
 	s.origin.release()
 	var source *fencedSource
-	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
+	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.resumes()}
 	if err := s.configureOrigin(&cfg, hash); err != nil {
 		return err
 	}

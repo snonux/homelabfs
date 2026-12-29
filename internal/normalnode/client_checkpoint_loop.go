@@ -49,13 +49,12 @@ func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
 	defer close(p.done)
 	p.report = report
 	for failures := 0; p.rest(ctx, p.o.Interval<<min(failures, checkpointBackoff)); {
-		p.wrote = false
 		err := p.timed(ctx)
-		p.diskFailed = err != nil && (p.wrote || errors.Is(err, errNotProven))
+		p.diskFailed = err != nil && (p.began || errors.Is(err, errNotProven))
 		if ctx.Err() != nil {
 			return // stopped, which is no failure
 		}
-		if failures++; err == nil || !p.wrote {
+		if failures++; err == nil || !p.began {
 			failures = 0
 		}
 	}

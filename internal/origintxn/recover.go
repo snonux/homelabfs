@@ -138,85 +138,11 @@ type RecoverInput struct {
 	// 4096 frames in 64 MiB total, the full original own-disk witnesses
 	// and every frame above the prefix through that end. No trim authority.
 	ReplayArchive bool
-}
+	// Start, if set, lets the recovery begin behind an authority that an earlier recovery
+	// proved, see Start. Baseline is not used then: the start has the history's hash.
+	Start *Start
 
-// OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
-// and by nothing else. Result is O's word of what a COMMIT did; nil if none is durable, and
-// then the successor computes the effect again from the grant, under the same Operation.
-type OwnWrite struct {
-	Authority record.Hash
-	Serial    uint64
-	Grant     record.NormalRef
-	Operation record.UUID
-	Commit    bool
-	Result    *record.NormalRef
-	// Volume and Mutation are the grant's: the redo of a COMMIT, as A's view applied it.
-	Volume   record.UUID
-	Mutation record.Mutation
-	// Origin is the launch that wrote: A's for an own write.
-	Origin record.Launch
-
-	at place
-}
-
-// place is where a slot stands in the closure's order: its authority, counted from the
-// first one of the recovery, and its serial under it.
-type place struct {
-	chain  int
-	serial uint64
-}
-
-func (p place) before(q place) bool {
-	return p.chain < q.chain || p.chain == q.chain && p.serial < q.serial
-}
-
-// Effect is one change of the successor's starting view: a terminal COMMITTED transaction,
-// a chosen COMMIT of an own write of A, or a chosen COMMIT of an ordinary write of another
-// origin (part 10 of the transactions, item 3). Exactly one of the three is set.
-type Effect struct {
-	Transaction *RecoveredTransaction
-	Own         *OwnWrite
-	Other       *OwnWrite
-}
-
-// Effects lists what Visible and the COMMITs of OwnWrites and OthersWrites have, in the one
-// order of the closure: a write of another origin joins by its place, with nothing else
-// changed. A run holds the closure until it ends, so a transaction stands as a whole where
-// its result does. Applied in this order over the first baseline they are the successor's
-// starting view.
-func (r *Recovered) Effects() []Effect {
-	type placed struct {
-		Effect
-		at place
-	}
-	var all []placed
-	for _, t := range r.Visible() {
-		all = append(all, placed{Effect{Transaction: &t}, t.at})
-	}
-	for _, w := range r.OwnWrites() {
-		if w.Commit {
-			all = append(all, placed{Effect{Own: &w}, w.at})
-		}
-	}
-	for _, w := range r.OthersWrites() {
-		if w.Commit {
-			all = append(all, placed{Effect{Other: &w}, w.at})
-		}
-	}
-	slices.SortStableFunc(all, func(a, b placed) int {
-		switch {
-		case a.at.before(b.at):
-			return -1
-		case b.at.before(a.at):
-			return 1
-		}
-		return 0
-	})
-	out := make([]Effect, len(all))
-	for i, e := range all {
-		out[i] = e.Effect
-	}
-	return out
+	skipped []record.NormalAuthority // the predecessors up to Start
 }
 
 // Witness is what the sealed disk of one admitted node says of every journal of one
@@ -251,6 +177,8 @@ type RecoveredTransaction struct {
 	bound   bool
 	at      place // of its result
 	claimed place
+	claim   []byte // the frame of its first claim
+	below   bool   // finished at or below RecoverInput.Start
 }
 
 type recoveredSession struct {
@@ -294,6 +222,8 @@ type Recovered struct {
 	checkpointEffects int                      // number of effects through the verified checkpoint
 	checkpointAt      int                      // the predecessor that it is of
 	highest           []record.AuthoritySerial // of each predecessor, chosen or not
+	alive             []record.MixedAlive      // the nodes with a trace under each predecessor
+	below             *record.MixedChain       // RecoverInput.Start
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -306,12 +236,13 @@ func (r *Recovered) Transactions() []RecoveredTransaction {
 }
 
 // Visible lists the terminal COMMITTED transactions in the closure's order.
-// Their effects over the first baseline are the successor's starting view. A
+// Their effects over the first baseline are the successor's starting view; those below a
+// Start are in its images and not listed. A
 // COMMIT without a result is not among them: a reader may have seen it, so the
 // successor must not serve before it has published it again.
 func (r *Recovered) Visible() []RecoveredTransaction {
 	return slices.DeleteFunc(r.Transactions(), func(t RecoveredTransaction) bool {
-		return t.Outcome == nil || t.Outcome.Outcome != record.TxnCommitted
+		return t.below || t.Outcome == nil || t.Outcome.Outcome != record.TxnCommitted
 	})
 }
 
@@ -360,6 +291,9 @@ func (r *Recovered) Affine() bool { return len(r.affinity) > 0 }
 // there. Without the copy that it decided from, a later recovery over a disk that lost a
 // choice would wait for ever, though nothing shows that the successor ever served. A
 // beginning of the list has no place without its copies.
+//
+// Copies of an authority at or below a Start are listed as they were given and are not
+// completed. They must not replace a copy that is kept already.
 func (r *Recovered) Volatile() []Equivalent {
 	out := slices.Concat(r.volatile, r.places)
 	slices.SortStableFunc(out, func(a, b Equivalent) int { return cmp.Compare(btoi(a.EndsAt != nil), btoi(b.EndsAt != nil)) })
@@ -448,6 +382,12 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	} else if in.Archives != nil || in.ArchiveThrough != nil {
 		return nil, fmt.Errorf("%w: archives without a mixed checkpoint", ErrContradiction)
 	}
+	r := &Recovered{successor: successor, baseline: in.Baseline, frames: map[record.NormalRef][]byte{}}
+	if in.Start != nil {
+		if in, err = r.begin(in); err != nil {
+			return nil, err
+		}
+	}
 	if in.ReplayArchive {
 		in.Journals, err = in.replayArchive()
 		if err != nil {
@@ -458,7 +398,8 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Recovered{successor: successor, baseline: in.Baseline, frames: map[record.NormalRef][]byte{}, volatile: copies}
+	first := len(r.predecessors)
+	r.volatile = append(r.volatile, copies...)
 	if in.Checkpoint != nil && !slices.ContainsFunc(chains, func(c *lineage) bool { return c.hash == in.Checkpoint.Manifest.Authority }) {
 		return nil, fmt.Errorf("%w: checkpoint of an authority that was never installed before", ErrContradiction)
 	}
@@ -475,7 +416,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			if err := r.checkCheckpoint(in, c); err != nil {
 				return nil, err
 			}
-			r.checkpointAt = i
+			r.checkpointAt = first + i
 		}
 	}
 	return r, r.close()
@@ -510,6 +451,7 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	r.baseline = c.digest(r.baseline)
 	r.predecessors = append(r.predecessors, c.hash)
 	r.highest = append(r.highest, record.AuthoritySerial{Authority: c.hash, Serial: c.highest()})
+	r.alive = append(r.alive, c.traces())
 	return nil
 }
 
@@ -814,9 +756,12 @@ func (r *Recovered) transaction(c *lineage, v selection.TxnVerdict) error {
 		if n := len(r.transactions); n > 0 && r.transactions[n-1].Outcome == nil {
 			return fmt.Errorf("%w: claimed behind an open transaction", ErrContradiction)
 		}
+		if r.retiredBelow(v.ID.Request) {
+			return fmt.Errorf("%w: a claim of a request that is retired below the start", ErrContradiction)
+		}
 		i = len(r.transactions)
 		defer func() { r.transactions[i].claimed = place{len(r.predecessors), claim.header.Slot.Serial} }()
-		r.transactions = append(r.transactions, &RecoveredTransaction{ID: v.ID, Original: content.Original, Creds: content.Credentials, Operation: claim.rec.Operation, Origin: claim.header.OriginLaunch})
+		r.transactions = append(r.transactions, &RecoveredTransaction{ID: v.ID, Original: content.Original, Creds: content.Credentials, Operation: claim.rec.Operation, Origin: claim.header.OriginLaunch, claim: claim.raw})
 	}
 	t := r.transactions[i]
 	if t.ID != v.ID || t.Operation != claim.rec.Operation || !reflect.DeepEqual(t.Original, content.Original) || !reflect.DeepEqual(t.Creds, content.Credentials) {

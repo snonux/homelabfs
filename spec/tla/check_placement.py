@@ -62,9 +62,12 @@ def main():
     parser.add_argument("--unpinned-jar", type=Path,
                         help="development only: run this TLC jar instead of the pinned 1.8.0 jar; "
                              "every receipt records pinned=false and its actual SHA-256")
+    parser.add_argument("--workers", type=int, default=1, help="TLC workers and processors of each check")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("--seconds must be positive")
+    if args.workers <= 0:
+        parser.error("--workers must be positive")
     profiles = args.profiles
     if args.group:
         if profiles:
@@ -105,13 +108,13 @@ def main():
         run.mkdir()
         for filename in ("Placement.tla", profile + ".cfg"):
             shutil.copyfile(MODELS / filename, run / filename)
-        command = ["java", "-Xmx1024m", "-XX:ActiveProcessorCount=1", "-XX:+UseParallelGC",
-                   "-cp", str(jar), "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE",
+        command = ["java", "-Xmx1024m", "-XX:ActiveProcessorCount=" + str(args.workers), "-XX:+UseParallelGC",
+                   "-cp", str(jar), "tlc2.TLC", "-workers", str(args.workers), "-noGenerateSpecTE",
                    "-lncheck", "final", "-metadir", str(run / "states"), "-config",
                    str(run / (profile + ".cfg")), str(run / "Placement.tla")]
         (run / "argv.json").write_text(json.dumps(command, indent=2) + "\n")
         meta = dict(profile=profile, jar_sha256=jar_sha256, pinned=pinned,
-                    runner_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), heap_mib=1024, workers=1,
+                    runner_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), heap_mib=1024, workers=args.workers,
                     timeout_seconds=args.seconds, state_cutoff=None, depth_cutoff=None,
                     profile_bytes_limit=2 * 1024**3, aggregate_bytes_limit=4 * 1024**3,
                     source_sha256=hashlib.sha256((run / "Placement.tla").read_bytes()).hexdigest(),

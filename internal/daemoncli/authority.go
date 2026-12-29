@@ -35,7 +35,8 @@ const maxAuthorityInput = 1 << 20
 // configuration has no cluster, and a node start refuses an authority of
 // another cluster, so the installer refuses it first), admit this node and
 // name this volume; and only a first install is allowed
-// (normalnode.InstallAuthorityFile). With all_origin_client_io it also refuses
+// (normalnode.InstallAuthorityFile). With all_origin_client_io or
+// all_origin_snapshot_checkpoints it also refuses
 // an authority over earlier data of the volume. It runs offline: it never starts,
 // contacts or signals a daemon. A daemon reads the file at its next start,
 // and a running replication-serve without an installed authority at its next
@@ -70,7 +71,7 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 	if err == nil {
 		err = checkAuthorityNode(c, a)
 	}
-	if err == nil && c.AllOriginClientIO {
+	if err == nil && (c.AllOriginClientIO || c.AllOriginSnapshotCheckpoints) {
 		err = checkEarlierData(ctx, filepath.Join(c.ControlDir, "normal-journal"), a)
 	}
 	if err == nil {
