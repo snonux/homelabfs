@@ -12,7 +12,7 @@ import (
 
 // inventory is L01: it compares the guest's mount and the owner's daemon with the plan.
 // Then the guest probe opens the mount and compares its root with the inode number that
-// the daemon gives. L01 still fails: nothing proves replicas-ready yet.
+// the daemon gives. L01 still fails: nothing proves replicas-ready yet, not for a volume on three nodes either.
 func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
 	f.lacks("replicas-ready", noReplicas)
 	v, target := volumeOf(req)

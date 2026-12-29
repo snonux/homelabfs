@@ -63,6 +63,9 @@ func checkSmokeServer(v SmokeVolume) error {
 	if err != nil || c.String() != v.NFSClient || !c.Is4() || !c.IsPrivate() || c == a {
 		return fmt.Errorf("live NFS client must be the guest's plain private IPv4 address, not the server's: %q", v.NFSClient)
 	}
+	if v.Formation != nil {
+		return nil // checkSmokeFormation knows the size
+	}
 	// As internal/nfsbudget, which links the whole service.
 	if v.MaxBytes < 4<<20 || v.MaxBytes > 128<<20 || v.MaxBytes%(1<<20) != 0 {
 		return fmt.Errorf("live volume must have 4-128 whole MiB: %d bytes", v.MaxBytes)

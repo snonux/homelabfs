@@ -370,13 +370,13 @@ func runNFSStatus(ctx context.Context, configPath string, output io.Writer) erro
 	if err != nil {
 		return err
 	}
-	if !hasNFSKey(c) {
+	if !hasNFSKey(c) && !hasLabStatus(c) {
 		return errNFSKeysAbsent
 	}
 	if err := checkNode(c); err != nil {
 		return err
 	}
-	response, err := admin.Call(ctx, socketPath(c), admin.Request{Version: 1, Operation: "nfs"})
+	response, err := admin.Call(ctx, statusSocket(c), admin.Request{Version: 1, Operation: "nfs"})
 	if err != nil {
 		return err
 	}

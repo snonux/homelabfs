@@ -130,7 +130,7 @@ control directory), with the audit log
 `<control_dir>/replication-admin.audit.jsonl`. Socket, authentication,
 framing and audit are those below. Its target identities are `node_id`,
 `volume_id` and, since the serve path opens no local volume, this lifetime's
-incarnation as the generation. `status` names the node and no volume (the
+incarnation as the generation. `status` names the node and no volume, but that of a [lab mount](../design/Lab-mount.md#what-a-node-says-of-its-export) (else the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)

@@ -161,8 +161,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). In VMs the questions, the search for the checkpoint and the comparison work on three real daemons after L02 to L05; no whole step ran there.
-- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): `create` for a volume of three nodes, `nfs-status` from `replication-serve`, and a shared volume of more than 64 KiB for L06 (`9d5`).
+- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). `create` can form a [volume on three nodes](docs/Live-smoke-tests.md#a-volume-on-three-nodes), off by default, and `replication-serve` answers `nfs-status`. In VMs `create`, L01 and L10 ran as whole steps, and the replicas are equal after L02 to L05.
+- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): a shared volume of more than 64 KiB for L06 (`9d5`), the replay of a replicated volume's journal for L02 to L06, `replicas-ready` in L01, and the removal of a volume of three nodes.
 
 ### tr3: FreeBSD package with rc script and boot order
 
