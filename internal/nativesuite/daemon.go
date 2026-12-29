@@ -101,16 +101,35 @@ func (s Sample) owes(node, peer int, seeds []Seed) bool {
 // operator inspect and remove it, for the next start refuses it.
 // build is empty but in the part upgrade.
 func (g Guest) StartDaemon(part, build string) error {
-	if err := sockpath.Check("the admin socket", g.admin(part)); err != nil {
-		return err
-	}
-	argv, err := g.daemon(part, build)
+	argv, err := g.startable(part, build)
 	if err != nil {
 		return err
 	}
 	if err := g.aside(part, g.authority(part)); err != nil {
 		return err
 	}
+	return g.startDaemon(part, build, argv)
+}
+
+// StartAsIs is StartDaemon that leaves an authority where it is, as whoever puts back an
+// old copy of a node would.
+func (g Guest) StartAsIs(part, build string) error {
+	argv, err := g.startable(part, build)
+	if err != nil {
+		return err
+	}
+	return g.startDaemon(part, build, argv)
+}
+
+// startable is what starts the daemon, once nothing speaks against it.
+func (g Guest) startable(part, build string) ([]string, error) {
+	if err := sockpath.Check("the admin socket", g.admin(part)); err != nil {
+		return nil, err
+	}
+	return g.daemon(part, build)
+}
+
+func (g Guest) startDaemon(part, build string, argv []string) error {
 	if _, err := os.Lstat(g.admin(part)); err == nil {
 		if c, err := net.DialTimeout("unix", g.admin(part), adminWait); err == nil {
 			_ = c.Close()

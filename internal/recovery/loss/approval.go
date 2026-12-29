@@ -45,7 +45,7 @@ func ApproveAction(action string, plan []byte, confirm string, approver admin.Pe
 		EvidenceSHA256: hex.EncodeToString(p.Evidence[:]),
 		Acknowledged: admin.LossAcknowledged{ExcludedSlots: u64(excludedSlots), UnknownOutcomes: true,
 			ExcludedSuffixes: u64(uint64(len(p.Suffixes)))},
-		Approver: admin.LossApprover(approver), Nonce: hex.EncodeToString(nonce[:])}
+		Approver: approver.Approver(), Nonce: hex.EncodeToString(nonce[:])}
 	b, err := admin.EncodeLossApproval(a)
 	if err != nil {
 		return nil, errors.Join(ErrRefused, err)
