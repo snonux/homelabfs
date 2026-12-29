@@ -17,11 +17,11 @@ var (
 	tunnel6 = [Nodes]string{"fd78::1", "fd78::2", "fd78::3"}
 )
 
-// MakeTunnel is Make with the replication in the tunnel. Beside topology.json and
+// MakeTunnel is Make with the replication in the tunnel and the security log on. Beside topology.json and
 // cluster.json each node gets topology6.json and cluster6.json: the same identities on
 // the IPv6 addresses.
 func MakeTunnel(out, run, homelabfs string) (Topology, error) {
-	t, err := makeOn(out, run, homelabfs, tunnelNodes)
+	t, err := makeOn(out, run, homelabfs, Topology{Nodes: tunnelNodes, SecurityLog: true})
 	if err != nil {
 		return t, err
 	}

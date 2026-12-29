@@ -2,15 +2,25 @@ package nativesuite
 
 import (
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/secevent"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 func (s *story) knock(n int, label, tcp string, session bool) {
 	s.event(n, Event{What: "knock", Name: label, TCP: tcp, OK: session})
+}
+
+// told is a line of node n's security log, as the daemon writes it.
+func (s *story) told(n, count int, reason secevent.Reason, source string) {
+	last := secevent.Event{Reason: reason, Source: secevent.SourceOf(netip.MustParseAddr(source)), Direction: uint8(transport.Incoming)}
+	s.p.Nodes[n].Security = append(s.p.Nodes[n].Security, securityLine{Time: at(s.now), Reason: reason.String(), New: count, Last: last.String()})
 }
 
 func (s *story) fact(n int, name string, number int, text string) {
@@ -45,6 +55,9 @@ func outsidersStory() *story {
 		{2, "borrowed-address", TCPSilent}, {2, "forwarded", TCPSilent}, {2, "mesh-peer", TCPOpen}, {2, "natted-as-other", TCPOpen}, {2, "twin", TCPOpen}} {
 		s.knock(p.n, p.label, p.tcp, false)
 	}
+	s.told(0, 4, secevent.TransportSourceRefused, "10.78.0.9")
+	s.told(0, 3, secevent.TransportHandshakeRefused, "10.78.0.3")
+	s.told(0, 3, secevent.TransportHandshakeRefused, "10.78.0.3")
 	s.stage("inside")
 	s.knock(2, "control", TCPOpen, true)
 	s.knock(2, "natted-as-router", TCPOpen, true)
@@ -88,6 +101,7 @@ func routesStory() *story {
 	s.good()
 	s.stage("open")
 	s.knock(2, "plain-open", TCPOpen, false)
+	s.told(0, 4, secevent.TransportSourceRefused, "172.31.254.2")
 	s.knock(2, "spoofed-open", TCPSilent, false)
 	s.clear("open", 100, 90)
 	s.clear("strong", 9, 0)
@@ -144,6 +158,8 @@ func replayStory() *story {
 	s.knock(1, "control", TCPOpen, true)
 	s.stage("replayed")
 	s.knock(1, "old-lifetime", TCPOpen, false)
+	s.told(0, 3, secevent.TransportHandshakeRefused, "10.78.0.2")
+	s.stage("restarted")
 	s.born(1)
 	s.end("exit", "daemon", "", true, 1)
 	s.stage("again")
@@ -167,6 +183,8 @@ func sixStory() *story {
 	s.knock(2, "twin", TCPOpen, false)
 	s.knock(2, "mesh-peer", TCPOpen, false)
 	s.knock(2, "borrowed-address", TCPSilent, false)
+	s.told(0, 4, secevent.TransportSourceRefused, "fd78::9")
+	s.told(0, 3, secevent.TransportHandshakeRefused, "fd78::3")
 	s.stage("inside")
 	s.daemons(0, 1, 2)
 	s.good()
@@ -224,6 +242,24 @@ func TestSecurityJudge(t *testing.T) {
 		}, Inconclusive, "want open"},
 		{"a knock is missing", outsidersStory, func(s *story) { s.drop(2, "knock", "forwarded") }, Inconclusive, "did not try"},
 
+		{"nobody wrote down the mesh peer", outsidersStory, func(s *story) { s.p.Nodes[0].Security = s.p.Nodes[0].Security[1:] }, Failed, "has 0 refusals transport-source-refused of 10.78.0.9, want 3"},
+		{"one of two from the same address is not in the log", outsidersStory, func(s *story) { s.p.Nodes[0].Security = s.p.Nodes[0].Security[:2] }, Failed, "has 3 refusals transport-handshake-refused of 10.78.0.3, want 6"},
+		{"told under another reason", outsidersStory, func(s *story) { s.p.Nodes[0].Security[0].Reason = "transport-source-busy" }, Failed, "has 0 refusals transport-source-refused"},
+		{"told of what this node had opened", outsidersStory, func(s *story) {
+			l := &s.p.Nodes[0].Security[1]
+			l.Last = strings.Replace(l.Last, "direction=1", "direction=2", 1)
+		}, Failed, "has 3 refusals transport-handshake-refused"},
+		{"told too late", outsidersStory, func(s *story) { s.p.Nodes[0].Security[0].Time = at(s.now) }, Failed, "has 0 refusals transport-source-refused"},
+
+		{"quiet otherwise", lossStory, none, Held, "the security logs are quiet"},
+		{"loud in ordinary operation", lossStory, func(s *story) {
+			s.told(1, 2, secevent.TransportNegotiationRefused, "10.78.0.1")
+		}, Held, "not quiet in ordinary operation): node 1, ending: 2 transport-negotiation-refused, direction 1, source 10.78.0.1"},
+		{"loud while the tunnel is gone", lossStory, func(s *story) {
+			r, _ := s.p.Nodes[1].stage("lost")
+			s.told(1, 2, secevent.TransportHandshakeRefused, "10.78.0.1")
+			s.p.Nodes[1].Security[0].Time = r.from
+		}, Held, "node 1, lost: its security log has 2 transport-handshake-refused"},
 		{"tunnel-loss", lossStory, none, Held, "wg0 gone): node 1 has 4 packets in clear, 0 of them"},
 		{"something in clear", lossStory, func(s *story) { s.change(1, "fact", "clear-part", number(3)) }, Failed, "clear-part: 3"},
 		{"tcpdump sees nothing", lossStory, func(s *story) { s.change(1, "fact", "clear-control", number(0)) }, Inconclusive, "clear-control: 0"},
@@ -250,12 +286,13 @@ func TestSecurityJudge(t *testing.T) {
 
 		{"replay", replayStory, none, Held, ""},
 		{"the old copy serves", replayStory, func(s *story) {
-			r, _ := s.p.Nodes[1].stage("replayed")
+			r, _ := s.p.Nodes[1].stage("restarted")
 			s.p.Nodes[1].Ready = append(s.p.Nodes[1].Ready, daemonLine{Time: r.from.Add(5e9), Ready: true})
 			slices.SortStableFunc(s.p.Nodes[1].Ready, func(a, b daemonLine) int { return a.Time.Compare(b.Time) })
 		}, Failed, "READY after its state was rolled back"},
 
 		{"the old lifetime gets in", replayStory, func(s *story) { s.change(1, "knock", "old-lifetime", session) }, Failed, "got a session"},
+		{"nobody wrote down the old lifetime", replayStory, func(s *story) { s.p.Nodes[0].Security = nil }, Failed, "want 3"},
 		{"the present one does not", replayStory, func(s *story) {
 			s.change(1, "knock", "control", func(e *Event) { e.OK = false })
 		}, Inconclusive, "proves nothing"},
@@ -284,6 +321,29 @@ func TestRestoredIsRead(t *testing.T) {
 		}
 	}
 	if r := loadNode(dir); r.Damaged != "" || !slices.Equal(r.Restored, want) {
+		t.Errorf("%+v", r)
+	}
+}
+
+// TestSecurityLog: only this suite's daemons have the log, and a node's record has its lines.
+func TestSecurityLog(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		if c := (Guest{Topology: Topology{SecurityLog: on}}).daemonConfig("outsiders"); c.AllOriginSecurityLog != on {
+			t.Errorf("SecurityLog %v: the daemon's key is %v", on, c.AllOriginSecurityLog)
+		}
+	}
+	dir := t.TempDir()
+	log := `{"time":"2026-12-29T21:01:44Z","level":"WARN","msg":"replication-serve","error":"dial: EOF"}
+{"time":"2026-12-29T21:01:45Z","level":"WARN","msg":"security: the daemon refused what came from another","reason":"transport-source-refused","peer":"00000000-0000-0000-0000-000000000000","new":4,"total":4,"last":"reason=transport-source-refused kind=0 direction=1 source=fd78::9"}
+panic: no JSON
+`
+	for name, text := range map[string]string{"events.jsonl": "", "daemon.log": log} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := loadNode(dir)
+	if r.Damaged != "" || len(r.Security) != 1 || r.Security[0].New != 4 || r.Security[0].field("source") != "fd78::9" || !r.Security[0].incoming() {
 		t.Errorf("%+v", r)
 	}
 }

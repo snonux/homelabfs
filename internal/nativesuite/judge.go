@@ -87,6 +87,7 @@ type Check struct {
 	fails, unknown []string
 	missing        []string // guests without a record
 	Notes          []string
+	claimed        []int // lines of node 0's security log that a knock explains
 }
 
 func (c *Check) fail(format string, a ...any) { c.fails = append(c.fails, fmt.Sprintf(format, a...)) }

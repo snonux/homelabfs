@@ -51,6 +51,7 @@ type Topology struct {
 	Registry      string      `json:"registry"`
 	Recovery      string      `json:"recovery_generation"`
 	Closure       string      `json:"closure"`
+	SecurityLog   bool        `json:"security_log,omitempty"` // the daemons say whom they refused
 }
 
 // Guest is a Topology seen from one node, with the run's directory there.

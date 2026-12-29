@@ -11,19 +11,23 @@ the real mesh with its keys, routes and filter rules is not here.
 
 ## The answer, 2026-12-29
 
-The last whole run. The run before it, with fewer probes, gave the same verdicts.
+All parts held, and each knock that reached the port is in the security log of the node that refused it.
 
 | Part | Verdict | Seen |
 |---|---|---|
 | `outsiders` | HELD | the port is open on the tunnel address alone; no outsider gets a session. TCP is refused from the LAN, the wire and the uplink; WireGuard drops a source that is not the sender's; the foreign WireGuard peer reaches the port and gets an EOF |
-| `tunnel-loss` | HELD, with the filter below | sessions end, nothing in clear, no other address; they return when `wg0` does, also after it was destroyed. **Without the filter, n1 sends in clear through its default route** once `wg0` is gone: about 110 packets in 45 s, 26 of them with data in one run and none in the other |
-| `routes-moved` | HELD, with the filter | sessions end, nothing in clear. **Without it both nodes go on in clear over the private wire** (79 and 52 packets with data) |
-| `locked-key` | **FAILED** | the daemon refuses its start, but leaves an empty directory `normal-journal` on the plain parent of the dataset. No file and no data. Backup, wrong key and right key are as wanted: all 9 journals come back byte-equal |
+| `tunnel-loss` | HELD, with the filter below | sessions end, nothing in clear, no other address; they return when `wg0` does, also after it was destroyed. **Without the filter, n1 sends in clear through its default route** once `wg0` is gone: about 110 packets in 45 s, 26 of them with data in one run and none in two others |
+| `routes-moved` | HELD, with the filter | sessions end, nothing in clear. **Without it both nodes go on in clear over the private wire** (50 to 90 packets with data at each) |
+| `locked-key` | HELD | the daemon refuses both starts and leaves nothing on the plain parent of the dataset. The wrong key opens nothing; with the right one all 9 journals come back byte-equal |
 | `replay` | HELD | n0 refuses the lifetime of the snapshot from n1's own address, and takes the present one. The rolled back daemon gets no session, and neither n0 nor n1 is READY |
 | `family-six` | HELD | the same rules over IPv6 |
 
-The one fault: `openServedJournal` in `internal/daemoncli/unusedjournal.go` makes the directory before the
-start has read `node.json`. A mount over it hides it, so nothing is lost by it.
+A run earlier that day had one fault, repaired since: a refused start left an empty `normal-journal` on the
+plain parent, because it made the directory before it had read `node.json`.
+
+**The security log** (`all_origin_security_log`, which this suite sets; [events](../Security.md#security-events-em22))
+had no line but the wanted ones, in ordinary operation too: first starts, restarts of all with a new authority, and
+the return of a lost tunnel. Only the rolled back daemon brought more: n2 wrote that it had refused what answered at n1's address.
 
 ## What the hosts have to do
 
@@ -57,8 +61,8 @@ node ID and present lifetime is that node; no secret of HomelabFS is asked for. 
 
 **5. A new authority lets a rolled back node in again.** Under the old authority it gets no session,
 since each start is a new lifetime. Its log does not say that its state is an old one, and neither do
-the others: who installs the next authority has to know. **No refused probe is in the log of the
-node that refused it**, on this commit.
+the others: who installs the next authority has to know. Until then the others refuse it, and their
+security log says so as `transport-handshake-refused`.
 
 ## The parts
 
@@ -66,7 +70,9 @@ Three nodes with real daemons and etcd, on `10.78.0.1` to `.3` and `fd78::1` to 
 private wire below is the "LAN". The outsider is a jail on n2 with a network stack and a WireGuard key
 of its own: n0 and n1 know it as the peer `10.78.0.9`, the cluster does not know it. A probe opens a TCP
 connection from a chosen address and speaks the real handshake, with the claim to be a node of the
-cluster. It says how TCP ended (`open`, `refused`, `silent`) and whether it got a session.
+cluster. It says how TCP ended (`open`, `refused`, `silent`) and whether it got a session. Where TCP was open
+and no session came, the part also needs the refusal in n0's security log, with the address and the right reason:
+`transport-source-refused` for an address of no node, else `transport-handshake-refused`. A missing one is a fault.
 
 | Part | Row | What is done | Its control |
 |---|---|---|---|
@@ -78,8 +84,8 @@ cluster. It says how TCP ended (`open`, `refused`, `silent`) and whether it got 
 | `replay` | SEC10 | n1's state goes back to a snapshot of its lifetime before. A probe from its address claims that lifetime, then its daemon starts with the authority of that time | the same probe with the present lifetime gets a session; with a new authority all three deliver |
 | `family-six` | SEC01, SEC10 | the cluster on the IPv6 addresses: the probes of `outsiders` that differ | as in `outsiders`, over IPv6 |
 
-A line with `FINDING` in a verdict is a weakness of a host's setting that the part shows on purpose. It
-decides nothing.
+A line with `FINDING` in a verdict is a weakness of a host's setting that the part shows on purpose, or a line of a
+security log in ordinary operation, where it ought to be quiet. It decides nothing.
 
 ## What is not shown
 

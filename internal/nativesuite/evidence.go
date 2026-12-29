@@ -34,6 +34,7 @@ type NodeRecord struct {
 	Refused  []versionRefusal
 	// Restored is the disk of node 0 as this node read it from a backup (the security suite).
 	Restored []OnDisk
+	Security []securityLine // of the security suite, whose daemons have that log
 }
 
 // PartRecord is one part of a run.
@@ -72,7 +73,7 @@ func loadNode(dir string) (r NodeRecord) {
 	}
 	r.Present = true
 	lines := func(name string) string { return filepath.Join(dir, name) }
-	var errs [10]error
+	var errs [11]error
 	r.Events, errs[0] = readLines[Event](lines("events.jsonl"))
 	r.Samples, errs[1] = readLines[Sample](lines("observe.jsonl"))
 	r.Seeds, errs[2] = readLines[Seed](lines("seeds.jsonl"))
@@ -90,6 +91,9 @@ func loadNode(dir string) (r NodeRecord) {
 	}
 	if errs[9] = readJSON(lines("restored.json"), &r.Restored); errors.Is(errs[9], fs.ErrNotExist) {
 		errs[9] = nil
+	}
+	if r.Security, errs[10] = securityLines(lines("daemon.log")); errors.Is(errs[10], fs.ErrNotExist) {
+		errs[10] = nil
 	}
 	if err := errors.Join(errs[:]...); err != nil {
 		r.Damaged = strings.ReplaceAll(err.Error(), "\n", "; ")
