@@ -255,6 +255,11 @@ func TestTakeoverPlanWritesNothing(t *testing.T) {
 		for m := range l.configs {
 			l.plan(m, l.named()...)
 			l.plan(m)
+			for to := range l.configs { // a question for the facts, to itself and to each other node, writes nothing either
+				if _, err := l.facts(m, to); err != nil {
+					l.t.Fatal(err)
+				}
+			}
 		}
 	}
 	if names := differ(before, trees()); len(names) > 0 {

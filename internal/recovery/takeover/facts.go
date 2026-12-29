@@ -92,9 +92,7 @@ func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	if f.Registry == 0 {
 		return NotSaid(ask, f.By, errors.New("the node does not know the revision of its registry"))
 	}
-	for _, v := range f.Members[:min(len(f.Members), 64)] { // more than one is a block, however many
-		m.Members = append(m.Members, v)
-	}
+	m.Members = append(m.Members, f.Members[:min(len(f.Members), 64)]...) // more than one is a block, however many
 	slices.SortFunc(m.Members, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 	for _, b := range f.Blocks {
 		m.Blocks = append(m.Blocks, record.FactsBlock{Name: b.Name, Reason: b.Reason})
@@ -141,7 +139,7 @@ type Question struct {
 }
 
 // Facts asks once, on a session of its own. Every error is a wait: the node said nothing of itself.
-func (q Question) Facts(ctx context.Context) (_ Facts, retErr error) {
+func (q Question) Facts(ctx context.Context) (Facts, error) {
 	e, c, err := q.Dial(ctx, q.Node)
 	if err != nil {
 		return Facts{}, err
