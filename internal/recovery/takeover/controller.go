@@ -29,7 +29,7 @@ const (
 	askRound = time.Minute
 )
 
-// EtcdClient is etcd with the rights of a controller (coord.Client).
+// EtcdClient is etcd with the rights of a controller (Rights in a daemon, coord.Client).
 type EtcdClient interface {
 	Reader
 	participant.Attempts
@@ -74,7 +74,18 @@ func New(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r, ok := cfg.Etcd.(*Rights); ok && !r.own() {
+		return nil, errors.New("takeover: a launch has one controller, and these rights have theirs")
+	}
 	return &Controller{cfg: cfg.bounded(), asker: asker}, nil
+}
+
+// useEtcd is ErrNoRights if no command has the client now, and keeps it until done.
+func (c *Controller) useEtcd() (done func(), err error) {
+	if r, ok := c.cfg.Etcd.(*Rights); ok {
+		return r.use()
+	}
+	return func() {}, nil
 }
 
 func (c *Controller) self() record.Launch { return c.cfg.Ask.Self }
@@ -101,6 +112,11 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 		return nil, ErrRuns
 	}
 	defer c.mu.Unlock()
+	done, err := c.useEtcd()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	if err := c.renew(ctx); err != nil {
 		return nil, err
 	}
@@ -234,6 +250,14 @@ func (a *Attempt) Run(ctx context.Context) (Stand, error) {
 	defer c.mu.Unlock()
 	if c.current != a {
 		return Stand{}, ErrNotCurrent
+	}
+	if a.over == nil {
+		done, err := c.useEtcd()
+		if err != nil {
+			a.note()
+			return Stand{Attempt: a.id}.complete(a.asked, under(a.cmd.Authority)), err
+		}
+		defer done()
 	}
 	pause := firstPause
 	for {

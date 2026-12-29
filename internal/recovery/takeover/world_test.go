@@ -47,6 +47,7 @@ type world struct {
 	nodes     map[record.UUID]*node
 	asked     []asked
 	ids       byte
+	rights    func(*seat) EtcdClient // nil: the seat has its client all the time
 }
 
 type asked struct {
@@ -355,7 +356,11 @@ func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	s.Controller, err = New(Config{Facts: w.facts, Etcd: s.client, Attempts: attempts, Asks: s.asks, Clock: s.clock,
+	etcd := EtcdClient(s.client)
+	if w.rights != nil {
+		etcd = w.rights(s)
+	}
+	s.Controller, err = New(Config{Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock,
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
 				s.hangs(ctx)

@@ -52,7 +52,8 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover ||
+		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != ""
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -131,14 +132,12 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		if key.path == "" {
 			continue
 		}
-		if !filepath.IsAbs(key.path) || filepath.Clean(key.path) != key.path || key.path == "/" {
-			return fmt.Errorf("%s must be clean, absolute and below root: %q", key.field, key.path)
+		if err := checkKeyPath(c, key.field, key.path); err != nil {
+			return err
 		}
-		for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
-			if containsPath(tree.path, key.path) || containsPath(key.path, tree.path) {
-				return fmt.Errorf("%s overlaps %s %s", key.field, tree.field, tree.path)
-			}
-		}
+	}
+	if err := checkTakeoverRights(c, statusOnly); err != nil {
+		return err
 	}
 	if _, err := labNFSSettingsOf(c); err != nil {
 		return err
@@ -146,19 +145,32 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	if statusOnly || c.AllOriginEtcdKey == "" {
 		return nil
 	}
-	return checkPrivateKeyFile(c.AllOriginEtcdKey)
+	return checkPrivateKeyFile("all_origin_etcd_key", c.AllOriginEtcdKey)
+}
+
+// checkKeyPath is the rule for a file that a key names: a clean path outside the served trees.
+func checkKeyPath(c Config, field, path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return fmt.Errorf("%s must be clean, absolute and below root: %q", field, path)
+	}
+	for _, tree := range []struct{ field, path string }{{"volume_dir", c.VolumeDir}, {"mountpoint", c.Mountpoint}} {
+		if containsPath(tree.path, path) || containsPath(path, tree.path) {
+			return fmt.Errorf("%s overlaps %s %s", field, tree.field, tree.path)
+		}
+	}
+	return nil
 }
 
 // checkPrivateKeyFile refuses a client key that is not a regular file (a
 // symlink included), not owned by the daemon's effective UID, or readable
 // or writable by group or others, as ssh refuses a private key.
-func checkPrivateKeyFile(name string) error {
+func checkPrivateKeyFile(field, name string) error {
 	var st unix.Stat_t
 	if err := unix.Lstat(name, &st); err != nil {
-		return fmt.Errorf("all_origin_etcd_key: %w", err)
+		return fmt.Errorf("%s: %w", field, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) || st.Mode&0o077 != 0 {
-		return fmt.Errorf("all_origin_etcd_key must be a regular file owned by the daemon uid with no group or other access: %s", name)
+		return fmt.Errorf("%s must be a regular file owned by the daemon uid with no group or other access: %s", field, name)
 	}
 	return nil
 }
