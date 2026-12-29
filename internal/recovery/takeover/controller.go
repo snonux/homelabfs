@@ -41,8 +41,9 @@ type Config struct {
 	// Ask has the launch, the registry revision and the routes to the nodes. Log and Attempts are
 	// set here.
 	Ask participant.AskConfig
-	// Facts asks a node of the authority what it has. An answer that came from another node, or was not of
-	// one look, is an error.
+	// Facts asks a node of the authority what it has (Question for another one). An answer that came from
+	// another node, or was not of one look, is an error. A call has a minute, and no second one is made beside it
+	// for the same node; so it is with Emergency.
 	Facts func(context.Context, record.UUID) (Facts, error)
 	// Emergency gives nil only while this node knows of no emergency, and ErrEmergencyUnknown if it cannot say.
 	// Any other error ends the attempt.
@@ -73,7 +74,7 @@ func New(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Controller{cfg: cfg, asker: asker}, nil
+	return &Controller{cfg: cfg.bounded(), asker: asker}, nil
 }
 
 func (c *Controller) self() record.Launch { return c.cfg.Ask.Self }
