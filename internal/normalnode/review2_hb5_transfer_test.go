@@ -150,7 +150,9 @@ func TestReview2RoleChangeDuringABusyHolder(t *testing.T) {
 	r.mu.Unlock()
 	select {
 	case err := <-done:
-		t.Log("ended:", err)
+		if !errors.Is(err, errStageRole) {
+			t.Fatal(err)
+		}
 	case <-time.After(5 * limits.silence):
 		t.Fatalf("the fetch goes on under a replaced authority, for up to %v", limits.busy)
 	}

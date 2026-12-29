@@ -471,7 +471,7 @@ asks again, and the holder goes on where it was. The fetcher gives up when no
 new piece came for the idle limit, when one reply took four idle limits for each
 chunk asked for, or when the holder still says `BUSY` after 34 minutes: twice
 the time to read the largest artifact, 1 GiB, at 1 MiB/s. At a `BUSY` it also
-gives up when another authority was installed since it began. The connection stays
+gives up when another authority was installed or the session replaced since it began. The connection stays
 open; what still comes for that request is dropped.
 
 ## Transition kinds 17 and 18 (RC02 addendum)

@@ -75,7 +75,11 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 		if time.Since(start) >= p.limits.busy {
 			return nil, errStageSlow
 		}
+		// An install raises the generation first and drops the session a little later.
 		if _, _, now, _ := c.repl.installedAt(); now != generation {
+			return nil, errStageRole
+		}
+		if l, err := c.transport.carrier.link(p.replica); err != nil || l.header.Session != p.session {
 			return nil, errStageRole
 		}
 		select {
@@ -91,7 +95,7 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 var (
 	errHolderClosed = fmt.Errorf("%w: the holder closed the bulk connection", ErrNotReady)
 	errStageSilent  = fmt.Errorf("%w: the holder sends nothing of the stage chunk any more", ErrNotReady)
-	errStageRole    = fmt.Errorf("%w: another authority was installed during the stage transfer", ErrNotReady)
+	errStageRole    = fmt.Errorf("%w: the authority or the session was replaced during the stage transfer", ErrNotReady)
 	errStageSlow    = fmt.Errorf("%w: the holder takes too long for a stage chunk", ErrNotReady)
 )
 
