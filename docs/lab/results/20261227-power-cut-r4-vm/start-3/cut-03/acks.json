@@ -1,0 +1,54 @@
+{
+ "count": {
+  "control.0": 59,
+  "old": 10
+ },
+ "held_ms": {
+  "old": 202
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "ready"
+ },
+ "seen": [
+  {
+   "at_ms": 1798374426411,
+   "what": "found",
+   "of": "{\"last\":\"40903143-7451-41d9-8b60-69a984ec4aea\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"40903143-7451-41d9-8b60-69a984ec4aea\",\"marker\":\"STOPPED\",\"number\":10,\"progress\":true,\"files\":604,\"bytes\":2475482},{\"id\":\"e7653b85-3b31-4f98-9f4e-448bc82cc5c9\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1913217}]}"
+  },
+  {
+   "at_ms": 1798374429412,
+   "what": "starting",
+   "of": "41003345-94bd-448f-822a-ab34876e626a"
+  },
+  {
+   "at_ms": 1798374444793,
+   "what": "serves",
+   "of": "41003345-94bd-448f-822a-ab34876e626a"
+  },
+  {
+   "at_ms": 1798374446509,
+   "what": "stopping",
+   "of": "41003345-94bd-448f-822a-ab34876e626a"
+  },
+  {
+   "at_ms": 1798374446949,
+   "what": "held",
+   "of": "a commit of the stop is written, STOPPED is not there"
+  },
+  {
+   "at_ms": 1798374446949,
+   "what": "committed",
+   "of": "41003345-94bd-448f-822a-ab34876e626a"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798374447240,
+ "errors": null
+}

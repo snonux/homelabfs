@@ -1,0 +1,22 @@
+PASS runs
+  power-cut-20261227-r3: no round, FreeBSD binary 6057de1ba3e1
+  power-cut-20261227-r3: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r3: its state says 'window failed': a step ended the window early
+  nothing else was read: every run that began has to be given, also one that ended early
+FAIL start-4
+  a cut in the removal of an old workspace
+  round 4: the start of the round was refused, and not for want of space at its quota: the daemon did not start: exit status 1:
+  round 1 fell in the removal, held when 0 of 171 groups of objects are gone, without a quota
+  round 2 fell in the removal, held when 96 of 171 groups of objects are gone, removal at the quota
+  round 3 fell in the removal, held when 31 of 171 groups of objects are gone, without a quota
+  round 4 does not count: the start was refused, and not for want of space (it fell behind a start at the quota (refused): the daemon did not start: exit status 1:)
+  3 rounds count, 8 needed
+  a removal that began without its rename, which the quota refused: 1 rounds, 1 needed
+  a replay at the quota whose daemon served: 0 rounds, 1 needed
+  removal at the quota: 1 rounds, 2 needed
+  replay at the quota: 0 rounds, 2 needed
+  without a quota: 2 rounds, 4 needed
+FAIL start cases 4
+  power-cut-20261227-r3: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r3: its state says 'window failed': a step ended the window early
+  start-4 is FAIL

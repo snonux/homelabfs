@@ -1,0 +1,57 @@
+1798380392131 A control.0 1
+1798380392135 A control.0 2
+1798380392144 A control.0 3
+1798380392152 A control.0 4
+1798380392165 A control.0 5
+1798380392181 A control.0 6
+1798380392193 A control.0 7
+1798380392202 A control.0 8
+1798380392212 A control.0 9
+1798380392220 A control.0 10
+1798380392226 A control.0 11
+1798380392233 A control.0 12
+1798380392244 A control.0 13
+1798380392253 A control.0 14
+1798380392255 A control.0 15
+1798380392267 A control.0 16
+1798380392277 A control.0 17
+1798380392292 A control.0 18
+1798380392300 A control.0 19
+1798380392307 A control.0 20
+1798380403737 W old found {"last":"7c43ac1c-dbf2-4d75-a808-053e712afcf5","reuse":"","first":1,"spaces":[{"id":"4fde5819-49f0-47d6-af86-6ae37a48b11c","marker":"","number":0,"progress":true,"files":604,"bytes":1800866},{"id":"7c43ac1c-dbf2-4d75-a808-053e712afcf5","marker":"STOPPED","number":22,"progress":true,"files":604,"bytes":6314872},{"id":"e4ed25a8-a24e-458d-9cc1-380a6bb0afe7","marker":"","number":0,"progress":true,"files":604,"bytes":1810817}]}
+1798380403741 D old starts
+1798380411286 W old starting 96900fdc-201f-4547-8cd9-7fbda1c579e1
+1798380430401 W old held the end of the replay
+1798380431427 W old quota 1048576 bytes above what is used
+1798380558064 W old refused the daemon did not start: exit status 1: homelabfs: recover genesis into retained workspace /pc-power-cut-20261227-r7/starts/c4/v/volume/workspaces/96900fdc-201f-4547-8cd9-7fbda1c579e1: apply source sequence 9370: write /pc-power-cut-20261227-r7/starts/c4/v/volume/workspaces/96900fdc-201f-4547-8cd9-7fbda1c579e1/data/index.db: disc quota exceeded
+1798380558064 P old removal
+1798380558080 A control.0 21
+1798380558090 A control.0 22
+1798380558092 A control.0 23
+1798380558106 A control.0 24
+1798380558114 A control.0 25
+1798380558120 A control.0 26
+1798380558126 A control.0 27
+1798380558133 A control.0 28
+1798380558137 A control.0 29
+1798380558144 A control.0 30
+1798380558152 A control.0 31
+1798380558168 A control.0 32
+1798380558196 A control.0 33
+1798380558196 A control.0 34
+1798380558196 A control.0 35
+1798380558196 A control.0 36
+1798380558198 A control.0 37
+1798380558200 A control.0 38
+1798380558204 A control.0 39
+1798380558207 A control.0 40
+1798380558220 A control.0 41
+1798380558225 A control.0 42
+1798380558235 A control.0 43
+1798380558245 A control.0 44
+1798380558248 A control.0 45
+1798380558276 A control.0 46
+1798380558286 A control.0 47
+1798380558290 A control.0 48
+1798380558300 A control.0 49
+1798380558304 A control.0 50

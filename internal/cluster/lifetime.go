@@ -104,6 +104,32 @@ func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UU
 	return l.persist(ctx, controlDir, cluster, node)
 }
 
+// HoldNode takes the lock that a daemon of this node holds for its whole life, and changes
+// nothing: no launch comes from it. It is for an offline command that changes what the next
+// start reads. It refuses at once while a daemon, or another such command, has the lock.
+func HoldNode(controlDir string, node fsapi.UUID) (_ io.Closer, retErr error) {
+	if err := checkControl(controlDir); err != nil {
+		return nil, err
+	}
+	nodePath := filepath.Join(controlDir, "node.json")
+	lock, err := openPrivate(nodePath)
+	if err != nil {
+		return nil, nodeError(nodePath, err)
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, lock.Close())
+		}
+	}()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, fmt.Errorf("exclusive node lifecycle: a daemon of this node runs, or another command: %w", err)
+	}
+	if err := checkIdentity(lock, node); err != nil {
+		return nil, err
+	}
+	return lock, nil
+}
+
 func (l *Lifetime) persist(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ *Lifetime, retErr error) {
 	disk, err := vfs.NewOS(ctx, controlDir)
 	if err != nil {

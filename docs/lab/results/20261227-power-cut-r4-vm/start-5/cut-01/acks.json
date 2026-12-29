@@ -1,0 +1,43 @@
+{
+ "count": {
+  "control.0": 67
+ },
+ "held_ms": {
+  "old": 200
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "starts"
+ },
+ "seen": [
+  {
+   "at_ms": 1798377265615,
+   "what": "untrimmed",
+   "of": "the journal has its beginning, and there is no REUSE"
+  },
+  {
+   "at_ms": 1798377266437,
+   "what": "found",
+   "of": "{\"last\":\"c4f576a7-4b4f-461d-aec1-92d4c801cfc7\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"c4f576a7-4b4f-461d-aec1-92d4c801cfc7\",\"marker\":\"STOPPED\",\"number\":2,\"progress\":true,\"files\":604,\"bytes\":1815995},{\"id\":\"d99cb4e6-4e47-4d79-9f21-c68c814c6b27\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1892737}]}"
+  },
+  {
+   "at_ms": 1798377293886,
+   "what": "reuse",
+   "of": "5b186e2e-8f92-4e8e-be84-50080118b146"
+  },
+  {
+   "at_ms": 1798377293940,
+   "what": "held",
+   "of": "REUSE is written"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798377294195,
+ "errors": null
+}
