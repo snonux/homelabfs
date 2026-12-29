@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -362,6 +363,10 @@ func shownController(at takeover.At) *admin.TakeoverController {
 		out.State, out.LastError = "LOG_UNREADABLE", cutError(at.Open)
 		out.Needs = "a person: see last_error. The next command opens the log again. " + takeover.RestartCost
 		showDamage(out, at.Open)
+	}
+	// The words above can have taken the place of those of the stand.
+	if (s.Unsure || at.Open != nil && !s.Attempt.Valid()) && !strings.Contains(out.Needs, takeover.NeedsUnsure) {
+		out.Needs = strings.TrimSuffix(out.Needs, ".") + ". " + takeover.NeedsUnsure
 	}
 	return out
 }

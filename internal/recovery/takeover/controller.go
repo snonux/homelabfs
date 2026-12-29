@@ -233,7 +233,8 @@ func (c *Controller) closeOld(ctx context.Context, a *Attempt) error {
 }
 
 // Last is where the attempt stands that has the volume in the log of this node, and false without
-// one. After a restart it is the only thing that is left of an attempt, and it goes no further.
+// one. After a restart it is the only thing that is left of an attempt, and it goes no further. If an attempt is known here
+// only by its name, or not even that can be read, the stand is without an attempt, and Unsure.
 func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool, error) {
 	if !c.mu.TryLock() {
 		return Stand{}, false, ErrRuns
@@ -264,6 +265,9 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 		old = h.Predecessors[0]
 	} else if i := lastReserved(all, volume); i >= 0 {
 		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
+	} else if c.unsure { // both logs of an attempt can be gone, and whom it stopped stays stopped
+		s := Stand{Hold: transition.NeedsOperator, Reason: reasonUnknownAttempt, Over: true}
+		return c.complete(s, all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
 	} else {
 		return Stand{}, false, nil
 	}

@@ -195,7 +195,7 @@ func (l lines) text() string {
 
 // Stand is where an attempt is.
 type Stand struct {
-	Attempt    record.UUID     // zero if the log is damaged that says which one has the volume
+	Attempt    record.UUID     // zero if the log that says which one has the volume is damaged, or names one that is gone
 	Step       string          // the one it is at, empty if no step ended it
 	Hold       transition.Hold // Running with Superseded
 	Reason     string
@@ -251,10 +251,13 @@ func (s Stand) Name() string {
 // Needs is what a person does.
 func (s Stand) Needs() string {
 	if s.Unsure {
-		return s.needs() + ". No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
+		return s.needs() + ". " + NeedsUnsure
 	}
 	return s.needs()
 }
+
+// NeedsUnsure is said wherever it is not known who was stopped, whatever else a person has to do.
+const NeedsUnsure = "No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
 
 func (s Stand) needs() string {
 	const again = "a later takeover-start has to name the attempt (--supersede)"
@@ -265,6 +268,8 @@ func (s Stand) needs() string {
 		return NeedsMoved(s.Dir)
 	case s.Reason == closeNotBuilt:
 		return "nothing more can be done: this version stops here, and the nodes that stopped stay so"
+	case s.Reason == reasonUnknownAttempt:
+		return "a person: an attempt began at this node, and nothing here says any more how far it came. A later takeover-start has to name the attempt that etcd has, if it has one (--supersede). " + RestartCost
 	case s.Reason == reasonRestarted:
 		return "a person: this attempt goes no further. If this is the node of B, there is no way on, at no node; if it is C, " + again + ". " + RestartCost
 	case !s.Person:
@@ -292,6 +297,9 @@ func standOf(attempt record.UUID, e participant.AskEnd) Stand {
 
 // reasonRestarted is of an attempt of an earlier launch of this node.
 const reasonRestarted = "controller-restarted"
+
+// reasonUnknownAttempt is of an attempt without a log here, though something here says that there was one.
+const reasonUnknownAttempt = "attempt-unknown"
 
 // reasonGivenUp is of an attempt without an end in a log, which a later command took the volume from or was to.
 const reasonGivenUp = "given-up"
