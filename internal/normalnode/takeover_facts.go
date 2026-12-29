@@ -140,9 +140,10 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 }
 
 // factsOfNode are the blocks of nodeBlocks, but that a takeover stopped the node is none: its attempts are in
-// the list of the answered ones, and a later one goes on from there. A closed floor stays a block.
+// the list of the answered ones, and a later one goes on from there. A closed floor stays a block. One that is not
+// complete yet is a wait, and factsFloor has it.
 func (n *Node) factsOfNode(l *planLines, f planFacts) {
-	if h := f.held; h != nil && byAttempt(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !byAttempt(a.Reason) }) {
+	if h := f.held; h != nil && byAttempt(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !byAttempt(a.Reason) && a.Reason != HeldStartupFloor }) {
 		f.held, f.installed = nil, true
 	}
 	if s := f.stopped; s != nil && byAttempt(s.Reason) {
