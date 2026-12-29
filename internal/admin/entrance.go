@@ -150,8 +150,9 @@ func (s *Server) acceptRecovery(e *entrance) {
 				refusal = "busy; nothing was read or done"
 			}
 		}
-		// A new connection has room for this, so nobody can hold up the loop.
-		if c.SetDeadline(time.Now().Add(ioTimeout)) == nil {
+		// A new connection has room for this. Only FreeBSD waits for room at the other's end,
+		// who may have made none: that must not hold up the loop.
+		if c.SetDeadline(time.Now().Add(20*time.Millisecond)) == nil {
 			_ = writeFrame(c, Response{Version: protocolVersion, Error: refusal})
 		}
 		_ = c.Close()

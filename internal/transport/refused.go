@@ -2,6 +2,7 @@ package transport
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 
 	"git.buetow.org/homelabfs/internal/secevent"
@@ -25,7 +26,7 @@ func refused(err error) error { return &refusedError{err} }
 func (e *Endpoint) tellsOfHandshake(err error, at netip.Addr, opened Direction) {
 	_, claim := errors.AsType[*refusedError](err)
 	_, frame := errors.AsType[*frameError](err)
-	if !claim && !frame || errors.Is(err, errUnready) {
+	if !claim && !frame || errors.Is(err, errUnready) || errors.Is(err, net.ErrClosed) { // the last is this node's own end
 		return
 	}
 	e.mu.Lock()

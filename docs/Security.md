@@ -318,7 +318,7 @@ restart of a node some `transport-handshake-refused` for its new lifetime are no
 have a new authority; at any other time they mean a copy of the node, or old state of it. Addresses and
 users of no node get at most 16 lines together, so that a scan takes no node's line; beyond them only
 the count goes on, and a line that was quiet for a round is free for the next. No event is what this
-node kept itself from sending, nor the greeting of a node that has its authority at one that has none yet. Decided 2026-12-13 under the owner's
+node kept itself from sending, nor the right greeting of a node that has its authority at one that has none yet. Decided 2026-12-13 under the owner's
 delegation; the owner may override: events omit the denial's error text, since
 error strings are not bounded by type and may grow to name contents later.
 

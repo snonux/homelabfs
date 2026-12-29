@@ -26,6 +26,9 @@ func (c *Conn) checkVersion(b []byte, local Frame) error {
 		if n == nil {
 			n = c.offer
 		}
+		if n == nil && c.unready && binary.BigEndian.Uint16(b[8:]) == 3 {
+			return errUnready
+		}
 		if n == nil {
 			return errors.New("no local normal version")
 		}
