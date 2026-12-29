@@ -45,7 +45,7 @@ func TestReviewAnInstallWithAnOldLookDoesNotStandInTheWay(t *testing.T) {
 		return func(bool) {}, err
 	}
 	err = a.Install(w.one)
-	if errors.Is(err, errOldLook) { // as good: the later look ended the earlier one
+	if errors.Is(err, errEnded) { // as good: the second one kept where it ended
 		close(served)
 		if err := <-second; err != nil {
 			t.Fatalf("the first authority was refused for the look of the second, and that one too: %v", err)

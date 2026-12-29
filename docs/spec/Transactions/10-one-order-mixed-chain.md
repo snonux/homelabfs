@@ -204,7 +204,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      record, or one that is missing below another, refuses the store; the loss of the last
      ones is not seen. Nothing is replaced or removed. A recovery that is refused keeps
      nothing (`TransactionRecovery.Accept` comes first): the place that it would leave
-     stands against every later one, also over every disk. What is left to whoever wires it:
+     stands against every later one, also over every disk. For the same reason a node decides
+     in one step, before it keeps, that nothing was installed since the recovery looked, and
+     that none of the authorities before the successor is installed from then on
+     (`Replication.mayKeep`). What is left to whoever wires it:
      - the store's place is not under the journals' root, whose look refuses unknown files,
        and is on a file system that `poolWaits` checks;
      - A's `Keep` puts the same records on B's disk too, before it returns, or A's disk is
@@ -215,8 +218,6 @@ stays behind `RoleConfig.runs`, which no daemon sets.
        read, the recovery waits. Left out, it can have the place of a recovery that was cut
        between the two stores, and the next one reads another history. `Join` refuses two
        different places for one authority; `Recover` alone takes the lower one;
-     - an install whose look began before a later look is refused (`errOldLook`): the later
-       one may have kept the place where the earlier authority ended;
      - `ErrFull` (4096 records, 256 MiB) ends the takeovers until a
        trim below a start (part 11) can remove records.
 

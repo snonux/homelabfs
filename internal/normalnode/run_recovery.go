@@ -80,8 +80,12 @@ var errUnproved = fmt.Errorf("WAITING(run-evidence): nothing was handed in that 
 // item 8).
 var errOldLook = fmt.Errorf("the look at this node's disk is older than what was installed since: %w", fsapi.Stale)
 
+// errEnded refuses an authority that ended for a record that was kept, see mayKeep.
+var errEnded = fmt.Errorf("a recovery for a later authority has kept where this one ended, so this one is not installed any more: %w", fsapi.Stale)
+
 // begin finds out what authority a begins from on this node. An error refuses the install.
-func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runStart, error) {
+// mayKeep is asked before anything is kept (Replication.mayKeep).
+func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep func([]record.NormalAuthority) error) (*runStart, error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return nil, err
@@ -120,6 +124,14 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runSt
 			return first, nil
 		}
 		return nil, recoveryRefused(errors.Join(refusal, ErrEarlierData), errUnproved)
+	}
+	if keep := e.Keep; keep != nil {
+		e.Keep = func(ctx context.Context, c []origintxn.Equivalent) error {
+			if err := mayKeep(e.Predecessors); err != nil {
+				return err
+			}
+			return keep(ctx, c)
+		}
 	}
 	return s.proved(ctx, journals.limits, a, hash, e, refusal)
 }
@@ -200,12 +212,14 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 	r.authority, r.reads, r.confirmed = nil, nil, nil
 	r.auth.Uninstall()
 	r.resetRolesLocked(record.Hash{})
-	r.looks++
-	look := runLook{generation: r.generation, number: r.looks} // behind the release: nothing writes from here on
+	look := runLook{generation: r.generation} // behind the release: nothing writes from here on
 	r.mu.Unlock()
 	notify(hooks, dropped)
 	var err error
-	if look.begins, err = r.roles.begin(ctx, a); err != nil {
+	mayKeep := func(ended []record.NormalAuthority) error { return r.mayKeep(look, ended) }
+	if look.begins, err = r.roles.begin(ctx, a, mayKeep); errors.Is(err, errOldLook) {
+		return look, nil // nothing was kept; the lock says if it is this authority that was installed since
+	} else if err != nil {
 		return runLook{}, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
 	}
 	return look, nil
@@ -217,7 +231,6 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 type runLook struct {
 	begins     *runStart
 	generation uint64
-	number     uint64 // Replication.looks
 }
 
 // stillHoldsLocked compares the look with what was installed since, under the lock of the
@@ -225,10 +238,8 @@ type runLook struct {
 // disk without the lock. Roles that were installed since may have written behind it, and
 // answered clients: a history without that would lose it, and no error would say so.
 //
-// A look that began later refuses too, also if its install has not come to the lock yet. It
-// may have kept the place where this authority ended for it (runEvidence.Keep). If this one
-// were installed then and answered a client, that place would refuse the later authority for
-// good.
+// An authority that has ended for a record that was kept is refused too, whatever its look
+// says (mayKeep).
 //
 // Every install that gets the lock makes a new generation, so the same generation means
 // that the node had no roles in between. If the very same authority is installed now, by a
@@ -239,10 +250,41 @@ func (l runLook) stillHoldsLocked(r *Replication, hash record.Hash) (*runStart, 
 	switch {
 	case r.authority != nil && r.hash == hash:
 		return nil, nil
-	case l.begins != nil && l.generation == r.generation && l.number == r.looks:
+	case r.ended[hash]:
+		return nil, fmt.Errorf("normalnode: %w", errEnded)
+	case l.begins != nil && l.generation == r.generation:
 		return l.begins, nil
 	}
-	return nil, fmt.Errorf("normalnode: %w. Nothing was changed: what is installed now stays. Install this authority again, and its look is new", errOldLook)
+	return nil, oldLook()
+}
+
+// mayKeep decides, right before a recovery keeps the places where the authorities before its
+// successor ended, that they have ended on this node. Such a record cannot be taken back.
+// If one of them were installed behind it and answered a client, the record would refuse
+// every later authority for good. So in one step under the lock: if anything was installed
+// since the look, the look is old and nothing is kept; if not, none of them is installed
+// from here on (stillHoldsLocked).
+func (r *Replication) mayKeep(l runLook, ended []record.NormalAuthority) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || l.generation != r.generation {
+		return errOldLook
+	}
+	if r.ended == nil {
+		r.ended = map[record.Hash]bool{}
+	}
+	for _, a := range ended {
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return err
+		}
+		r.ended[hash] = true
+	}
+	return nil
+}
+
+func oldLook() error {
+	return fmt.Errorf("normalnode: %w. Nothing was changed: what is installed now stays. Install this authority again, and its look is new", errOldLook)
 }
 
 // beginning is what begin found for a. It is under the lock of the Replication.
