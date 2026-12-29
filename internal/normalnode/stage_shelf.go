@@ -28,8 +28,13 @@ const (
 	// all dropped, 5 minutes in the daemon. A fetcher that gave up and comes again finds
 	// what was already read.
 	shelfIdle = 10
-	// maxDamaged bounds what is remembered of a damaged checkpoint: a peer may ask for
-	// any name.
+	// shelfScan is how many times longer a checkpoint is kept whose scan has not ended, 50
+	// minutes in the daemon: a replica reads all that it has before it asks again. Such a
+	// scan takes no more room than a finished one (receiver.StageFiles.Unfinished), but a
+	// half-read baseline of the same checkpoint stays with it.
+	shelfScan = 10
+	// maxDamaged bounds what is remembered of damage: a peer may ask for any name. A
+	// failure beyond it is reported each time.
 	maxDamaged = 64
 )
 
@@ -37,6 +42,12 @@ const (
 type stageShelf struct {
 	held  []*heldStage // the last used one first
 	timer *time.Timer
+	idle  time.Duration // what the timer was set to last (keepShelf)
+	late  bool          // it ran out once, and only unfinished scans are left
+	// damaged is what was asked for, not held and reported (tellDamage), by the key of
+	// damagedPart. It outlives the checkpoints: whoever forgot it could not say that it
+	// ended.
+	damaged map[receiver.StageRequest]bool
 }
 
 type heldStage struct {
@@ -45,7 +56,6 @@ type heldStage struct {
 	// previous is the file of the manifest that the checkpoint names as its predecessor.
 	// Empty if this node does not serve that one.
 	previous string
-	damaged  map[receiver.StageRequest]bool // what was asked for and reported (tellDamage)
 }
 
 // find returns the kept checkpoint d of the authority, or one whose predecessor is d.
@@ -68,15 +78,21 @@ func (h *heldStage) precedes(d record.Hash) bool {
 	return h.previous != "" && p != nil && *p == d
 }
 
+// add keeps h, which goes on with what the others have read of the same artifacts.
 func (s *stageShelf) add(h *heldStage) {
+	for _, o := range slices.Backward(s.held) { // the last used one has the last word
+		h.files.Share(o.files)
+	}
 	s.held = slices.Insert(s.held, 0, h)
 	if len(s.held) > maxShelf {
 		s.held = slices.Delete(s.held, maxShelf, len(s.held))
 	}
 }
 
-// keepShelf drops the shelf after idle without a call. The caller has the slot.
+// keepShelf drops the shelf after idle without a call, and checkpoints with an unfinished
+// scan after shelfScan times that. The caller has the slot.
 func (t *catchUpTransport) keepShelf(idle time.Duration) {
+	t.shelf.idle, t.shelf.late = idle, false
 	if t.shelf.timer != nil {
 		t.shelf.timer.Reset(idle)
 		return
@@ -84,11 +100,25 @@ func (t *catchUpTransport) keepShelf(idle time.Duration) {
 	t.shelf.timer = time.AfterFunc(idle, func() {
 		select {
 		case t.staging <- struct{}{}:
-			t.shelf.held = nil
+			t.shelf.age()
 			<-t.staging
 		default: // a request has the slot and sets the timer again
 		}
 	})
+}
+
+// age is for the timer, which ran out.
+func (s *stageShelf) age() {
+	if s.late {
+		s.held = nil
+		return
+	}
+	s.held = slices.DeleteFunc(s.held, func(h *heldStage) bool { return !h.files.Unfinished() })
+	if s.late = len(s.held) > 0; s.late {
+		s.timer.Reset((shelfScan - 1) * s.idle)
+	} else {
+		s.held = nil
+	}
 }
 
 // dropShelf is for the end of the service, when no request runs any more, but perhaps
@@ -115,21 +145,38 @@ func (t *catchUpTransport) stageFor(ctx context.Context, b segment.Backend, a re
 	if err != nil || h == nil || h.files.Checkpoint() != d && !h.precedes(d) {
 		return nil
 	}
-	h.authority, h.damaged = authority, map[receiver.StageRequest]bool{}
+	h.authority = authority
 	t.shelf.add(h)
 	return h
 }
 
-// tellDamage reports each part of h that is not held though it should be once, and the
-// end of it once all of them were served again. It says nothing about parts that nobody
-// asks for, nor about more than maxDamaged.
-func (t *catchUpTransport) tellDamage(h *heldStage, req receiver.StageRequest, served bool, err error) {
+// damagedPart is req for the memory of damage. An artifact is named by its hash, so a
+// part of it is the same one under every checkpoint, and so is the manifest of the
+// predecessor for this purpose: once CURRENT moved, nobody can ask for the older one.
+func damagedPart(req receiver.StageRequest) receiver.StageRequest {
+	req.Checkpoint, req.Count = record.Hash{}, 0
+	return req
+}
+
+// tellDamage reports once each part that is not held though it should be, and the end of
+// it once all of them were served again. It says nothing about parts that nobody asks
+// for. So damage of an artifact that no newer checkpoint names never ends here, which is
+// what is known of it.
+func (t *catchUpTransport) tellDamage(req receiver.StageRequest, served bool, err error) {
+	damaged := t.shelf.damaged
+	req = damagedPart(req)
 	switch {
-	case err != nil && !h.damaged[req] && len(h.damaged) < maxDamaged:
-		h.damaged[req] = true
+	case err != nil && !damaged[req]:
+		if damaged == nil {
+			damaged = map[receiver.StageRequest]bool{}
+			t.shelf.damaged = damaged
+		}
+		if len(damaged) < maxDamaged {
+			damaged[req] = true
+		}
 		t.tell("stage files", err)
-	case served && h.damaged[req]:
-		if delete(h.damaged, req); len(h.damaged) == 0 {
+	case served && damaged[req]:
+		if delete(damaged, req); len(damaged) == 0 {
 			t.tell("stage files", nil)
 		}
 	}

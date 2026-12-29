@@ -63,13 +63,15 @@ func TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView(t *testing.T) {
 				if !ok {
 					return errors.New("nothing is noted")
 				}
-				// A manifest of a session that opens now is made from the log too.
+				// A session that opens now needs its manifest at once: the view waits for the
+				// domains, and one of them may be the peer. It names the cut as selected, not
+				// as visible, since the view may refuse it.
 				hash, herr := record.NormalAuthorityHash(r.authority)
 				if herr != nil {
 					return herr
 				}
-				if c, cerr := r.nodes[roleA].r.roles.coverage(hash, true); cerr != nil || c.Visible == nil || *c.Visible != cut {
-					return errors.Join(cerr, errors.New("the coverage does not name the noted cut"))
+				if c, cerr := r.nodes[roleA].r.roles.coverage(hash, true); cerr != nil || c.Selected == nil || *c.Selected != cut || c.Visible != nil && c.Visible.Slot.Serial >= cut.Slot.Serial {
+					return errors.Join(cerr, errors.New("the coverage does not name the noted cut as selected alone"))
 				}
 				manifest.Store(true)
 				go func() {
@@ -121,8 +123,13 @@ func TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView(t *testing.T) {
 					}
 				}
 			}
-			if manifest.Load() {
-				t.Logf("a manifest made between the note and the view names the cut as visible (roleState.coverage); refused %v", refused)
+			if !manifest.Load() {
+				t.Fatal("no manifest was made between the note and the view")
+			}
+			if hash, err := record.NormalAuthorityHash(r.authority); err != nil {
+				t.Fatal(err)
+			} else if c, err := r.nodes[roleA].r.roles.coverage(hash, true); err != nil || (c.Visible != nil && *c.Visible == *noted) == refused {
+				t.Fatalf("a manifest after the view's step shows %+v, %v", c.Visible, err)
 			}
 			if refused {
 				if _, ok := cl.published.Newest(); ok || cl.published.wrote() {

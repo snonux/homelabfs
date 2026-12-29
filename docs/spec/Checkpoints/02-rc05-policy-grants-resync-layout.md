@@ -163,9 +163,11 @@ A holder reads what a request asks for and not the whole checkpoint
 `ChunkRoot`, and each chunk to its table entry every time it is read. A file that
 is damaged or gone is `NOT_HELD` for what depends on it, and is reported. The
 table is in no file, so an artifact of more than one chunk is read once more to
-make it, at most 5 s for one request in the daemon; then the answer is `BUSY`. The
-holder keeps the manifest and the tables of the last two checkpoints asked for,
-and drops them after 5 minutes without a request. D must be the checkpoint that
+make it. A request begins no read after 5 s in the daemon; then the answer is
+`BUSY`. The holder keeps the manifest and the tables of the last two checkpoints
+asked for, and drops them after 5 minutes without a request, or 50 if a table is
+not finished, unless it is that of a baseline that names claim artifacts. A checkpoint takes over what was read of the artifacts that the
+kept ones name too. D must be the checkpoint that
 `CURRENT` or the root pointer names when its transfer begins; later the pointer
 may move on. One request at a time reads the disk.
 
