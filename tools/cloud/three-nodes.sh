@@ -2,7 +2,8 @@
 # three-nodes.sh [GO TEST ARGUMENT...]: milestone M1 in VMs (TODO.md, step 8), and the same
 # volume mounted by a stock Linux kernel. Three FreeBSD storage hosts n0, n1 and n2 and a Rocky
 # client r0: what is missing is made, what is off is started, then TestLabNFSThreeVMs,
-# TestLabMountThreeVMs, TestLabInspectThreeVMs (the smoke adapter asks the replicas) and
+# TestLabMountThreeVMs, TestLabInspectThreeVMs (the smoke adapter asks the replicas),
+# TestLabRestartThreeVMs (cuts the power of n2 and starts it again) and
 # TestSnapshotThreeVMs (S01, docs/lab/results/20261229-snapshot-s01-vm/README.md) run on them.
 # The last cuts the power of n0 and starts it again. The VMs stay up for the next run, and each
 # test leaves its folder /hfsdata0/m1-TIME on every VM, the third also
@@ -41,6 +42,6 @@ $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 # A skip would look green, so the log must have the PASS of all tests.
 log=$(mktemp "${TMPDIR:-/tmp}/three-nodes.XXXX")
-HFS_M1_VMS=$VMS go test -count=1 -timeout 60m -v -run '^Test(LabNFS|LabMount|LabInspect|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabInspect|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 4 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS=$VMS go test -count=1 -timeout 60m -v -run '^Test(LabNFS|LabMount|LabInspect|LabRestart|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabInspect|LabRestart|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 5 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

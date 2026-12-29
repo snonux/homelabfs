@@ -78,7 +78,9 @@ func (c *closure) partnerFrames(s record.SourceCoverage) []recovery.Frame {
 }
 
 // Called inside Sequence. Only the first fully published ordinary
-// history fits. Require one fragment, choice and result per grant.
+// history fits. Require one fragment, choice and result per grant, and
+// beside them only the syncs that A itself completed: no list of the report
+// names those, so the count shows one that A does not know.
 // SerialHistory verifies both streams against A's graph and ledger next.
 func (c *closure) retainedReport(h recovery.SerialHistory, r *recovery.Report) bool {
 	if !c.machine.Quiescent() || !c.machine.Between() || c.copies != nil || c.trust != nil {
@@ -87,7 +89,10 @@ func (c *closure) retainedReport(h recovery.SerialHistory, r *recovery.Report) b
 	front := h.Frontiers
 	n := len(r.Payload.Results)
 	p := r.Payload
-	if n == 0 || n+len(h.Partner)/3 > 4096/8 || len(p.Fragments) != n || len(p.Choices) != n || p.VerifiedThrough != uint64(3*n) ||
+	syncs := slices.DeleteFunc(c.frames.Refs(), func(ref record.NormalRef) bool {
+		return ref.Stream != r.Stream || ref.Kind != record.NormalBarrierKind
+	})
+	if n == 0 || n+len(h.Partner)/3 > 4096/8 || len(p.Fragments) != n || len(p.Choices) != n || p.VerifiedThrough != uint64(3*n+len(syncs)) ||
 		front.Issued != uint64(n+len(h.Partner)/3) || front.Published == nil || front.Published.Slot.Serial != front.Issued {
 		return false
 	}
@@ -95,18 +100,18 @@ func (c *closure) retainedReport(h recovery.SerialHistory, r *recovery.Report) b
 	i := slices.IndexFunc(covered, func(s record.SourceCoverage) bool { return s.Stream == r.Stream })
 	if i < 0 || len(covered) > 2 || (len(covered) == 2) != (len(h.Partner) > 0) || covered[i].Holder != h.Origin ||
 		covered[i].Through != p.VerifiedThrough || p.Last == nil || covered[i].Last != *p.Last ||
-		p.Last.Kind != record.NormalResultKind || len(covered[i].Dependencies) != 0 {
+		p.Last.Kind != record.NormalResultKind && p.Last.Kind != record.NormalBarrierKind || len(covered[i].Dependencies) != 0 {
 		return false
 	}
 	r.Frames = make(map[record.NormalRef][]byte)
-	for _, ref := range slices.Concat(p.Fragments, p.Choices, p.Results) {
+	for _, ref := range slices.Concat(p.Fragments, p.Choices, p.Results, syncs) {
 		raw, ok := c.frames.Frame(ref)
 		if !ok {
 			return false
 		}
 		r.Frames[ref] = raw
 	}
-	return len(r.Frames) == 3*n
+	return len(r.Frames) == 3*n+len(syncs)
 }
 
 func onlyPublished(d recovery.Reconciliation, partner []recovery.Frame) bool {

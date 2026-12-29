@@ -84,11 +84,12 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 	return cfg
 }
 
-// Only this deployment can attest no local or guest frontend. A missing
+// Only this deployment can attest no local or guest frontend. The NFS server of
+// the lab mount is in this process and has no mount of its own. A missing
 // kernel identity leaves a gap, also for every later start.
 func (s *replicationServe) orderedBoot(r normalnode.ReplicationConfig) fsapi.UUID {
 	if !s.opts.orderLaunches || s.opts.assemble != nil || s.emergency != nil ||
-		!r.Enabled || r.Readiness == nil || r.Client != nil {
+		!r.Enabled || r.Readiness == nil || r.Client != nil && !r.Client.LabRestart {
 		return fsapi.UUID{}
 	}
 	read := s.opts.replicaBoot

@@ -18,7 +18,7 @@ import (
 func checkRestartPort(c Config, o serveOptions) error {
 	if o.restartPort < 1 || o.restartPort > 65535 || o.restartPort == c.AllOriginPort || !c.AllOriginReadiness ||
 		o.versionGate || c.AllOriginTakeover || c.AllOriginTransition || c.AllOriginAcceptLoss ||
-		c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" ||
+		c.AllOriginClientIO && !c.AllOriginNFSLabRestart || c.AllOriginSnapshotHolder != "" ||
 		c.AllOriginRetention || c.AllOriginEmergency || c.AllOriginEmergencyBootGate || o.assemble != nil || o.retention != nil {
 		return errors.New("ordered restart requires a distinct port, readiness and a plain replica-only deployment")
 	}
@@ -33,6 +33,16 @@ func (s *replicationServe) restartAddress(peer record.UUID) (netip.AddrPort, err
 	return netip.AddrPortFrom(a.Addr(), uint16(s.opts.restartPort)), nil
 }
 
+// returnLimit bounds one restart exchange. A lab mount's C has no other start, and it
+// scans and syncs its journal in between. One silent step of it has the longest time
+// that the transport allows, a minute.
+func (s *replicationServe) returnLimit() time.Duration {
+	if s.labRestarts() {
+		return 4 * s.opts.timeout
+	}
+	return s.opts.timeout
+}
+
 func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 	id := s.node.Identity()
 	local, err := s.restartAddress(id.Node)
@@ -41,7 +51,7 @@ func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 	}
 	e, err := transport.New(transport.Config{
 		Identity: id, Registry: s.registry, Local: local, Network: transport.TCP{}, Normal: true,
-		Authorizer: normalnode.RestartSessions{Node: s.node}, Timeout: s.opts.timeout, MaxConnections: 8,
+		Authorizer: normalnode.RestartSessions{Node: s.node}, Timeout: min(s.returnLimit(), max(s.opts.timeout, time.Minute)), MaxConnections: 8,
 		Limits: transport.Limits{Message: 1 << 20, Queue: 4, Bytes: 2 << 20, Operations: 4},
 	})
 	if err != nil {
@@ -65,7 +75,8 @@ func (s *replicationServe) acceptRestart(ctx context.Context) {
 }
 
 func (s *replicationServe) confirmRestart(ctx context.Context, c *transport.Conn) error {
-	ctx, cancel := context.WithTimeout(ctx, s.opts.timeout)
+	limit := s.returnLimit()
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	if c.Info().Class != transport.Control {
 		return normalnode.ErrNotReady
@@ -76,6 +87,9 @@ func (s *replicationServe) confirmRestart(ctx context.Context, c *transport.Conn
 	}
 	if f.Kind != transport.Status || len(f.Body) != 32 {
 		return normalnode.ErrNotReady
+	}
+	if s.labRestarts() { // C's one return began: from now on its clients here wait for a limited time
+		s.node.Client().ReturnWithin(limit + 2*s.opts.timeout)
 	}
 	if err := c.Send(ctx, transport.StatusReply, f.Binding, f.Session, f.Body); err != nil {
 		return err
@@ -134,32 +148,43 @@ func (x *restartExchange) dial(ctx context.Context, peer record.UUID) (*transpor
 // EOF during the handshake, allow one more dial in the same time budget.
 // No STATUS has been sent. A still checks the exact launch and drain on
 // every connection. A failed exchange after the handshake stays final.
+//
+// After a power cut A learns only by its own time limit that the old session is
+// gone. A lab mount's C has no other start, so it asks for twice that long.
 func (x *restartExchange) connectSequencer(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) (*transport.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, x.service.opts.timeout)
+	limit := x.service.opts.timeout
+	if x.service.labRestarts() {
+		limit *= 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	c, err := x.dial(ctx, a.Node)
 	if !errors.Is(err, io.EOF) {
 		return c, err
 	}
-	x.service.report("restart handshake", a.Node, err)
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(x.service.opts.tick):
+	for {
+		x.service.report("restart handshake", a.Node, err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(x.service.opts.tick):
+		}
+		prior, known, err := x.node.PreviousLaunch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		now, hash, ok := (normalnode.RestartSessions{Node: x.node}).Candidate()
+		if !known || prior.Incarnation != old || !ok || hash != h || now.Sequencer != a {
+			return nil, normalnode.ErrNotReady
+		}
+		c, err = x.dial(ctx, a.Node)
+		if err == nil {
+			x.service.report("restart handshake", a.Node, nil)
+		}
+		if err == nil || !x.service.labRestarts() || !errors.Is(err, io.EOF) {
+			return c, err
+		}
 	}
-	prior, known, err := x.node.PreviousLaunch(ctx)
-	if err != nil {
-		return nil, err
-	}
-	now, hash, ok := (normalnode.RestartSessions{Node: x.node}).Candidate()
-	if !known || prior.Incarnation != old || !ok || hash != h || now.Sequencer != a {
-		return nil, normalnode.ErrNotReady
-	}
-	c, err = x.dial(ctx, a.Node)
-	if err == nil {
-		x.service.report("restart handshake", a.Node, nil)
-	}
-	return c, err
 }
 
 func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) error {
