@@ -27,8 +27,10 @@ type NodeRecord struct {
 	Ready   []daemonLine
 	Seeds   []Seed
 	Frames  []OnDisk
-	Etcd    []EtcdLook
-	Stream  []StreamLook
+	// Restored is the disk of node 0 as this node read it from a backup (the security suite).
+	Restored []OnDisk
+	Etcd     []EtcdLook
+	Stream   []StreamLook
 }
 
 // PartRecord is one part of a run.
@@ -67,7 +69,7 @@ func loadNode(dir string) (r NodeRecord) {
 	}
 	r.Present = true
 	lines := func(name string) string { return filepath.Join(dir, name) }
-	var errs [7]error
+	var errs [8]error
 	r.Events, errs[0] = readLines[Event](lines("events.jsonl"))
 	r.Samples, errs[1] = readLines[Sample](lines("observe.jsonl"))
 	r.Seeds, errs[2] = readLines[Seed](lines("seeds.jsonl"))
@@ -78,6 +80,9 @@ func loadNode(dir string) (r NodeRecord) {
 	}
 	if errs[6] = readJSON(lines("frames.json"), &r.Frames); errors.Is(errs[6], fs.ErrNotExist) {
 		errs[6] = nil
+	}
+	if errs[7] = readJSON(lines("restored.json"), &r.Restored); errors.Is(errs[7], fs.ErrNotExist) {
+		errs[7] = nil
 	}
 	if err := errors.Join(errs[:]...); err != nil {
 		r.Damaged = strings.ReplaceAll(err.Error(), "\n", "; ")

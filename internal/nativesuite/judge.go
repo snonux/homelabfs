@@ -168,6 +168,9 @@ func (c *Check) processes(n int, r NodeRecord, over bool) {
 	}
 	var open, killed []string // processes without an end yet, and those that got our SIGKILL
 	for _, e := range r.Events {
+		if e.Name == Refused {
+			continue
+		}
 		ours := slices.Contains(killed, e.Name)
 		switch e.What {
 		case "start":
@@ -557,12 +560,16 @@ func checkPause(c *Check) {
 // Report judges the parts named in only, or all, and prints the lines. The
 // status is 0 if every judged part held, 1 if one failed, else 4.
 func Report(w io.Writer, dir string, only []string) (int, error) {
+	return reportOf(w, dir, only, Parts, Rows)
+}
+
+func reportOf(w io.Writer, dir string, only []string, parts []Part, rows []Row) (int, error) {
 	services, err := LoadPart(dir, Services)
 	if err != nil {
 		return 2, err
 	}
 	var verdicts []Verdict
-	for _, p := range Parts {
+	for _, p := range parts {
 		if len(only) > 0 && !slices.Contains(only, p.Name) {
 			continue
 		}
@@ -575,7 +582,7 @@ func Report(w io.Writer, dir string, only []string) (int, error) {
 	if len(verdicts) == 0 {
 		return 2, fmt.Errorf("no such part: %v", only)
 	}
-	return report(w, verdicts, Rows, len(only) == 0), nil
+	return report(w, verdicts, rows, len(only) == 0), nil
 }
 
 func report(w io.Writer, verdicts []Verdict, rows []Row, whole bool) int {

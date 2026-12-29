@@ -23,6 +23,8 @@ import (
 //	exit    Name ended; Asked says that we had told it to
 //	stage   the part's stage Name begins
 //	reach   an echo from node Name was tried; OK says that it came
+//	probe   a connection as Name was tried: TCP and OK (a session) say how far it came
+//	fact    the guest's script measured Name: Text, or the number Code
 //	note    anything else worth reading
 type Event struct {
 	T      time.Time `json:"t"`
@@ -34,6 +36,7 @@ type Event struct {
 	Code   int       `json:"code,omitempty"`
 	Asked  bool      `json:"asked,omitempty"`
 	OK     bool      `json:"ok,omitempty"`
+	TCP    string    `json:"tcp,omitempty"`
 	Text   string    `json:"text,omitempty"`
 }
 

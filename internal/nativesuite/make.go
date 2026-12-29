@@ -36,8 +36,10 @@ const (
 // Make writes one folder per node below out, a new private folder: identities,
 // the static cluster file and certificates of a CA that only this run has.
 // homelabfs is the reviewed daemon for this machine; it makes the node identities.
-func Make(out, run, homelabfs string) (Topology, error) {
-	t := Topology{Run: run, Nodes: labNodes, Port: portDaemon, EtcdClient: portEtcdClient, EtcdPeer: portEtcdPeer, Echo: portEcho}
+func Make(out, run, homelabfs string) (Topology, error) { return makeOn(out, run, homelabfs, labNodes) }
+
+func makeOn(out, run, homelabfs string, nodes [Nodes]Node) (Topology, error) {
+	t := Topology{Run: run, Nodes: nodes, Port: portDaemon, EtcdClient: portEtcdClient, EtcdPeer: portEtcdPeer, Echo: portEcho}
 	for _, p := range []*string{&t.Cluster, &t.Volume, &t.Generation, &t.Configuration, &t.Registry, &t.Recovery, &t.Closure} {
 		var id fsapi.UUID
 		if _, err := rand.Read(id[:]); err != nil {

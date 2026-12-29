@@ -17,7 +17,7 @@ import (
 // own. It shows whether the network between two daemons is cut, also when no
 // daemon runs.
 func (g Guest) Echo(ctx context.Context) error {
-	l, err := net.Listen("tcp4", g.echoAddress(g.Self))
+	l, err := net.Listen("tcp", g.echoAddress(g.Self))
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (g Guest) dialEcho(ctx context.Context, peer int) (net.Conn, error) {
 		return nil, err
 	}
 	d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(from, 0)), KeepAlive: -1}
-	return d.DialContext(ctx, "tcp4", g.echoAddress(peer))
+	return d.DialContext(ctx, "tcp", g.echoAddress(peer))
 }
 
 // Reach tries for a few seconds to get one echo from peer on a new connection

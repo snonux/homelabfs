@@ -177,8 +177,8 @@ LIVE = [
         ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks."),
         ("docs/lab/Old-workspaces-pair.md", "Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r2 passed)."),
         ("docs/lab/Restart-pair.md", "Run sheet: one restart after a kill (mc5), VM pair."),
-        ("docs/lab/results/20261226-restart-pair-r2/README.md", "Its runs: r1 FAIL, r2 PASS."),
         ("docs/lab/Native-suite.md", "Native suite on three nodes (205): parts, faults, verdicts, how to run it."),
+        ("docs/lab/Security-suite.md", "SEC01, 03, 09, 10 on three VMs with WireGuard and encrypted ZFS; what the hosts must filter."),
         ("docs/lab/Fence-exercise-sheet.md", "Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS."),
         ("docs/lab/Power-cut-trim-window.md", "Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed)."),
         ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
@@ -271,7 +271,7 @@ HISTORY = [
      "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). "
      "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). "
      "In `docs/reviews/`: reports of reviews."),
-    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261226-old-workspaces-pair-r1/", "docs/lab/results/20261226-old-workspaces-pair-r2/", "docs/lab/results/20261226-old-workspaces-pair-r3/", "docs/lab/results/20261226-old-workspaces-pair-r4/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
+    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261226-old-workspaces-pair-r1/", "docs/lab/results/20261226-old-workspaces-pair-r2/", "docs/lab/results/20261226-restart-pair-r2/", "docs/lab/results/20261226-old-workspaces-pair-r3/", "docs/lab/results/20261226-old-workspaces-pair-r4/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two and the LAN pin; r8 passed with all four.
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md", "docs/lab/NFS7-r5-fixes.md", "docs/lab/NFS7-lan-pin.md"],

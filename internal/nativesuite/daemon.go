@@ -102,6 +102,12 @@ func (g Guest) StartDaemon(part string) error {
 	if err := g.aside(part, g.authority(part)); err != nil {
 		return err
 	}
+	return g.StartAsIs(part)
+}
+
+// StartAsIs is StartDaemon that leaves an authority where it is, as whoever puts back an
+// old copy of a node would.
+func (g Guest) StartAsIs(part string) error {
 	if _, err := os.Lstat(g.admin(part)); err == nil {
 		if c, err := net.DialTimeout("unix", g.admin(part), adminWait); err == nil {
 			_ = c.Close()
