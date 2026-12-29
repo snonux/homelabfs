@@ -47,6 +47,7 @@
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
+- [docs/design/Lab-mount.md](design/Lab-mount.md) (S): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
@@ -59,7 +60,7 @@
 
 ## Specs: replication, commit and safety
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (S): All-origin normal replication, commitment and visibility.
-  - [docs/spec/Replication-protocol/](spec/Replication-protocol/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Replication-protocol/](spec/Replication-protocol/) (5 parts, M to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (L): Part of the replication protocol: replication-serve's W1 configuration keys (155), the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
@@ -154,8 +155,8 @@
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases.
 - [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks.
 - [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (M): Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r4 passed).
-- [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair.
-- [docs/lab/results/20261226-restart-pair-r2/README.md](lab/results/20261226-restart-pair-r2/README.md) (S): Its runs: r1 FAIL, r2 PASS.
+- [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair (r1 FAIL, r2 PASS).
+- [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Run sheet: power cuts in a start, a stop and a removal of old workspaces (6m5), in a VM.
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed).
@@ -191,10 +192,9 @@
 
 ## History: do not load unless needed
 Frozen or superseded, one line per folder. Open a file only when a task names it.
-
 - [docs/todo-notes/](todo-notes/) (50 files): Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/](./) (24 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
-- [docs/lab/results/](lab/results/) (195 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r7, and the old-workspaces pair r1 to r4; later runs are live.
+- [docs/lab/results/](lab/results/) (196 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r7, the old-workspaces pair r1 to r4 and the restart pair r2; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

@@ -26,9 +26,9 @@ type coveredWorld struct {
 	root    string           // the store's directory
 }
 
-func newCoveredWorld(t *testing.T, seed uint64) *coveredWorld {
+func newCoveredWorld(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *coveredWorld {
 	t.Helper()
-	w := &coveredWorld{retireWorld: newRetireWorld(t, seed, 3)}
+	w := &coveredWorld{retireWorld: newRetireWorld(t, seed, 3, edit...)}
 	w.disk = w.copies.disk
 	w.again()
 	w.c = w.copies.lifetime(151)

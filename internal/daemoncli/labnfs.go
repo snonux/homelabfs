@@ -35,10 +35,11 @@ const (
 type labNFSSettings struct {
 	listen netip.AddrPort
 	client netip.Addr
+	mount  bool // for a kernel client (labmount.go)
 }
 
 func hasLabNFSKey(c Config) bool {
-	return c.AllOriginNFSLab || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
+	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
 }
 
 // labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
@@ -48,7 +49,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 		return nil, nil
 	}
 	if !c.AllOriginNFSLab || !c.AllOriginClientIO || c.AllOriginNFSLabListen == "" || c.AllOriginNFSLabClient == "" {
-		return nil, errors.New("all_origin_nfs_lab, all_origin_nfs_lab_listen and all_origin_nfs_lab_client go together and require all_origin_client_io")
+		return nil, errors.New("all_origin_nfs_lab, all_origin_nfs_lab_listen and all_origin_nfs_lab_client go together, all_origin_nfs_lab_mount needs them, and all require all_origin_client_io")
 	}
 	if c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
 		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _checkpoints, _emergency, _accept_loss and trim")
@@ -73,7 +74,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if client.Is4() != listen.Addr().Is4() || client.IsLoopback() != listen.Addr().IsLoopback() {
 		return nil, errors.New("all_origin_nfs_lab_client must be of the family and the kind (loopback or private) of the listen address")
 	}
-	return &labNFSSettings{listen, client}, nil
+	return &labNFSSettings{listen, client, c.AllOriginNFSLabMount}, nil
 }
 
 // labAddress admits loopback, for three processes on one host, and the private
@@ -83,6 +84,13 @@ func labAddress(a netip.Addr) error {
 		return nil
 	}
 	return hostOnly(a)
+}
+
+// labEnd is what the front end of this node leads to: the gate's endpoint, or
+// for a kernel client the relay of A or the mount of C.
+type labEnd interface {
+	Failed() bool // for good
+	Lost()        // ends it
 }
 
 // labNFS is one node's export. Its loop starts it, once; close ends it.
@@ -96,7 +104,7 @@ type labNFS struct {
 	served chan error
 
 	// Of the loop alone.
-	endpoint *normalnode.LabEndpoint
+	endpoint labEnd
 	told     bool // nothing is left to say: this node is B, or the run is over
 }
 
@@ -132,7 +140,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	defer t.Stop()
 	for !l.told {
 		if l.endpoint == nil {
-			s.report("lab NFS export", fsapi.UUID{}, l.start(s))
+			s.report("lab NFS export", fsapi.UUID{}, l.start(ctx, s))
 		} else if err := l.stopped(); err != nil && ctx.Err() == nil {
 			l.told = true
 			l.endpoint.Lost() // the client cannot come back, so the other end stops too
@@ -152,24 +160,29 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 // start returns nil while it only has to wait. A waits until all three nodes
 // said that their disks are empty; C cannot see that, and its first write
 // waits at A.
-func (l *labNFS) start(s *replicationServe) error {
+func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	r, client := s.node.Replication(), s.node.Client()
 	if r.Ready() != nil || r.FirstWriteWait() != nil {
 		return nil
 	}
-	endpoint, err := client.LabEndpoint()
+	front, endpoint, err := l.front(ctx, client)
 	if errors.Is(err, fsapi.Unsupported) {
 		l.told = true
 		s.log.Info("lab NFS: this node is B and has no export")
 		return nil
 	}
-	if errors.Is(err, normalnode.ErrNotReady) {
+	if errors.Is(err, normalnode.ErrNotReady) || errors.Is(err, fsapi.Unavailable) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if serving, err := l.serve(client, endpoint); err != nil || !serving {
+	if serving, err := l.serve(client, front); err != nil || !serving {
+		if err != nil && l.mount { // else a hard mount at the other node would wait for this one for ever
+			l.told = true
+			endpoint.Lost()
+			err = fmt.Errorf("the run is over: %w", err)
+		}
 		return err
 	}
 	l.endpoint = endpoint
@@ -177,8 +190,22 @@ func (l *labNFS) start(s *replicationServe) error {
 	return nil
 }
 
-// serve starts the front end. false without an error: the node is stopping.
-func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoint) (bool, error) {
+// front returns the front end of this node, without what serve adds, and what it
+// leads to. Unsupported says that this node is B.
+func (l *labNFS) front(ctx context.Context, client *normalnode.Client) (nfsfront.Config, labEnd, error) {
+	if l.mount {
+		return mountFront(ctx, client)
+	}
+	endpoint, err := client.LabEndpoint()
+	if err != nil {
+		return nfsfront.Config{}, nil, err
+	}
+	service := labService{endpoint}
+	return nfsfront.Config{ObjectMode: true, Service: service, ObjectObserver: service, FinalRefusal: service, IdleTimeout: labIdleTimeout}, endpoint, nil
+}
+
+// serve starts the front end c. false without an error: the node is stopping.
+func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -188,10 +215,9 @@ func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoi
 	if err != nil {
 		return false, err
 	}
-	service := labService{endpoint}
-	server, err := newNFSFront(nfsfront.Config{Enabled: true, ObjectMode: true, Service: service, ObjectObserver: service, FinalRefusal: service,
-		Volume: root.Home, Root: root, IOBytes: labIOBytes, IdleTimeout: labIdleTimeout, Clients: []netip.Addr{l.client},
-		AllowUnreservedPorts: testNFSLoopback && testNFSUnreservedPorts, Authority: l.auth})
+	c.Enabled, c.Volume, c.Root, c.IOBytes, c.Clients, c.Authority = true, root.Home, root, labIOBytes, []netip.Addr{l.client}, l.auth
+	c.AllowUnreservedPorts = testNFSLoopback && testNFSUnreservedPorts
+	server, err := newNFSFront(c)
 	if err != nil {
 		return false, err
 	}
@@ -203,6 +229,9 @@ func (l *labNFS) serve(client *normalnode.Client, endpoint *normalnode.LabEndpoi
 		return false, errors.Join(err, listener.Close())
 	}
 	l.server, l.served = server, make(chan error, 1)
+	if m, ok := c.Service.(*normalnode.LabMount); ok {
+		m.Serve(server.Relayed) // from now on A's client gets answers too
+	}
 	go func() { l.served <- server.Serve(listener) }()
 	return true, nil
 }
