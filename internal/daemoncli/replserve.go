@@ -137,12 +137,13 @@ type replicationServe struct {
 	// their keys). The registry is opened before the node starts.
 	emergency *hostreg.Installed
 	boot      *hostreg.Boot
-	ready     bool         // dial loop only
-	backoff   dialBackoff  // dial loop only
-	ledger    ledgerLog    // dial loop only
-	faults    *faultLog    // what report logs
-	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover and all_origin_security_log
-	takeovers bool         // all_origin_takeover
+	ready     bool              // dial loop only
+	backoff   dialBackoff       // dial loop only
+	ledger    ledgerLog         // dial loop only
+	faults    *faultLog         // what report logs
+	network   transport.Network // of the replication and of --ordered-restart
+	security  *securityLog      // what the transport and the takeover sessions refuse; nil without all_origin_takeover and all_origin_security_log
+	takeovers bool              // all_origin_takeover
 }
 
 // runReplicationServe is "replication-serve --config FILE": it runs the
@@ -205,7 +206,7 @@ func serveUntil(ctx context.Context, c Config, log *slog.Logger, opts serveOptio
 const endsAsItIs = "takeover: something is most likely at a disk that does not return; this daemon ends without closing anything"
 
 func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replicationServe {
-	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
+	s := &replicationServe{port: uint16(c.AllOriginPort), network: replicationNetwork(c, log), log: log, opts: opts}
 	s.faults = newFaultLog(time.Now, s.logFault)
 	if s.takeovers = c.AllOriginTakeover; s.takeovers || c.AllOriginSecurityLog {
 		s.security = newSecurityLog(log)
@@ -281,7 +282,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader, OrderLaunches: opts.orderLaunches,
 		Inventory: inventory,
-		Transport: transport.Config{VersionGate: opts.versionGate, VersionRefused: s.versionRefused(), Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
+		Transport: transport.Config{VersionGate: opts.versionGate, VersionRefused: s.versionRefused(), Local: local, Network: s.network, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
 		ReplicaOnlyBoot: s.orderedBoot(replication), Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
 	if err != nil {
