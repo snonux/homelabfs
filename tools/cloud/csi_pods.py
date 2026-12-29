@@ -37,9 +37,10 @@ def fixture_line(lab):
     return f'ok {len(sums.splitlines())} {hashlib.sha256(sums).hexdigest()}'
 
 
-def spec(lab, name, worker, claims, script):
+def spec(lab, name, worker, claims, script, probe=None):
     """One pod on one worker. DIRS has each volume's directory that the pod may write, or its root to read."""
     sub = '' if script == READER else '/data'
+    extra = {'livenessProbe': probe} if probe else {}
     return {'apiVersion': 'v1', 'kind': 'Pod', 'metadata': {'name': name, 'namespace': lab.state['namespace']},
             'spec': {'nodeName': worker, 'terminationGracePeriodSeconds': 2, 'automountServiceAccountToken': False, 'enableServiceLinks': False,
                      'tolerations': [{'operator': 'Exists'}],  # a partition must not end the pod before the case does
@@ -48,12 +49,12 @@ def spec(lab, name, worker, claims, script):
                      'containers': [{'name': 'c', 'image': lab.state['images']['busybox'], 'command': ['sh', '-c', script],
                                      'env': [{'name': 'NAME', 'valueFrom': {'fieldRef': {'fieldPath': 'metadata.uid'}}}, {'name': 'DIRS', 'value': ' '.join(f'/v/{c}{sub}' for c in claims)}],
                                      'securityContext': {'allowPrivilegeEscalation': False, 'capabilities': {'drop': ['ALL']}},
-                                     'volumeMounts': [{'name': c, 'mountPath': f'/v/{c}'} for c in claims]}]}}
+                                     'volumeMounts': [{'name': c, 'mountPath': f'/v/{c}'} for c in claims], **extra}]}}
 
 
-def create(lab, name, worker, claims, script=WRITER):
+def create(lab, name, worker, claims, script=WRITER, probe=None):
     """Creates the pod and returns its UID, whether it can start or not."""
-    lab.kubectl('create', '-f', '-', text=json.dumps(spec(lab, name, worker, claims, script)))
+    lab.kubectl('create', '-f', '-', text=json.dumps(spec(lab, name, worker, claims, script, probe)))
     return lab.pod(name)['metadata']['uid']
 
 

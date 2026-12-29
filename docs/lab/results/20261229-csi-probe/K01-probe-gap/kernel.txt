@@ -1,0 +1,5 @@
+[ 3971.228859] csi-w1 kernel: bash (33161): drop_caches: 3
+[ 3981.602662] csi-w1 kernel: cni0: port 2(vethddebf460) entered disabled state
+[ 3981.634022] csi-w1 kernel: vethddebf460 (unregistering): left allmulticast mode
+[ 3981.634317] csi-w1 kernel: vethddebf460 (unregistering): left promiscuous mode
+[ 3981.634869] csi-w1 kernel: cni0: port 2(vethddebf460) entered disabled state

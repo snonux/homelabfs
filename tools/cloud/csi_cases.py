@@ -13,6 +13,7 @@ import traceback
 
 import csi_pki
 import csi_pods as pods
+import csi_probe
 import csi_vms
 from csi_lab import CREDENTIALS, DRIVER_NS, WORKERS, LabError, host_of, run, until, wire
 
@@ -798,6 +799,7 @@ def cert_renew(c):
 
 
 ORDER = {'CERT-issue': cert_issue, 'K01-pod': k01_pod, 'K01-driver': k01_driver, 'K01-daemon-planned': k01_daemon_planned, 'K01-daemon-killed': k01_daemon_killed,
+         'K01-probe-restart': csi_probe.probe_restart, 'K01-probe-gap': csi_probe.probe_gap,
          'K03-repeat': k03_repeat, 'K03-stale': k03_stale, 'K04-daemon-hangs': k04_daemon_hangs, 'K04-mount-gone': k04_mount_gone, 'K05-uneven': k05_uneven,
          'K05-crosswise': k05_crosswise, 'ROX-two-workers': rox_two_workers, 'ROX-no-writer': rox_no_writer, 'CERT-refuse': cert_refuse, 'CERT-renew': cert_renew,
          'K02-partition': k02_partition, 'K01-guest-cut': k01_guest_cut}
@@ -871,6 +873,7 @@ def collect(c):
     looks = {'events.txt': lambda: c.lab.kubectl('get', 'events', '-A', '-o', 'wide'), 'pods.txt': lambda: c.lab.kubectl('get', 'pods', '-A', '-o', 'yaml')}
     for w in WORKERS:
         looks[f'{w}.driver.txt'] = lambda w=w: c.lab.ssh(w, "journalctl --no-pager -n 400 -u 'homelabfs-csi-node-*'")
+        looks[f'{w}.kernel.txt'] = lambda w=w: c.lab.ssh(w, 'journalctl -k -b --no-pager -o short-monotonic')
         looks[f'{w}.mounts.txt'] = lambda w=w: c.lab.ssh(w, 'cat /proc/1/mountinfo')
         for v in c.lab.volumes.values():
             looks[f'{host_of(w)}.{v.name}.txt'] = lambda w=w, v=v: c.lab.ssh(host_of(w), f'tail -n 200 {v.dir}/out.jsonl {v.dir}/log')
@@ -918,6 +921,8 @@ def tidy(lab):
             if c.supervisor_states(w, v)[-1:] == ['refusing']:
                 c.hangup(w, v)
     end_pods(c)
+    if csi_probe.KEY in csi_probe.config_of(c):
+        csi_probe.set_key(c, False)
     wrong = wait_clean(c, 600)
     c.step(wrong or 'clean')
     return 1 if wrong else 0
