@@ -202,8 +202,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/m15.md) · needs `205`
 
-- State: Code done, opt-in.
-- Next: Mixed versions with three nodes (M03), after `205`; VMs will do for a first pass.
+- State: Code done, opt-in. First pass of M03 held on three FreeBSD VMs (`tools/cloud/mixed-versions.sh`): the build of 23 December and today's in one cluster, one node after the other; later formats and another volume are refused by name and left as they are.
+- Next: An upgrade without a full stop, once a node can start twice under one authority (`9d5`), and with client I/O. Then the lab.
 
 ### rr3: Format and protocol versions with clear rules
 
