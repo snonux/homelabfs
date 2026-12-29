@@ -153,7 +153,7 @@ func (s *Server) serve(c *net.UnixConn, peer Peer) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
-	if s.serveTakeoverPlan(c, peer, raw) {
+	if s.refusesHere(c, peer, raw) || s.serveTakeoverPlan(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveClaim(peer, raw); ok {
@@ -193,6 +193,9 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 	raw, err := readFrameLimit(c, bound)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
+		return
+	}
+	if s.refusesHere(c, peer, raw) {
 		return
 	}
 	timeout := ioTimeout
@@ -243,10 +246,14 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 	_ = writeResponse(c, s.dispatch(ctx, peer, request))
 }
 
-// authorized admits only the daemon's UID, and to read whom the policy of a recovery entrance
-// lists for that, both further restricted by Authorize.
+// authorized admits only the daemon's UID, and at the recovery entrance only to read and whom
+// its policy lists for that, both further restricted by Authorize.
 func (s *Server) authorized(peer Peer, level Level) bool {
-	return (peer.UID == uint32(os.Geteuid()) || s.readsFor(peer, level)) && (s.config.Authorize == nil || s.config.Authorize(peer, level))
+	admitted := peer.UID == uint32(os.Geteuid())
+	if peer.entrance {
+		admitted = level == Read && s.entrance.Policy.Allows(peer, Read)
+	}
+	return admitted && (s.config.Authorize == nil || s.config.Authorize(peer, level))
 }
 func (s *Server) dispatch(ctx context.Context, peer Peer, r Request) Response {
 	response := Response{Version: protocolVersion}

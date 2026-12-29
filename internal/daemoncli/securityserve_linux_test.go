@@ -1,6 +1,8 @@
 package daemoncli
 
 import (
+	"git.buetow.org/homelabfs/internal/transport"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -115,5 +117,38 @@ func TestARefusedStartLeavesNothing(t *testing.T) {
 	startSolo(t, s, 0, defaultServeOptions, func(*Config) {})
 	if !present(filepath.Join(c.ControlDir, "normal-journal")) {
 		t.Fatal("no journal root")
+	}
+}
+
+// What this node kept itself from sending is no line, and a quiet stranger gives its place to a
+// new one without losing the count.
+func TestSecurityLogPlacesAndDirection(t *testing.T) {
+	var out syncBuffer
+	l := newSecurityLog(slog.New(slog.NewTextHandler(&out, nil)))
+	for _, r := range []secevent.Reason{secevent.TransportStreamDenied, secevent.AuthzFrameDenied} {
+		l.record(secevent.Event{Reason: r, Peer: uuidN(1), Direction: uint8(transport.Outgoing)})
+	}
+	if len(l.counts) != 0 {
+		t.Fatalf("%d lines for what this node did not send", len(l.counts))
+	}
+	stranger := func(i int) secevent.Event {
+		return secevent.Event{Reason: secevent.TransportSourceRefused, Source: [16]byte{1, byte(i)}}
+	}
+	for i := range maxStrangers {
+		l.record(stranger(i))
+	}
+	l.tell()
+	l.record(stranger(0))
+	l.tell() // the others were quiet
+	if l.strangers != 1 {
+		t.Fatalf("%d strangers keep a line", l.strangers)
+	}
+	l.record(stranger(maxStrangers))
+	total := uint64(0)
+	for _, c := range l.counts {
+		total += c.total
+	}
+	if own := l.counts[securityLine{reason: secevent.TransportSourceRefused, source: stranger(maxStrangers).Source, uid: -1}]; own == nil || total != maxStrangers+2 {
+		t.Fatalf("the new one's line %v, %d events", own, total)
 	}
 }

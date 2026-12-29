@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/binary"
 	"errors"
+	"net"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/compat"
@@ -59,7 +60,10 @@ func (c *Conn) checkGreetingPeer(f, local Frame) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closed || e.revoked[f.Source] {
+	if e.closed {
+		return net.ErrClosed
+	}
+	if e.revoked[f.Source] {
 		return errors.New("revoked peer")
 	}
 	if err := e.cfg.Registry.CheckPeer(id.Cluster, f.Source, addr.Addr()); err != nil {

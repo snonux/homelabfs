@@ -120,6 +120,9 @@ func (c *Conn) decode(b []byte, limit uint32) (Frame, error) {
 	if n := c.normal.Load(); n != nil {
 		return DecodeNormalFrame(b, limit, *n)
 	}
+	if c.unready && len(b) >= HeaderSize && string(b[4:8]) == "HFST" && binary.BigEndian.Uint16(b[8:]) == 3 {
+		return Frame{}, errUnready
+	}
 	return Decode(b, limit)
 }
 

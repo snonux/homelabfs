@@ -111,13 +111,19 @@ control directory. `all_origin_admin_recovery_dir` opens a second listener of th
 the same target, order of controls and audit log:
 
 - **The operator makes the directory**, outside `control_dir`: owner the daemon's user, group one that
-  only the recovery administrators are in, mode exactly 0750. The daemon makes
+  only the recovery administrators are in (and on Linux the daemon's user, if that is not root), mode
+  exactly 0750. Every directory above it belongs to root or the daemon's user and nobody else may write
+  there, `/tmp`-like ones excepted: who can swap the directory could turn the daemon's `chmod` on another
+  file. The daemon makes
   `replication-recovery.sock` in it, with that group and mode 0660. Anything else refuses the start,
   as does a socket that is there already (as for the [admin socket](spec/Administration.md#socket-and-authentication):
   look, then remove it) and a policy without a Recovery principal.
 - **The group lets a user knock, and gives no right.** The kernel's UID decides, by the policy: Read and
-  Recovery operations as listed, Control never. Who is not listed is refused before a byte is read,
-  with an event and without an audit line. The entrance has its own 16 places.
+  Recovery operations as listed, Control never, not even for the daemon's user. Who is not listed is
+  refused before a byte is read, with an event and without an audit line. So is a reader who asks for
+  more than to read: the audit log is bounded, and a full one ends every control. The entrance has 16
+  places of its own, 8 of them for those who may recover. Who knocks without end can still fill the
+  kernel's queue and keep others waiting, so let nobody else into the group.
 - **The client** is `homelabfs recovery --socket PATH --daemon-uid N (--status | --request FILE)`, run
   as the administrator's user. It needs no configuration, which is private to the daemon. It checks
   the owner and mode of directory and socket, and that the kernel says the server is user N. The file has
@@ -304,14 +310,15 @@ decision. `replication-serve` sets both with `all_origin_security_log` (`o15`, o
 | `transport-negotiation-refused`, `authz-negotiation-refused` | a session of a node or lifetime that the authority does not name |
 | `transport-stream-denied`, `authz-frame-denied` | a message, seen by the transport and by the authorizer; the latter knows the volume |
 | `takeover-ask-refused` | what no controller sends, on a takeover session |
-| `admin-peer-refused` | a local user at the recovery entrance whom the policy does not list, with `uid` |
+| `admin-peer-refused` | a local user at the recovery entrance whom the policy does not list, or not for what they asked, with `uid` |
 
 A handshake is named by the node that **has the address** and by `source`, never by what it claimed.
 A connection that broke, a time that ran out and two sessions that crossed are no events. After a
 restart of a node some `transport-handshake-refused` for its new lifetime are normal until the others
 have a new authority; at any other time they mean a copy of the node, or old state of it. Addresses and
 users of no node get at most 16 lines together, so that a scan takes no node's line; beyond them only
-the count goes on. Decided 2026-12-13 under the owner's
+the count goes on, and a line that was quiet for a round is free for the next. No event is what this
+node kept itself from sending, nor the greeting of a node that has its authority at one that has none yet. Decided 2026-12-13 under the owner's
 delegation; the owner may override: events omit the denial's error text, since
 error strings are not bounded by type and may grow to name contents later.
 

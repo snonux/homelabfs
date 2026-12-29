@@ -49,6 +49,7 @@ type Conn struct {
 	place         connPlace
 	dialled       bool
 	offerTakeover bool
+	unready       bool // accepted without an offer by an endpoint that is Normal: errUnready
 	lastRead      atomic.Pointer[time.Time]
 }
 
@@ -267,7 +268,9 @@ func (c *Conn) receive(ctx context.Context, limit uint32, local *Frame) (Frame, 
 		c.lastRead.Store(&now)
 	}
 	if local != nil && c.endpoint.cfg.VersionGate {
-		if err := c.checkVersion(b, *local); err != nil {
+		if err := c.checkVersion(b, *local); errors.Is(err, net.ErrClosed) {
+			return Frame{}, err // this node's own end
+		} else if err != nil {
 			return Frame{}, &frameError{err}
 		}
 	}

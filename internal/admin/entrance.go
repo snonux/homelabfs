@@ -41,8 +41,10 @@ type entrance struct {
 	listener *net.UnixListener
 	path     string
 	socket   os.FileInfo
-	slots    chan struct{} // of its own, so that nobody here takes the daemon owner's
-	done     chan struct{}
+	// Places of its own, so that nobody here takes the daemon owner's; and who only reads
+	// takes none of those who may recover.
+	recoverers, readers chan struct{}
+	done                chan struct{}
 }
 
 func openEntrance(c RecoveryEntrance) (_ *entrance, retErr error) {
@@ -70,7 +72,7 @@ func openEntrance(c RecoveryEntrance) (_ *entrance, retErr error) {
 		return nil, err
 	}
 	l.SetUnlinkOnClose(false)
-	e := &entrance{RecoveryEntrance: c, listener: l, path: path, slots: make(chan struct{}, maxConnections), done: make(chan struct{})}
+	e := &entrance{RecoveryEntrance: c, listener: l, path: path, recoverers: make(chan struct{}, maxConnections/2), readers: make(chan struct{}, maxConnections/2), done: make(chan struct{})}
 	if e.socket, err = os.Lstat(path); err != nil {
 		return nil, errors.Join(err, l.Close())
 	}
@@ -87,10 +89,21 @@ func openEntrance(c RecoveryEntrance) (_ *entrance, retErr error) {
 }
 
 // entranceDir checks the directory of the socket at path, which owner made for one group, and
-// names the group. Only owner can put another socket there.
+// names the group. Only owner and root can put another socket there, or another directory in
+// its place: the daemon changes the mode of what it finds at path.
 func entranceDir(path string, owner uint32) (gid uint32, err error) {
 	if err := realParents(path); err != nil {
 		return 0, err
+	}
+	for p := filepath.Dir(path); p != "/"; {
+		p = filepath.Dir(p)
+		var st unix.Stat_t
+		if err := unix.Lstat(p, &st); err != nil {
+			return 0, err
+		}
+		if st.Uid != 0 && st.Uid != owner || st.Mode&0o022 != 0 && st.Mode&unix.S_ISVTX == 0 {
+			return 0, fmt.Errorf("%s above the recovery directory can be changed by others than root and the daemon's user (uid %d)", p, owner)
+		}
 	}
 	var st unix.Stat_t
 	if err := unix.Lstat(filepath.Dir(path), &st); err != nil {
@@ -120,44 +133,92 @@ func (s *Server) acceptRecovery(e *entrance) {
 		if err != nil {
 			return
 		}
-		select {
-		case e.slots <- struct{}{}:
-			s.workers.Add(1)
-			go func() {
-				defer s.workers.Done()
-				defer func() { <-e.slots; _ = c.Close() }()
-				s.handleRecovery(e, c)
-			}()
-		default:
-			_ = c.Close()
+		peer, places, refusal := e.admit(c)
+		if refusal == "" {
+			select {
+			case places <- struct{}{}:
+				s.workers.Add(1)
+				go func() {
+					defer s.workers.Done()
+					defer func() { <-places; _ = c.Close() }()
+					if c.SetDeadline(time.Now().Add(ioTimeout)) == nil {
+						s.serve(c, peer)
+					}
+				}()
+				continue
+			default:
+				refusal = "busy; nothing was read or done"
+			}
 		}
+		// A new connection has room for this, so nobody can hold up the loop.
+		if c.SetDeadline(time.Now().Add(ioTimeout)) == nil {
+			_ = writeFrame(c, Response{Version: protocolVersion, Error: refusal})
+		}
+		_ = c.Close()
 	}
 }
 
-// handleRecovery looks at the user before it reads a byte: who is not listed gets no parser,
-// no audit line and no place for longer than that.
-func (s *Server) handleRecovery(e *entrance, c *net.UnixConn) {
-	if err := c.SetDeadline(time.Now().Add(ioTimeout)); err != nil {
-		return
-	}
+// admit looks at the user before anything is read: who is not listed gets no place, no parser
+// and no audit line.
+func (e *entrance) admit(c *net.UnixConn) (peer Peer, places chan struct{}, refusal string) {
 	peer, err := credentials(c)
 	if err != nil {
-		_ = writeFrame(c, Response{Version: protocolVersion, Error: "peer credentials unavailable"})
-		return
+		return peer, nil, "peer credentials unavailable"
 	}
-	if !e.Policy.Allows(peer, Read) && !e.Policy.Allows(peer, Recovery) {
-		if e.Refused != nil {
-			e.Refused(peer.UID)
-		}
-		_ = writeFrame(c, Response{Version: protocolVersion, Error: "permission denied"})
-		return
+	peer.entrance = true
+	switch {
+	case e.Policy.Allows(peer, Recovery):
+		return peer, e.recoverers, ""
+	case e.Policy.Allows(peer, Read):
+		return peer, e.readers, ""
 	}
-	s.serve(c, peer)
+	e.tell(peer)
+	return peer, nil, "permission denied"
 }
 
-// readsFor reports whether peer, who is not the daemon's user, may read here.
-func (s *Server) readsFor(peer Peer, level Level) bool {
-	return level == Read && s.entrance != nil && s.entrance.Policy.Allows(peer, Read)
+func (e *entrance) tell(peer Peer) {
+	if e.Refused != nil {
+		e.Refused(peer.UID)
+	}
+}
+
+// refusesHere answers who came in by the entrance without the Recovery level and asks for more
+// than to read. The audit log is bounded and a full one ends every control, so such a user
+// must not write there. It holds for the daemon's own user too: Control is for its own socket.
+func (s *Server) refusesHere(c *net.UnixConn, peer Peer, raw []byte) bool {
+	if !peer.entrance || s.entrance.Policy.Allows(peer, Recovery) || s.frameLevel(raw) == Read {
+		return false
+	}
+	s.entrance.tell(peer)
+	_ = writeFrame(c, Response{Version: protocolVersion, Error: "permission denied"})
+	return true
+}
+
+// frameLevel is the level of what raw asks for, by the hook that would answer it. A frame that
+// is no request counts as Read: it is refused as invalid, without an audit line.
+func (s *Server) frameLevel(raw []byte) Level {
+	var head struct {
+		Operation string `json:"operation"`
+	}
+	if json.Unmarshal(raw, &head) != nil {
+		return Read
+	}
+	op := head.Operation
+	switch {
+	case op == OpReplicaInspect && s.config.InspectReplica != nil, op == OpTakeoverPlan && s.config.TakeoverPlan != nil:
+		return Read
+	case s.config.Snapshot != nil && snapshotFields[op] != nil:
+		return snapshotLevels[op]
+	}
+	if level, ok := LossOperationLevel(op); ok && s.config.Loss != nil {
+		return level
+	}
+	if s.config.Emergency != nil {
+		if level, ok := s.config.Emergency.Level(op); ok {
+			return level
+		}
+	}
+	return s.level(op)
 }
 
 // CallRecovery sends one request frame to the entrance at path, whose daemon runs as the user
@@ -173,7 +234,7 @@ func CallRecovery(ctx context.Context, path string, daemonUID uint32, frame []by
 		return nil, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c, ioTimeout+backupReleaseTimeout); err != nil {
+	if err := exchangeDeadline(ctx, c, inspectTimeout+2*ioTimeout); err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
@@ -220,6 +281,11 @@ func dialRecovery(ctx context.Context, path string, daemonUID uint32) (*net.Unix
 		return nil, errors.New("recovery socket must be owned by the daemon's user and the directory's group with mode 0660")
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	// Others who knock can fill the kernel's queue for a moment.
+	for end := time.Now().Add(ioTimeout); errors.Is(err, unix.EAGAIN) && ctx.Err() == nil && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+		conn, err = (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}
 	if err != nil {
 		return nil, err
 	}

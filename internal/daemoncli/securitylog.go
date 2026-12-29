@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/secevent"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 const (
@@ -25,9 +27,9 @@ const (
 type securityLog struct {
 	log *slog.Logger
 
-	mu        sync.Mutex
-	counts    map[securityLine]*securityCount
-	strangers int // lines of counts with a source or a user
+	mu               sync.Mutex
+	counts           map[securityLine]*securityCount
+	nodes, strangers int // lines of counts; those beyond the limits are in neither
 }
 
 type securityLine struct {
@@ -59,29 +61,31 @@ func (l *securityLog) record(e secevent.Event) {
 	if !e.Reason.Valid() {
 		return
 	}
+	// That this node kept itself from sending something is no word about another.
+	if (e.Reason == secevent.TransportStreamDenied || e.Reason == secevent.AuthzFrameDenied) && transport.Direction(e.Direction) == transport.Outgoing {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	key := securityLine{reason: e.Reason, peer: e.Peer, uid: -1}
-	stranger := true
+	lines, most := &l.strangers, maxStrangers
 	switch {
 	case e.Reason == secevent.AdminPeerRefused:
 		key.uid = int64(e.UID)
 	case e.Peer == fsapi.UUID{} && e.Source != [16]byte{}:
 		key.source = e.Source
 	default:
-		stranger = false
+		lines, most = &l.nodes, maxSecurityLines-maxStrangers
 	}
 	c := l.counts[key]
-	if c == nil && (stranger && l.strangers >= maxStrangers || !stranger && len(l.counts)-l.strangers >= maxSecurityLines-maxStrangers) {
-		key, stranger = securityLine{reason: e.Reason, uid: -1}, false
+	if c == nil && *lines >= most {
+		key, lines = securityLine{reason: e.Reason, uid: -1}, new(int)
 		c = l.counts[key]
 	}
 	if c == nil {
 		c = &securityCount{}
 		l.counts[key] = c
-		if stranger {
-			l.strangers++
-		}
+		*lines++
 	}
 	c.total, c.last = c.total+1, e
 }
@@ -97,10 +101,21 @@ func (l *securityLog) tell() {
 	}
 	var lines []line
 	l.mu.Lock()
-	for _, c := range l.counts {
-		if c.total > c.told {
+	full := l.strangers >= maxStrangers
+	for key, c := range l.counts {
+		switch {
+		case c.total > c.told:
 			lines = append(lines, line{c.total - c.told, c.total, c.last})
 			c.told = c.total
+		case full && (key.uid >= 0 || key.source != [16]byte{}): // quiet since the last time: its place is for another
+			delete(l.counts, key)
+			l.strangers--
+			rest := securityLine{reason: key.reason, uid: -1}
+			if l.counts[rest] == nil {
+				l.counts[rest] = &securityCount{last: c.last}
+			}
+			l.counts[rest].total += c.total
+			l.counts[rest].told += c.told
 		}
 	}
 	l.mu.Unlock()
@@ -111,7 +126,10 @@ func (l *securityLog) tell() {
 		if c := slices.Compare(a.last.Peer[:], b.last.Peer[:]); c != 0 {
 			return c
 		}
-		return slices.Compare(a.last.Source[:], b.last.Source[:])
+		if c := slices.Compare(a.last.Source[:], b.last.Source[:]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.last.UID, b.last.UID)
 	})
 	for _, x := range lines {
 		l.log.Warn("security: the daemon refused what came from another", "reason", x.last.Reason.String(), "peer", x.last.Peer.String(), "new", x.count, "total", x.total, "last", x.last.String())

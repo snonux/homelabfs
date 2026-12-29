@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -133,7 +134,12 @@ func TestEntranceLevelsByKernelUser(t *testing.T) {
 	c := testConfig(t)
 	var mu sync.Mutex
 	var events []Event
-	c.Audit = func(_ context.Context, e Event) error { mu.Lock(); defer mu.Unlock(); events = append(events, e); return nil }
+	c.Audit = func(_ context.Context, e Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, e)
+		return nil
+	}
 	c.EnableTestHooks, c.ToggleFault = true, func(context.Context, string, bool) error { t.Error("a control ran"); return nil }
 	c.Loss = func(_ context.Context, p Peer, r LossRequest) (LossReply, error) {
 		level, _ := LossOperationLevel(r.Operation)
@@ -159,7 +165,7 @@ func TestEntranceLevelsByKernelUser(t *testing.T) {
 		{"recovery controls nothing", recoveryUID, entranceGID, fault, "control denied or unsupported"},
 		{"an unknown name", recoveryUID, entranceGID, `{"version":1,"operation":"emergency-activate"}`, "control denied or unsupported"},
 		{"a reader reads", readerUID, entranceGID, status, ""},
-		{"a reader recovers nothing", readerUID, entranceGID, string(loss), "loss denied"},
+		{"a reader recovers nothing", readerUID, entranceGID, string(loss), "permission denied"},
 		{"in the group only", strangerUID, entranceGID, status, "permission denied"},
 		{"listed only", outsiderUID, 40011, status, "permission denied"}, // from the file system
 	} {
@@ -175,7 +181,7 @@ func TestEntranceLevelsByKernelUser(t *testing.T) {
 	}
 	refused.mu.Lock()
 	defer refused.mu.Unlock()
-	if len(refused.all) != 1 || refused.all[0] != strangerUID {
+	if !slices.Equal(refused.all, []uint32{readerUID, strangerUID}) {
 		t.Errorf("refused: %v", refused.all)
 	}
 	if st, err := os.Stat(c.SocketPath); err != nil || st.Mode().Perm() != 0o600 {
@@ -211,8 +217,10 @@ func TestEntranceRefusesTheStart(t *testing.T) {
 			must(t, os.Symlink(r.Dir, link))
 			r.Dir = link
 		},
-		"too long":            func(_ *testing.T, r *RecoveryEntrance) { r.Dir += "/" + strings.Repeat("x", 120) },
-		"an old socket":       func(t *testing.T, r *RecoveryEntrance) { must(t, os.WriteFile(filepath.Join(r.Dir, RecoverySocket), nil, 0o600)) },
+		"too long": func(_ *testing.T, r *RecoveryEntrance) { r.Dir += "/" + strings.Repeat("x", 120) },
+		"an old socket": func(t *testing.T, r *RecoveryEntrance) {
+			must(t, os.WriteFile(filepath.Join(r.Dir, RecoverySocket), nil, 0o600))
+		},
 		"nobody for recovery": func(_ *testing.T, r *RecoveryEntrance) { r.Policy.Recovery = nil },
 		"an invalid policy":   func(_ *testing.T, r *RecoveryEntrance) { r.Policy.Recovery = []uint32{r.Policy.DaemonUID} },
 	} {
@@ -300,5 +308,53 @@ func TestNoEntranceNoReader(t *testing.T) {
 	var st unix.Stat_t
 	if err := unix.Lstat(filepath.Join(filepath.Dir(c.SocketPath), RecoverySocket), &st); err == nil {
 		t.Fatal("a recovery socket")
+	}
+}
+
+// What stands above the entrance belongs to root or the daemon's user, and nobody else writes
+// there, but in a directory like /tmp.
+func TestEntranceBelowTrustedDirectories(t *testing.T) {
+	needsRoot(t)
+	dir := entranceDirFor(t)
+	top := filepath.Dir(dir)
+	path := filepath.Join(dir, RecoverySocket)
+	for _, v := range []struct {
+		name  string
+		uid   int
+		mode  os.FileMode
+		owner uint32
+		ok    bool
+	}{
+		{"root's", 0, 0o755, 0, true},
+		{"root's above another daemon", 0, 0o755, readerUID, true},
+		{"the daemon's", readerUID, 0o755, readerUID, true},
+		{"like /tmp", 0, 0o777 | os.ModeSticky, 0, true},
+		{"of another user", strangerUID, 0o755, 0, false},
+		{"for a group to write", 0, 0o775, 0, false},
+		{"for all to write", 0, 0o757, 0, false},
+	} {
+		must(t, errors.Join(os.Chown(dir, int(v.owner), -1), os.Chown(top, v.uid, -1), os.Chmod(top, v.mode)))
+		if _, err := entranceDir(path, v.owner); (err == nil) != v.ok {
+			t.Errorf("%s: %v", v.name, err)
+		}
+	}
+}
+
+// Readers who keep every place they can get take none of those who may recover, and one more
+// hears that nothing was done.
+func TestEntranceKeepsPlacesForRecovery(t *testing.T) {
+	needsRoot(t)
+	_, path, _ := withEntrance(t, testConfig(t))
+	status := []byte(`{"version":1,"operation":"status"}`)
+	for range maxConnections / 2 { // the daemon's user is a reader here
+		c, err := net.Dial("unix", path)
+		must(t, err)
+		defer func() { _ = c.Close() }()
+	}
+	if _, err := CallRecovery(t.Context(), path, 0, status); err == nil || errors.Is(err, ErrNoAnswer) || !strings.Contains(err.Error(), "busy") {
+		t.Errorf("one more reader: %v", err)
+	}
+	if _, failure := callAs(t, recoveryUID, entranceGID, path, string(status)); failure != "" {
+		t.Errorf("the recovery administrator: %s", failure)
 	}
 }

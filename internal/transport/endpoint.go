@@ -454,6 +454,7 @@ func (e *Endpoint) acceptHandshake(c *Conn, src netip.Addr) {
 	defer cancel()
 	if e.cfg.Normal {
 		c.offer, _ = e.normalCapability() // none offered: only 1.0 decodes
+		c.unready = c.offer == nil
 	}
 	c.offerTakeover = e.cfg.Takeover
 	err := e.handshake(ctx, c, fsapi.UUID{}, 0, false)

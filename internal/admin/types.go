@@ -30,6 +30,8 @@ type Peer struct {
 	UID uint32 `json:"uid"`
 	GID uint32 `json:"gid"`
 	PID *int32 `json:"pid,omitempty"`
+
+	entrance bool // came in by the recovery entrance, where the daemon's user has no rights of its own
 }
 
 // Position preserves the entire journal identity; sequence is not a backing slot.
