@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
@@ -40,8 +41,9 @@ type askAttempt struct {
 	found    AskFound
 	reserved *AskReserved
 	asks     map[transition.Key]*askKey
-	promises []Close                // one for each predecessor, before C1
-	stops    []record.UUID          // the nodes with a request for D3
+	promises []Close            // one for each predecessor, before C1
+	closed   []fence.Completion // one for each domain, by their ordinals
+	stops    []record.UUID      // the nodes with a request for D3
 	end      *AskEnd
 }
 
@@ -72,6 +74,8 @@ func (a *askAttempt) allows(r askRecord) error {
 		return bad("an ask before D2")
 	case r.Kind == askPromises:
 		return a.allowsPromises(r.Promises)
+	case r.Kind == askClosed:
+		return a.allowsClosed(r.Closed)
 	case r.Kind == askIntent && k != nil:
 		return bad("a second request under one key")
 	case r.Kind == askIntent:
@@ -132,6 +136,23 @@ func (a *askAttempt) allowsPromises(promises []Close) error {
 	return nil
 }
 
+// allowsClosed: a domain is closed once, for the promise that its predecessor got.
+func (a *askAttempt) allowsClosed(c fence.Completion) error {
+	switch {
+	case !slices.ContainsFunc(a.promises, func(p Close) bool { return sameClose(p, Close{c.Domain.Predecessor, c.Promise}) }):
+		return fmt.Errorf("%w: a close for another promise than was stored", ErrInvalid)
+	case a.hasClosed(c.Domain):
+		return fmt.Errorf("%w: a second close of %s", ErrInvalid, c.Domain)
+	case c.Ordinal != uint64(len(a.closed))+1:
+		return fmt.Errorf("%w: close %d of %s, after %d", ErrInvalid, c.Ordinal, c.Domain, len(a.closed))
+	}
+	return nil
+}
+
+func (a *askAttempt) hasClosed(k fence.Key) bool {
+	return slices.ContainsFunc(a.closed, func(c fence.Completion) bool { return c.Domain == k })
+}
+
 // sameAction: the reply answers exactly this request, and it means what the record says of it.
 func sameAction(r Request, resp Response, want AskAction) error {
 	n, err := answerNote(r, resp)
@@ -155,6 +176,8 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 		}
 	case askPromises:
 		a.promises = r.Promises
+	case askClosed:
+		a.closed = append(a.closed, r.Closed)
 	case askNotYet:
 		k.notYet = r.At
 	case askAnswer:
@@ -173,7 +196,7 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 }
 
 // forget drops the bytes of an attempt that asks nobody any more. The disk has them.
-func (a *askAttempt) forget() { a.asks, a.promises = nil, nil }
+func (a *askAttempt) forget() { a.asks, a.promises, a.closed = nil, nil, nil }
 
 // attempt gives an attempt of this launch that goes on. The caller holds s.mu.
 func (s *AskStore) attempt(id record.UUID) (*askAttempt, error) {
@@ -258,6 +281,34 @@ func (s *AskStore) Promises(attempt record.UUID) ([]Close, error) {
 	}
 	r, err := Request{Closes: a.promises}.own()
 	return r.Closes, err
+}
+
+// StoreClosed syncs the FENCE_COMPLETED record of one domain (Takeover, part 8, P7). The first one of a domain
+// stays, and the store counts them: a Closer that was made again begins at 1.
+func (s *AskStore) StoreClosed(ctx context.Context, attempt record.UUID, c fence.Completion) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil || a.hasClosed(c.Domain) {
+		return err
+	}
+	c.Promise, c.Ordinal = bytes.Clone(c.Promise), uint64(len(a.closed))+1
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askClosed, Closed: c})
+}
+
+// Closed gives the FENCE_COMPLETED records of an attempt that goes on.
+func (s *AskStore) Closed(attempt record.UUID) ([]fence.Completion, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil {
+		return nil, err
+	}
+	out := slices.Clone(a.closed)
+	for i, c := range out {
+		out[i].Promise = bytes.Clone(c.Promise)
+	}
+	return out, nil
 }
 
 // Prepare syncs a request before its first send. If the key has one already it has to be the same,

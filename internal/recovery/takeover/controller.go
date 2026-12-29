@@ -67,7 +67,7 @@ type Controller struct {
 
 // New starts nothing and reads nothing.
 func New(cfg Config) (*Controller, error) {
-	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil || cfg.Close != nil && cfg.Close.Selected == nil {
+	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil || !cfg.Close.whole() {
 		return nil, errors.New("takeover: incomplete configuration")
 	}
 	cfg.Ask.Log, cfg.Ask.Attempts = cfg.Asks, cfg.Etcd

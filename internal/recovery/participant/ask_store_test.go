@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -74,8 +75,19 @@ func askLife(t testing.TB) []func(context.Context, *AskStore) error {
 		sync(own, AskNote{Action: AskExclude}),
 		func(ctx context.Context, s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) },
 		prepare(rights),
+		func(ctx context.Context, s *AskStore) error {
+			return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.OriginChoice))
+		},
+		func(ctx context.Context, s *AskStore) error {
+			return s.StoreClosed(ctx, id(9), closedBy(rights, 1, fence.OriginChoice))
+		},
 		sync(rights, AskNote{Action: AskSuperseded, Problem: "NEVER(registry-revision)", Floor: RevisionFloor{Node: id(nodeC), Revision: 37}}),
 	}
+}
+
+// closedBy is the close of one right of the launch that is asked, as a Closer gives it.
+func closedBy(r Request, n int, kind fence.Kind) fence.Completion {
+	return fence.Completion{Domain: fence.Key{Kind: kind, Launch: r.To, Predecessor: r.Closes[n].Predecessor}, Promise: r.Closes[n].Promise, Method: fence.Cooperative, Frontier: 3, Ordinal: 1}
 }
 
 // askSays is all that a log tells, but for the time of the end.
@@ -102,6 +114,8 @@ func askSays(t testing.TB, s *AskStore) string {
 	}
 	promises, err := s.Promises(id(9))
 	fmt.Fprintf(&b, "%x %v\n", promises, err)
+	closed, err := s.Closed(id(9))
+	fmt.Fprintf(&b, "%x %v\n", closed, err)
 	floor, err := s.Highest(t.Context(), []record.UUID{id(0x30)})
 	fmt.Fprintf(&b, "%+v %v", floor, err)
 	return b.String()
@@ -413,11 +427,18 @@ func TestAskStoreRefuses(t *testing.T) {
 		"no promises":                         {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), nil) }, ErrInvalid},
 		"a promise for one predecessor only":  {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes[:1]) }, ErrInvalid},
 		"promises of another attempt":         {0, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrNoAsk},
-		"promises after the end":              {10, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrAttemptOver},
-		"an ask after the end":                {10, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
-		"a load after the end":                {10, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
-		"a second end":                        {10, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
-		"an end that is none":                 {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
+		"promises after the end":              {12, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrAttemptOver},
+		"a close for another promise": {9, func(s *AskStore) error {
+			c := closedBy(rights, 0, fence.OriginChoice)
+			c.Promise = later[0].Promise
+			return s.StoreClosed(ctx, id(9), c)
+		}, ErrInvalid},
+		"a close before the promise": {7, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.OriginChoice)) }, ErrInvalid},
+		"a close after the end":      {12, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.PartnerMemory)) }, ErrAttemptOver},
+		"an ask after the end":       {12, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
+		"a load after the end":       {12, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
+		"a second end":               {12, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
+		"an end that is none":        {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
 	} {
 		disk := newDisk(t, 1, vfs.Lose)
 		s := openAsks(t, disk, controller)
@@ -441,7 +462,7 @@ func TestAskStoreRefuses(t *testing.T) {
 func TestAskStoreTakesARepeat(t *testing.T) {
 	disk, life := newDisk(t, 1, vfs.Lose), askLife(t)
 	s := openAsks(t, disk, controller)
-	for i, call := range life[:9] {
+	for i, call := range life[:11] {
 		if err := call(t.Context(), s); err != nil {
 			t.Fatal(i, err)
 		}
@@ -641,13 +662,17 @@ func TestAskRecordBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closed, err := encodeAsk(askRecord{Cluster: cluster, Attempt: id(9), Ordinal: 8, Previous: record.Hash{1}, Kind: askClosed, Closed: closedBy(rightsRequest(t), 0, fence.OriginChoice)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "4846534e41534b00" + "00010000" + "00000000"
 	if got := hex.EncodeToString(b[:16]); got != want {
 		t.Fatal(got)
 	}
-	for i, x := range [][]byte{first, b, promises} {
+	for i, x := range [][]byte{first, b, promises, closed} {
 		sum := sha256.Sum256(x)
-		if got := hex.EncodeToString(sum[:8]); got != []string{"da01087c76996fa6", "ba784b5001f65fed", "f5c3248f9edb4192"}[i] {
+		if got := hex.EncodeToString(sum[:8]); got != []string{"da01087c76996fa6", "ba784b5001f65fed", "f5c3248f9edb4192", "9fa17bec31479f6f"}[i] {
 			t.Errorf("%d: %s, %d bytes", i, got, len(x))
 		}
 		again, err := decodeAsk(x)

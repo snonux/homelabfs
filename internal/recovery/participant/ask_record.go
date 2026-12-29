@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
@@ -35,6 +36,7 @@ const (
 	askGone                        // the launch that was asked is over
 	askEnd                         // the whole attempt ended, or holds for good
 	askPromises                    // the exact bytes of every promise, before the INTENT of C1
+	askClosed                      // FENCE_COMPLETED: one domain of an old launch is closed
 )
 
 // AskFound is what D1 found, synced before D2 reserves anything. Activations are the revisions of
@@ -77,6 +79,7 @@ type askRecord struct {
 	Node             record.UUID
 	Request          Request
 	Promises         []Close
+	Closed           fence.Completion
 	At               time.Time
 	Response         Response
 	End              AskEnd
@@ -114,6 +117,12 @@ func encodeAsk(r askRecord) ([]byte, error) {
 		b = r.End.append(b)
 	case askPromises:
 		b = appendCloses(b, r.Promises)
+	case askClosed:
+		raw, err := EncodeCompletion(r.Closed)
+		if err != nil {
+			return nil, err
+		}
+		b = appendBytes(b, raw)
 	}
 	return seal(askMagic, b)
 }
@@ -176,6 +185,10 @@ func readAsk(r *reader) askRecord {
 			Floor: RevisionFloor{Node: r.uuid(), Revision: r.u64()}, Problem: string(r.bytes()), At: r.time()}
 	case askPromises:
 		a.Promises = r.closes()
+	case askClosed:
+		var err error
+		a.Closed, err = DecodeCompletion(r.bytes())
+		r.bad = r.bad || err != nil
 	}
 	return a
 }
@@ -206,7 +219,7 @@ func (r askRecord) check() error {
 	switch {
 	case !r.Cluster.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || (r.Ordinal == 1) != (r.Previous == record.Hash{}):
 		return corrupt("ask identity")
-	case r.Kind < askFound || r.Kind > askPromises || (r.Ordinal == 1) != (r.Kind == askFound):
+	case r.Kind < askFound || r.Kind > askClosed || (r.Ordinal == 1) != (r.Kind == askFound):
 		return corrupt("ask kind")
 	case r.Kind.keyed() && (!isStep(r.Step) || !r.Node.Valid()) && !r.ofNoReply():
 		return corrupt("ask key")

@@ -1,6 +1,6 @@
 package takeover
 
-// C1 and C2 (task ad5, T19; docs/spec/Takeover/13-building-the-messages.md, "T19, the close"): the two
+// C1 and C2, and where C3 stands (task ad5, T19; docs/spec/Takeover/13-building-the-messages.md, "T19, the close"): the two
 // nodes of the pair keep the promise of the attempt, and then close each right under the old authority
 // for good. Both are asked as at D3. A is not: only an exclusion closes it, and that is C3.
 
@@ -30,7 +30,11 @@ type CloseConfig struct {
 	// durably holds a verified copy, and false if it has none. The promise lists it (part 7, P1e). It proves
 	// no close, and it is no end of the selected cut.
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
+	// Exclusion is C3. Nil ends the attempt behind C2.
+	Exclusion *Exclusion
 }
+
+func (c *CloseConfig) whole() bool { return c == nil || c.Selected != nil && c.Exclusion.whole() }
 
 // selected: without a selected slot there is no promise, and so no takeover. That is refused before
 // anything is reserved or stopped.
@@ -48,8 +52,37 @@ func (l *lines) selected(ctx context.Context, cfg *CloseConfig, a record.NormalA
 	}
 }
 
-// closer is the action of C1 and C2 for one attempt. Nodes are asked and answers verified as at D3.
+// closer is the action of C1 to C4 for one attempt. At C1 and C2 nodes are asked and answers verified as at D3.
 type closer struct{ discoverer }
+
+const codeC3 uint16 = 35
+
+func (c closer) Participants(ctx context.Context, r transition.Request) ([]record.UUID, error) {
+	if r.Step.Code == codeC3 {
+		return c.a.c.cfg.Close.Exclusion.Step.Participants(ctx, r)
+	}
+	return c.discoverer.Participants(ctx, r)
+}
+
+func (c closer) Perform(ctx context.Context, r transition.Request) (transition.Outcome, error) {
+	switch r.Step.Code {
+	case codeC3:
+		return c.a.excludes(ctx, r)
+	case codeC4:
+		return c.a.verifyClose(ctx)
+	}
+	return c.a.ask(ctx, r)
+}
+
+func (c closer) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	switch r.Step.Code {
+	case codeC3:
+		return c.a.c.cfg.Close.Exclusion.Step.Verify(ctx, r, ev)
+	case codeC4:
+		return c.a.closeStands(ctx)
+	}
+	return c.discoverer.Verify(ctx, r, ev)
+}
 
 var (
 	_ transition.Closer     = closer{}
@@ -60,12 +93,15 @@ func sendsPromise(code uint16) bool {
 	return code == participant.StepPromise || code == participant.StepRights
 }
 
-// StoredBytes are the promises, synced before the INTENT of C1 that names them. They are built once.
+// StoredBytes are for C1 and C2 the promises, synced before the INTENT of C1 that names them. They are built once.
 // Built again, a promise could differ at equal counters, and each node that has the first one would
 // answer CONFLICT for good.
 func (c closer) StoredBytes(ctx context.Context, r transition.Request) ([]record.Hash, error) {
 	a := c.a
 	if !sendsPromise(r.Step.Code) {
+		if s, ok := c.a.c.cfg.Close.Exclusion.step().(transition.ByteSender); ok && r.Step.Code == codeC3 {
+			return s.StoredBytes(ctx, r)
+		}
 		return nil, nil
 	}
 	stored, err := a.c.cfg.Asks.Promises(a.id)
@@ -183,8 +219,10 @@ func (a *Attempt) notBuilt() (step, reason string) {
 	switch {
 	case a.c.cfg.Close == nil && done(codeD5) > 0:
 		return "D5", closeNotBuilt
-	case done(participant.StepRights) == len(seen{}.pair):
+	case a.c.cfg.Close != nil && a.c.cfg.Close.Exclusion == nil && done(participant.StepRights) == len(seen{}.pair):
 		return "C2", exclusionNotBuilt
+	case done(codeC4) > 0:
+		return "C4", surveyNotBuilt
 	}
 	return "", ""
 }

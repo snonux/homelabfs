@@ -323,6 +323,7 @@ type clock struct {
 	waits  int
 	onWait func(n int)
 	round  time.Duration
+	stuck  bool // no wait ends any more
 }
 
 type timer chan time.Time
@@ -340,7 +341,9 @@ func (c *clock) NewTimer(time.Duration) transport.Timer {
 		do(n)
 	}
 	t := make(timer, 1)
-	t <- time.Now()
+	if !c.stuck {
+		t <- time.Now()
+	}
 	return t
 }
 
