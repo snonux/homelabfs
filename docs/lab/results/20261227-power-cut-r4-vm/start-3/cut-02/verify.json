@@ -1,0 +1,203 @@
+[
+ {
+  "job": "old",
+  "outcome": "ok",
+  "error": "",
+  "logged": 10,
+  "at": 10,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null,
+  "start": {
+   "cut": {
+    "last": "bae416c3-9672-4892-8a2b-61c6c5f90b3e",
+    "reuse": "",
+    "first": 1,
+    "spaces": [
+     {
+      "id": "030fd8ed-0031-48aa-8871-6a7156224e14",
+      "marker": "STOPPED",
+      "number": 6,
+      "progress": true,
+      "files": 604,
+      "bytes": 2073493
+     },
+     {
+      "id": "bae416c3-9672-4892-8a2b-61c6c5f90b3e",
+      "marker": "STOPPED",
+      "number": 7,
+      "progress": true,
+      "files": 604,
+      "bytes": 2177848
+     },
+     {
+      "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 604,
+      "bytes": 1913217
+     }
+    ]
+   },
+   "since": 7,
+   "steps": [
+    {
+     "journal": "older",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/27 12:25:03 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e7653b85-3b31-4f98-9f4e-448bc82cc5c9 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/27 12:25:12 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=030fd8ed-0031-48aa-8871-6a7156224e14 marker=STOPPED files=604 bytes=2073493",
+      "2026/12/27 12:25:13 ERROR the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=bae416c3-9672-4892-8a2b-61c6c5f90b3e error=\"the journal does not have all that this workspace knows: operation 5f4acf1a-e8bd-4c5b-807c-72eb43d5f238\""
+     ],
+     "taken": "",
+     "after": {
+      "last": "5641e156-f398-425f-b56c-76d716f00acc",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "5641e156-f398-425f-b56c-76d716f00acc",
+        "marker": "STOPPED",
+        "number": 8,
+        "progress": true,
+        "files": 604,
+        "bytes": 1964856
+       },
+       {
+        "id": "bae416c3-9672-4892-8a2b-61c6c5f90b3e",
+        "marker": "STOPPED",
+        "number": 7,
+        "progress": true,
+        "files": 604,
+        "bytes": 2177848
+       },
+       {
+        "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1913217
+       }
+      ]
+     }
+    },
+    {
+     "journal": "older",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/27 12:25:38 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e7653b85-3b31-4f98-9f4e-448bc82cc5c9 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/27 12:25:38 ERROR the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=bae416c3-9672-4892-8a2b-61c6c5f90b3e error=\"the journal does not have all that this workspace knows: operation 5f4acf1a-e8bd-4c5b-807c-72eb43d5f238\"",
+      "2026/12/27 12:25:57 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=5641e156-f398-425f-b56c-76d716f00acc marker=STOPPED files=604 bytes=1964856"
+     ],
+     "taken": "",
+     "after": {
+      "last": "17b3a856-f9c4-4672-98f9-c9da586958ff",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "17b3a856-f9c4-4672-98f9-c9da586958ff",
+        "marker": "STOPPED",
+        "number": 9,
+        "progress": true,
+        "files": 604,
+        "bytes": 1964856
+       },
+       {
+        "id": "bae416c3-9672-4892-8a2b-61c6c5f90b3e",
+        "marker": "STOPPED",
+        "number": 7,
+        "progress": true,
+        "files": 604,
+        "bytes": 2177848
+       },
+       {
+        "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1913217
+       }
+      ]
+     }
+    },
+    {
+     "journal": "cut",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/27 12:26:17 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e7653b85-3b31-4f98-9f4e-448bc82cc5c9 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/27 12:26:34 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=bae416c3-9672-4892-8a2b-61c6c5f90b3e marker=STOPPED files=604 bytes=2177848",
+      "2026/12/27 12:26:44 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=17b3a856-f9c4-4672-98f9-c9da586958ff marker=STOPPED files=604 bytes=1964856"
+     ],
+     "taken": "",
+     "after": {
+      "last": "40903143-7451-41d9-8b60-69a984ec4aea",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "40903143-7451-41d9-8b60-69a984ec4aea",
+        "marker": "STOPPED",
+        "number": 10,
+        "progress": true,
+        "files": 604,
+        "bytes": 2475482
+       },
+       {
+        "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1913217
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 62,
+    "whole": 20,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

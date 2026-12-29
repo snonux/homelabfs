@@ -1,0 +1,24 @@
+19:10:07 seen: the pod has confirmed lines and no failed one (12)
+19:10:29 all pods, drivers and supervisors have ended; every stop was accepted
+19:11:23 seen: every certificate is another one
+19:12:45 seen: Status of rwo-a for csi-w0: ready, the right kind
+19:12:47 seen: Status of rwo-b for csi-w0: ready, the right kind
+19:12:50 seen: Status of shared for csi-w0: ready, the right kind
+19:12:52 seen: Status of rwo-a for csi-w1: ready, the right kind
+19:12:55 seen: Status of rwo-b for csi-w1: ready, the right kind
+19:12:57 seen: Status of shared for csi-w1: ready, the right kind
+19:14:00 seen: the claim of rwo-a goes on ((15, 16))
+19:14:00 seen: the claim of rwo-b goes on ((4, 5))
+19:14:00 seen: the claim of shared goes on ((4, 6))
+19:14:07 seen: UUID-1.log can be read
+19:14:07 seen: every confirmed line is in the file once (12 lines)
+19:14:15 seen: the right set works just before
+19:14:18 seen: the host refuses the old client certificate ({'Code': 'unreachable', 'Reason': 'SSLError: [SSL: TLSV1_ALERT_UNKNOWN_CA] tlsv1 alert unknown ca (_ssl.c:2652)'})
+19:14:23 seen: and just after
+19:14:26 seen: the right set works just before
+19:14:30 seen: a client with the whole old set does not trust the new host ({'Code': 'unreachable', 'Reason': 'SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1148)'})
+19:14:33 seen: and just after
+19:15:09 seen: afterwards nothing is left
+19:15:09 seen: every claim of rwo-a was free before the next (5 revisions)
+19:15:09 seen: every claim of rwo-b was free before the next (3 revisions)
+19:15:09 PASS CERT-renew

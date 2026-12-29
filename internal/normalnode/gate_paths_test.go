@@ -141,11 +141,21 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: hold.serial",
 		},
 		"a CREATE, or a store with one writer": {
+			"lab_mount.go LabMount.create: Flags.Exclusive",
 			"client_intent.go commandOf: a.Exclusive",
 			"client_intent.go intentOf: Flags.Exclusive",
 			"roles.go StoreBaseline.Baseline: b.Exclusive",
 		},
+		// The only two ways to a grant. Both end in sequencer.Machine.counted, which writes none
+		// once a move stopped them (Issued.Stop; condition N1 of Takeover, part 17).
+		"under the right, and can grant: refused after the stop of new grants too": {
+			"closure.go closure.pump: machine.Step",
+			"run_roles.go roleState.machineWithRuns: machine.HeldBy", // the phase grants of runs
+		},
 		"under the right": {
+			"serving_quiesce.go closure.quiesced: c.sequence", // I6 of a move: it stops the grants and reads how far they went
+			"serving_quiesce.go closure.quiesced: c.serial",
+			"serving_quiesce.go closure.quiesced: machine.Holder",
 			"answers.go closure.answerAgain: carrier.Data",
 			"answers.go closure.answerAgain: next.Published",
 			"answers.go closure.answerAgain: serial.hold",
@@ -154,7 +164,6 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_checkpoint.go cutWish.take: machine.Between",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
-			"closure.go closure.pump: machine.Step",
 			"closure.go closure.readConfig: machine.Base",
 			"closure.go closure.readConfig: machine.Unfinished",
 			"closure.go closure.readConfig: serial.enter",
@@ -242,6 +251,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go Replication.SlotWait: serial.stopped",
 		},
 		"without the right": {
+			"sync_route.go closure.endSync: machine.EndBarrier", // for CANCEL, also on a stopped A: it writes and tells nothing
 			"client_release.go Replication.HeldResults: recipient.Settled",
 			"client_release.go closure.releasePublished: recipient.Release",
 			"client_release.go closure.releasePublished: recipient.Settled",
@@ -267,7 +277,6 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"run_roles.go closure.sequence: serial.Sequence",
 			"run_roles.go roleState.machineWithRuns: c.machine",
 			"run_roles.go roleState.machineWithRuns: c.serial",
-			"run_roles.go roleState.machineWithRuns: machine.HeldBy",
 			"run_roles.go roleState.machineWithRuns: machine.Last",
 			"run_roles.go roleState.machineWithRuns: machine.Stuck",
 			"run_roles.go roleState.reserve: serial.Sequence",
@@ -307,12 +316,15 @@ func TestWhoShowsACut(t *testing.T) {
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
 		"a replica: how far A's view shows, in A's session manifest": {
-			"coverage.go roleState.coverage: view.Frontiers",
+			"coverage.go roleState.coverage: view.Shown",
 		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
+		},
+		"the attempt of a move, as the boundary of its I6": {
+			"serving_quiesce.go closure.quiesced: view.Frontiers",
 		},
 		"nobody: seed the successor report under Sequence": {
 			"published_install.go RestartSeal.applyPublished: recovery.Coverage",
@@ -354,6 +366,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_calls.go Client.claim: c.view",
 			"client_calls.go Client.plan: c.view",
 			"client_calls.go Client.readUntil: c.view",
+			"lab_mount.go LabMount.open: client.view",    // the namespace view's ID, which every request names
+			"lab_mount.go LabMount.resolve: client.view", // the same
 			"client_release.go ownCopies.VerifyCoverage: memory.Coverage",
 			"closure.go roleState.view: c.view",
 			"coverage.go Replication.coverageLocked: deps.Coverage",
@@ -441,6 +455,8 @@ func TestWhoAnswersAClient(t *testing.T) {
 		"hands on": {
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
+			"lab_mount.go LabMount.run: r.Completion",
+			"lab_mount.go LabMount.Dispatch: r.Completion",
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",

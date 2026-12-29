@@ -1,0 +1,44 @@
+{
+ "count": {
+  "control.0": 43,
+  "old": 10
+ },
+ "held_ms": {
+  "old": 200
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "ready"
+ },
+ "seen": [
+  {
+   "at_ms": 1798373782007,
+   "what": "found",
+   "of": "{\"last\":\"9cba4c81-1dcf-4861-98f5-6d559ac64283\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"999ec81b-ea62-4b14-bee2-a527bb934edc\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1696129},{\"id\":\"9cba4c81-1dcf-4861-98f5-6d559ac64283\",\"marker\":\"STOPPED\",\"number\":2,\"progress\":true,\"files\":604,\"bytes\":1815974}]}"
+  },
+  {
+   "at_ms": 1798373785357,
+   "what": "starting",
+   "of": "db954b2e-109a-4ac8-a135-356769315519"
+  },
+  {
+   "at_ms": 1798373801542,
+   "what": "last",
+   "of": "db954b2e-109a-4ac8-a135-356769315519"
+  },
+  {
+   "at_ms": 1798373801697,
+   "what": "serves",
+   "of": "db954b2e-109a-4ac8-a135-356769315519"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798373803917,
+ "errors": null
+}

@@ -47,6 +47,15 @@ type Action interface {
 	Verify(ctx context.Context, r Request, evidence []Evidence) (bool, error)
 }
 
+// IntentGuard is optionally implemented by an Action. The controller asks it
+// immediately before it writes the first INTENT of a step instance, and never
+// again for that instance. ends ends the attempt as superseded and no INTENT
+// is written; an error leaves the log as it is. It is for an attempt that may
+// still end by itself before a step, and not once that step has begun.
+type IntentGuard interface {
+	BeforeIntent(ctx context.Context, r Request) (ends bool, err error)
+}
+
 // Discoverer runs D1–D5: closure discovery, the closure reservation, gates,
 // RAM preservation and the recheck under the reservation.
 type Discoverer interface{ Action }

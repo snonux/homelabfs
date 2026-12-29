@@ -1,7 +1,7 @@
 // Package placement is the placement move controller of EM21 (Takeover.md,
 // "Joint node and replica-set admission (nr3)"): admitting a node D into S,
 // moving one replica of one volume V from X to D, and the re-install that
-// supersedes a placement attempt stuck after its I6.
+// supersedes a placement attempt stuck past the INTENT of its I6.
 //
 // It reuses internal/recovery/transition: the attempt runs on the RC09
 // Controller and step store with the PLACEMENT or ADMIT step set, and Actions

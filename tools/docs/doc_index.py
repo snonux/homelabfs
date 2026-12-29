@@ -81,6 +81,7 @@ LIVE = [
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon."),
         ("docs/design/Core-client-io.md", "Distributed client reads and writes, M1 plan, refusals and remaining work (9d5)."),
+        ("docs/design/Lab-mount.md", "A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits."),
         ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write."),
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
@@ -174,11 +175,11 @@ LIVE = [
         ("docs/lab/Fence-store.md", "Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run)."),
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases."),
         ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks."),
-        ("docs/lab/Old-workspaces-pair.md", "Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r2 passed)."),
-        ("docs/lab/results/20261226-old-workspaces-pair-r4/README.md", "Its run r4: PASS."),
-        ("docs/lab/Restart-pair.md", "Run sheet: one restart after a kill (mc5), VM pair."),
-        ("docs/lab/results/20261226-restart-pair-r2/README.md", "Its runs: r1 FAIL, r2 PASS."),
+        ("docs/lab/Old-workspaces-pair.md", "Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r4 passed)."),
+        ("docs/lab/Restart-pair.md", "Run sheet: one restart after a kill (mc5), VM pair (r1 FAIL, r2 PASS)."),
+        ("docs/lab/Native-suite.md", "Native suite on three nodes (205): parts, faults, verdicts, how to run it."),
         ("docs/lab/Fence-exercise-sheet.md", "Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS."),
+        ("docs/lab/Power-cut-starts.md", "Power cuts at a start, stop and removal (6m5), in a VM."),
         ("docs/lab/Power-cut-trim-window.md", "Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed)."),
         ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
         ("docs/lab/Power-cut-verdict.md", "Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence."),
@@ -270,8 +271,8 @@ HISTORY = [
      "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). "
      "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). "
      "In `docs/reviews/`: reports of reviews."),
-    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261226-old-workspaces-pair-r1/", "docs/lab/results/20261226-old-workspaces-pair-r2/", "docs/lab/results/20261226-old-workspaces-pair-r3/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
-     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
+    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261226-old-workspaces-pair-r1/", "docs/lab/results/20261226-old-workspaces-pair-r2/", "docs/lab/results/20261226-old-workspaces-pair-r3/", "docs/lab/results/20261226-old-workspaces-pair-r4/", "docs/lab/results/20261226-restart-pair-r2/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), NFS7 r1 to r7, old-workspaces r1 to r4, restart r2; later runs are live."),
     # The NFS7 window plan links the first two and the LAN pin; r8 passed with all four.
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md", "docs/lab/NFS7-r5-fixes.md", "docs/lab/NFS7-lan-pin.md"],
      "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`)."),
@@ -373,7 +374,7 @@ def render(root=ROOT):
             if parts:
                 out.append(parts_line(path, parts, root))
     out += ["\n", "## History: do not load unless needed\n",
-            "Frozen or superseded, one line per folder. Open a file only when a task names it.\n", "\n"]
+            "Frozen or superseded, one line per folder. Open a file only when a task names it.\n"]  # the list follows at once: the line limit
     for target, patterns, desc in HISTORY:
         n = sum(1 for f in files if any(matches(f, p) for p in patterns))
         out.append(f"- [{target}]({link(target)}) ({n} files): {desc}\n")

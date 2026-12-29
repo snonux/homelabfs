@@ -222,8 +222,14 @@ func writePoliciesOnA(t *testing.T, w *coveredWorld) error {
 
 func copyJournalsTo(t *testing.T, w *coveredWorld, rcv *receiver.Receiver) {
 	t.Helper()
+	copyJournalsFor(t, w, roleB, rcv)
+}
+
+// copyJournalsFor gives the receiver of node self the journals of the others.
+func copyJournalsFor(t *testing.T, w *coveredWorld, self int, rcv *receiver.Receiver) {
+	t.Helper()
 	for i := range w.nodes {
-		if i == roleB {
+		if i == self {
 			continue
 		}
 		n := w.nodes[i]

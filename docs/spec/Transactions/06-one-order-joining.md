@@ -216,30 +216,39 @@ owner's delegation, and the owner may override.
      cannot have the look.
      From the review of 4d-6, with the whole look (`phaseLook`), which the key sets on every node
      without runs; the look was the default for one commit and went behind its switch again:
-     *K1:* with the whole look every start of a healthy node reads every frame of its journal root
-     twice (the node's own check, then the install's look), where one frame was opened before. A
-     pass is not kept, so a node that is held by something else reads the whole root again at
-     every try of its install, which the dial loop makes each second.
-     *S1:* a stop does not end the look. `InstallAuthority` and `Replication.Install` look with
-     `context.Background()`, the first under the install's lock; only the first look of a start
-     has the start's context. Neither takes a context today, so handing one through changes both
-     and their callers.
-     *U1:* what the look cannot read it does not know, and it does not say so: with every frame of
-     a phase slot cut to half, or a directory unreadable, a disk with phase slots passes as long
-     as one frame names the authority. The look must say what it could not read.
+     *K1, cured (4d-6, second step):* a start read every frame of its journal root twice, and a node
+     that something else held back read them all again at every try, each second. Now a whole look
+     that passed holds for its authority until the next try to install (`wholePass`), and only until
+     this process has installed its first authority, since what one started can write a last frame
+     after it is gone; until then each further look is the short one of before, which still asks
+     whose data the disk holds. One read of every frame per start stays, and one per try after an
+     authority that is gone. *For whoever adds one:* a way that
+     writes frames of a chain to this node's disk without an install must drop that pass.
+     *S1, cured (4d-6, second step):* a stop ends the look. The daemon installs with
+     `InstallAuthorityWithin(ctx)`, and the context goes on into the install's own look, up to its
+     lock. A stop is no finding, no fault in the log, no reason that holds the node, and fails no start.
+     *U1, cured (4d-6, second step):* a file that does not decode is no refusal, for a power cut
+     leaves such a file on a healthy node; the look passes and says how many there are and names the
+     first (`Node.LookGap`, in the daemon's log as `phase slots`). What the disk fails to read is
+     refused beside the own chain too, and looked at again after a pause like every read error:
+     default taken, since the next look can still show a phase slot. So with the whole look a bad
+     sector in the journal root keeps a node from starting. A name that a trim took away under the
+     look is neither; if that ended the listing of its directory, the directory is listed again.
      Before `authorityReplaceOn` is set outside tests:
-     *R1:* the file's rule takes more than the same closure with another B: a replica less in a
-     volume, another generation or configuration of a volume, a fence less or another lineage,
-     another recovery generation, another A on a third node, A and B changing places, an epoch far
-     ahead.
-     *R2:* a power cut between the two renames leaves the old file and the kept copy. The file
-     loads as the old authority, which is right, but the same command again says that the copy is
-     there already and does nothing until the operator removes it by hand, which nothing tells
-     them. A copy with the same bytes could be taken.
-     *R3:* the command has no lock and does not look whether a daemon runs. Of two operators at
-     once both can be told that their successor is installed, and the second replaces a file that
-     is no longer the one whose hash it named. The install at the next start still decides from
-     the disks.
+     *R1, cured (4d-6, second step):* the file's rule took more than the same closure with another B.
+     Now the successor also has the same recovery generation and admitted nodes, each volume with
+     the same generation and replicas, every fence of before, and A on the same node, in any launch.
+     A volume's configuration may be another: each reservation at the coordination service gives a
+     new one. Default taken for the epoch: every volume in the one after the highest of the
+     closure, which is what the first reservation gives. If that one went to an attempt that
+     failed, the command refuses; whoever builds the successor for the operator decides that.
+     *R2, cured (4d-6, second step):* a power cut between the two renames left the old file and the
+     kept copy, and the same command then did nothing. It now takes a copy that holds the same and
+     loads as an authority file does, and goes on; anything else under that name is refused, named
+     and left there. The copy is durable before the file is replaced.
+     *R3, cured (4d-6, second step):* the command holds the node's lifetime lock (`cluster.HoldNode`)
+     from the look at the file to its end. It refuses beside a daemon of the node and beside another
+     such command, and starts no launch.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of
    Cancel and Status first), and a closure of more than one volume in the daemon, without
    which no rename crosses volumes there.

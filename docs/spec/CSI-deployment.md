@@ -32,7 +32,7 @@ modes `controller`, `node-launch` and `node`, with every check named below.
 [filter rules](#the-guests-filter-rules), and without exactly those each
 `NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. No image is
 published. It has run over the real daemon on one machine ([`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665), `xa5`),
-and with kubelets on two Rocky workers in [throwaway VMs](../design/Canary-plan/10-csi-cases.md) (2026-12-27); never on a real host.
+and with kubelets on two Rocky workers in [throwaway VMs](../design/Canary-plan/10-csi-cases.md) (2026-12-29); never on a real host.
 **One volume per worker by default:** it takes one host API, and that serves one volume.
 [Several](#several-volumes-on-one-worker) have to be configured (`lc5`).
 

@@ -68,15 +68,19 @@ var memoryLimits = func() admission.Limits {
 
 // memoryLimits are the limits of A's memory role. With requests that resume they hold
 // the three acceptances (prepared, choice, result) of every claim that the view
-// takes. A memory role that is full refuses after the grant, which leaves the slot
-// open for ever; the view refuses before it. A view that retires claims (client_retire.go)
+// takes, and with client barriers each of those that A takes. A memory role that is full
+// refuses after the grant, which leaves the slot open for ever; the view refuses before it. A view that retires claims (client_retire.go)
 // does so only for slots that the role released before, so the role never holds more slots
 // than the view has claims.
 func (s *roleState) memoryLimits() admission.Limits {
 	l := memoryLimits
 	if s.cfg.resumes() {
+		held := 3 * uint64(s.cfg.Limits.Claims)
+		if s.cfg.barriers {
+			held += uint64(s.cfg.barrierLimit)
+		}
 		for _, r := range []*admission.Resources{&l.Global, &l.PerPeer, &l.PerVolume} {
-			r.Operations = max(r.Operations, 3*uint64(s.cfg.Limits.Claims))
+			r.Operations = max(r.Operations, held)
 		}
 	}
 	return l

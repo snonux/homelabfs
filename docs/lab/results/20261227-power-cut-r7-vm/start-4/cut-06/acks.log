@@ -1,0 +1,51 @@
+1798379589834 A control.0 1
+1798379589844 A control.0 2
+1798379589850 A control.0 3
+1798379589865 A control.0 4
+1798379589872 A control.0 5
+1798379589876 A control.0 6
+1798379589889 A control.0 7
+1798379589897 A control.0 8
+1798379589910 A control.0 9
+1798379589912 A control.0 10
+1798379589917 A control.0 11
+1798379589924 A control.0 12
+1798379589930 A control.0 13
+1798379589941 A control.0 14
+1798379589948 A control.0 15
+1798379589952 A control.0 16
+1798379589961 A control.0 17
+1798379589966 A control.0 18
+1798379589970 A control.0 19
+1798379589979 A control.0 20
+1798379592052 W old found {"last":"78ee6d8f-df0f-4a5f-a83c-5ad9491d9ef5","reuse":"","first":1,"spaces":[{"id":"4fde5819-49f0-47d6-af86-6ae37a48b11c","marker":"","number":0,"progress":true,"files":604,"bytes":1800866},{"id":"78ee6d8f-df0f-4a5f-a83c-5ad9491d9ef5","marker":"STOPPED","number":16,"progress":true,"files":604,"bytes":4457322},{"id":"e4ed25a8-a24e-458d-9cc1-380a6bb0afe7","marker":"","number":0,"progress":true,"files":604,"bytes":1810817}]}
+1798379592059 D old starts
+1798379596845 W old starting de3d2715-6826-42f7-a4c0-de1259591baa
+1798379636045 W old held LAST
+1798379636831 W old quota 65536 bytes above what is used
+1798379637797 D old ready
+1798379821627 W old held 160 of 181 groups of objects are gone
+1798379821636 W old removal 78ee6d8f-df0f-4a5f-a83c-5ad9491d9ef5
+1798379821642 P old removal
+1798379821660 A control.0 21
+1798379821663 A control.0 22
+1798379821676 A control.0 23
+1798379821689 A control.0 24
+1798379821696 A control.0 25
+1798379821706 A control.0 26
+1798379821712 A control.0 27
+1798379821716 A control.0 28
+1798379821720 A control.0 29
+1798379821730 A control.0 30
+1798379821739 A control.0 31
+1798379821747 A control.0 32
+1798379821752 A control.0 33
+1798379821785 A control.0 34
+1798379821790 A control.0 35
+1798379821807 A control.0 36
+1798379821828 A control.0 37
+1798379821828 A control.0 38
+1798379821845 A control.0 39
+1798379821853 A control.0 40
+1798379821868 A control.0 41
+1798379821874 A control.0 42

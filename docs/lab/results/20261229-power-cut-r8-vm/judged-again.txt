@@ -1,0 +1,23 @@
+PASS runs
+  power-cut-20261229-r8: no round, FreeBSD binary 318f62c4e3b5
+  power-cut-20261229-r8: a VM on a workstation, NOT the lab: it says nothing about f3
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS start-1
+  a cut in the replay, before LAST
+  round 1 fell in the replay, held at 11 of 201 objects, 2.0 s after the workspace came
+  round 2 fell in the replay, held at 124 of 201 objects, 5.3 s after the workspace came
+  round 3 fell in the replay, held at 43 of 201 objects, 3.1 s after the workspace came
+  round 4 fell in the replay, held at 155 of 201 objects, 6.6 s after the workspace came
+  round 5 fell in the replay, held at 75 of 201 objects, 5.4 s after the workspace came
+  round 6 fell in the replay, held at 194 of 201 objects, 9.6 s after the workspace came
+  round 7 fell in the replay, held at 109 of 201 objects, 7.1 s after the workspace came
+  round 8 fell in the replay, held at 66 of 201 objects, 4.6 s after the workspace came
+  round 9 fell in the replay, held at 139 of 201 objects, 6.9 s after the workspace came
+  round 10 fell in the replay, held at 60 of 201 objects, 6.9 s after the workspace came
+  round 11 fell in the replay, held at 171 of 201 objects, 10.1 s after the workspace came
+  round 12 fell in the replay, held at 91 of 201 objects, 6.4 s after the workspace came
+  12 rounds count, 8 needed
+  in the first half of the replay: 6 rounds, 2 needed
+  in the second half: 6 rounds, 2 needed
+PASS start cases 1
+  power-cut-20261229-r8: a VM on a workstation, NOT the lab: it says nothing about f3

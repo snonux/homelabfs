@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -197,9 +198,10 @@ func TestResumeAgainOnTheNextSession(t *testing.T) {
 	}
 }
 
-// Barriers and a missing cut gate as without Resume.
+// A missing cut gates as without Resume, and a barrier in doubt gates without it. With it
+// a barrier is asked for (TestReturnEndsBarriers).
 func TestResumeLiftsNoOtherGate(t *testing.T) {
-	w := resumeWorld(t)
+	w := newWorld(t)
 	_, _ = w.o.SubmitBarrier(ctx, uid(0xb1), FileSync)
 	w.o.Away(uid(0xc0))
 	w.wantStays(nil)
@@ -341,5 +343,73 @@ func TestReturnChecksTheNewestOfSeveral(t *testing.T) {
 		if w.o.Blocked() == nil {
 			t.Fatal("the end of the bound session did not gate")
 		}
+	}
+}
+
+// A barrier that lost its session has failed, and does not keep the origin away: A is
+// asked to end it, whether its frame is durable here or not, and it goes with A's answer.
+// One that is done or refused is asked for no more.
+func TestReturnEndsBarriers(t *testing.T) {
+	w := resumeWorld(t)
+	synced, submitted, refused := uid(0xb1), uid(0xb2), uid(0xb3)
+	w.syncedBarrier(synced)
+	for _, op := range []record.UUID{submitted, refused} {
+		if _, err := w.o.SubmitBarrier(ctx, op, FileSync); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.o.HandleBarrierDone(ctx, refused, nil, fsapi.Busy); err != nil {
+		t.Fatal(err)
+	}
+	early := make(chan error, 1)
+	go func() { _, err := w.o.WaitBarrier(ctx, synced); early <- err }()
+	frames := len(w.source.frames)
+	asked := map[record.UUID]bool{}
+	for _, p := range w.back() {
+		c, ok := p.(record.Cancel)
+		if !ok {
+			t.Fatalf("sent %T", p)
+		}
+		asked[c.Operation] = true
+	}
+	if len(asked) != 2 || !asked[synced] || !asked[submitted] || len(w.source.frames) != frames {
+		t.Fatalf("asked for %v, %d new frames", asked, len(w.source.frames)-frames)
+	}
+	if err := <-early; !errors.Is(err, ErrBlocked) {
+		t.Fatalf("the Sync that lost its session: %v", err)
+	}
+	for _, op := range []record.UUID{synced, submitted} { // the gate is lifted, and it failed all the same
+		if st, err := w.o.WaitBarrier(ctx, op); st.State != BarrierBlocked || !errors.Is(err, ErrAway) {
+			t.Fatalf("after the return: %+v %v", st, err)
+		}
+	}
+	if err := w.cancelReply(0xb1, cancelUnknown, uid(0xc0)); err == nil {
+		t.Fatal("an answer of the session before counted")
+	}
+	if err := errors.Join(w.cancelReply(0xb1, cancelUnknown, nextSession), w.cancelReply(0xb2, cancelWithdrawn, nextSession), w.cancelReply(0xb3, cancelUnknown, nextSession)); err != nil {
+		t.Fatal(err)
+	}
+	for op, want := range map[record.UUID]bool{synced: false, submitted: false, refused: true} {
+		if _, ok := w.o.BarrierStatus(op); ok != want {
+			t.Fatalf("barrier %v is there: %t", op, ok)
+		}
+	}
+}
+
+// A barrier whose sync failed is no such case: what the stream holds is not known.
+func TestReturnAfterAnUncertainBarrier(t *testing.T) {
+	w := resumeWorld(t)
+	w.complete(0xad, 1)
+	op := uid(0xb1)
+	if _, err := w.o.SubmitBarrier(ctx, op, FileSync); err != nil {
+		t.Fatal(err)
+	}
+	w.source.fail = func(record.NormalRecord) bool { return true }
+	if err := w.o.HandleBarrier(ctx, op, w.body(1, 3)); !errors.Is(err, ErrUncertain) {
+		t.Fatal(err)
+	}
+	w.o.Away(w.o.cfg.Session)
+	if err := w.o.Return(nextSession, w.cut()); !errors.Is(err, ErrUncertain) || w.o.Blocked() == nil {
+		t.Fatalf("returned: %v", err)
 	}
 }

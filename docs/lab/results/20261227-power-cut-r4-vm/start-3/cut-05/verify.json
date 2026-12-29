@@ -1,0 +1,221 @@
+[
+ {
+  "job": "old",
+  "outcome": "ok",
+  "error": "",
+  "logged": 10,
+  "at": 10,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null,
+  "start": {
+   "cut": {
+    "last": "6cf6d763-6a05-4648-839a-546c34f05108",
+    "reuse": "",
+    "first": 1,
+    "spaces": [
+     {
+      "id": "6cf6d763-6a05-4648-839a-546c34f05108",
+      "marker": "WORKSPACE",
+      "number": 19,
+      "progress": true,
+      "files": 604,
+      "bytes": 2727033
+     },
+     {
+      "id": "a5784258-42be-4fa8-b07b-d5dc450243b1",
+      "marker": "STOPPED",
+      "number": 18,
+      "progress": true,
+      "files": 604,
+      "bytes": 3300473
+     },
+     {
+      "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 604,
+      "bytes": 1913217
+     }
+    ]
+   },
+   "since": 18,
+   "steps": [
+    {
+     "journal": "older",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/27 12:39:02 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e7653b85-3b31-4f98-9f4e-448bc82cc5c9 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/27 12:39:02 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=6cf6d763-6a05-4648-839a-546c34f05108 reason=\"it did not stop cleanly: evidence until a later start has stopped cleanly or was killed too, or has no room\"",
+      "2026/12/27 12:39:02 ERROR the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=a5784258-42be-4fa8-b07b-d5dc450243b1 error=\"the journal does not have all that this workspace knows: operation 094b0e4f-d79c-4b94-97ed-e6e066a0ca88\""
+     ],
+     "taken": "",
+     "after": {
+      "last": "b2251d0b-c567-42b6-9d61-4e7ac24a9a1b",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "6cf6d763-6a05-4648-839a-546c34f05108",
+        "marker": "WORKSPACE",
+        "number": 19,
+        "progress": true,
+        "files": 604,
+        "bytes": 2727033
+       },
+       {
+        "id": "a5784258-42be-4fa8-b07b-d5dc450243b1",
+        "marker": "STOPPED",
+        "number": 18,
+        "progress": true,
+        "files": 604,
+        "bytes": 3300473
+       },
+       {
+        "id": "b2251d0b-c567-42b6-9d61-4e7ac24a9a1b",
+        "marker": "STOPPED",
+        "number": 20,
+        "progress": true,
+        "files": 604,
+        "bytes": 2652809
+       },
+       {
+        "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1913217
+       }
+      ]
+     }
+    },
+    {
+     "journal": "older",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/27 12:39:21 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e7653b85-3b31-4f98-9f4e-448bc82cc5c9 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/27 12:39:21 ERROR the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=a5784258-42be-4fa8-b07b-d5dc450243b1 error=\"the journal does not have all that this workspace knows: operation 094b0e4f-d79c-4b94-97ed-e6e066a0ca88\"",
+      "2026/12/27 12:39:22 ERROR the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=6cf6d763-6a05-4648-839a-546c34f05108 error=\"the journal does not have all that this workspace knows: operation 094b0e4f-d79c-4b94-97ed-e6e066a0ca88\"",
+      "2026/12/27 12:39:30 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=b2251d0b-c567-42b6-9d61-4e7ac24a9a1b marker=STOPPED files=604 bytes=2652809"
+     ],
+     "taken": "",
+     "after": {
+      "last": "e8e8a1f0-3923-4028-811b-0e14b561eace",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "6cf6d763-6a05-4648-839a-546c34f05108",
+        "marker": "WORKSPACE",
+        "number": 19,
+        "progress": true,
+        "files": 604,
+        "bytes": 2727033
+       },
+       {
+        "id": "a5784258-42be-4fa8-b07b-d5dc450243b1",
+        "marker": "STOPPED",
+        "number": 18,
+        "progress": true,
+        "files": 604,
+        "bytes": 3300473
+       },
+       {
+        "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1913217
+       },
+       {
+        "id": "e8e8a1f0-3923-4028-811b-0e14b561eace",
+        "marker": "STOPPED",
+        "number": 21,
+        "progress": true,
+        "files": 604,
+        "bytes": 2652809
+       }
+      ]
+     }
+    },
+    {
+     "journal": "cut",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/27 12:39:50 INFO a workspace of an earlier start stays volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e7653b85-3b31-4f98-9f4e-448bc82cc5c9 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/27 12:40:02 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=a5784258-42be-4fa8-b07b-d5dc450243b1 marker=STOPPED files=604 bytes=3300473",
+      "2026/12/27 12:40:10 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=6cf6d763-6a05-4648-839a-546c34f05108 marker=WORKSPACE files=604 bytes=2727033",
+      "2026/12/27 12:40:16 INFO removed a workspace of an earlier start volume=953d43b1-8e1a-4ea7-afae-f97b634fb5df workspace=e8e8a1f0-3923-4028-811b-0e14b561eace marker=STOPPED files=604 bytes=2652809"
+     ],
+     "taken": "",
+     "after": {
+      "last": "074c3489-1b0b-421c-86d0-a3dd4c0360c9",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "074c3489-1b0b-421c-86d0-a3dd4c0360c9",
+        "marker": "STOPPED",
+        "number": 22,
+        "progress": true,
+        "files": 604,
+        "bytes": 3696273
+       },
+       {
+        "id": "e7653b85-3b31-4f98-9f4e-448bc82cc5c9",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1913217
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 71,
+    "whole": 20,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

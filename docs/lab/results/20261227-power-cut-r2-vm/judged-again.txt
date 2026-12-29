@@ -1,0 +1,34 @@
+PASS runs
+  power-cut-20261227-r2: no round, FreeBSD binary 6057de1ba3e1
+  power-cut-20261227-r2: a VM on a workstation, NOT the lab: it says nothing about f3
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS start-2
+  a cut 0 to 10 s after LAST, then an older journal
+  round 1 fell 0.3 s after LAST, 0 commands acknowledged; the workspace has the marker "STARTING"; with the older journal it stayed, and its index said why
+  round 2 fell 4.9 s after LAST, 27 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and its index said why
+  round 3 fell 9.4 s after LAST, 54 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and an object said why
+  round 4 fell 3.0 s after LAST, 11 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and its index said why
+  round 5 fell 7.6 s after LAST, 50 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and an object said why
+  round 6 fell 1.3 s after LAST, 3 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and its index said why
+  round 7 fell 5.8 s after LAST, 40 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and an object said why
+  round 8 fell 10.3 s after LAST, 87 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and its index said why
+  round 9 fell 4.0 s after LAST, 17 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and an object said why
+  round 10 fell 8.6 s after LAST, 54 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and its index said why
+  round 11 fell 2.2 s after LAST, 2 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and an object said why
+  round 12 fell 6.7 s after LAST, 32 commands acknowledged; the workspace has the marker "WORKSPACE"; with the older journal it stayed, and its index said why
+  12 rounds count, 8 needed
+  1.5 to 5.5 s after LAST: 4 rounds, 2 needed
+  later: 6 rounds, 2 needed
+  the index itself named what the older journal lacks: 7 rounds, 3 needed
+  up to 1.5 s after LAST: 2 rounds, 1 needed
+  while files were changed: 6 rounds, 2 needed
+  while files were made: 5 rounds, 2 needed
+PASS start-6
+  the counter-test: sync=disabled has to lose acknowledged bytes
+  round 1: outcome "lost", state after 0 commands, 10 acknowledged: f000302 is missing; f000303 is missing; f000304 is missing; f000305 is missing; f000306 is missing
+  round 1: the daemon served, so this was synced, and the cut took it: LAST names "9cba4c81-1dcf-4861-98f5-6d559ac64283", and not the new workspace
+  round 1 does not count: the new LAST was not on the disk yet (it fell 2.4 s after LAST, 10 commands acknowledged; the workspace has the marker "STARTING")
+  0 rounds count, 1 needed
+  the judge said FAIL of this round, and has to say FAIL for the lost commands
+PASS start cases 2 6
+  power-cut-20261227-r2: a VM on a workstation, NOT the lab: it says nothing about f3

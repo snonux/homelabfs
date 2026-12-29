@@ -1,0 +1,23 @@
+Power cuts in a clean stop (case 3) and in the first starts with trim (case 5) (task 6m5). PASS for both.
+
+FreeBSD 15.1 with ZFS (pool on a raw second disk, sync=standard), emulated by QEMU without KVM, in a cloud
+container, 2026-12-27. NOT the lab: it says nothing about f3 or its disk. A cut is a SIGKILL of qemu.
+Run sheet: docs/lab/Power-cut-starts.md. Go 1.27.5, CGO_ENABLED=0; sums of the programs in plan.sha256sums.
+
+Tool and daemon: 20d245378. Command: power-cut-vm.sh --run power-cut-20261227-r4 --files 300 --last 12 start-3 start-5
+The driver was ended by a time limit of the shell it ran in (2 hours), so the state says 'window failed' and round 12 of
+case 5 was never begun. It was in round 11 then: behind the cut and the boot, in the first start after them, and
+verify.json was empty. That check was made by hand: the interrupted dataset was kept under another name, its snapshot r11,
+taken before anything started after the cut, was cloned to the same path, and the driver's own guest action (startverify)
+ran on it, without its line that makes the snapshot. start-5/cut-11/verify.json is what it said; all other files of the
+round are the driver's. Without round 11 the case has 10 rounds that count, of 8 needed, and passes as well.
+Round 8 of case 5: the kept store had a block that did not fit its checksum, was refused, and built anew from the whole
+journal, as the specification says for a volume that was never trimmed (docs/spec/Durability/03-reuse-trim-performance.md).
+
+verdict.txt         the judge that the driver had. judged-again.txt is the last judge (after four reviews) on the same
+                    evidence; that one decides.
+start-N/cut-NN      one round: round.json the plan, acks.log what the recorder outside the VM heard, acks.json what the
+                    writer saw, cut.json the cut, verify.json the workspaces after it and each start
+Not kept here: the file run (with it the lab's drivers take the folder for a lab run that owes its finish; to judge this
+folder again, copy it and put the name of the run into the file run) and vm.log (three lines that the VM came up). The
+UUIDs are those of volumes and workspaces that the run made.

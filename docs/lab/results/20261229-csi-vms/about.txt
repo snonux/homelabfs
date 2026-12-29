@@ -8,7 +8,10 @@ distinct_server_cas were on in the run's own files only; they stay off by defaul
 result.txt has the versions and a line for each case; NAME/log.txt every look with what was
 seen. The addresses are the VMs' own; the VMs, volumes and keys are deleted.
 
-RUNS
+One run of all 17 cases on fresh VMs, the first complete one: 17 PASS. Runs on 2026-12-27
+stopped at mistakes of the tool (a file name that two pods shared; an error text in the words
+of another C library) and at a restart of the cloud machine in K02. They found no fault of the
+product and are not kept here.
 
 What it shows
 - One volume is never given to a second worker while the first may still use it: not in a
