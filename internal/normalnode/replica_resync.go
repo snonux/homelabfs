@@ -16,8 +16,10 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
-// The replica resync driver (task 4m5; Checkpoints E5). Only RoleConfig.runs
-// reaches it, which no daemon sets. A writes a BASELINE_REQUIRED policy for
+// The replica resync driver (task 4m5; Checkpoints E5). RoleConfig.runs, which no
+// daemon sets, reaches it as it is here. What an operator asks for goes the same way
+// from the policy on, but under other policies (RoleConfig.Resync, resync_follow.go).
+// Here A writes a BASELINE_REQUIRED policy for
 // every other replica of a published checkpoint. A B that is not A fetches
 // that checkpoint and installs it with receiver.AdvanceResync, so B's pin can
 // end.
@@ -149,6 +151,11 @@ func encodePolicy(own *SharedJournal, self record.Launch, a record.NormalAuthori
 		ref := prev.ref
 		pol.Serial, pol.Previous = prev.p.Serial+1, &ref
 	}
+	return encodePolicyFrame(own, self, pol)
+}
+
+// encodePolicyFrame is the next frame of A's stream, with pol.
+func encodePolicyFrame(own *SharedJournal, self record.Launch, pol record.ReplicaPolicy) ([]byte, error) {
 	var op record.UUID
 	if _, err := rand.Read(op[:]); err != nil {
 		return nil, err
@@ -187,6 +194,11 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.
 	if err != nil || policy == nil || installed && got == d {
 		return err
 	}
+	return c.installFrom(ctx, r, a, policy, d)
+}
+
+// installFrom fetches the checkpoint d that policy names, and installs it.
+func (c *CatchUp) installFrom(ctx context.Context, r *catchUpRound, a record.NormalAuthority, policy []byte, d record.Hash) error {
 	holders, pred, err := c.resyncHolders(ctx, a, d)
 	if err != nil || len(holders) == 0 {
 		return err
@@ -194,12 +206,7 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.
 	if c.o.Space == nil {
 		return errors.New("normalnode: replica resync needs free space on the receiving disk")
 	}
-	phase, err := r.receiver.AdvanceResync(ctx, receiver.Resync{
-		Policy: policy, Inputs: ckpt.Inputs{Authority: a, Predecessor: pred}, Holders: holders,
-		Room: func(ctx context.Context, need uint64) error {
-			return archiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), need)
-		},
-	})
+	phase, err := r.receiver.AdvanceResync(ctx, receiver.Resync{Policy: policy, Inputs: ckpt.Inputs{Authority: a, Predecessor: pred}, Holders: holders, Room: c.stageRoom})
 	if err != nil {
 		return err
 	}
@@ -207,6 +214,14 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, r *catchUpRound, a record.
 		return fmt.Errorf("normalnode: replica resync stopped in %s", phase)
 	}
 	return nil
+}
+
+// stageRoom is receiver.Resync.Room.
+func (c *CatchUp) stageRoom(ctx context.Context, need uint64) error {
+	if c.o.Space == nil {
+		return errors.New("normalnode: replica resync needs free space on the receiving disk")
+	}
+	return archiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), need)
 }
 
 // policyForSelf reads the whole copy.

@@ -40,6 +40,8 @@ type policyAt struct {
 	raw []byte
 	ref record.NormalRef
 	p   record.ReplicaPolicy
+	// broken: it, or one before it, does not continue the one before that.
+	broken bool
 }
 
 // read returns the latest policy of each replica in the suffix of src. The
@@ -80,9 +82,24 @@ func (s *policyScan) take(frame []byte, ref record.NormalRef) error {
 		return err
 	}
 	if p, ok := rec.Payload.(record.ReplicaPolicy); ok {
-		s.latest[p.Replica] = policyAt{raw: frame, ref: ref, p: p}
+		at := policyAt{raw: frame, ref: ref, p: p}
+		at.broken = !at.continues(s.latest[p.Replica], s.base)
+		s.latest[p.Replica] = at
 	}
 	return nil
+}
+
+// continues reports whether at is the next policy of its chain behind old, the zero value if the
+// journal, which begins at base, has none. The first policy behind a trim cannot be judged.
+// REASSERT, which nobody writes, does not count.
+func (at policyAt) continues(old policyAt, base uint64) bool {
+	switch {
+	case at.p.Reason == record.PolicyReasonReassert || old.broken:
+		return false
+	case old.raw != nil:
+		return at.p.Previous != nil && *at.p.Previous == old.ref && at.p.Serial == old.p.Serial+1
+	}
+	return base > 1 || at.p.Previous == nil
 }
 
 // suffixBase is the first sequence of the suffix of src.
@@ -146,20 +163,10 @@ var errPolicyPause = fmt.Errorf("normalnode: no policy is written for up to %s, 
 // with its checkpoint, or nil. A copy that is there and cannot be read is an
 // error: it says nothing about the policy.
 func (k *resyncMemory) policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID, policy replicaCapacity) ([]byte, record.Hash, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	src := copyOf(rcv, a, a.Sequencer.Node)
-	if src == nil {
-		var err error
-		if src, err = rcv.ReopenCopy(ctx, a.Sequencer.Node); err != nil || src == nil {
-			return nil, record.Hash{}, err
-		}
-	}
-	latest, err := k.policies.read(ctx, src)
+	got, ok, err := k.newestForSelf(ctx, rcv, a, self)
 	if err != nil {
 		return nil, record.Hash{}, err
 	}
-	got, ok := latest[self]
 	if !ok || got.p.Policy != record.PolicyBaselineRequired || got.p.Checkpoint == nil {
 		return nil, record.Hash{}, nil
 	}
@@ -167,4 +174,20 @@ func (k *resyncMemory) policyForSelf(ctx context.Context, rcv *receiver.Receiver
 		return nil, record.Hash{}, errors.New("normalnode: checkpoint policy differs from the installed capacity policy")
 	}
 	return got.raw, *got.p.Checkpoint, nil
+}
+
+// newestForSelf is the newest policy for this node in its copy of A's journal, if there is one.
+func (k *resyncMemory) newestForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID) (policyAt, bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	src := copyOf(rcv, a, a.Sequencer.Node)
+	if src == nil {
+		var err error
+		if src, err = rcv.ReopenCopy(ctx, a.Sequencer.Node); err != nil || src == nil {
+			return policyAt{}, false, err
+		}
+	}
+	latest, err := k.policies.read(ctx, src)
+	got, ok := latest[self]
+	return got, ok, err
 }

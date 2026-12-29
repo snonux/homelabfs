@@ -254,12 +254,20 @@ func (r *Receiver) stage(ctx context.Context, p *stagePlan, rs Resync) error {
 	if err := r.ensureManifest(ctx, p, rs); err != nil {
 		return err
 	}
+	if err := r.stageParts(ctx, p, rs.Holders); err != nil {
+		return err
+	}
+	return r.ensureStaged(ctx, p, rs)
+}
+
+// stageParts brings the table and the chunks of every artifact.
+func (r *Receiver) stageParts(ctx context.Context, p *stagePlan, holders []StageSource) error {
 	for i := 0; i < len(p.refs); i++ {
 		a := p.refs[i]
-		if err := r.ensureTable(ctx, p, rs.Holders, a); err != nil {
+		if err := r.ensureTable(ctx, p, holders, a); err != nil {
 			return err
 		}
-		if err := r.ensureChunks(ctx, p, rs.Holders, a); err != nil {
+		if err := r.ensureChunks(ctx, p, holders, a); err != nil {
 			return err
 		}
 		if i == 0 {
@@ -270,7 +278,7 @@ func (r *Receiver) stage(ctx context.Context, p *stagePlan, rs Resync) error {
 			p.refs = refs
 		}
 	}
-	return r.ensureStaged(ctx, p, rs)
+	return nil
 }
 
 // verifyManifest runs the RC22 verifier against r's installed authority and
@@ -667,13 +675,14 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	return r.finishInstall(ctx, root)
 }
 
-// mayInstall is asked before the first copy changes: the round of the caller may have ended, or
-// a promise may have closed the authority, while the install waited for r.mu or read a copy.
+// mayInstall is asked before the first copy changes: the round of the caller may have ended, a
+// promise may have closed the authority, or the node may have installed another one, while the
+// install waited for r.mu or read a copy.
 func (r *Receiver) mayInstall(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !r.permitted() {
+	if !r.permitted() || r.cfg.MayInstall != nil && !r.cfg.MayInstall() {
 		return ErrNotPermitted
 	}
 	return nil

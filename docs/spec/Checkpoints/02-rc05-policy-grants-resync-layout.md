@@ -29,6 +29,24 @@ needs an operator approval or a configured capacity policy whose digest is in
 the installed policy snapshot; there is none by default, so retention pressure
 throttles admission rather than drops history.
 
+**Approval of a request** (task hb5). Both approvals that `RoleConfig.Resync` writes are
+SHA-256 over these parts in this order, and nothing between them:
+
+| Part | `BASELINE_REQUIRED`, `OPERATOR` | `INCREMENTAL`, `RESYNC_COMPLETE` |
+| --- | --- | --- |
+| text, with a zero byte behind it | `HOMELABFS-RESYNC-OPERATOR-1` | `HOMELABFS-RESYNC-COMPLETE-1` |
+| three IDs, 16 bytes each | cluster, volume, replica | the same |
+| hash, 32 bytes | the installed authority | the same |
+| hash, 32 bytes | D | the SHA-256 of the policy frame that is complete |
+| serial, 8 bytes, big endian | that of this policy | the same |
+
+Every reader computes it again. It refuses the newest
+policy of a replica, and says so, if the approval differs, the authority or the creator is not
+the installed one, the pair of policy and reason is another one, or a policy of the chain that
+it can see does not name the one before it with the next serial. `REASSERT` is refused too, as
+nobody writes it. Then r installs nothing and A writes nothing behind it. The digest binds the
+policy to what it says; it is no signature. A's stream vouches for who wrote it.
+
 **Added replica.** The membership transition that adds r to R(v) runs under
 the MEMBERSHIP exclusion of the lease (E4), so no release can interleave. In it A
 checks, for every stream s of v, whether s's creator has a durable
@@ -281,10 +299,47 @@ override**):
 - **Control bodies.** `StageRequest`/`StageChunk` are Go values
   (`receiver.StageSource`, `receiver.StageHolder`). Task 4m5 implements their
   `HFSNCTL` codec and sends them on bulk. r asks for one piece per request.
-- **Retirement** (task ib5): `Receiver.RetireResync`, only when called. The
-  newer stage must be installed, not just `INSTALLING`:
+- **Retirement** (task ib5): `Receiver.RetireResync`, behind an install on request and once
+  after a start. The newer stage must be installed, not just `INSTALLING`:
   [what is removed](../Checkpoints-W3-cleanup.md#superseded-resync-stages).
-- **Policy driver** (`normalnode.driveReplicaResync`, once a second, off by default).
+- **Policy driver, on request** (task hb5; `RoleConfig.Resync`, off by default; not together
+  with the next one). Nothing begins without an operator.
+  - *Request* (`CatchUp.RequestResync`, only at A). A names the checkpoint D that `CURRENT`
+    names, if it is of the installed authority and reads whole. If the newest policy of r
+    already asks for D, that is the answer and nothing is written. A request for another D that
+    is not complete is superseded: A may not have that D any more, so to wait for it could
+    last for ever. If the present launch of r confirmed every foreign stream of D up to its
+    cut, the request is refused; if A knows less than that, it is taken. A frame that r
+    confirmed and that A has with other bytes refuses it.
+  - *Append.* A writes under the lock of its own stream, and asks there once more whether the
+    install of the authority still stands and is open. A disk without room refuses.
+  - *Install.* r works beside its steps. After a failure it waits a minute. First it finishes an
+    install that ended between its first changed copy and the root pointer
+    (`Receiver.FinishResync`): the gated copies take no frame, so no later policy may leave
+    them. It takes the stage that the newest anchor names, under the policy of its `INTENT`,
+    whatever A's newest policy is, checks all its bytes again and fetches nothing. `STAGED`
+    stands for the RC22 check, so the predecessor is not needed again. If that fails, a newer
+    checkpoint can still be installed over it. Then r follows its newest policy.
+  - *Another authority* stops an install before its first changed copy, also without a
+    promise (`receiver.Config.MayInstall`). From the first changed copy to the root pointer
+    nothing stops it, which is short; it then counts as done before the new authority. The last
+    checkpoints of the round are still written.
+  - *Way back.* A writes `INCREMENTAL` once the present launch of r confirmed every stream of the
+    policy's suffix up to `Start-1`, and A's own stream up to the policy. **This is what complete
+    means here.** `CURRENT` also wants every owed tail reached, and A cannot tell that of a
+    moment, since the tails grow with each write. What comes behind the policy is under the
+    ordinary lag rules. The proof is r's receiver checkpoints, whose bytes PROGRESS brings from
+    r's own stream; a trim rests on the same. After a restart A reads the request in its
+    journal and gets the checkpoints with the next session.
+  - *Limits.* r must be able to take A's stream up to the policy. If frames of A below D's cut
+    are gone from A's journal and r never had them, r does not see the policy. If the root
+    pointer names D already, a request for D installs nothing, also if a copy lost frames
+    since. The first policy frame pins A's own journal from there on (RC22 cannot name a policy
+    yet), so with retention that journal grows until the next authority. The installed files
+    are read whole at each start and while a request is open, not in between. A copy that
+    begins at the anchor cannot show the frame that D covers, so `CopyExtent`, `takeover-plan` and
+    `replica-inspect` say that they do not know.
+- **Policy driver, by capacity** (`normalnode.driveReplicaResync`, once a second, off by default).
   Before A writes the first policy that names D it reads D whole from its store. If
   that or the writing fails, A tries again after a minute, and reads D again first. While every
   replica has its policy for D, a step reads only `CURRENT` and the manifest. Both
