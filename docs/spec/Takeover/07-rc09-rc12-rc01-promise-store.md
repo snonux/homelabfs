@@ -69,10 +69,9 @@ under the owner's delegation; the owner may override.**
   attempt runs the RC02b steps and writes no `WAITING(partner-steps)` HOLD.
 - **Log full.** The hold `NEEDS_OPERATOR(step-log-full)` is in memory only,
   since its HOLD record would exceed the cap.
-- **Torn tail.** A crash inside a record write (file and directory entry
-  synced, body not) leaves a torn last record, and the log then fails closed
-  as the layout requires. RC09's crash test crashes only between records, so
-  RC13 must exercise this path.
+- **Torn tail.** A record gets its name only after its bytes are synced (T9), so a
+  crash leaves no torn one. A torn record is damage: the log fails closed as the
+  layout requires.
 - **In-memory supersession.** Supersession by another attempt on the same
   node is noticed at `Load`; a still-running attempt learns it from a
   participant's refusal of its lower promise.

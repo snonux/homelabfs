@@ -5,9 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -317,23 +315,19 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 	return nil
 }
 
-func (s *Store) write(ctx context.Context, dir, name string, data []byte) (retErr error) {
-	f, err := s.backend.Open(ctx, dir+"/"+name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
+// tempSuffix marks a record that has not got its name yet. A process that ended in between leaves
+// one; nothing relied on it.
+const tempSuffix = ".tmp"
+
+// write gives the record its name only when its bytes are synced. Else a power cut could leave a
+// torn one, and no attempt over the volume could begin at this node any more. A name that is
+// there is never replaced; the log has one writer.
+func (s *Store) write(ctx context.Context, dir, name string, data []byte) error {
+	name = dir + "/" + name
+	if _, err := s.backend.Stat(ctx, name); !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(fmt.Errorf("transition: %s: %w", name, fs.ErrExist), err)
 	}
-	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	n, err := f.WriteAt(ctx, data, 0)
-	if err != nil {
-		return err
-	}
-	if n != len(data) {
-		return io.ErrShortWrite
-	}
-	if err := f.Sync(ctx); err != nil {
-		return err
-	}
-	return s.backend.SyncDir(ctx, dir)
+	return vfs.PublishFile(ctx, s.backend, name+tempSuffix, name, data, nil)
 }
 
 // checkTriggerSteps fails closed on a record whose step is outside the
