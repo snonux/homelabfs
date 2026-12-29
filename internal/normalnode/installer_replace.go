@@ -45,11 +45,7 @@ func ReplaceAuthorityFile(name string, replaces record.Hash, next record.NormalA
 	if err != nil {
 		return "", err
 	}
-	nextHash, err := record.NormalAuthorityHash(next)
-	if err != nil {
-		return "", err
-	}
-	if hash == nextHash {
+	if done, err := record.NormalAuthorityHash(next); err == nil && hash == done && hash != replaces {
 		return "", fmt.Errorf("%w: installed authority %s is that authority already; nothing was changed", ErrNoSuccessor, name)
 	}
 	if hash != replaces {
