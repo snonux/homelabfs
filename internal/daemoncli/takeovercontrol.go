@@ -36,12 +36,20 @@ type takeoverControl struct {
 
 	// The rest is nil without the certificate of a controller.
 	root *vfs.OS
+	disk participant.Root // root, or what a test put before it
 	// attempts is the only Store of this process: it is what keeps two attempts from one volume. Whoever lets the daemon run
 	// placement takes this one, and no second one over the same directory.
 	attempts *transition.Store
 	asks     *participant.AskStore // only for who has the turn of the runner, and after its Stop
 	runner   *takeover.Runner
 	told     string // what the log had last, only for the one Run
+}
+
+// takeoverSeams is what a test puts between a controller and its disk, and between it and the nodes that it asks, to end the
+// process exactly there. As unfinishedTakeover, no configuration, flag or environment sets one.
+type takeoverSeams struct {
+	disk func(participant.Root) participant.Root
+	asks func(*participant.AskConfig)
 }
 
 // openTakeoverControl comes after the start of the node and before the admin socket. A damaged log is no error: the status
@@ -61,7 +69,11 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if t.root, err = vfs.NewOS(ctx, c.ControlDir); err != nil {
 		return nil, err
 	}
-	if t.attempts, err = transition.NewStore(t.root, s.node.Cluster()); err != nil {
+	t.disk = t.root
+	if seam := s.opts.takeoverSeams.disk; seam != nil {
+		t.disk = seam(t.root)
+	}
+	if t.attempts, err = transition.NewStore(t.disk, s.node.Cluster()); err != nil {
 		return nil, errors.Join(err, t.root.Close())
 	}
 	rights := takeoverRights(c, s.node.Cluster(), s.opts.etcdTimeout)
@@ -79,15 +91,18 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights *takeover.Rights, progress func(takeover.Stand)) (*takeover.Controller, error) {
 	id := s.node.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
-	asks, err := participant.OpenAskStore(ctx, t.root, id.Cluster, self)
+	asks, err := participant.OpenAskStore(ctx, t.disk, id.Cluster, self)
 	if err != nil {
 		return nil, err
 	}
+	ask := participant.AskConfig{Cluster: id.Cluster, Self: self, Revision: s.node.Transport().RegistryRevision(), Timeout: s.opts.timeout,
+		Dial: s.dialTakeover, AskSelf: s.node.AskSelf}
+	if seam := s.opts.takeoverSeams.asks; seam != nil {
+		seam(&ask)
+	}
 	ctl, err := takeover.New(takeover.Config{Facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID}), Emergency: s.node.TakeoverEmergency,
-		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID,
-		Progress: func(at takeover.Stand) { t.tell(at); progress(at) },
-		Ask: participant.AskConfig{Cluster: id.Cluster, Self: self, Revision: s.node.Transport().RegistryRevision(), Timeout: s.opts.timeout,
-			Dial: s.dialTakeover, AskSelf: s.node.AskSelf}})
+		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID, Ask: ask,
+		Progress: func(at takeover.Stand) { t.tell(at); progress(at) }})
 	if err != nil {
 		return nil, errors.Join(err, asks.Close())
 	}
