@@ -56,7 +56,7 @@ func TestReviewALaterLookBesideAKeepDoesNotStandInTheWay(t *testing.T) {
 	}
 	t.Logf("the first: %v, worked %v; the second: %v", first, worked, err)
 	if err == nil {
-		if !errors.Is(first, errEnded) {
+		if !errors.Is(first, errAuthorityEnded) {
 			t.Fatalf("both are installed, the first one behind what the second one kept: %v", first)
 		}
 		return

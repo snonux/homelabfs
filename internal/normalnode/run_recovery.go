@@ -80,8 +80,8 @@ var errUnproved = fmt.Errorf("WAITING(run-evidence): nothing was handed in that 
 // item 8).
 var errOldLook = fmt.Errorf("the look at this node's disk is older than what was installed since: %w", fsapi.Stale)
 
-// errEnded refuses an authority that ended for a record that was kept, see mayKeep.
-var errEnded = fmt.Errorf("a recovery for a later authority has kept where this one ended, so this one is not installed any more: %w", fsapi.Stale)
+// errAuthorityEnded refuses an authority that ended for a record that was kept, see mayKeep.
+var errAuthorityEnded = fmt.Errorf("a recovery for a later authority has kept where this one ended, so this one is not installed any more: %w", fsapi.Stale)
 
 // begin finds out what authority a begins from on this node. An error refuses the install.
 // mayKeep is asked before anything is kept (Replication.mayKeep).
@@ -251,7 +251,7 @@ func (l runLook) stillHoldsLocked(r *Replication, hash record.Hash) (*runStart, 
 	case r.authority != nil && r.hash == hash:
 		return nil, nil
 	case r.ended[hash]:
-		return nil, fmt.Errorf("normalnode: %w", errEnded)
+		return nil, fmt.Errorf("normalnode: %w", errAuthorityEnded)
 	case l.begins != nil && l.generation == r.generation:
 		return l.begins, nil
 	}
