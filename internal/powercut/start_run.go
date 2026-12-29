@@ -81,6 +81,7 @@ type startRun struct {
 	ready chan struct{} // closed when the start has ended, with err
 	err   error
 	quota bool
+	told  bool // the daemon has its SIGTERM
 }
 
 func (w *writer) startCase(j Job) error {
@@ -134,7 +135,7 @@ func (r *startRun) launch(trim bool) (err error) {
 		return err
 	}
 	began, ready := make(chan *served, 1), make(chan struct{})
-	r.id, r.err, r.ready = "", nil, ready
+	r.id, r.err, r.ready, r.told = "", nil, ready, false
 	go func() {
 		_, r.err = r.w.serveWith(r.j, trim, startReady, func(d *served) { began <- d })
 		close(ready)
@@ -224,20 +225,18 @@ func (r *startRun) settle() error {
 	if r.err != nil {
 		return r.err
 	}
+	if r.told {
+		// No second SIGTERM: the daemon can be reaped by now, which is "process already
+		// finished", or so near its end that it takes signals no more and dies of it.
+		return r.d.end()
+	}
 	select {
 	case <-r.d.exited:
 		r.d.client.close()
 		return r.d.err
 	default:
+		return r.d.stop()
 	}
-	err := r.d.stop()
-	if errors.Is(err, os.ErrProcessDone) {
-		// It was told to stop before the point was missed, and ended between the two questions:
-		// a process is reaped a moment before exited says so. How it ended decides, as above.
-		<-r.d.exited
-		return r.d.err
-	}
-	return err
 }
 
 // op runs the next command. False: nobody listens any more.
@@ -353,6 +352,7 @@ func (r *startRun) stopping() error {
 	head := indexHead(r.j.Dir, r.id)
 	r.d.client.close()
 	r.saw(seenStopping, r.id)
+	r.told = true
 	if err := r.d.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		return err
 	}

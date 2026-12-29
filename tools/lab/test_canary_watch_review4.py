@@ -149,7 +149,8 @@ esac
         self.tries()
         time.sleep(6)
         # It speaks again at its twelfth try. A machine where a program starts slowly needs more than
-        # half a second for one try, so the tries are waited for, not a time.
+        # half a second for one try, so the tries are waited for, not a time. Twelve are a minute on the host:
+        self.assertIn('\nPOLL_S=5\n', (HERE / SERVE).read_text())
         until = time.time() + 60
         while self.said().count('NO SIGUSR1 was sent') < 2 and time.time() < until:
             time.sleep(0.2)
