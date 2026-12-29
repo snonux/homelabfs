@@ -112,6 +112,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none |
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
 | `closure.answerAgain`: PUBLISHED and RESULT_ACCEPT of a published slot | DURABLE, again | yes, to the end of the send |
+| `Replication.Quiesce`, `closure.quiesced`: it stops [new grants alone](17-moving-a-replica.md#what-i6-stops), denies what waits, and reads the frontier and the open slot | `I6` of a move; nobody calls it yet | yes. After a stop of the right there is no answer |
 | `closure.cancel`: the grant again, and the next step | CANCEL | yes; *withdrawn* or *unknown* after a stop, none |
 | `closure.checkHolder` dispatches or denies waiting requests, including `AnswerRoomWait` before a grant | the sweep | yes, including the timeout. After a stop only `denyLeft` answers, without the right |
 | `snapshotGate.drainStep` | a snapshot, a checkpoint that closes the gate | yes |
@@ -171,6 +172,7 @@ Everything that reads A's committed view or its published history, and what beco
 | `closure.publishedEvidence` and `closure.retainedReport` compare each origin's last result with `machine.Coverage` | only A, inside the seal check | `Sequence` holds the sequencer gate |
 | `RestartSeal.applyPublished` constructs `recovery.Coverage` | only A, from the rechecked report | `Sequence` holds the sequencer gate |
 | `RestartSeal.install` constructs `recovery.Coverage` | only A, from the acknowledged report | `Sequence` holds the sequencer gate |
+| `closure.quiesced` reads `view.Frontiers().Visible` | the attempt of a move, as the boundary of its `I6` | refused by the sequencer gate inside `Sequence` |
 | `closure.firstHistory` reads `view.Frontiers().Visible` | only A, to check its issued and published history | refused by the sequencer gate inside `Sequence` |
 | `closure.readConfig`, the read server | clients | refused |
 | `SnapshotGate.cut`, `cutWish.take` | snapshot, checkpoint | refused |
@@ -198,7 +200,7 @@ Slice 6g. `C2` closes the right `SequencerGate` with A's **issued frontier:** th
 2. **It is taken back only if the frame was refused unwritten** (no room, or it could not be kept): then nobody has the number, and the next grant gets it. **One refusal does not count as such** (C57): the journal of a role that was released, while a request that had found the role still waited for the lock. Nothing was written, but the Machine takes it for a write with an uncertain end, and the next rule holds. Whoever wants to take that grant back too has to prove that this journal refuses only before it writes.
 3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with `PERSON(write-uncertain)`, which [only a restart of this daemon ends](15-the-status-of-a-takeover.md#what-ends-an-uncertain-write) (C55), and no answer of `C2` is stored. The promise that it kept stays, and what was stopped stays stopped.
 4. **One count for each authority, for the life of the launch,** as for the rights: whoever builds a role of A, or asks for rights, gets the same. So a released role takes nothing with it.
-5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can: only A's Machine writes a grant, and [each of its steps](#who-asks-as-stream) asks the right first. What else may still be written to that stream grants nothing.
+5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can: only A's Machine writes a grant, and [each of its steps](#who-asks-as-stream) asks the right first. What else may still be written to that stream grants nothing. **Or after the stop of new grants alone** (`Issued.Stop`, `I6` of a move): that stop is part of the count, so no grant can count after it, and the stream lock lets one that runs end first.
 6. **A right of A without a count gives no answer,** and no role of A is built on it.
 
 **What 0 says:** this launch granted nothing under this authority. It says nothing of the slots below the authority's base, which are of its predecessors, so whoever uses the number (`L1`, T9) takes the higher of the two.

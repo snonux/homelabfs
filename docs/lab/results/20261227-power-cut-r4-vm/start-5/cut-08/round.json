@@ -1,0 +1,73 @@
+{
+ "run": "power-cut-20261227-r4",
+ "number": 8,
+ "jobs": [
+  {
+   "name": "old",
+   "case": "start-5",
+   "kind": "old-workspaces",
+   "dir": "/pc-power-cut-20261227-r4/starts/c5/r08/v",
+   "seed": 83771740370393,
+   "reuse": false,
+   "trim": false,
+   "segment_bytes": 0,
+   "interval_bytes": 0,
+   "point": "trim.next",
+   "left": false,
+   "resume": false,
+   "logged": 0,
+   "fill": false,
+   "pads": false,
+   "filler": 0,
+   "restart": false,
+   "kept_index": false,
+   "frame_bytes": 0,
+   "streams": 0,
+   "no_sync": false,
+   "min_acks": 0,
+   "start": {
+    "case": 5,
+    "past": [
+     {
+      "mode": "base",
+      "n": 600
+     },
+     {
+      "mode": "change",
+      "n": 4
+     }
+    ],
+    "mode": "change",
+    "pause_ms": 0,
+    "after_ms": 5000,
+    "part": 0,
+    "quota": "",
+    "slack": 0
+   }
+  },
+  {
+   "name": "control",
+   "case": "control",
+   "kind": "frames",
+   "dir": "/pc-power-cut-20261227-r4/frames/s5-08-control",
+   "seed": 242223198831997,
+   "reuse": false,
+   "trim": false,
+   "segment_bytes": 0,
+   "interval_bytes": 0,
+   "point": "",
+   "left": false,
+   "resume": false,
+   "logged": 0,
+   "fill": false,
+   "pads": false,
+   "filler": 0,
+   "restart": false,
+   "kept_index": false,
+   "frame_bytes": 4096,
+   "streams": 1,
+   "no_sync": true,
+   "min_acks": 20
+  }
+ ]
+}

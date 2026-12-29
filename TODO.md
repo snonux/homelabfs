@@ -65,7 +65,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. Before one: a test over a whole view with A's own writes, checkpoints read once per transfer and not per request, a deadline for a stalled fetch, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
+- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. A whole view with A's own writes is tested, a transfer reads the checkpoint once per artifact and chunk, and a stalled one ends (2026-12-29). Before a caller: dial an ended bulk connection again for a transfer, run the transfer beside the catch-up step, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -78,7 +78,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. No daemon sets `runs`.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1 and R1 to R3 of the key (part 6, item 8) are met. No daemon sets `runs`.
 - Next: What a trim below a start needs (part 11, item 6), and the records of `keepstore` below it. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
@@ -114,24 +114,17 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Branch `205-native-suite` (`b018fdff`) builds, about half works in rehearsal.
-- Next: After M1: finish the driver and rehearse on three FreeBSD VMs (`tools/cloud/vm.sh`). The last step is the lab.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)). Its 8 parts held on three FreeBSD VMs (`tools/cloud/native-suite.sh`). No row of the matrix is shown yet: the rows need client I/O over a restart, takeover and resync.
+- Next: The parts for the rows that `9d5`, `ad5` and `hb5` open. The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
-
-### 6m5: Start of a volume with data is slow
-
-[notes](docs/todo-notes/6m5.md)
-
-- State: Fixed on `main` (3,500 files: 16.5 s to 3.8 s).
-- Next: D2 and D3: real power cuts at a start, stop and removal, on ZFS. Branch `power-cut-start-zfs` (`563911aa`) is unfinished: a test of the shell path, the run sheet, the whole `internal/powercut` run, review; then the run in a FreeBSD VM.
 
 ### 7m5: Before `remove_old_workspaces` may be set
 
 **lab** · [notes](docs/todo-notes/7m5.md)
 
-- State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged.
-- Next: D2 of `6m5`, then E6 on the real host. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
+- State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged. The power cuts on ZFS (D2 of `6m5`) passed in VMs on 2026-12-29.
+- Next: E6 on the real host (f3: time on its disk, on a pool that others use, under a snapshot job). Small, later: bind the admin socket before a start makes its workspace, so that a full `control_dir` cannot stop the removal half way. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
 
 ### 8m5: Before `nfs_restart_after_kill` may be set
 
@@ -144,8 +137,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/rc5.md)
 
-- State: Conditions 1 and 2 of five are met; the key stays off.
-- Next: D3 of `6m5`. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+- State: Conditions 1 and 2 of five are met, and D3 of `6m5` (cuts in the first starts with trim) in a VM on 2026-12-27; the key stays off.
+- Next: In the cloud: `noteSeal` can name too high a slot for a SEAL before the mark (examine, test, cure); `TestLoopCutTrimmed` no longer gets its cuts into a start. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
 
 ### cl5: Repair tool `journal-repair-tail`
 
@@ -202,8 +195,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/m15.md) · needs `205`
 
-- State: Code done, opt-in.
-- Next: Mixed versions with three nodes (M03), after `205`; VMs will do for a first pass.
+- State: Code done, opt-in. First pass of M03 held on three FreeBSD VMs (`tools/cloud/mixed-versions.sh`): the build of 23 December and today's in one cluster, one node after the other; later formats and another volume are refused by name and left as they are.
+- Next: An upgrade without a full stop, once a node can start twice under one authority (`9d5`), and with client I/O. Then the lab.
 
 ### rr3: Format and protocol versions with clear rules
 
@@ -216,8 +209,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
-- State: Not started. Its conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N2, N7 and N8 are kept in the library.
-- Next: After `205`, which waits for `ad5` and `hb5`. N4, N5 and N9 build on steps T18, T9 and T12 of `ad5`. Only N1 (a stop of new grants at A) and A's own answer to `I6` (N7) need none of that.
+- State: Its first part is there: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
+- Next: After `205`, which waits for `ad5` and `hb5`. N4, N5 and N9 build on steps T18, T9 and T12 of `ad5`.
 
 ### nr3: Admit a new node and change a replica set
 
@@ -394,3 +387,5 @@ None of them blocks M1. Do not wait for an answer; take the default.
 ## Done
 
 766 tasks were finished before 2026-12-27; the Git history and `docs/` have their results.
+
+- `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.

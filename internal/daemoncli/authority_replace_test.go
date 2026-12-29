@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
@@ -104,5 +108,69 @@ func TestAuthorityReplaceRefusals(t *testing.T) {
 	var out bytes.Buffer
 	if err := Run(t.Context(), args, &out, &out); !errors.Is(err, normalnode.ErrNoSuccessor) {
 		t.Fatalf("the installed authority again: %v", err)
+	}
+}
+
+// R3: beside a daemon of the node, or another such command, it changes nothing and says
+// why; it starts no launch. Of several at once exactly one replaces the file.
+func TestAuthorityReplaceIsAlone(t *testing.T) {
+	replaceOn(t)
+	c, args, next := replaceWorld(t)
+	node, err := fsapi.ParseUUID(c.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	life, err := cluster.Start(t.Context(), c.ControlDir, uuidN(1), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), args, &out, &out); err == nil || !strings.Contains(err.Error(), "needs a stopped daemon") {
+		t.Fatalf("beside a daemon: %v", err)
+	}
+	if got, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority); err != nil || !ok || got.ManifestVersion != 1 {
+		t.Fatalf("the installed authority changed: %v %v", ok, err)
+	}
+	if err := life.Close(); err != nil {
+		t.Fatal(err)
+	}
+	launches := func() int {
+		entries, err := os.ReadDir(filepath.Join(c.ControlDir, incarnationsName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	before := launches()
+	sources := [2][]string{args, slices.Clone(args)}
+	other := next
+	other.OwnerPartner.Incarnation = uuidN(42)
+	sources[1][4] = writeSource(t, other, nil)
+	var all sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		all.Go(func() {
+			var out bytes.Buffer
+			errs[i] = Run(t.Context(), sources[i%2], &out, &out)
+		})
+	}
+	all.Wait()
+	won := -1
+	for i, err := range errs {
+		if err == nil && won >= 0 {
+			t.Fatalf("both %d and %d replaced the file", won, i)
+		} else if err == nil {
+			won = i
+		}
+	}
+	if won < 0 {
+		t.Fatalf("nobody replaced it: %v", errs)
+	}
+	want := []record.UUID{next.OwnerPartner.Incarnation, other.OwnerPartner.Incarnation}[won%2]
+	if got, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority); err != nil || !ok || got.OwnerPartner.Incarnation != want {
+		t.Fatalf("who was told so did not install it: %v %v", ok, err)
+	}
+	if launches() != before {
+		t.Fatal("the command started a launch")
 	}
 }

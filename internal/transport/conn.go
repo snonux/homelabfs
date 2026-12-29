@@ -59,6 +59,11 @@ type Info struct {
 	Limits                                 Limits
 }
 
+// IdleLimit is Config.Timeout: a connection that reads no whole frame for so long ends,
+// and so does one whose peer takes so long to take a frame. A protocol on it that lets
+// one side work for longer must send something meanwhile.
+func (c *Conn) IdleLimit() time.Duration { return c.timeout }
+
 func newConn(e *Endpoint, raw net.Conn, limits Limits, timeout time.Duration) *Conn {
 	return &Conn{endpoint: e, raw: raw, limits: limits, timeout: timeout, queue: make(chan writeRequest, limits.Queue), done: make(chan struct{}), writerDone: make(chan struct{}), incoming: make(chan Frame), idle: make(chan []byte, 1)}
 }
