@@ -1,10 +1,11 @@
 package takeover
 
-// What a node says for D1 and D5 (docs/spec/Takeover/13-building-the-messages.md, "9c. What a node
+// What a node says for D1 and D5 (docs/spec/Takeover/18-building-the-controller.md, "9c. What a node
 // says"): the limits of it, its form on a takeover session, and what a controller takes from another node.
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ const (
 	// Of the facts alone.
 	BlockAnswerUnread = "ANSWER_UNREADABLE"
 	BlockAnswers      = "TOO_MANY_ANSWERED"
+	BlockLaunches     = "TOO_MANY_LAUNCHES"
 	BlockMore         = "MORE_BLOCKS"
 	BlockUnknown      = "UNKNOWN_BLOCK"
 )
@@ -39,7 +41,7 @@ var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockTransaction: true, BlockSnapshots: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
-	BlockAnswerUnread: true, BlockAnswers: true, BlockMore: true,
+	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockMore: true,
 }
 
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
@@ -55,6 +57,11 @@ func (f Facts) bounded() Facts {
 		f.Answered = f.Answered[:record.MaxFactsAnswered]
 		blocks.add(BlockAnswers, "", "the node gave answers to %d attempts, and %d can be compared with etcd", n, record.MaxFactsAnswered)
 	}
+	f.Launches = Distinct(f.Launches)
+	if n := len(f.Launches); n > record.MaxFactsLaunches {
+		f.Launches = f.Launches[:record.MaxFactsLaunches]
+		blocks.add(BlockLaunches, "", "the node knows %d launches under the authority, and %d can be told", n, record.MaxFactsLaunches)
+	}
 	for _, b := range f.Blocks {
 		if !ofANode[b.Name] {
 			b = Line{Name: BlockUnknown, Reason: b.Name + ": " + b.Reason}
@@ -67,7 +74,9 @@ func (f Facts) bounded() Facts {
 	}
 	for i, b := range blocks {
 		blocks[i].Reason = reasonText(b.Reason)
-		if b.Needs == "" {
+		if b.Needs == "" && b.Name == BlockAttemptLog {
+			blocks[i].Needs = "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
+		} else if b.Needs == "" {
 			blocks[i].Needs = planThere
 		}
 	}
@@ -75,10 +84,19 @@ func (f Facts) bounded() Facts {
 	return f
 }
 
+// Distinct has each launch once, in the order that a message needs.
+func Distinct(launches []record.Launch) []record.Launch {
+	out := slices.Clone(launches)
+	slices.SortFunc(out, func(a, b record.Launch) int {
+		return cmp.Or(bytes.Compare(a.Node[:], b.Node[:]), bytes.Compare(a.Incarnation[:], b.Incarnation[:]))
+	})
+	return slices.Compact(out)
+}
+
 // Message is f as the answer to ask. What does not fit is no answer with a part of it.
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
-	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered}
+	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -116,7 +134,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	default:
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
-	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered}
+	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {

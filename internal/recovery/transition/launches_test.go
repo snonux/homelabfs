@@ -52,3 +52,33 @@ func TestLaunchesOfTheAttempts(t *testing.T) {
 	}
 	is("its log is gone", old, launch1, launch2)
 }
+
+// The pair of an attempt stays in its first record, for whoever has lost the log of the asks. A log without one is as before,
+// and a launch that is none is refused before anything is written.
+func TestLaunchesOfThePair(t *testing.T) {
+	w := newWorld(t)
+	ctx, old := t.Context(), fill[record.Hash](0x61)
+	h := testHeader(TriggerSequencer)
+	h.Predecessors = []record.Hash{old}
+	b, c := record.Launch{Node: nodeX, Incarnation: fill[record.UUID](0x53)}, record.Launch{Node: nodeX, Incarnation: fill[record.UUID](0x54)}
+	if _, err := w.store.Create(ctx, testAttempt, launch1, h, b, record.Launch{Node: nodeX}); err == nil {
+		t.Fatal("half a launch")
+	}
+	if _, owned, err := w.store.Owner(ctx, volA); owned || err != nil {
+		t.Fatal(owned, err)
+	}
+	if _, err := w.store.Create(ctx, testAttempt, launch1, h, b, c, b); err != nil {
+		t.Fatal(err)
+	}
+	again, err := NewStore(w.disk, w.store.cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.Launches(ctx, volA, old)
+	if err != nil || len(got) != 3 || !slices.Contains(got, b) || !slices.Contains(got, c) || !slices.Contains(got, launch1) {
+		t.Fatal(got, err)
+	}
+	if got, err = again.Launches(ctx, volA, fill[record.Hash](0x62)); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}

@@ -23,6 +23,7 @@ func waitsFor(node byte) string { return "WAITING(close:" + id(node).String() + 
 type broker struct {
 	w       *world
 	domains []fence.Domain
+	knows   []record.Launch // that it names beside A and the launches that live
 	replies []fence.Reply
 	proofs  []fence.Attestation
 	refused map[record.Hash]bool // attestations that the verifier does not take
@@ -33,6 +34,20 @@ type broker struct {
 
 func (b *broker) Participants(context.Context, transition.Request) ([]record.UUID, error) {
 	return []record.UUID{id(nodeA)}, nil
+}
+
+func (b *broker) tells(context.Context, record.NormalAuthority) ([]fence.Domain, error) {
+	b.w.mu.Lock()
+	defer b.w.mu.Unlock()
+	launches := append([]record.Launch{launch(nodeA, lifeA)}, b.knows...)
+	for _, n := range b.w.nodes {
+		launches = append(launches, n.facts.By)
+	}
+	out := slices.Clone(b.domains)
+	for _, l := range launches {
+		out = append(out, fence.Domain{Key: fence.Key{Kind: fence.OriginChoice, Launch: l, Predecessor: b.w.hash}})
+	}
+	return out, b.err
 }
 
 func (b *broker) evidence() []transition.Evidence {
@@ -69,7 +84,7 @@ func fenced(t *testing.T) (*world, *broker) {
 	w := closing(t)
 	b := &broker{w: w, proofs: []fence.Attestation{proof(launch(nodeA, lifeA), 1)}, refused: map[record.Hash]bool{}}
 	w.close.Exclusion = &Exclusion{Step: b, Verifier: attests{b},
-		Domains: func(context.Context, record.NormalAuthority) ([]fence.Domain, error) { return b.domains, b.err },
+		Domains: b.tells,
 		Proofs: func(context.Context, record.UUID) ([]fence.Reply, []fence.Attestation, error) {
 			return b.replies, b.proofs, nil
 		}}
@@ -279,6 +294,10 @@ func TestC4CountsTheLaunchBefore(t *testing.T) {
 		cmd := w.command()
 		cmd.Supersedes = []record.UUID{a.ID()}
 		next := s.start(cmd)
+		if got := s.waits(next); got != BlockDiscovery || !strings.Contains(next.detail, first.Incarnation.String()) {
+			t.Fatalf("%s, and C3 does not know the first launch: %s, %s", steps, got, next.detail)
+		}
+		b.knows = []record.Launch{first}
 		if got := s.waits(next); got != waitsFor(nodeC) {
 			t.Fatalf("%s: %s", steps, got)
 		}
@@ -306,6 +325,12 @@ func TestC4CountsTheControllerOfAnotherNode(t *testing.T) {
 	cmd := w.command()
 	cmd.Supersedes, cmd.NodesGone = []record.UUID{id(202)}, []record.UUID{id(nodeC)}
 	a := s.start(cmd)
+	for _, l := range []byte{88, 89} {
+		if got := s.waits(a); got != BlockDiscovery {
+			t.Fatal(got)
+		}
+		b.knows = append(b.knows, launch(nodeC, l))
+	}
 	for _, l := range []byte{88, 89} {
 		if got := s.waits(a); got != waitsFor(nodeC) {
 			t.Fatal(got)
@@ -426,8 +451,14 @@ func TestC4AtEveryWrite(t *testing.T) {
 			w.nodes[id(nodeC)].facts.By = launch(nodeC, 90)
 			next := w.sit(launch(nodeC, 90), disk)
 			cmd := w.command()
-			if cmd.Supersedes = []record.UUID{a.ID()}; next.waits(next.start(cmd)) != waitsFor(nodeC) {
-				t.Fatalf("write %d: the launch before was not missed", at)
+			cmd.Supersedes = []record.UUID{a.ID()}
+			again := next.start(cmd)
+			if got := next.waits(again); got != BlockDiscovery {
+				t.Fatalf("write %d: no log knows the launch before: %s", at, got)
+			}
+			b.knows = []record.Launch{launch(nodeC, lifeC)}
+			if got := next.waits(again); got != waitsFor(nodeC) {
+				t.Fatalf("write %d: the launch before was not missed: %s", at, got)
 			}
 			_ = next.asks.Close()
 		}

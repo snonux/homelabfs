@@ -113,6 +113,7 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 		if f.disk.hangs == nil && f.disk.all() {
 			out.Members = transition.Discover(f.disk.discovery(f.authority)).Members
 		}
+		out.Launches = n.factsLaunches(f)
 		out.Epoch, out.Term = n.factsFloor(&l, f.authority)
 		f.factsOfDisk(&l)
 	}
@@ -144,6 +145,7 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		}
 		d := n.planDisk(ctx, a, hash)
 		d.room = room
+		d.launches, d.launchesErr = n.takeover.begun.Launches(ctx, a.Volumes[0].Volume, hash)
 		return d
 	})
 }
@@ -238,6 +240,31 @@ func (f planFacts) factsOfDisk(l *planLines) {
 	if err := f.disk.room; err != nil {
 		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
 	}
+	damage := new(transition.DamagedLog)
+	switch err := f.disk.launchesErr; {
+	case errors.As(err, &damage): // the reason begins with what a person has to move, as it is cut for a message
+		l.add(takeover.BlockAttemptLog, takeover.NeedsMoved(damage.Dir), "%s: %v", damage.Dir, damage.Unwrap())
+	case err != nil:
+		l.add(BlockDiscovery, "see to the disk of this node", "the attempts that began at this node cannot be read: %v", err)
+	}
+}
+
+// factsLaunches are the launches of the admitted nodes that this one knows under the authority: those of the attempts that began
+// here, those that answered a step about it here, and those that have a session now. What it has forgotten nobody
+// hears of, so the controller takes no list for the whole.
+func (n *Node) factsLaunches(f planFacts) []record.Launch {
+	out := slices.Clone(f.disk.launches)
+	for _, t := range n.takeover.answers.Traces() {
+		if t.Names(f.hash) {
+			out = append(out, t.Launches...)
+		}
+	}
+	for node, l := range f.peers {
+		if slices.Contains(f.authority.Admitted, node) {
+			out = append(out, l)
+		}
+	}
+	return takeover.Distinct(out)
 }
 
 // factsFloor is the highest promise or grant that this node keeps for the volumes of a. One that is not

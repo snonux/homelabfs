@@ -1,7 +1,7 @@
 package record
 
 // The question what a node has for D1 and D5 of a takeover, and the answer
-// (docs/spec/Takeover/13-building-the-messages.md, "9c. What a node says for D1 and D5"; task ad5). Only a
+// (docs/spec/Takeover/18-building-the-controller.md, "9c. What a node says for D1 and D5"; task ad5). Only a
 // takeover session carries them. The question stops and writes nothing. The answer is no evidence: it is
 // what one node saw in one look.
 
@@ -11,6 +11,7 @@ const (
 	MaxFactsBlocks    = 32
 	MaxFactsText      = 128 // a reason
 	MaxFactsAnswered  = 1024
+	MaxFactsLaunches  = 1024
 )
 
 // TakeoverQuestion is kind 52, controller to node. Ask is as in StepAsk. The authority and the closure of
@@ -30,8 +31,9 @@ type TakeoverFacts struct {
 	Registry  uint64
 	Epoch     uint64
 	Term      uint64
-	Answered  []UUID `wire:"max=1024,sort"`
-	Detail    string `wire:"max=128"`
+	Answered  []UUID   `wire:"max=1024,sort"`
+	Launches  []Launch `wire:"max=1024,sort"`
+	Detail    string   `wire:"max=128"`
 }
 
 // FactsBlock is one thing at the node that stands against a takeover. The reader takes neither field for
@@ -51,7 +53,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered) > 0 || v.Room || v.Registry|v.Epoch|v.Term != 0 {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches) > 0 || v.Room || v.Registry|v.Epoch|v.Term != 0 {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {

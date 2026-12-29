@@ -23,6 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -132,6 +133,7 @@ type takeoverStart struct {
 	started  time.Time
 	reader   *attemptWatch
 	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
+	begun    *transition.Store    // the attempts of the controllers of this node, only to read them for its facts
 	looks    planLooks
 
 	isEmergency func(error) bool // TakeoverOptions, nil for none
@@ -165,6 +167,9 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause
+	}
+	if t.begun, err = transition.NewStore(root, cluster); err != nil {
+		return err
 	}
 	if t.answers, err = participant.OpenStore(ctx, root, cluster, n.lifetime.Identity().Node); err != nil {
 		return fmt.Errorf("answers of takeover steps: %w", err)

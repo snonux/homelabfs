@@ -233,7 +233,7 @@ func (s Stand) Needs() string {
 	case !s.Over:
 		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
 	case s.Dir != "":
-		return "a person: with no command at work, move the directory " + s.Dir + ", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. " + RestartCost
+		return NeedsMoved(s.Dir)
 	case s.Reason == closeNotBuilt:
 		return "nothing more can be done: this version stops here, and the nodes that stopped stay so"
 	case s.Reason == reasonRestarted:

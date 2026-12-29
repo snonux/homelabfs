@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -392,6 +393,68 @@ func TestAskingAnotherNodeForItsFacts(t *testing.T) {
 	}()
 	if _, err := ask(3); err == nil || !strings.Contains(err.Error(), "ended the session at the question") {
 		t.Fatalf("an earlier build: %v", err)
+	}
+}
+
+// A node says every launch that its own logs know under the authority: the controller and the pair of an attempt that began here
+// in an earlier launch, and whoever answered a step. A damaged log is a block that names what to move, also for the other
+// node, and one that is away again is none.
+func TestOwnFactsHaveTheLaunchesOfTheLogs(t *testing.T) {
+	h := gateAnswered(t)
+	hash, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier, b := record.Launch{Node: id(2), Incarnation: id(61)}, record.Launch{Node: id(3), Incarnation: id(62)}
+	root, err := vfs.NewOS(t.Context(), h.cfg.ControlDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	store, err := transition.NewStore(root, id(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := func(attempt byte, by record.Launch, of record.Hash, supersedes ...record.UUID) {
+		_, err := store.Create(t.Context(), id(attempt), by, transition.AttemptHeader{Trigger: transition.TriggerSequencer, Members: []record.UUID{h.auth.Volumes[0].Volume}, Predecessors: []record.Hash{of}, Supersedes: supersedes}, by, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin(80, record.Launch{Node: id(2), Incarnation: id(63)}, record.Hash{9}) // against another authority
+	begin(81, earlier, hash, id(80))
+	n := h.start()
+	answered := n.takeover.answers.Traces()[0].Launches[0]
+	if answered == n.repl.local {
+		t.Fatal("the answer is of this launch")
+	}
+	f := h.facts(n)
+	want := []record.Launch{answered, earlier, b}
+	if len(f.Launches) != len(want) || slices.ContainsFunc(want, func(l record.Launch) bool { return !slices.Contains(f.Launches, l) }) || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("%v, not %v; %v", f.Launches, want, factNames(f))
+	}
+	a, foreign := record.Launch{Node: id(3), Incarnation: id(77)}, record.Launch{Node: id(9), Incarnation: id(78)}
+	if got := n.factsLaunches(planFacts{authority: h.auth, hash: hash, peers: map[record.UUID]record.Launch{a.Node: a, foreign.Node: foreign}}); !slices.Contains(got, a) || slices.Contains(got, foreign) {
+		t.Fatalf("with a session: %v", got)
+	}
+	dir := transition.Directory + "/" + id(1).String() + "/attempts/" + id(81).String()
+	kept := t.TempDir() + "/kept"
+	if err := os.WriteFile(h.cfg.ControlDir+"/"+dir+"/strange", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f = h.facts(n)
+	i := slices.IndexFunc(f.Blocks, func(l takeover.Line) bool { return l.Name == takeover.BlockAttemptLog })
+	if i < 0 || !strings.HasPrefix(f.Blocks[i].Reason, dir) || !strings.Contains(f.Blocks[i].Needs, dir) {
+		t.Fatalf("damage: %+v", f.Blocks)
+	}
+	if m := f.Message(id(1)).Blocks[i]; m.Name != takeover.BlockAttemptLog || !strings.Contains(m.Reason, dir) {
+		t.Fatalf("for the other node: %+v", m)
+	}
+	if err := os.Rename(h.cfg.ControlDir+"/"+dir, kept); err != nil {
+		t.Fatal(err)
+	}
+	if f = h.facts(n); !slices.Equal(factNames(f), noJournals) || !slices.Contains(f.Launches, earlier) {
+		t.Fatalf("moved away: %v %v", f.Launches, factNames(f))
 	}
 }
 

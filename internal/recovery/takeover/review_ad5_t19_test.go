@@ -62,9 +62,9 @@ func TestAnotherPromiseBehindC2EndsTheAttemptBeforeC3(t *testing.T) {
 }
 
 // Finding 2. X ran at B with the launch 34 of C. C is started again, and a person moves the damaged directory of X out of
-// the log of the asks, as rule 9 of 9a says. The next attempt at B is complete at C4, and nothing says that launch 34 was missed.
-func TestReviewAd5T19AMovedAskLogLosesALaunch(t *testing.T) {
-	w, _ := fenced(t)
+// the log of the asks, as rule 9 of 9a says. The attempt log still names the pair of X, so C4 misses launch 34 by name.
+func TestReviewAd5T19AMovedAskLogLosesNoLaunch(t *testing.T) {
+	w, b := fenced(t)
 	s := w.atB()
 	x := s.start(w.command())
 	if got := s.run(x); got != atC4 {
@@ -79,17 +79,46 @@ func TestReviewAd5T19AMovedAskLogLosesALaunch(t *testing.T) {
 	s = w.sit(s.self, s.disk) // the same launch opens the log again
 	cmd := w.command()
 	cmd.Supersedes = []record.UUID{x.ID()}
-	a := s.start(cmd)
-	if got := s.waits(a); got != atC4 {
-		t.Fatalf("cured? %s", got)
+	s.missed(b, s.start(cmd), launch(nodeC, lifeC))
+}
+
+// C starts again between the command and D1. The attempt log has the pair of the command, so the attempt ends, and nobody
+// was asked for it.
+func TestAPairOtherThanInTheAttemptLogEndsIt(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	a := s.start(w.command())
+	w.nodes[id(nodeC)].facts.By = launch(nodeC, 90)
+	if got := s.run(a); got != "SUPERSEDED(changed:pair)" || len(w.asked) != 0 {
+		t.Fatal(got, len(w.asked))
 	}
-	if _, ok := s.closedBy(t, a)[fence.Key{Kind: fence.OriginChoice, Launch: launch(nodeC, lifeC), Predecessor: w.hash}]; ok {
-		t.Fatal("cured? the launch before is closed")
+	if by, _ := w.reservedByNow(); by.Valid() {
+		t.Fatalf("%v has the volume in etcd", by)
+	}
+}
+
+// missed is an attempt that knows of a launch which C3 does not name, then of one that nothing closes, and then of its end.
+func (s *seat) missed(b *broker, a *Attempt, l record.Launch) {
+	t := s.w.t
+	t.Helper()
+	if got := s.waits(a); got != BlockDiscovery || !strings.Contains(a.detail, l.Incarnation.String()) {
+		t.Fatalf("C3 does not know the launch: %s, %s", got, a.detail)
+	}
+	b.knows = append(b.knows, l)
+	if got := s.waits(a); got != "WAITING(close:"+l.Node.String()+")" {
+		t.Fatalf("nothing closes the launch: %s", got)
+	}
+	b.proofs = append(b.proofs, proof(l, 200))
+	if got := s.run(a); got != atC4 {
+		t.Fatal(got)
+	}
+	if c := s.closedBy(t, a)[fence.Key{Kind: fence.OriginChoice, Launch: l, Predecessor: s.w.hash}]; c.Ref != (record.Hash{200}) {
+		t.Fatalf("the launch is closed by %+v", c)
 	}
 }
 
 // Finding 2, the other way: C began X before D2, was started again, and began Y, which etcd has; then it was started once
-// more. The controller at B finds only Y in etcd. The log at C has the launch of X, and nobody asks C for it.
+// more. The controller at B finds only Y in etcd. The log at C has the launch of X, and the facts of C say it.
 func TestReviewAd5T19ALaunchOnlyTheOtherNodeKnows(t *testing.T) {
 	w, b := fenced(t)
 	c := w.atC()
@@ -108,33 +137,45 @@ func TestReviewAd5T19ALaunchOnlyTheOtherNodeKnows(t *testing.T) {
 	if _, err := y.Run(t.Context()); err == nil {
 		t.Fatal("no end")
 	}
-	w.nodes[id(nodeC)].facts.By = launch(nodeC, 91)
+	c.disk.Left = -1
+	known, err := c.cfg.Attempts.Launches(t.Context(), id(volume), w.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.nodes[id(nodeC)].facts.By, w.nodes[id(nodeC)].facts.Launches = launch(nodeC, 91), known
 	s := w.atB()
 	cmd.Supersedes, cmd.NodesGone = []record.UUID{y.ID()}, []record.UUID{id(nodeC)}
-	b.proofs = append(b.proofs, proof(launch(nodeC, 90), 2))
-	a := s.start(cmd)
-	if got := s.waits(a); got != atC4 {
-		t.Fatalf("cured? %s", got)
-	}
-	if _, ok := s.closedBy(t, a)[fence.Key{Kind: fence.OriginChoice, Launch: launch(nodeC, lifeC), Predecessor: w.hash}]; ok {
-		t.Fatal("cured? the first launch is closed")
-	}
+	b.knows, b.proofs = []record.Launch{launch(nodeC, 90)}, append(b.proofs, proof(launch(nodeC, 90), 2))
+	s.missed(b, s.start(cmd), launch(nodeC, lifeC))
 }
 
-// Finding 3. A was started again under the authority: that launch has the choice right of its node. If C3 does not name it,
-// C4 is complete with it alive. Named, it is missed.
+// Finding 3. A was started again under the authority: that launch has the choice right of its node. If a node knows it, C4
+// misses it until C3 names it and proves its end, also if only the first look heard of it. If no node knows it, only C3 can:
+// named, it is missed; and if it does not, nothing here can tell (rule 4 of T19b).
 func TestReviewAd5T19ALaterLaunchOfA(t *testing.T) {
 	later := launch(nodeA, 77)
-	for _, named := range []bool{false, true} {
+	for _, told := range []bool{false, true} {
 		w, b := fenced(t)
-		if k := participant.Rights(w.authority, w.hash, later); len(k) != 1 || k[0].Kind != fence.OriginChoice {
-			t.Fatal(k)
-		} else if named {
-			b.domains = []fence.Domain{{Key: k[0]}}
-		}
 		s := w.atC()
-		if got := s.waits(s.start(w.command())); got != map[bool]string{false: atC4, true: waitsFor(nodeA)}[named] {
-			t.Fatalf("named %v: %s", named, got)
+		if told {
+			w.nodes[id(nodeB)].facts.Launches = []record.Launch{later}
+			a := s.start(w.command())
+			w.nodes[id(nodeB)].facts.Launches = nil // the session is over
+			s.missed(b, a, later)
+			continue
+		}
+		k := participant.Rights(w.authority, w.hash, later)
+		if len(k) != 1 || k[0].Kind != fence.OriginChoice {
+			t.Fatalf("%v", k)
+		}
+		a := s.start(w.command())
+		b.domains = []fence.Domain{{Key: k[0]}}
+		if got := s.waits(a); got != waitsFor(nodeA) {
+			t.Errorf("named: %s", got)
+		}
+		b.domains = nil
+		if got := s.run(a); got != atC4 {
+			t.Errorf("not named: %s", got)
 		}
 	}
 }
@@ -177,7 +218,7 @@ func TestReviewAd5T19AnOldDamagedLogIsFoundBeforeTheStop(t *testing.T) {
 		}
 		cmd := w.command()
 		cmd.Supersedes = []record.UUID{first.ID()}
-		second := s.start(cmd) // from here the log of the volume names another attempt
+		second := s.start(cmd)                                  // from here the log of the volume names another attempt
 		cmd.Supersedes = []record.UUID{second.ID(), first.ID()} // etcd has the first one
 		dir := "transition-v1/" + id(theCluster).String() + "/attempts/" + first.ID().String()
 		bend := func() { damage(t, s, dir+fmt.Sprintf("/r%020d.hfsntrx", 3)) }

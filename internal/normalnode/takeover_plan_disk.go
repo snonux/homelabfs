@@ -53,6 +53,8 @@ type planDisk struct {
 	busy          bool  // or as another look still runs: this one did not begin
 	room          error // why there is no room for a successor; only a look for facts asks
 	unknown       error
+	launches      []record.Launch // of the attempts that began here against the authority; only a look for facts asks
+	launchesErr   error
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
 	selected      uint64 // the highest of which a certificate is known here

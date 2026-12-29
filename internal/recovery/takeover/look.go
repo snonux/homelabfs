@@ -43,6 +43,9 @@ type Facts struct {
 	Epoch    uint64 // the floor of its promises for the closure, with Term (promise.Floor.Effective)
 	Term     uint64
 	Answered []record.UUID // every attempt over the closure that it gave an answer to
+	// Launches are those under the authority that its logs, its answers and its sessions know, of any node. C4 needs a
+	// close of each.
+	Launches []record.Launch
 }
 
 // seen is what a look without a line found.
@@ -51,7 +54,8 @@ type seen struct {
 	launches   [2]record.Launch // that said something, also if lines stand against them
 	pair       [2]record.Launch // A' and B'
 	etcd       Etcd
-	supersedes []record.UUID // every attempt that has the volume in etcd or in the log of this node
+	supersedes []record.UUID   // every attempt that has the volume in etcd or in the log of this node
+	told       []record.Launch // Facts.Launches of both nodes
 }
 
 func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
@@ -77,7 +81,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s does not say what it has: %v", other, err)
 		return s, l, ctx.Err()
 	}
-	s.launches = [2]record.Launch{here.By, there.By}
+	s.launches, s.told = [2]record.Launch{here.By, there.By}, slices.Concat(here.Launches, there.Launches)
 	l.launches(&s, here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
@@ -281,9 +285,14 @@ func (l *lines) damaged(err error) bool {
 		return false
 	}
 	if !slices.ContainsFunc(*l, func(x Line) bool { return x.Name == BlockAttemptLog }) {
-		l.add(BlockAttemptLog, "a person: with no command at work, move the directory "+damage.Dir+", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. "+RestartCost, "%v", err)
+		l.add(BlockAttemptLog, NeedsMoved(damage.Dir), "%v", err)
 	}
 	return true
+}
+
+// NeedsMoved is what helps against a damaged log of attempts at this node.
+func NeedsMoved(dir string) string {
+	return "a person: with no command at work, move the directory " + dir + ", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. " + RestartCost
 }
 
 // controllerOf is about the node whose attempt has the volume. This one runs no other command now.
