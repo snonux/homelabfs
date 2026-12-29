@@ -154,3 +154,20 @@ func TestReplicaInspectWithoutTheKey(t *testing.T) {
 		t.Fatalf("%q, %v", out.String(), err)
 	}
 }
+
+// B asks A for its newest slot when it is told to inspect one that it has not heard of. That is
+// B's word, not C's: A goes on passing the calls of its clients to C.
+func TestReplicaInspectAtBLeavesTheMount(t *testing.T) {
+	x := startLabMounts(t, withReplicaInspect)
+	x.create(0, "file") // slot 2
+	args := []string{"replica-inspect", "--config", configName(x.configs[1]), "--volume", x.auth.Volumes[0].Volume.String(), "--slot", "9"}
+	if err := Run(t.Context(), args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "A has not published this slot") {
+		t.Fatalf("B: %v", err)
+	}
+	if st, _ := x.nfs(0, 1, opaque(nil, x.root)); st != 0 {
+		t.Errorf("GETATTR at A: %d", st)
+	}
+	if st := x.write(0, x.create(0, "another"), "content"); st != 0 {
+		t.Errorf("WRITE at A: %d", st)
+	}
+}
