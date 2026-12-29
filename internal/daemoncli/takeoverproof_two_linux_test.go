@@ -200,7 +200,7 @@ func (l *lead) closesNothing() {
 	defer func() { _ = s.Close() }()
 	for _, step := range liveSteps[2:] {
 		had := l.answer(step, m)
-		reply, err := askOn(l.t.Context(), s.TakeoverSession, l.me, l.auth.Closure, l.ask(l.request(step, launchOf(l.p.serves[m]))))
+		reply, err := askOn(l.t.Context(), s.TakeoverSession, l.me, l.auth.Closure, l.ask(l.request(step, l.p.launch(m))))
 		if err != nil {
 			l.t.Fatal(err)
 		}
@@ -222,9 +222,9 @@ func (l *lead) closesNothing() {
 func (l *lead) heldAgain() {
 	l.t.Helper()
 	p, m := l.p, 3-l.m
-	was := [3]record.Launch{1: launchOf(p.serves[1]), 2: launchOf(p.serves[2])}
+	was := [3]record.Launch{1: p.launch(1), 2: p.launch(2)}
 	for _, n := range []int{1, 2} {
-		p.startOne(n, proofOptions())
+		p.starts(n)
 		awaitHeld(l.t, p.configs[n], "the next launch", func(h *admin.NotInstalled) bool { return h != nil && h.Reason == normalnode.HeldClosed })
 		if r, err := p.serves[n].node.Client().Root(); err == nil {
 			l.t.Errorf("daemon %d serves the root %v", n, r)

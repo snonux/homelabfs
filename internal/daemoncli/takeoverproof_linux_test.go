@@ -22,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
@@ -103,6 +104,8 @@ type proof struct {
 	revision int64
 	hash     record.Hash
 
+	lives [3][]record.Launch // of each node, the last one runs or ran last
+
 	mu       sync.Mutex
 	calls    []*proofCall
 	answered [3]bool // the node gave its first answer
@@ -134,11 +137,24 @@ func newProof(t *testing.T, e *etcdMembers, endpoint string, set func(*catchUpCl
 	return p
 }
 
-// serves waits until the volume serves and its clients have written.
+// serve waits until the volume serves and its clients have written.
 func (p *proof) serve(opts serveOptions) *proof {
 	p.t.Helper()
 	p.runGated(opts)
+	for m := range p.lives {
+		p.lives[m] = append(p.lives[m], launchOf(p.serves[m]))
+	}
 	return p.write(1, 2)
+}
+
+// launch is the one of node m that runs.
+func (p *proof) launch(m int) record.Launch { return p.lives[m][len(p.lives[m])-1] }
+
+// starts starts the next launch of the stopped daemon m in this process.
+func (p *proof) starts(m int) {
+	p.t.Helper()
+	p.startOne(m, proofOptions())
+	p.lives[m] = append(p.lives[m], launchOf(p.serves[m]))
 }
 
 // write starts a client at each of the nodes and waits for its first writes.
@@ -295,12 +311,19 @@ func (l *lead) reserves(attempt byte, instead ...record.UUID) error {
 func (l *lead) intends(a coord.Attempt) {
 	l.t.Helper()
 	l.attempt = a
+	l.intendsAt(1)
+	l.intendsAt(2)
+}
+
+// intendsAt writes the intents of all steps at the launch of node m that runs, but for those that are answered.
+func (l *lead) intendsAt(m int) {
+	l.t.Helper()
 	l.log.mu.Lock()
 	defer l.log.mu.Unlock()
 	for _, step := range liveSteps {
-		for _, m := range []int{1, 2} {
-			r := l.request(step, launchOf(l.p.serves[m]))
-			r.Closure = l.auth.Closure
+		r := l.request(step, l.p.launch(m))
+		r.Closure = l.auth.Closure
+		if l.log.intents[r.Key].Stored.Answer == nil {
 			l.log.intents[r.Key] = participant.AskIntent{Controller: l.me, Request: r, Members: []record.UUID{uuidN(7)}}
 		}
 	}
@@ -342,14 +365,19 @@ func (l *lead) answer(step uint16, m int) []byte {
 	return l.log.intents[transition.Key{Attempt: l.attempt.Attempt, Code: step, Instance: nodeOf(l.t, l.p.configs[m])}].Stored.Answer
 }
 
-func (l *lead) result(step uint16, m int) participant.Result {
+func (l *lead) decoded(step uint16, m int) participant.Answer {
 	l.t.Helper()
 	a, err := participant.DecodeAnswer(l.answer(step, m))
 	if err != nil || len(a.Results) != 1 {
 		l.t.Fatalf("the answer to step %d of daemon %d: %+v, %v", step, m, a, err)
 	}
-	return a.Results[0]
+	return a
 }
+
+func (l *lead) result(step uint16, m int) participant.Result { return l.decoded(step, m).Results[0] }
+
+// by is the launch that made the answer.
+func (l *lead) by(step uint16, m int) record.Launch { return l.decoded(step, m).Launch }
 
 // proofSession is a real session, and tells the proof of each answer that comes on it.
 type proofSession struct {
@@ -420,17 +448,29 @@ func (l *lead) judge() {
 	p.ends()
 	p.moreAfter()
 	p.published = true
-	streams := [3]record.OriginStream{p.own(0), p.own(1), p.own(2)}
-	launches := [3]record.Launch{launchOf(p.serves[0]), launchOf(p.serves[1]), launchOf(p.serves[2])}
 	p.serveCluster.stop()
-	var frames [3][][]byte
-	for m := range frames {
-		frames[m] = p.framesOf(m, streams[m])
+	var journals [3][]survey.Journal
+	for m := range journals {
+		journals[m] = p.journalsOf(m)
 	}
 	for _, m := range []int{1, 2} {
-		l.closed(m, frames[m])
+		l.closed(m, journals[m])
 	}
-	l.selects(launches, streams, frames)
+	l.selects(journals)
+}
+
+// journalsOf reads every own journal of node m from its disk.
+func (p *proof) journalsOf(m int) (out []survey.Journal) {
+	p.t.Helper()
+	disk := p.disk(m)
+	streams, err := segment.OriginStreams(p.t.Context(), disk, uuidN(1), uuidN(7), nodeOf(p.t, p.configs[m]))
+	if err := errors.Join(err, disk.Close()); err != nil {
+		p.t.Fatal(err)
+	}
+	for _, s := range streams {
+		out = append(out, survey.Journal{Stream: s, Frames: p.framesOf(m, s)})
+	}
+	return out
 }
 
 // moreAfter checks the words of the clients: none is acknowledged behind the first answer of its node.
@@ -452,17 +492,23 @@ func (p *proof) moreAfter() {
 	p.t.Logf("acknowledged writes %v, and %v that came to nothing behind the answer", done, late)
 }
 
-// closed holds the C2 of node m against its own journal: its last frame is there, and what is behind it chooses and
-// completes nothing. D4 left nothing out.
-func (l *lead) closed(m int, frames [][]byte) {
+// closed holds the C2 of node m against its own journals: its last frame is there, and what is behind it chooses and
+// completes nothing. D4 left nothing out; a later launch of B says that the RAM is lost.
+func (l *lead) closed(m int, journals []survey.Journal) {
 	l.t.Helper()
-	if d4 := l.result(participant.StepPreserve, m); d4.RAM != participant.RAMEmpty || len(d4.Frames) != 0 {
+	ram := participant.RAMEmpty
+	if m == 1 && l.by(participant.StepPreserve, m) != l.p.lives[m][0] {
+		ram = participant.RAMLost
+	}
+	if d4 := l.result(participant.StepPreserve, m); d4.RAM != ram || len(d4.Frames) != 0 {
 		l.t.Errorf("D4 of daemon %d: %+v", m, d4)
 	}
 	last := l.result(participant.StepRights, m).Last
-	if last == nil || last.Sequence > uint64(len(frames)) {
-		l.t.Fatalf("daemon %d has %d frames and closes at %+v", m, len(frames), last)
+	i := slices.IndexFunc(journals, func(j survey.Journal) bool { return last != nil && j.Stream == last.Stream })
+	if i < 0 || last.Sequence > uint64(len(journals[i].Frames)) {
+		l.t.Fatalf("daemon %d has %d journals and closes at %+v", m, len(journals), last)
 	}
+	frames := journals[i].Frames
 	if ref, err := record.NormalReference(frames[last.Sequence-1]); err != nil || ref != *last {
 		l.t.Errorf("daemon %d closes at %+v, and has %+v there: %v", m, *last, ref, err)
 	}
@@ -484,31 +530,48 @@ func completes(payload any) bool {
 	return strings.Contains(fmt.Sprintf("%T", payload), "Selection")
 }
 
-// selects surveys the disks as a successor does (S1 to L2). Every acknowledged write is a commit in its cut.
-func (l *lead) selects(launches [3]record.Launch, streams [3]record.OriginStream, frames [3][][]byte) {
+// selects surveys the disks as a successor does (S1 to L2). Every acknowledged write is a commit in its cut. There is
+// no cut while nobody has excluded an earlier launch of a node. The test knows that they are over, as C3 would.
+func (l *lead) selects(journals [3][]survey.Journal) {
 	l.t.Helper()
 	promise, err := record.DecodeTransitionPromise(l.result(participant.StepRights, 1).Promise)
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	var reports []survey.Report
-	for m, launch := range launches {
-		r, err := survey.Seal(l.auth, promise, survey.Disk{Reporter: launch, Lifetimes: []record.Launch{launch}, Journals: []survey.Journal{{Stream: streams[m], Frames: frames[m]}}})
+	var over []record.Launch
+	for m, lives := range l.p.lives {
+		r, err := survey.Seal(l.auth, promise, survey.Disk{Reporter: l.p.launch(m), Lifetimes: lives, LostRAM: len(lives) > 1, Journals: journals[m]})
 		if err != nil || r.Disk.Unread != "" {
 			l.t.Fatalf("the disk of daemon %d: %v, %s", m, err, r.Disk.Unread)
 		}
-		reports = append(reports, r)
+		reports, over = append(reports, r), append(over, lives[:len(lives)-1]...)
 	}
-	d, err := survey.Decide(survey.Attempt{Authority: l.auth, Promise: promise}, reports)
+	if d, err := survey.Decide(survey.Attempt{Authority: l.auth, Promise: promise}, reports); len(over) > 0 && (err != nil || d.Ready()) {
+		l.t.Errorf("a cut without the end of %v: %v", over, err)
+	}
+	d, err := survey.Decide(survey.Attempt{Authority: l.auth, Promise: promise, Excluded: over}, reports)
 	if err != nil || !d.Ready() {
 		l.t.Fatalf("no cut: %v, %+v", err, d.Blocks)
 	}
-	commits := committed(l.t, d.Cut, frames[0])
-	for _, c := range l.p.calls {
-		if c.done && !commits[c.data] {
-			l.t.Errorf("%q is acknowledged, and no commit of the cut has it", c.data)
+	commits := committed(l.t, d.Cut, journals[0][0].Frames)
+	for _, data := range l.p.done() {
+		if !commits[data] {
+			l.t.Errorf("%q is acknowledged, and no commit of the cut has it", data)
 		}
 	}
+}
+
+// done are the writes that the clients were told are done.
+func (p *proof) done() (out []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.calls {
+		if c.done {
+			out = append(out, c.data)
+		}
+	}
+	return out
 }
 
 // committed are the bytes of the writes that are commits in cut, by the grants of A.
