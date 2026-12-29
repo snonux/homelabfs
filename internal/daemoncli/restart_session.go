@@ -33,8 +33,9 @@ func (s *replicationServe) restartAddress(peer record.UUID) (netip.AddrPort, err
 	return netip.AddrPortFrom(a.Addr(), uint16(s.opts.restartPort)), nil
 }
 
-// returnLimit bounds one restart exchange, and the silence on its connection. A lab
-// mount's C has no other start, and it scans and syncs its journal in between.
+// returnLimit bounds one restart exchange. A lab mount's C has no other start, and it
+// scans and syncs its journal in between. One silent step of it has the longest time
+// that the transport allows, a minute.
 func (s *replicationServe) returnLimit() time.Duration {
 	if s.labRestarts() {
 		return 4 * s.opts.timeout
@@ -50,7 +51,7 @@ func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 	}
 	e, err := transport.New(transport.Config{
 		Identity: id, Registry: s.registry, Local: local, Network: transport.TCP{}, Normal: true,
-		Authorizer: normalnode.RestartSessions{Node: s.node}, Timeout: s.returnLimit(), MaxConnections: 8,
+		Authorizer: normalnode.RestartSessions{Node: s.node}, Timeout: min(s.returnLimit(), max(s.opts.timeout, time.Minute)), MaxConnections: 8,
 		Limits: transport.Limits{Message: 1 << 20, Queue: 4, Bytes: 2 << 20, Operations: 4},
 	})
 	if err != nil {

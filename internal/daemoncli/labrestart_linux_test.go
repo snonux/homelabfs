@@ -288,3 +288,22 @@ func TestLabRestartKey(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The other tests have short limits. This one starts a daemon with those of the program.
+func TestLabRestartStartsWithTheDefaultLimits(t *testing.T) {
+	testNFSLoopback, testNFSUnreservedPorts = true, true
+	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
+	s := newServeCluster(t)
+	c := s.configs[0]
+	withLabRestart(&c, "127.0.0.1:"+itoa(testport.Reserve(t)))
+	writeAllOrigin(t, configName(c), c)
+	m, err := coord.NewMemory(uuidN(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := orderedConnection(t, m, coord.Daemon)
+	o := defaultServeOptions
+	o.restartPort, o.formationDir, o.grants, o.activations = freePort(t), freshFormationDir(t), d, d
+	t.Cleanup(s.stop)
+	s.startOne(0, o)
+}

@@ -89,7 +89,8 @@ again for 60 s.
 - Once. The ordered restart takes only C's second launch; after another loss every call
   gets `NFS3ERR_IO`. So does every call if that launch reached A and does not serve
   within three minutes.
-- A start that passes these checks and then fails for another reason, such as a full disk
+- A start that passes these checks and then fails for another reason, such as a full disk,
+  a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
 - C that stopped in the middle of a change or a sync stays out: A refuses an open write
   and a sync that it did not complete. C's log says why the restart driver stopped, and
