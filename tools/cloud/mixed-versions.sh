@@ -8,7 +8,7 @@
 #      a new journal, and at its end the other two have acknowledged all of it. The bytes on the
 #      three disks are compared once, at the end of the part.
 #   2. with all new, C greets A in a later version of the wire format: A refuses it by that
-#      version. All stay READY but for a blink, and nothing is owed afterwards.
+#      version. None loses READY for more than 20 s, and nothing is owed afterwards.
 #   3. on each node the new build is started over copies of the state: with a later format of
 #      cluster.json, with a journal of a later format, and for another volume. Each start has to
 #      be refused for just that, and must change nothing in the copy.

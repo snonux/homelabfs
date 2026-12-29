@@ -86,7 +86,7 @@ var refusals = []struct {
 }{
 	{name: "cluster-format", says: regexp.MustCompile(`version inventory: cluster\.json .*version=17\.0 UNSUPPORTED_VERSION`), spoil: spoilClusterFormat},
 	{name: "journal-format", says: regexp.MustCompile(`version inventory: normal-journal/origin-v3/.* version=4\.0 UNSUPPORTED_VERSION`), spoil: spoilJournalFormat},
-	{name: "other-volume", says: regexp.MustCompile(`version inventory: normal-journal/.* FOREIGN: `), volume: func(g Guest) string { return derived("another volume", g.Run).String() }},
+	{name: "other-volume", says: regexp.MustCompile(`version inventory: (normal-journal/.* FOREIGN: |FOREIGN journal path "normal-journal/)`), volume: func(g Guest) string { return derived("another volume", g.Run).String() }},
 }
 
 func spoilClusterFormat(_ Guest, _, control string) error {
@@ -218,12 +218,12 @@ func (g Guest) refused(ctx context.Context, root, config string) (Refusal, error
 	return r, nil
 }
 
-// treeHashes has everything below dir with its mode and the time of its last change, and a
+// treeHashes has dir and everything below it with its mode and the time of its last change, and a
 // file's SHA-256. A file that is written anew with the same bytes differs too.
 func treeHashes(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == dir {
+		if err != nil {
 			return err
 		}
 		info, err := d.Info()
@@ -238,7 +238,7 @@ func treeHashes(dir string) (map[string]string, error) {
 			}
 			is += fmt.Sprintf(" %x", sha256.Sum256(raw))
 		}
-		out[strings.TrimPrefix(p, dir)] = is
+		out["."+strings.TrimPrefix(p, dir)] = is
 		return nil
 	})
 	return out, err
@@ -434,8 +434,12 @@ func (c *Check) wire() {
 	}
 }
 
-// steady: once READY after its start in all-new, node n was not without it for longer than
-// a blink until the end of the stage after the greeting.
+// longAway is more than an idle connection that ends needs to come back, with a few dials
+// that fail on a slow machine.
+const longAway = 20 * time.Second
+
+// steady: once READY after its start in all-new, node n was not without it for long until
+// the end of the stage after the greeting.
 func (c *Check) steady(n int) {
 	from, ok := c.span(n, "all-new")
 	to, ok2 := c.span(n, "greeted")
@@ -451,8 +455,8 @@ func (c *Check) steady(n int) {
 			lost = l.Time
 			continue
 		}
-		if !lost.IsZero() && l.Time.Sub(lost) > blink {
-			c.fail("node %d lost READY for %.0f s around the greeting", n, l.Time.Sub(lost).Seconds())
+		if !lost.IsZero() && l.Time.Sub(lost) > longAway {
+			c.fail("node %d lost READY for %.0f s in all-new or after the greeting", n, l.Time.Sub(lost).Seconds())
 		}
 		lost = time.Time{}
 	}

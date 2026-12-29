@@ -209,12 +209,12 @@ func TestRefuseRecordsWhatHappened(t *testing.T) {
 		if r.Case != refusals[i].name || !r.Ended || r.Code != 3 || !strings.Contains(r.Text, "--version-gate") {
 			t.Errorf("%+v", r)
 		}
-		if changed := slices.Equal(r.Changed, []string{"/control/node.json"}); changed != (r.Case == "cluster-format") {
+		if changed := slices.Equal(r.Changed, []string{"./control/node.json"}); changed != (r.Case == "cluster-format") {
 			t.Errorf("%s changed %v", r.Case, r.Changed)
 		}
 	}
 	after, err := treeHashes(control)
-	if err != nil || len(before) != len(after) || before["/node.json"] != after["/node.json"] {
+	if err != nil || len(before) != len(after) || before["./node.json"] != after["./node.json"] {
 		t.Errorf("the state itself changed: %v", err)
 	}
 	if kept, err := readLines[Refusal](filepath.Join(g.partDir("upgrade"), "refusals.jsonl")); err != nil || len(kept) != len(out) || time.Since(kept[0].T) > time.Minute {
