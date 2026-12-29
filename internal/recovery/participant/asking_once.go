@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -28,12 +29,14 @@ func (a *Asker) once(ctx context.Context, p AskIntent) (AskNote, error) {
 		switch {
 		case unavailable:
 			continue
+		case errors.Is(err, coord.ErrNotFound): // D2 read it, and nobody ever deletes one
+			return AskNote{Action: AskNeedsOperator, Problem: "etcd-restored"}, nil
 		case err != nil:
 			return AskNote{Action: AskNeedsOperator, Problem: "reservation unreadable"}, nil
 		case got.Reservation.Cluster != a.cfg.Cluster || got.Reservation.Volume != v || !got.Reservation.Attempt.Valid():
 			return AskNote{Action: AskNeedsOperator, Problem: "wrong reservation"}, nil
 		case got.Reservation.Attempt != p.Request.Key.Attempt:
-			return AskNote{Action: AskSuperseded, Problem: "another attempt reserved the volume"}, nil
+			return AskNote{Action: AskSuperseded, Problem: AskReservedElse}, nil
 		case !slices.Equal(got.Reservation.Members, p.Members):
 			return AskNote{Action: AskNeedsOperator, Problem: "reservation members differ"}, nil
 		}

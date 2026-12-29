@@ -4,7 +4,7 @@
 > durable node lifetimes in internal/cluster. **When:** Before changing
 > cluster configuration or node identity. **Sections:** Configuration version
 > 1; Configuration version 2 (EM20 addendum); Exclusive durable local
-> lifetime, including first formation on one host and across three, and Local verification and remaining gates. This summary is not
+> lifetime, including first formation on one host and across three and the first authority in etcd, and Local verification and remaining gates. This summary is not
 > normative; the text below decides.
 
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
@@ -241,6 +241,40 @@ A node that started again after it wrote its file cannot write another. If
 that is A, nobody gets ready; if it is B, A grants no write. If it is C, the
 three form: the authority names no launch of C, and C's new launch looks at
 its disk for earlier data before it installs. With `all_origin_nfs_lab` no node starts twice.
+
+### The first authority in etcd
+
+A takeover needs the first authority in etcd (`ad5`, T17). Run once for each formation, on one node, **after
+`authority-first` and before the three `authority-install`**:
+
+`homelabfs authority-register --config CONFIG --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE`
+
+It takes the endpoints and the trust root from the configuration (`all_origin_etcd_*`), and the certificate of an
+etcd user with the rights of `coord.Permissions` for the operator and the controller. The daemon's certificate
+has no right to write this and is not used. In etcd it creates the policy if there is none, then in one
+transaction the grant and the activation ([rules](Coordination.md#the-first-authority)). It writes no file and
+asks no daemon. It prints the volume, the authority's hash, its epoch and the two revisions as JSON.
+Run it under the daemon's UID, as the configuration names private files. So the daemon can read that key while it
+is there: bring it for this command and take it away afterwards.
+
+- **Before the installs,** as each node takes the grant into its promise floor when it installs. The other way
+  round an ordered formation never begins: it is for a first launch, no floor gets the grant while the daemons run,
+  and after another start A is not the A of the file. Without an ordered formation the daemons serve as before, and a
+  node takes the grant at its next start.
+- **One cluster ID takes one file, for good.** If the formation fails after this command, or the file is lost, a file
+  that is built again is refused, and so is a second volume. The way out is a new formation with a new cluster ID
+  and new control directories. Nothing raises a stored policy yet.
+- **No tool builds a file for an ordered formation yet.** `authority-first` refuses readiness, which that formation
+  and `all_origin_takeover` need. It is due before T9 is used outside a test.
+- **The same file again is no error** and changes nothing, so repeat the command after a lost answer. Give it
+  `all_origin_authority` itself if the source is gone.
+- **Refused before etcd is asked:** another cluster, node or volume; an authority that is not the first (manifest
+  version 1, one volume, epoch 1), or of another recovery generation; a promise at this node that closes it; a
+  static cluster file with other nodes, another revision or volumes; another
+  authority installed at this node, or a stored successor beside it.
+- **Refused by what etcd has:** another authority, grant or attempt for the volume; another policy. Nothing is
+  replaced, and there is no switch for it.
+- **Not a repair** for an etcd that was set up anew: after a takeover the first authority is history.
 
 ## Local verification and remaining gates
 

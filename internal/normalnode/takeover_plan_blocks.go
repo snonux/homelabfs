@@ -1,0 +1,282 @@
+package normalnode
+
+// What blocks a takeover, from the facts of a plan (task ad5, T3; the list of the design
+// Takeover-in-the-daemon.md, "Scope of the first version"). Pure: no read, no clock. Each refusal
+// has a name of its own, and a plan gives all of them, not the first. What cannot be told apart
+// blocks: a person sees too much rather than too little.
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+)
+
+// The names of what blocks; those that the controller of an attempt gives too are its own (docs/spec/Takeover/15-the-status-of-a-takeover.md).
+const (
+	BlockNotNamed     = "NOT_NAMED"
+	BlockVolume       = takeover.BlockVolume
+	BlockAuthority    = takeover.BlockAuthority
+	BlockLostNode     = takeover.BlockLostNode
+	BlockOnA          = takeover.BlockOnA
+	BlockNotInS       = takeover.BlockNotInS
+	BlockCopies       = takeover.BlockCopies
+	BlockVolumes      = takeover.BlockVolumes
+	BlockNotInstalled = "NOT_INSTALLED"
+	BlockStopped      = "STOPPED_HERE"
+	BlockEmergency    = takeover.BlockEmergency
+	BlockLoss         = "LOSS_HOLD"
+	BlockOwnLaunch    = takeover.BlockOwnLaunch
+	BlockOtherLaunch  = takeover.BlockOtherLaunch
+	BlockPartner      = takeover.BlockPartner
+	BlockDiskHangs    = takeover.BlockDiskHangs
+	BlockDiscovery    = takeover.BlockDiscovery
+	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
+	BlockTransaction  = "TRANSACTION"
+	BlockSnapshots    = "SNAPSHOT_HOLDER"
+	BlockFrontEnd     = "MOUNTED_FRONT_END"
+	BlockSlots        = "TOO_MANY_SLOTS"
+	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
+
+	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
+	BlockEtcdDenied   = takeover.BlockEtcdDenied
+	BlockEtcdRead     = takeover.BlockEtcdRead
+	BlockEtcdChanged  = takeover.BlockEtcdChanged
+	BlockNoPolicy     = takeover.BlockNoPolicy
+	BlockPolicyVolume = takeover.BlockPolicyVolume
+	BlockGeneration   = takeover.BlockGeneration
+	BlockSet          = takeover.BlockSet
+	BlockRegistry     = takeover.BlockRegistry
+	BlockNoGrant      = takeover.BlockNoGrant
+	BlockNoActivation = takeover.BlockNoActivation
+	BlockNotFirst     = takeover.BlockNotFirst
+	BlockGrant        = takeover.BlockGrant
+	BlockActivation   = takeover.BlockActivation
+	BlockTwoWrites    = takeover.BlockTwoWrites
+	BlockEpoch        = takeover.BlockEpoch
+	BlockAttempt      = takeover.BlockAttempt
+)
+
+// planLines collects lines. Never nil, so that the JSON has an empty list.
+type planLines []admin.PlanLine
+
+func (l *planLines) add(name, needs, reason string, args ...any) {
+	*l = append(*l, admin.PlanLine{Name: name, Reason: planText(fmt.Sprintf(reason, args...)), Needs: needs})
+}
+
+// planText cuts later than the status does: a reason can hold two hashes, and a plan has room for it.
+// What cannot be printed is written as its number: etcd or a peer may have sent it, JSON quotes only
+// what is below 0x20, and a terminal takes U+009B for the begin of a command.
+func planText(s string) string {
+	const most = 400
+	var out strings.Builder
+	for _, r := range s {
+		if out.Len() >= most {
+			out.WriteString("...")
+			break
+		}
+		if unicode.IsPrint(r) {
+			out.WriteRune(r)
+		} else {
+			fmt.Fprintf(&out, "\\u%04x", r)
+		}
+	}
+	return out.String()
+}
+
+func (f planFacts) blocks() []admin.PlanLine {
+	l := planLines{}
+	f.nodeBlocks(&l)
+	if f.known {
+		f.askBlocks(&l)
+		f.placeBlocks(&l)
+		f.launchBlocks(&l)
+		f.diskBlocks(&l)
+		f.etcdBlocks(&l)
+	}
+	return l
+}
+
+// nodeBlocks are about the state of this node.
+func (f planFacts) nodeBlocks(l *planLines) {
+	if f.held != nil {
+		l.add(BlockNotInstalled, f.held.Needs, "this node runs under no authority: %s %s", f.held.Reason, f.held.Error)
+	} else if !f.installed {
+		l.add(BlockNotInstalled, "make the plan again; it passes", "this node runs under no authority at this moment")
+	}
+	if s := f.stopped; s != nil && s.Reason != HeldEarlierLaunch {
+		l.add(BlockStopped, s.Needs, "this node may not act under the authority any more: %s %s", s.Reason, s.Error)
+	}
+	if f.barred != nil {
+		l.add(BlockEmergency, "end the emergency first", "this node answers no step of a takeover: %v", f.barred)
+	}
+	if f.retired() {
+		l.add(BlockLoss, "follow the loss record; a takeover does not go on from an authority that it retired", "a loss record retired the authority")
+	}
+	if f.snapshots {
+		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
+	}
+	if f.o.FrontEnd {
+		l.add(BlockFrontEnd, "unmount the volume. A front end that is part of the daemon goes only with a restart, and then there is no way today. "+takeover.RestartCost, "this node serves a mounted front end, and nothing closes one in a takeover yet")
+	}
+}
+
+func (f planFacts) retired() bool {
+	if f.stopped != nil && f.stopped.Reason == HeldRetired {
+		return true
+	}
+	return f.held != nil && (f.held.Reason == HeldRetired || slices.ContainsFunc(f.held.Also, func(h admin.HeldAlso) bool { return h.Reason == HeldRetired }))
+}
+
+// askBlocks are about what the operator named. A takeover that has no name for what it ends, or
+// a wrong one, is not begun.
+func (f planFacts) askBlocks(l *planLines) {
+	const look = "compare with found, and name exactly what is to end"
+	missing := []string{}
+	named := func(got, want, flag, block, what string) {
+		switch got {
+		case "":
+			missing = append(missing, flag)
+		case want:
+		default:
+			l.add(block, look, "%s is named, but %s is %s", got, what, want)
+		}
+	}
+	volumes := f.volumes()
+	want := volumes[0]
+	if slices.Contains(volumes, f.ask.Volume) {
+		want = f.ask.Volume
+	}
+	named(f.ask.Volume, want, "--volume", BlockVolume, "the volume of the authority")
+	named(f.ask.LostNode, f.authority.Sequencer.Node.String(), "--lost-node", BlockLostNode, "the sequencer A of the authority")
+	named(f.ask.Authority, hex.EncodeToString(f.hash[:]), "--authority", BlockAuthority, "the authority here")
+	if len(missing) > 0 {
+		l.add(BlockNotNamed, look, "the operator did not name %v", missing)
+	}
+}
+
+func (f planFacts) volumes() []string {
+	var out []string
+	for _, v := range f.authority.Volumes {
+		out = append(out, v.Volume.String())
+	}
+	return out
+}
+
+// placeBlocks are about the shape of the closure, and where the command is given.
+func (f planFacts) placeBlocks(l *planLines) {
+	a := f.authority
+	if f.self.Node == a.Sequencer.Node {
+		l.add(BlockOnA, "give it on one of the other two nodes", "this node is A, the one that a takeover replaces")
+	}
+	if !slices.Contains(a.Admitted, f.self.Node) {
+		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
+	}
+	if len(a.Volumes) != 1 {
+		l.add(BlockVolumes, "none: the first version takes over one volume only", "the closure has %d volumes", len(a.Volumes))
+	}
+	for _, v := range a.Volumes {
+		if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
+			l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and volume %s has %d copies", len(a.Admitted), v.Volume, len(v.Replicas))
+			break
+		}
+	}
+}
+
+// other is the node that has to help this one: the third of S, beside A. It is false where there
+// is not exactly one.
+func (f planFacts) other() (record.UUID, bool) {
+	a := f.authority
+	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == a.Sequencer.Node || n == f.self.Node })
+	if len(rest) != 1 || f.self.Node == a.Sequencer.Node {
+		return record.UUID{}, false
+	}
+	return rest[0], true
+}
+
+// launchBlocks: a takeover needs both nodes that are not A, and B in the launch that has the RAM.
+func (f planFacts) launchBlocks(l *planLines) {
+	const over = "a person: a B that was restarted has lost its RAM, and the first version has no way for that"
+	if err := earlierLaunch(f.authority, f.self); err != nil && f.self.Node != f.authority.Sequencer.Node {
+		l.add(BlockOwnLaunch, over, "%v", err)
+	}
+	other, ok := f.other()
+	if !ok {
+		return
+	}
+	launch, seen := f.peers[other]
+	switch {
+	case !seen || !f.ready(other):
+		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s has no session with this one that is ready, and there is no pair without it", other)
+	case earlierLaunch(f.authority, launch) != nil:
+		l.add(BlockOtherLaunch, over, "node %s runs as launch %s, but the authority names launch %s as B", other, launch.Incarnation, f.authority.OwnerPartner.Incarnation)
+	}
+}
+
+func (f planFacts) ready(node record.UUID) bool {
+	return slices.ContainsFunc(f.sessions, func(s admin.PlanSession) bool { return s.Ready && s.Node == node.String() })
+}
+
+// pair is A' and B' of the next authority: B, as it has the RAM of the old one, and the third node
+// (docs/spec/Takeover/03-fr3-promotion-and-admission.md, "Choosing the prospective pair").
+func (f planFacts) pair() ([2]record.Launch, error) {
+	other, ok := f.other()
+	launch, seen := f.peers[other]
+	switch {
+	case !ok || !seen || !f.ready(other):
+		return [2]record.Launch{}, errors.New("not both nodes beside A are here")
+	case f.self == f.authority.OwnerPartner:
+		return [2]record.Launch{f.self, launch}, nil
+	case launch == f.authority.OwnerPartner:
+		return [2]record.Launch{launch, f.self}, nil
+	}
+	return [2]record.Launch{}, errors.New("the launch of B is not the one that the authority names")
+}
+
+// diskBlocks are about the history, as far as it is on this node.
+func (f planFacts) diskBlocks(l *planLines) {
+	d := f.disk
+	if d.hangs != nil {
+		l.add(BlockDiskHangs, "see to the disk of this node. The plan can be made again once the disk returns", "nothing on the disk of this node is known: %v", d.hangs)
+		f.namelessBlock(l)
+		return
+	}
+	if d.transaction != "" {
+		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
+	}
+	switch out := f.discover(); {
+	case out.Reason == "discovery" && d.onlyLate():
+		l.add(BlockDiscovery, needsMoreTime, "%v: at least %d frames here were not", errPlanTime, d.left())
+	case out.Reason == "discovery":
+		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "not all frames here are known: %v", d.doubt())
+	case out.Reason == noSelectedSlot:
+		l.add(BlockNoSlot, "nothing was ever selected as far as this node knows: with no write in the volume, begin with a new authority in empty directories", "no journal here, and no checkpoint, has a selected slot")
+	}
+	if tied := transition.Discover(d.discovery(f.authority)).Members; len(f.authority.Volumes) == 1 && len(tied) > 1 {
+		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(tied))
+	}
+	if n := d.after(); n > planSlots {
+		l.add(BlockSlots, "a newer checkpoint that this node has", "%d slots follow slot %d, the last one of a checkpoint here that can be used; one takeover takes %d", n, d.base(), planSlots)
+	}
+	f.namelessBlock(l)
+}
+
+// namelessBlock: the setting under which the old authority wrote has to be known from its own
+// evidence, never from this node's key.
+func (f planFacts) namelessBlock(l *planLines) {
+	switch c := f.disk.checkpoint; {
+	case c == nil && f.disk.checkpointErr != nil:
+		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", f.disk.checkpointErr)
+	case c == nil:
+		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
+	case c.nameless != f.nameless:
+		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
+	}
+}

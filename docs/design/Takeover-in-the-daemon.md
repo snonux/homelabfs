@@ -28,7 +28,7 @@ ended. Otherwise it waits, as it does when A's disk is lost.
 | Part | Where | State |
 |---|---|---|
 | Steps, log, crash rule of an attempt | `internal/recovery/transition`: `Store.Create/Load`, `Controller.Step/Run`, `StepsFor` | library; the daemon only shows recorded attempts (`Node.AttachTransition`, `AdminTransitions`) |
-| `D1` to `D5` | `transition.Discover` (pure). `Discoverer` is an interface | nobody reads the facts |
+| `D1` to `D5` | `transition.Discover` (pure); `Node.Discoverer` | `D1` reads the facts of its own node (T3), and no daemon calls it yet; `D2` to `D5`: nobody |
 | `C1` to `C4`, `S1` to `S5`, `L1`, `L2` | interfaces `Closer`, `Surveyor`, `Selector` | only stand-ins of the simulation |
 | `M1` to `M4`, `I1` to `I5`, `V1` | `transition.Materialize`, `transition.Install`, `InstallLocal` | library, against interfaces |
 | A node's answers | `normalnode.TransitionParticipant` | answers `I3` and `V1`, from RAM; refuses `I2`, `I5`; no daemon path builds it |
@@ -60,10 +60,10 @@ What is missing, beyond the interfaces above:
 5. **No sealed report** is made from real journals (`OriginCloseReport`), and no start of a daemon that only reports.
 6. **Nobody runs the broker, and no way brings its result to a node** (`mb5`, steps 3, 4 and 5 of its
    [order](../spec/Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19)).
-7. **The first authority is not in etcd** (F3). `authority-install` writes a file; no daemon and no command writes a policy, grant or activation for it. And
+7. **The first authority was not in etcd** (F3) until T17: [`authority-register`](../spec/Static-cluster.md#the-first-authority-in-etcd) writes its policy, grant and activation. Before it,
    `Reserve` takes its epoch from etcd alone: seen in the review, with policy epoch 1 and an authority file at epoch 7 it gave 2, which the promise refused at `C1`.
 8. **Nothing puts a second authority on disk** (F7). `InstallAuthorityFile` refuses to replace, so after a takeover each restart would read the old
-   authority. The promise floor refuses that one: safe, but no node would serve again.
+   authority. The promise floor refuses that one: safe, but no node would serve again. Since T18 a library can; no daemon calls it.
 9. **Nothing joins the launch that the guard names to the daemon's incarnation** (F4). `hfs-fence launch` prints a random or typed one, the daemon draws its own at
    each start, and the verifier compares the two. So a real proof does not cover the authority's A unless a person typed the right UUID.
 
@@ -249,17 +249,18 @@ Each is one branch and one review, off by default. "Now" means that it can start
 |---|---|---|---|---|
 | T1 | The daemon reads its grant and activation regularly; a failure or another authority goes to log and status. **It gates nothing yet** | nothing | built on `ad5-etcd-watch`, in review | loopback: etcd stopped, slow, back; a higher epoch |
 | T2 | Spec text for the ten points of the next section, F4 and F5 among them, and the rules of F2 (bytes of P first) and F6 (one nonce, one operation), with an independent safety review | nothing | now | review; simulation of F01 step 8 with the real `fencebroker` guard |
-| T3 | `takeover-plan`, read only: `Discoverer` for `D1`, and a list of what would block, the check of F3 and the slots that B and C know included | nothing | now | loopback, with each refusal; no file and no key changes |
+| T3 | `takeover-plan`, read only: `Discoverer` for `D1`, and a list of what would block, the check of F3 and the slots that B and C know included | nothing | now | loopback, with each refusal; no file and no key changes. **Built** (2026-12-27): [the plan](../spec/Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover). Each node counts what is on itself; what loopback cannot bring about is tested from facts |
 | T4 | Pure adapter: frames of real journals to sealed reports and `selection.Input`; `L1`, `L2`; **the check of F1, without which it is not done** | T2 for the report's promise and F1; `hb5` for a torn or lost end | now, as a library, the parts that need neither | O's synced end cut off, with a trace at each kind of place: waits; journals of three loopback daemons, killed in the six states of R10; same cut as the simulation. **Built as a library** (`recovery/survey`, 2026-12-24): reports, `L1`, `L2`, the check of F1. Open: reading a real disk and its marks (`hb5`), a journal that was trimmed, the loopback daemons |
-| T5 | Stored answers of a participant; `D3`, `D4`, `C1`, `C2` over `fence.Participant`; the record codecs | T2 | now for store and codecs | crash before and after each sync; F01, F02 with this code. **Built as a library** (`recovery/participant`, 2026-12-24): [store, codecs and steps](../spec/Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5); F01 and F02 run through it. The conditions of its reviews that T6 needs are in. Open: the node's real stream and RAM behind `Ledger`; what completes a `C2` without any last frame, an ordinary case (T9); `C4` counts the rights of a later launch (T9) |
+| T5 | Stored answers of a participant; `D3`, `D4`, `C1`, `C2` over `fence.Participant`; the record codecs | T2 | now for store and codecs | crash before and after each sync; F01, F02 with this code. **Built as a library** (`recovery/participant`, 2026-12-24): [store, codecs and steps](../spec/Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5); F01 and F02 run through it. The conditions of its reviews that T6 needs are in. Open: the node's real stream and RAM behind `Ledger`; what completes a `C2` without any last frame, an ordinary case, and `C4` over later launches (T19) |
 | T6 | The messages on the carrier, offered by nobody without the key, and a session of their own. Eight steps, [cut in the spec](../spec/Takeover/13-building-the-messages.md#the-steps-of-t6); the first five, text, codecs, the start of a node without an authority, the session and what such a node says of its frames, are done | T5; after `r15`'s new kinds | now | lost, doubled, late; power cuts; two attempts; mixed versions |
 | T7 | A view for another authority: baseline or slot 1, replay, ledger, answers, floor (`6e`, first half); **the setting of `all_origin_nameless_end` from the old authority, without which it is not done** | [conditions](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) 2, 3, 6 (built) and 7 | now, as a library | seeded model: kill at every step, then no ID twice and every acknowledged write there; claims of each setting with the other, and with none: refused, before and after the first checkpoint |
 | T8 | Start for a report only: seal and append at A, forward at B and C (`S1`, `S2`) | T4 to T6; `hb5` for torn ends | then | loopback; FreeBSD VM: power cut below the stream |
-| T17 | The first authority in etcd: an operator's command writes policy, grant and activation for exactly the installed file (F3); refuses if etcd has other ones | T2 | before T9 | a lost answer, a repeat, two different files; then `Reserve` gives an epoch above the file's |
-| T9 | `takeover-start` up to `D2` and `D5`, with its own etcd rights | T3, T17; outside a test T13 | then | etcd restored from an old copy: refused before anything opens (F12); two commands at once; etcd killed around the transaction |
-| T10 | `C3`: ask for the stop, fetch and verify the proof, keep the close record; [duties 1 to 6](#what-the-node-owes-the-brokers-answers) | `mb5` steps 3 to 5; T2 for F4 to F6 | after them | fake broker: a second attempt after the stop, unknown, late, wrong launch, old revision; FreeBSD VM for the exit |
+| T17 | The first authority in etcd: an operator's command writes policy, grant and activation for exactly the installed file (F3); refuses if etcd has other ones. **Built:** `authority-register`. In a test an ordered formation then reaches `SERVING`. Open, before T9: no tool builds the file for one (`authority-first` refuses readiness), and nothing raises a policy | T2 | before T9 | a lost answer, a repeat, two different files; then `Reserve` gives an epoch above the file's |
+| T9 | `takeover-start` up to `D5`, own etcd rights: [slices](../spec/Takeover/13-building-the-messages.md#the-slices-of-t9), 9a and 9b **built** | T3, T17; outside a test T13 | then | etcd restored from an old copy: refused before anything opens (F12); two commands at once; etcd killed around the transaction |
+| T19 | [`C1`, `C2`, `C4`](../spec/Takeover/13-building-the-messages.md#t19-the-close-c1-c2-and-c4) | T5, T9 | before T10 | there |
+| T10 | `C3`: ask for the stop, fetch and verify the proof, keep the close record; [duties 1 to 6](#what-the-node-owes-the-brokers-answers) | T19; `mb5` steps 3 to 5; T2 for F4 to F6 | after them | fake broker: a second attempt after the stop, unknown, late, wrong launch, old revision; FreeBSD VM for the exit |
 | T11 | `M1` to `M4` through receiver and segments | T4, T7, T8 | then | kill at each sync; another byte in one copy is found (N5) |
-| T18 | The successor authority on disk (F7): written beside the old one and synced at `I3`; a start uses it only if etcd's activation names it, else it keeps the old one, which the promise floor refuses, and waits | T2 | before T12, as a library | kill before and after each sync, and between `I3` and `I4`; etcd gone at the restart; the activation names a third one |
+| T18 | The successor authority on disk (F7): written beside the old one and synced at `I3`; a start uses it only if etcd's activation names it, else it keeps the old one, which the promise floor refuses, and waits | T2 | before T12, as a library | kill before and after each sync, and between `I3` and `I4`; etcd gone at the restart; the activation names a third one. **Built as a library** (`normalnode.SuccessorFiles`, 2026-12-27): [the rules](../spec/Takeover/06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). [What T9 and T12 owe it](#conditions-of-t9-and-t12-from-t18) |
 | T12 | `I1` to `I5`, `V1` in one piece: 6a lets exactly the attempt's successor through, the node says that it looked, B starts from the view (`6e`, second half); [duties 1 to 7](#what-the-node-owes-the-brokers-answers) | T10, T11, T18 | last | **three daemons: write, kill A, take over, read all, write.** R10 with the real participants |
 | T13 | The etcd gate closes at once (P7), and opens again by its three conditions; **the controller that records the withdrawal in normal operation** (F11), without which a short etcd outage closes the volume for good | T1 | before a daemon that can reserve an attempt runs outside a test | F04 with real daemons; a short outage ends open again |
 | T14 | A returns as replica; writes after a takeover; a second takeover | T12, `internal/recovery/rejoin` | then | the open part of R07 |
@@ -267,7 +268,20 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T16 | Lab: stop of A's guest, of all guests; a hung guest must block | T14, T15; `mb5` step 6, a lab window | last | rows F01, F02, F04, R01, R09 of the [test matrix](../Integration-tests.md) |
 
 T12 may only be merged with a fake broker that a test build alone can choose. In a daemon the missing proof is a wait, whatever the keys say.
-T1 to T5 and T7 change no running path; T7 touches `logicalview` and needs to be agreed with whoever works on `9d5`.
+T1 to T5, T7 and T18 change no running path; T7 touches `logicalview` and needs to be agreed with whoever works on `9d5`.
+
+### Conditions of T9 and T12 from T18
+
+None is built. Numbers are findings of the [review](../reviews/REVIEW-ad5-t18.md).
+
+- **T9:** room for one more successor is checked **before `D2`**; at `I3` the old authority is closed already (2). `D5` compares predecessors and activation with those of `D1`, not only the members:
+  `Reserve` does not compare `activations/<volume>`, so an `I4` can commit between an attempt's `D1` and `D2`.
+- **T12, the disk:** the activation that a start or `I5` saw is kept, synced, with its lineage. `Store` and `Choose` want a chain back to the last *activated* authority, so none is skipped (1).
+  A rule says which files may go, and they go (2). `repair-journal` knows the names.
+- **T12, the choice** can be old when it is used (4): the floor reads its grant **after** it, and if the floor refuses, the node chooses again. `Choose` returns attempt and revision.
+- **T12, the roles** (9): `I3` only stores; they take the successor once `I4` was read. [Rule 3](../spec/Takeover/16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node) then says "*activated* successor".
+  A node answers for the old authority only after a linearizable read of the activation, later than it saw the asking attempt's reservation, that does not name the successor it holds.
+  Asked about an authority that it does not know, it reads etcd again.
 
 ### What the node owes the broker's answers
 
