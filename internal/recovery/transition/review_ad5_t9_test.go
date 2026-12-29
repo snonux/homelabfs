@@ -5,6 +5,8 @@ package transition
 
 import (
 	"context"
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -17,46 +19,57 @@ import (
 // meanwhile runs do once, right before the first record of a volume's log is begun.
 type meanwhile struct {
 	*vfs.Simulator
+	at string // "open": inside the write, "lock": between the read of the log and the write
 	do func()
 }
 
+func (m *meanwhile) LockDir(ctx context.Context, name string) (io.Closer, error) {
+	if do := m.do; do != nil && m.at == "lock" && strings.Contains(name, "/volumes/") {
+		m.do = nil
+		do()
+	}
+	return m.Simulator.LockDir(ctx, name)
+}
+
 func (m *meanwhile) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
-	if do := m.do; do != nil && flag&os.O_CREATE != 0 && strings.Contains(name, "/volumes/") {
+	if do := m.do; do != nil && m.at == "open" && flag&os.O_CREATE != 0 && strings.Contains(name, "/volumes/") {
 		m.do = nil
 		do()
 	}
 	return m.Simulator.Open(ctx, name, flag, perm)
 }
 
-// Finding 6. Two Stores over one control root, as of a takeover and of a placement in one daemon. The record that one made
-// durable is replaced by the other, and both have the volume. Before 853e03e2 the exclusive create refused the second.
-func TestReviewT9ShowsASecondStoreReplacesARecord(t *testing.T) {
-	sim, err := vfs.NewSimulator(vfs.Config{Seed: 1, DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose})
-	if err != nil {
-		t.Fatal(err)
-	}
-	disk := &meanwhile{Simulator: sim}
-	one, err1 := NewStore(disk, testCluster)
-	two, err2 := NewStore(sim, testCluster)
-	if err1 != nil || err2 != nil {
-		t.Fatal(err1, err2)
-	}
-	other := fill[record.UUID](0x21)
-	h := testHeader(TriggerSequencer)
-	h.Members = h.Members[:1] // that of a second volume would see it
-	disk.do = func() {
-		if _, err := two.Create(t.Context(), other, launch2, h); err != nil {
-			t.Fatal("the other store:", err)
+// Finding 15, cured. Two Stores over one control root, as of a takeover and of a placement in one daemon. Wherever the other one
+// comes, one of them has the volume and the other is refused, and no record that was synced is replaced.
+func TestReviewT9ASecondStoreReplacesNoRecord(t *testing.T) {
+	for _, before := range []string{"open", "lock"} {
+		sim, err := vfs.NewSimulator(vfs.Config{Seed: 1, DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if by, ok, err := two.Owner(t.Context(), h.Members[0]); err != nil || !ok || by != other {
-			t.Fatal(by, ok, err)
+		disk := &meanwhile{Simulator: sim, at: before}
+		one, err1 := NewStore(disk, testCluster)
+		two, err2 := NewStore(sim, testCluster)
+		if err1 != nil || err2 != nil {
+			t.Fatal(err1, err2)
 		}
-	}
-	if _, err := one.Create(t.Context(), testAttempt, launch1, h); err != nil {
-		t.Fatalf("the finding is gone: %v", err)
-	}
-	if by, ok, err := two.Owner(t.Context(), h.Members[0]); err != nil || !ok || by != testAttempt {
-		t.Fatalf("the record was not replaced: %v %v %v", by, ok, err)
+		other := fill[record.UUID](0x21)
+		h := testHeader(TriggerSequencer)
+		h.Members = h.Members[:1] // that of a second volume would see it
+		var errTwo error
+		disk.do = func() { _, errTwo = two.Create(t.Context(), other, launch2, h) }
+		_, errOne := one.Create(t.Context(), testAttempt, launch1, h)
+		want, refused, why := testAttempt, errTwo, vfs.ErrLocked
+		if before == "lock" { // the first one read the log before, and writes after
+			want, refused, why = other, errOne, fs.ErrExist
+		}
+		if (errOne == nil) == (errTwo == nil) || !errors.Is(refused, why) {
+			t.Fatalf("%s: %v, %v", before, errOne, errTwo)
+		}
+		sim.Crash()
+		if by, ok, err := openStore(t, sim).Owner(t.Context(), h.Members[0]); err != nil || !ok || by != want {
+			t.Fatalf("%s: %v %v %v", before, by, ok, err)
+		}
 	}
 }
 

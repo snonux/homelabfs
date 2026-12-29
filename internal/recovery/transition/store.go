@@ -18,6 +18,7 @@ import (
 // Backend is the controller node's private control root.
 type Backend interface {
 	vfs.FS
+	vfs.Locker
 	Stat(context.Context, string) (vfs.Info, error)
 	OpenDir(context.Context, string) (vfs.Dir, error)
 }
@@ -316,13 +317,23 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 }
 
 // tempSuffix marks a record that has not got its name yet. A process that ended in between leaves
-// one; nothing relied on it.
+// one. Nothing relied on it: no reader takes it for a record, and the next record of that number
+// replaces it.
 const tempSuffix = ".tmp"
 
 // write gives the record its name only when its bytes are synced. Else a power cut could leave a
-// torn one, and no attempt over the volume could begin at this node any more. A name that is
-// there is never replaced; the log has one writer.
+// torn one, and no attempt over the volume could begin at this node any more.
+//
+// A rename replaces what is there. So the look for the name and the rename are one thing for every
+// Store over this root, also in another process: each takes the lock of the log's directory for
+// them. The one that comes second finds the name, or the lock held, and is refused with nothing
+// written; it has read a log that is not the newest.
 func (s *Store) write(ctx context.Context, dir, name string, data []byte) error {
+	lock, err := s.backend.LockDir(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
 	name = dir + "/" + name
 	if _, err := s.backend.Stat(ctx, name); !errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(fmt.Errorf("transition: %s: %w", name, fs.ErrExist), err)
