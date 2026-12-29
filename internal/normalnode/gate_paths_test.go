@@ -329,7 +329,7 @@ func TestWhoShowsACut(t *testing.T) {
 		"goes on, and the pointer does not move": {
 			"checkpoint.go checkpointEvidence.Meta: view.Cut",
 			"checkpoint.go checkpointEvidence.Meta: view.Streams",
-			"checkpoint.go checkpointEvidence.Streams: view.CheckpointState",
+			"checkpoint.go checkpointEvidence.settled: view.CheckpointState",
 		},
 		"nobody: a pass, and what it retires under the right": {
 			"checkpoint.go checkpointer.gated: published.Newest",
@@ -420,7 +420,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client_calls.go Client.mutate: c.send",
 			"client_calls.go Client.send: c.sendID",
 			"client_numbered.go Client.numbered: c.sendID",
-			"client_calls.go Client.sendID: c.settle",
+			"client_calls.go Client.sendOnce: c.settle",
 			"client_names.go Client.mutateNames: c.send",
 		},
 		"an attested barrier, after the read": {

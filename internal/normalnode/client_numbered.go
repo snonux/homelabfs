@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -15,7 +16,8 @@ const maxNumberedRequests = 32
 
 type clientJob struct {
 	clientCall
-	id record.RequestID
+	id    record.RequestID
+	until time.Time // Client.until
 }
 
 type requestSeries struct {

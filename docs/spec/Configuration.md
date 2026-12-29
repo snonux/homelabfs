@@ -177,7 +177,7 @@ are further keys allowed only with `all_origin:true` and read only by
   ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
 - `all_origin_snapshot_checkpoints` (bool, needs `all_origin_snapshot_holder` and `all_origin_retention`, excludes `all_origin_transition`):
   A publishes checkpoints in `closure-v3/` of the journal directory, and a barrier can capture ([what it starts](Checkpoints-W3-producer.md#the-key)).
-  **Nothing in the daemon writes with this key yet**, so every barrier is still refused, as `nothing is published`. Disposable volumes only: an authority takes at most 63 mutations. After a restart of A or B, or if any node ends inside a write (a clean stop waits about 5 s for it), it takes no write and no barrier until `ad5`; a restarted C stays out; data is never overwritten ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
+  Beside `all_origin_client_io` a write waits up to 3 s while A captures ([how](Checkpoints-W3-producer.md#beside-clients)). **No front end runs beside it yet**, so every barrier is refused, as `nothing is published`. Disposable volumes only: an authority takes at most 63 mutations. After a restart of A or B, or if any node ends inside a write (a clean stop waits about 5 s for it), it takes no write and no barrier until `ad5`; a restarted C stays out; data is never overwritten ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
   Set it on every node or on none, all of this version: A grants nothing while a node has another key, and older software closes the session. `checkpoint producer` in the log names a failed pass; `WAITING(slot-holder)` a node that keeps a write open. Nothing deletes a checkpoint.
 - `all_origin_retention` (bool, needs `all_origin_promises` and
   `all_origin_admin`): rolling journals, delivery of every node's stream to every
@@ -188,8 +188,8 @@ are further keys allowed only with `all_origin:true` and read only by
   that writes nothing itself stops confirming new frames after about 150,000
   checkpoints per lifetime, or 20 hours beside two busy nodes, as nothing is trimmed
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
-- `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
-  `all_origin_snapshot_holder`): the client path through the distributed core,
+- `all_origin_client_io` (bool, needs `all_origin_retention`, beside
+  `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core,
   slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
   calls it yet**: no mount, no NFS, no socket. Set it on every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data

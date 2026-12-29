@@ -32,6 +32,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -65,7 +66,7 @@ const (
 // journals' backend, as for ClientCheckpoints.
 type CheckpointOptions struct {
 	// FromCatchUp binds Streams and Promise to this node on startup.
-	// It excludes caller-supplied evidence, clients and retention leases, and
+	// It excludes caller-supplied evidence and retention leases, and
 	// lets the node look for earlier data before every install (takeJournal).
 	FromCatchUp bool
 	Backend     closurestore.Backend
@@ -280,8 +281,8 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 
 // CheckpointCapturer captures for a snapshot barrier of the install
 // generation, whose gate the barrier holds: it always publishes a new
-// checkpoint. Without the producer, or beside clients, who have no gate, it is
-// nil.
+// checkpoint. Without the producer, or beside the clients' own one, which has
+// no gate, it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
 	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil
@@ -613,7 +614,7 @@ func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ck
 	if err != nil {
 		return nil, err
 	}
-	if e.state, err = cl.view.CheckpointState(ctx, cut.Cut); err != nil {
+	if e.state, err = e.settled(ctx, cl, cut.Cut); err != nil {
 		return nil, fmt.Errorf("normalnode: A's view at the cut: %w", err)
 	}
 	if !e.p.r.snapshot.held(e.hold) {
@@ -631,6 +632,25 @@ func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ck
 		out = append(out, stream)
 	}
 	return out, nil
+}
+
+// settled is the view's state at the cut. A client's read pins its version and holds a
+// handle for a moment, so it is waited for as long as the gate is held.
+func (e *checkpointEvidence) settled(ctx context.Context, cl *closure, cut record.SelectedRef) (logicalview.RecoveryState, error) {
+	for {
+		state, err := cl.view.CheckpointState(ctx, cut)
+		if err == nil && len(state.Handles) > 0 && e.p.r.roles.cfg.planner != nil {
+			err = errCutHandle
+		}
+		if !errors.Is(err, fsapi.Busy) || !e.p.r.snapshot.held(e.hold) {
+			return state, err
+		}
+		select {
+		case <-ctx.Done():
+			return state, err
+		case <-time.After(cutPoll):
+		}
+	}
 }
 
 // readCopy reads a copy's durable frames from its base to its end.
