@@ -67,12 +67,15 @@ func TestAnEmergencyLookThatHangsAfterD3IsAWait(t *testing.T) {
 	}
 	s.clock.onWait = func(n int) {
 		if n == 2 {
-			s.clock.round, s.hangs = 0, nil
-			close(h.free)
+			if h.begun.Load() != 1 {
+				t.Errorf("%d looks beside each other", h.begun.Load())
+			}
+			s.clock.round = 0
+			close(h.free) // from now on each look returns at once
 		}
 	}
-	if got := s.run(a); got != atD5 || h.begun.Load() != 1 {
-		t.Fatalf("%s after %d looks", got, h.begun.Load())
+	if got := s.run(a); got != atD5 || s.clock.waits < 2 {
+		t.Fatalf("%s after %d waits", got, s.clock.waits)
 	}
 }
 

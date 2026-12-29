@@ -359,6 +359,7 @@ func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
 				s.hangs(ctx)
+				return nil // it may be one that was left behind: it counts nowhere
 			}
 			if s.looks++; s.looks == s.atLook {
 				s.emergency = errors.New("a fork")
