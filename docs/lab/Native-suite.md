@@ -157,7 +157,7 @@ that fails does not end the window, but no part follows a failed `etcd` or `sess
 gives no answer. `fence-owed.sh` has the lock and what a run owes; the run kind is `native-suite`.
 Its tests on a fake lab: `tools/cloud/labtests.sh test_native_suite`.
 
-**Rehearsals of 2026-12-27.** Linux: all 8 parts held. FreeBSD VMs, emulated without KVM: @VM@
+**Rehearsals of 2026-12-29.** Linux: all 8 parts held. FreeBSD VMs, emulated without KVM: all 8 too.
 What they found: `replication-lag` said `converged` while a replica had never connected (repaired:
 it is listed as disconnected). Not shown by either: the lab's ZFS and ACPI, real disks and clocks,
 and any row.

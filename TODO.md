@@ -114,8 +114,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Branch `205-native-suite` (`b018fdff`) builds, about half works in rehearsal.
-- Next: After M1: finish the driver and rehearse on three FreeBSD VMs (`tools/cloud/vm.sh`). The last step is the lab.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)). Its 8 parts held on three FreeBSD VMs (`tools/cloud/native-suite.sh`). No row of the matrix is shown yet: the rows need client I/O over a restart, takeover and resync.
+- Next: The parts for the rows that `9d5`, `ad5` and `hb5` open. The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
 
