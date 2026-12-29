@@ -1,0 +1,330 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+func (h *heldNode) facts(n *Node) takeover.Facts {
+	h.t.Helper()
+	f, err := n.ownFacts(h.t.Context())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return f
+}
+
+func factNames(f takeover.Facts) (out []string) {
+	for _, b := range f.Blocks {
+		out = append(out, b.Name)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// noJournals is what a node of these tests always names: it has neither journals nor a checkpoint.
+var noJournals = []string{BlockNamelessEnd, BlockDiscovery}
+
+// A node says what it runs under, and after a step of a takeover that it was stopped by an attempt that it
+// names: that alone is no block, while a plan has it as one. A closed floor is one.
+func TestOwnFactsBeforeAndAfterTheSteps(t *testing.T) {
+	h, n := inRole(t, roleC)
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	f := h.facts(n)
+	if f.By != n.repl.local || f.Authority.Closure != h.auth.Closure || !f.Room || f.Registry != 1 || len(f.Answered) != 0 || len(f.Members) != 0 || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("%+v", f)
+	}
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+	if f = h.facts(n); !slices.Equal(f.Answered, []record.UUID{id(92)}) || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("after D3: %v %v", f.Answered, factNames(f))
+	}
+	if p, err := n.TakeoverPlan(t.Context(), admin.TakeoverPlanRequest{}, PlanOptions{}); err != nil || !slices.Contains(planNames(p.Blocks), BlockStopped) {
+		t.Fatalf("a plan: %+v %v", p.Blocks, err)
+	}
+}
+
+// gateAnswered is a node that answered D3 and has ended.
+func gateAnswered(t *testing.T) *heldNode {
+	t.Helper()
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway) // a node of these tests has steps only as long as it waits
+	n := h.start()
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.grants.say(nil)
+	return h
+}
+
+// The next launch is held by the answer alone, and that is no block either. After a promise it is one.
+func TestOwnFactsOfALaterLaunch(t *testing.T) {
+	h := gateAnswered(t)
+	n := h.start()
+	h.held(n, HeldGates, FloorComplete)
+	f := h.facts(n)
+	if !slices.Equal(f.Answered, []record.UUID{id(92)}) || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("a later launch: %v %+v", f.Answered, f.Blocks)
+	}
+	p, err := record.DecodeTransitionPromise(h.promise(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := n.Promises().Promise(t.Context(), h.auth, p, h.grants); err != nil || r.Outcome != promise.Accepted {
+		t.Fatal(r, err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n = h.start()
+	if f = h.facts(n); f.Epoch != 5 || f.Term != 5 || !slices.Contains(factNames(f), BlockNotInstalled) {
+		t.Fatalf("after a promise: %d %d %v", f.Epoch, f.Term, factNames(f))
+	}
+}
+
+// An answer that cannot be read is a block, and its attempt is in the list.
+func TestOwnFactsWithAnUnreadableAnswer(t *testing.T) {
+	h := gateAnswered(t)
+	if err := os.WriteFile(h.answerFile("s*"), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := h.facts(h.start())
+	if !slices.Contains(factNames(f), takeover.BlockAnswerUnread) || !slices.Contains(factNames(f), BlockNotInstalled) || !slices.Equal(f.Answered, []record.UUID{id(92)}) {
+		t.Fatalf("%v %+v", f.Answered, f.Blocks)
+	}
+}
+
+// Room is asked in the same look. Without an answer to that there is none, and it is said why.
+func TestOwnFactsRoom(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond, FrontEnd: true})
+	n := h.start()
+	for i := range maxSuccessorFiles {
+		if f := h.facts(n); !f.Room || !slices.Contains(factNames(f), BlockFrontEnd) {
+			t.Fatalf("%d files: %+v", i, f)
+		}
+		if err := os.WriteFile(n.takeover.successors.path(record.Hash{byte(i)}), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f := h.facts(n); f.Room || !slices.Contains(factNames(f), takeover.BlockRoom) {
+		t.Fatalf("%+v", f)
+	}
+	n.takeover.successors, n.takeover.noSuccessor = nil, errors.New("no name")
+	f := h.facts(n)
+	if f.Room || !slices.ContainsFunc(f.Blocks, func(l takeover.Line) bool { return l.Name == takeover.BlockRoom && l.Reason == "no name" }) {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// Only an emergency that is there is one. What a look came to otherwise is a wait, never a leave.
+func TestAnEmergencyLookThatFailedIsNoEmergency(t *testing.T) {
+	there := errors.New("there")
+	var says error
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond, Barred: func() error { return says }, IsEmergency: func(err error) bool { return errors.Is(err, there) }})
+	n := h.start()
+	for _, c := range []struct {
+		says  error
+		block string
+	}{{nil, ""}, {fmt.Errorf("x: %w", there), BlockEmergency}, {errors.New("slow"), takeover.BlockEmergencyUnknown}} {
+		says = c.says
+		err := n.TakeoverEmergency(t.Context())
+		if !errors.Is(err, says) || errors.Is(err, takeover.ErrEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) {
+			t.Errorf("%v: %v", says, err)
+		}
+		names := factNames(h.facts(n))
+		if slices.Contains(names, BlockEmergency) != (c.block == BlockEmergency) || slices.Contains(names, takeover.BlockEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) {
+			t.Errorf("%v: %v", says, names)
+		}
+	}
+	n.takeover.isEmergency, says = nil, there
+	if err := n.TakeoverEmergency(t.Context()); !errors.Is(err, takeover.ErrEmergencyUnknown) {
+		t.Errorf("nobody can tell: %v", err)
+	}
+	n.emergencyActive = true
+	if err := n.TakeoverEmergency(t.Context()); err == nil || errors.Is(err, takeover.ErrEmergencyUnknown) {
+		t.Errorf("one from the start: %v", err)
+	}
+}
+
+// Beside a disk that hangs the node says only that, in its time; it makes no second look, and the end of the
+// daemon ends the first one's time.
+func TestOwnFactsAtADiskThatHangs(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	sim, err := vfs.NewSimulator(vfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := make(chan struct{})
+	n.journal, n.takeover.looks.grace = &reviewT3Disk{Backend: sim, look: func(string) error { <-free; return nil }}, 20*time.Millisecond
+	ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer end()
+	f, err := n.ownFacts(ctx)
+	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs}) || f.Room || len(f.Members) != 0 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if _, err := n.ownFacts(t.Context()); !errors.Is(err, ErrPlanHangs) {
+		t.Fatal(err)
+	}
+	if m := n.tellFacts(t.Context(), record.Launch{Node: id(3), Incarnation: id(31)}); m.State != record.FactsBusy || m.By != n.repl.local {
+		t.Fatalf("%+v", m)
+	}
+	close(free)
+	if err := n.takeover.looks.end(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.ownFacts(t.Context()); err == nil || errors.Is(err, ErrPlanHangs) {
+		t.Fatalf("behind the end: %v", err)
+	}
+}
+
+// The end of the daemon ends a look that hears it, long before its own time.
+func TestTheEndOfADaemonEndsALookForFacts(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	begun, over := make(chan struct{}), make(chan struct{})
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
+	n.takeover.looks.endsWith(stop)
+	go func() {
+		defer close(over)
+		n.diskInTime(ctx, time.Minute, h.hash(), func() planDisk { close(begun); <-ctx.Done(); return planDisk{} })
+	}()
+	<-begun
+	since := time.Now()
+	if err := n.takeover.looks.end(since.Add(30 * time.Second)); err != nil || time.Since(since) > 20*time.Second {
+		t.Fatal(err)
+	}
+	<-over
+}
+
+// A checkpoint that was only not read in time is a wait, in a plan too: another look can find it whole.
+func TestACheckpointNotReadInTimeIsAWait(t *testing.T) {
+	f := planGood(t)
+	f.disk.checkpoint, f.disk.checkpointErr = nil, fmt.Errorf("the checkpoint store cannot be read: %w", context.DeadlineExceeded)
+	if got := planNames(f.blocks()); !slices.Equal(got, []string{BlockDiscovery}) {
+		t.Fatal(got)
+	}
+}
+
+// wire is another node of the registry that dials n, which serves its sessions.
+func wire(t *testing.T, h *heldNode, n *Node, node byte) func(context.Context, record.UUID) (participant.Ends, participant.Carrier, error) {
+	t.Helper()
+	registry, err := cluster.Load(t.Context(), h.cfg.Loader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := record.Launch{Node: id(node), Incarnation: id(77)}
+	peer, err := transport.New(transport.Config{Registry: registry, Identity: cluster.Identity{Cluster: id(1), Node: self.Node, Incarnation: self.Incarnation},
+		Local: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, node}), 0), Network: transport.TCP{}, Limits: h.cfg.Transport.Limits, MaxConnections: 4, Timeout: 30 * time.Second, Authorizer: noNormal{}, Normal: true, Takeover: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	return func(ctx context.Context, to record.UUID) (participant.Ends, participant.Carrier, error) {
+		at, err := n.Transport().Address()
+		if err != nil {
+			return participant.Ends{}, nil, err
+		}
+		s, err := peer.DialTakeover(ctx, to, at)
+		if err != nil {
+			return participant.Ends{}, nil, err
+		}
+		i := s.Info()
+		return participant.Ends{Cluster: id(1), Session: i.Session, Self: self, Peer: record.Launch{Node: i.Peer, Incarnation: i.Incarnation}}, s, nil
+	}
+}
+
+type noNormal struct{}
+
+func (noNormal) Check(cluster.Identity, transport.Frame, transport.Direction) error {
+	return errors.New("no authority")
+}
+func (noNormal) Advertise() ([]byte, error) { return nil, errors.New("no authority") }
+func (noNormal) Negotiate(cluster.Identity, record.UUID, []byte) error {
+	return errors.New("no authority")
+}
+
+// Over real sessions: a node of the authority gets the facts of the launch that serves, one that the
+// authority does not admit is refused, and a node that ends the session at the question is told as that.
+func TestAskingAnotherNodeForItsFacts(t *testing.T) {
+	h, _ := gatedNode(t)
+	members := h.cfg.Loader.(loader)
+	members.cfg.Nodes = append(members.cfg.Nodes, cluster.Node{ID: id(5), Admission: cluster.Admitted, Addresses: []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 5})}})
+	h.cfg.Loader = members
+	h.cfg.Transport.Takeover = true
+	h.cfg.Transport.Limits.Message, h.cfg.Transport.Limits.Bytes = 1<<20, 4<<20
+	n := h.start()
+	ctx, end := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- n.ServeTakeovers(ctx, slog.New(slog.DiscardHandler), TakeoverHooks{}) }()
+	ask := func(node byte) (takeover.Facts, error) {
+		return takeover.Question{ID: id(70), Node: id(2), Authority: record.Hash{1}, Closure: id(12), Dial: wire(t, h, n, node)}.Facts(t.Context())
+	}
+	f, err := ask(3)
+	if err != nil || f.By != n.repl.local || f.Registry != 1 || f.Authority.Closure != h.auth.Closure || !slices.Contains(factNames(f), BlockNotInstalled) {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if _, err := ask(5); err == nil || !strings.Contains(err.Error(), "does not take this one for a node of its authority") {
+		t.Fatalf("a node outside of the authority: %v", err)
+	}
+	end()
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
+	go func() { // as a build that does not know the question
+		if s, err := n.Transport().AcceptTakeover(t.Context()); err == nil {
+			_, _ = s.Receive(t.Context())
+			_ = s.Close()
+		}
+	}()
+	if _, err := ask(3); err == nil || !strings.Contains(err.Error(), "ended the session at the question") {
+		t.Fatalf("an earlier build: %v", err)
+	}
+}
+
+// TakeoverFacts is what a controller gets: this node without a session, every other one by the question.
+func TestTakeoverFactsOfBothNodes(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	away := errors.New("away")
+	var dialled record.UUID
+	facts := n.TakeoverFacts(TakeoverRoute{NewID: func() (record.UUID, error) { return id(70), nil }, Dial: func(_ context.Context, to record.UUID) (participant.Ends, participant.Carrier, error) {
+		dialled = to
+		return participant.Ends{}, nil, away
+	}})
+	if f, err := facts(t.Context(), id(2)); err != nil || f.By != n.repl.local || dialled.Valid() {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if _, err := facts(t.Context(), id(4)); !errors.Is(err, away) || dialled != id(4) {
+		t.Fatal(err)
+	}
+	if _, err := (&Node{}).TakeoverFacts(TakeoverRoute{})(t.Context(), id(2)); !errors.Is(err, ErrNoTakeover) {
+		t.Fatal(err)
+	}
+}
+

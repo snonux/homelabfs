@@ -30,6 +30,7 @@ type planLooks struct {
 	since time.Time
 	done  chan struct{} // closed at the end of the last look, nil before the first
 	ended bool
+	stop  context.CancelFunc // of the last look for facts: nobody else ends its context with the daemon
 }
 
 // begin runs look by itself, unless an earlier one still runs. The value comes only from this look.
@@ -56,12 +57,24 @@ func (p *planLooks) begin(look func() planDisk) (<-chan planDisk, error) {
 	return out, nil
 }
 
+// endsWith has stop called at the end of the daemon.
+func (p *planLooks) endsWith(stop context.CancelFunc) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stop = stop; p.ended {
+		stop()
+	}
+}
+
 // end lets no look begin any more, and waits for the one that runs until then at the latest. Its
 // context has to be over.
 func (p *planLooks) end(then time.Time) error {
 	p.mu.Lock()
 	p.ended = true
 	done, since := p.done, p.since
+	if p.stop != nil {
+		p.stop()
+	}
 	p.mu.Unlock()
 	if done == nil {
 		return nil
@@ -84,15 +97,19 @@ func (p *planLooks) end(then time.Time) error {
 // planDiskInTime is planDisk, or what the RAM knows and planDisk.hangs. It returns planGrace
 // behind ctx at the latest.
 func (n *Node) planDiskInTime(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	p := &n.takeover.looks
-	out, err := p.begin(func() planDisk { return n.planDisk(ctx, a, hash) })
+	return n.diskInTime(ctx, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDisk(ctx, a, hash) })
+}
+
+func (n *Node) diskInTime(ctx context.Context, grace time.Duration, hash record.Hash, look func() planDisk) planDisk {
+	out, err := n.takeover.looks.begin(look)
+	busy := err != nil
 	if err == nil {
 		select {
 		case d := <-out:
 			return d
 		case <-ctx.Done():
 		}
-		t := time.NewTimer(cmp.Or(p.grace, planGrace))
+		t := time.NewTimer(grace)
 		defer t.Stop()
 		select {
 		case d := <-out:
@@ -102,6 +119,6 @@ func (n *Node) planDiskInTime(ctx context.Context, a record.NormalAuthority, has
 		}
 	}
 	d := n.planMemory(hash)
-	d.hangs, d.unknown, d.checkpointErr = err, err, err
+	d.hangs, d.unknown, d.checkpointErr, d.busy = err, err, err, busy
 	return d
 }

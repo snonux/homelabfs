@@ -1,0 +1,215 @@
+package normalnode
+
+// What this node says for D1 and D5 of a takeover (task ad5, T9, slice 9c;
+// docs/spec/Takeover/13-building-the-messages.md, "9c. What a node says"): the facts of a plan, without etcd
+// and without what only the operator or another node knows. It reads and changes nothing. No daemon has a
+// controller yet, so nobody asks.
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+)
+
+// TakeoverRoute is how a controller at this node asks another one: takeover.Question has the rest.
+type TakeoverRoute struct {
+	Dial  func(context.Context, record.UUID) (participant.Ends, participant.Carrier, error)
+	NewID func() (record.UUID, error)
+}
+
+// TakeoverFacts is takeover.Config.Facts at this node. It answers for itself and asks every other node.
+func (n *Node) TakeoverFacts(r TakeoverRoute) func(context.Context, record.UUID) (takeover.Facts, error) {
+	return func(ctx context.Context, node record.UUID) (takeover.Facts, error) {
+		switch {
+		case n.takeover == nil:
+			return takeover.Facts{}, ErrNoTakeover
+		case node == n.lifetime.Identity().Node:
+			return n.ownFacts(ctx)
+		}
+		a, hash, ok := n.takeoverAuthority()
+		if !ok {
+			return takeover.Facts{}, errors.New("normalnode: this node knows no authority to ask about")
+		}
+		id, err := r.NewID()
+		if err != nil {
+			return takeover.Facts{}, err
+		}
+		return takeover.Question{ID: id, Node: node, Authority: hash, Closure: a.Closure, Dial: r.Dial}.Facts(ctx)
+	}
+}
+
+// TakeoverEmergency is takeover.Config.Emergency at this node: nil in normal mode, an
+// ErrEmergencyUnknown if the look failed, and any other error for an emergency that is there.
+func (n *Node) TakeoverEmergency(context.Context) error {
+	err := n.barred()
+	if err == nil || n.isEmergency(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", takeover.ErrEmergencyUnknown, err)
+}
+
+func (n *Node) isEmergency(err error) bool {
+	return errors.Is(err, ErrEmergencyActive) || n.takeover != nil && n.takeover.isEmergency != nil && n.takeover.isEmergency(err)
+}
+
+// takeoverAuthority is the authority that is installed, or else the one of this node's file.
+func (n *Node) takeoverAuthority() (record.NormalAuthority, record.Hash, bool) {
+	if a, hash, _, ok := n.repl.installedAt(); ok {
+		return a, hash, true
+	}
+	return n.triedAuthority()
+}
+
+// tellFacts answers the question of another node. The transport knows it for a node of the registry; one that
+// the authority here does not admit learns nothing but that.
+func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.TakeoverFacts {
+	id := n.lifetime.Identity()
+	by, none := record.Launch{Node: id.Node, Incarnation: id.Incarnation}, record.UUID{}
+	if a, _, ok := n.takeoverAuthority(); ok && !slices.Contains(a.Admitted, asker.Node) {
+		return record.TakeoverFacts{State: record.FactsRefused, By: by}
+	}
+	f, err := n.ownFacts(ctx)
+	switch {
+	case errors.Is(err, ErrPlanHangs):
+		return record.TakeoverFacts{State: record.FactsBusy, By: by}
+	case err != nil:
+		return takeover.NotSaid(none, by, err)
+	}
+	return f.Message(none) // the session puts the ID of the question in
+}
+
+// ownFacts is one look at this node. It ends with ctx, also beside a disk that hangs. An error says nothing of
+// the node; ErrPlanHangs is another look that still runs.
+func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
+	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
+	out := takeover.Facts{By: f.self, Registry: f.registry}
+	var l planLines
+	if f.known {
+		out.Authority = f.authority
+		if f.disk = n.factsDisk(ctx, f.authority, f.hash); f.disk.busy {
+			return takeover.Facts{}, f.disk.hangs
+		}
+		if err := context.Cause(ctx); err != nil {
+			return takeover.Facts{}, err
+		}
+		out.Room = f.disk.hangs == nil && f.disk.room == nil
+		if f.disk.hangs == nil && f.disk.all() {
+			out.Members = transition.Discover(f.disk.discovery(f.authority)).Members
+		}
+		out.Epoch, out.Term = n.factsFloor(&l, f.authority)
+		f.factsOfDisk(&l)
+	}
+	// After the gates of planNode: an attempt that stopped them meanwhile is in the list and no block.
+	out.Answered = n.factsAnswered(&l)
+	n.factsOfNode(&l, f)
+	for _, b := range l {
+		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
+	}
+	return out, nil
+}
+
+// factsDisk is planDisk and the room for a successor, in the time that ctx has left: the answer has to leave
+// before its end.
+func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
+	left := planReads + planGrace
+	if end, ok := ctx.Deadline(); ok {
+		left = time.Until(end)
+	}
+	grace := min(cmp.Or(n.takeover.looks.grace, planGrace), left/4)
+	ctx, stop := context.WithTimeout(ctx, left-grace-left/20)
+	defer stop()
+	n.takeover.looks.endsWith(stop)
+	return n.diskInTime(ctx, grace, hash, func() planDisk {
+		room := n.takeover.noSuccessor
+		if room == nil {
+			room = n.takeover.successors.Room()
+		}
+		d := n.planDisk(ctx, a, hash)
+		d.room = room
+		return d
+	})
+}
+
+// factsOfNode are the blocks of nodeBlocks, but that a takeover stopped the node is none: its attempts are in
+// the list of the answered ones, and a later one goes on from there. A closed floor stays a block.
+func (n *Node) factsOfNode(l *planLines, f planFacts) {
+	if h := f.held; h != nil && byAttempt(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !byAttempt(a.Reason) }) {
+		f.held, f.installed = nil, true
+	}
+	if s := f.stopped; s != nil && byAttempt(s.Reason) {
+		f.stopped = nil
+	}
+	if err := f.barred; err != nil && !n.isEmergency(err) {
+		f.barred = nil
+		l.add(takeover.BlockEmergencyUnknown, "see to the emergency registry of this node", "this node cannot say whether there is an emergency: %v", err)
+	}
+	if err := n.takeover.answers.Held(f.hash); errors.Is(err, participant.ErrFailed) {
+		l.add(BlockStopped, needsOf(HeldStoreFailed, "", roleOf(f.authority, f.self.Node), err), "this launch answers no step any more: %v", err)
+	}
+	f.nodeBlocks(l)
+}
+
+func byAttempt(reason string) bool { return reason == HeldGates || reason == HeldUnanswered }
+
+// factsOfDisk are the blocks of diskBlocks. Of a disk that hangs only that is said: it can pass, and what a
+// plan concludes from an unknown checkpoint would end an attempt.
+func (f planFacts) factsOfDisk(l *planLines) {
+	if err := f.disk.hangs; err != nil {
+		l.add(BlockDiskHangs, "see to the disk of this node", "nothing on the disk of this node is known: %v", err)
+		return
+	}
+	f.diskBlocks(l)
+	if err := f.disk.room; err != nil {
+		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
+	}
+}
+
+// factsFloor is the highest promise or grant that this node keeps for the volumes of a. One that is not
+// complete can be lower than what etcd gave out.
+func (n *Node) factsFloor(l *planLines, a record.NormalAuthority) (epoch, term uint64) {
+	for _, v := range a.Volumes {
+		lineage, state := n.floorOf(a, v)
+		f, err := n.promises.Floor(lineage)
+		if e, t := f.Effective(); e > epoch || e == epoch && t > term {
+			epoch, term = e, t
+		}
+		switch {
+		case err != nil:
+			l.add(BlockStopped, "a person: see to the promise store of this node", "its promises cannot be used: %v", err)
+		case state == FloorRefused: // and by what
+			l.add(BlockStopped, "a person: see to the promise store of this node", "its promises cannot be used: %v", n.promises.Shut(a))
+		case state != FloorComplete:
+			l.add(BlockDiscovery, "etcd must answer this node", "the promise floor of volume %s is not complete: %s", v.Volume, state)
+		}
+	}
+	return epoch, term
+}
+
+// factsAnswered is every attempt that this node answered, and each for which this launch stopped its gates and
+// kept no answer: that one had shown its right as well, and what it stopped is no block. An answer that cannot
+// be read can be of an attempt that etcd has lost.
+func (n *Node) factsAnswered(l *planLines) []record.UUID {
+	var out []record.UUID
+	unread, first := 0, participant.Trace{}
+	for _, t := range n.takeover.answers.Traces() {
+		if out = append(out, t.Attempt); t.Unread == nil {
+			continue
+		}
+		if unread++; unread == 1 {
+			first = t
+		}
+	}
+	if unread > 0 {
+		l.add(takeover.BlockAnswerUnread, needsOf(HeldAnswer, "", "", first.Unread), "%d stored answers cannot be read, the first of attempt %s: %v", unread, first.Attempt, first.Unread)
+	}
+	return out
+}

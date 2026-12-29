@@ -48,6 +48,8 @@ type planStream struct {
 // planDisk is what was read. unknown is why there may be more streams than these.
 type planDisk struct {
 	hangs         error // nothing was read, as the disk does not return
+	busy          bool  // or as another look still runs: this one did not begin
+	room          error // why there is no room for a successor; only a look for facts asks
 	unknown       error
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names

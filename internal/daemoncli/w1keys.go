@@ -31,6 +31,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/emergency/gate"
 	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -162,6 +163,11 @@ func checkPrivateKeyFile(name string) error {
 	return nil
 }
 
+// isEmergency tells an emergency that is there from a look at it that failed.
+func isEmergency(err error) bool {
+	return errors.Is(err, hostreg.ErrEmergency) || errors.Is(err, gate.ErrInEmergency)
+}
+
 // serveReplication is the serve path's replication wiring. With every W1
 // key absent it is what replication-serve built before task 155: Enabled,
 // the authority file, the role state and a carrier, and nothing else.
@@ -177,8 +183,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
 	if c.AllOriginTakeover {
-		attempts, _ := grants.(participant.Attempts)                 // the client of the grants
-		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts} // T6
+		attempts, _ := grants.(participant.Attempts)                                                                      // the client of the grants
+		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, FrontEnd: hasLabNFSKey(c)} // T6, T9
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
