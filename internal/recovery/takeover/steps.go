@@ -60,6 +60,9 @@ func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []trans
 	switch r.Step.Code {
 	case codeD1, codeD5:
 		f, err := d.a.c.cfg.Facts(ctx, d.a.c.self().Node)
+		if errors.Is(err, ErrLookRuns) {
+			return false, &passing{reasonOtherLook, err}
+		}
 		if err != nil {
 			return false, &passing{"discovery", err}
 		}
@@ -87,7 +90,9 @@ func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []trans
 		if err != nil {
 			return false, err
 		}
-		now = answerEvidence(p.Stored)
+		if now, err = answerEvidence(p.Stored); err != nil {
+			return false, err
+		}
 	}
 	return slices.EqualFunc(transition.SortEvidence(now), transition.SortEvidence(ev), func(x, y transition.Evidence) bool {
 		return x.Class == y.Class && x.Digest == y.Digest && bytes.Equal(x.Locator, y.Locator)
@@ -103,6 +108,7 @@ func (a *Attempt) stop(ctx context.Context, action participant.AskAction, proble
 	if err := a.end(ctx, action, problem); err != nil {
 		return transition.Outcome{}, err
 	}
+	a.over.Detail = a.detail
 	if a.over.Superseded {
 		return transition.Outcome{Superseded: true}, nil
 	}
@@ -112,6 +118,7 @@ func (a *Attempt) stop(ctx context.Context, action participant.AskAction, proble
 // against is what the lines of a look mean for an attempt that has begun.
 func (a *Attempt) against(ctx context.Context, l lines) (transition.Outcome, error) {
 	h, reason := l.hold()
+	a.detail = l.text()
 	if h == transition.Waiting {
 		return transition.Outcome{Hold: h, Reason: reasonText(reason)}, nil
 	}
@@ -132,11 +139,15 @@ func (a *Attempt) noEmergency(ctx context.Context) (out transition.Outcome, ok b
 // discover is D1: the look again, now for the attempt, and what it found into the log.
 func (a *Attempt) discover(ctx context.Context) (transition.Outcome, error) {
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
+	a.launches = Distinct(append(a.launches, s.told...))
 	if err != nil {
 		return transition.Outcome{}, err
 	}
 	if len(l) > 0 {
 		return a.against(ctx, l)
+	}
+	if s.pair != a.pair { // the attempt log has to name the pair, for when the log of the asks is moved away
+		return a.stop(ctx, participant.AskSuperseded, "changed:pair")
 	}
 	if asked, ok, err := a.c.asked(a.id); err != nil {
 		return transition.Outcome{}, err
@@ -348,6 +359,7 @@ func (a *Attempt) recheck(ctx context.Context) (transition.Outcome, error) {
 		return out, err
 	}
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
+	a.launches = Distinct(append(a.launches, s.told...))
 	if err != nil {
 		return transition.Outcome{}, err
 	}

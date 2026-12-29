@@ -116,10 +116,14 @@ func (a *Authorizer) Mode() Mode { return a.state.Load().mode }
 // Barred tells why this node takes no part in normal work now, or nil in normal mode: for what
 // comes with no frame that Check sees. It never waits.
 func (a *Authorizer) Barred() error {
-	if mode := a.Mode(); mode != NormalMode {
+	switch mode := a.Mode(); mode {
+	case NormalMode:
+		return nil
+	case EmergencyMode:
+		return fmt.Errorf("%w: the gate is in mode %s: %w", ErrDenied, mode, ErrInEmergency)
+	default:
 		return fmt.Errorf("%w: the gate is in mode %s", ErrDenied, mode)
 	}
-	return nil
 }
 
 // Install replaces the policy and then closes established sessions. A

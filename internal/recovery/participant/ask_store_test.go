@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"maps"
 	"slices"
 	"strings"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -72,9 +74,21 @@ func askLife(t testing.TB) []func(context.Context, *AskStore) error {
 		sync(gate, AskNote{Action: AskAnswered, Response: gateResponse(t, gate)}),
 		prepare(own),
 		sync(own, AskNote{Action: AskExclude}),
+		func(ctx context.Context, s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) },
 		prepare(rights),
+		func(ctx context.Context, s *AskStore) error {
+			return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.OriginChoice))
+		},
+		func(ctx context.Context, s *AskStore) error {
+			return s.StoreClosed(ctx, id(9), closedBy(rights, 1, fence.OriginChoice))
+		},
 		sync(rights, AskNote{Action: AskSuperseded, Problem: "NEVER(registry-revision)", Floor: RevisionFloor{Node: id(nodeC), Revision: 37}}),
 	}
+}
+
+// closedBy is the close of one right of the launch that is asked, as a Closer gives it.
+func closedBy(r Request, n int, kind fence.Kind) fence.Completion {
+	return fence.Completion{Domain: fence.Key{Kind: kind, Launch: r.To, Predecessor: r.Closes[n].Predecessor}, Promise: r.Closes[n].Promise, Method: fence.Cooperative, Frontier: 3, Ordinal: 1}
 }
 
 // askSays is all that a log tells, but for the time of the end.
@@ -99,6 +113,10 @@ func askSays(t testing.TB, s *AskStore) string {
 			fmt.Fprintf(&b, "%d %d %x %d %x %v %v\n", step, node, p.Request.digest(), p.FirstNotYet.UnixNano(), p.Stored.Answer, p.Gone, err)
 		}
 	}
+	promises, err := s.Promises(id(9))
+	fmt.Fprintf(&b, "%x %v\n", promises, err)
+	closed, err := s.Closed(id(9))
+	fmt.Fprintf(&b, "%x %v\n", closed, err)
 	floor, err := s.Highest(t.Context(), []record.UUID{id(0x30)})
 	fmt.Fprintf(&b, "%+v %v", floor, err)
 	return b.String()
@@ -314,12 +332,11 @@ func TestAskStoreRefuses(t *testing.T) {
 		f(&r)
 		return r
 	}
-	promise := func(epoch uint64, more func(*record.TransitionPromise)) []byte {
-		p, err := record.DecodeTransitionPromise(rights.Closes[0].Promise)
+	promise := func(n int, more func(*record.TransitionPromise)) []byte {
+		p, err := record.DecodeTransitionPromise(rights.Closes[n].Promise)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.Epoch, p.Term = epoch, epoch
 		more(&p)
 		b, err := record.EncodeTransitionPromise(p)
 		if err != nil {
@@ -330,8 +347,13 @@ func TestAskStoreRefuses(t *testing.T) {
 	one := func(b []byte) Request {
 		return edit(rights, func(r *Request) { r.Closes = r.Closes[:1]; r.Closes[0].Promise = b })
 	}
-	none := func(*record.TransitionPromise) {}
+	both := func(more func(*record.TransitionPromise)) []Close {
+		return edit(rights, func(r *Request) { r.Closes[0].Promise, r.Closes[1].Promise = promise(0, more), promise(1, more) }).Closes
+	}
 	answered := AskNote{Action: AskAnswered, Response: gateResponse(t, gate)}
+	later := edit(rights, func(r *Request) {
+		r.Closes[0].Promise = promise(0, func(p *record.TransitionPromise) { p.Exclusions[0].Sequence++ })
+	}).Closes
 	other := edit(gate, func(r *Request) { r.To.Incarnation = id(life2) })
 	conflict := gateResponse(t, gate)
 	conflict.By = launch(nodeC, life2)
@@ -368,9 +390,11 @@ func TestAskStoreRefuses(t *testing.T) {
 		"no closure": {2, func(s *AskStore) error {
 			return s.Prepare(ctx, edit(gate, func(r *Request) { r.Closure = record.UUID{} }))
 		}, ErrInvalid},
-		"other counters": {2, func(s *AskStore) error { return s.Prepare(ctx, one(promise(3, none))) }, ErrInvalid},
+		"other counters": {2, func(s *AskStore) error {
+			return s.StorePromises(ctx, id(9), both(func(p *record.TransitionPromise) { p.Term = 3 }))
+		}, ErrInvalid},
 		"another registry revision": {2, func(s *AskStore) error {
-			return s.Prepare(ctx, one(promise(2, func(p *record.TransitionPromise) { p.RegistryRevision = 2 })))
+			return s.StorePromises(ctx, id(9), both(func(p *record.TransitionPromise) { p.RegistryRevision = 2 }))
 		}, ErrInvalid},
 		"other bytes under a key": {3, func(s *AskStore) error { return s.Prepare(ctx, other) }, ErrOtherRequest},
 		"an answer to another ask": {3, func(s *AskStore) error {
@@ -393,15 +417,29 @@ func TestAskStoreRefuses(t *testing.T) {
 		"a second answer":      {5, func(s *AskStore) error { return s.Sync(ctx, gate.Key, answered) }, ErrInvalid},
 		"gone after an answer": {5, func(s *AskStore) error { return s.Sync(ctx, gate.Key, AskNote{Action: AskExclude}) }, ErrInvalid},
 		"an answer after gone": {7, func(s *AskStore) error { return s.Sync(ctx, key(9, StepGate, nodeB), AskNote{Action: AskAnswered}) }, ErrInvalid},
-		"a second promise": {8, func(s *AskStore) error {
-			r := one(promise(2, func(p *record.TransitionPromise) { p.Exclusions[0].Sequence++ }))
+		"a second promise": {9, func(s *AskStore) error {
+			r := one(promise(0, func(p *record.TransitionPromise) { p.Exclusions[0].Sequence++ }))
 			r.Key.Code = StepPromise
 			return s.Prepare(ctx, r)
 		}, ErrInvalid},
-		"an ask after the end": {9, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
-		"a load after the end": {9, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
-		"a second end":         {9, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
-		"an end that is none":  {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
+		"an ask before its promise is stored": {7, func(s *AskStore) error { return s.Prepare(ctx, rights) }, ErrInvalid},
+		"other promises":                      {8, func(s *AskStore) error { return s.StorePromises(ctx, id(9), later) }, ErrOtherRequest},
+		"promises before D2":                  {1, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrInvalid},
+		"no promises":                         {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), nil) }, ErrInvalid},
+		"a promise for one predecessor only":  {7, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes[:1]) }, ErrInvalid},
+		"promises of another attempt":         {0, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrNoAsk},
+		"promises after the end":              {12, func(s *AskStore) error { return s.StorePromises(ctx, id(9), rights.Closes) }, ErrAttemptOver},
+		"a close for another promise": {9, func(s *AskStore) error {
+			c := closedBy(rights, 0, fence.OriginChoice)
+			c.Promise = later[0].Promise
+			return s.StoreClosed(ctx, id(9), c)
+		}, ErrInvalid},
+		"a close before the promise": {7, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.OriginChoice)) }, ErrInvalid},
+		"a close after the end":      {12, func(s *AskStore) error { return s.StoreClosed(ctx, id(9), closedBy(rights, 0, fence.PartnerMemory)) }, ErrAttemptOver},
+		"an ask after the end":       {12, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrAttemptOver},
+		"a load after the end":       {12, func(s *AskStore) error { _, err := s.Load(ctx, gate.Key); return err }, ErrAttemptOver},
+		"a second end":               {12, func(s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "x") }, ErrAttemptOver},
+		"an end that is none":        {2, func(s *AskStore) error { return s.End(ctx, id(9), AskAnswered, "x") }, ErrInvalid},
 	} {
 		disk := newDisk(t, 1, vfs.Lose)
 		s := openAsks(t, disk, controller)
@@ -425,7 +463,7 @@ func TestAskStoreRefuses(t *testing.T) {
 func TestAskStoreTakesARepeat(t *testing.T) {
 	disk, life := newDisk(t, 1, vfs.Lose), askLife(t)
 	s := openAsks(t, disk, controller)
-	for i, call := range life[:8] {
+	for i, call := range life[:11] {
 		if err := call(t.Context(), s); err != nil {
 			t.Fatal(i, err)
 		}
@@ -621,13 +659,21 @@ func TestAskRecordBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	promises, err := encodeAsk(askRecord{Cluster: cluster, Attempt: id(9), Ordinal: 8, Previous: record.Hash{1}, Kind: askPromises, Promises: rightsRequest(t).Closes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := encodeAsk(askRecord{Cluster: cluster, Attempt: id(9), Ordinal: 8, Previous: record.Hash{1}, Kind: askClosed, Closed: closedBy(rightsRequest(t), 0, fence.OriginChoice)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "4846534e41534b00" + "00010000" + "00000000"
 	if got := hex.EncodeToString(b[:16]); got != want {
 		t.Fatal(got)
 	}
-	for i, x := range [][]byte{first, b} {
+	for i, x := range [][]byte{first, b, promises, closed} {
 		sum := sha256.Sum256(x)
-		if got := hex.EncodeToString(sum[:8]); got != []string{"da01087c76996fa6", "ba784b5001f65fed"}[i] {
+		if got := hex.EncodeToString(sum[:8]); got != []string{"da01087c76996fa6", "ba784b5001f65fed", "f5c3248f9edb4192", "9fa17bec31479f6f"}[i] {
 			t.Errorf("%d: %s, %d bytes", i, got, len(x))
 		}
 		again, err := decodeAsk(x)
@@ -636,6 +682,129 @@ func TestAskRecordBytes(t *testing.T) {
 		}
 		if y, err := encodeAsk(again); err != nil || !bytes.Equal(x, y) {
 			t.Fatal(err)
+		}
+	}
+}
+
+// Damage names the one directory that a person moves away. While it is there neither Reconcile nor Reopen takes the log;
+// after that only Reopen does, and it forgets that attempt alone, also what of it never got to the disk.
+func TestAskStoreReopenForgetsWhatWasMoved(t *testing.T) {
+	ctx := t.Context()
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openAsks(t, disk, controller)
+	if err := s.Found(ctx, id(8), foundHere(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range askLife(t)[:3] {
+		if err := call(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := s.attemptDir(id(9))
+	if err := disk.Simulator.Unlink(ctx, dir+"/"+askName(2)); err != nil {
+		t.Fatal(err)
+	}
+	disk.set(func(int, string, string) error { return errors.New("no space") })
+	if err := s.Sync(ctx, key(9, StepGate, nodeC), AskNote{Action: AskExclude}); err == nil {
+		t.Fatal("it was written")
+	}
+	disk.set(nil)
+	bad := new(Damaged)
+	reopen := func(ctx context.Context) error {
+		forgot, err := s.Reopen(ctx)
+		if len(forgot) != 0 {
+			t.Errorf("it forgot %v, which is there", forgot)
+		}
+		return err
+	}
+	for _, read := range []func(context.Context) error{s.Reconcile, reopen} {
+		if err := read(ctx); !errors.As(err, &bad) || bad.Path != dir || !errors.Is(err, ErrCorrupt) {
+			t.Fatal(err)
+		}
+	}
+	if err := disk.Simulator.Rename(ctx, dir, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reconcile(ctx); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("a record is gone, and nobody said so: %v", err)
+	}
+	if forgot, err := s.Reopen(ctx); err != nil || !slices.Equal(forgot, []record.UUID{id(9)}) {
+		t.Fatal(forgot, err)
+	}
+	if all, err := s.Attempts(); err != nil || len(all) != 1 || all[0].Attempt != id(8) {
+		t.Fatalf("%+v, %v", all, err)
+	}
+	_ = s.Close()
+	if all, err := openAsks(t, disk, controller).Attempts(); err != nil || len(all) != 1 {
+		t.Fatalf("%+v, %v", all, err)
+	}
+}
+
+// A file or a directory that is no attempt is named itself.
+func TestAskStoreNamesWhatDoesNotBelongThere(t *testing.T) {
+	for _, name := range []string{AskDirectory + "/" + cluster.String() + "/notes", AskDirectory + "/" + id(77).String() + "/x"} {
+		disk := newDisk(t, 1, vfs.Lose)
+		plant(t, disk.Simulator, name, []byte("x"))
+		_, err := OpenAskStore(t.Context(), disk, cluster, controller)
+		if bad := new(Damaged); !errors.As(err, &bad) || !strings.HasPrefix(name, bad.Path) || bad.Path == AskDirectory {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// filesOf is one directory of the disk.
+func filesOf(t *testing.T, disk *faultFS, dir string) map[string][]byte {
+	t.Helper()
+	entries, err := tree{disk}.list(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, e := range entries {
+		raw, damage, err := tree{disk}.read(t.Context(), dir+"/"+e.Name, e.Info, maxAskBytes)
+		if err := errors.Join(damage, err); err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name] = raw
+	}
+	return out
+}
+
+// Whoever only reads the files sees the same damage as a load: a lost record, one of another place, and one that changed.
+func TestCheckDirSeesDamage(t *testing.T) {
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openAsks(t, disk, controller)
+	for _, call := range askLife(t) {
+		if err := call(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := start(t, disk, launch(nodeC, life1))
+	ask := requestTo(t, StepGate, launch(nodeC, life1))
+	if _, err := d.node.Handle(t.Context(), ask); err != nil {
+		t.Fatal(err)
+	}
+	answers := Directory + "/" + cluster.String() + "/" + ask.Key.Attempt.String()
+	for dir, file := range map[string]string{s.attemptDir(id(9)): askName(2), answers: fileName(StepGate)} {
+		files := filesOf(t, disk, dir)
+		files[file+tmpSuffix] = []byte("half of")
+		if err := CheckDir(dir, files); err != nil || len(files) < 2 {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		for what, change := range map[string]func(map[string][]byte) string{
+			"another attempt": func(map[string][]byte) string { return dir[:len(dir)-36] + id(77).String() },
+			"another cluster": func(map[string][]byte) string { return dir[:len(dir)-73] + id(77).String() + dir[len(dir)-37:] },
+			"no directory":    func(map[string][]byte) string { return dir[:len(dir)-37] },
+			"a byte":          func(f map[string][]byte) string { f[file] = slices.Clone(f[file]); f[file][40] ^= 1; return dir },
+			"a foreign name":  func(f map[string][]byte) string { f["x"] = nil; return dir },
+		} {
+			f := maps.Clone(files)
+			if err := CheckDir(change(f), f); err == nil {
+				t.Errorf("%s: %s", dir, what)
+			}
+		}
+		if delete(files, file); (CheckDir(dir, files) == nil) != (dir == answers) {
+			t.Errorf("%s: one is gone", dir)
 		}
 	}
 }

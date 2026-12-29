@@ -3,6 +3,7 @@ package fence
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -111,7 +112,9 @@ type entry struct {
 }
 
 // Closer is the controller side of the per-domain close for one attempt.
-// It is safe for concurrent use.
+// It is safe for concurrent use. Once a participant answered that the attempt
+// must rediscover or is in conflict, the attempt is over: the Closer then takes
+// no answer, no exclusion and no request any more, and is never complete.
 type Closer struct {
 	mu         sync.Mutex
 	transition record.UUID
@@ -122,6 +125,7 @@ type Closer struct {
 	verifier   Verifier
 	records    []Completion
 	failed     error
+	ended      error // ErrRediscover or ErrQuarantine
 }
 
 // NewCloser validates the inventory: promises share Transition, Epoch, Term
@@ -165,6 +169,9 @@ func NewCloser(cfg CloserConfig) (*Closer, error) {
 func (c *Closer) Request(k Key) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.overLocked(); err != nil {
+		return err
+	}
 	e, err := c.entryLocked(k)
 	if err != nil {
 		return err
@@ -196,8 +203,8 @@ func (c *Closer) Unknown(k Key, reason string) error {
 func (c *Closer) Reply(ctx context.Context, r Reply) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.failed != nil {
-		return c.failed
+	if err := c.overLocked(); err != nil {
+		return err
 	}
 	e, ok := c.domains[r.Domain]
 	if !ok {
@@ -206,11 +213,14 @@ func (c *Closer) Reply(ctx context.Context, r Reply) error {
 	switch r.Answer {
 	case AnswerClosed:
 	case AnswerSuperseded:
-		return fmt.Errorf("%w: %s floor (%d,%d)", ErrRediscover, r.Domain, r.Epoch, r.Term)
+		c.ended = fmt.Errorf("%w: %s floor (%d,%d)", ErrRediscover, r.Domain, r.Epoch, r.Term)
+		return c.ended
 	case AnswerLowRevision:
-		return fmt.Errorf("%w: %s refused the registry revision for good, floor (%d,%d)", ErrRediscover, r.Domain, r.Epoch, r.Term)
+		c.ended = fmt.Errorf("%w: %s refused the registry revision for good, floor (%d,%d)", ErrRediscover, r.Domain, r.Epoch, r.Term)
+		return c.ended
 	case AnswerConflict:
-		return fmt.Errorf("%w: %s", ErrQuarantine, r.Domain)
+		c.ended = fmt.Errorf("%w: %s", ErrQuarantine, r.Domain)
+		return c.ended
 	case AnswerRefused:
 		return fmt.Errorf("%w: %s refused", ErrG08, r.Domain)
 	default:
@@ -234,8 +244,8 @@ func (c *Closer) Reply(ctx context.Context, r Reply) error {
 func (c *Closer) Fence(ctx context.Context, a Attestation) ([]Key, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.failed != nil {
-		return nil, c.failed
+	if err := c.overLocked(); err != nil {
+		return nil, err
 	}
 	if err := c.verifier.Verify(a); err != nil {
 		return nil, fmt.Errorf("%w: attestation: %v", ErrNotPositive, err)
@@ -265,6 +275,14 @@ func (c *Closer) completeLocked(ctx context.Context, e *entry, r Completion) err
 	return nil
 }
 
+// overLocked is why nothing is closed any more, nil while the attempt goes on.
+func (c *Closer) overLocked() error {
+	if c.failed != nil {
+		return c.failed
+	}
+	return c.ended
+}
+
 func (c *Closer) entryLocked(k Key) (*entry, error) {
 	e, ok := c.domains[k]
 	if !ok {
@@ -288,11 +306,11 @@ type Status struct {
 	Transition record.UUID
 	Complete   bool
 	Waiting    []Key  // unclosed domains, inventory order
-	Reason     string // WAITING(exclusion) while incomplete
+	Reason     string // WAITING(exclusion) while incomplete, SUPERSEDED or QUARANTINED once the attempt is over
 }
 
 // Status reports whether every domain of every predecessor has a close
-// record. A failed closer is never complete.
+// record. A failed closer, or one whose attempt is over, is never complete.
 func (c *Closer) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -302,8 +320,13 @@ func (c *Closer) Status() Status {
 			st.Waiting = append(st.Waiting, k)
 		}
 	}
-	st.Complete = len(st.Waiting) == 0 && c.failed == nil
-	if !st.Complete {
+	st.Complete = len(st.Waiting) == 0 && c.overLocked() == nil
+	switch {
+	case errors.Is(c.ended, ErrQuarantine):
+		st.Reason = "QUARANTINED"
+	case c.ended != nil:
+		st.Reason = "SUPERSEDED"
+	case !st.Complete:
 		st.Reason = "WAITING(exclusion)"
 	}
 	return st

@@ -1,6 +1,7 @@
 package participant
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -233,6 +234,47 @@ func TestAskerAnswerOutcomes(t *testing.T) {
 		n, err := answerNote(r, Response{By: launch(nodeC, life2), Answer: raw})
 		if err != nil || n.Action != want || len(n.Response.Answer) == 0 {
 			t.Fatal(want, n, err)
+		}
+	}
+}
+
+// An end that an answer made has its reason in the log, and says that another attempt has the volume
+// only if etcd says so after the answer.
+func TestAskerSaysWhyAnAnswerEndsTheAttempt(t *testing.T) {
+	for name, x := range map[string]struct {
+		conflict bool
+		after    func(*reservedAll) // the answer was made
+		want     string
+	}{
+		"a floor above":                       {false, func(*reservedAll) {}, "floor-above:7:8"},
+		"a floor above, by another attempt":   {false, func(e *reservedAll) { e.owner = map[record.UUID]record.UUID{id(0x30): id(89)} }, AskReservedElse},
+		"a floor above, and etcd is away":     {false, func(e *reservedAll) { e.err = coord.ErrUnavailable }, "floor-above:7:8"},
+		"a floor above, and etcd is restored": {false, func(e *reservedAll) { e.owner = map[record.UUID]record.UUID{id(0x20): {}} }, "floor-above:7:8"},
+		"a conflict":                          {true, func(*reservedAll) {}, "conflict-with:" + id(99).String()},
+		"a conflict, and another reserved":    {true, func(e *reservedAll) { e.owner = map[record.UUID]record.UUID{id(0x20): id(89)} }, "conflict-with:" + id(99).String()},
+	} {
+		w, _, s := askingOnDisk(t)
+		r := w.log.intent.Request
+		a, err := DecodeAnswer(answerTo(t, r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := r.Closes[0]
+		a.Results[0] = Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Superseded, Epoch: 7, Term: 8}
+		if x.conflict {
+			a.Results[0] = Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Conflict, Existing: promiseBytes(t, c.Predecessor, 99, 2)}
+		}
+		raw, err := EncodeAnswer(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.onDial = func(p *askPeer) {
+			p.reply = func(q record.StepAsk) any { x.after(w.etcd); return record.StepAnswer{Ask: q.Ask, Answer: raw} }
+		}
+		n, err := newAsker(t, w).Ask(t.Context(), r.Key)
+		all, listed := s.Attempts()
+		if err != nil || listed != nil || n.Problem != x.want || all[0].End == nil || all[0].End.Problem != x.want || !bytes.Equal(all[0].End.Response.Answer, raw) {
+			t.Errorf("%s: %q %v, %+v %v", name, n.Problem, err, all, listed)
 		}
 	}
 }

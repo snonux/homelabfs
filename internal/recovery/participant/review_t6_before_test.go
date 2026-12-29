@@ -48,9 +48,9 @@ func TestReviewT6AWrongRevisionIsNamed(t *testing.T) {
 	}
 }
 
-// Finding 12. C refuses the revision of this attempt for good, and the controller is told to rediscover. The same Closer still
-// takes an exclusion for C's launch, and the close of an attempt that must end is complete.
-func TestReviewT6ShowsARefusedAttemptCanStillBeCompleted(t *testing.T) {
+// Finding 12, cured in T19 (C14). C refuses the revision of this attempt for good, and the controller is told to rediscover. The same
+// Closer took an exclusion for C's launch, and the close of an attempt that must end was complete. Now it takes none.
+func TestReviewT6ARefusedAttemptIsNeverCompleted(t *testing.T) {
 	first := launch(nodeC, life1)
 	for _, answer := range []fence.Answer{fence.AnswerLowRevision, fence.AnswerSuperseded, fence.AnswerConflict} {
 		c := onePredecessor(t, StepRights, first, authority(0x20), 9, 3, 5, 1).Closes[0]
@@ -66,8 +66,8 @@ func TestReviewT6ShowsARefusedAttemptCanStillBeCompleted(t *testing.T) {
 		if err := closer.Reply(t.Context(), fence.Reply{Domain: k, Answer: answer, Epoch: 5, Term: 5}); !errors.Is(err, fence.ErrRediscover) && !errors.Is(err, fence.ErrQuarantine) {
 			t.Fatal(err)
 		}
-		if _, err := closer.Fence(t.Context(), fence.Attestation{Ref: record.Hash{1}, Launch: first}); err != nil || !closer.Status().Complete {
-			t.Fatalf("answer %d: cured? turn this test round: %v", answer, err)
+		if _, err := closer.Fence(t.Context(), fence.Attestation{Ref: record.Hash{1}, Launch: first}); err == nil || closer.Status().Complete {
+			t.Fatalf("answer %d: an exclusion for an attempt that is over: %v", answer, err)
 		}
 	}
 }

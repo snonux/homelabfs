@@ -292,17 +292,18 @@ func TestReviewT9EachTimeoutHasItsName(t *testing.T) {
 			return nil
 		}
 	}
-	facts := func(s *seat, node byte, nth int) {
+	factsErr := func(s *seat, node byte, nth int, late error) {
 		was, is := s.cfg.Facts, at(nth)
 		s.cfg.Facts = func(ctx context.Context, n record.UUID) (Facts, error) {
 			if n == id(node) {
-				if err := is(); err != nil {
-					return Facts{}, err
+				if is() != nil {
+					return Facts{}, late
 				}
 			}
 			return was(ctx, n)
 		}
 	}
+	facts := func(s *seat, node byte, nth int) { factsErr(s, node, nth, late) }
 	emergency := func(nth int, err error) func(*world, *seat) {
 		return func(_ *world, s *seat) {
 			is := at(nth)
@@ -321,6 +322,8 @@ func TestReviewT9EachTimeoutHasItsName(t *testing.T) {
 		// The command and D1 look first; then D1 is verified.
 		"the own node":              {func(_ *world, s *seat) { facts(s, nodeB, 3) }, "discovery"},
 		"the other node":            {func(_ *world, s *seat) { facts(s, nodeC, 2) }, "partner-unavailable"},
+		"a look of somebody else":   {func(_ *world, s *seat) { factsErr(s, nodeC, 2, fmt.Errorf("%w: busy", ErrLookRuns)) }, reasonOtherLook},
+		"one at the own node":       {func(_ *world, s *seat) { factsErr(s, nodeB, 3, fmt.Errorf("%w: busy", ErrLookRuns)) }, reasonOtherLook},
 		"the emergency look at D1":  {emergency(2, late), reasonUnknown},
 		"the emergency look at D2":  {emergency(3, ErrEmergencyUnknown), reasonUnknown},
 		"the emergency look at D3":  {emergency(4, late), reasonUnknown},

@@ -20,6 +20,10 @@ type Clock interface {
 	WithTimeout(context.Context, time.Duration) (context.Context, context.CancelFunc)
 }
 type wallClock struct{}
+
+// WallClock is real time, for whoever takes a Clock and runs in a daemon.
+func WallClock() Clock { return wallClock{} }
+
 type wallTimer struct{ *time.Timer }
 
 func (wallClock) Now() time.Time                 { return time.Now() }

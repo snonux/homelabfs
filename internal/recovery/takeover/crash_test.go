@@ -12,28 +12,7 @@ import (
 
 // again is the way on after whatever happened: a new command that names every attempt that has the
 // volume. It has to come to D5.
-func (s *seat) again(where string) *Attempt {
-	s.w.t.Helper()
-	cmd := s.w.command()
-	last, ok, err := s.Last(s.w.t.Context(), id(volume))
-	if err != nil {
-		s.w.t.Fatalf("%s: %v", where, err)
-	}
-	if ok {
-		cmd.Supersedes = append(cmd.Supersedes, last.Attempt)
-	}
-	if by, _ := s.w.reservedBy(); by.Valid() && !slices.Contains(cmd.Supersedes, by) {
-		cmd.Supersedes = append(cmd.Supersedes, by)
-	}
-	a, err := s.Start(s.w.t.Context(), cmd)
-	if err != nil {
-		s.w.t.Fatalf("%s: naming %v: %v", where, cmd.Supersedes, err)
-	}
-	if got := s.run(a); got != atD5 {
-		s.w.t.Fatalf("%s: the next command: %s", where, got)
-	}
-	return a
-}
+func (s *seat) again(where string) *Attempt { s.w.t.Helper(); return s.comesTo(atD5, where) }
 
 // The process of the controller ends before each write to its disk, with and without the power. What
 // it began goes no further. Nobody was asked for an attempt whose reservation the log does not have,

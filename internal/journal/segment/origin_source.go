@@ -80,6 +80,18 @@ func OpenOriginSource(ctx context.Context, backend Backend, stream record.Origin
 // verified against their seals and anchors, the suffix starts at the
 // authoritative anchor, and any unanchored gap still fails closed.
 func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits) (*OriginSource, error) {
+	s, err := openVerified(ctx, backend, stream, limit, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := syncOriginDirectories(ctx, backend, stream); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// openVerified verifies every byte of the directory. Without sync it only reads.
+func openVerified(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits, sync bool) (*OriginSource, error) {
 	s, err := newOriginSource(backend, stream, limit)
 	if err != nil {
 		return nil, err
@@ -88,14 +100,11 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.plan(ctx, layout, true)
+	p, err := s.plan(ctx, layout, sync)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.adopt(ctx, p, layout.highFrame, true); err != nil {
-		return nil, err
-	}
-	if err := syncOriginDirectories(ctx, backend, stream); err != nil {
+	if err := s.adopt(ctx, p, layout.highFrame, sync); err != nil {
 		return nil, err
 	}
 	return s, nil

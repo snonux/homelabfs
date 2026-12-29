@@ -13,8 +13,27 @@ import (
 )
 
 // once consults every reservation again, including on entry after a
-// cancelled call. An unavailable member must not hide a changed one.
+// cancelled call. After an answer that supersedes the attempt it does so once more: only etcd says whether
+// another attempt has the volume, and only then nobody needs to look.
 func (a *Asker) once(ctx context.Context, p AskIntent) (AskNote, error) {
+	if n, over, err := a.reserved(ctx, p); over || err != nil {
+		return n, err
+	}
+	n, err := a.send(ctx, p.Request)
+	if err == nil && n.Action == AskSuperseded && len(n.Response.Answer) != 0 {
+		if now, over, _ := a.reserved(ctx, p); over && now.Problem == AskReservedElse {
+			n.Problem = AskReservedElse
+		}
+	}
+	return n, err
+}
+
+// reserved says with over what ends the attempt, if etcd does not name it for every volume any more. An
+// unavailable member must not hide a changed one.
+func (a *Asker) reserved(ctx context.Context, p AskIntent) (n AskNote, over bool, err error) {
+	ends := func(action AskAction, problem string) (AskNote, bool, error) {
+		return AskNote{Action: action, Problem: problem}, true, nil
+	}
 	for _, v := range p.Members {
 		read, stop := context.WithTimeout(ctx, a.cfg.Timeout)
 		got, err := a.cfg.Attempts.GetReservation(read, v)
@@ -24,24 +43,27 @@ func (a *Asker) once(ctx context.Context, p AskIntent) (AskNote, error) {
 		}
 		stop()
 		if ctx.Err() != nil {
-			return AskNote{}, ctx.Err()
+			return AskNote{}, false, ctx.Err()
 		}
 		switch {
 		case unavailable:
 			continue
 		case errors.Is(err, coord.ErrNotFound): // D2 read it, and nobody ever deletes one
-			return AskNote{Action: AskNeedsOperator, Problem: "etcd-restored"}, nil
+			return ends(AskNeedsOperator, "etcd-restored")
 		case err != nil:
-			return AskNote{Action: AskNeedsOperator, Problem: "reservation unreadable"}, nil
+			return ends(AskNeedsOperator, "reservation unreadable")
 		case got.Reservation.Cluster != a.cfg.Cluster || got.Reservation.Volume != v || !got.Reservation.Attempt.Valid():
-			return AskNote{Action: AskNeedsOperator, Problem: "wrong reservation"}, nil
+			return ends(AskNeedsOperator, "wrong reservation")
 		case got.Reservation.Attempt != p.Request.Key.Attempt:
-			return AskNote{Action: AskSuperseded, Problem: AskReservedElse}, nil
+			return ends(AskSuperseded, AskReservedElse)
 		case !slices.Equal(got.Reservation.Members, p.Members):
-			return AskNote{Action: AskNeedsOperator, Problem: "reservation members differ"}, nil
+			return ends(AskNeedsOperator, "reservation members differ")
 		}
 	}
-	r := p.Request
+	return AskNote{}, false, nil
+}
+
+func (a *Asker) send(ctx context.Context, r Request) (AskNote, error) {
 	q := newStepAsk(r)
 	if r.To.Node == a.cfg.Self.Node {
 		ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
@@ -137,9 +159,11 @@ func answerNote(r Request, resp Response) (AskNote, error) {
 		switch x.Outcome {
 		case Conflict:
 			n.Action = AskQuarantined
-			return n, nil
+			held, err := record.DecodeTransitionPromise(x.Existing)
+			n.Problem = "conflict-with:" + held.Transition.String()
+			return n, err
 		case Superseded:
-			n.Action = AskSuperseded
+			n.Action, n.Problem = AskSuperseded, fmt.Sprintf("floor-above:%d:%d", x.Epoch, x.Term)
 		}
 	}
 	return n, nil

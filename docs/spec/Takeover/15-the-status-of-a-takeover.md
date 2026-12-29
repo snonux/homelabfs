@@ -1,6 +1,10 @@
 # Ownership, fencing and takeover, part 15: the status of a takeover at a node
 
-What a node with `all_origin_takeover` shows a person of a takeover, and what that person does (task `ad5`, T6 slice 6h; C15, C30, C41, C43, C46, C49, C55, C60). Read it before changing `replication-lag.not_installed` or `replication-lag.takeover`, and in an outage. *Decided 2026-12-25 under the owner's delegation; the owner may override.*
+> **What:** what a node with `all_origin_takeover` shows a person of a takeover, and what that person does (task `ad5`, T6 slice 6h, T3 and T9 slice 9e; C15, C30, C41, C43, C46, C49, C55, C60).
+> **When:** before changing `replication-lag.not_installed`, `replication-lag.takeover` or `takeover-plan`, and in an outage.
+> **Sections:** Why a node holds; An answer that cannot be read; Attempts; The controller of this node; A stopped node that serves; What a refusal needs; What ends an uncertain write; The plan of a takeover. This summary is not normative; the text below decides.
+
+*Decided 2026-12-25 under the owner's delegation; the owner may override.*
 
 **The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no etcd: what it says of that is what a reader in the background saw last. **Nor does it wait for an answer that is being stored** (C64): what it shows of the answer store has a lock of its own, which is held over no call to the disk. While a disk hangs in an answer, the attempt is there with what was stopped and is not answered. **It can still wait for an install** (C68): that holds the lock of the installed authority while it releases the old roles, and that waits for a publication that runs, so for its sync. Beside a disk that hangs there, the log is what is left.
 
@@ -67,7 +71,23 @@ A directory or a file of a **newer version** is not damaged: it needs the newer 
 - `NOBODY_ASKS`, only for an attempt about the authority of this node: no request for longer than ten minutes, or since the start if that is longer ago. The gates are stopped and nobody goes on.
 - `NEEDS_OPERATOR(controller-restarted)`: etcd names an earlier launch of **this** node as the controller. That attempt [goes no further](12-participant-messages.md#gates-that-stay-stopped). It is shown as soon as etcd said who the controller is.
 
-Only what this node has on its disk or in its RAM is shown. A controller whose own node was never asked has no line for its attempt here; its log shows it (T9).
+Only what this node has on its disk or in its RAM is shown. A controller whose own node was never asked has no line for its attempt here; `controller` shows it.
+
+## The controller of this node
+
+`takeover.controller` is there only with the [certificate of a controller](18-building-the-controller.md#9d-to-9f). It says what this node does as one, of the last attempt over its volume that began **here**, and waits for no disk and no etcd.
+
+| Field | What it is |
+| --- | --- |
+| `state` | `NO_ATTEMPT`; `LOG_UNREADABLE`; `RUNNING(<step>)`; a wait or an end [by its name](18-building-the-controller.md#9b-the-controller-up-to-d5), as `WAITING(no-answer:<node>)` |
+| `attempt`, `step`, `since` | `since` is when it came to this state and step, or when this launch first saw it. A wait that is tried again keeps it |
+| `runs`, `over` | this process goes on with it by itself; nobody ever does. **With neither, nobody goes on until a command does** |
+| `detail` | what was read or said behind a wait |
+| `stopped` | every node that this controller stopped or may have, under this authority (rule 13). If one can be missing, as the logs of an attempt are gone, `needs` says so |
+| `last_error`, `last_error_at` | the last call that failed, also if a later one went well |
+| `directory` | the one damaged directory, below `control_dir`, only while the last call failed by it. With no command at work a person moves it out and keeps it; the next command opens the log again |
+| `command`, `command_since` | one that is at work. If that stays for longer than four minutes, a disk hangs |
+| `needs` | what a person does |
 
 **Load:** nothing while no attempt is shown. Else, every ten seconds, one read for each reservation of each attempt shown, and one for an attempt that was not read yet; its record never changes.
 
@@ -125,10 +145,10 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `NOT_NAMED`, `OTHER_VOLUME`, `LOST_NODE_NOT_A`, `OTHER_AUTHORITY` | the operator has to name volume, lost node and authority, and names what is here. Without them the plan shows them |
 | `COMMAND_ON_A`, `NODE_NOT_IN_S`, `MORE_THAN_ONE_VOLUME`, `NOT_THREE_COPIES` | the place and the shape that the first version takes over |
 | `NOT_INSTALLED`, `STOPPED_HERE`, `EMERGENCY`, `LOSS_HOLD` | this node has no authority, [may not act under it](#a-stopped-node-that-serves), or an emergency (here or in the policy) or a loss record is in the way |
-| `OWN_LAUNCH_OVER`, `OTHER_LAUNCH_OVER`, `WAITING(partner-unavailable)` | B was restarted, so its RAM is gone; or the other node has no session that is ready |
+| `OWN_LAUNCH_OVER`, `OTHER_LAUNCH_OVER`, `WAITING(partner-unavailable)` | B was restarted, so its RAM is gone; or the other node has no session that is ready. A node without an authority has none with anybody, so there it is no block but `WHETHER_THE_OTHER_NODE_RUNS` in `not_known` |
 | `SNAPSHOT_HOLDER`, `MOUNTED_FRONT_END` | this node has the snapshot barrier or the lab's NFS export |
-| `DISK_HANGS` | the disk of this node did not return in the time of this plan, or of an earlier one that still waits: `reason` says since when. No other look begins before it returns |
-| `TRANSACTION`, `WAITING(discovery)`, `NEEDS_OPERATOR(no-selected-slot)`, `TOO_MANY_SLOTS` | from the frames here: one of a transaction; one that is missing, damaged, in doubt **or not read in the time**, as `D1` would wait for it too; no selected slot; more than 4,096 slots after the last checkpoint here that can be used, or from slot 1 |
+| `DISK_HANGS` | the disk of this node did not return in the time of this plan, or of an earlier look, which can be one for a takeover, that still runs: `reason` says since when. In the second case it is mostly enough to make the plan again. No other look begins before it returns |
+| `TRANSACTION`, `WAITING(discovery)`, `NEEDS_OPERATOR(no-selected-slot)`, `NEEDS_OPERATOR(no-last-frame)`, `NEEDS_OPERATOR(replica-lost)`, `TOO_MANY_SLOTS` | from the disk here: a frame of a transaction; one that is missing, damaged, in doubt **or not read in the time**, as `D1` would wait for it too; no selected slot; no frame in any journal of this node itself, which `C2` could name; [the trace of a loss](18-building-the-controller.md#a-node-that-opened-no-journal); more than 4,096 slots after the last checkpoint here that can be used, or from slot 1 |
 | `REFUSED(all_origin_nameless_end)` | the old authority's setting is not this node's, or not known. **Only a checkpoint of A tells it today, and that is on A's disk, so every plan elsewhere has this block** until the authority has the setting (T7) |
 | `ETCD_NO_ANSWER`, `ETCD_DENIED`, `ETCD_UNREADABLE` | then nothing of etcd is known |
 | `POLICY_CHANGED_MEANWHILE` | the policy changed between the first and the last read: make the plan again |
@@ -143,5 +163,5 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 **Open** ([review](../../reviews/REVIEW-ad5-t3.md), its numbers):
 
 - 4, before the key is set on a volume in use: a plan holds the lock of the catch-up round while it reads the checkpoint. An install at that moment waits, and the frames of the peers behind it.
-- 9, before T7: any checkpoint that can be used counts as cover for a trimmed stream, also if its cut does not reach the first frame left.
-- In [9c](13-building-the-messages.md#the-slices-of-t9): measure the memory. A plan holds a whole baseline beside that of the producer, on a node with 2 GiB.
+- 9: cured 2026-12-29. A checkpoint counts as cover for a trimmed stream only if its cut reaches the first frame left. Else the stream is not known.
+- The memory: cured in [9c](18-building-the-controller.md#9c-what-a-node-says-for-d1-and-d5). A plan verifies the bytes of the baseline in parts and reads its header only.

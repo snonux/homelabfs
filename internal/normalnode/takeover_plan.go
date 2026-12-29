@@ -76,6 +76,21 @@ func (n *Node) TakeoverPlan(ctx context.Context, ask admin.TakeoverPlanRequest, 
 
 // planFacts gathers the facts one after the other, so they are not of one moment.
 func (n *Node) planFacts(ctx context.Context, ask admin.TakeoverPlanRequest, o PlanOptions) planFacts {
+	f := n.planNode(ask, o)
+	if !f.known {
+		return f
+	}
+	ctx, cancel := context.WithTimeout(ctx, planReads)
+	defer cancel()
+	var wg sync.WaitGroup
+	wg.Go(func() { f.etcd = readPlanEtcd(ctx, n.takeover.attempts, f.authority.Volumes[0].Volume) })
+	wg.Go(func() { f.disk = n.planDiskInTime(ctx, f.authority, f.hash) })
+	wg.Wait()
+	return f
+}
+
+// planNode is what this node knows without etcd and without its journals.
+func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts {
 	id := n.lifetime.Identity()
 	f := planFacts{ask: ask, o: o, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, held: n.AdminNotInstalled(), stopped: n.adminStopped(),
 		barred: n.barred(), registry: n.endpoint.RegistryRevision()}
@@ -88,15 +103,6 @@ func (n *Node) planFacts(ctx context.Context, ask admin.TakeoverPlanRequest, o P
 	}
 	f.snapshots = n.repl.snapshot != nil
 	f.sessions, f.peers = n.repl.planSessions()
-	if !f.known {
-		return f
-	}
-	ctx, cancel := context.WithTimeout(ctx, planReads)
-	defer cancel()
-	var wg sync.WaitGroup
-	wg.Go(func() { f.etcd = readPlanEtcd(ctx, n.takeover.attempts, f.authority.Volumes[0].Volume) })
-	wg.Go(func() { f.disk = n.planDiskInTime(ctx, f.authority, f.hash) })
-	wg.Wait()
 	return f
 }
 

@@ -118,11 +118,11 @@ func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAutho
 // closureCutsWithin is closureCuts, but reads the artifacts under the gated root only if known
 // has no readback of them that began less than limit ago.
 func closureCutsWithin(ctx context.Context, root segment.Backend, a record.NormalAuthority, known *receiver.InstalledReadback, limit time.Duration) ([]record.SourceCut, error) {
-	m, raw, err := closurestore.ReadCurrent(ctx, root, a.Cluster, a.Closure)
+	m, head, err := closurestore.CheckCurrent(ctx, root, a.Cluster, a.Closure, 1)
 	if err != nil {
 		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
 	}
-	if raw == nil {
+	if head == nil {
 		cuts, err := receiver.InstalledCutsWithin(ctx, root, a, known, limit)
 		if err != nil {
 			return nil, fmt.Errorf("this node's installed checkpoint cannot be read: %w", err)
