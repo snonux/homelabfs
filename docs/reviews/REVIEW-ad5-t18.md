@@ -1,8 +1,9 @@
 # Review of ad5, slice T18: the successor authority on disk
 
-> **Summary (not normative; the text below decides).** What: four independent reviews of slices of task `ad5`. When: before
+> **Summary (not normative; the text below decides).** What: five independent reviews of slices of task `ad5`. When: before
 > work on one of these slices, for what is still due. Sections: T18, the successor authority on disk (up to "What ran, what
-> did not"); T17, the first authority in etcd; T19, the close; T9c-2, a node that opened no journal.
+> did not"); T17, the first authority in etcd; T19, the close; T9c-2, a node that opened no journal; the
+> cures of T9c, T9d and T19, and two of 9f.
 
 Independent safety review of 2026-12-27, commit ae40937f (`ad5-t18`) against its parent. Report only: no product code or
 spec text changed. My tests: `internal/normalnode/review_ad5_t18_test.go`. Where one names a finding it holds what the
@@ -201,3 +202,47 @@ writer, or calls a disk whole that an open would refuse. What it does not see, a
 
 My 8 tests, plain and with `-race` (400 disks there); `TestCl5EveryPlaceThatLearnsOfALossIsInTheTable`; `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests, any whole package, a daemon, a FreeBSD VM, a real power
 cut, a slow disk, a real set-back through the start of a daemon (I wrote the trace by the function that the start calls). Not attacked: a store with a checkpoint of its own beside the look, other than by a cut handed to it.
+
+## The cures
+
+An independent review of 2026-12-29 at cf33ddfd: `5cf880ba`, `6620ac8d`, `4145cb9b`, `831f1d6a`, `2760a7d1`, `6a7b8f2b`, `d9d71570`, `ef7181d4` (findings 19 to 26 of
+[T9c and T9d](REVIEW-ad5-t3.md#t9c-and-t9d), 1 to 7 of T19), `e3db06ff`, `b725bda3` and `f43a556c` of 9f, and their merge in `takeover_facts.go`. Report only. My tests: `review_ad5_cures_test.go` in
+`internal/normalnode`, `internal/recovery/takeover` and `internal/recovery/transition`. One with *Shows* in its name passes while the finding is there.
+
+**Verdict: PASS with conditions.** Before the merge: the text of 1 and 2. Before T10: the code of 1 to 4. Each of the findings 19 to 26 and 1 to 6 is cured, and 7 in the half that was promised. I found no way in which a
+closed floor hides a grant, a damaged store or somebody else's promise, and none in which two authorities act.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 1 | **Medium** | **The next command forgets a launch that the last one missed.** What the nodes told of launches is only in the RAM of the attempt. B has a session with a later launch of A; `C4` waits with `WAITING(discovery)` and names it. The session ends, and a person gives the command again: that attempt comes to the end of `C4` with the launch alive and nothing said (tested). *Nothing here can tell* is not true then: it was told, and thrown away | text: before the merge; code: before T10 | write what a look told into the log of the attempt before `C4` relies on it, as the pair is, and have `Launches` read it. Until then rule 4 says: a wait for a launch by name is not to be ended by another command |
+| 2 | **Medium** | **Advice that loses a pair.** The facts have a block that tells a person to move the damaged log of an attempt away **at the other node**. Then the pair of that attempt is only in the log of the asks there, and the facts do not read it: the controller is not told of the launch, and the block is gone (tested). At the node of the controller all is well, as `C4` reads both logs. Rule 14 (*nothing is lost by it that a later attempt relies on*) is true only there. What helps in most cases: a C that answered a step has its launch in its own answers | text: before the merge; code: before T10 | `factsLaunches` takes the log of the asks of its node too. If that one is damaged, a block |
+| 3 | Low (it stops, it does not lose) | **One try to install beside `C1` ends the attempt.** A C that was started again behind its answer tries every 5 s. A try that meets the write of the promise finds the store in use, and until the next one `BEING_ASKED` stands beside `GATES_STOPPED`. The facts then say `NOT_INSTALLED`, *only a successor helps*, and the look right before `C3` ends the attempt, with both nodes closed (tested with the real door). A later command goes on. It is the same fault as the one that `b725bda3` cures for the floor | before T10 | `BEING_ASKED` and `BEING_INSTALLED` beside a reason that passes are none, or a wait |
+| 4 | Low | **A whole log can be called damaged.** The facts read the attempt logs by a second `transition.Store`, over a second handle of the control root, so no lock keeps them from the controller of this node. (a) A record that gets its name meanwhile is *no such file*: a wait that says *see to the disk* (seen often). (b) In a long log (300 records in the test), two records written between two reads of the directory can look like a hole: `NEEDS_OPERATOR(attempt-log-damaged)`, which ends the attempt of the other node and tells a person to move a log that is whole and in use (tested on ext4, with the two writes put there; not seen by chance) | before T10 | give the node the store of `takeoverControl`, which says itself that there must be no second one. Or look once more before either is said |
+| 5 | Low | **A denied floor is a wait for etcd now.** If etcd refuses the certificate of a held C, the facts said `NOT_INSTALLED`. Now it is `WAITING(discovery)`, *etcd must answer this node*; but etcd did answer, and an attempt behind `D3` waits until a person acts (tested). The reason has the right name | next change | *Needs* as `heldNeeds` has it for that state |
+| 6 | Trivial | **An attempt log without the pair says nothing** (tested). No released build wrote one, so it is for the lab of a developer only | with 1 | such a log is a wait, unless the log of the asks has the attempt |
+| 7 | Trivial (by reading) | *Full* is counted at 4,096 answers exactly. With one place left the look passes, and `D4` finds none. If `C2` took the last one, the look before `C3` ends the attempt, though nothing more is to be stored | with a way to make room | want room for four at the start and at `D1`, none behind `C2` |
+| 8 | Trivial (by reading) | `lastReserved` speaks also if the attempt that had the volume is *finished*, as then nobody has it: the status would say `controller-restarted`, *a person*, after a takeover that went well | with T13 | not for an attempt whose own log is over |
+
+### The questions
+
+- **A closed floor that is no block.** The promise has to name exactly the authority of this node, and its attempt has to be among the answered ones. Only the highest promise is looked at: a lower one of somebody else is superseded by it.
+  A grant above the authority blocks whatever the promise says, as it is compared with the authority and not with the promise. With two volumes the first one ends the check of the store, but each floor is read by itself: a grant above, or damage, at the
+  second one only is still a block (tested). A loss record there is one by the floor itself (by reading). A store that failed or cannot be read is never *closed*, so it goes the old way.
+- **In the merge** a held node passes only if each thing that holds it passes. The floor that is not complete has its own line. A promise that comes while the look is at the disk is seen, as the answers are read behind the floors.
+- **`Launches` that are cut, missing or wrong.** More than 1,024 are a block, and never cut in silence. An error is a wait or a block. A name too many makes `C4` wait for good, and never pass. A node that leaves one out is believed, as in all it says. What `C3` leaves out is found only if
+  somebody here knows it: 1, 2 and 6.
+- **Across builds.** `main` has no kind 53 yet, so there is no build with the form without `Launches`; the text needs no word for it. The first record of the attempt log keeps its format: a build before reads the pair as evidence that it does not look at (by reading, as the codec did not change). An
+  old log is finding 6. The largest message is far below the limit of the session.
+- **The third class of the emergency.** Only a record of the registry that is another one, or that was unreadable at the start, gives it, and no later look takes it back. A slow or torn read stays *unknown*. An emergency that is there comes first. It refuses a command before `D3` too.
+- **The opening that is left behind.** 1,500 commands with openings about as long as their patience, some that fail, also with `-race`: every client is closed in the end, no command gets a closed one, no goroutine stays. At a disk that hangs one goroutine stays, and one only. The second client,
+  with the certificate of the daemon, is closed with the first, also if the second opening fails (by reading).
+- **An etcd without access control** is refused for every command, by etcd's own answer. An etcd that does not answer, or a daemon's certificate that it does not take, is a refusal with its own name. Nothing is written by the question. A right to one single key that no controller writes is not found, and need not be.
+- **The hook of 9f** has two fields that only code of the package can set. No key, flag, environment variable or build tag leads there, and the test counts each place in the source. In a release both are nil, and the disk and the asks are the very ones of before.
+- **`C3` replies, and other bytes:** a right is closed only by the answer that the log of the asks has, or by an attestation. An answer with other bytes is dropped, a refusal never.
+- **No frame of its own.** The facts block exactly where `C2` would say *none* or *trimmed*: a frame of any launch of the node under the authority is enough for both (by reading).
+- **The look reads the old attempt logs without the time of a look.** At a control root that hangs, `Start` and `Run` stay, as before by the read of the owner. The command of the daemon still returns (9e). The message of `831f1d6a` promises more; the text does not.
+
+### What ran, what did not
+
+My nine tests, plain and with `-race`; `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests, any whole package, a real etcd (its refusals by reading), daemons as processes of their own, FreeBSD and ZFS, where the order of names in a directory is another one (4). Not judged: the cures of T9e and T9c-2,
+which are made on another branch now.
