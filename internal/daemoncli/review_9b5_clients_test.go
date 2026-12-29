@@ -73,7 +73,7 @@ func reviewReaders(t *testing.T, readers int) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	start, before := time.Now(), reads.Load()
-	phase := s.reviewHeld(0x82)
+	phase := s.reviewHeld(0x82, 30*time.Second)
 	t.Logf("%d readers on each node: %s after %v, %d reads", readers, phase, time.Since(start), reads.Load()-before)
 	if phase != "HELD" {
 		t.Errorf("a barrier beside readers ends %s; the loop says %v", phase, s.observed().Err)
