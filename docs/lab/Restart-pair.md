@@ -23,14 +23,14 @@ What decides these steps is the client's kernel, FreeBSD's kernel and ZFS, and t
 | M4a | **Yes.** `starting` lasts for as long as a start does, which is enough on both | - |
 | M5 | **Yes** | - |
 | M6 | **Yes**, that the second volume goes on, and what its slowest `fsync` was here | That number on f3, with its pool under other load |
-| M7 | **No: always INCONCLUSIVE.** There is no kubelet. The mount's half is shown: calls wait, get `EIO` when the 120 s are over, processes end, `umount` works | What kubelet does with the pod and its probe. It needs **k3s, not f3**: a Rocky VM with k3s would do, and has no sheet yet |
+| M7 | **No: always INCONCLUSIVE.** There is no kubelet. The mount's half is shown: calls wait, get `EIO` when the 120 s are over, processes end, `umount` works | What kubelet does with the pod and its probe. [Shown in VMs with k3s](results/20261229-csi-probe/about.txt) on 2026-12-29: kubelet ends the container, cannot start it again while there is IO, and the pod is well again after SIGHUP |
 | K2 | **Yes.** What a call gets that was under way at the kill and comes again, and what the program sees | - |
 | M8 | **Yes**, that Rocky ends by itself inside a gap. The pair reboots it instead of switching it off, because nobody could switch it on again | A shutdown with k3s and its pods, and how long f3's guest takes under `vm-bhyve` |
 
 Not shown by either step here, and no condition of M1 to M8: `pf`, a VNET jail, bhyve's network, a power cut, a kill of the supervisor.
 
-**So the pair can close M1 to M6, M4a and M8. M7 stays open**, or the owner drops it. **Decided (default, 2026-12-26):** this sheet does
-not say that mc5 is closed. The independent review of the evidence says whether the pair counts, and what to do about M7.
+**So the pair can close M1 to M6, M4a and M8. M7 is closed by [two CSI cases with k3s](../design/Canary-plan/10-csi-cases.md#k01-something-crashes)**. **Decided (default, 2026-12-26):** this sheet does
+not say that mc5 is closed. The independent review of the evidence says whether the pair counts.
 
 ## Where
 

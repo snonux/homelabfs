@@ -622,6 +622,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"restart_hint.go sameVector: x.Partner",
 			"restart_hint.go sameVector: y.Partner",
 		},
+		"The choice of a successor compares the partner's launch with etcd and opens no service": {
+			"successor_choice.go SuccessorFiles.Choose: x.Partner",
+		},
 		"B's roles, which the End steps under PartnerMemory": {
 			"run_partners.go KeptPartners.For: p.Partner",
 			"run_partners.go a declaration: origintxn.Partner",

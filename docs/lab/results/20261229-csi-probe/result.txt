@@ -1,0 +1,11 @@
+CSI with two workers in VMs, 2026-12-29T22:34:44Z
+commit qc5-window-2-1758-ga8604c3eaf184134048a375f9badc2be2550f1c3, cases of 049f37833afe0905b25781f909269f6cafcf6e95
+k3s v1.36.8+k3s1, Rocky 5.14.0-741.22.1.el9_9.x86_64, FreeBSD 15.1-RELEASE
+SELinux Enforcing, KVM no
+pause docker.io/rancher/mirrored-pause@sha256:412c4a7219cb8a299a37337f3d87810c5340095322e15594a1637785adad0f17
+busybox docker.io/library/busybox@sha256:aa0fa572d0630601cc88d8f42cd617c4703cef2448bef4a1dbfdcd7c64c39e8a
+registrar registry.k8s.io/sig-storage/csi-node-driver-registrar@sha256:93ee850885664ca3f5696142d2c25fff3ec8da662b69029e08ae47776a50b272
+driver registry.example.invalid/homelabfs-csi@sha256:41a8293b62361b7d1d74a2e12a1e6a939dd09914a9a517440013706dba3928f5
+PASS K01-probe-restart
+PASS K01-probe-gap
+total: 2 PASS, 0 FAIL, 0 SKIP, 0 UNTESTED, of 19 cases
