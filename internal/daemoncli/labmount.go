@@ -49,8 +49,8 @@ var largeViewLimits = func() logicalview.Limits {
 	return l
 }()
 
-// largeRoles gives A's view these limits and the budget to be held and recovered: some
-// 180 MiB and 660 MiB of accounting, of which a run uses a part.
+// largeRoles gives A's view these limits and the budget to be held and recovered: 172
+// MiB and 649 MiB of accounting, of which a run uses a part.
 func largeRoles(r *normalnode.RoleConfig) error {
 	r.Limits = largeViewLimits
 	view, recovery, err := r.Limits.Room()

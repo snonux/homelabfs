@@ -62,17 +62,19 @@ volume 512 KiB instead of 64 and room for 255 changes instead of 63. It needs
 `all_origin_nfs_lab_mount` and excludes the restart of C, the snapshot checkpoints and the
 takeover, whose own bounds nobody has compared with it. `authority-first` refuses nodes of which only some have it; so
 the file of `authority-first-identity` has a field for it, and all three files must come from
-one version of the program. The smoke check L06 needs this room.
+one version of the program. Nobody compares the key again later, for instance in `authority-install`. If the nodes then differ, the
+smaller limit of A and C ends the writes with `NFS3ERR_NOSPC`, and a node without the key refuses to inspect
+a slot beyond its own limit. The smoke check L06 needs this room.
 
 - **What sets the limit.** Constants of the daemon (`serveViewLimits`, `largeViewLimits`), and
   no missing part. A keeps a version and a claim of every change until the run ends, because
   [retirement](Core-client-retirement.md) is excluded beside the barriers of the mount. The
   bounds on versions (`logicalview.Limits`, at most 256) and on barriers follow.
-- **What it costs.** The budget reserves about 180 MiB for the view and 660 MiB for its recovery
-  on each node. That is accounting: three daemons in one process with 255 changes and 385 KiB had 300 MiB
+- **What it costs.** A's view reserves 172 MiB of its budget, and 649 MiB for its recovery; a node that
+  inspects its replica reserves the same once more, in a budget of its own. That is accounting: three daemons in one process with 255 changes and 385 KiB had 300 MiB
   of heap together. A change took no longer at the end than at the start; `replica-inspect` of slot 255 takes
   some seconds.
-- **No way to a volume for use.** The next bound is A's journal, at about 820 changes. A volume without an
+- **No way to a volume for use.** Every change stays in A's memory until the run ends. A volume without an
   end needs retirement beside the mount.
 
 ## Node C comes back
@@ -249,7 +251,7 @@ On a node that restarted, the rebuild does not use its own earlier journals. If 
 - One rebuild runs at a time on a node. A second one waits as long as its context.
 - It has a budget of its own for one view with the limits of the node's roles. With those of the lab (64 writes,
   64 KiB) that is 14 MiB, and 50 MiB for the recovery that every view reserves. It takes nothing from the view
-  that serves. The [larger volume](#a-larger-volume) takes some 180 and 660 MiB. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
+  that serves. The [larger volume](#a-larger-volume) takes 172 and 649 MiB. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
 - The view takes no further write. Its claims are copies, so they do not hold back `Close`
   (`logicalview.ReplayGenesis`).
 - It holds no lock of the receiver or of a journal while it reads, so frames keep arriving. An install does not
