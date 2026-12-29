@@ -1,7 +1,7 @@
 package record
 
 // The question what a node has for D1 and D5 of a takeover, and the answer
-// (docs/spec/Takeover/12-participant-messages.md, "The question of D1 and D5"; ad5, T9, slice 9c). Only a
+// (docs/spec/Takeover/13-building-the-messages.md, "9c. What a node says for D1 and D5"; task ad5). Only a
 // takeover session carries them. The question stops and writes nothing. The answer is no evidence: it is
 // what one node saw in one look.
 
