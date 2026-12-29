@@ -160,8 +160,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed on both sides in tests: from the controller's records and from a replica's view. No daemon answers for a replica yet.
-- Next: Check A6: waits for a daemon that rebuilds a replica's view (`hb5`) and for a shared volume with checkpoints and more than 64 KiB (`9d5`); then the daemon's answer, L07 and L08 ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
+- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). In VMs the questions, the search for the checkpoint and the comparison work on three real daemons after L02 to L05; no whole step ran there.
+- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): `create` for a volume of three nodes, `nfs-status` from `replication-serve`, and a shared volume of more than 64 KiB for L06 (`9d5`).
 
 ### tr3: FreeBSD package with rc script and boot order
 
