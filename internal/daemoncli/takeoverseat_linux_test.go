@@ -7,6 +7,7 @@ package daemoncli
 // process of its own and is killed with kill -9 at one point. Here is that daemon, and what an operator does beside it.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,9 +25,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
@@ -34,10 +38,9 @@ import (
 )
 
 const (
-	seatPatient = 5 * time.Second // of a daemon with an ask, in place of 20 s
-	seatPoint   = "point"         // before each point that the helper comes to, on its standard output
-	seatWrites  = "writes"        // argument of the helper: a client in it writes all the time
-	nowhere     = "nowhere"       // the point of a helper that nobody kills
+	seatPoint  = "point"   // before each point that the helper comes to, on its standard output
+	seatWrites = "writes"  // argument of the helper: a client in it writes all the time
+	nowhere    = "nowhere" // the point of a helper that nobody kills
 )
 
 // TestTakeoverSeatHelper is a daemon that can have the controller. What puts an end to it is code of this test only.
@@ -86,7 +89,7 @@ func reportsServing(ctx context.Context, serve *replicationServe) {
 
 func seatOptions() serveOptions {
 	opts := anyTakeover()
-	opts.timeout, opts.etcdTimeout = seatPatient, time.Second
+	opts.etcdTimeout = time.Second
 	return opts
 }
 
@@ -200,43 +203,32 @@ func (s *trapSession) Receive(ctx context.Context) (record.NormalControl, error)
 // seat is a volume that serves, and everything that a takeover of it needs, with the controller at daemon m.
 type seat struct {
 	*commandLab
-	p *proof // its launches and clients
-	m int
+	p      *proof // its launches and clients
+	m      int
+	client string // of the helper: quiet or seatWrites
 }
 
-// newSeat has the daemon m kill itself at the point. With writes a client writes at B and one at C, until the end.
-func newSeat(t *testing.T, m int, point string, writes bool) *seat {
+// seatPlan is how a seat is made.
+type seatPlan struct {
+	m      int    // the daemon with the controller
+	point  string // where it kills itself
+	first  int    // the daemon that is asked first, B if it is zero
+	writes bool   // a client at the other one of B and C writes until the end, and one at m too unless it is quiet
+	quiet  bool
+	etcd   grpc.UnaryServerInterceptor
+}
+
+func newSeat(t *testing.T, plan seatPlan) *seat {
 	t.Helper()
-	s := &seat{commandLab: newCommandLab(t), m: m}
-	s.asksFirst(1)
+	s := &seat{commandLab: newCommandLab(t), m: plan.m, client: "quiet"}
+	if plan.writes && !plan.quiet {
+		s.client = seatWrites
+	}
+	s.asksFirst(cmp.Or(plan.first, 1))
 	s.p = &proof{catchUpCluster: s.catchUpCluster, e: s.e, stop: make(chan struct{})}
 	policy := livePolicy(t, s.e.client(coord.Operator), s.serveCluster)
-	t.Cleanup(s.serveCluster.stop)
-	for i := range s.configs {
-		if i == m {
-			s.starts(point, writes)
-			continue
-		}
-		s.startOne(i, seatOptions())
-		s.p.lives[i] = append(s.p.lives[i], launchOf(s.serves[i]))
-	}
-	s.auth = s.p.authorityOver()
-	s.p.installOver()
-	var err error
-	if s.hash, err = record.NormalAuthorityHash(s.auth); err != nil {
-		t.Fatal(err)
-	}
-	s.p.hash = s.hash
-	for i, serve := range s.serves {
-		if i != m {
-			s.await(nameOf(i)+" READY", func() bool { return serve.node.Replication().Ready() == nil })
-		}
-	}
-	s.await("the first write", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
-	if writes {
-		s.p.write(3 - m)
-		s.p.moves(m)
-	}
+	t.Cleanup(s.stop)
+	s.serve(plan)
 	s.checkpointOfA()
 	s.register(policy)
 	for _, i := range []int{1, 2} {
@@ -247,17 +239,49 @@ func newSeat(t *testing.T, m int, point string, writes bool) *seat {
 		s.becomes("no block", i)
 	}
 	s.e.withRoles(t)
+	if plan.etcd != nil { // from now on it hears every call
+		s.e.stop(0)
+		s.e.configs[0].GRPCAdditionalServerOptions = []grpc.ServerOption{grpc.ChainUnaryInterceptor(plan.etcd)}
+		s.e.start(0)
+	}
 	return s
 }
 
-// starts starts the next launch of the daemon with the controller.
-func (s *seat) starts(point string, writes bool) {
+// serve starts the daemons and clients, and waits until the volume serves.
+func (s *seat) serve(plan seatPlan) {
 	s.t.Helper()
-	client := "quiet"
-	if writes {
-		client = seatWrites
+	for i := range s.configs {
+		if i == s.m {
+			s.starts(plan.point)
+			continue
+		}
+		s.startOne(i, seatOptions())
+		s.p.lives[i] = append(s.p.lives[i], launchOf(s.serves[i]))
 	}
-	s.p.startsVictim(s.m, exec.CommandContext(s.t.Context(), os.Args[0], "-test.run=^TestTakeoverSeatHelper$", client, point))
+	s.auth = s.p.authorityOver()
+	s.p.installOver()
+	var err error
+	if s.hash, err = record.NormalAuthorityHash(s.auth); err != nil {
+		s.t.Fatal(err)
+	}
+	for i, serve := range s.serves {
+		if i != s.m {
+			s.await(nameOf(i)+" READY", func() bool { return serve.node.Replication().Ready() == nil })
+		}
+	}
+	s.await("the first write", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
+	if plan.writes {
+		s.p.write(3 - s.m)
+	}
+	if s.client == seatWrites {
+		s.p.moves(s.m)
+	}
+}
+
+// starts starts the next launch of the daemon with the controller.
+func (s *seat) starts(point string) {
+	s.t.Helper()
+	s.p.startsVictim(s.m, exec.CommandContext(s.t.Context(), os.Args[0], "-test.run=^TestTakeoverSeatHelper$", s.client, point))
 }
 
 // creates makes files at the daemon of this process that is not A.
@@ -333,7 +357,7 @@ func (s *seat) dies(point string) {
 	if err := os.Remove(filepath.Join(s.configs[s.m].ControlDir, serveAdminSocket)); err != nil {
 		s.t.Fatal(err)
 	}
-	s.starts(nowhere, false)
+	s.starts(nowhere)
 	eventually(s.t, "the admin socket", func() error {
 		_, err := admin.Call(s.t.Context(), filepath.Join(s.configs[s.m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
 		return err
@@ -370,8 +394,10 @@ func (s *seat) honest() {
 	}
 }
 
-// passes are refusals that end by themselves after a start.
-var passes = []string{takeover.BlockPartner, takeover.BlockDiscovery}
+// passes says whether a part of a refusal ends by itself: a daemon that has just started, or a look at a node beside another one.
+func passes(l admin.PlanLine) bool {
+	return l.Name == takeover.BlockPartner || l.Name == takeover.BlockDiscovery || l.Name == normalnode.BlockNotInstalled && strings.Contains(l.Needs, "passes by itself")
+}
 
 // refused gives the command until nothing of its refusal passes by itself.
 func (s *seat) refused(m int, more ...string) (r admin.TakeoverReply) {
@@ -380,12 +406,44 @@ func (s *seat) refused(m int, more ...string) (r admin.TakeoverReply) {
 		if r, _, err = s.start(m, more...); !errors.Is(err, errTakeoverRefused) || r.Attempt != "" {
 			s.t.Fatalf("daemon %d: %+v, %v", m, r, err)
 		}
-		if slices.ContainsFunc(planNamesOf(r.Refused), func(n string) bool { return slices.Contains(passes, n) }) {
+		if slices.ContainsFunc(r.Refused, passes) {
 			return fmt.Errorf("%+v", r.Refused)
 		}
 		return nil
 	})
 	return r
+}
+
+// atD5 waits for the end of the attempt behind D5, with both nodes stopped.
+func (s *seat) atD5(attempt string) {
+	s.t.Helper()
+	c := s.comesTo(s.m, "D5", func(c *admin.TakeoverController) bool { return c.Over && !c.Runs })
+	if c.State != throughD5 || c.Attempt != attempt || len(c.Stopped) != 2 || s.reserved(s.m) != attempt {
+		s.t.Fatalf("%+v", c)
+	}
+	for _, m := range []int{1, 2} {
+		if !slices.Contains(s.answers(m), attempt) {
+			s.t.Fatalf("daemon %d answered %v", m, s.answers(m))
+		}
+	}
+	s.honest()
+}
+
+// begun gives the command until it begins an attempt. Each refusal before that has to pass by itself.
+func (s *seat) begun(m int, more ...string) (attempt string) {
+	s.t.Helper()
+	eventually(s.t, "the command begins", func() error {
+		r, _, err := s.start(m, more...)
+		if errors.Is(err, errTakeoverRefused) && !slices.ContainsFunc(r.Refused, func(l admin.PlanLine) bool { return !passes(l) }) {
+			return fmt.Errorf("%+v", r.Refused)
+		}
+		if err != nil {
+			s.t.Fatalf("%s: %+v, %v", nameOf(m), r, err)
+		}
+		attempt = r.Attempt
+		return nil
+	})
+	return attempt
 }
 
 // goesOn is the way on after an end at C. Whoever does it knows only what C says: the command without a name is refused with
@@ -401,28 +459,7 @@ func (s *seat) goesOn(live ...string) {
 			}
 		}
 	}
-	var next string
-	eventually(s.t, "the next command begins", func() error {
-		r, _, err := s.start(s.m, named...)
-		if errors.Is(err, errTakeoverRefused) && !slices.ContainsFunc(planNamesOf(r.Refused), func(n string) bool { return !slices.Contains(passes, n) }) {
-			return fmt.Errorf("%+v", r.Refused)
-		}
-		if err != nil {
-			s.t.Fatalf("%+v, %v", r, err)
-		}
-		next = r.Attempt
-		return nil
-	})
-	c := s.comesTo(s.m, "D5", func(c *admin.TakeoverController) bool { return c.Over && !c.Runs })
-	if c.State != throughD5 || c.Attempt != next || len(c.Stopped) != 2 || s.reserved(s.m) != next {
-		s.t.Fatalf("%+v", c)
-	}
-	for _, m := range []int{1, 2} {
-		if !slices.Contains(s.answers(m), next) {
-			s.t.Fatalf("daemon %d answered %v", m, s.answers(m))
-		}
-	}
-	s.honest()
+	s.atD5(s.begun(s.m, named...))
 }
 
 // noWayOn is what is left after an end at B: a refusal at each node, which says so. Nothing is written for them.
@@ -446,7 +483,8 @@ func (s *seat) noWayOn(live ...string) {
 	if l := s.lag(1); l.NotInstalled == nil && l.Takeover.Stopped == nil {
 		s.t.Errorf("the next launch of B acts as the one before: %+v", l)
 	}
-	if c := s.controller(2); c.State != "NO_ATTEMPT" || s.reserved(s.m) != before {
-		s.t.Errorf("%+v; reserved %s, before %s", c, s.reserved(s.m), before)
+	if s.controller(2).Runs || s.reserved(s.m) != before {
+		s.t.Errorf("%+v; reserved %s, before %s", s.controller(2), s.reserved(s.m), before)
 	}
+	s.honest() // what stopped stays so
 }

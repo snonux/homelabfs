@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,16 +146,17 @@ func TestNoTakeoverControlWithoutTheKey(t *testing.T) {
 	}
 }
 
-// Only a test can let an attempt begin: no line of the daemon sets the switch, but for the one that hands it on.
+// Only a test can let an attempt begin, or stand between a controller and its disk or the nodes that it asks: no line of the
+// daemon sets either field, but for those that hand it on.
 func TestNothingButATestBeginsATakeover(t *testing.T) {
-	if defaultServeOptions.unfinishedTakeover {
-		t.Fatal("the released daemon begins one")
+	if o := defaultServeOptions; o.unfinishedTakeover || o.takeoverSeams.disk != nil || o.takeoverSeams.asks != nil {
+		t.Fatal("the released daemon begins one, or has a seam")
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var uses []string
+	uses := map[string][]string{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -166,13 +166,18 @@ func TestNothingButATestBeginsATakeover(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if x, ok := n.(*ast.Ident); ok && x.Name == "unfinishedTakeover" {
-				uses = append(uses, name)
+			if x, ok := n.(*ast.Ident); ok && (x.Name == "unfinishedTakeover" || x.Name == "takeoverSeams") {
+				uses[x.Name] = append(uses[x.Name], name)
 			}
 			return true
 		})
 	}
-	if want := []string{"replserve.go", "takeovercontrol.go"}; !slices.Equal(uses, want) { // its declaration, and the one read
+	want := map[string][]string{
+		"unfinishedTakeover": {"replserve.go", "takeovercontrol.go"}, // its declaration, and the one read
+		// The field and its type, the declaration of that type, and the read of each of the two seams.
+		"takeoverSeams": {"replserve.go", "replserve.go", "takeovercontrol.go", "takeovercontrol.go", "takeovercontrol.go"},
+	}
+	if !reflect.DeepEqual(uses, want) {
 		t.Fatalf("%v, want %v", uses, want)
 	}
 }
