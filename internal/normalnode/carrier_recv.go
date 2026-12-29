@@ -195,6 +195,10 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	}
 	id := l.header.Session
 	switch c.Payload.(type) {
+	case record.Request, record.ReadRequest:
+		s.lab.heard(id)
+	}
+	switch c.Payload.(type) {
 	case record.SessionManifest:
 		if err := s.peerManifest(ctx, l, raw); err != nil {
 			return err

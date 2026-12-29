@@ -8,7 +8,7 @@
 - [docs/Direction.md](Direction.md) (M): Project direction and priorities.
 - [docs/Cloud-handoff.md](Cloud-handoff.md) (S): First steps in a new environment: checks, VMs.
 - [TODO.md](../TODO.md) (M): All open tasks; M1 first.
-- [docs/Handoff-state.md](Handoff-state.md) (S): 27 Dec handoff, tests, branches and gaps.
+- [docs/Handoff-state.md](Handoff-state.md) (M): 27 Dec handoff, tests, branches and gaps.
 - [docs/Progress-report.md](Progress-report.md) (M): Milestones and estimate.
 - [docs/Motivation-and-goals.md](Motivation-and-goals.md) (S): Why HomelabFS exists and why other filesystems do not fit.
 
@@ -47,7 +47,7 @@
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
-- [docs/design/Lab-mount.md](design/Lab-mount.md) (S): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
+- [docs/design/Lab-mount.md](design/Lab-mount.md) (M): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
@@ -148,7 +148,7 @@
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
 - [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8: W0 to W9 PASS, hard mounts from Rocky; results, limits.
 - [docs/lab/results/20261223-guest-gate-r9/README.md](lab/results/20261223-guest-gate-r9/README.md) (S): NFS guest gate r9 (b55): G1 to G10 passed, 76 of 76; numbers, limits.
-- [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5): all five cases passed; not a fence proof.
+- [docs/lab/results/20261229-snapshot-s01-vm/README.md](lab/results/20261229-snapshot-s01-vm/README.md) (S): S01 steps 1-3, 7 in VMs (cb5); what a Linux client feels.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (M): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
@@ -195,6 +195,6 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 - [docs/todo-notes/](todo-notes/) (50 files): Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/](./) (27 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
-- [docs/lab/results/](lab/results/) (197 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r7, old-workspaces r1 to r4, restart r2; later runs are live.
+- [docs/lab/results/](lab/results/) (198 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r7, old-workspaces r1 to r4, restart r2, fence r2; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

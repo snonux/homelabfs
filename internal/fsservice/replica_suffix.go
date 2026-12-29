@@ -59,6 +59,11 @@ func ReplicaSuffix(cut, through record.SelectedRef, limit int, h ReplicaHistory)
 	if at != cut {
 		return none, fmt.Errorf("%w: the certificates do not lead to the checkpoint", fsapi.Stale)
 	}
+	return suffixOf(chain, through, h), nil
+}
+
+// suffixOf takes the slots newest first.
+func suffixOf(chain []publishedSlot, through record.SelectedRef, h ReplicaHistory) logicalview.PublishedSuffix {
 	slices.Reverse(chain)
 	next := func(ctx context.Context, i int, before storage.Image) (logicalview.Claim, error) {
 		if i < 0 || i >= len(chain) {
@@ -66,7 +71,7 @@ func ReplicaSuffix(cut, through record.SelectedRef, limit int, h ReplicaHistory)
 		}
 		return chain[i].claim(ctx, before, h)
 	}
-	return logicalview.PublishedSuffix{Through: through, Next: next}, nil
+	return logicalview.PublishedSuffix{Through: through, Next: next}
 }
 
 // publishedSlot is one slot of the suffix by its certificate.
@@ -76,13 +81,25 @@ type publishedSlot struct {
 	selection record.SlotSelection
 }
 
+// slotAt reads a slot that has one before it.
 func slotAt(cut record.SelectedRef, h ReplicaHistory) (publishedSlot, error) {
+	s, err := certificateAt(cut, h)
+	if err != nil {
+		return publishedSlot{}, err
+	}
+	if p := s.selection.Predecessor; p == nil || p.Slot.Serial != cut.Slot.Serial-1 {
+		return publishedSlot{}, fmt.Errorf("%w: certificate of slot %d names another predecessor", fsapi.Stale, cut.Slot.Serial)
+	}
+	return s, nil
+}
+
+func certificateAt(cut record.SelectedRef, h ReplicaHistory) (publishedSlot, error) {
 	raw, p, err := heldPayload[record.SlotSelection](h, cut.Certificate)
 	if err != nil {
 		return publishedSlot{}, fmt.Errorf("certificate of slot %d: %w", cut.Slot.Serial, err)
 	}
-	if p.Slot != cut.Slot || p.Predecessor == nil || p.Predecessor.Slot.Serial != cut.Slot.Serial-1 {
-		return publishedSlot{}, fmt.Errorf("%w: certificate of slot %d names another slot or predecessor", fsapi.Stale, cut.Slot.Serial)
+	if p.Slot != cut.Slot {
+		return publishedSlot{}, fmt.Errorf("%w: certificate of slot %d names another slot", fsapi.Stale, cut.Slot.Serial)
 	}
 	return publishedSlot{cut: cut, proof: raw, selection: p}, nil
 }

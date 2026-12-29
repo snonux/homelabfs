@@ -66,11 +66,14 @@ type CatchUp struct {
 	journals  *SharedJournals
 	transport *catchUpTransport
 	holders   []receiver.StageSource // tests set in-process holders; production uses the transport
+	viewer    replicaViewer          // tests set it in place of replicaView (catchup_inspect.go)
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
 	late      time.Duration // when a release that still runs is reported (release)
+	resync    resyncMemory  // of the replica resync, from one step to the next
+	views     viewRuns      // rebuilds of the view at one slot (replica_view.go)
 
 	// mu guards round, lost and wasUnknown. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
@@ -117,6 +120,7 @@ type catchUpRound struct {
 	trims    *retentionGC    // nil without a lease holder, or when refused
 	refused  error           // why this round has no trims
 	replicas []record.Launch // as delivery has them
+	resync   *resyncRun      // the latest one, or nil (resync_run.go)
 }
 
 // StartCatchUp starts the service on a node whose roles write to
@@ -265,8 +269,9 @@ func (c *CatchUp) step(ctx context.Context) {
 		}
 	}
 	// Outside S, or once a promise closed the authority, this node appends
-	// nothing.
+	// nothing, and installs nothing.
 	if !ok || c.repl.auth.Permitted(c.self) == 0 {
+		c.current().stopResync()
 		return
 	}
 	if c.current() == nil {
@@ -279,12 +284,13 @@ func (c *CatchUp) step(ctx context.Context) {
 	r := c.current()
 	c.lookPin(ctx, r.receiver) // before the release, which a full pin refuses
 	if cfg := c.roles.runs; cfg != nil && cfg.capacity.permits(hash) {
-		c.o.Report("replica resync", record.UUID{}, driveReplicaResync(ctx, c))
+		c.driveResync(ctx, r, a)
 	}
 	c.releaseRoles()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
 		r.delivery.sender.SetReplicas(now)
+		c.transport.keepPeers(now)
 	}
 	if r.receiver == nil {
 		return
@@ -371,6 +377,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
 		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
 		Covered:        covered,
+		Readback:       &c.journals.installed,
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
 		// step asked whether this launch may append at all; a promise can close a since.
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
@@ -429,18 +436,23 @@ func (c *CatchUp) reportCuts(rcv *receiver.Receiver) {
 	}
 }
 
-// end stops the round; afterwards nobody uses its receiver.
+// end stops the round; afterwards nobody uses its receiver. The resync ends first and
+// without a lock: it may wait for the receiver, which a trim or a frame has.
 func (c *CatchUp) end() error {
+	c.current().stopResync()
 	c.trimming.Lock()
 	defer c.trimming.Unlock()
 	c.mu.Lock()
 	r := c.round
 	c.round = nil
 	c.mu.Unlock()
+	c.views.stop() // it reads the copies; a later one finds no round
 	if r == nil {
 		return nil
 	}
-	return r.delivery.Close()
+	err := r.delivery.Close()
+	c.transport.keepPeers(nil) // also one that a fetch opened and delivery never took
+	return err
 }
 
 // forgetOthers drops the PROGRESS of lifetimes that a's nodes no longer run. A

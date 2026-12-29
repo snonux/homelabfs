@@ -165,6 +165,7 @@ type Replication struct {
 	snapshot      *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh          bool                 // sessions with every admitted node (joinMesh)
 	clients       bool                 // the client path runs (startClient)
+	client        *Client              // that path, to ask A how far its view shows (heardPublished), or nil
 	order         orderParts           // of the one order; nothing, as no daemon has runs (run_roles.go)
 	// roomRefused is why this node's producer had no room for its last checkpoint, or nil
 	// (archive_room.go).

@@ -212,6 +212,9 @@ func (opts *serveOptions) checkStart(c Config) error {
 	if !c.AllOrigin || c.AllOriginCluster == "" || c.AllOriginPort < 1 {
 		return fmt.Errorf("replication-serve requires all_origin, all_origin_cluster and all_origin_port (the all-origin wiring is off by default)")
 	}
+	if c.AllOriginNFSLabRestart && opts.restartPort == 0 {
+		return errors.New("all_origin_nfs_lab_restart needs --ordered-restart-port on every start of every node")
+	}
 	if opts.restartPort != 0 {
 		if err := checkRestartPort(c, *opts); err != nil {
 			return err
@@ -221,7 +224,7 @@ func (opts *serveOptions) checkStart(c Config) error {
 	if opts.restart && !c.AllOriginReadiness {
 		return fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
-	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
+	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO && !c.AllOriginNFSLabRestart || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
 		return errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
 	if opts.orderedReadReplies != nil && !opts.orderedPublished {
@@ -260,13 +263,16 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		err = s.beginFormation(ctx, newRoot)
 	}
 	if err == nil {
-		s.lab, err = openLabNFS(c, newRoot, local)
+		s.lab, err = openLabNFS(c, newRoot, opts.restart, local)
 	}
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
 	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
 	replication := s.replication(c)
+	if err := s.checkLabReturn(ctx, c, node, s.orderedBoot(replication)); err != nil {
+		return nil, s.closeJournal(err)
+	}
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader, OrderLaunches: opts.orderLaunches,
 		Inventory: inventory,
 		Transport: transport.Config{VersionGate: opts.versionGate, VersionRefused: s.versionRefused(), Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},

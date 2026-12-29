@@ -302,12 +302,18 @@ func TestAStoppedMemoryAtEveryMessage(t *testing.T) {
 	}
 }
 
+// runsBlocked asks A's machine under the stream lock, as the carrier's goroutine changes it.
+func (c *closure) runsBlocked() (why error) {
+	_ = c.serial.quiet(func() error { why = c.machine.RunsBlocked(); return nil })
+	return why
+}
+
 // Between two runs a stopped B takes no more of them, and the writes of others go on.
 func TestAStoppedMemoryLeavesTheWritesOfOthers(t *testing.T) {
 	r := newRunWorldWith(t, 9720, func(_ int, c *RoleConfig) { withRunRights(c) })
 	r.ready()
 	stopAll(t, r.nodes[roleB].r, fence.PartnerMemory)
-	for deadline := time.Now().Add(gcWait); r.closure().machine.RunsBlocked() == nil; r.net.settle() { // B says it by itself
+	for deadline := time.Now().Add(gcWait); r.closure().runsBlocked() == nil; r.net.settle() { // B says it by itself
 		if time.Now().After(deadline) {
 			t.Fatal("A does not hear that B is stopped")
 		}
@@ -616,6 +622,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"restart_hint.go sameVector: x.Partner",
 			"restart_hint.go sameVector: y.Partner",
 		},
+		"The choice of a successor compares the partner's launch with etcd and opens no service": {
+			"successor_choice.go SuccessorFiles.Choose: x.Partner",
+		},
 		"B's roles, which the End steps under PartnerMemory": {
 			"run_partners.go KeptPartners.For: p.Partner",
 			"run_partners.go a declaration: origintxn.Partner",
@@ -640,7 +649,7 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_partner_release.go Replication.releaseOwn: partners.of",
 		},
 		"B's pin of its copy of A's stream: it reads the receipts under B's lock and without B's right, for a stopped or sealed B must keep what it released; it only makes a trim keep more": {
-			"run_partner_pin.go Replication.partnerPins: partners.of",
+			"run_partner_pin.go Replication.partnerPinsWithin: partners.of",
 		},
 		"B reads its own receipts under B's lock and without B's right, for a view of its own that serves nobody; it changes nothing": {
 			"replica_history.go KeptPartner.given: p.Writes",

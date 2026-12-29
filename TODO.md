@@ -58,14 +58,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
-- Next: Restart with data. A stock kernel mount works in VMs with `all_origin_nfs_lab_mount` ([Lab mount](docs/design/Lab-mount.md): 64 changes, no restart). Before data restarts are switched on: check coordination again after slow plan and prefix reads, and read note N2 in the [notes of hb5](docs/todo-notes/hb5.md).
+  A stock Linux kernel mounts the volume in VMs, and node C comes back once with its data after a power cut ([Lab mount](docs/design/Lab-mount.md)).
+- Next: Let a returning C finish a write or a sync that was open when it stopped; that change must lift the refusal of note N2 in the [notes of hb5](docs/todo-notes/hb5.md). Then: a program that activates the first authority in etcd, more than one return, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
 [notes](docs/todo-notes/hb5.md)
 
-- State: Started, most slices on `main`, no caller yet.
-- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. A whole view with A's own writes is tested, a transfer reads the checkpoint once per artifact and chunk, and a stalled one ends (2026-12-29). Before a caller: dial an ended bulk connection again for a transfer, run the transfer beside the catch-up step, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
+- State: Started, most slices on `main`, off by default. A daemon rebuilds its view from the empty volume and its own disk and gives the digest (`all_origin_replica_inspect`).
+- Next: Let a daemon fetch a snapshot, off by default: a key for the transfer apart from `runs`, the way back after it (`RetireResync`), a policy only for a replica that needs one; then going on from the rebuilt view to A's newest cut. The open points are in the last entry of the notes. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -87,7 +88,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
 - Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). The kernel mount (`all_origin_nfs_lab_mount`) runs beside it: changes come again after the release, and reads can wait behind them.
-- Next: `cb5`. A restart with data waits for `9d5`.
+- Next: A restart with data, which waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -131,7 +132,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/8m5.md)
 
 - State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
-- Next: K1 needs a pod on k3s, K3 a long history (each start took longer than the last), K5 the host. Some K2 runs with the build that gets the key. The first claim hides a timeout of the claim store.
+- K3 is measured too: [a start with the longest history](docs/spec/Durability/06-old-workspaces.md#how-long-a-start-takes) takes 6 to 16 s on Linux, of the 120 s.
+- Next: K1, a pod with a probe on k3s in VMs. Then K5, the real host, with its own `start_ms`, and some K2 runs with the build that gets the key.
 
 ### rc5: Trim: give back the space of the journal
 
@@ -158,8 +160,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed on both sides in tests: from the controller's records and from a replica's view. No daemon answers for a replica yet.
-- Next: Check A6: waits for a daemon that rebuilds a replica's view (`hb5`) and for a shared volume with checkpoints and more than 64 KiB (`9d5`); then the daemon's answer, L07 and L08 ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
+- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). In VMs the questions, the search for the checkpoint and the comparison work on three real daemons after L02 to L05; no whole step ran there.
+- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): `create` for a volume of three nodes, `nfs-status` from `replication-serve`, and a shared volume of more than 64 KiB for L06 (`9d5`).
 
 ### tr3: FreeBSD package with rc script and boot order
 
@@ -330,8 +332,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/cb5.md)
 
-- State: Not started.
-- Next: S01 steps 1 to 3 and 7 with the kernel mount beside the barrier, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
+- State: Started. Steps 1 to 3 and 7 of S01 pass in VMs with a real Linux client and real ZFS ([result](docs/lab/results/20261229-snapshot-s01-vm/README.md)), but for the end of a set after a crash of A.
+- Next: Waits. Step 4 of S01 and the set after a crash need `9d5` (and the latter `ad5`); step 5 and S02 need `ad5` and `9d5`.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 

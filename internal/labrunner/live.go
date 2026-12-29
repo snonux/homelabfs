@@ -44,6 +44,10 @@ type LivePlan struct {
 	// MinFreeBytes is what the owner's file system must still have free at the end of the run.
 	// With DaemonFacts and without this no health of the host is proven.
 	MinFreeBytes int64 `json:"min_free_bytes,omitempty"`
+	// ReplicaInspect switches on L07 and L08, which ask every replica of a volume what it has
+	// (docs/Live-smoke-tests.md, "How the adapter asks"). Without it the adapter refuses them.
+	// It needs ReplicaSSH in every volume. Left out, both change no plan's hash.
+	ReplicaInspect bool `json:"replica_inspect,omitempty"`
 }
 
 // SmokeVolume describes one local-primary dedicated volume and its guest mount.
@@ -67,6 +71,9 @@ type SmokeVolume struct {
 	// GuestSSH and HostSSH are how the adapter reaches Guest and Owner.
 	GuestSSH SmokeSSH `json:"guest_ssh"`
 	HostSSH  SmokeSSH `json:"host_ssh"`
+	// ReplicaSSH is how the adapter reaches each of Replicas, in their order, the owner too.
+	// Only with live.replica_inspect.
+	ReplicaSSH []SmokeSSH `json:"replica_ssh,omitempty"`
 }
 
 // SmokeSteps generates the complete, reviewable baseline schedule. It performs
@@ -229,6 +236,9 @@ func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	}
 	if !replicas[v.Owner] {
 		return errors.New("local primary must belong to replica set")
+	}
+	if p.Live.ReplicaInspect && len(v.ReplicaSSH) != len(v.Replicas) || !p.Live.ReplicaInspect && len(v.ReplicaSSH) != 0 {
+		return fmt.Errorf("live.replica_inspect and one replica_ssh for each of the %d replicas go together: %s has %d", len(v.Replicas), v.ID, len(v.ReplicaSSH))
 	}
 	if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostDir != SmokeHostDir(p.RunID, v.ID) || v.Export != smokeExport {
 		return errors.New("live mount, host directory and export must use the dedicated smoke namespace")

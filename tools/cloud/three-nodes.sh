@@ -1,15 +1,26 @@
 #!/bin/bash
 # three-nodes.sh [GO TEST ARGUMENT...]: milestone M1 in VMs (TODO.md, step 8), and the same
 # volume mounted by a stock Linux kernel. Three FreeBSD storage hosts n0, n1 and n2 and a Rocky
-# client r0: what is missing is made, what is off is started, then TestLabNFSThreeVMs and
-# TestLabMountThreeVMs run on them. The VMs stay up for the next run, and each test leaves its
-# folder /hfsdata0/m1-TIME on every VM. Exit 0 only if both passed.
+# client r0: what is missing is made, what is off is started, then TestLabNFSThreeVMs,
+# TestLabMountThreeVMs, TestLabInspectThreeVMs (the smoke adapter asks the replicas),
+# TestLabRestartThreeVMs (cuts the power of n2 and starts it again) and
+# TestSnapshotThreeVMs (S01, docs/lab/results/20261229-snapshot-s01-vm/README.md) run on them.
+# The last cuts the power of n0 and starts it again. The VMs stay up for the next run, and each
+# test leaves its folder /hfsdata0/m1-TIME on every VM, the third also
+# /var/db/homelabfs-smoke/RUN. Exit 0 only if all passed.
 #
 # Files as in vm.sh: HFS_VMS. About 9 GB of memory. The ports 2400 to 2402 and 2404 of
 # 127.0.0.1 must be free for the VMs that are not made yet.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh VMS="n0 n1 n2 r0"
+
+# The lock of native-suite.sh and mixed-versions.sh, which use the same VMs. No VM and no test
+# gets it (7>&-): a VM would keep it for as long as it runs.
+lock=${HFS_VMS:-$HOME/hfs-vms}/native-suite
+mkdir -p "$lock"
+exec 7>"$lock/lock"
+flock -n 7 || { echo "another run uses these VMs"; exit 2; }
 
 # One after the other for the download, together for the slow part: each VM starts twice the first time.
 for v in "n0 freebsd 2400" "n1 freebsd 2401" "n2 freebsd 2402" "r0 rocky 2404"; do
@@ -19,7 +30,7 @@ done
 pids=()
 running=$($VM list | grep ' running$' || true) # not grep -q on the pipe: list would end by SIGPIPE
 for v in $VMS; do
-	grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }
+	grep -q "^$v port" <<<"$running" || { $VM start "$v" 7>&- & pids+=($!); }
 done
 bad=0
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
@@ -29,8 +40,8 @@ $VM ssh r0 "for a in $(for v in n0 n1 n2; do $VM address $v; done | xargs); do p
 
 $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
-# A skip would look green, so the log must have the PASS of both tests.
+# A skip would look green, so the log must have the PASS of all tests.
 log=$(mktemp "${TMPDIR:-/tmp}/three-nodes.XXXX")
-HFS_M1_VMS=$VMS go test -count=1 -timeout 30m -v -run '^TestLab(NFS|Mount)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLab(NFS|Mount)ThreeVMs' "$log")" = 2 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS=$VMS go test -count=1 -timeout 60m -v -run '^Test(LabNFS|LabMount|LabInspect|LabRestart|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabInspect|LabRestart|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 5 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

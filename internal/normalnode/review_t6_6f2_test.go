@@ -346,7 +346,7 @@ func TestReviewT66f2AStoppedBOverInstallsUntilSeal(t *testing.T) {
 					t.Fatalf("stop at %d: D4 says %d, and %d after an install; %v", at, before, ram, err)
 				}
 			}
-			for deadline := time.Now().Add(gcWait); w.closure().machine.RunsBlocked() == nil; w.net.settle() {
+			for deadline := time.Now().Add(gcWait); w.closure().runsBlocked() == nil; w.net.settle() {
 				if time.Now().After(deadline) {
 					t.Fatalf("stop at %d: A does not hear of it", at)
 				}

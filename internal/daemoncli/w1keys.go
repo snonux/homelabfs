@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginTakeover
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginTakeover
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -85,7 +85,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_snapshot_checkpoints requires all_origin_snapshot_holder and all_origin_retention and excludes all_origin_transition")
 	case c.AllOriginRetention && (!c.AllOriginPromises || !c.AllOriginAdmin):
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
-	case c.AllOriginClientIO && !c.AllOriginRetention:
+	case c.AllOriginClientIO && !c.AllOriginRetention && !c.AllOriginNFSLabRestart: // which excludes it
 		return fmt.Errorf("all_origin_client_io requires all_origin_retention")
 	case c.AllOriginClientIO && c.AllOriginSnapshotHolder != "" && !c.AllOriginSnapshotCheckpoints:
 		return fmt.Errorf("all_origin_client_io with all_origin_snapshot_holder requires all_origin_snapshot_checkpoints")
@@ -142,6 +142,9 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	if _, err := labNFSSettingsOf(c); err != nil {
 		return err
 	}
+	if err := checkReplicaInspect(c); err != nil {
+		return err
+	}
 	if statusOnly || c.AllOriginEtcdKey == "" {
 		return nil
 	}
@@ -193,6 +196,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		}
 		if c.AllOriginNFSLab {
 			r.Client.Barriers, r.Client.ReplyTimeout, r.Client.LabMount = true, labReplyTimeout, c.AllOriginNFSLabMount
+			r.Client.LabRestart = c.AllOriginNFSLabRestart
 			r.Client.LabNFS, r.Client.Numbered = !c.AllOriginNFSLabMount, !c.AllOriginNFSLabMount
 		}
 	}
@@ -291,5 +295,8 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 			lag = notInstalledLag(node, lag)
 		}
 		config.ReplicationLag = markedLag(c.ControlDir, watch.lag(lag))
+		if c.AllOriginReplicaInspect {
+			config.InspectReplica = catchUp.AdminInspectReplica
+		}
 	}
 }

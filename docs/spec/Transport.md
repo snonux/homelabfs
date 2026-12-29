@@ -313,7 +313,10 @@ Ordering:
   ([Staging control bodies](Normal-format/02-control-async-release-transition.md#release-anchor-policy-and-staging-rc05-addendum)).
   The holder replies beside its reader, so a reply holds up no frame. A single
   read of 4 MiB and the way of its first piece that together take longer than
-  half of the idle limit can end the connection. The daemon does not start resync.
+  half of the idle limit can end the connection. A request opens the connection if none
+  runs, and delivery takes that one over: a second one would end the first. The
+  transfer runs beside the steps of the catch-up. The end of its round cancels it, but not
+  between the first changed copy and ROOT. The daemon does not start resync.
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:

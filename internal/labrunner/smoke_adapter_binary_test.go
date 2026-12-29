@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,8 @@ func TestBuiltAdapterRefusesEveryStep(t *testing.T) {
 			want = "not proven" // the fixture has no authorization, and there is no agent
 		} else if contains([]string{"L02", "L03", "L04", "L05", "L06", "L09"}, req.Operation) {
 			want = "is off: the plan does not set live.guest_writes" // built; TestGuestWritesKey has it on
+		} else if contains([]string{"L07", "L08"}, req.Operation) {
+			want = "is off: the plan does not set live.replica_inspect" // built; TestReplicaInspectKey has it on
 		}
 		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, req)
 		if err != nil || !r.Terminal || r.Success || r.Protocol != req.Protocol || r.PlanHash != req.PlanHash || r.Step != s.ID || r.Volume != req.Volume || !strings.Contains(r.Message, want) {
@@ -151,5 +154,81 @@ func TestDaemonFactsKey(t *testing.T) {
 	}
 	if live.MinFreeBytes = -1; p.Validate() == nil {
 		t.Fatal("a floor below nothing")
+	}
+}
+
+// The same for replica_inspect, which comes with a way to every replica of every volume.
+func TestReplicaInspectKey(t *testing.T) {
+	p, _, _ := liveFixture(t)
+	path := buildAdapter(t, p)
+	t.Setenv("SSH_AUTH_SOCK", path)
+	raw, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(raw), "replica_inspect") || strings.Contains(string(raw), "replica_ssh") {
+		t.Fatalf("a key is in a plan that does not set it: %v", err)
+	}
+	before := mustHash(p)
+	live := *p.Live
+	live.Volumes = append([]SmokeVolume{}, live.Volumes...)
+	p.Live = &live
+	live.ReplicaInspect = true
+	refused := func(name, want string) {
+		t.Helper()
+		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused("no way to a replica", "replica_inspect and one replica_ssh")
+	for i := range live.Volumes {
+		v := &live.Volumes[i]
+		for j, name := range v.Replicas {
+			e := v.HostSSH
+			if name != v.Owner {
+				e = SmokeSSH{Address: fmt.Sprintf("192.0.2.%d", 100+10*i+j), Port: 22, User: "operator", HostKeyAlias: fmt.Sprintf("replica-%d-%d", i, j)}
+				for _, other := range live.Volumes {
+					if name == other.Owner {
+						e = other.HostSSH
+					}
+				}
+			}
+			v.ReplicaSSH = append(v.ReplicaSSH, e)
+		}
+	}
+	// A node that is in several volumes has one address.
+	known := map[string]SmokeSSH{}
+	for _, v := range live.Volumes {
+		for j, name := range v.Replicas {
+			if e, ok := known[name]; ok {
+				v.ReplicaSSH[j] = e
+			}
+			known[name] = v.ReplicaSSH[j]
+		}
+	}
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("not another valid plan: %v", err)
+	}
+	v := &live.Volumes[0]
+	last := len(v.Replicas) - 1
+	good := v.ReplicaSSH[last]
+	v.ReplicaSSH[last].Address = v.GuestSSH.Address
+	refused("the guest's address", "have the same address")
+	v.ReplicaSSH[last] = good
+	owner := slices.Index(v.Replicas, v.Owner)
+	v.ReplicaSSH[owner].Port++
+	refused("another way to the owner", "two different SSH endpoints")
+	v.ReplicaSSH[owner].Port--
+	live.ReplicaInspect = false
+	refused("a way to replicas that nobody asks", "replica_inspect and one replica_ssh")
+	live.ReplicaInspect = true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, s := range p.Steps {
+		parts := strings.Split(s.Contract, ":")
+		if parts[1] != "L07" && parts[1] != "L08" {
+			continue
+		}
+		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: s, Operation: parts[1], Volume: parts[2]})
+		if err != nil || !r.Terminal || r.Success || !strings.Contains(r.Message, "not proven") {
+			t.Errorf("%s: %+v, %v", s.ID, r, err)
+		}
 	}
 }

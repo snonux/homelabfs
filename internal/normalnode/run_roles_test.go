@@ -220,7 +220,7 @@ func TestTheRolesJoinTheOneOrder(t *testing.T) {
 	r := newRunWorld(t, 51)
 	r.net.open(roleA, roleB)
 	r.net.open(roleA, roleC)
-	if err := r.closure().machine.RunsBlocked(); err != nil {
+	if err := r.closure().runsBlocked(); err != nil {
 		t.Fatalf("behind READY: %v", err)
 	}
 	if room := r.nodes[roleA].r.roles.cfg.room; room == nil || r.closure().runs.gate.disk != room {

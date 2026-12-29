@@ -16,8 +16,13 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// systems is what uname -s prints on each machine.
-var systems = map[Machine]string{Guest: "Linux\n", Host: "FreeBSD\n"}
+// systemOf is what uname -s prints on m: every machine but the guest is a storage host.
+func systemOf(m Machine) string {
+	if m == Guest {
+		return "Linux\n"
+	}
+	return "FreeBSD\n"
+}
 
 // CheckSystem connects and compares the machine's operating system with its role,
 // so that two swapped endpoints are noticed. It changes nothing. Only after it passed
@@ -28,7 +33,7 @@ func (t *Transport) CheckSystem(ctx context.Context, m Machine) error {
 	if err != nil {
 		return err
 	}
-	if string(r.Stdout) != systems[m] {
+	if string(r.Stdout) != systemOf(m) {
 		return refused("the %s says that it is %q", m, r.Stdout)
 	}
 	t.checked[m] = true

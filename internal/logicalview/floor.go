@@ -41,7 +41,7 @@ func (s *Store) raiseFloor(volume fsapi.UUID, floor uint64) {
 func (s *Store) ForgetReceipts(volume fsapi.UUID, floor uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.pending != nil || len(s.claims) > 0 || s.config.Limits.Ledger == 0 {
+	if s.closed || s.replayed || s.pending != nil || len(s.claims) > 0 || s.config.Limits.Ledger == 0 {
 		return fmt.Errorf("%w: a view that may not forget receipts", fsapi.Stale)
 	}
 	image, ok := s.selected.images[volume]

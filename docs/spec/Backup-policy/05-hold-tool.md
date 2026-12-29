@@ -6,8 +6,8 @@
 > changes. **Sections:** Use; What an ack proves; Again after a failure; Limits.
 
 Status: implemented, task `9b5`, 2026-12-27, off by default. Tested in process
-against a model of ZFS, and once with three daemons on real ZFS in an emulated
-FreeBSD 15.1 VM; not run on the lab. *Decided under the owner's standing rule
+against a model of ZFS, and on real ZFS in emulated FreeBSD 15.1 VMs: three daemons in
+one, and [three hosts with a Linux client](../../lab/results/20261229-snapshot-s01-vm/README.md); not run on the lab. *Decided under the owner's standing rule
 (fail closed, smallest scope); the owner may override.*
 
 The sequencer A cannot see ZFS. It believes the
@@ -77,5 +77,5 @@ If `zfs` hangs with its pool, so does the tool. No ack leaves, and A aborts at
   no ack leaves.
 - FreeBSD only: elsewhere the dataset of a directory is not known.
 - Nothing carries files between hosts, and nothing starts the tool by itself.
-- A's daemon refuses a barrier until somebody wrote to the volume; a client writes over
-  the [lab mount](../../design/Lab-mount.md) or `Node.Client`.
+- A's daemon refuses a barrier until somebody wrote to the volume. With the
+  [lab mount](../../design/Lab-mount.md) C itself makes the first change, at its start.

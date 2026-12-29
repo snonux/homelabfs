@@ -135,7 +135,7 @@ serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
-`all_origin_retention`, `takeover-plan` with `all_origin_takeover`. An existing path at the socket name is preserved and
+`all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. An existing path at the socket name is preserved and
 refuses the start (the node is closed again). No control is admitted:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
@@ -195,7 +195,7 @@ are refused. Status accepts no control or expected-target fields. A fault toggle
 fault name and an explicit boolean, including `false` when disabling it.
 
 The listener permits at most 16 concurrent requests and applies two-second
-socket deadlines; extra connections close immediately. Status reads an immutable
+socket deadlines (the two CSI operations wait [longer for the claim store](CSI-records.md#provisioning-a-claim-yb5)); extra connections close immediately. Status reads an immutable
 in-memory snapshot and never queues behind filesystem work. Control callbacks
 are serialized and must honor their context. Local audit fsync and underlying
 storage operations retain their native kernel I/O behavior; a socket timeout
