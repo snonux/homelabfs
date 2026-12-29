@@ -138,7 +138,7 @@ func TestInspectReplicaRefuses(t *testing.T) {
 	ctx, slot := t.Context(), w.cut.Slot.Serial
 
 	// B has the certificate, but has not said so in its own journal.
-	w.refusesInspection(ctx, w.volume, slot, ErrNotReady, "confirmed 0 as durable")
+	w.refusesInspection(ctx, w.volume, slot, ErrNotReady, "did not confirm that as durable yet")
 	w.confirms()
 
 	w.views = 0
@@ -175,7 +175,7 @@ func TestInspectReplicaRefuses(t *testing.T) {
 	}{
 		{"an error beside a view", func(_ *logicalview.Store, _ *record.SelectedRef, err *error) { *err = broken }, broken, ""},
 		{"another slot", func(_ *logicalview.Store, cut *record.SelectedRef, _ *error) { cut.Slot.Serial-- }, nil, "got one at slot"},
-		{"another certificate", func(_ *logicalview.Store, cut *record.SelectedRef, _ *error) { cut.Certificate.SHA256[0] ^= 1 }, nil, "exact reference mismatch"},
+		{"another certificate", func(_ *logicalview.Store, cut *record.SelectedRef, _ *error) { cut.Certificate.SHA256[0] ^= 1 }, nil, "another frame than the certificate"},
 		{"a certificate that is not here", func(_ *logicalview.Store, cut *record.SelectedRef, _ *error) { cut.Certificate.Sequence += 1000 }, ErrNotReady, "this node has"},
 		{"a certificate in no copy", func(_ *logicalview.Store, cut *record.SelectedRef, _ *error) { cut.Certificate.Stream.Journal[0] ^= 1 }, ErrCopyUnknown, "no copy"},
 		{"another cut with a certificate that is here", func(_ *logicalview.Store, cut *record.SelectedRef, _ *error) { cut.Slot.Authority[0] ^= 1 }, viewdigest.ErrOtherCut, ""},

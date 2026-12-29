@@ -618,7 +618,9 @@ func TestReviewReplayedViewTakesNothing(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	t.Log("reserve an identity:", s.ReserveIdentity(ctx, fsapi.UUID{7}, fsapi.ObjectID{}))
+	if err := s.ReserveIdentity(ctx, fsapi.UUID{7}, fsapi.ObjectID{}); err == nil {
+		t.Error("an identity was reserved")
+	}
 	after, err := viewdigest.Inspect(ctx, s, v.volume(), cut)
 	if err != nil || after != before {
 		t.Fatal(after, err)
@@ -776,5 +778,7 @@ func TestReviewInspectionBesideAConflict(t *testing.T) {
 		t.Error("slot 3 needs the copy in conflict", got)
 	}
 	got, err := v.svc[roleB].InspectReplica(t.Context(), v.volume(), 2)
-	t.Logf("slot 2, which needs nothing of C: %+v, %v", got, err)
+	if err == nil { // F3 of the review; before the fix it was answered
+		t.Error("slot 2 needs nothing of C, but the answer hides the conflict", got)
+	}
 }

@@ -397,7 +397,7 @@ func TestReviewPart4PolicyOfBBesideNewFrames(t *testing.T) {
 		if latest, err = encodePolicy(own, a.launch, w.authority, m, h.Checkpoint(), w.b.local.Node, prev, record.Hash{1}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := own.OriginSource.Append(t.Context(), latest); err != nil {
+		if _, err := own.Append(t.Context(), latest); err != nil {
 			t.Fatal(err)
 		}
 		w.ingests(latest)

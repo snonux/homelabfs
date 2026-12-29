@@ -28,7 +28,7 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	}
 	l := s.config.Limits
 	if s.replayed {
-		return fmt.Errorf("%w: a replayed view takes no write", fsapi.Unsupported)
+		return errReplayed
 	}
 	if s.closed || s.pending != nil || s.transaction != nil || s.selected != s.visible {
 		return fsapi.Busy

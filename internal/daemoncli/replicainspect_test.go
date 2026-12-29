@@ -46,7 +46,13 @@ func TestReplicaInspectKey(t *testing.T) {
 			checkpoints(c)
 			c.AllOriginRetirement, c.AllOriginReadiness, c.AllOriginTakeover = true, true, true
 		},
-		"emergency": func(c *Config) { clientIO(c); c.AllOriginEmergency, c.AllOriginAdminPolicy = true, "/policy.json" },
+		"transition": func(c *Config) {
+			withEtcd(c)
+			clientIO(c)
+			c.AllOriginReadiness, c.AllOriginTransition = true, true
+		},
+		"accept loss": func(c *Config) { clientIO(c); c.AllOriginAcceptLoss = true },
+		"emergency":   func(c *Config) { clientIO(c); c.AllOriginEmergency, c.AllOriginAdminPolicy = true, "/policy.json" },
 	}
 	made := func(sets ...func(*Config)) (Config, error) {
 		c, file := fixtureConfig(t)

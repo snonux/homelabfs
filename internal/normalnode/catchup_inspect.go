@@ -8,11 +8,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/viewdigest"
@@ -30,10 +32,12 @@ type replicaViewer func(ctx context.Context, slot uint64) (*logicalview.Store, r
 // be missing although A's word about it is here.
 //
 //   - Received: this node's disk has A's journal without a gap up to the certificate, and the
-//     certificate itself, read now. (At A it is A's own journal.)
+//     certificate itself. All of it was read now, and so was every other journal of the volume
+//     on this disk. (At A it is A's own journal.)
 //   - Durable: this lifetime of the node also confirmed that prefix with a receiver checkpoint
-//     in its own journal, synced. A copy syncs each frame before it counts, so this is the
-//     later and stronger word: the next start of this node demands these frames.
+//     in its own journal, synced, and that frame was read now. A copy syncs each frame before it
+//     counts, so this is the later and stronger word: the next start of this node demands these
+//     frames.
 //   - Applied: the view was rebuilt up to exactly this slot. Only this covers what the slot
 //     needs from the journals of other nodes.
 //
@@ -62,7 +66,7 @@ func (c *CatchUp) inspectable(volume record.UUID, slot uint64) (*catchUpRound, e
 		return nil, fmt.Errorf("%w: no catch-up round runs under an installed authority", ErrNotReady)
 	case r.volume.Volume != volume:
 		return nil, fmt.Errorf("%w: this node has volume %s, not %s", fsapi.CrossDevice, r.volume.Volume, volume)
-	case r.receiver == nil:
+	case r.receiver == nil || r.own == nil:
 		return nil, errors.New("normalnode: this node keeps no replica of the volume")
 	case c.o.Retention != nil:
 		return nil, errors.New("normalnode: this node trims its journals, so no view can be rebuilt from them")
@@ -113,43 +117,91 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 }
 
 // certified returns how far this node has A's journal and how far it confirmed that, in frames.
-// Both must reach the certificate of cut, whose bytes are read now.
+// Both must reach the certificate of cut. It reads every journal of the volume on this disk
+// whole, now: what is in memory of them was true when it was written. So a frame that the disk
+// lost since, or a copy that this node may not rest on, is an error, also where the view did
+// not need it.
 func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.SelectedRef) (received, durable uint64, err error) {
-	at := cut.Certificate
-	if r.own != nil && at.Stream == r.own.Stream() { // this node is A: an append syncs before it counts
-		if _, err := r.own.Read(ctx, at); err != nil {
-			return 0, 0, fmt.Errorf("normalnode: the certificate of slot %d in this node's own journal: %w", cut.Slot.Serial, err)
-		}
-		next, err := r.own.NextWithin(ctx)
-		if err != nil {
-			return 0, 0, err
-		}
-		return next - 1, next - 1, nil
+	at, own := cut.Certificate, r.own.Stream()
+	c.mu.RLock()
+	refused := c.refusedCopies(r)
+	c.mu.RUnlock()
+	if len(refused) != 0 {
+		return 0, 0, fmt.Errorf("normalnode: this node may not rest on its copy of journal %s: %w", refused[0].Stream.Journal, refused[0].Err)
 	}
-	if received, err = c.CopyExtent(ctx, at.Stream); err != nil {
-		return 0, 0, err
-	}
-	if received < at.Sequence {
-		return 0, 0, fmt.Errorf("%w: slot %d is selected in frame %d of A's journal, and this node has %d", ErrNotReady, cut.Slot.Serial, at.Sequence, received)
-	}
-	src, err := r.receiver.Copy(at.Stream)
-	if err != nil {
-		return 0, 0, err
-	}
-	if _, err := src.Read(ctx, at); err != nil {
-		return 0, 0, fmt.Errorf("normalnode: the certificate of slot %d in the copy of A's journal: %w", cut.Slot.Serial, err)
-	}
+	// Before the journals, so that they are read at least as far as this.
 	confirmed, err := r.receiver.Checkpoints()
 	if err != nil {
 		return 0, 0, err
 	}
-	if i := slices.IndexFunc(confirmed, func(k receiver.Checkpoint) bool { return k.Stream == at.Stream }); i >= 0 {
-		durable = confirmed[i].Last.Sequence
+	ends, err := c.readJournals(ctx, r, at)
+	if err != nil {
+		return 0, 0, err
 	}
-	if durable < at.Sequence {
-		return 0, 0, fmt.Errorf("%w: slot %d is selected in frame %d of A's journal, and this node confirmed %d as durable", ErrNotReady, cut.Slot.Serial, at.Sequence, durable)
+	if _, ok := ends[at.Stream]; !ok {
+		return 0, 0, fmt.Errorf("%w: no copy of journal %s", ErrCopyUnknown, at.Stream.Journal)
 	}
-	return max(received, durable), durable, nil
+	if received = ends[at.Stream]; received < at.Sequence {
+		return 0, 0, fmt.Errorf("%w: slot %d is selected in frame %d of A's journal, and this node has %d", ErrNotReady, cut.Slot.Serial, at.Sequence, received)
+	}
+	if at.Stream == own { // this node is A: an append syncs before it counts
+		return received, received, nil
+	}
+	i := slices.IndexFunc(confirmed, func(k receiver.Checkpoint) bool { return k.Stream == at.Stream })
+	if i < 0 || confirmed[i].Last.Sequence < at.Sequence {
+		return 0, 0, fmt.Errorf("%w: slot %d is selected in frame %d of A's journal, and this node did not confirm that as durable yet", ErrNotReady, cut.Slot.Serial, at.Sequence)
+	}
+	if _, err := r.receiver.ReadCheckpoint(ctx, confirmed[i]); err != nil {
+		return 0, 0, fmt.Errorf("normalnode: the checkpoint by which this node confirmed A's journal: %w", err)
+	}
+	if durable = confirmed[i].Last.Sequence; received < durable {
+		return 0, 0, fmt.Errorf("normalnode: this node confirmed frame %d of A's journal and has %d: %w", durable, received, fsapi.Unavailable)
+	}
+	return received, durable, nil
+}
+
+// readJournals reads this node's own journal and each copy from frame 1 to its end, and
+// returns the ends. The one of at must have exactly that frame.
+func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, at record.NormalRef) (map[record.OriginStream]uint64, error) {
+	sources := map[record.OriginStream]*segment.OriginSource{r.own.Stream(): r.own.OriginSource}
+	for _, s := range r.receiver.Copies() {
+		src, err := r.receiver.Copy(s)
+		if err != nil {
+			return nil, err
+		}
+		sources[s] = src
+	}
+	ends := map[record.OriginStream]uint64{}
+	for s, src := range sources {
+		end, err := readJournal(ctx, src, at)
+		if err != nil {
+			return nil, fmt.Errorf("normalnode: journal %s of node %s behind frame %d: %w", s.Journal, s.Origin, end, err)
+		}
+		ends[s] = end
+	}
+	return ends, nil
+}
+
+func readJournal(ctx context.Context, src *segment.OriginSource, at record.NormalRef) (end uint64, err error) {
+	if err := wholeJournal(src); err != nil {
+		return 0, err
+	}
+	cur, err := src.Cursor(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	for {
+		_, ref, err := cur.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return end, nil
+		}
+		if err != nil {
+			return end, err
+		}
+		if end = ref.Sequence; ref.Stream == at.Stream && end == at.Sequence && ref != at {
+			return end, fmt.Errorf("%w: another frame than the certificate", fsapi.Stale)
+		}
+	}
 }
 
 // AdminInspectReplica is the admin.Config.InspectReplica hook.

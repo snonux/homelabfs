@@ -288,6 +288,9 @@ func (s *Store) ObserveSource(f SourceFrontier) error {
 	if s.closed || !s.validOrigin(f.Stream) || f.Durable > f.Received {
 		return fsapi.Invalid
 	}
+	if s.replayed {
+		return errReplayed
+	}
 	for i, old := range s.frontiers.Sources {
 		if old.Stream == f.Stream {
 			if f.Received < old.Received || f.Durable < old.Durable {

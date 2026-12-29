@@ -2,6 +2,7 @@ package logicalview
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math"
 
@@ -82,6 +83,8 @@ type GenesisReplay struct {
 	Check   CheckPublication
 	Confirm func(context.Context) error
 }
+
+var errReplayed = fmt.Errorf("%w: a replayed view takes no write", fsapi.Unsupported)
 
 // ReplayGenesis opens a view on the baseline of c and brings it through every
 // write of the authority from the first slot on. As for RestorePublished an

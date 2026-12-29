@@ -169,7 +169,7 @@ and `all_origin_nfs_lab_mount`. Each node may have it on or off.
 
 The rebuild needs every journal from its first frame. So the key excludes
 `all_origin_checkpoints`, `all_origin_retirement`, `all_origin_snapshot_holder`,
-`all_origin_takeover`, `all_origin_emergency` and `trim`, and with them every key that needs one of these.
+`all_origin_takeover`, `all_origin_emergency`, `all_origin_transition`, `all_origin_accept_loss` and `trim`, and with them every key that needs one of these.
 
 Without the key the request is refused as on a daemon that does not know it: `invalid request`.
 
@@ -194,8 +194,8 @@ The request has exactly these four fields, and N is above 0.
 
 | Field | Meaning |
 |---|---|
-| `received` | A **slot**: this node's disk has A's journal without a gap up to the slot's certificate, which is read now |
-| `durable` | A **slot**: this daemon also confirmed that prefix, with a synced receiver checkpoint in its own journal. At A, whose journal it is, an append is synced before it counts |
+| `received` | A **slot**: this node's disk has A's journal without a gap up to the slot's certificate. That and every other journal of the volume on this disk is read now, from its first frame to its end; one frame that is gone or damaged is an error, also if the slot does not need it |
+| `durable` | A **slot**: this daemon also confirmed that prefix, with a synced receiver checkpoint in its own journal, which is read now. At A, whose journal it is, an append is synced before it counts |
 | `applied` | A **slot**: the view was rebuilt up to exactly here. Only this covers the frames that the slot needs from other nodes' journals |
 | `certificate` | The frame of A's journal that selected the slot |
 | `journal_received`, `journal_durable` | **Frame numbers** of A's journal, where the two prefixes end. Never compare them with a slot: they are far higher |
@@ -209,6 +209,8 @@ are the slot that was asked for: this node looked at no later one, and a node th
 - Read level, for the daemon's UID, not audited. It writes nothing to the disk.
 - 30 s for the rebuild and the digest, instead of the 2 s of other requests. A disk that hangs longer
   than that still holds the one place.
+- A copy that this node may not rest on (in conflict, or once ended before what was confirmed) is an error for
+  every slot.
 - One at a time. A second request gets `busy: ...` at once. A caller that goes away does not end
   the inspection; the stop of the daemon does.
 - An error is a text and never stands beside a digest. While a replica catches up, the answer is an error

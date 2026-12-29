@@ -25,8 +25,8 @@ func checkReplicaInspect(c Config) error {
 		return nil
 	case !c.AllOriginClientIO: // it brings the catch-up, the admin socket and a baseline that every node knows
 		return errors.New("all_origin_replica_inspect requires all_origin_client_io")
-	case c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginSnapshotHolder != "" || c.AllOriginTakeover || c.AllOriginEmergency || c.Trim:
-		return errors.New("all_origin_replica_inspect excludes all_origin_checkpoints, _retirement, _snapshot_holder, _takeover, _emergency and trim: it rebuilds the volume from complete journals only")
+	case c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginSnapshotHolder != "" || c.AllOriginTakeover || c.AllOriginEmergency || c.AllOriginTransition || c.AllOriginAcceptLoss || c.Trim:
+		return errors.New("all_origin_replica_inspect excludes all_origin_checkpoints, _retirement, _snapshot_holder, _takeover, _emergency, _transition, _accept_loss and trim: it rebuilds the volume from complete journals only")
 	}
 	return nil
 }
