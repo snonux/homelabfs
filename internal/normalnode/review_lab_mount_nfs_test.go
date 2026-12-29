@@ -29,8 +29,6 @@ const (
 	revRmdir   = 13
 	revRename  = 14
 	revCommit  = 21
-
-	revJukebox = 10008
 )
 
 // reviewHook sees every command of the front end after it ran.

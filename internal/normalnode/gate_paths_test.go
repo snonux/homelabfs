@@ -141,6 +141,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: hold.serial",
 		},
 		"a CREATE, or a store with one writer": {
+			"lab_mount.go LabMount.create: Flags.Exclusive",
 			"client_intent.go commandOf: a.Exclusive",
 			"client_intent.go intentOf: Flags.Exclusive",
 			"roles.go StoreBaseline.Baseline: b.Exclusive",
@@ -354,6 +355,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_calls.go Client.claim: c.view",
 			"client_calls.go Client.plan: c.view",
 			"client_calls.go Client.readUntil: c.view",
+			"lab_mount.go LabMount.open: client.view",    // the namespace view's ID, which every request names
+			"lab_mount.go LabMount.resolve: client.view", // the same
 			"client_release.go ownCopies.VerifyCoverage: memory.Coverage",
 			"closure.go roleState.view: c.view",
 			"coverage.go Replication.coverageLocked: deps.Coverage",
