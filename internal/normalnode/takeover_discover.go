@@ -1,7 +1,8 @@
 package normalnode
 
 // D1 at this node (task ad5, T3; docs/spec/Takeover/06-rc02-steps-and-partner-trigger.md). It
-// reads what a takeover plan reads. No daemon calls it yet: the controller of an attempt will (T9).
+// reads what a takeover plan reads. Only tests call it, to hold a plan against
+// D1: the controller of an attempt has a D1 of its own (internal/recovery/takeover), over the facts of takeover_facts.go.
 
 import (
 	"context"

@@ -102,17 +102,16 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_promises` (bool) with `all_origin_promise_generation` (the
   node's recovery generation, a UUID; required with promises and allowed only
   with them): the durable promise floor (RC07).
-- `all_origin_etcd_endpoints` (1-16 `https` URLs), `all_origin_etcd_ca`,
+- `all_origin_etcd_endpoints` (1-16), `all_origin_etcd_ca`,
   `all_origin_etcd_cert` and `all_origin_etcd_key` (all four together, only
   with promises; each path absolute, clean, outside and not an ancestor of
-  `volume_dir` and `mountpoint`): the etcd grant client (daemon capability,
-  verified mutual TLS) that supplies the promise floor's grant reads. Each
-  endpoint must be an `https` authority (no user, path, query or fragment),
+  `volume_dir` and `mountpoint`): the grant client (daemon capability,
+  mutual TLS) for the promise floor's reads. Each
+  endpoint is an `https` authority (no user, path, query or fragment),
   and the key file a regular file (not a symlink) owned by the daemon's
-  effective UID with no group or other access, as ssh requires of a private
-  key; `loadConfig` refuses anything else (status admission does not inspect
-  the key). Without these keys coordination is unreachable and no authority
-  is installed.
+  effective UID with no group or other access; anything else is refused
+  (status admission does not look). Without these keys coordination is
+  unreachable and no authority is installed.
 - `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in `replication-lag` when etcd does not answer, has no quorum or names
   another authority. It decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
 - `all_origin_admin` (bool): the replication-serve admin socket
@@ -224,7 +223,7 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
 - `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells the digest of this node's own replica ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
-- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys): lets this node answer the asks of a [takeover](Takeover/12-participant-messages.md): it takes takeover sessions of admitted nodes, and does the four steps for the launch that etcd names as controller. Nothing starts a controller yet. **A step stops the volume at this node for good, and no command makes the successor yet that alone ends that: so set the key only on a volume that may be lost.** A node whose authority is closed runs on without it, serves nothing, and says [why](Replication-protocol-W1-config.md#not-installed-ad5-t6). Taking the key away opens no gate that an answer [stopped](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node): only a successor does. The [status](Takeover/15-the-status-of-a-takeover.md) says what a node needs. **First every node gets a build that knows stored answers, then the key is set on any; and no node goes back to an older build afterwards:** it [would open the gates](Takeover/12-participant-messages.md#no-older-build). `homelabfs takeover-plan` [says what blocks one](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
+- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume at this node for good: set the key only on a volume that may be lost, and read [its rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover) first.**
 
 ### What a full disk does
 

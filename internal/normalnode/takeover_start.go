@@ -23,6 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -31,10 +32,19 @@ import (
 // from etcd whose a takeover attempt is; without it every ask is refused. Barred tells of an emergency that
 // began after the start (C40), which the boot gate does not see, and may be nil at a node that knows of no
 // registry. It is asked several times in each ask and waits no longer than a small part of one.
+//
+// IsEmergency tells which error of Barred, or of the boot gate, is an emergency that is there, and EmergencyChanged which
+// one says that an emergency may have come and gone since the start, which only a new start judges. Every other one is a
+// look that failed, for which a takeover waits; so is each one without the two. FrontEnd is as in
+// PlanOptions, for what this node says to a controller.
 type TakeoverOptions struct {
-	Pause    time.Duration
-	Attempts participant.Attempts
-	Barred   func() error
+	Pause       time.Duration
+	Attempts    participant.Attempts
+	Barred      func() error
+	IsEmergency func(error) bool
+	FrontEnd    bool
+
+	EmergencyChanged func(error) bool
 }
 
 // noAttempts is a node without a client for etcd: nobody is the controller of anything.
@@ -123,7 +133,15 @@ type takeoverStart struct {
 	started  time.Time
 	reader   *attemptWatch
 	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
+	begun    *transition.Store    // the attempts of the controllers of this node, only to read them for its facts
 	looks    planLooks
+
+	isEmergency func(error) bool // TakeoverOptions, nil for none
+	frontEnd    bool
+
+	emergencyChanged func(error) bool // the same
+	successors       *SuccessorFiles  // nil: noSuccessor says why
+	noSuccessor      error
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
@@ -132,7 +150,7 @@ type takeoverStart struct {
 
 // startTakeover opens the answer store. One that cannot be read refuses the start, as the
 // promise store does: the node would not know what it answered.
-func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster record.UUID, o *TakeoverOptions) error {
+func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster record.UUID, o *TakeoverOptions, authorityFile string) error {
 	if o == nil {
 		return nil
 	}
@@ -144,9 +162,14 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	n.services = append(n.services, root)
-	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now()}
+	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(),
+		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd}
+	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause
+	}
+	if t.begun, err = transition.NewStore(root, cluster); err != nil {
+		return err
 	}
 	if t.answers, err = participant.OpenStore(ctx, root, cluster, n.lifetime.Identity().Node); err != nil {
 		return fmt.Errorf("answers of takeover steps: %w", err)

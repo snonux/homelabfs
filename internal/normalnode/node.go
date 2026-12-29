@@ -289,7 +289,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := n.startPromises(ctx, controlDir, clusterID, c.Promises); err != nil {
 		return err
 	}
-	if err := n.startTakeover(ctx, controlDir, clusterID, c.Takeover); err != nil {
+	if err := n.startTakeover(ctx, controlDir, clusterID, c.Takeover, c.AuthorityFile); err != nil {
 		return err
 	}
 	if c.AuthorityFile == "" {

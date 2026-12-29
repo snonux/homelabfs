@@ -190,7 +190,7 @@ func TestReviewT3ANodeEndsBesideAPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	free := make(chan struct{})
-	out, err := n.takeover.looks.begin(func() planDisk { <-free; return planDisk{} })
+	out, err := n.takeover.looks.begin(nil, func() planDisk { <-free; return planDisk{} })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +20,7 @@ import (
 // trigger is the only one of the first version: A is lost.
 const trigger = transition.TriggerSequencer
 
-// closeNotBuilt is why every attempt ends behind D5 today.
+// closeNotBuilt is why an attempt ends behind D5, unless Config.Close is there.
 const closeNotBuilt = "close-not-built"
 
 const (
@@ -29,7 +30,7 @@ const (
 	askRound = time.Minute
 )
 
-// EtcdClient is etcd with the rights of a controller (coord.Client).
+// EtcdClient is etcd with the rights of a controller (Rights in a daemon, coord.Client).
 type EtcdClient interface {
 	Reader
 	participant.Attempts
@@ -41,17 +42,25 @@ type Config struct {
 	// Ask has the launch, the registry revision and the routes to the nodes. Log and Attempts are
 	// set here.
 	Ask participant.AskConfig
-	// Facts asks a node of the authority what it has. An answer that came from another node, or was not of
-	// one look, is an error.
+	// Facts asks a node of the authority what it has (Question for another one). An answer that came from
+	// another node, or was not of one look, is an error. A call has a minute, and no second one is made beside it
+	// for the same node; so it is with Emergency.
 	Facts func(context.Context, record.UUID) (Facts, error)
 	// Emergency gives nil only while this node knows of no emergency, and ErrEmergencyUnknown if it cannot say.
-	// Any other error ends the attempt.
+	// Any other error ends the attempt; ErrEmergencyChanged is one with a name of its own.
 	Emergency func(context.Context) error
 	Etcd      EtcdClient
 	Attempts  *transition.Store
 	Asks      *participant.AskStore
 	Clock     transport.Clock
 	NewID     func() (record.UUID, error)
+	// Progress hears where the attempt is, before a step and at each wait and end, so that a status can tell while Run
+	// is at work. It must not wait, and must not call the Controller. Nil for none.
+	Progress func(Stand)
+	// Forgot hears of each attempt that the log of the asks no longer has, as a person moved its directory away. Nil for none.
+	Forgot func(attempt record.UUID)
+	// Close is nil in every daemon: then nothing behind D5 is begun.
+	Close *CloseConfig
 }
 
 // Controller is the one controller of a node. It has one attempt at a time.
@@ -61,19 +70,37 @@ type Controller struct {
 	mu      sync.Mutex // held as long as a command or an attempt is at work
 	asker   *participant.Asker
 	current *Attempt
+	// What the attempt log alone knows of whom an attempt was to stop, for a log of the asks from which a person moved one away
+	// (beside). unsure: not even that is known of each attempt.
+	moved  []participant.AskedAttempt
+	unsure bool
 }
 
 // New starts nothing and reads nothing.
 func New(cfg Config) (*Controller, error) {
-	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil {
+	if cfg.Facts == nil || cfg.Emergency == nil || cfg.Etcd == nil || cfg.Attempts == nil || cfg.Asks == nil || cfg.Clock == nil || cfg.NewID == nil || !cfg.Close.whole() {
 		return nil, errors.New("takeover: incomplete configuration")
 	}
 	cfg.Ask.Log, cfg.Ask.Attempts = cfg.Asks, cfg.Etcd
+	c := &Controller{}
+	cfg.Ask.Waiting = c.asking
 	asker, err := participant.NewAsker(cfg.Ask)
 	if err != nil {
 		return nil, err
 	}
-	return &Controller{cfg: cfg, asker: asker}, nil
+	if r, ok := cfg.Etcd.(*Rights); ok && !r.own() {
+		return nil, errors.New("takeover: a launch has one controller, and these rights have theirs")
+	}
+	c.cfg, c.asker = cfg.bounded(), asker
+	return c, nil
+}
+
+// useEtcd is ErrNoRights if no command has the client now, and keeps it until done.
+func (c *Controller) useEtcd() (done func(), err error) {
+	if r, ok := c.cfg.Etcd.(*Rights); ok {
+		return r.use()
+	}
+	return func() {}, nil
 }
 
 func (c *Controller) self() record.Launch { return c.cfg.Ask.Self }
@@ -92,6 +119,60 @@ func (c *Controller) renew(ctx context.Context) error {
 	return err
 }
 
+// renewForACommand is renew when a person gives a command: they may have moved a damaged attempt out of the log. If it
+// was the current one, nobody can go on with it.
+func (c *Controller) renewForACommand(ctx context.Context) error {
+	err := c.renew(ctx)
+	if !errors.Is(err, participant.ErrCorrupt) {
+		return err
+	}
+	forgot, err := c.cfg.Asks.Reopen(ctx)
+	if c.cfg.Forgot != nil {
+		for _, id := range forgot {
+			c.cfg.Forgot(id)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if a := c.current; a != nil && a.over == nil && a.seen != nil {
+		if _, ok, err := c.asked(a.id); err != nil {
+			return err
+		} else if !ok {
+			a.over = &Stand{Attempt: a.id, Hold: transition.NeedsOperator, Reason: reasonAsksDamaged, Over: true}
+			if a.sends {
+				a.over.Hold = transition.Quarantined
+			}
+		}
+	}
+	return c.renew(ctx)
+}
+
+// beside reads from the attempt log whom the attempts over volume were to stop that the log of the asks does not have. What
+// it cannot read it only notes: a stand is needed also then. The caller holds c.mu.
+func (c *Controller) beside(ctx context.Context, volume record.UUID) {
+	c.moved, c.unsure = nil, true
+	asked, err := c.cfg.Asks.Attempts()
+	if err != nil {
+		return
+	}
+	known := func(id record.UUID) bool {
+		return slices.ContainsFunc(asked, func(a participant.AskedAttempt) bool { return a.Attempt == id })
+	}
+	meant, all := c.cfg.Attempts.Meant(ctx, volume, participant.StepGate, known)
+	c.unsure = !all
+	for _, m := range meant {
+		c.moved = append(c.moved, participant.AskedAttempt{Attempt: m.Attempt, Stops: m.Nodes,
+			Found: participant.AskFound{Members: m.Header.Members, Predecessors: m.Header.Predecessors}})
+	}
+}
+
+// complete is Stand.complete with what beside found.
+func (c *Controller) complete(s Stand, asked []participant.AskedAttempt, counts func(participant.AskFound) bool) Stand {
+	s.Unsure = c.unsure
+	return s.complete(slices.Concat(asked, c.moved), counts)
+}
+
 // Start looks, and begins an attempt if nothing stands against it. A *Refused has written nothing;
 // after any other error the attempt that it names, if it names one, may have begun, and a later
 // command has to name it too. Nothing is reserved or asked before Run.
@@ -100,9 +181,15 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 		return nil, ErrRuns
 	}
 	defer c.mu.Unlock()
-	if err := c.renew(ctx); err != nil {
+	done, err := c.useEtcd()
+	if err != nil {
 		return nil, err
 	}
+	defer done()
+	if err := c.renewForACommand(ctx); err != nil {
+		return nil, err
+	}
+	c.beside(ctx, cmd.Volume)
 	cmd.Supersedes, cmd.NodesGone = slices.Clone(cmd.Supersedes), slices.Clone(cmd.NodesGone)
 	s, l, err := c.look(ctx, cmd, record.UUID{})
 	if err != nil {
@@ -115,11 +202,11 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Attempt{c: c, id: id, cmd: cmd, supersedes: s.supersedes}
+	a := &Attempt{c: c, id: id, cmd: cmd, supersedes: s.supersedes, pair: s.pair, launches: s.told}
 	// Whoever has the old attempt may not go on with it, whatever becomes of the new one.
 	c.current = a
 	a.log, err = c.cfg.Attempts.Create(ctx, id, c.self(), transition.AttemptHeader{Trigger: trigger, Members: []record.UUID{s.volume()},
-		Predecessors: []record.Hash{cmd.Authority}, Supersedes: s.supersedes})
+		Predecessors: []record.Hash{cmd.Authority}, Supersedes: s.supersedes}, s.pair[:]...)
 	if err != nil {
 		a.over = &Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "attempt-not-begun", Over: true}
 		return nil, fmt.Errorf("takeover: attempt %v may have begun: %w", id, err)
@@ -152,14 +239,15 @@ func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool,
 		return Stand{}, false, ErrRuns
 	}
 	defer c.mu.Unlock()
+	return c.last(ctx, volume)
+}
+
+func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool, error) {
+	c.beside(ctx, volume)
 	id, ok, err := c.cfg.Attempts.Owner(ctx, volume)
 	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
-		return c.unreadable(volume)
+		return c.unreadable(volume, damage.Dir)
 	}
-	if err != nil || !ok {
-		return Stand{}, false, err
-	}
-	h, err := c.cfg.Attempts.Header(ctx, id)
 	if err != nil {
 		return Stand{}, false, err
 	}
@@ -167,7 +255,19 @@ func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool,
 	if err != nil {
 		return Stand{}, false, err
 	}
-	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "controller-restarted", Over: true}
+	var old record.Hash
+	if ok {
+		h, err := c.cfg.Attempts.Header(ctx, id)
+		if err != nil {
+			return Stand{}, false, err
+		}
+		old = h.Predecessors[0]
+	} else if i := lastReserved(all, volume); i >= 0 {
+		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
+	} else {
+		return Stand{}, false, nil
+	}
+	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
 	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
 	switch {
 	case c.current != nil && c.current.id == id:
@@ -177,20 +277,115 @@ func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool,
 	case i >= 0 && all[i].End != nil:
 		s = standOf(id, *all[i].End)
 	case i >= 0 && !all[i].Restarted:
-		s.Reason = "given-up" // for a later command of this launch, which did not begin
+		s.Reason = reasonGivenUp // for a later command of this launch, which did not begin
 	}
-	return s.complete(all, under(h.Predecessors[0])), true, nil
+	return c.complete(s, all, under(old)), true, nil
+}
+
+// lastReserved is the attempt that etcd has for a volume that no attempt here has, below zero if there is none. A process that
+// ended while a command took the volume from one attempt for the next leaves it so, and what was stopped stays stopped.
+func lastReserved(all []participant.AskedAttempt, volume record.UUID) int {
+	last := -1
+	for i, a := range all {
+		if a.Reserved != nil && slices.Contains(a.Found.Members, volume) && (last < 0 || a.Reserved.Epoch > all[last].Reserved.Epoch) {
+			last = i
+		}
+	}
+	return last
 }
 
 // unreadable is what is left to say if the log is damaged that says which attempt has the volume. The
 // nodes are those of every attempt over it, as nobody knows under which authority it began.
-func (c *Controller) unreadable(volume record.UUID) (Stand, bool, error) {
+func (c *Controller) unreadable(volume record.UUID, dir string) (Stand, bool, error) {
 	all, err := c.cfg.Asks.Attempts()
 	if err != nil {
 		return Stand{}, false, err
 	}
-	s := Stand{Hold: transition.NeedsOperator, Reason: reasonDamaged, Over: true}
-	return s.complete(all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
+	s := Stand{Hold: transition.NeedsOperator, Reason: reasonDamaged, Dir: dir, Over: true}
+	return c.complete(s, all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
+}
+
+// End gives an attempt of this node up, at the word of a person: nobody is asked for it any more, and its end is in the
+// log of the asks. It needs no etcd, opens no gate, and leaves the volume with the attempt, so a later command has to
+// name it. One that is over already keeps the end that it has.
+func (c *Controller) End(ctx context.Context, volume, attempt record.UUID) (Stand, error) {
+	if !c.mu.TryLock() {
+		return Stand{}, ErrRuns
+	}
+	defer c.mu.Unlock()
+	if err := c.renewForACommand(ctx); err != nil {
+		return Stand{}, err
+	}
+	c.beside(ctx, volume)
+	a := c.current
+	if a == nil || a.id != attempt || a.cmd.Volume != volume {
+		return c.endEarlier(ctx, volume, attempt)
+	}
+	s, err := a.stand()
+	if err != nil {
+		return Stand{}, err
+	}
+	if !s.Over {
+		if err := a.end(ctx, participant.AskNeedsOperator, reasonEnded); err != nil {
+			c.asker = nil // the log is read again first, whoever comes next
+			return Stand{}, err
+		}
+		s = *a.over
+	}
+	a.note()
+	return c.complete(s, a.asked, under(a.cmd.Authority)), nil
+}
+
+// endEarlier is about an attempt that is not the current one. That of an earlier launch is over by that alone.
+func (c *Controller) endEarlier(ctx context.Context, volume, attempt record.UUID) (Stand, error) {
+	was, ok, err := c.asked(attempt)
+	if err != nil {
+		return Stand{}, err
+	}
+	if ok && slices.Contains(was.Found.Members, volume) && !was.Restarted && was.End == nil {
+		if err := c.cfg.Asks.End(ctx, attempt, participant.AskNeedsOperator, reasonEnded); err != nil {
+			c.asker = nil
+			return Stand{}, err
+		}
+	}
+	last, there, err := c.last(ctx, volume)
+	if err != nil || there && last.Attempt == attempt {
+		return last, err
+	}
+	return c.replaced(ctx, volume, attempt, last)
+}
+
+// replaced is where an attempt stands that does not have the volume any more, or never had it. last is what Last says.
+func (c *Controller) replaced(ctx context.Context, volume, attempt record.UUID, last Stand) (Stand, error) {
+	was, ok, err := c.asked(attempt)
+	if err != nil {
+		return Stand{}, err
+	}
+	s := Stand{Attempt: attempt, Hold: transition.NeedsOperator, Reason: reasonGivenUp, Over: true}
+	if ok {
+		if was.End != nil {
+			s = standOf(attempt, *was.End)
+		} else if was.Restarted {
+			s.Reason = reasonRestarted
+		}
+	} else {
+		h, err := c.cfg.Attempts.Header(ctx, attempt)
+		if errors.Is(err, fs.ErrNotExist) {
+			return Stand{}, ErrNoAttempt
+		} else if err != nil {
+			return Stand{}, err
+		}
+		was.Found = participant.AskFound{Members: h.Members, Predecessors: h.Predecessors}
+	}
+	if !slices.Contains(was.Found.Members, volume) {
+		return Stand{}, ErrNoAttempt
+	}
+	all, err := c.cfg.Asks.Attempts()
+	if err != nil {
+		return Stand{}, err
+	}
+	s.Owner, s.Dir = last.Attempt, last.Dir
+	return c.complete(s, all, under(was.Found.Predecessors[0])), nil
 }
 
 // asked is what the log of the asks has of an attempt.
@@ -209,14 +404,26 @@ type Attempt struct {
 	id         record.UUID
 	cmd        Command
 	supersedes []record.UUID
+	pair       [2]record.Launch // of the look of Start, as the ATTEMPT record has it
 
 	// The rest is only for who holds c.mu.
 	log      *transition.Log
 	steps    *transition.Controller // nil: the log has to be read again first
 	seen     *seen                  // of D1
 	reserved *coord.AttemptRecord   // of D2, read back
+	sends    bool                   // its log has a promise, and an INTENT may name it
+	launches []record.Launch        // seen.told of every look so far: a session that is over still told of a launch
 	over     *Stand
+	detail   string                     // of the wait that the last step came to
+	told     string                     // the step of the last wait that Progress heard of, empty after any other word
 	asked    []participant.AskedAttempt // as the log had it last, for a Stand while it cannot be read
+}
+
+// isCurrent is false once a later command took the place of the attempt, whatever became of that one.
+func (a *Attempt) isCurrent() bool {
+	a.c.mu.Lock()
+	defer a.c.mu.Unlock()
+	return a.c.current == a
 }
 
 // ID is what a later command has to name.
@@ -234,11 +441,25 @@ func (a *Attempt) Run(ctx context.Context) (Stand, error) {
 	if c.current != a {
 		return Stand{}, ErrNotCurrent
 	}
+	if a.over == nil {
+		done, err := c.useEtcd()
+		if err != nil {
+			a.note()
+			return c.complete(Stand{Attempt: a.id}, a.asked, under(a.cmd.Authority)), err
+		}
+		defer done()
+	}
 	pause := firstPause
 	for {
 		s, moved, err := a.once(ctx)
 		a.note()
-		s = s.complete(a.asked, under(a.cmd.Authority))
+		if s.Hold == transition.Waiting && !s.Over {
+			s.Detail = a.detail
+		}
+		s = c.complete(s, a.asked, under(a.cmd.Authority))
+		if err == nil {
+			a.tell(s)
+		}
 		if err != nil {
 			// The disk may not have what was to be written, or have it without our knowing.
 			a.steps, a.log, c.asker = nil, nil, nil
@@ -258,6 +479,35 @@ func (a *Attempt) Run(ctx context.Context) (Stand, error) {
 	}
 }
 
+// tell gives s to Progress, with the nodes that may have stopped.
+func (a *Attempt) tell(s Stand) {
+	if a.told = ""; s.Hold == transition.Waiting && !s.Over {
+		a.told = s.Step
+	}
+	if a.c.cfg.Progress != nil {
+		a.c.cfg.Progress(a.c.complete(s, a.asked, under(a.cmd.Authority)))
+	}
+}
+
+// asking is AskConfig.Waiting. A round of asks can go on for a minute, and only this says meanwhile what a node said.
+// The asker calls it from within Run, which has c.mu.
+func (c *Controller) asking(k transition.Key, n participant.AskNote) {
+	a := c.current
+	if a == nil || a.id != k.Attempt {
+		return
+	}
+	a.note()
+	a.detail = "it did not answer: " + n.Problem
+	if n.Refusal != nil {
+		a.detail = "it answered " + n.Refusal.Name() + ": " + n.Refusal.Detail
+	}
+	s := Stand{Attempt: a.id, Hold: transition.Waiting, Reason: noAnswerOf + k.Instance.String(), Detail: a.detail}
+	if st, ok := transition.StepByCode(k.Code); ok {
+		s.Step = st.ID
+	}
+	a.tell(s)
+}
+
 // note keeps what the asks say now. A Stand needs it also while their log has failed.
 func (a *Attempt) note() {
 	if all, err := a.c.cfg.Asks.Attempts(); err == nil {
@@ -273,6 +523,10 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	if s, err := a.stand(); err != nil || s.Over {
 		return s, false, err
 	}
+	if now := a.steps.Status().Transition; now != nil && now.Step != a.told { // a wait stays as it is until the step is done
+		a.tell(Stand{Attempt: a.id, Step: now.Step})
+	}
+	a.detail = ""
 	st, err := a.steps.Step(ctx)
 	s = Stand{Attempt: a.id}
 	if st.Transition != nil {
@@ -281,7 +535,7 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	var pass *passing
 	switch {
 	case ctx.Err() == nil && errors.As(err, &pass):
-		s.Hold, s.Reason = transition.Waiting, pass.reason
+		s.Hold, s.Reason, a.detail = transition.Waiting, pass.reason, pass.Error()
 		return s, false, nil
 	case err != nil:
 		return s, false, err
@@ -314,12 +568,20 @@ func (a *Attempt) ready(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := a.c.renew(ctx); err != nil {
+	if err := a.c.renew(ctx); a.sends && errors.Is(err, participant.ErrCorrupt) {
+		// The bytes of the promise are not there for sure, and they are never built again. Neither log can take this end.
+		a.over = &Stand{Attempt: a.id, Hold: transition.Quarantined, Reason: reasonAsksDamaged, Over: true}
+		return nil
+	} else if err != nil {
 		return err
 	}
 	err := a.reopen(ctx)
 	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
-		return a.end(ctx, participant.AskNeedsOperator, reasonDamaged)
+		if err := a.end(ctx, participant.AskNeedsOperator, reasonDamaged); err != nil {
+			return err
+		}
+		a.over.Dir = damage.Dir
+		return nil
 	}
 	return err
 }
@@ -353,8 +615,10 @@ func (a *Attempt) stand() (Stand, error) {
 	s := Stand{Attempt: a.id}
 	if ok && asked.End != nil {
 		s = standOf(a.id, *asked.End)
-	} else if a.log != nil && slices.ContainsFunc(a.log.Records(), func(r transition.Record) bool { return r.Type == transition.TypeComplete && r.Step == codeD5 }) {
-		s.Step, s.Hold, s.Reason, s.Over = "D5", transition.Waiting, closeNotBuilt, true
+	} else if a.log != nil {
+		if step, reason := a.notBuilt(); step != "" {
+			s.Step, s.Hold, s.Reason, s.Over = step, transition.Waiting, reason, true
+		}
 	}
 	if s.Over {
 		a.over = &s
@@ -372,7 +636,11 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: unbuilt{}, Surveyor: unbuilt{}, Selector: unbuilt{},
+	var closes transition.Closer = unbuilt{}
+	if a.c.cfg.Close != nil {
+		closes = closer{discoverer{a}}
+	}
+	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: unbuilt{}, Selector: unbuilt{},
 		Materializer: unbuilt{}, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
 	return err
 }
@@ -390,7 +658,7 @@ func (c *Controller) wait(ctx context.Context, d time.Duration) error {
 
 var errNotBuilt = errors.New("takeover: this step is not built")
 
-// unbuilt stands for every phase behind D5. Run ends before one of them is asked.
+// unbuilt stands for every phase that nobody built. Run ends before one of them is asked.
 type unbuilt struct{}
 
 func (unbuilt) Participants(context.Context, transition.Request) ([]record.UUID, error) {

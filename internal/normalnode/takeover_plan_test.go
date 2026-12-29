@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -39,7 +40,8 @@ func planGood(t *testing.T) planFacts {
 	c := planLaunchOf(3, 13)
 	f := planFacts{self: a.OwnerPartner, known: true, installed: true, authority: a, hash: hash, registry: 5, sessions: []admin.PlanSession{{PlanLaunch: planLaunch(c), Ready: true}}, peers: map[record.UUID]record.Launch{c.Node: c}}
 	f.ask = admin.TakeoverPlanRequest{Volume: planID(7).String(), LostNode: planID(1).String(), Authority: hex.EncodeToString(hash[:])}
-	f.disk = planDisk{streams: []planStream{{stream: record.OriginStream{Origin: planID(1)}, first: 1, through: 9, slot: 9}}, slot: 9, selected: 9, checkpoint: &planCheckpoint{slot: 4}}
+	f.disk = planDisk{streams: []planStream{{stream: record.OriginStream{Origin: planID(1)}, first: 1, through: 9, slot: 9}, {stream: record.OriginStream{Origin: planID(2)}, first: 1, through: 3},
+		{stream: record.OriginStream{Origin: planID(3)}, first: 1, through: 3}}, slot: 9, selected: 9, checkpoint: &planCheckpoint{slot: 4}}
 	f.etcd = planEtcdGood(a, hash)
 	return f
 }
@@ -122,6 +124,9 @@ func TestPlanBlocksOfTheRequestAndTheNode(t *testing.T) {
 		{"on A", func(f *planFacts) { f.self = f.authority.Sequencer }, []string{BlockOnA}},
 		{"outside S", func(f *planFacts) { f.self = planLaunchOf(9, 9) }, []string{BlockNotInS}},
 		{"not installed", func(f *planFacts) { f.installed, f.held = false, &admin.NotInstalled{Reason: HeldClosed, Needs: "x"} }, []string{BlockNotInstalled}},
+		{"not installed, so no session", func(f *planFacts) {
+			f.installed, f.held, f.sessions, f.peers = false, &admin.NotInstalled{Reason: HeldGates, Needs: "x"}, nil, nil
+		}, []string{BlockNotInstalled}},
 		{"not installed now", func(f *planFacts) { f.installed = false }, []string{BlockNotInstalled}},
 		{"stopped", func(f *planFacts) { f.stopped = &admin.HeldAlso{Reason: HeldGates, Needs: "x"} }, []string{BlockStopped}},
 		{"emergency", func(f *planFacts) { f.barred = ErrEmergencyActive }, []string{BlockEmergency}},
@@ -168,6 +173,11 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"bad and late", func(f *planFacts) { f.disk.streams[0].err = errors.Join(errors.New("bad"), errPlanTime) }, []string{BlockDiscovery}},
 		{"own streams unknown", func(f *planFacts) { f.disk.unknown = errOwnUnknown }, []string{BlockDiscovery}},
 		{"no stream", func(f *planFacts) { f.disk.streams = nil }, []string{BlockDiscovery}},
+		{"another look runs", func(f *planFacts) { f.disk = planDisk{hangs: ErrPlanHangs, unknown: ErrPlanHangs, busy: true} }, []string{BlockDiskHangs, BlockNamelessEnd}},
+		{"the trace of a loss", func(f *planFacts) { f.disk.lost = true }, []string{BlockLostFrames}},
+		{"no frame of its own", func(f *planFacts) { f.disk.streams[1].through = 0 }, []string{BlockNoFrame}},
+		{"no journal of its own", func(f *planFacts) { f.disk.streams = f.disk.streams[:1] }, []string{BlockNoFrame}},
+		{"nor known", func(f *planFacts) { f.disk.streams[1].through, f.disk.streams[1].err = 0, errors.New("bad") }, []string{BlockDiscovery}},
 		{"no slot, and no checkpoint", func(f *planFacts) { f.disk.slot, f.disk.selected, f.disk.checkpoint = 0, 0, nil }, []string{BlockNoSlot, BlockNamelessEnd}},
 		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},
 		{"4097 slots from the first on", func(f *planFacts) { f.disk.slot, f.disk.checkpoint = 4097, nil }, []string{BlockSlots, BlockNamelessEnd}},
@@ -175,9 +185,44 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"a bad checkpoint", func(f *planFacts) { f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad") }, []string{BlockNamelessEnd}},
 	})
 	f := planGood(t)
+	for busy, says := range map[bool]string{false: "see to the disk of this node", true: "make the plan again"} {
+		f.disk = planDisk{hangs: ErrPlanHangs, busy: busy}
+		if b := f.blocks(); b[0].Name != BlockDiskHangs || !strings.HasPrefix(b[0].Needs, says) {
+			t.Fatalf("busy %v: %+v", busy, b)
+		}
+	}
+	f = planGood(t)
 	f.disk.slot = 4 + 4096
 	if b := f.blocks(); len(b) != 0 {
 		t.Fatalf("4096 slots: %+v", b)
+	}
+}
+
+// A held node has no session with anybody, so it cannot tell whether the other node runs. It says that, and never that a
+// daemon has to be started. A node with an authority says the latter.
+func TestPlanOfAHeldNodeDoesNotKnowTheOtherOne(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		f := planGood(t)
+		f.installed, f.sessions, f.peers = installed, nil, nil
+		p := f.plan(time.Now())
+		if got := slices.Contains(planNames(p.NotKnown), UnknownPartner); got == installed || slices.Contains(planNames(p.Blocks), BlockPartner) != installed || p.Verdict == admin.PlanNoBlock {
+			t.Errorf("installed %v: %v, %v", installed, planNames(p.Blocks), planNames(p.NotKnown))
+		}
+	}
+}
+
+// What C2 would find at a node that has both nodes stopped by then, the facts for D1 say before.
+func TestFactsWithoutAFrameOfItsOwn(t *testing.T) {
+	f := planGood(t)
+	var before, after planLines
+	f.factsOfDisk(&before)
+	f.disk.streams[1].through = 0
+	if f.factsOfDisk(&after); len(before) != 0 || !slices.Equal(planNames(after), []string{BlockNoFrame}) {
+		t.Fatal(before, after)
+	}
+	told := takeover.Facts{By: f.self, Registry: 5, Blocks: []takeover.Line{{Name: after[0].Name, Reason: after[0].Reason}}}
+	if m := told.Message(planID(1)); len(m.Blocks) != 1 || m.Blocks[0].Name != BlockNoFrame {
+		t.Fatalf("the other node hears %+v", m.Blocks)
 	}
 }
 
@@ -341,9 +386,12 @@ func TestPlanReadsStreams(t *testing.T) {
 	if trimmed.all() || trimmed.onlyLate() || !errors.Is(trimmed.doubt(), errPlanTrimmed) {
 		t.Fatalf("%+v", trimmed)
 	}
-	trimmed = planDisk{checkpoint: &planCheckpoint{slot: 3}, streams: []planStream{{stream: stream, first: 7}}}
-	if trimmed.readAll(t.Context(), f.hash); !trimmed.all() {
-		t.Fatalf("%+v", trimmed)
+	for through, all := range map[uint64]bool{5: false, 6: true} { // the frames before the first one left have to be in its cut
+		cut := []record.SourceCut{{Stream: stream, Through: through}}
+		trimmed = planDisk{checkpoint: &planCheckpoint{slot: 3, sources: cut}, streams: []planStream{{stream: stream, first: 7}}}
+		if trimmed.readAll(t.Context(), f.hash); trimmed.all() != all {
+			t.Fatalf("%d: %+v", through, trimmed)
+		}
 	}
 }
 
@@ -352,7 +400,7 @@ func TestPlanReadsStreams(t *testing.T) {
 func TestPlanLookAfterLook(t *testing.T) {
 	var p planLooks
 	for i := range 20_000 {
-		out, err := p.begin(func() planDisk { return planDisk{} })
+		out, err := p.begin(nil, func() planDisk { return planDisk{} })
 		if err != nil {
 			t.Fatalf("look %d: %v", i, err)
 		}

@@ -247,7 +247,7 @@ header, and only the installed A and B exchange them.
 
 Kinds 49 `StepAsk`, 50 `StepAnswer` and 51 `StepRefusal` are specified in
 [Takeover, part 12](../Takeover/12-participant-messages.md#the-three-messages), with their limits (`normal_step_control.go`).
-Nothing sends or takes them yet. 52 to 55 are reserved for the same task. They pass only on a session with `features` = 18.
+A daemon with the key answers them, and nothing sends them yet. 52 and 53 are a question for the facts of a node and its answer (part 18 of Takeover); 54 and 55 are reserved. They pass only on a session with `features` = 18.
 
 ## Independent literal vector
 
