@@ -24,7 +24,9 @@ type small struct {
 	work, empty record.OriginStream
 }
 
-func newSmall(t *testing.T, loss, names vfs.LossMode) *small { return newSmallOf(t, id(2), loss, names) }
+func newSmall(t *testing.T, loss, names vfs.LossMode) *small {
+	return newSmallOf(t, id(2), loss, names)
+}
 
 func newSmallOf(t *testing.T, node record.UUID, loss, names vfs.LossMode) *small {
 	t.Helper()
