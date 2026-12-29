@@ -38,8 +38,9 @@ func (o *Origin) Away(session record.UUID) {
 //   - its right is not stopped: under a stop nothing lifts what bars a DECLINE (C74);
 //   - nothing is in doubt: A denied each operation, or it is Replied, and each
 //     barrier is attested or refused. Frames and messages of any other one may
-//     be lost. With Config.Resume an operation in doubt is no hindrance: the
-//     caller calls Resume once the session is READY, and that sends them again;
+//     be lost. With Config.Resume an operation in doubt is no hindrance, nor is
+//     a barrier: the caller calls Resume once the session is READY, and that
+//     sends the operations again and has A end the barriers;
 //   - cut covers the newest slot that A published to this origin. An M that
 //     names less has lost what it acknowledged: that gates for good.
 //
@@ -66,10 +67,15 @@ func (o *Origin) Return(session record.UUID, cut *record.SelectedRef) error {
 		o.block(fmt.Errorf("%w: the memory recipient returned without slot %d, which was published", ErrBlocked, newest.Slot.Serial))
 		return o.blocked
 	}
-	o.cfg.Session, o.again = session, nil
+	o.cfg.Session, o.again, o.ends = session, nil, nil
 	for _, op := range o.ops {
 		if !op.closed() { // never without Config.Resume
 			o.again = append(o.again, op)
+		}
+	}
+	for id, b := range o.barriers {
+		if b.state == BarrierBlocked { // never without Config.Resume
+			o.ends = append(o.ends, id)
 		}
 	}
 	o.block(nil)
@@ -126,18 +132,6 @@ func (o *Origin) Forget(id record.UUID) {
 	}
 }
 
-// ForgetBarrier drops a barrier that A refused before any body, and reports whether it did.
-func (o *Origin) ForgetBarrier(id record.UUID) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	b := o.barriers[id]
-	if b == nil || b.state != BarrierRefused {
-		return false
-	}
-	delete(o.barriers, id)
-	return true
-}
-
 // Blocked returns what gates the origin, or nil. It does not wait for a handler
 // whose sync hangs: the caller may be the one that reports it.
 func (o *Origin) Blocked() error {
@@ -158,7 +152,7 @@ func (o *Origin) inDoubt() (n int) {
 		n = o.open()
 	}
 	for _, b := range o.barriers {
-		if b.state != BarrierDone && b.state != BarrierRefused {
+		if b.state != BarrierDone && b.state != BarrierRefused && (!o.cfg.Resume || b.state != BarrierBlocked) {
 			n++
 		}
 	}

@@ -74,9 +74,17 @@ func (s *syncRoute) clear() {
 	*s = syncRoute{Network: s.Network, link: s.link, count: s.count}
 }
 
-// A queued sync may be cancelled when its origin leaves. Once dispatched,
-// never take back its cut, even after losing its session. Bound how long
-// other callers have to wait behind it, as for a granted write.
+// endSync ends the barrier that its origin cancels on the session after the one it was
+// lost on. The caller holds the stream lock.
+func (c *closure) endSync(from record.Launch, operation record.UUID) {
+	if s := c.syncRoute; s != nil && s.request.Operation == operation && c.machine.EndBarrier(from, operation) {
+		s.clear()
+	}
+}
+
+// A queued sync may be cancelled when its origin leaves. Once dispatched, only its
+// origin takes back its cut (endSync): neither time nor a lost session does. Bound how
+// long other callers have to wait behind it, as for a granted write.
 func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time.Duration) error {
 	s := c.syncRoute
 	if s == nil || !s.request.Operation.Valid() {
@@ -103,12 +111,12 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 	wait := r.FirstWriteWait() != nil
 	err = c.sequence(ctx, func(ctx context.Context) error {
 		s := c.syncRoute
-		if wait || s.request.Operation.Valid() || s.count >= maxClientBarriers {
+		if wait || s.request.Operation.Valid() || s.count >= r.roles.cfg.barrierLimit {
 			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Busy)}})
 		}
-		if r.snapshot.closed() { // the client asks again (client_gate.go)
-			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Unavailable)}})
-		}
+		// The snapshot gate lets a barrier through (9b5): it changes nothing that a cut
+		// takes, and the change it confirms is done already, so its caller could not
+		// begin again. A cut waits for it (SnapshotGate.cut).
 		req := sequencer.BarrierRequest{Operation: q.Operation, Origin: q.Origin, Launch: h.Sender, Scope: sequencer.BarrierScope(q.Scope)}
 		if err := c.machine.SubmitBarrier(req); err != nil {
 			return err

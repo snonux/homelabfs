@@ -1,0 +1,185 @@
+[
+ {
+  "job": "old",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null,
+  "start": {
+   "cut": {
+    "last": "523845f9-7db8-4142-a467-748121c49f71",
+    "reuse": "",
+    "first": 1,
+    "spaces": [
+     {
+      "id": "2ff728df-7d1b-4cab-84b6-5f5833150a8f",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 404,
+      "bytes": 1387014
+     },
+     {
+      "id": "51bf398c-f46c-43c7-baaf-e7c61e5e4f57",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 404,
+      "bytes": 1144645
+     },
+     {
+      "id": "523845f9-7db8-4142-a467-748121c49f71",
+      "marker": "WORKSPACE",
+      "number": 17,
+      "progress": true,
+      "files": 404,
+      "bytes": 3616821
+     },
+     {
+      "id": "eb917ba9-e2c7-46df-b88e-6e46e6a766c2",
+      "marker": "REMOVING",
+      "number": 16,
+      "progress": false,
+      "files": 38,
+      "bytes": 3502711
+     }
+    ]
+   },
+   "since": 0,
+   "steps": [
+    {
+     "journal": "cut",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/29 18:29:35 INFO a workspace of an earlier start stays volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=2ff728df-7d1b-4cab-84b6-5f5833150a8f reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/29 18:29:35 INFO a workspace of an earlier start stays volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=51bf398c-f46c-43c7-baaf-e7c61e5e4f57 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/29 18:29:35 INFO a workspace of an earlier start stays volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=523845f9-7db8-4142-a467-748121c49f71 reason=\"it did not stop cleanly: evidence until a later start has stopped cleanly or was killed too, or has no room\"",
+      "2026/12/29 18:29:37 INFO removed a workspace of an earlier start volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=eb917ba9-e2c7-46df-b88e-6e46e6a766c2 marker=REMOVING files=38 bytes=3502711"
+     ],
+     "taken": "",
+     "after": {
+      "last": "f04f77e3-d568-4414-a4a7-4469151918ab",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "2ff728df-7d1b-4cab-84b6-5f5833150a8f",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 404,
+        "bytes": 1387014
+       },
+       {
+        "id": "51bf398c-f46c-43c7-baaf-e7c61e5e4f57",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 404,
+        "bytes": 1144645
+       },
+       {
+        "id": "523845f9-7db8-4142-a467-748121c49f71",
+        "marker": "WORKSPACE",
+        "number": 17,
+        "progress": true,
+        "files": 404,
+        "bytes": 3616821
+       },
+       {
+        "id": "f04f77e3-d568-4414-a4a7-4469151918ab",
+        "marker": "STOPPED",
+        "number": 18,
+        "progress": true,
+        "files": 404,
+        "bytes": 3670933
+       }
+      ]
+     }
+    },
+    {
+     "journal": "cut",
+     "trim": false,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": [
+      "2026/12/29 18:30:05 INFO a workspace of an earlier start stays volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=2ff728df-7d1b-4cab-84b6-5f5833150a8f reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/29 18:30:05 INFO a workspace of an earlier start stays volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=51bf398c-f46c-43c7-baaf-e7c61e5e4f57 reason=\"it has no marker: its start failed, or an older program made it\"",
+      "2026/12/29 18:30:12 INFO removed a workspace of an earlier start volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=523845f9-7db8-4142-a467-748121c49f71 marker=WORKSPACE files=404 bytes=3616821",
+      "2026/12/29 18:30:17 INFO removed a workspace of an earlier start volume=218d3580-30ad-4c08-908d-8c50fc95251b workspace=f04f77e3-d568-4414-a4a7-4469151918ab marker=STOPPED files=404 bytes=3670933"
+     ],
+     "taken": "",
+     "after": {
+      "last": "06dfaf2e-8d24-4a00-af22-408b3ab8966c",
+      "reuse": "",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "06dfaf2e-8d24-4a00-af22-408b3ab8966c",
+        "marker": "STOPPED",
+        "number": 19,
+        "progress": true,
+        "files": 404,
+        "bytes": 3728277
+       },
+       {
+        "id": "2ff728df-7d1b-4cab-84b6-5f5833150a8f",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 404,
+        "bytes": 1387014
+       },
+       {
+        "id": "51bf398c-f46c-43c7-baaf-e7c61e5e4f57",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 404,
+        "bytes": 1144645
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 75,
+    "whole": 20,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

@@ -163,6 +163,13 @@ func (r *labRoute) handle(m labMessage, last *labAnswer) error {
 	if !r.live(m.link) {
 		return ErrNotReady
 	}
+	if x, ok := m.body.(transport.FrontendRecord); ok && r.c.mount != nil {
+		answer, err := transport.NewFrontendAnswer(x, r.c.mount.answer(x.Body))
+		if err != nil {
+			return err
+		}
+		return r.send(r.c.ctx, m.link, x.ID, answer)
+	}
 	gate, err := r.c.LabOrigin()
 	if err != nil {
 		return err

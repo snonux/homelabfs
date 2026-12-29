@@ -90,6 +90,7 @@ type RoleConfig struct {
 	boundRoomWait  bool
 	isolateRetries bool // ClientOptions.IsolateDispatchRetries
 	barriers       bool // ClientOptions.Barriers
+	barrierLimit   int  // with barriers: how many A takes within an install
 	// reserveSnapshots counts room for a complete set in A's stream
 	// before the gated producer can receive a capture request.
 	reserveSnapshots bool
@@ -119,7 +120,10 @@ type RoleConfig struct {
 // needs: an origin sends again what is in doubt or takes it back, A answers repeats and
 // CANCEL, refuses before a grant what its memory role could not take, and does not let
 // others wait for a slot without a bound. The daemon's planners have it.
-func (c RoleConfig) resumes() bool { return c.planner != nil || c.snapshotRequests }
+//
+// It takes a pointer because the watch of an open slot asks it all the time: with a value every
+// question copied the whole configuration.
+func (c *RoleConfig) resumes() bool { return c.planner != nil || c.snapshotRequests }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
 // StoreBaseline is the production implementation over the real store.

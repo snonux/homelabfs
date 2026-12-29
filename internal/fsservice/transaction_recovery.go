@@ -39,13 +39,20 @@ type TransactionRecovery struct {
 	Limits   storage.Limits
 	MaxBytes int64
 	Retain   func(context.Context, []origintxn.Equivalent) error
+	// Accept, if set, looks at the finished history before Retain is asked. Its error ends
+	// the recovery with nothing kept. Whatever can still refuse the history belongs here: a
+	// record of a place says that a recovery ended there, and one of a recovery that was
+	// refused would stand against every later one, also over better evidence.
+	Accept func(*TransactionHistory) error
 	// Offered contains the 5c base prepared for the immediate successor of the
 	// checkpoint's authority. Its position names that authority. Its receipts cover
 	// the exact operations projected into that successor's epoch (B1).
 	Offered []storage.Snapshot
 	// Captured holds the original images of the settled view instead of a
-	// base prepared for its successor. It is mutually exclusive with Offered, and
-	// only for a checkpoint of the first authority.
+	// base prepared for its successor. It is mutually exclusive with Offered.
+	// It may be the view of any authority: what that one planned has the receipts of
+	// its publications, and what it began from or finished for an earlier one has those
+	// of a replay (origintxn.Effect.PlannedAt).
 	Captured []storage.Snapshot
 }
 
@@ -114,6 +121,11 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if err := h.replayEffects(ctx, in, effects[at:], successorReplay); err != nil {
 		return nil, err
 	}
+	if in.Accept != nil {
+		if err := in.Accept(h); err != nil {
+			return nil, err
+		}
+	}
 	if kept := recovered.Volatile(); len(kept) > 0 {
 		if in.Retain == nil {
 			return nil, fmt.Errorf("%w: evidence that exists in RAM only must be kept first", fsapi.Unavailable)
@@ -125,23 +137,25 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	return h, nil
 }
 
-type replayMode uint8
+// replayMode says whose publications a replay makes again: those of the authority with this
+// index in Predecessors. What another authority planned it applies as a successor does, from
+// the plan that it read.
+type replayMode int
 
-const (
-	successorReplay replayMode = iota
-	publishedReplay
-)
+const successorReplay replayMode = -1 // of nobody
+
+func (m replayMode) published(e origintxn.Effect) bool { return m >= 0 && int(m) == e.PlannedAt() }
 
 // replayEffects applies one consecutive span of the closure's order.
 func (h *TransactionHistory) replayEffects(ctx context.Context, in TransactionRecovery, effects []origintxn.Effect, mode replayMode) error {
 	for _, e := range effects {
 		if w := cmp.Or(e.Own, e.Other); w != nil { // an ordinary write of any origin is replayed alike
-			if err := h.replayOwn(ctx, in, *w, mode); err != nil {
+			if err := h.replayOwn(ctx, in, *w, mode.published(e)); err != nil {
 				return fmt.Errorf("replay the ordinary write of slot %d of origin %x: %w", w.Serial, w.Origin.Node[:4], err)
 			}
 			continue
 		}
-		if err := h.replay(ctx, in, *e.Transaction, mode); err != nil {
+		if err := h.replay(ctx, in, *e.Transaction, mode.published(e)); err != nil {
 			return fmt.Errorf("replay request %d: %w", e.Transaction.ID.Request.Number, err)
 		}
 	}
@@ -213,15 +227,10 @@ func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionReco
 		return fmt.Errorf("%w: an offered base of another closure", fsapi.Stale)
 	}
 	at := h.recovered.CheckpointAuthority()
-	if in.Captured != nil && at > 0 {
-		// Its images mix the receipts of the replay it began from with those of its own
-		// publications. No rule tells an adopted COMMIT from one that it planned.
-		return fmt.Errorf("%w: captured images of an authority that is not the first", fsapi.Unsupported)
-	}
 	if in.Captured != nil || at+1 < len(in.Evidence.Predecessors) {
 		mode := successorReplay
 		if in.Captured != nil {
-			mode = publishedReplay
+			mode = replayMode(at)
 			in.Evidence.Successor = in.Evidence.Predecessors[at]
 		} else {
 			in.Evidence.Successor = in.Evidence.Predecessors[at+1]
@@ -270,7 +279,7 @@ func offeredMember(ctx context.Context, in TransactionRecovery, old, next record
 }
 
 // replay applies one finished commit exactly as Plan projected it.
-func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery, t origintxn.RecoveredTransaction, mode replayMode) error {
+func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery, t origintxn.RecoveredTransaction, published bool) error {
 	var images []storage.Image
 	for _, s := range h.images {
 		images = append(images, storage.CopyImage(s.Image)) // building an operation edits its catalog
@@ -281,7 +290,7 @@ func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery,
 		return fmt.Errorf("%w: a committed effect does not fit its history (code %d)", fsapi.Stale, code)
 	}
 	for _, op := range operations {
-		if mode == publishedReplay {
+		if published {
 			restorePublishedText(catalog, op.Objects)
 		}
 		i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == op.Position.Volume })
@@ -313,7 +322,7 @@ func restorePublishedText(catalog closureCatalog, changes []storage.ObjectChange
 // granted (part 9 of the transactions, slice 3b). The image's receipt of that slot has the
 // operation, so a view over it knows the write as done. A redo that does not fit the
 // history before it is a contradiction, and nothing is built.
-func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecovery, w origintxn.OwnWrite, mode replayMode) error {
+func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecovery, w origintxn.OwnWrite, published bool) error {
 	i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == w.Volume })
 	if i < 0 {
 		return fmt.Errorf("%w: an own write of a volume that is no member", fsapi.Stale)
@@ -332,7 +341,7 @@ func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecove
 	if err != nil {
 		return fmt.Errorf("%w: a committed own write does not fit its history: %w", fsapi.Stale, err)
 	}
-	if mode == publishedReplay {
+	if published {
 		restorePublishedText(catalog, op.Objects)
 	}
 	next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)

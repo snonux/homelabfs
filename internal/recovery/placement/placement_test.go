@@ -478,6 +478,12 @@ func TestGate(t *testing.T) {
 func supersedeByCrashPath(t *testing.T, f *fixture, attempt record.UUID) {
 	t.Helper()
 	pred, ph := f.activated()
+	reserveByCrashPath(t, f, attempt, pred, ph)
+	activateByCrashPath(t, f, attempt, pred)
+}
+
+func reserveByCrashPath(t *testing.T, f *fixture, attempt record.UUID, pred record.NormalAuthority, ph record.Hash) {
+	t.Helper()
 	req := coord.ReserveRequest{Attempt: attempt, Controller: coord.Launch{Node: nB, Incarnation: uid(0x7f)}, Trigger: coord.TriggerSequencer,
 		Predecessors: []string{hexHash(ph)}, PolicyRevision: f.policy}
 	for _, v := range members(pred) {
@@ -486,13 +492,20 @@ func supersedeByCrashPath(t *testing.T, f *fixture, attempt record.UUID) {
 			t.Fatal(err)
 		}
 		g, err := f.ctl.GetGrant(f.ctx, v)
-		if err != nil {
+		if err != nil && !errors.Is(err, coord.ErrNotFound) {
 			t.Fatal(err)
 		}
 		req.Members = append(req.Members, coord.MemberRevision{Volume: v, Revision: g.Revision})
 		req.Supersedes = sortedSet(append(req.Supersedes, res.Reservation.Attempt))
 	}
-	rec, err := f.ctl.Reserve(f.ctx, req)
+	if _, err := f.ctl.Reserve(f.ctx, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func activateByCrashPath(t *testing.T, f *fixture, attempt record.UUID, pred record.NormalAuthority) {
+	t.Helper()
+	rec, err := f.ctl.GetAttempt(f.ctx, attempt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +527,7 @@ func supersedeByCrashPath(t *testing.T, f *fixture, attempt record.UUID) {
 		Partner:   coord.Launch{Node: succ.OwnerPartner.Node, Incarnation: succ.OwnerPartner.Incarnation}}
 	for _, v := range members(pred) {
 		cur, err := f.ctl.GetActivation(f.ctx, v)
-		if err != nil {
+		if err != nil && !errors.Is(err, coord.ErrNotFound) {
 			t.Fatal(err)
 		}
 		act.Activations = append(act.Activations, coord.MemberRevision{Volume: v, Revision: cur.Revision})

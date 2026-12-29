@@ -1,0 +1,14 @@
+18:55:14 seen: the claim has format 2 and both workers, each with its own stage ([('csi-w0', 1), ('csi-w1', 2)])
+18:55:22 seen: every check at csi-w0 was that of the fixture made here (11 checks, 42 files each)
+18:55:25 seen: the reader at csi-w0 was never restarted (1)
+18:55:33 seen: every check at csi-w1 was that of the fixture made here (9 checks, 42 files each)
+18:55:35 seen: the reader at csi-w1 was never restarted (1)
+18:56:04 seen: a second pod: one publication more, no new reader ({'UUID-13': 1, 'UUID-14': 2})
+18:56:28 seen: csi-w1, after csi-w0 left: the same stage, publications and mounts (s=2 g=[1] 2 mounts)
+18:56:35 seen: every check at csi-w1 was that of the fixture made here (30 checks, 42 files each)
+18:56:36 seen: the reader at csi-w1 was never restarted (1)
+18:56:49 seen: the highest stage number did not go down ((2, 2))
+18:57:08 seen: afterwards nothing is left
+18:57:08 seen: every claim of rwo-a was free before the next (1 revisions)
+18:57:08 seen: every claim of rwo-b was free before the next (1 revisions)
+18:57:08 PASS ROX-two-workers

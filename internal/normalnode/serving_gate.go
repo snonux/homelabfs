@@ -149,6 +149,7 @@ func (c *closure) denyLeft() error {
 // refused with why: A would have to send the grant again.
 func (c *closure) cancelStopped(ctx context.Context, header record.ControlHeader, q record.Cancel, why error) error {
 	return c.serial.quiet(func() error {
+		c.endSync(header.Sender, q.Operation)
 		reply := c.machine.CancelFrom(header.Sender, q.Operation)
 		if reply.Grant != nil {
 			return why

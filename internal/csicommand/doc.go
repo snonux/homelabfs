@@ -1,6 +1,7 @@
 // Package csicommand is the command homelabfs-csi of docs/spec/CSI-deployment.md
 // (task sb5): the CSI services of internal/csidriver as processes. It builds on
-// Linux only. Nothing starts it: the manifests in deploy/csi are never applied.
+// Linux only. Nothing starts it by itself: the manifests in
+// deploy/csi were applied in throwaway VMs only.
 //
 // Modes: "controller" validates PVs, "node-launch" runs in the DaemonSet's pod and
 // starts "node", the node service, as a systemd unit of the guest.

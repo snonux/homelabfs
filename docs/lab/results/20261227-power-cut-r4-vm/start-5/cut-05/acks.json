@@ -1,0 +1,44 @@
+{
+ "count": {
+  "control.0": 42,
+  "old": 36
+ },
+ "held_ms": {
+  "old": 203
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "ready"
+ },
+ "seen": [
+  {
+   "at_ms": 1798378738160,
+   "what": "untrimmed",
+   "of": "the journal has its beginning, and there is no REUSE"
+  },
+  {
+   "at_ms": 1798378739054,
+   "what": "found",
+   "of": "{\"last\":\"b800a312-d287-4d25-94e8-7a3694b94382\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"b800a312-d287-4d25-94e8-7a3694b94382\",\"marker\":\"STOPPED\",\"number\":2,\"progress\":true,\"files\":604,\"bytes\":1791419},{\"id\":\"f16067d9-cc63-49c0-ba8d-676805b3ff44\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1667457}]}"
+  },
+  {
+   "at_ms": 1798378766764,
+   "what": "reuse",
+   "of": "7b3d6c15-d37e-4b3b-833e-fa6653d81067"
+  },
+  {
+   "at_ms": 1798378766798,
+   "what": "serves",
+   "of": ""
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798378775117,
+ "errors": null
+}

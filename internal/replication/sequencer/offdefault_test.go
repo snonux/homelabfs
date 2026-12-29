@@ -36,9 +36,11 @@ func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 	allowed := map[string][]string{
 		module + "replication/sequencer": {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/authz":     {module + "normalnode"},
-		module + "normalnode":            {module + "daemoncli"},
+		module + "normalnode":            {module + "daemoncli", module + "nativesuite"},
 		module + "replication/origin":    {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/allorigin": {module + "normalnode"},
+		// The test tool of the native suite writes journals with normalnode; no daemon links it.
+		module + "nativesuite": {strings.TrimSuffix(module, "internal/") + "cmd/hfs-native"},
 	}
 	linked := false
 	for line := range strings.Lines(string(out)) {

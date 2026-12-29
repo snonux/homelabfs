@@ -194,10 +194,33 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      write of any origin under a later authority behind a transaction without a COMMIT
      decision stands, including A's own write mixed with C's after a take-back;
      behind a COMMIT decision without a result, or under the authority of the claim, it is
-     refused by name. B1 holds as it did (`runStart.base`). No keeper is built: only tests
-     keep, a recovery with the reading and without a keeper is refused by name, and the
-     keeper that comes owes a test with a power cut between each two of its writes and a
+     refused by name. B1 holds as it did (`runStart.base`). A
+     recovery with the reading and without a keeper is refused by name, and the
+     keeper owed a test with a power cut between each two of its writes and a
      reader in between (V1 of the review of slice 5b1), before any daemon sets `Retain`.
+     Built (2026-12-27, off, no caller): `keepstore.Store`, one directory of one disk. Each
+     record is a file of its own whose name has its number and the hash of its bytes; the
+     next is begun once the one before is durable. So a cut leaves a beginning. A changed
+     record, or one that is missing below another, refuses the store; the loss of the last
+     ones is not seen. Nothing is replaced or removed. A recovery that is refused keeps
+     nothing (`TransactionRecovery.Accept` comes first): the place that it would leave
+     stands against every later one, also over every disk. For the same reason a node decides
+     in one step, before it keeps, that nothing was installed since the recovery looked, and
+     that none of the authorities before the successor is installed on it until its process
+     ends (`Replication.mayKeep`). Another node is held back by the seal of its disk alone. What is left to whoever wires it:
+     - the store's place is not under the journals' root, whose look refuses unknown files,
+       and is on a file system that `poolWaits` checks;
+     - A's `Keep` puts the same records on B's disk too, before it returns, or A's disk is
+       again the only one. B does not keep what it read itself: from other evidence that can
+       be another place, and of two the lower one stands without an error;
+     - the evidence has the records of every store that ever got some, joined by
+       `keepstore.Join`. A store counts like the sealed disk of its node: if it cannot be
+       read, the recovery waits. Left out, it can have the place of a recovery that was cut
+       between the two stores, and the next one reads another history. `Join` refuses two
+       different places for one authority; `Recover` alone takes the lower one;
+     - `ErrFull` (4096 records, 256 MiB) ends the takeovers until a
+       trim below a start (part 11) can remove records.
+
      V1's history runs on real disks
      (`TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead`): a successor without B's
      word has its first run taken back, a write of C that waited behind it and one more
@@ -226,9 +249,13 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      The sessions, answers and identities add up over all authorities, and the format holds
      4096 of each. A longer history has no mixed checkpoint, and so no handoff, until
      something retires them.
-     `fsservice` compares offered images at that authority too. Captured images of an
-     authority that is not the first are refused by name: which of its receipts are its own
-     publications and which of the replay it began from is not told apart yet.
+     `fsservice` compares offered images at that authority too. Captured images may be
+     of any authority too (2026-12-29; until then only of the first). What that authority
+     planned has the receipts of its publications. What it began from, and a COMMIT of an
+     earlier authority that it finished, has the receipts of a replay, since it published
+     that from the plan it read. The authority of a transaction's first bind, or of an
+     ordinary write's grant, tells the two apart (`Effect.PlannedAt`). A checkpoint with a
+     start still needs its offered images (part 11, item 5).
      A chain with work of A's own is captured too (2026-12-27). Its memory is B, whose
      acceptances are only in B's RAM, so no journal has them. A writes a certificate only
      after B accepted the choice, a choice with `Prepared` only after B accepted the grant,

@@ -230,7 +230,8 @@ func TestSnapshotEvidenceSlowB(t *testing.T) {
 
 // Without its evidence A captures nothing: no publication, no copy of the other
 // streams, or a copy that ends before what K covers. The barrier ends at its
-// cut deadline. With the evidence the next one completes.
+// cut deadline; with no publication A refuses it at once and begins none. With the
+// evidence the next one completes.
 func TestSnapshotEvidenceMissing(t *testing.T) {
 	names := map[string]string{"from-b": "written by B"}
 	for name, prepare := range map[string]func(*evidenceCluster){
@@ -244,8 +245,18 @@ func TestSnapshotEvidenceMissing(t *testing.T) {
 			before := e.journals()
 			e.short(500, 120000)
 			s := e.set(0x51)
-			s.request()
-			s.aborted(0, "cut-timeout")
+			if name == "nothing published" {
+				r, err := e.request(0, s.id, e.auth)
+				if err == nil || r.Refusal != barrier.RefuseConflict || !strings.Contains(err.Error(), "nothing is published") {
+					t.Fatalf("%+v: %v", r, err)
+				}
+				if p := slices.Concat(e.bookPhases(0, s.id), e.bookPhases(1, s.id)); len(p) != 0 {
+					t.Fatalf("a refused request left records: %v", p)
+				}
+			} else {
+				s.request()
+				s.aborted(0, "cut-timeout")
+			}
 			s.unusable(0)
 			disk := t.TempDir()
 			copyTree(t, filepath.Join(e.configs[0].ControlDir, "normal-journal"), disk, false)
