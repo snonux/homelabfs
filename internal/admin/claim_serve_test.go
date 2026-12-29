@@ -210,6 +210,7 @@ func TestClaimWithoutAnswer(t *testing.T) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	replies := make(chan string, 8)
 	go func() {
 		for {
 			conn, err := l.Accept()
@@ -217,9 +218,20 @@ func TestClaimWithoutAnswer(t *testing.T) {
 				return
 			}
 			_, _ = readFrame(conn)
+			select {
+			case reply := <-replies:
+				_, _ = conn.Write([]byte(reply))
+			default:
+			}
 			_ = conn.Close()
 		}
 	}()
+	for _, reply := range []string{`{"version":1,"csi_cl`, "garbage\n", `{"version":2}` + "\n", `{"version":1}` + "\n", "\xff\n"} {
+		replies <- reply
+		if _, err := CallCSIClaim(t.Context(), path, claimRequest()); !errors.Is(err, ErrUncertain) {
+			t.Errorf("%q: %v", reply, err)
+		}
+	}
 	_, err = CallCSIClaim(t.Context(), path, claimRequest())
 	if !errors.Is(err, ErrUncertain) || !errors.Is(err, ErrNoAnswer) || strings.Contains(err.Error(), "newline") {
 		t.Fatal(err)

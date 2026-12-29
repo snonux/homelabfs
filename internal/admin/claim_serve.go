@@ -30,7 +30,8 @@ const (
 	// claimTimeout is the time for the claim store. The audit and the answer come after it, so
 	// the server then gives its connection ioTimeout anew (answerLate).
 	claimTimeout = ioTimeout - 500*time.Millisecond
-	// claimAnswer is how long the caller waits: longer than the server needs at most.
+	// claimAnswer is how long the caller waits: longer than the server needs, unless other claims
+	// wait before this one or the audit's disk hangs. Then the caller hears "outcome unknown".
 	claimAnswer = claimTimeout + 2*ioTimeout
 )
 
@@ -152,7 +153,7 @@ func CallCSIClaim(ctx context.Context, path string, r CSIClaimRequest) (CSIClaim
 		return CSIClaim{}, uncertain(err)
 	}
 	if response.CSIClaim == nil {
-		return CSIClaim{}, errors.New("admin claim answer missing")
+		return CSIClaim{}, uncertain(fmt.Errorf("%w: it names no claim", ErrNoAnswer))
 	}
 	return *response.CSIClaim, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -127,7 +128,7 @@ func CallCSIRefusedEnd(ctx context.Context, path string, r CSIRefusedRequest) (C
 		return CSIRefusedEnded{}, uncertain(err)
 	}
 	if response.CSIRefused == nil {
-		return CSIRefusedEnded{}, errors.New("admin answer about the refused stage missing")
+		return CSIRefusedEnded{}, uncertain(fmt.Errorf("%w: it names no stage", ErrNoAnswer))
 	}
 	return *response.CSIRefused, nil
 }

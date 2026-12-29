@@ -55,9 +55,9 @@ func callProcess(ctx context.Context, path string, request Request, expectedPID 
 	return exchange(ctx, path, request, expectedPID)
 }
 
-// ErrNoAnswer: the request was sent and nothing came back. The server may have
-// done what it asked for.
-var ErrNoAnswer = errors.New("the daemon did not answer")
+// ErrNoAnswer: the request was sent, and nothing or nothing readable came back. The server may
+// have done what it asked for.
+var ErrNoAnswer = errors.New("no usable answer from the daemon")
 
 // exchange sends one request of any type within the admin1.0 frame bound.
 func exchange(ctx context.Context, path string, request any, expectedPID int) (Response, error) {
@@ -80,18 +80,16 @@ func exchangeWithin(ctx context.Context, path string, request any, expectedPID i
 	if err := writeFrame(c, request); err != nil {
 		return response, err
 	}
+	// From here on the daemon may have done what was asked.
 	raw, err := readFrame(c)
-	if errors.Is(err, errNoFrame) {
-		return response, fmt.Errorf("%w: %w", ErrNoAnswer, err)
+	if err == nil {
+		err = json.Unmarshal(raw, &response)
+	}
+	if err == nil && response.Version != protocolVersion {
+		err = errors.New("unsupported admin response")
 	}
 	if err != nil {
-		return response, err
-	}
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return response, err
-	}
-	if response.Version != protocolVersion {
-		return response, fmt.Errorf("unsupported admin response")
+		return Response{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	if response.Error != "" {
 		return response, errors.New(response.Error)
