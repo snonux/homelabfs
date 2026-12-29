@@ -179,8 +179,6 @@
 - [docs/Private-etcd-and-native-scenarios.md](Private-etcd-and-native-scenarios.md) (M): Private offline etcd and native R/F scenario definitions.
 - [tools/lab/native-txn-plan.md](../tools/lab/native-txn-plan.md) (S): Native multi-mount transaction lab plan (not executed).
 - [tools/experiments/fuse-library/README.md](../tools/experiments/fuse-library/README.md) (M): Linux FUSE binding experiment behind ADR 0001.
-
-## Package and fixture notes
 - [internal/journal/record/README.md](../internal/journal/record/README.md) (S): Journal representation codec package.
 - [internal/transactions/README.md](../internal/transactions/README.md) (S): Persistent transaction ledger package.
 - [internal/txconformance/README.md](../internal/txconformance/README.md) (S): Transaction and alias conformance cases (SN25).

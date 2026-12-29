@@ -200,8 +200,6 @@ LIVE = [
         ("docs/Private-etcd-and-native-scenarios.md", "Private offline etcd and native R/F scenario definitions."),
         ("tools/lab/native-txn-plan.md", "Native multi-mount transaction lab plan (not executed)."),
         ("tools/experiments/fuse-library/README.md", "Linux FUSE binding experiment behind ADR 0001."),
-    ]),
-    ("Package and fixture notes", [
         ("internal/journal/record/README.md", "Journal representation codec package."),
         ("internal/transactions/README.md", "Persistent transaction ledger package."),
         ("internal/txconformance/README.md", "Transaction and alias conformance cases (SN25)."),

@@ -5,7 +5,7 @@
 > **K2** is a run of its own: kills that land inside a call. **Sections:** what the pair answers and what only the lab can; where; a jail and its
 > pool; the steps; PASS; K2, over several runs, and how to judge a run again; before the run; the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
 
-**Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
+**Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). **K2 on emulated pairs, to 2026-12-29:** [PASS, 257 kills in 38 runs](results/20261229-restart-pair-k2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
 `hfs-test*` or `rocky.lan`, or any jump host. Both scripts refuse a machine of such a name (Rocky's also plain `rocky`: give the pair's VM another) and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
 VMs in `/dev/vmm`, Rocky's a node of a k3s cluster. They end only processes in the run's own jail.
 `nfs_restart_after_kill` is on in the run's own files only, and stays off by default whatever comes out.
