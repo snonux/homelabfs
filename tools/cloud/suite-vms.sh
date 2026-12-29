@@ -1,5 +1,5 @@
 #!/bin/bash
-# suite-vms.sh: what native-suite.sh and security-suite.sh share: the VMs n0 to n2 of this
+# suite-vms.sh: what native-suite.sh (with mixed-versions.sh) and security-suite.sh share: the VMs n0 to n2 of this
 # machine and the binaries. Sourced by both, with TOP, VM and VMS_DIR set.
 
 # vms_locked: one run of either suite at a time. The lock is file descriptor 7.
@@ -22,12 +22,14 @@ vms_up() {
 	[ "$bad" = 0 ] || { echo 'a VM did not start' >&2; exit 2; }
 }
 
-# build DIR: the daemon and the tool, for here and for the guests.
+# build DIR: the daemon and the tool, for here and for the guests. The same source gives the
+# same bytes, from whatever folder: mixed-versions.sh compares two builds by them.
+SAME=(-trimpath -buildvcs=false)
 build() {
 	local c
 	for c in homelabfs hfs-native; do
-		CGO_ENABLED=0 go -C "$TOP" build -ldflags="-s -w" -o "$1/$c" "./cmd/$c"
-		CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go -C "$TOP" build -ldflags="-s -w" -o "$1/$c.freebsd" "./cmd/$c"
+		CGO_ENABLED=0 go -C "$TOP" build "${SAME[@]}" -ldflags="-s -w" -o "$1/$c" "./cmd/$c"
+		CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go -C "$TOP" build "${SAME[@]}" -ldflags="-s -w" -o "$1/$c.freebsd" "./cmd/$c"
 	done
 }
 

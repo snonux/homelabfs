@@ -1,0 +1,159 @@
+[
+ {
+  "job": "old",
+  "outcome": "ok",
+  "error": "",
+  "logged": 2,
+  "at": 3,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null,
+  "start": {
+   "cut": {
+    "last": "eebdcc9f-af22-4b1c-9e71-44fd24f9b05c",
+    "reuse": "1c67219f-cf17-4668-b47d-3f7bedf0370e",
+    "first": 1,
+    "spaces": [
+     {
+      "id": "1c67219f-cf17-4668-b47d-3f7bedf0370e",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 606,
+      "bytes": 16877217
+     },
+     {
+      "id": "8651b3c2-e519-42f7-8989-f5fc7f1a513d",
+      "marker": "",
+      "number": 0,
+      "progress": true,
+      "files": 604,
+      "bytes": 1810817
+     },
+     {
+      "id": "eebdcc9f-af22-4b1c-9e71-44fd24f9b05c",
+      "marker": "STOPPED",
+      "number": 2,
+      "progress": true,
+      "files": 604,
+      "bytes": 1787323
+     }
+    ]
+   },
+   "since": 0,
+   "steps": [
+    {
+     "journal": "cut",
+     "trim": true,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": null,
+     "taken": "reused",
+     "after": {
+      "last": "eebdcc9f-af22-4b1c-9e71-44fd24f9b05c",
+      "reuse": "1c67219f-cf17-4668-b47d-3f7bedf0370e",
+      "first": 1,
+      "spaces": [
+       {
+        "id": "1c67219f-cf17-4668-b47d-3f7bedf0370e",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 608,
+        "bytes": 16879145
+       },
+       {
+        "id": "8651b3c2-e519-42f7-8989-f5fc7f1a513d",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1810817
+       },
+       {
+        "id": "eebdcc9f-af22-4b1c-9e71-44fd24f9b05c",
+        "marker": "STOPPED",
+        "number": 2,
+        "progress": true,
+        "files": 604,
+        "bytes": 1787323
+       }
+      ]
+     }
+    },
+    {
+     "journal": "cut",
+     "trim": true,
+     "error": "",
+     "served": true,
+     "swept": true,
+     "said": null,
+     "taken": "reused",
+     "after": {
+      "last": "eebdcc9f-af22-4b1c-9e71-44fd24f9b05c",
+      "reuse": "1c67219f-cf17-4668-b47d-3f7bedf0370e",
+      "first": 1818,
+      "spaces": [
+       {
+        "id": "1c67219f-cf17-4668-b47d-3f7bedf0370e",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 608,
+        "bytes": 16879145
+       },
+       {
+        "id": "8651b3c2-e519-42f7-8989-f5fc7f1a513d",
+        "marker": "",
+        "number": 0,
+        "progress": true,
+        "files": 604,
+        "bytes": 1810817
+       },
+       {
+        "id": "eebdcc9f-af22-4b1c-9e71-44fd24f9b05c",
+        "marker": "STOPPED",
+        "number": 2,
+        "progress": true,
+        "files": 604,
+        "bytes": 1787323
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 47,
+    "whole": 20,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

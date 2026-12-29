@@ -1,0 +1,43 @@
+{
+ "count": {
+  "control.0": 84
+ },
+ "held_ms": {
+  "old": 200
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "ready"
+ },
+ "seen": [
+  {
+   "at_ms": 1798569896646,
+   "what": "found",
+   "of": "{\"last\":\"62caf786-d701-4d3b-9ff3-37c90b80eb4c\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"2ff728df-7d1b-4cab-84b6-5f5833150a8f\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":404,\"bytes\":1387014},{\"id\":\"51bf398c-f46c-43c7-baaf-e7c61e5e4f57\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":404,\"bytes\":1144645},{\"id\":\"62caf786-d701-4d3b-9ff3-37c90b80eb4c\",\"marker\":\"STOPPED\",\"number\":30,\"progress\":true,\"files\":404,\"bytes\":5447937},{\"id\":\"83896796-dad5-4f4d-889c-48f10a1fbb42\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":404,\"bytes\":3815009}]}"
+  },
+  {
+   "at_ms": 1798569899658,
+   "what": "starting",
+   "of": "747d794f-7937-468c-8cad-0eab6149be4d"
+  },
+  {
+   "at_ms": 1798569932092,
+   "what": "held",
+   "of": "107 of 133 groups of objects are gone"
+  },
+  {
+   "at_ms": 1798569932092,
+   "what": "removal",
+   "of": "62caf786-d701-4d3b-9ff3-37c90b80eb4c"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798569932376,
+ "errors": null
+}

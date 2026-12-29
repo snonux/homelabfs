@@ -131,6 +131,10 @@ parts with `--parts routes,etcd,kill`. It uses the lab's steps, guest script and
 only the way to a guest and what surrounds a window. All three share one host and one clock, and
 their times say nothing. The evidence is in `~/hfs-vms/native-suite/`. The VMs run on afterwards.
 
+**An old and a new build together** (`m15`, first pass of M03): `tools/cloud/mixed-versions.sh [COMMIT]`, on
+the same VMs. Its header says what the part `upgrade` shows and what it does not: each step stops all
+three daemons, since a second lifetime of a node needs a new authority on all today.
+
 **One Linux machine**, three network namespaces, with fake `vm`, `zfs` and `route` but a real cut, real
 daemons and a real etcd. Six minutes. It also plays Rocky's stop and start, which the VMs do not:
 

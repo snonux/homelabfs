@@ -2,9 +2,9 @@ package nativesuite
 
 import "path/filepath"
 
-// Refused is the name of a daemon that must not start. That it ends by itself, with an
+// Keyless is the name of a daemon that must not start. That it ends by itself, with an
 // error, is wanted.
-const Refused = "refused"
+const Keyless = "keyless"
 
 // The security suite (docs/lab/Security-suite.md) puts the daemons on WireGuard
 // addresses. Main, where etcd and ssh are, stays outside of the tunnel.

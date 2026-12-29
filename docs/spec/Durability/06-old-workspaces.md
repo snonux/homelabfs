@@ -244,7 +244,7 @@ What a start does not sync:
 - `TestAStartWithReuseSyncsEachObject`, `TestAStartWithoutReuseSyncsNoObject` (`internal/fsservice`): the exact syncs.
 
 These run in a simulator or on hand-built disks. `internal/storage/storagecrash` ends processes and not the power, so it says nothing about these syncs.
-The power cut runs of `internal/powercut` on a VM were not repeated with this change.
+Real power cuts in a VM came after it: the [run sheet](../../lab/Power-cut-starts.md) of `internal/powercut` for a start, a stop and a removal.
 
 ## Run on ZFS
 
@@ -278,9 +278,14 @@ A build from before the key refuses a configuration that has it: take the key ou
   and the export answers errors, until the snapshot goes or the quota grows. After a kill **and** a snapshot already the first start is
   refused, and it may take the evidence for nothing. So: no snapshot job over the dataset, or room for one more workspace for each start
   while a snapshot is kept.
+- **`control_dir` on another dataset than `volume_dir`.** The daemon binds its admin socket only after `LAST` and the beginning of the removal. If the dataset is full by then and holds the
+  `control_dir` too, the start is refused, the removal that would have made room stops, and the new workspace loses its marker, so it stays until a person removes it. No data is lost
+  (seen with a quota that fell during a start, [run r5](../../lab/Power-cut-starts.md#6-result); task 7m5). A quota that is lowered during a start can also refuse it in the replay, and leaves one such workspace.
 - **Time.** A start [grows with the journal](#how-long-a-start-takes), and overwritten data stays in the journal, since the key excludes `trim`. The key adds a wait of
   up to 10 s. Set `nfs_ready_timeout_ms` to at least twice a start that was measured with the longest journal, and 10 s more: after that time
   the supervisor ends the daemon, and the export answers errors.
+- **History.** The key excludes `trim`, so [the history](04-reads-of-a-full-history.md) of the volume only grows: a start after which all files are read costs 2 operations for each file, for good, and at 14,336 the
+  volume answers `NO_SPACE` to each change. With [`nfs_unpinned_reads`](../Configuration.md) reads take none.
 - **Evidence.** After a kill copy the workspace out before the next clean restart, [with its empty directories](#after-a-kill-a-panic-or-a-hang).
 - **Watch** `old_workspaces_removed` and `old_workspaces_kept` in `nfs-status`. After an ERROR "the journal has lost its end" restart nothing
   before that workspace is copied.
@@ -330,6 +335,19 @@ The frames of the third row were counted on Linux, for the same files.
 | 3500 files of 1 byte, a journal of only 10.5 MB | 3.8 s, **measured** | 16.5 s, **measured** |
 | 13 files of 4 MiB, written 4 KiB at a time | 5.5 s | 5.5 and 5.8 s, **measured** |
 
+**The longest history, against the 120 s of [a restart after a kill](../CSI-supervisor.md#one-restart-after-a-kill)** (2026-12-29, 8m5, K3).
+A start reads the whole history again, so without `trim` each is slower than the one before. That ends: the volume takes 14,336 to 16,384 operations and 512 MB of journal
+at most, then it is full. Starts of such volumes on Linux, tmpfs, 4 cloud CPUs of 2.6 GHz:
+
+| Volume at a limit | Journal | Frames | Start |
+| --- | --- | --- | --- |
+| 3500 files of 1 byte | 10.5 MB | 21,020 | 5.7 s |
+| 13 of 4 MiB, written 4 KiB at a time | 68 MB | 26,808 | 7.6 s |
+| 120 of 4 MiB | 512 MB | 16,864 | 15.8 s, with 2.2 GB of memory |
+
+So the slowest is an eighth of the limit. No start from a full volume was measured on FreeBSD, on a real disk or on the target host: there the supervisor's `start_ms` says it for each start, and with the key
+it warns from 30 s on. The memory must be free as well: a host that swaps has no such times.
+
 **A small journal is no short start**: the frames count, and the 10.5 MB of the many small files take more than twice as long as the 75 MB of the mix.
 
 **Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. With an older build,
@@ -344,7 +362,8 @@ that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 
   a snapshot, which is refused; it does not show a removal at the dataset's own quota. Two kills in a row on a full
   volume and a kill while a client writes have passed in it as well; a start that is refused after two kills did not come up
   ([review](../../reviews/20261226-fl5-pair-r4.md)). Before the key is on by default: the time on f3's disk, on a pool that others use and under a snapshot job
-  ([review](../../reviews/20261226-fl5-pair.md), E6), and real power cuts on ZFS at a start, a stop and a removal (task 6m5, D2).
+  ([review](../../reviews/20261226-fl5-pair.md), E6). Real power cuts on ZFS at a start, a stop and a removal (task 6m5, D2) passed
+  in VMs on 2026-12-27 and 29 ([result](../../lab/Power-cut-starts.md#6-result)); they say nothing about f3's disk.
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

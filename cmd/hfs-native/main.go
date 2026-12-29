@@ -6,8 +6,8 @@
 //	workstation: make, parts, judge
 //	             with -tunnel for tools/cloud/security-suite.sh
 //	guest:       prepare, seed, start, incarnation, install, wait, stage, reach,
-//	             signal, end, end-all, inspect, etcd-check
-//	             probe, fact (docs/lab/Security-suite.md)
+//	             signal, end, end-all, inspect, etcd-check, refuse, probe
+//	             knock, fact (docs/lab/Security-suite.md)
 //	             and, under start's supervisor: supervise, observe, etcd, echo, stream
 //
 // Exit status: judge 0 every part held, 1 one failed, 4 one is inconclusive or
@@ -31,13 +31,13 @@ import (
 )
 
 type options struct {
-	root, part, name, run, out, homelabfs, want, incarnationA, incarnationB, lifetime string
-	from, to                                                                          string
-	a, b, peer, number                                                                int
-	frames                                                                            uint64
-	within                                                                            time.Duration
-	no, tunnel                                                                        bool
-	args                                                                              []string
+	root, part, name, build, run, out, homelabfs, want, incarnationA, incarnationB, lifetime string
+	from, to                                                                                 string
+	a, b, peer, number                                                                       int
+	frames                                                                                   uint64
+	within                                                                                   time.Duration
+	no, tunnel                                                                               bool
+	args                                                                                     []string
 }
 
 type command func(context.Context, nativesuite.Guest, options) error
@@ -58,7 +58,7 @@ var guestCommands = map[string]command{
 	"start":       start,
 	"incarnation": incarnation,
 	"install": func(_ context.Context, g nativesuite.Guest, o options) error {
-		return answered(g.Install(o.part, o.a, o.b, o.incarnationA, o.incarnationB))
+		return answered(g.Install(o.part, o.build, o.a, o.b, o.incarnationA, o.incarnationB))
 	},
 	"wait":  wait,
 	"stage": func(_ context.Context, g nativesuite.Guest, o options) error { return g.Stage(o.part, o.name) },
@@ -72,7 +72,11 @@ var guestCommands = map[string]command{
 	"end-all":    func(_ context.Context, g nativesuite.Guest, _ options) error { return answered(g.EndAll()) },
 	"inspect":    inspect,
 	"etcd-check": etcdCheck,
-	"probe":      probe,
+	"refuse":     refuse,
+	"probe": func(ctx context.Context, g nativesuite.Guest, o options) error {
+		return answered(g.Probe(ctx, o.part, o.peer, o.incarnationA))
+	},
+	"knock": knock,
 	"fact": func(_ context.Context, g nativesuite.Guest, o options) error {
 		return g.Fact(o.part, o.name, o.want, o.number)
 	},
@@ -135,18 +139,19 @@ func parse(name string, args []string) (options, error) {
 	f.StringVar(&o.root, "root", "", "the run's directory in the guest")
 	f.StringVar(&o.part, "part", "", "part of the suite")
 	f.StringVar(&o.name, "name", "", "process or stage")
+	f.StringVar(&o.build, "build", "", "old or new, in the part upgrade only")
 	f.StringVar(&o.run, "run", "", "run name")
 	f.StringVar(&o.out, "out", "", "new private folder")
 	f.StringVar(&o.homelabfs, "homelabfs", "", "the daemon for this machine")
 	f.StringVar(&o.want, "want", "", "what to wait for, or the signal to send")
 	f.StringVar(&o.incarnationA, "incarnation-a", "", "of the daemon that is A")
-	f.StringVar(&o.lifetime, "incarnation", "", "that a probe claims, one of its own if empty")
+	f.StringVar(&o.lifetime, "incarnation", "", "that a knock claims, one of its own if empty")
 	f.StringVar(&o.incarnationB, "incarnation-b", "", "of the daemon that is B")
-	f.StringVar(&o.from, "from", "", "source address of a probe")
-	f.StringVar(&o.to, "to", "", "address that a probe asks")
+	f.StringVar(&o.from, "from", "", "source address of a knock")
+	f.StringVar(&o.to, "to", "", "address that a knock asks")
 	f.IntVar(&o.a, "a", 0, "the node that is A")
 	f.IntVar(&o.b, "b", 1, "the node that is B")
-	f.IntVar(&o.peer, "peer", -1, "the other node, or the one that a probe claims to be")
+	f.IntVar(&o.peer, "peer", -1, "the other node, or the one that a knock claims to be")
 	f.IntVar(&o.number, "number", 1, "number of the seeded journal, or of a fact")
 	f.Uint64Var(&o.frames, "frames", 0, "frames to write")
 	f.DurationVar(&o.within, "within", time.Minute, "how long to wait")
@@ -212,11 +217,11 @@ func start(_ context.Context, g nativesuite.Guest, o options) error {
 	switch o.name {
 	case "daemon":
 		if o.no {
-			return answered(g.StartAsIs(o.part))
+			return answered(g.StartAsIs(o.part, o.build))
 		}
-		return answered(g.StartDaemon(o.part))
-	case nativesuite.Refused:
-		return answered(g.StartRefused(o.part))
+		return answered(g.StartDaemon(o.part, o.build))
+	case nativesuite.Keyless:
+		return answered(g.StartKeyless(o.part))
 	case "etcd", "echo":
 		return answered(g.Start(nativesuite.Services, o.name, []string{self, o.name, "-root", g.Root}))
 	case "stream":
@@ -225,7 +230,7 @@ func start(_ context.Context, g nativesuite.Guest, o options) error {
 	return fmt.Errorf("start: unknown process %q", o.name)
 }
 
-func probe(ctx context.Context, g nativesuite.Guest, o options) error {
+func knock(ctx context.Context, g nativesuite.Guest, o options) error {
 	from, err := netip.ParseAddr(o.from)
 	if err != nil {
 		return err
@@ -234,7 +239,7 @@ func probe(ctx context.Context, g nativesuite.Guest, o options) error {
 	if err != nil {
 		return err
 	}
-	e, err := g.Probe(ctx, o.part, o.name, from, to, o.peer, o.lifetime)
+	e, err := g.Knock(ctx, o.part, o.name, from, to, o.peer, o.lifetime)
 	if err != nil {
 		return err
 	}
@@ -267,6 +272,14 @@ func inspect(ctx context.Context, g nativesuite.Guest, o options) error {
 		return err
 	}
 	return show(held)
+}
+
+func refuse(ctx context.Context, g nativesuite.Guest, o options) error {
+	r, err := g.Refuse(ctx, o.part)
+	if err != nil {
+		return err
+	}
+	return show(r)
 }
 
 func etcdCheck(ctx context.Context, g nativesuite.Guest, o options) error {

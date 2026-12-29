@@ -168,7 +168,7 @@ func (c *Check) processes(n int, r NodeRecord, over bool) {
 	}
 	var open, killed []string // processes without an end yet, and those that got our SIGKILL
 	for _, e := range r.Events {
-		if e.Name == Refused {
+		if e.Name == Keyless {
 			continue
 		}
 		ours := slices.Contains(killed, e.Name)
@@ -560,7 +560,11 @@ func checkPause(c *Check) {
 // Report judges the parts named in only, or all, and prints the lines. The
 // status is 0 if every judged part held, 1 if one failed, else 4.
 func Report(w io.Writer, dir string, only []string) (int, error) {
-	return reportOf(w, dir, only, Parts, Rows)
+	parts := Parts
+	if len(only) > 0 {
+		parts = slices.Concat(Parts, Extra)
+	}
+	return reportOf(w, dir, only, parts, Rows)
 }
 
 func reportOf(w io.Writer, dir string, only []string, parts []Part, rows []Row) (int, error) {

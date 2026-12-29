@@ -118,7 +118,7 @@ guest's page cache) and the front end's counters (`open_connections`,
 (service references the front end failed to drop, task q55; added, no key changed). So were `root_file_id`, the inode number a client sees for the export's root, and `binary_sha256`, the digest of the program this daemon runs
 (`cw3`): taken in the background once the export answers, for at most a minute, and absent until then; for good, with a warning in the log, if it could not be taken. So do `used_bytes`, `disk_bytes`, `history_disk_bytes`, `disk_age_seconds` and `host`: [what they mean](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
-Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md). `takeover-plan` (ad5, T3), opt-in and Read level too, so without an audit line, may take 20 s and reply up to 128 KiB, one at a time: [the plan of a takeover](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
 
 ## Replication-serve socket (155)
 
@@ -135,7 +135,7 @@ serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
-`all_origin_retention`. An existing path at the socket name is preserved and
+`all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. An existing path at the socket name is preserved and
 refuses the start (the node is closed again). No control is admitted:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
@@ -195,7 +195,7 @@ are refused. Status accepts no control or expected-target fields. A fault toggle
 fault name and an explicit boolean, including `false` when disabling it.
 
 The listener permits at most 16 concurrent requests and applies two-second
-socket deadlines; extra connections close immediately. Status reads an immutable
+socket deadlines (the two CSI operations wait [longer for the claim store](CSI-records.md#provisioning-a-claim-yb5)); extra connections close immediately. Status reads an immutable
 in-memory snapshot and never queues behind filesystem work. Control callbacks
 are serialized and must honor their context. Local audit fsync and underlying
 storage operations retain their native kernel I/O behavior; a socket timeout

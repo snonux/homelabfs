@@ -1,0 +1,17 @@
+18:57:38 seen: a PV of the other kind for shared: FailedPrecondition access-mode-refused for shared ({('FailedPrecondition', 'access-mode-refused'): 3})
+18:57:38 seen: with the wrong kind: no container of wrong-rwo ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:57:41 seen: no stage and no claim of shared
+18:57:49 seen: a PV of the other kind for rwo-a: FailedPrecondition view-enforcement-missing for rwo-a ({('FailedPrecondition', 'view-enforcement-missing'): 3})
+18:57:49 seen: with the wrong kind: no container of wrong-rox ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:57:51 seen: no stage and no claim of rwo-a
+18:58:32 seen: the pod's mount: root on the worker can change nothing (mkdir Read-only file system; create Read-only file system; append Read-only file system; remove Read-only file system; rename Read-only file system; chmod Read-only file system)
+18:58:37 seen: the worker mounted the stage read-write (rw,nosuid,nodev,relatime)
+18:58:39 seen: the worker's own read-write mount: root on the worker can change nothing (mkdir Read-only file system; create Read-only file system; append Permission denied; remove Read-only file system; rename Read-only file system; chmod Read-only file system)
+18:58:48 seen: every check at csi-w0 was that of the fixture made here (13 checks, 42 files each)
+18:58:50 seen: the reader at csi-w0 was never restarted (1)
+18:58:58 seen: every check at csi-w1 was that of the fixture made here (10 checks, 42 files each)
+18:58:59 seen: the reader at csi-w1 was never restarted (1)
+18:59:29 seen: afterwards nothing is left
+18:59:29 seen: every claim of rwo-a was free before the next (1 revisions)
+18:59:29 seen: every claim of rwo-b was free before the next (1 revisions)
+18:59:29 PASS ROX-no-writer

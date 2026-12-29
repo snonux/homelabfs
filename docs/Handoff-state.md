@@ -15,6 +15,14 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
+**Race runs since then, of `internal/normalnode` and `internal/daemoncli` only** (4 CPUs,
+`HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): every test on 27 December on `6913dc0` and later commits, and
+all 2,722 on 29 December on `e368c3610` with PRs 27 and 28: 2,680 passes, 37 skips, 5 failures.
+Main had repaired one already; PR 42, PR 44 and the change with this note repair the others,
+which then passed alone. All faults were in tests, except a race in `RoleConfig.resumes` (PR 27)
+that only tests can hit. No single commit has a green run of both packages yet, and the next run
+is due: 25 merges came after `e368c3610`.
+
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since
 A would need B to commit an owner-origin write. Stopping B must leave A and C usable.
@@ -108,7 +116,6 @@ completed on this stack. Repeat those checks in the new environment.
 - `mc5-kill-inside` at `9d1106c8` is parked K2 work. Reconcile the exclusive-create fix and review conditions C1–C4 before use.
 - `mc5-kill-inside-review` holds the earlier K2 review. Check it against the later fixes.
 - `mc5-kill-inside-review-tests` holds the independent K2 cases. Compare with the final driver before porting them.
-- `power-cut-start-zfs` at `563911aa` is parked. Missing test, run sheet, investigation of an earlier failure and review.
 - `claude/a45-lab-tests-parallel-lsaixp` needs another review of timing-sensitive module isolation before adoption.
 - `claude/a45-review-1-052svd` records the earlier blocking review. Compare with `916b51b8`.
 - `hb5-design` holds earlier lease-holder design and simulations. Compare with current retention before reusing any part.

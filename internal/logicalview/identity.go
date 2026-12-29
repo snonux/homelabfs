@@ -62,6 +62,9 @@ func (s *Store) reservable(ctx context.Context, claim fsapi.UUID, allocation fsa
 	if s.closed || !claim.Valid() {
 		return fsapi.Invalid
 	}
+	if s.replayed {
+		return errReplayed
+	}
 	if s.ledger.state(claim) != 0 {
 		return fsapi.Stale
 	}

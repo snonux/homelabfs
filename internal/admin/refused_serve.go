@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -122,12 +123,12 @@ func (s *Server) endRefused(ctx context.Context, peer Peer, r CSIRefusedRequest)
 // as Call.
 func CallCSIRefusedEnd(ctx context.Context, path string, r CSIRefusedRequest) (CSIRefusedEnded, error) {
 	r.Version, r.Operation = protocolVersion, OpCSIRefusedEnd
-	response, err := exchange(ctx, path, r, 0)
+	response, err := exchangeWithin(ctx, path, r, 0, claimAnswer)
 	if err != nil {
-		return CSIRefusedEnded{}, err
+		return CSIRefusedEnded{}, uncertain(err)
 	}
 	if response.CSIRefused == nil {
-		return CSIRefusedEnded{}, errors.New("admin answer about the refused stage missing")
+		return CSIRefusedEnded{}, uncertain(fmt.Errorf("%w: it names no stage", ErrNoAnswer))
 	}
 	return *response.CSIRefused, nil
 }

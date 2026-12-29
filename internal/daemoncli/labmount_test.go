@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/testport"
 )
@@ -24,7 +25,7 @@ type labMounts struct {
 	root []byte
 }
 
-func newLabMounts(t *testing.T) *labMounts {
+func newLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
@@ -32,14 +33,17 @@ func newLabMounts(t *testing.T) *labMounts {
 	x.published = true
 	for m := range x.configs {
 		withLabMount(&x.configs[m], "127.0.0.1:"+itoa(testport.Reserve(t)))
+		for _, set := range more {
+			set(&x.configs[m])
+		}
 		writeAllOrigin(t, configName(x.configs[m]), x.configs[m])
 	}
 	return x
 }
 
-func startLabMounts(t *testing.T) *labMounts {
+func startLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 	t.Helper()
-	x := newLabMounts(t)
+	x := newLabMounts(t, more...)
 	x.run(retentionServeOptions)
 	for _, m := range []int{0, 2} {
 		x.await("an export", func() bool { return strings.Contains(x.logs[m].String(), labReady) })
@@ -57,6 +61,7 @@ func startLabMounts(t *testing.T) *labMounts {
 // nfs calls proc at daemon m and returns the status and what follows it.
 func (x *labMounts) nfs(m int, proc uint32, args []byte) (uint32, []byte) {
 	x.t.Helper()
+	_ = x.rpc[m].conn.SetDeadline(time.Now().Add(30 * time.Second)) // for each call
 	body, err := x.rpc[m].call(100003, 3, proc, args)
 	if err != nil || len(body) < 4 {
 		x.t.Fatalf("procedure %d at daemon %d: %v", proc, m, err)

@@ -103,5 +103,5 @@ It needs the VMs n0 to n2 of `tools/cloud/vm.sh` and makes them if they are not 
 `native-suite.sh`. The evidence is in `~/hfs-vms/security-suite/`, with no key in it. Each run leaves its
 dataset `hfsdata0/sec-DATE-rN` on every VM and undoes everything else. The VMs run on afterwards.
 
-The VM's side is `tools/cloud/security-guest.sh`, the probe `internal/nativesuite/probe.go`, the judge
+The VM's side is `tools/cloud/security-guest.sh`, the probe `internal/nativesuite/knock.go` (`hfs-native knock`), the judge
 `internal/nativesuite/security.go`; `go test ./internal/nativesuite` tests both without a VM.

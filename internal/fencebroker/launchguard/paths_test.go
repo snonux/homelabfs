@@ -44,7 +44,7 @@ var inventory = map[string]kind{
 	`internal/fencebroker/sshexec/launch.go: cmd := exec.Command(h.vm, "start", name)`: theGuard,
 	`tools/lab/vms.sh: if stopped rocky; then vm start rocky; fi`:                      otherVM,
 	// QEMU VMs n0, n1, n2 and r0 of tools/cloud/vm.sh, on the machine the script runs on: not vm-bhyve, not the lab.
-	`tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }`:                                          otherVM,
+	`tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" 7>&- & pids+=($!); }`:                                          otherVM,
 	`tools/cloud/native-suite.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:                                otherVM,
 	`tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`:                                                                                    onlyText,
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
@@ -527,7 +527,7 @@ func validLaunchKind(line string, k kind) bool {
 	case `tools/cloud/package-vm.sh: bsd 'shutdown -r now' >/dev/null 2>&1 || true`,
 		`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`:
 		return k == cloudVM
-	case `tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" & pids+=($!); }`,
+	case `tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" 7>&- & pids+=($!); }`,
 		`tools/cloud/native-suite.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:
 		return k == otherVM
 	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,

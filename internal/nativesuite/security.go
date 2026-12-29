@@ -35,13 +35,13 @@ func ReportSecurity(w io.Writer, dir string, only []string) (int, error) {
 	return reportOf(w, dir, only, SecurityParts, SecurityRows)
 }
 
-// probe wants the probes called label of node n to have come exactly that far. A session
+// knock wants the knocks called label of node n to have come exactly that far. A session
 // that nobody should get is a fault. One that is missing, or a TCP answer that is not the
 // wanted one, proves nothing about the daemon: the way there was not what the part says.
-func (c *Check) probe(n int, label, tcp string, session bool) {
+func (c *Check) knock(n int, label, tcp string, session bool) {
 	found := false
 	for _, e := range c.Nodes[n].Events {
-		if e.What != "probe" || e.Name != label {
+		if e.What != "knock" || e.Name != label {
 			continue
 		}
 		found = true
@@ -51,7 +51,7 @@ func (c *Check) probe(n int, label, tcp string, session bool) {
 		case e.TCP != tcp:
 			c.unproven("%s: TCP is %s, want %s: %s", label, e.TCP, tcp, e.Text)
 		case session && !e.OK:
-			c.unproven("%s: the control got no session, so the probe proves nothing: %s", label, e.Text)
+			c.unproven("%s: the control got no session, so the knock proves nothing: %s", label, e.Text)
 		default:
 			c.note("%s: TCP %s, session %v: %s", label, e.TCP, e.OK, e.Text)
 		}
@@ -123,30 +123,30 @@ func checkOutsiders(c *Check) {
 	c.listens(0, "10.78.0.1:32443")
 	c.listens(1, "10.78.0.2:32443")
 	// Where the daemon must not be at all.
-	c.probe(1, "lan", TCPRefused, false)
-	c.probe(1, "wire", TCPRefused, false)
-	c.probe(0, "uplink", TCPRefused, false)
-	c.probe(2, "other-family", TCPRefused, false)
+	c.knock(1, "lan", TCPRefused, false)
+	c.knock(1, "wire", TCPRefused, false)
+	c.knock(0, "uplink", TCPRefused, false)
+	c.knock(2, "other-family", TCPRefused, false)
 	// What WireGuard throws away: a source that is not the sender's.
-	c.probe(1, "lan-into-tunnel", TCPSilent, false)
-	c.probe(2, "borrowed-address", TCPSilent, false)
-	c.probe(2, "forwarded", TCPSilent, false)
+	c.knock(1, "lan-into-tunnel", TCPSilent, false)
+	c.knock(2, "borrowed-address", TCPSilent, false)
+	c.knock(2, "forwarded", TCPSilent, false)
 	// What reaches the daemon, and gets no word from it.
-	c.probe(2, "mesh-peer", TCPOpen, false)
-	c.probe(2, "natted-as-other", TCPOpen, false)
-	c.probe(2, "twin", TCPOpen, false)
+	c.knock(2, "mesh-peer", TCPOpen, false)
+	c.knock(2, "natted-as-other", TCPOpen, false)
+	c.knock(2, "twin", TCPOpen, false)
 	for _, n := range []int{0, 1} {
 		c.sees(n, "outside", "the two daemons go on", func(s Sample) bool { return s.Err == "" && !slices.Contains(s.Disconnected, 1-n) })
 	}
-	// The same probe from the address of the node that it claims to be.
-	c.probe(2, "control", TCPOpen, true)
+	// The same knock from the address of the node that it claims to be.
+	c.knock(2, "control", TCPOpen, true)
 	c.finding(2, "natted-as-router", "a storage node that forwards with NAT lends its identity to whoever is behind it")
 }
 
 // finding is what is known and not wanted. It decides nothing.
 func (c *Check) finding(n int, label, what string) {
 	for _, e := range c.Nodes[n].Events {
-		if e.What == "probe" && e.Name == label {
+		if e.What == "knock" && e.Name == label {
 			c.note("FINDING (%s): TCP %s, session %v: %s", what, e.TCP, e.OK, e.Text)
 		}
 	}
@@ -165,7 +165,7 @@ func (c *Check) inClear(n int, label, setting string) {
 }
 
 func checkTunnelLoss(c *Check) {
-	c.probe(1, "clear-control", TCPRefused, false)
+	c.knock(1, "clear-control", TCPRefused, false)
 	c.count(1, "clear-control", some, c.unproven)
 	for _, n := range []int{0, 2} {
 		c.sees(n, "down", "only node 1 misses its frames", func(s Sample) bool { return s.owes(n, 1, c.Nodes[n].Seeds) })
@@ -194,9 +194,9 @@ func checkRoutesMoved(c *Check) {
 		c.count(n, "clear-guarded", zero, c.fail)
 	}
 	c.finding(2, "plain-open", "without the filter a node takes a packet for its tunnel address on any card")
-	c.probe(2, "plain-guarded", TCPSilent, false)
-	c.probe(2, "spoofed-open", TCPSilent, false)
-	c.probe(2, "spoofed-guarded", TCPSilent, false)
+	c.knock(2, "plain-guarded", TCPSilent, false)
+	c.knock(2, "spoofed-open", TCPSilent, false)
+	c.knock(2, "spoofed-guarded", TCPSilent, false)
 	c.apart("guarded")
 	c.allGood("home")
 	c.frames()
@@ -214,7 +214,7 @@ func checkLockedKey(c *Check) {
 	}
 	tries := 0
 	for _, e := range c.Nodes[0].Events {
-		if e.What != "exit" || e.Name != Refused {
+		if e.What != "exit" || e.Name != Keyless {
 			continue
 		}
 		tries++
@@ -245,8 +245,8 @@ func checkReplay(c *Check) {
 	c.allGood("first")
 	c.allGood("second")
 	// Whoever has n1's address and its present lifetime is n1 for the others, one behind is not.
-	c.probe(1, "control", TCPOpen, true)
-	c.probe(1, "old-lifetime", TCPOpen, false)
+	c.knock(1, "control", TCPOpen, true)
+	c.knock(1, "old-lifetime", TCPOpen, false)
 	s, ok := c.span(1, "replayed")
 	if ok && c.Nodes[1].readySince(s.from, s.to) {
 		c.fail("node 1 was READY after its state was rolled back")
@@ -266,11 +266,11 @@ func checkFamilySix(c *Check) {
 		c.cut(p[0], p[1], "tunnel", false)
 	}
 	c.listens(0, "[fd78::1]:32443")
-	c.probe(2, "other-family", TCPRefused, false)
-	c.probe(2, "borrowed-address", TCPSilent, false)
-	c.probe(2, "mesh-peer", TCPOpen, false)
-	c.probe(2, "twin", TCPOpen, false)
+	c.knock(2, "other-family", TCPRefused, false)
+	c.knock(2, "borrowed-address", TCPSilent, false)
+	c.knock(2, "mesh-peer", TCPOpen, false)
+	c.knock(2, "twin", TCPOpen, false)
 	c.allGood("inside")
-	c.probe(2, "control", TCPOpen, true)
+	c.knock(2, "control", TCPOpen, true)
 	c.frames()
 }

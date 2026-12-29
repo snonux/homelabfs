@@ -371,7 +371,9 @@ The chosen check:
 
 - (a) The node's own durable installed-authority candidate: the exact
   `NormalAuthority` bytes and activation evidence. They are kept in the control
-  root, outside payload directories.
+  root, outside payload directories. A successor that `I3` stored lies
+  [beside it](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18)
+  and counts only if (b) names it.
 - (b) The current activation-authorization registration in etcd, as allocated
   in [Allocation is separate from activation](09-v1-authority-and-fence.md#allocation-is-separate-from-activation).
   It is read once, in `STARTING`, to learn the current closure-authority hash

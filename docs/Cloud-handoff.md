@@ -90,9 +90,12 @@ tools/cloud/vm.sh ssh n0 'zpool list'
 - Without `/dev/kvm` everything still works, but slowly. Timing results do not
   count then, and the lab scripts' own limits can run out (measured in
   [Canary rehearsal](lab/Canary-rehearsal.md), "The two VMs").
+- `tools/cloud/csi_vms.py` makes two FreeBSD hosts and two Rocky workers with k3s and runs the
+  [CSI cases](design/Canary-plan/10-csi-cases.md) on them. Without KVM: 20 minutes to install, 80 to run (4 CPUs, 2026-12-29).
 - `tools/cloud/three-nodes.sh` is milestone M1 in VMs: it makes and starts what is
   missing of `n0`, `n1`, `n2` (FreeBSD) and `r0` (Rocky, the client) and runs
-  `TestLabNFSThreeVMs` and `TestLabMountThreeVMs` ([a kernel mount](design/Lab-mount.md))
+  `TestLabNFSThreeVMs`, `TestLabMountThreeVMs` ([a kernel mount](design/Lab-mount.md)) and
+  `TestSnapshotThreeVMs` ([S01](lab/results/20261229-snapshot-s01-vm/README.md))
   on them. The etcd runs in the test, on this machine. Without KVM
   the first start of the four took 10 minutes on 4 CPUs and each test 2 to 3 minutes
   (2026-12-27).

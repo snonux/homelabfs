@@ -120,8 +120,10 @@ type takeoverStart struct {
 	at    string                   // what installOrHold does now, for the end of the daemon
 	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
 
-	started time.Time
-	reader  *attemptWatch
+	started  time.Time
+	reader   *attemptWatch
+	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
+	looks    planLooks
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
@@ -158,6 +160,7 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	t.door.KeepMarks(2 * t.pause) // a held node may come to the door once in each pause only
+	t.attempts = attempts
 	n.takeover = t
 	t.reader = n.watchAttempts(attempts)
 	n.services = append(n.services, t.reader)
@@ -167,12 +170,17 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 // EndSteps is the first thing at the end of a node. It lets no takeover step begin any more, tells
 // one that runs that its time is over, and waits for it, but no longer than the time of one ask. An
 // error, participant.ErrHangs, is a step at a disk that does not return: Close then closes nothing
-// that the step may use, and the caller ends the process as it is, which is a crash (C68).
+// that the step may use, and the caller ends the process as it is, which is a crash (C68). So does
+// ErrPlanHangs, of a takeover plan at such a disk.
 func (n *Node) EndSteps() error {
 	if n.takeover == nil {
 		return nil
 	}
+	since := time.Now()
 	if err := n.takeover.door.End(); err != nil {
+		return fmt.Errorf("normalnode: nothing is closed: %w", err)
+	}
+	if err := n.takeover.looks.end(since.Add(n.askTime)); err != nil {
 		return fmt.Errorf("normalnode: nothing is closed: %w", err)
 	}
 	return nil
@@ -232,11 +240,25 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	defer t.isAt("", by)
 	t.isAt("the look at the journals before an install", by)
 	data, shut, gates := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority), n.refuseStoppedGates(ctx, authority)
+	stopped := func() bool { // a stop, and no reason to hold the node
+		if ctx.Err() == nil {
+			return false
+		}
+		t.door.GiveUpOwn(by)
+		return true
+	}
+	if stopped() {
+		return false, ctx.Err()
+	}
 	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
 		t.isAt("the startup floor", by)
 		t.floor = n.completeFloor(ctx, authority)
 		shut = n.promises.Shut(authority)
+		if stopped() {
+			t.next = time.Time{} // the reads did not fail
+			return false, ctx.Err()
+		}
 	}
 	causes := []error{shut, gates, data, t.floor} // all of them, for the log and the status; heldReason picks one
 	for _, e := range causes {
@@ -257,8 +279,11 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	}
 	if err == nil {
 		t.isAt("the install", by)
-		if err = n.repl.installOwn(authority); err == nil {
+		if err = n.repl.installOwn(ctx, authority); err == nil {
 			return false, nil
+		}
+		if stopped() {
+			return false, err
 		}
 		causes = []error{err}
 		// A promise or a read error between the looks above and this one holds the node too.

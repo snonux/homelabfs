@@ -85,8 +85,8 @@ all() { # all ACTION ARGS, on all three
 	local n
 	for n in 0 1 2; do act "$n" "$@" || return 1; done
 }
-tap() { act "$1" tool probe -part "$C" -name "$2" -from "$3" -to "$4" -peer "$5" ${6:+-incarnation "$6"}; } # N LABEL FROM TO CLAIM [INCARNATION]
-out() { act 2 jail probe -part "$C" -name "$1" -from "$2" -to "$3" -peer "$4" ${5:+-incarnation "$5"}; }    # LABEL FROM TO CLAIM [INCARNATION]
+tap() { act "$1" tool knock -part "$C" -name "$2" -from "$3" -to "$4" -peer "$5" ${6:+-incarnation "$6"}; } # N LABEL FROM TO CLAIM [INCARNATION]
+out() { act 2 jail knock -part "$C" -name "$1" -from "$2" -to "$3" -peer "$4" ${5:+-incarnation "$5"}; }    # LABEL FROM TO CLAIM [INCARNATION]
 
 guests_up() {
 	local n g=$E/guests keys=()
@@ -159,8 +159,8 @@ part_routes_moved() {
 
 part_locked_key() {
 	all guard on && fresh "$FRAMES" && act 0 crypt make "$C" && stage first && begin 0 1 2 && authority 0 1 2 && all_well && halt || return 1
-	stage locked && act 0 crypt lock "$C" && native 0 start -part "$C" -name refused && act 0 crypt look "$C" empty || return 1
-	act 0 crypt nodir "$C" && native 0 start -part "$C" -name refused && act 0 crypt look "$C" nodir || return 1
+	stage locked && act 0 crypt lock "$C" && native 0 start -part "$C" -name keyless && act 0 crypt look "$C" empty || return 1
+	act 0 crypt nodir "$C" && native 0 start -part "$C" -name keyless && act 0 crypt look "$C" nodir || return 1
 	stage unlocked && act 0 crypt unlock "$C" && begin 0 1 2 && authority 0 1 2 && all_well && halt || return 1
 	stage backup && act 0 crypt send "$C" && carry && act 2 crypt wrong "$C" && act 2 crypt restore "$C"
 }

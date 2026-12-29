@@ -12,8 +12,8 @@ import (
 // Staging on a bulk connection (task 4m5). A chunk of 4 MiB does not fit the
 // daemon's message limit of 1 MiB, so it travels as several StageChunks, the
 // pieces, each as large as the connection takes: stage_reply.go cuts them and
-// stage_assembly.go puts them together. Requests and replies share the delivery
-// connection the replica already dialled to the holder.
+// stage_assembly.go puts them together. Requests and replies share the one bulk
+// connection from the replica to the holder with delivery (bulk_dial.go).
 
 type bulkHolder struct {
 	c    *CatchUp
@@ -27,10 +27,12 @@ func (c *CatchUp) transportHolder(a record.NormalAuthority) receiver.StageSource
 	return &bulkHolder{c: c, peer: a.Sequencer}
 }
 
+// Fetch opens a connection if none runs. One that ends during the request ends the
+// request: the next one opens another.
 func (h *bulkHolder) Fetch(ctx context.Context, req receiver.StageRequest) ([]receiver.StageChunk, error) {
-	p := h.c.transport.peerTo(h.peer.Node)
-	if p == nil {
-		return nil, fmt.Errorf("%w: no bulk connection to the holder", ErrNotReady)
+	p, err := h.c.transport.connect(ctx, h.peer, false)
+	if err != nil {
+		return nil, fmt.Errorf("normalnode: no bulk connection to the holder: %w", err)
 	}
 	return p.fetch(ctx, h.c, req)
 }

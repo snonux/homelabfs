@@ -105,6 +105,8 @@ suite() {
 		--guest-tool "$BUILD/hfs-native.freebsd" --evidence "$OUT" --private "$VMS_DIR/native-suite/$RUN_NAME_HERE.private"
 	fence_plan
 	fence_parse window --run "$RUN_NAME_HERE" --evidence "$OUT" --private "$PRIV" --apply ${PARTS_ONLY:+--parts "$PARTS_ONLY"}
+	# mixed-versions.sh has a part of its own.
+	[ "$(type -t more_parts)" != function ] || more_parts
 	trap on_end EXIT
 	trap 'exit 130' INT TERM HUP
 	STOPPED_AT=$(now)
@@ -116,4 +118,4 @@ suite() {
 	say "evidence: $E"
 	exit "$rc"
 }
-suite
+[ "${BASH_SOURCE[0]}" != "$0" ] || suite
