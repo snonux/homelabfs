@@ -57,6 +57,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -109,7 +110,13 @@ type Verifier struct {
 	trusted, selected *record.SelectedRef
 	// proved is the last pair for which descends found no effect between, or nil.
 	proved *descent
+
+	adopted atomic.Pointer[record.Adoption]
 }
+
+// Adopt lets the successor of a restarted origin end the slot that a names. The caller
+// has A's seal for it on disk.
+func (v *Verifier) Adopt(a *record.Adoption) { v.adopted.Store(a) }
 
 var (
 	_ logicalview.Verifier  = (*Verifier)(nil)

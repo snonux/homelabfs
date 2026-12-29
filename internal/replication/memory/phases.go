@@ -38,7 +38,7 @@ func (r *Recipient) Choose(in Choice) (Acceptance, error) {
 	if h.phase >= ChoiceAccepted {
 		return repeat(h, 1, h.choice, in.Choice)
 	}
-	ref, outcome, err := checkChoice(h, in.Choice)
+	ref, outcome, err := checkChoice(r.adopted, h, in.Choice)
 	if err != nil {
 		return Acceptance{}, err
 	}
@@ -54,14 +54,14 @@ func (r *Recipient) Choose(in Choice) (Acceptance, error) {
 	return h.record(ChoiceAccepted, a, lease, owned), nil
 }
 
-func checkChoice(h *holding, raw []byte) (record.NormalRef, uint8, error) {
+func checkChoice(a *record.Adoption, h *holding, raw []byte) (record.NormalRef, uint8, error) {
 	rec, ref, err := decode(raw)
 	if err != nil {
 		return ref, 0, err
 	}
 	c, ok := rec.Payload.(record.OriginChoice)
 	g := h.grant
-	if !ok || rec.Creator != g.OriginLaunch || rec.Stream != g.Origin || rec.Operation != g.Operation || c.Grant != h.grantRef || c.Slot != g.Slot {
+	if !ok || !a.Chooses(g.Slot, g.OriginLaunch, rec.Creator, c.Choice) || rec.Stream != g.Origin || rec.Operation != g.Operation || c.Grant != h.grantRef || c.Slot != g.Slot {
 		return ref, 0, fmt.Errorf("%w: choice grant/origin binding", ErrInvalid)
 	}
 	if !slices.Contains(c.Fragment, h.fragmentRef) || ref.Sequence <= h.fragmentRef.Sequence {
@@ -94,7 +94,7 @@ func (r *Recipient) Result(in Result) (Acceptance, error) {
 	if err != nil {
 		return Acceptance{}, err
 	}
-	resultRef, err := checkResult(h, selected, in.Result)
+	resultRef, err := checkResult(r.adopted, h, selected, in.Result)
 	if err != nil {
 		return Acceptance{}, err
 	}
@@ -136,7 +136,7 @@ func (r *Recipient) checkSelection(h *holding, raw []byte) (record.NormalRef, er
 
 // checkResult requires O's result to bind the selection and the exact output
 // the grant fixed for that outcome.
-func checkResult(h *holding, selected record.NormalRef, raw []byte) (record.NormalRef, error) {
+func checkResult(a *record.Adoption, h *holding, selected record.NormalRef, raw []byte) (record.NormalRef, error) {
 	rec, ref, err := decode(raw)
 	if err != nil {
 		return ref, err
@@ -147,7 +147,7 @@ func checkResult(h *holding, selected record.NormalRef, raw []byte) (record.Norm
 	if h.outcome == 2 {
 		want = g.NoEffectResult
 	}
-	if !ok || rec.Creator != g.OriginLaunch || rec.Stream != g.Origin || rec.Operation != g.Operation || p.Grant != h.grantRef ||
+	if !ok || !a.Ends(g.Slot, g.OriginLaunch, rec.Creator) || rec.Stream != g.Origin || rec.Operation != g.Operation || p.Grant != h.grantRef ||
 		p.Selected != (record.SelectedRef{Slot: g.Slot, Certificate: selected}) || !sameResult(p.Value, want) || ref.Sequence <= h.choiceRef.Sequence {
 		return ref, fmt.Errorf("%w: result selection/value binding", ErrInvalid)
 	}
