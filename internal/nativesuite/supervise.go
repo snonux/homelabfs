@@ -23,6 +23,8 @@ import (
 //	exit    Name ended; Asked says that we had told it to
 //	stage   the part's stage Name begins
 //	reach   an echo from node Name was tried; OK says that it came
+//	build   the build Name is about to start; Text has its program's hash and the arguments
+//	probe   node Name was greeted in a later wire version; OK says that it hung up
 //	note    anything else worth reading
 type Event struct {
 	T      time.Time `json:"t"`
