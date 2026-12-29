@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,12 +42,30 @@ type lookReply struct {
 	err   error
 }
 
+type lookManifest struct {
+	coverage Coverage
+	err      error
+}
+
+// lookCoverage is what A says in the manifest of a session that opens now.
+func (r *runWorld) lookCoverage() (m lookManifest) {
+	hash, err := record.NormalAuthorityHash(r.authority)
+	if err != nil {
+		return lookManifest{err: err}
+	}
+	m.coverage, m.err = r.nodes[roleA].r.roles.coverage(hash, true)
+	return m
+}
+
 // transactionPlanner.show: the cut is noted, then the view is asked, then the cut is taken
 // back if the view refuses. The read server takes no stream lock, so a reader can name the
 // cut in the time between; it cannot have it from a reply, but the certificate is in A's
 // journal and with B. Such a read must never be answered with the effect before the view
 // shows it. If the view refuses, the read is not answered at all, and afterwards the same
 // reader and another one are refused too: nobody is told a cut that was taken back.
+//
+// A's manifest for a session that opens in that time waits for the view as well. It says
+// that the cut is visible only if the view shows it: a replica takes that as published.
 func TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView(t *testing.T) {
 	for _, refused := range []bool{false, true} {
 		t.Run(map[bool]string{false: "the view shows it", true: "the view refuses"}[refused], func(t *testing.T) {
@@ -57,21 +74,14 @@ func TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView(t *testing.T) {
 			cl := r.closure()
 			between := make(chan lookReply, 1)
 			var early *lookReply
-			var manifest atomic.Bool
+			manifest := make(chan lookManifest, 1)
 			d.notes(func() *PublishedLog { return cl.published }, func() error {
 				cut, ok := cl.published.Newest()
 				if !ok {
 					return errors.New("nothing is noted")
 				}
-				// A manifest of a session that opens now is made from the log too.
-				hash, herr := record.NormalAuthorityHash(r.authority)
-				if herr != nil {
-					return herr
-				}
-				if c, cerr := r.nodes[roleA].r.roles.coverage(hash, true); cerr != nil || c.Visible == nil || *c.Visible != cut {
-					return errors.Join(cerr, errors.New("the coverage does not name the noted cut"))
-				}
-				manifest.Store(true)
+				// Beside this step, for the view's lock is held here.
+				go func() { manifest <- r.lookCoverage() }()
 				go func() {
 					reply, err := r.lookRead("early", &cut)
 					between <- lookReply{reply, err}
@@ -108,6 +118,17 @@ func TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView(t *testing.T) {
 			if early.err != nil && errors.Is(early.err, fsapi.Invalid) {
 				t.Fatalf("a cut that is noted is called invalid: %v", early.err)
 			}
+			select {
+			case m := <-manifest:
+				if m.err != nil || (m.coverage.Visible == nil) != refused || !refused && *m.coverage.Visible != *noted {
+					t.Fatalf("refused %v, noted %+v: the manifest made in between names %+v as visible, %v", refused, noted, m.coverage.Visible, m.err)
+				}
+			case <-time.After(gcWait):
+				t.Fatal("the manifest made between the note and the view never ends")
+			}
+			if m := r.lookCoverage(); refused && (m.err != nil || m.coverage.Visible != nil || m.coverage.Selected != nil) {
+				t.Fatalf("a manifest after the cut was taken back: %+v, %v", m.coverage, m.err)
+			}
 			for _, session := range []string{"early", "other"} {
 				for _, name := range []*record.SelectedRef{nil, noted} {
 					reply, err := r.lookRead(session, name)
@@ -120,9 +141,6 @@ func TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView(t *testing.T) {
 						t.Fatalf("after the view showed the cut, reader %q gets %+v, %q, %v", session, reply.Cut, listed(reply), err)
 					}
 				}
-			}
-			if manifest.Load() {
-				t.Logf("a manifest made between the note and the view names the cut as visible (roleState.coverage); refused %v", refused)
 			}
 			if refused {
 				if _, ok := cl.published.Newest(); ok || cl.published.wrote() {
