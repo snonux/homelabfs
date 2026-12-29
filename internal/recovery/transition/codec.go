@@ -285,7 +285,23 @@ func (r Record) validate() error {
 			return err
 		}
 	}
+	if r.Type == TypeIntent {
+		return r.validateBytes()
+	}
 	return validateEvidence(r.Evidence)
+}
+
+// validateBytes: an INTENT names the bytes that its step sends, and has no evidence.
+func (r Record) validateBytes() error {
+	if len(r.Evidence) > maxEvidence || r.Step == 0 && len(r.Evidence) != 0 {
+		return fmt.Errorf("%w: bytes of an intent", ErrCorrupt)
+	}
+	for i, e := range r.Evidence {
+		if e.Class != ClassBytes || len(e.Locator) != 0 || i > 0 && compareEvidence(r.Evidence[i-1], e) >= 0 {
+			return fmt.Errorf("%w: bytes of an intent", ErrCorrupt)
+		}
+	}
+	return nil
 }
 
 func (r Record) validateStep() error {

@@ -365,9 +365,10 @@ func (w *etcdWatch) setAuthority(n etcdNames) {
 }
 
 // cutError keeps one line short: an error can quote what a member sent.
-func cutError(err error) string {
+func cutError(err error) string { return cutText(err.Error()) }
+
+func cutText(text string) string {
 	const most = 300
-	text := err.Error()
 	if len(text) > most {
 		return text[:most] + "..."
 	}

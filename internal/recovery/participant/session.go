@@ -47,6 +47,7 @@ type Sessions struct {
 	door   *Door
 	log    *slog.Logger
 	events secevent.Hook
+	tell   Teller // nil: this node says nothing of itself
 
 	mu   sync.Mutex
 	said map[record.UUID]*nodeSaid // by the node that asked, which the carrier has checked
@@ -72,6 +73,13 @@ func NewSessions(door *Door, log *slog.Logger, events secevent.Hook) (*Sessions,
 	}
 	return &Sessions{door: door, log: log, events: events, said: map[record.UUID]*nodeSaid{}}, nil
 }
+
+// Teller says what this node has for D1 and D5 of a takeover, to a node that the carrier has checked. It
+// returns once its ctx ends, writes nothing, and fills By. Whether the asker may know it is up to him.
+type Teller func(ctx context.Context, asker record.Launch) record.TakeoverFacts
+
+// Tell gives the sessions what they answer a TakeoverQuestion with. Call it before Serve.
+func (s *Sessions) Tell(t Teller) { s.tell = t }
 
 // session is one that is served.
 type session struct {
@@ -141,10 +149,22 @@ func (s *Sessions) Serve(ctx context.Context, e Ends, c Carrier) error {
 
 var errGone = errors.New("participant: the session has ended")
 
+// askedUnder is the ID of an ask or a question, and false for any other message.
+func askedUnder(payload any) (record.UUID, bool) {
+	switch p := payload.(type) {
+	case record.StepAsk:
+		return p.Ask, true
+	case record.TakeoverQuestion:
+		return p.Ask, true
+	}
+	return record.UUID{}, false
+}
+
 // begin counts an ask, or refuses a message that no controller sends. It looks at nothing but the message.
 func (v *session) begin(m record.NormalControl) error {
 	bad := func(what string) error { return fmt.Errorf("%w: %s", ErrProtocol, what) }
-	ask, ok := m.Payload.(record.StepAsk)
+	id, ok := askedUnder(m.Payload)
+	ask, step := m.Payload.(record.StepAsk)
 	h := m.Header
 	switch {
 	case !ok:
@@ -153,30 +173,36 @@ func (v *session) begin(m record.NormalControl) error {
 		return bad("header of another launch or session")
 	case h.Closure == record.UUID{}: // the Door takes that as nobody's word (Request.Closure)
 		return bad("header without a closure")
-	case len(ask.Closes) == 0 || h.Authority != ask.Closes[0].Predecessor:
+	case step && (len(ask.Closes) == 0 || h.Authority != ask.Closes[0].Predecessor):
 		return bad("header of another authority")
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	switch {
-	case v.open[ask.Ask]:
+	case v.open[id]:
 		return bad("an ask that has no reply yet came again under its name")
 	case len(v.open) == maxOpenAsks:
 		return bad("too many asks without a reply")
 	}
-	v.open[ask.Ask] = true
+	v.open[id] = true
 	return nil
 }
 
 // answer sends the reply to an ask that came at that time. What cannot be sent stays stored.
 func (v *session) answer(ctx context.Context, m record.NormalControl, at time.Time) {
-	ask := m.Payload.(record.StepAsk)
+	id, _ := askedUnder(m.Payload)
 	defer func() {
 		v.mu.Lock()
 		defer v.mu.Unlock()
-		delete(v.open, ask.Ask)
+		delete(v.open, id)
 	}()
-	reply, err := v.reply(ctx, m.Header, ask, at)
+	var reply any
+	var err error
+	if ask, ok := m.Payload.(record.StepAsk); ok {
+		reply, err = v.reply(ctx, m.Header, ask, at)
+	} else {
+		reply, err = v.facts(ctx, id, at)
+	}
 	if err != nil {
 		v.over(err)
 		return
@@ -186,6 +212,21 @@ func (v *session) answer(ctx context.Context, m record.NormalControl, at time.Ti
 	if err := v.carrier.Send(ctx, m.Header.Authority, m.Header.Closure, reply); err != nil {
 		v.over(fmt.Errorf("participant: a reply could not be sent: %w", err))
 	}
+}
+
+// facts are what this node says of itself. A question has the time of an ask, as its asker waits as long.
+func (v *session) facts(ctx context.Context, ask record.UUID, at time.Time) (any, error) {
+	if v.tell == nil {
+		return record.TakeoverFacts{Ask: ask, State: record.FactsNotSaid, By: v.Self, Detail: "this node has nothing that looks at it"}, nil
+	}
+	ctx, end := context.WithDeadline(ctx, at.Add(v.door.limit-v.door.last()))
+	defer end()
+	told := v.tell(ctx, v.Peer)
+	if told.By != v.Self {
+		return nil, fmt.Errorf("participant: launch %v looked for a session of %v", told.By, v.Self)
+	}
+	told.Ask = ask
+	return told, nil
 }
 
 // reply asks the door. The asker is the sender in the header. Its time counts from at.

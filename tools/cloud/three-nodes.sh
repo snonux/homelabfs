@@ -3,11 +3,12 @@
 # volume mounted by a stock Linux kernel. Three FreeBSD storage hosts n0, n1 and n2 and a Rocky
 # client r0: what is missing is made, what is off is started, then TestLabNFSThreeVMs,
 # TestLabMountThreeVMs, TestLabInspectThreeVMs (the smoke adapter asks the replicas),
+# TestLabSmokeThreeVMs (the smoke adapter makes, checks, keeps and stops such a volume),
 # TestLabRestartThreeVMs (cuts the power of n2 and starts it again) and
 # TestSnapshotThreeVMs (S01, docs/lab/results/20261229-snapshot-s01-vm/README.md) run on them.
 # The last cuts the power of n0 and starts it again. The VMs stay up for the next run, and each
-# test leaves its folder /hfsdata0/m1-TIME on every VM, the third also
-# /var/db/homelabfs-smoke/RUN. Exit 0 only if all passed.
+# test leaves its folder /hfsdata0/m1-TIME on every VM, the third and the
+# fourth also /var/db/homelabfs-smoke/RUN, the fourth /var/db/hfs-smoke/HASH. Exit 0 only if all passed.
 #
 # Files as in vm.sh: HFS_VMS. About 9 GB of memory. The ports 2400 to 2402 and 2404 of
 # 127.0.0.1 must be free for the VMs that are not made yet.
@@ -42,6 +43,6 @@ $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 # A skip would look green, so the log must have the PASS of all tests.
 log=$(mktemp "${TMPDIR:-/tmp}/three-nodes.XXXX")
-HFS_M1_VMS=$VMS go test -count=1 -timeout 60m -v -run '^Test(LabNFS|LabMount|LabInspect|LabRestart|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabInspect|LabRestart|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 5 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS=$VMS go test -count=1 -timeout 60m -v -run '^Test(LabNFS|LabMount|LabInspect|LabSmoke|LabRestart|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabInspect|LabSmoke|LabRestart|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 6 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

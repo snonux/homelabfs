@@ -1,7 +1,8 @@
 // Package takeover is the controller of a crash transition up to D5 (task ad5, T9, slice 9b;
-// docs/spec/Takeover/13-building-the-messages.md, "The controller up to D5"). It looks, reserves
-// the closure in etcd, stops the two nodes that are not A, and looks again. Then it ends: nothing
-// here sends C1 or asks for a fence. No daemon calls it.
+// docs/spec/Takeover/18-building-the-controller.md, "The controller up to D5"). It looks, reserves
+// the closure in etcd, stops the two nodes that are not A, and looks again. Then it ends, unless who
+// makes it asks for the close (Config.Close, slice T19): only then it sends a promise. Nothing here asks
+// for a fence. In a daemon a Runner has it (runner.go).
 package takeover
 
 import (
@@ -33,6 +34,7 @@ const (
 	BlockOtherLaunch = "OTHER_LAUNCH_OVER"
 	BlockPartner     = "WAITING(partner-unavailable)"
 	BlockDiscovery   = "WAITING(discovery)"
+	BlockOtherLook   = "WAITING(" + reasonOtherLook + ")"
 	BlockDiskHangs   = "DISK_HANGS"
 
 	BlockEtcdAnswer   = "ETCD_NO_ANSWER"
@@ -55,17 +57,23 @@ const (
 
 	// Of the controller alone.
 	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
+	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
 	BlockOtherNode        = "ATTEMPT_OF_ANOTHER_NODE"
 	BlockControllerUp     = "CONTROLLER_LIVES"
 	BlockRestored         = "NEEDS_OPERATOR(etcd-restored)"
 	BlockEmergencyUnknown = "WAITING(" + reasonUnknown + ")"
+	BlockEmergencyChanged = "NEEDS_OPERATOR(emergency-changed)"
 	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
+	BlockOnB              = "COMMAND_ON_B"
 )
 
 // reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.
 const reasonUnknown = "emergency-unknown"
+
+// reasonOtherLook: a node looks for somebody else at this moment.
+const reasonOtherLook = "other-look"
 
 // reasonDamaged ends an attempt whose step log cannot be read. The log of the asks is another one.
 const reasonDamaged = "attempt-log-damaged"
@@ -87,14 +95,28 @@ func (r *Refused) Error() string {
 var (
 	// ErrRuns: this node has a command at work. Nothing was looked at.
 	ErrRuns = errors.New("takeover: another command runs at this node")
+	// ErrNoAttempt: neither log of this node has the attempt over that volume, so there is nothing to end here.
+	ErrNoAttempt = errors.New("takeover: this node has no such attempt over the volume")
 	// ErrNotCurrent: a later command of this node took the place of the attempt.
 	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
+	// ErrLookRuns is for Config.Facts: the node looks for somebody else, and makes one look at a time. It says nothing of
+	// itself, and nothing is wrong with it or with the way to it.
+	ErrLookRuns = errors.New("a look still runs, and none is started beside it")
 	// ErrEmergencyUnknown is for Config.Emergency: the look could not be made. The attempt waits for it.
 	ErrEmergencyUnknown = errors.New("takeover: this node cannot say whether there is an emergency")
+	// ErrEmergencyChanged is for Config.Emergency: none is there now, and one may have come and gone since the start of the
+	// daemon. No later look of this launch says more, so the attempt ends.
+	ErrEmergencyChanged = errors.New("takeover: there may have been an emergency since the start of this daemon")
 )
 
 // RestartCost is said wherever somebody could think of a restart, or could need one.
 const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
+
+// NeedsChangedEmergency is what a person does about BlockEmergencyChanged at a node.
+const NeedsChangedEmergency = "a person: find out what the emergency was. No later look of that daemon says more, and only a new start of it would judge anew. " + RestartCost
+
+// reasonEnded is of an attempt that a person ended (Controller.End).
+const reasonEnded = "ended-by-a-command"
 
 // noRaise is the short form of participant.WayOut.
 const noRaise = "raise nothing and stop no guest: there is no safe way yet to raise a registry (docs/spec/Takeover/12-participant-messages.md, What is missing for a raised registry). " + RestartCost
@@ -114,9 +136,19 @@ func (l *lines) emergency(err error) {
 	case err == nil:
 	case errors.Is(err, ErrEmergencyUnknown), errors.Is(err, context.DeadlineExceeded):
 		l.add(BlockEmergencyUnknown, "see to the emergency registry of this node", "%v", err)
+	case errors.Is(err, ErrEmergencyChanged):
+		l.add(BlockEmergencyChanged, NeedsChangedEmergency, "%v", err)
 	default:
 		l.add(BlockEmergency, "end the emergency first", "%v", err)
 	}
+}
+
+// facts adds why node, as who names it, did not say what it has. name and needs are for every reason but another look.
+func (l *lines) facts(err error, name, needs, who string) {
+	if errors.Is(err, ErrLookRuns) {
+		name, needs = BlockOtherLook, "give the command again: a node makes one look at a time, for another command, a plan or the other controller. Only if this stays so for minutes, see to the disk of that node"
+	}
+	l.add(name, needs, "%s does not say what it has: %v", who, err)
 }
 
 type lines []Line
@@ -152,12 +184,23 @@ func (l lines) hold() (transition.Hold, string) {
 	return h, reason
 }
 
+// text is the reason of every line.
+func (l lines) text() string {
+	var out []string
+	for _, x := range l {
+		out = append(out, x.Reason)
+	}
+	return strings.Join(out, "; ")
+}
+
 // Stand is where an attempt is.
 type Stand struct {
 	Attempt    record.UUID     // zero if the log is damaged that says which one has the volume
 	Step       string          // the one it is at, empty if no step ended it
 	Hold       transition.Hold // Running with Superseded
 	Reason     string
+	Detail     string // what was read or said behind a wait, for a person only
+	Dir        string // the damaged directory below the control root, if that is the reason
 	Superseded bool
 	Over       bool // it goes no further, whatever happens
 	// Node was being asked as the attempt ended, zero if nobody was. Reason is what it said, or what
@@ -167,6 +210,10 @@ type Stand struct {
 	// one. Each may have stopped, also if it never answered, and then serves nothing until a successor
 	// authority is installed. What the controller of another node stopped is not here.
 	Stopped []record.UUID
+	// Unsure: there was an attempt of which no log here says any more whom it asked. So Stopped may lack one.
+	Unsure bool
+	// Owner is the attempt that has the volume in the log of this node, if that is another one. Only End says it.
+	Owner record.UUID
 	// Person: somebody has to look. An attempt that is over needs nobody only if it stopped no node or if
 	// another attempt has the volume, as that one now has the nodes too.
 	Person bool
@@ -180,6 +227,9 @@ func (s Stand) String() string {
 	}
 	for i, n := range s.Stopped {
 		out += [...]string{"; asked to stop, and stopped until a successor is installed: ", ", "}[min(i, 1)] + n.String()
+	}
+	if s.Unsure {
+		out += "; there was an attempt of which nobody here knows whom it stopped"
 	}
 	if s.Over && !s.Person {
 		out += "; nobody needs to look"
@@ -196,6 +246,31 @@ func (s Stand) Name() string {
 		return "RUNNING(" + s.Step + ")"
 	}
 	return s.Hold.String() + "(" + s.Reason + ")"
+}
+
+// Needs is what a person does.
+func (s Stand) Needs() string {
+	if s.Unsure {
+		return s.needs() + ". No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
+	}
+	return s.needs()
+}
+
+func (s Stand) needs() string {
+	const again = "a later takeover-start has to name the attempt (--supersede)"
+	switch {
+	case !s.Over:
+		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
+	case s.Dir != "":
+		return NeedsMoved(s.Dir)
+	case s.Reason == closeNotBuilt:
+		return "nothing more can be done: this version stops here, and the nodes that stopped stay so"
+	case s.Reason == reasonRestarted:
+		return "a person: this attempt goes no further. If this is the node of B, there is no way on, at no node; if it is C, " + again + ". " + RestartCost
+	case !s.Person:
+		return "nobody needs to look; " + again
+	}
+	return "a person: see state and detail. The attempt goes no further, and " + again + ". " + RestartCost
 }
 
 // standOf is the end of an attempt that its log of the asks has.
@@ -215,6 +290,15 @@ func standOf(attempt record.UUID, e participant.AskEnd) Stand {
 	return s
 }
 
+// reasonRestarted is of an attempt of an earlier launch of this node.
+const reasonRestarted = "controller-restarted"
+
+// reasonGivenUp is of an attempt without an end in a log, which a later command took the volume from or was to.
+const reasonGivenUp = "given-up"
+
+// noAnswerOf comes before the node that was asked and did not answer yet.
+const noAnswerOf = "no-answer:"
+
 // The reasons with which another attempt has the volume, before its ID.
 const (
 	reservedBy   = "reserved-by "
@@ -232,7 +316,8 @@ func (s Stand) complete(asked []participant.AskedAttempt, counts func(participan
 	slices.SortFunc(s.Stopped, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 	s.Stopped = slices.Compact(s.Stopped)
 	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
-	nobody := s.Superseded && (other || len(s.Stopped) == 0)
+	none := len(s.Stopped) == 0 && !s.Unsure
+	nobody := s.Superseded && (other || none) || s.Reason == reasonEnded && none
 	s.Person = s.Over && !nobody
 	return s
 }

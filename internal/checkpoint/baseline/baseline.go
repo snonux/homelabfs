@@ -277,29 +277,55 @@ func headerOf(version uint32, b Baseline, s Sections, size [3]uint64) ([]byte, e
 	return h, nil
 }
 
-// Decode verifies data as the baseline of manifest m, whose digest the caller
-// has checked: every header field and section must be what m names.
-func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
+// HeadSize is the length of the header, which Head wants.
+const HeadSize = headerSize
+
+// Head verifies the header of the baseline of manifest m, whose digest the caller has checked
+// as he has every byte of the artifact, of which head is the beginning and length the whole
+// length. It reports whether nameless objects end in it (version 4). What it does not look at
+// is the content of the sections: that takes the whole artifact in memory, twice.
+func Head(m record.ClosureCheckpoint, head []byte, length uint64) (namelessEnd bool, err error) {
+	_, of, size, err := decodeHeader(m, head)
+	if err != nil {
+		return false, err
+	}
+	if length != headerSize+size[0]+size[1]+size[2] {
+		return false, fmt.Errorf("%w: length", ErrInvalid)
+	}
+	return of == nameless, nil
+}
+
+// decodeHeader wants the header at the beginning of data to be what m names.
+func decodeHeader(m record.ClosureCheckpoint, data []byte) (b Baseline, of uint32, size [3]uint64, err error) {
 	if len(m.Volumes) != 1 || m.Volumes[0].Cut != m.Cut {
-		return Baseline{}, fmt.Errorf("baseline: a manifest of %d volumes: %w", len(m.Volumes), fsapi.Unsupported)
+		return b, 0, size, fmt.Errorf("baseline: a manifest of %d volumes: %w", len(m.Volumes), fsapi.Unsupported)
 	}
-	b := Baseline{Cluster: m.Cluster, Closure: m.Closure, Cut: m.Cut, Volume: m.Volumes[0].Volume, Generation: m.Volumes[0].Generation}
+	b = Baseline{Cluster: m.Cluster, Closure: m.Closure, Cut: m.Cut, Volume: m.Volumes[0].Volume, Generation: m.Volumes[0].Generation}
 	if len(data) < headerSize || m.Authority != m.Cut.Slot.Authority {
-		return Baseline{}, fmt.Errorf("%w: too short, or a manifest of two authorities", ErrInvalid)
+		return b, 0, size, fmt.Errorf("%w: too short, or a manifest of two authorities", ErrInvalid)
 	}
-	var size [3]uint64
 	for i, limit := range [3]uint64{MaxCatalog, MaxPayload, MaxLedgers} {
 		if size[i] = binary.BigEndian.Uint64(data[headerSize-(3-i)*40:]); size[i] > limit {
-			return Baseline{}, fmt.Errorf("%w: section %d has %d bytes", ErrInvalid, i, size[i])
+			return b, 0, size, fmt.Errorf("%w: section %d has %d bytes", ErrInvalid, i, size[i])
 		}
 	}
-	of := binary.BigEndian.Uint32(data[len(magic):])
+	of = binary.BigEndian.Uint32(data[len(magic):])
 	if of < version || of > nameless {
-		return Baseline{}, fmt.Errorf("%w: unknown version %d", ErrInvalid, of)
+		return b, 0, size, fmt.Errorf("%w: unknown version %d", ErrInvalid, of)
 	}
 	want, err := headerOf(of, b, Sections{Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers}, size)
 	if err != nil || !bytes.Equal(data[:headerSize], want) {
-		return Baseline{}, fmt.Errorf("%w: a header its manifest does not describe", ErrInvalid)
+		return b, 0, size, fmt.Errorf("%w: a header its manifest does not describe", ErrInvalid)
+	}
+	return b, of, size, nil
+}
+
+// Decode verifies data as the baseline of manifest m, whose digest the caller
+// has checked: every header field and section must be what m names.
+func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
+	b, of, size, err := decodeHeader(m, data)
+	if err != nil {
+		return Baseline{}, err
 	}
 	body := data[headerSize:]
 	if uint64(len(body)) != size[0]+size[1]+size[2] {

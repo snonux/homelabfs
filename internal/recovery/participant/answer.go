@@ -65,22 +65,29 @@ func (r Request) check() error {
 		return bad("step")
 	case r.Trigger != transition.TriggerSequencer && r.Trigger != transition.TriggerCold:
 		return bad("trigger") // PARTNER gives these steps another scope (RC02b)
-	case len(r.Closes) == 0 || len(r.Closes) > maxCloses:
+	}
+	return checkCloses(r.Closes, r.Key.Attempt, hasPromise(r.Key.Code))
+}
+
+// checkCloses holds the predecessors of one step of an attempt, and their promises, against one another.
+func checkCloses(closes []Close, attempt record.UUID, promises bool) error {
+	bad := func(what string) error { return fmt.Errorf("%w: request %s", ErrInvalid, what) }
+	if len(closes) == 0 || len(closes) > maxCloses {
 		return bad("predecessors")
 	}
 	var first *record.TransitionPromise
-	for i, c := range r.Closes {
-		if c.Predecessor == (record.Hash{}) || i > 0 && bytes.Compare(r.Closes[i-1].Predecessor[:], c.Predecessor[:]) >= 0 {
+	for i, c := range closes {
+		if c.Predecessor == (record.Hash{}) || i > 0 && bytes.Compare(closes[i-1].Predecessor[:], c.Predecessor[:]) >= 0 {
 			return bad("predecessors")
 		}
-		if !hasPromise(r.Key.Code) {
+		if !promises {
 			if len(c.Promise) != 0 {
 				return bad("promise at a step without one")
 			}
 			continue
 		}
 		p, err := record.DecodeTransitionPromise(c.Promise)
-		if err != nil || p.PredecessorAuthority != c.Predecessor || p.Transition != r.Key.Attempt {
+		if err != nil || p.PredecessorAuthority != c.Predecessor || p.Transition != attempt {
 			return bad("promise")
 		}
 		if first == nil {

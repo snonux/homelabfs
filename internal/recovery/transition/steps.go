@@ -66,7 +66,8 @@ const (
 	TypeFinished
 )
 
-// Evidence classes of the controller record.
+// Evidence classes of the controller record. ClassBytes is no evidence: it names in an INTENT the
+// stored bytes that the step sends, and stands nowhere else.
 const (
 	ClassFrame       uint8 = iota + 1 // normal frame ref
 	ClassAuthority                    // NormalAuthority object
@@ -74,6 +75,7 @@ const (
 	ClassFence                        // native-vm-stop-v1 attestation
 	ClassEtcd                         // etcd value
 	ClassAcknowledge                  // participant acknowledgement
+	ClassBytes                        // the SHA-256 of bytes that were stored first
 )
 
 // Step is one row of the R10 step list.

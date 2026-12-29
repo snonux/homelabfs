@@ -16,7 +16,7 @@ import (
 // docs/Live-smoke-runner.md; none is filled in here.
 const (
 	noHostHealth = "no operation reports the health of a host before it has a volume"
-	noReplicas   = "a volume served over NFS has no replicas"
+	noReplicas   = "nothing asks the replicas about this check yet"
 )
 
 const authorizationSchema = "hfs-smoke-authorization-v1"

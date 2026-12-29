@@ -19,6 +19,17 @@ import (
 // control root: they sync a directory or a file before they trust what it says.
 type tree struct{ root Root }
 
+// Damaged is an ErrCorrupt that names what a person looks at: Path is below the control root. In the log of
+// the asks exactly that is moved out of the control root and kept, and then the log can be opened again
+// (docs/spec/Takeover/18-building-the-controller.md, "9a").
+type Damaged struct {
+	Path string
+	err  error
+}
+
+func (e *Damaged) Error() string { return e.Path + ": " + e.err.Error() }
+func (e *Damaged) Unwrap() error { return e.err }
+
 // newerElsewhere refuses a control root in which another version has answered
 // in a directory of its own: the keys that it answered are not known here.
 func (s tree) newerElsewhere(ctx context.Context, stem, own string) error {
@@ -63,7 +74,7 @@ func (s tree) dirs(ctx context.Context, dir string) ([]record.UUID, error) {
 	for _, e := range entries {
 		u, err := fsapi.ParseUUID(e.Name)
 		if err != nil || !u.Valid() || u.String() != e.Name || !e.Info.Mode.IsDir() {
-			return nil, corrupt("unexpected entry " + dir + "/" + e.Name)
+			return nil, &Damaged{dir + "/" + e.Name, corrupt("unexpected entry " + dir + "/" + e.Name)}
 		}
 		out = append(out, u)
 	}

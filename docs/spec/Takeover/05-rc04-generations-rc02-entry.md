@@ -496,7 +496,7 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
   earlier attempt whose reservation this one replaces (one per merged closure;
   the [supersession rule](../Coordination.md#closure-reservation-rc02-addendum)
   is checked against this set).
-- `Evidence = Class u8 enum=1:6 || Digest Hash || Locator bytes max=1024`,
+- `Evidence = Class u8 enum=1:7 || Digest Hash || Locator bytes max=1024`,
   sorted by class then digest:
 
 | Class | Digest | Locator |
@@ -507,6 +507,13 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
 | 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 32-byte broker request nonce ([rule](08-rc01-close-and-notes.md#t2-bytes-first); 16 bytes before 2026-12-24 and still in the code) |
 | 5 etcd value | SHA-256 of the exact value bytes | key bytes, then revision u64 |
 | 6 participant acknowledgement | SHA-256 of the exact control body | the acknowledging `Launch` |
+| 7 stored bytes, in an INTENT only | SHA-256 of the bytes that the step sends ([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)) | empty |
+
+Class 7 is no evidence. An INTENT has nothing else in this list, and none has it but
+those of `C1` and `C2` (T19, 2026-12-29) and, when it is built, of `C3` and `I8`.
+
+The ATTEMPT record of a takeover names the pair that the attempt began with, each launch as class 6 with the digest of its own
+32 bytes, as it has acknowledged nothing yet (2026-12-29). It is only for `C4`, which needs every old launch.
 
 The record holds **digests and locators, never facts**. After a restart the
 controller re-reads every referenced byte string from journals, participants,

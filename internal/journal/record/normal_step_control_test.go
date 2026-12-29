@@ -129,7 +129,7 @@ func TestStepControlRoundTrip(t *testing.T) {
 		}
 	}
 	there, _ := stepHeader()
-	for kind := uint16(52); kind <= 55; kind++ {
+	for kind := uint16(54); kind <= 55; kind++ { // 52 and 53: normal_takeover_facts_test.go
 		if _, err := DecodeControl(orderEnvelope(byte(kind), there, make([]byte, 64))); err == nil || !strings.Contains(err.Error(), "kind") {
 			t.Fatalf("reserved kind %d: %v", kind, err)
 		}
@@ -179,6 +179,11 @@ func TestStepControlVectors(t *testing.T) {
 // plain writes v without any check, so that wrong values reach the decoder.
 func plain(b []byte, v reflect.Value) []byte {
 	switch v.Kind() {
+	case reflect.Bool:
+		if v.Bool() {
+			return append(b, 1)
+		}
+		return append(b, 0)
 	case reflect.Struct:
 		for i := range v.NumField() {
 			b = plain(b, v.Field(i))

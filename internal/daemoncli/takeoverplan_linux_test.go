@@ -255,6 +255,11 @@ func TestTakeoverPlanWritesNothing(t *testing.T) {
 		for m := range l.configs {
 			l.plan(m, l.named()...)
 			l.plan(m)
+			for to := range l.configs { // a question for the facts, to itself and to each other node, writes nothing either
+				if _, err := l.facts(m, to); err != nil {
+					l.t.Fatal(err)
+				}
+			}
 		}
 	}
 	if names := differ(before, trees()); len(names) > 0 {
@@ -385,20 +390,7 @@ func planWithACheckpoint(t *testing.T, atC bool, want ...string) {
 	l.writesUntil(1, 0)
 	l.register(policy)
 	l.blocks("A's checkpoint is not here", 2, l.named(), nameless)
-	tree := func(m int) string { return filepath.Join(l.configs[m].ControlDir, "normal-journal", "closure-v3") }
-	if err := os.CopyFS(tree(2), os.DirFS(tree(0))); err != nil {
-		t.Fatal(err)
-	}
-	err := filepath.WalkDir(tree(0), func(name string, d os.DirEntry, err error) error { // the copy has other modes
-		if err != nil {
-			return err
-		}
-		i, err := d.Info()
-		return errors.Join(err, os.Chmod(tree(2)+strings.TrimPrefix(name, tree(0)), i.Mode().Perm()))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	l.copyCheckpoint(2)
 	// It can cover a last PROGRESS, which its origin owes nobody until the next write.
 	l.writes(2)
 	l.becomes("with it, and with the last frames that it covers", 2, want...)
@@ -411,6 +403,25 @@ func planWithACheckpoint(t *testing.T, atC bool, want ...string) {
 	}
 	if !slices.Contains(planNamesOf(p.NotKnown), normalnode.UnknownClaims) {
 		t.Fatalf("%+v", p.NotKnown)
+	}
+}
+
+// copyCheckpoint gives daemon m the checkpoints of A.
+func (l *planLab) copyCheckpoint(m int) {
+	l.t.Helper()
+	tree := func(of int) string { return filepath.Join(l.configs[of].ControlDir, "normal-journal", "closure-v3") }
+	if err := os.CopyFS(tree(m), os.DirFS(tree(0))); err != nil {
+		l.t.Fatal(err)
+	}
+	err := filepath.WalkDir(tree(0), func(name string, d os.DirEntry, err error) error { // the copy has other modes
+		if err != nil {
+			return err
+		}
+		i, err := d.Info()
+		return errors.Join(err, os.Chmod(tree(m)+strings.TrimPrefix(name, tree(0)), i.Mode().Perm()))
+	})
+	if err != nil {
+		l.t.Fatal(err)
 	}
 }
 

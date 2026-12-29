@@ -17,7 +17,8 @@ type labRoute struct {
 	work chan labMessage
 	mu   sync.Mutex
 	wait *labWait
-	word record.UUID // the newest session on which the peer asked for something
+	// words is, for each peer, the newest session on which it asked for something.
+	words map[record.UUID]record.UUID
 }
 
 type labMessage struct {
@@ -32,7 +33,7 @@ type labWait struct {
 }
 
 func (c *Client) startLab() {
-	r := &labRoute{c: c, work: make(chan labMessage, 1)}
+	r := &labRoute{c: c, work: make(chan labMessage, 1), words: map[record.UUID]record.UUID{}}
 	c.carrier.lab = r
 	c.repl.OnSessionClose(r.ended)
 	c.done.Go(r.serve)
@@ -77,23 +78,23 @@ func (r *labRoute) receive(link *carrierLink, frame transport.Frame) error {
 	}
 }
 
-// heard notes a request on the session id. The peer sends one only when the
+// heard notes a request on link. The peer sends one only when the
 // session is READY at its end too, and before that it refuses a record of A's,
-// which would cost the session.
-func (r *labRoute) heard(id record.UUID) {
+// which would cost the session. B asks too, and its word is none of C's.
+func (r *labRoute) heard(link carrierLink) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.word = id
+	r.words[link.peer.Node] = link.header.Session
 }
 
 // listens reports whether C is known to take records on link.
 func (r *labRoute) listens(link *carrierLink) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.word == link.header.Session
+	return r.words[link.peer.Node] == link.header.Session
 }
 
 func (r *labRoute) ended(id record.UUID) {

@@ -118,7 +118,7 @@ guest's page cache) and the front end's counters (`open_connections`,
 (service references the front end failed to drop, task q55; added, no key changed). So were `root_file_id`, the inode number a client sees for the export's root, and `binary_sha256`, the digest of the program this daemon runs
 (`cw3`): taken in the background once the export answers, for at most a minute, and absent until then; for good, with a warning in the log, if it could not be taken. So do `used_bytes`, `disk_bytes`, `history_disk_bytes`, `disk_age_seconds` and `host`: [what they mean](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
-Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md). `takeover-plan` (ad5, T3), opt-in and Read level too, so without an audit line, may take 20 s and reply up to 128 KiB, one at a time: [the plan of a takeover](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md). `takeover-plan` (ad5, T3), opt-in and Read level too, so without an audit line, may take 20 s and reply up to 128 KiB, one at a time: [the plan of a takeover](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover). `takeover-start` and `takeover-end` (ad5, 9e) are Control operations with audit lines and may take four minutes: [the command](Takeover/18-building-the-controller.md#9d-to-9f). Outside of a test every start is refused.
 
 ## Replication-serve socket (155)
 
@@ -130,13 +130,13 @@ control directory), with the audit log
 `<control_dir>/replication-admin.audit.jsonl`. Socket, authentication,
 framing and audit are those below. Its target identities are `node_id`,
 `volume_id` and, since the serve path opens no local volume, this lifetime's
-incarnation as the generation. `status` names the node and no volume (the
+incarnation as the generation. `status` names the node and no volume, but that of a [lab mount](../design/Lab-mount.md#what-a-node-says-of-its-export) (else the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
 `all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. An existing path at the socket name is preserved and
-refuses the start (the node is closed again). No control is admitted:
+refuses the start (the node is closed again). No control is admitted but the two of a takeover, with `all_origin_takeover`:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence

@@ -22,7 +22,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-first-identity --disposable-validation --config FILE --output FILE | authority-first --disposable-validation [--from-identities] --a FILE --b FILE --c FILE --output FILE | authority-install --config FILE --authority FILE --cluster UUID | authority-register --config FILE --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | journal-repair-tail --config FILE --disposable-validation [--journal UUID] [--witness FILE]... [--confirm DIGEST] | journal-witness --config FILE --disposable-validation --stream NAME --sequence N | replica-inspect --config FILE --volume UUID --slot N | takeover-plan --config FILE [--volume UUID --lost-node UUID --authority HASH] | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-first-identity --disposable-validation --config FILE --output FILE | authority-first --disposable-validation [--from-identities] --a FILE --b FILE --c FILE --output FILE | authority-install --config FILE --authority FILE --cluster UUID | authority-register --config FILE --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | journal-repair-tail --config FILE --disposable-validation [--journal UUID] [--witness FILE]... [--confirm DIGEST] | journal-witness --config FILE --disposable-validation --stream NAME --sequence N | replica-inspect --config FILE --volume UUID --slot N | takeover-plan --config FILE [--volume UUID --lost-node UUID --authority HASH] | takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH [--supersede UUID]... [--node-gone UUID]... [--on-b] | takeover-end --config FILE --volume UUID --attempt UUID | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -65,6 +65,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if args[0] == "takeover-plan" {
 		return runTakeoverPlan(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "takeover-start" {
+		return runTakeoverStart(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "takeover-end" {
+		return runTakeoverEnd(ctx, args[1:], stdout, stderr)
 	}
 	if args[0] == "metrics" {
 		return runMetrics(ctx, args[1:], stderr)
@@ -141,6 +147,10 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		identity, err := initVolume(ctx, c)
 		return encodeVolume(output, identity, err)
 	case "inspect":
+		if hasLabStatus(c) {
+			identity, err := inspectLabVolume(c)
+			return encodeVolume(output, identity, err)
+		}
 		identity, err := inspectVolume(c)
 		return encodeVolume(output, identity, err)
 	case "volume-repair-tail":
@@ -246,7 +256,7 @@ func runStatus(ctx context.Context, configPath string, output io.Writer) error {
 	if err := checkNode(c); err != nil {
 		return err
 	}
-	response, err := admin.Call(ctx, socketPath(c), admin.Request{Version: 1, Operation: "status"})
+	response, err := admin.Call(ctx, statusSocket(c), admin.Request{Version: 1, Operation: "status"})
 	if err != nil {
 		return err
 	}
