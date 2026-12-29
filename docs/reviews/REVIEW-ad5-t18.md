@@ -112,3 +112,35 @@ replaces anything in etcd, and none in which two authorities act through it.
 
 My 11 tests, once with `-race`; `go vet` for Linux and FreeBSD. Not run: the author's tests, any whole package, daemons as processes of their own, FreeBSD, etcd killed around
 the transaction, a real restore of an etcd snapshot. By reading only: the links and owners of the key file, two operators, the readers, the floor after finding 1.
+
+## Part T19: the close
+
+An independent review of 2026-12-29 at a665fc46: `C1` with `C2`, and `C4`, with their merge with 9c and 9d. Report only. My tests: `review_ad5_t19_test.go` in
+`internal/recovery/takeover` and `internal/normalnode`. A test of a finding holds what the code does today.
+
+**Verdict: PASS with conditions.** Off in every daemon. I found no way in which two authorities act. Before the merge: the text of 1, 2 and 3. Before T10: all but 7.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 1 | **High** (it stops, it does not lose) | **With real nodes no attempt comes to `C3`, and after `C1` none ever will.** Behind `C1` a node says `STOPPED_HERE`, as its floor is closed, and its next launch `NOT_INSTALLED` (tested at a real node). The look before `C3` and at each `C4` takes that for a block: `NEEDS_OPERATOR(STOPPED_HERE)`, and the next command is refused too (tested in the model). 9c left this to T19, T19 did not decide it, and its model of a node never says it. So one restart of the controller behind `C1` is for good, though the text shows it as a way that works | text: before the merge; code: before T10 | in the facts a floor is no block if it was closed by a promise about this authority, of an attempt in *answered*. Retired, quarantined or unreadable stays one. The model has to say what the node says |
+| 2 | **Medium** | **An old launch can be missing with nothing said.** (a) Rule 9 of 9a lets a person move a damaged directory out of `asks-v1` and says that it costs one more round. At B it can be the only record of the launch of C in that pair: C starts again, the next attempt is complete at `C4` without the launch before (tested). (b) C began an attempt before `D2`, was started again and began another: B finds only the second in etcd (tested) | text: before the merge; code: before T10 | (a) keep the pair in the header of the attempt log too, or let `C4` wait if the log of an attempt against the authority has no *found*. (b) the facts of a node say which launches its own logs know |
+| 3 | **Medium** | **Rule 4 names only C.** `Rights` gives a later launch of **A** the choice right as well. If A was started again under the authority and `Domains` does not say so, `C4` is complete with it alive (tested; named, it is missed). An empty answer is believed | text: before the merge; T10 | name A in rule 4. `Domains` has to give at least the launches that this node knows already; else it is `WAITING(discovery)` |
+| 4 | **Medium** | **A reply that `C3` brings closes any right,** also the grant gate of A, without an attestation (tested). `Proofs` says "the answers of views", and nothing checks it | before T10 | take from `Proofs` only replies about a view |
+| 5 | **Medium** | **A damaged log of an old attempt is first read at `C4`:** A is stopped, B and C are closed, and then the attempt ends with `attempt-log-damaged` (tested). The start does not see it | before T10 | read the old launches in the look, so at the start, at `D1` and before `C3` |
+| 6 | Low | One closing answer with other bytes hides an exclusion that covers the launch: `C4` closes a part by the answers and waits (tested). Rule 5 says "in one way" | before T10 | count an answer only with the bytes of the promise |
+| 7 | Low (by reading) | *No last frame*, or all frames trimmed, is known at a node before `D3`, and is found at `C2`, when both nodes have promised. A selected slot that only a checkpoint has passes the look | before a command goes past `D5` | the facts say it as a block |
+
+### The questions
+
+- **`C4` without a real exclusion:** by findings 3 and 4. A proof of another launch, a refused one, or a record without its proof closes nothing (tested). An attestation has no attempt in it and the verifier is not told one: that it belongs to this attempt is up to `Proofs` (T10).
+- **Promise bytes:** by reading, changed, missing or late bytes are never sent. They are synced before the INTENT and compared before each repeat. Other bytes under a key are refused.
+- **D5 without `Config.Close`:** not possible. `Run` is the only caller of the steps, looks at the end before each step, and `ask` refuses `C1` and `C2`. Only tests set `Close`.
+- **Two attempts racing:** a younger promise at each of the eight asks ends the older one as superseded, never quarantined, and `C3` is not asked (tested).
+- **Old and new logs:** by reading, a build before refuses the new kinds 8 and 9 and class 7 as damage, by name. This build reads the old ones unchanged, as no old build wrote an INTENT of `C1`.
+- **`QUARANTINED`:** not by a lost message or a restart. It takes another promise at equal counters, bytes that are gone, or a damaged log of the asks. That can be the directory of another attempt, seen after any write that failed. What a healthy cluster does meet for good is finding 1.
+- **C14 elsewhere:** `simtest` stops at such an answer as before, `loss` and the broker's tests give none, and `handoff` uses it in tests only. Their tests pass.
+
+### What ran, what did not
+
+My 10 tests, plain and with `-race`; the packages `fence`, `handoff`, `loss` and `fencebroker`; `TestFenceF0` of `simtest`; `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests, a real
+node behind a controller up to `C2`, a real disk, power cut or etcd, FreeBSD, the build before on a new log. The power cuts at the nodes were not attacked: T19 does not change their code.
