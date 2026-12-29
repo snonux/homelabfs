@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,10 @@ func tornAlone(t *testing.T) (*catchUpCluster, record.OriginStream) {
 	return s, stream
 }
 
+func askFile(n int) string {
+	return fmt.Sprintf("asks-v1/%s/%s/a%020d.hfsnask", uuidN(1), uuidN(60), n)
+}
+
 // Every name beside the journal is known to hold no record, or is read, or refuses. This
 // is so on the origin and where a witness is made.
 func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
@@ -43,10 +48,13 @@ func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
 		snapshotBookName: find, snapshotOldLogName: find, "snapshot-let-go-x.log": find, ".authority-install-00": find,
 		"promise-v2": refuse, "authority.old": refuse, "snapshot-records.log.old": refuse, "policy2": refuse,
 		"promise-v1/x": damaged,
+		"asks-v2":      refuse, "participant-v2": refuse, "transition-v2": refuse,
+		"asks-v1/x": "outside of the directory of an attempt", "participant-v1/x": "outside of the directory of an attempt", "transition-v1/x": "outside of a log",
+		askFile(1): "a00000000000000000001", askFile(1) + ".tmp": find,
 	} {
 		for _, m := range []int{0, 1} {
 			file, data := filepath.Join(s.configs[m].ControlDir, name), names
-			if want == damaged {
+			if want != find && strings.Contains(name, "-v1/") {
 				data = "nothing about any journal"
 			}
 			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(data), 0o600)); err != nil {

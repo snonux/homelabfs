@@ -361,12 +361,15 @@ func TestStoreIsBounded(t *testing.T) {
 	maxAnswers = 1
 	s := openStore(t, newDisk(t, 1, vfs.Lose))
 	a := rightsAnswer(t)
+	if err := s.Takes(); err != nil {
+		t.Fatalf("an empty store: %v", err)
+	}
 	if _, err := s.put(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
 	a.Key.Code, a.Results = StepGate, []Result{{Predecessor: record.Hash{1}, Outcome: Done}}
-	if _, err := s.put(t.Context(), a); !errors.Is(err, ErrFull) {
-		t.Fatalf("over the bound: %v", err)
+	if _, err := s.put(t.Context(), a); !errors.Is(err, ErrFull) || !errors.Is(s.Takes(), ErrFull) {
+		t.Fatalf("over the bound: %v, %v", err, s.Takes())
 	}
 	if _, ok := s.get(rightsAnswer(t).Key); !ok {
 		t.Fatal("a full store forgot an answer")
@@ -374,8 +377,12 @@ func TestStoreIsBounded(t *testing.T) {
 	// A file that cannot be read takes a place too.
 	disk := newDisk(t, 1, vfs.Lose)
 	plant(t, disk, answerDir()+"/"+answerName, []byte("damage"))
-	if _, err := openStore(t, disk).put(t.Context(), gateAnswer(t, 8)); !errors.Is(err, ErrFull) {
-		t.Fatalf("over the bound with a damaged file: %v", err)
+	s = openStore(t, disk)
+	if _, err := s.put(t.Context(), gateAnswer(t, 8)); !errors.Is(err, ErrFull) || !errors.Is(s.Takes(), ErrFull) {
+		t.Fatalf("over the bound with a damaged file: %v, %v", err, s.Takes())
+	}
+	if err := s.Close(); err != nil || !errors.Is(s.Takes(), errClosed) {
+		t.Fatalf("closed: %v, %v", err, s.Takes())
 	}
 }
 

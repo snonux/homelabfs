@@ -27,6 +27,9 @@ var (
 	ErrLaunch = errors.New("gate: not the authorized current launch")
 	// ErrDenied means the emergency Authorizer refuses a frame or session.
 	ErrDenied = errors.New("gate: denied by emergency policy")
+	// ErrInEmergency is of Barred: the gate has the policy of an emergency that is active. Without it the
+	// gate has no policy that says what there is.
+	ErrInEmergency = errors.New("an emergency is active")
 )
 
 // Outcome is the boot gate result. The zero value refuses.

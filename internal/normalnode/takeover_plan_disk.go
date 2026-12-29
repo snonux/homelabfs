@@ -3,12 +3,14 @@ package normalnode
 // What this node's disk and RAM say of the slots, for a takeover plan (task ad5, T3). The
 // frames are read from the end of each stream, first until one names a slot, since a stream
 // has its slots in their order; then whole, for the transactions and for the certainty that
-// none is missing. Nothing is opened for it: an open syncs and can create.
+// none is missing. Nothing is opened for it: an open syncs and can create. What a node has not opened is in
+// takeover_unopened.go.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -43,12 +45,18 @@ type planStream struct {
 	slot           uint64
 	seen           uint64 // the lowest frame read, as they come from the end; 0 for none
 	err            error
+	own            bool // of this node; only a look at journals that nobody opened says it
 }
 
 // planDisk is what was read. unknown is why there may be more streams than these.
 type planDisk struct {
 	hangs         error // nothing was read, as the disk does not return
+	busy          bool  // or as another look still runs: this one did not begin
+	room          error // why there is no room for a successor; only a look for facts asks
 	unknown       error
+	lost          bool            // the trace of a loss is on this disk (receiver.LostRoot)
+	launches      []record.Launch // of the attempts that began here against the authority; only a look for facts asks
+	launchesErr   error
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
 	selected      uint64 // the highest of which a certificate is known here
@@ -56,11 +64,15 @@ type planDisk struct {
 	dependencies  []transition.Dependency
 	checkpoint    *planCheckpoint // the current one, if it can be used
 	checkpointErr error           // why the one that is there cannot be
+
+	// words is what the own streams confirm of each other one. Only lookUnopened asks: an open receiver knows it.
+	words map[record.OriginStream][]record.NormalRef
 }
 
 type planCheckpoint struct {
 	slot     uint64
 	nameless bool
+	sources  []record.SourceCut
 }
 
 // planMemory is what the RAM alone knows.
@@ -74,16 +86,43 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 }
 
 func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	d := n.planMemory(hash)
-	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
-	c := n.catchUp.Load()
+	d, c := n.planMemory(hash), n.catchUp.Load()
 	if c == nil {
+		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
 		d.unknown = errors.New("this node keeps no journals and copies that a plan can read")
 		return d
 	}
-	d.streams, d.unknown = c.planStreams(ctx, a)
-	d.readAll(ctx, hash)
+	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
+	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
+	lost, _ := c.lostFrames(ctx) // now, in case that the time is over behind the journals
+	if still {
+		c.lookUnopened(ctx, a, hash, now, &d)
+	} else {
+		d.streams, d.unknown = c.planStreams(ctx, a)
+		d.readAll(ctx, hash)
+	}
+	var err error
+	if d.lost = lost; !lost {
+		d.lost, err = c.lostFrames(ctx) // a round can have noted one meanwhile
+	}
+	switch {
+	case err == nil:
+	case !errors.Is(err, errPlanTime):
+		d.unknown = errors.Join(d.unknown, fmt.Errorf("whether this disk lost frames once cannot be read: %w", err))
+	case d.unknown == nil:
+		d.unknown = err
+	}
 	return d
+}
+
+// lostFrames is whether the trace of a loss is on this disk, whatever lies in its place. What is known of the journals says
+// nothing of it: if they and the copies were set back together, no word is left that names what is missing.
+func (c *CatchUp) lostFrames(ctx context.Context) (bool, error) {
+	_, err := c.journals.backend.Stat(ctx, receiver.LostRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, late(err)
 }
 
 // readAll reads every stream, first for the slots of all, as those need the least time.
@@ -93,10 +132,15 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 	}
 	for i := range d.streams {
 		s := &d.streams[i]
-		if d.read(ctx, s, hash, false); s.first > 1 && d.checkpoint == nil {
+		if d.read(ctx, s, hash, false); s.first > 1 && !d.covers(s.stream, s.first-1) {
 			s.err = errors.Join(s.err, errPlanTrimmed)
 		}
 	}
+}
+
+// covers is whether the checkpoint has the stream up to frame n. An older one than the trim does not.
+func (d *planDisk) covers(stream record.OriginStream, n uint64) bool {
+	return d.checkpoint != nil && slices.ContainsFunc(d.checkpoint.sources, func(c record.SourceCut) bool { return c.Stream == stream && c.Through >= n })
 }
 
 // planStreams are the own streams of the round and its copies, each with the doubt that this
@@ -107,7 +151,7 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority) (ou
 	c.mu.RUnlock()
 	switch {
 	case r == nil || r.own == nil:
-		return nil, errors.New("this node runs under no authority, so its journals are not open")
+		return nil, errors.New("the journals are not open yet: a round of the catch-up begins at this moment")
 	case !c.isRoundOf(r, a):
 		return nil, errOtherRound
 	case r.unknown != nil:
@@ -132,11 +176,7 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority) (ou
 		_, doubt := c.CopyExtent(ctx, s)
 		out = append(out, planStream{stream: s, src: src, err: errors.Join(err, doubt)})
 	}
-	for _, node := range a.Admitted {
-		if !seen[node] {
-			out = append(out, planStream{stream: record.OriginStream{Origin: node}, err: errors.New("no copy of a stream of this node is here")})
-		}
-	}
+	out = append(out, withoutCopy(a, seen)...)
 	if !c.isRoundOf(r, a) {
 		return nil, errOtherRound
 	}
@@ -193,6 +233,11 @@ func (d *planDisk) frame(s *planStream, raw []byte, ref record.NormalRef, hash r
 	if err != nil {
 		return false, err
 	}
+	if s.own && ref.Kind == record.NormalFrontierKind {
+		if err := d.word(n); err != nil {
+			return false, err
+		}
+	}
 	for _, dep := range transition.TransactionDependencies([]any{n.Payload}) {
 		same := func(x transition.Dependency) bool { return x.Kind == dep.Kind && slices.Equal(x.Volumes, dep.Volumes) }
 		if !slices.ContainsFunc(d.dependencies, same) {
@@ -215,31 +260,32 @@ func (d *planDisk) frame(s *planStream, raw []byte, ref record.NormalRef, hash r
 }
 
 // planCheckpoint is the current checkpoint of this node's own store, nil if there is none, and
-// an error if it cannot be used. Its baseline is read whole; its claims, which are in artifacts of
-// their own, are not.
+// an error if it cannot be used. Every byte of its baseline is verified, in parts, and its header is
+// read: decoded, the largest one does not fit in the memory of a node. The claims, which are in
+// artifacts of their own, are not looked at.
 func (n *Node) planCheckpoint(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*planCheckpoint, error) {
 	if n.journal == nil {
 		return nil, nil
 	}
-	m, raw, err := closurestore.ReadCurrent(ctx, n.journal, a.Cluster, a.Closure)
+	m, head, err := closurestore.CheckCurrent(ctx, n.journal, a.Cluster, a.Closure, baseline.HeadSize)
 	if err != nil {
 		return nil, fmt.Errorf("the checkpoint store cannot be read: %w", err)
 	}
-	if raw == nil {
+	if head == nil {
 		_, _, resynced, err := receiver.InstalledManifest(ctx, n.journal, a)
 		if err == nil && resynced {
 			err = errors.New("the checkpoint of a resync is here, and a plan does not judge it")
 		}
 		return nil, err
 	}
-	b, err := baseline.Decode(m, raw)
+	nameless, err := baseline.Head(m, head, m.Baseline.Length)
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("the baseline of the checkpoint cannot be read: %w", err)
 	case m.Cut.Slot.Authority != hash:
 		return nil, errors.New("the checkpoint here is of another authority")
 	}
-	return &planCheckpoint{slot: m.Cut.Slot.Serial, nameless: b.NamelessEnd()}, nil
+	return &planCheckpoint{slot: m.Cut.Slot.Serial, nameless: nameless, sources: m.Sources}, nil
 }
 
 // all reports whether every frame of every stream that should be here was read.
@@ -247,9 +293,16 @@ func (d planDisk) all() bool {
 	return d.unknown == nil && len(d.streams) > 0 && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil })
 }
 
+// ownFrame is whether a journal of node itself has a frame that was read: C2 has to name the last one
+// (streamLedger.Last).
+func (d planDisk) ownFrame(node record.UUID) bool {
+	return slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream.Origin == node && s.through > 0 })
+}
+
 // onlyLate reports whether nothing but the time of the plan stands against all.
 func (d planDisk) onlyLate() bool {
-	return !d.all() && d.unknown == nil && len(d.streams) > 0 && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil && s.err.Error() != errPlanTime.Error() })
+	listed := d.unknown == nil && len(d.streams) > 0
+	return !d.all() && (listed || d.unknown == errPlanTime) && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil && s.err.Error() != errPlanTime.Error() })
 }
 
 // base is the slot that a replay could begin after.

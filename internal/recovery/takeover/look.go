@@ -25,6 +25,8 @@ type Command struct {
 	Supersedes []record.UUID
 	// NodesGone are the nodes of which the operator says that no controller runs there any more.
 	NodesGone []record.UUID
+	// OnB: the operator wants the controller at the node of B, though C is the better place.
+	OnB bool
 }
 
 // Facts is what one node says of itself, of one look. What it does not know it has to name as a
@@ -41,6 +43,9 @@ type Facts struct {
 	Epoch    uint64 // the floor of its promises for the closure, with Term (promise.Floor.Effective)
 	Term     uint64
 	Answered []record.UUID // every attempt over the closure that it gave an answer to
+	// Launches are those under the authority that its logs, its answers and its sessions know, of any node. C4 needs a
+	// close of each.
+	Launches []record.Launch
 }
 
 // seen is what a look without a line found.
@@ -49,7 +54,8 @@ type seen struct {
 	launches   [2]record.Launch // that said something, also if lines stand against them
 	pair       [2]record.Launch // A' and B'
 	etcd       Etcd
-	supersedes []record.UUID // every attempt that has the volume in etcd or in the log of this node
+	supersedes []record.UUID   // every attempt that has the volume in etcd or in the log of this node
+	told       []record.Launch // Facts.Launches of both nodes
 }
 
 func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
@@ -59,7 +65,7 @@ func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
 func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
 	here, err := c.cfg.Facts(ctx, c.self().Node)
 	if err != nil {
-		l.add(BlockDiscovery, "see to this node", "this node cannot say what it has: %v", err)
+		l.facts(err, BlockDiscovery, "see to this node", "this node")
 		return s, l, ctx.Err()
 	}
 	other, ok := l.shape(cmd, here, c.self())
@@ -72,16 +78,23 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		err = errors.New("the answer is of another node")
 	}
 	if err != nil {
-		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s does not say what it has: %v", other, err)
+		l.facts(err, BlockPartner, "start the daemon of that node and see to the network between the two", "node "+other.String())
 		return s, l, ctx.Err()
 	}
-	s.launches = [2]record.Launch{here.By, there.By}
+	s.launches, s.told = [2]record.Launch{here.By, there.By}, slices.Concat(here.Launches, there.Launches)
 	l.launches(&s, here, there)
+	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		l.node(cmd, f)
 	}
 	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
+	}
+	l.selected(ctx, c.cfg.Close, s.authority)
+	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read has to be known before a node is
+	// stopped, and before A is.
+	if _, err := c.cfg.Attempts.Launches(ctx, s.volume(), cmd.Authority); err != nil && !l.damaged(err) {
+		return s, l, errors.Join(err, ctx.Err())
 	}
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
@@ -146,6 +159,16 @@ func (l *lines) launches(s *seen, here, there Facts) {
 	}
 }
 
+// preferC refuses a command at B unless the operator asks for it. An attempt whose controller is there can only be
+// replaced there, so the way stays open.
+func (l *lines) preferC(cmd Command, a record.NormalAuthority, self, other record.UUID) {
+	if a.OwnerPartner.Node != self || cmd.OnB {
+		return
+	}
+	l.add(BlockOnB, "give it on node "+other.String()+", which is C: if the daemon with the controller ends there, a later command can still go on, and at B none can, at no node. Only if the attempt that you name was begun here, or C cannot do it, say so (--on-b)",
+		"this node is B, and a controller here ends the takeover for good if its daemon ends")
+}
+
 // node is what the facts of one node alone say.
 func (l *lines) node(cmd Command, f Facts) {
 	at := f.By.Node
@@ -163,7 +186,8 @@ func (l *lines) node(cmd Command, f Facts) {
 	default:
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
 	}
-	if !f.Room {
+	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
+	if !f.Room && !hangs {
 		l.add(BlockRoom, "a person: one can go only if etcd does not name it and no attempt goes on that may still activate it", "node %s has no room for one more successor authority", at)
 	}
 }
@@ -238,9 +262,7 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 		}
 	}
 	owner, ok, err := c.cfg.Attempts.Owner(ctx, s.volume())
-	var damage *transition.DamagedLog
-	if errors.As(err, &damage) {
-		l.add(BlockAttemptLog, "a person: with no command at work, move the directory "+damage.Dir+", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. "+RestartCost, "%v", err)
+	if l.damaged(err) {
 		return nil
 	}
 	if ok && !slices.Contains(s.supersedes, owner) {
@@ -253,6 +275,24 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 		}
 	}
 	return err
+}
+
+// damaged adds the one directory that a person has to move, and is false if err is of no damaged log. Of two the first is
+// named, and the next command names the other one.
+func (l *lines) damaged(err error) bool {
+	var damage *transition.DamagedLog
+	if !errors.As(err, &damage) {
+		return false
+	}
+	if !slices.ContainsFunc(*l, func(x Line) bool { return x.Name == BlockAttemptLog }) {
+		l.add(BlockAttemptLog, NeedsMoved(damage.Dir), "%v", err)
+	}
+	return true
+}
+
+// NeedsMoved is what helps against a damaged log of attempts at this node.
+func NeedsMoved(dir string) string {
+	return "a person: with no command at work, move the directory " + dir + ", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. " + RestartCost
 }
 
 // controllerOf is about the node whose attempt has the volume. This one runs no other command now.

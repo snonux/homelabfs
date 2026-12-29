@@ -20,6 +20,7 @@ const (
 	UnknownLifeOfA         = "WHETHER_A_RUNS"
 	UnknownBroker          = "BROKER"
 	UnknownOther           = "OTHER_NODE"
+	UnknownPartner         = "WHETHER_THE_OTHER_NODE_RUNS"
 	UnknownFrontEnds       = "FRONT_ENDS_ELSEWHERE"
 	UnknownController      = "RIGHTS_OF_THE_CONTROLLER"
 	UnknownFrames          = "FRAMES_NOT_READ_HERE"
@@ -37,16 +38,19 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	l.add(UnknownBroker, "none yet: no command runs the broker, so no takeover can be finished today", "the fence broker, the guard of A's guest, and whether a proof would verify: no daemon can ask them yet")
 	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_nameless_end too), its stopped steps, its journals")
 	l.add(UnknownFrontEnds, "look at every node", "whether another node serves a FUSE or NFS front end or holds a snapshot of the volume")
-	l.add(UnknownController, "none yet: takeover-start is not built", "whether the etcd certificate for a reservation is there and has its rights; this daemon can only read")
+	l.add(UnknownController, "none yet: takeover-start asks etcd for them first, but until an attempt can be finished it is refused (TAKEOVER_NOT_BUILT)", "whether the etcd certificate for a reservation is there and has its rights: this plan uses the rights of the daemon, which can only read")
 	if !f.known {
 		l.add(UnknownRest, "bring this node to an authority first", "etcd and the journals were not looked at, as this node knows no authority")
 		return l
+	}
+	if other, ok := f.other(); ok && !f.installed && !f.ready(other) {
+		l.add(UnknownPartner, "see to that node by its own status; nothing has to be started here or there for a session", "whether node %s runs, and as which launch: this node runs under no authority, so it has no normal session with anybody. The command asks that node itself", other)
 	}
 	if f.disk.onlyLate() {
 		l.add(UnknownFrames, needsMoreTime, "the slots and transactions in at least %d frames here, as %v", f.disk.left(), errPlanTime)
 	}
 	if f.disk.checkpoint != nil {
-		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read: the plan reads its baseline only")
+		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")
 	}
 	return l
 }

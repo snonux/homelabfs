@@ -97,7 +97,7 @@ func everyLine() []against {
 		{"no room here", fact(nodeB, func(f *Facts) { f.Room = false }), BlockRoom, false},
 		{"C has a block", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "TRANSACTION"}} }), "TRANSACTION", false},
 		{"C has no slot", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "NEEDS_OPERATOR(no-selected-slot)"}} }), "NEEDS_OPERATOR(no-selected-slot)", false},
-		{"C has a slow disk", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: BlockDiskHangs}} }), BlockDiskHangs, true},
+		{"C has a slow disk", fact(nodeC, func(f *Facts) { f.Blocks, f.Room, f.Members = []Line{{Name: BlockDiskHangs}}, false, nil }), BlockDiskHangs, true},
 		{"C does not answer", func(w *world, _ *seat, _ *Command) { w.nodes[id(nodeC)].err = errors.New("away") }, BlockPartner, true},
 		{"another node answers for C", fact(nodeC, func(f *Facts) { f.By = launch(nodeA, lifeA) }), BlockPartner, true},
 		{"this node does not answer", func(w *world, _ *seat, _ *Command) { w.nodes[id(nodeB)].err = errors.New("away") }, BlockDiscovery, true},

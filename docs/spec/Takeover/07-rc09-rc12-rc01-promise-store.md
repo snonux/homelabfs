@@ -299,8 +299,8 @@ another node's. So the bytes are built once and stored before they are sent
 ([part 6](06-rc02-steps-and-partner-trigger.md#open-after-rc02)) left its meaning at
 `C1` to RC01, and RC01 did not give one.
 
-*Code:* `placement.Actions` builds it this way. Nothing checks it at `D1`. For `C1` nothing outside the simulator
-builds a promise, and the simulator lists an invented close ref. No store or verifier
+*Code:* `placement.Actions` builds it this way, and for `C1` the takeover controller, which also checks it at `D1`
+([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)); no daemon runs that. The simulator lists an invented close ref. No store or verifier
 of a promise looks at what the field names.
 
 **Volume scope.** A participant applies a promise to every volume of its
@@ -548,7 +548,7 @@ the earlier launch by exclusion. It is two other rules:
 2. **The rights of a later launch count too.** One that shows up before `C4` is complete enlarges the
    [inventory](08-rc01-close-and-notes.md#per-domain-close-handshake-p6): each of its rights is closed as well, or it is given none. A close set that has only the earlier launch is not complete.
 
-This library holds neither: it gives a later launch its choice right. The check belongs to the controller's `C4` (T19). To close every
+This library holds neither: it gives a later launch its choice right. The check is the controller's, at `C4` ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)). To close every
 authority of the node instead would let one bad sector of an old attempt stop the node for good. An unknown name, or another cluster's
 directory, refuses the **whole store**. All files stay as they are. An undamaged record of a newer version or step has an error of its own,
 `newer format`: every version keeps magic, version and the CRC32C at the end, so damage does not look like it.

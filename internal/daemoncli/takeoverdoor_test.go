@@ -52,7 +52,10 @@ func TestTakeoverLooksAtTheRegistry(t *testing.T) {
 		opts := takeoverOptions()
 		opts.timeout, opts.guard = time.Minute, readableGuard(3)
 		var barred func() error
-		opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { barred = r.Takeover.Barred }
+		var emergency func(error) bool
+		opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
+			barred, emergency = r.Takeover.Barred, r.Takeover.IsEmergency
+		}
 		takeover, policy := takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t)), writePolicy(t, ew1Policy(), 0o600)
 		_, stop := runSolo(t, s, 0, opts, func(c *Config) {
 			takeover(c)
@@ -71,7 +74,7 @@ func TestTakeoverLooksAtTheRegistry(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.Intent()
-			if err := barred(); !errors.Is(err, hostreg.ErrEmergency) {
+			if err := barred(); !errors.Is(err, hostreg.ErrEmergency) || !emergency(err) {
 				t.Fatalf("%s: %v", keys, err)
 			}
 		}
@@ -164,6 +167,28 @@ func TestTheDaemonEndsBesideAStepThatHangs(t *testing.T) {
 		close(grants.let)
 		if err := serve.closeJournal(errors.Join(serve.admin.close(), serve.node.Close())); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// A look at the registry that came to nothing is no emergency: a takeover waits for the next one.
+func TestALookThatFailedIsNoEmergency(t *testing.T) {
+	for _, err := range []error{hostreg.ErrSlowLook, hostreg.ErrChanged, gate.ErrDenied, errors.New("other")} {
+		if isEmergency(err) {
+			t.Errorf("%v", err)
+		}
+	}
+	if !isEmergency(gate.ErrInEmergency) {
+		t.Error("the gate of an emergency")
+	}
+}
+
+// The node is told of a front end as a takeover-plan is.
+func TestTakeoverKnowsOfAFrontEnd(t *testing.T) {
+	for _, front := range []bool{false, true} {
+		c := Config{AllOriginTakeover: true, AllOriginNFSLab: front}
+		if got := serveReplication(c, nil, nil).Takeover.FrontEnd; got != front {
+			t.Errorf("a front end %v: %v", front, got)
 		}
 	}
 }

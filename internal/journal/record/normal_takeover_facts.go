@@ -1,0 +1,96 @@
+package record
+
+// The question what a node has for D1 and D5 of a takeover, and the answer
+// (docs/spec/Takeover/18-building-the-controller.md, "9c. What a node says for D1 and D5"; task ad5). Only a
+// takeover session carries them. The question stops and writes nothing. The answer is no evidence: it is
+// what one node saw in one look.
+
+// The limits of a TakeoverFacts. All together stay far below MaxStepControl.
+const (
+	MaxFactsAuthority = 256 << 10 // one volume, three nodes, and the longest lineage
+	MaxFactsBlocks    = 32
+	MaxFactsText      = 128 // a reason
+	MaxFactsAnswered  = 1024
+	MaxFactsLaunches  = 1024
+)
+
+// TakeoverQuestion is kind 52, controller to node. Ask is as in StepAsk. The authority and the closure of
+// the header are those of the asker and ask for nothing: the node says what it has itself.
+type TakeoverQuestion struct{ Ask UUID }
+
+// TakeoverFacts is kind 53, node to controller. By is the launch that looked. Only FactsTold has more
+// than By and, for some states, Detail.
+type TakeoverFacts struct {
+	Ask       UUID
+	State     uint8 `wire:"enum=1:4"`
+	By        Launch
+	Authority []byte       `wire:"max=262144"` // EncodeNormalAuthority, empty: the node knows none
+	Members   []UUID       `wire:"max=64,sort"`
+	Blocks    []FactsBlock `wire:"max=32"`
+	Room      bool
+	Registry  uint64
+	Epoch     uint64
+	Term      uint64
+	Answered  []UUID   `wire:"max=1024,sort"`
+	Launches  []Launch `wire:"max=1024,sort"`
+	Detail    string   `wire:"max=128"`
+}
+
+// FactsBlock is one thing at the node that stands against a takeover. The reader takes neither field for
+// text that it may show as it is.
+type FactsBlock struct {
+	Name   string `wire:"min=1,max=64"`
+	Reason string `wire:"max=128"`
+}
+
+// The states of a TakeoverFacts.
+const (
+	FactsTold    uint8 = iota + 1
+	FactsBusy          // a look at this node still runs, and there is no second one beside it
+	FactsRefused       // the asker is no node of the authority here: that is all it is told
+	FactsNotSaid       // this node could not look or cannot say it, for the reason in Detail
+)
+
+func validateFacts(v TakeoverFacts) error {
+	if v.State != FactsTold {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches) > 0 || v.Room || v.Registry|v.Epoch|v.Term != 0 {
+			return failure("TakeoverFacts.State: facts of a node that told none")
+		}
+		if v.State == FactsRefused && v.Detail != "" {
+			return failure("TakeoverFacts.Detail: at a bare refusal")
+		}
+		return nil
+	}
+	switch {
+	case v.Detail != "":
+		return failure("TakeoverFacts.Detail: beside facts")
+	case v.Registry == 0:
+		return failure("TakeoverFacts.Registry: missing")
+	case len(v.Authority) == 0:
+		return nil
+	}
+	if _, err := DecodeNormalAuthority(v.Authority); err != nil {
+		return failure("TakeoverFacts.Authority: " + err.Error())
+	}
+	return nil
+}
+
+// CheckFacts checks an answer against the exact question that it answers: on the same session, in the other
+// direction, under the same header, and of the launch that sends it. An answer that another launch looked
+// for is none.
+func CheckFacts(question, answer NormalControl) (TakeoverFacts, error) {
+	q, ok := question.Payload.(TakeoverQuestion)
+	a, also := answer.Payload.(TakeoverFacts)
+	h, r := question.Header, answer.Header
+	switch {
+	case !ok || !also:
+		return TakeoverFacts{}, failure("takeover facts: not a question and its answer")
+	case r != ControlHeader{Authority: h.Authority, Closure: h.Closure, Session: h.Session, Sender: h.Receiver, Receiver: h.Sender}:
+		return TakeoverFacts{}, failure("takeover facts: ControlHeader differs")
+	case a.Ask != q.Ask:
+		return TakeoverFacts{}, failure("takeover facts: TakeoverFacts.Ask differs")
+	case a.By != r.Sender:
+		return TakeoverFacts{}, failure("takeover facts: TakeoverFacts.By is not the launch that answers")
+	}
+	return a, nil
+}
