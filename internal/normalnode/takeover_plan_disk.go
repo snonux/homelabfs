@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -53,6 +54,7 @@ type planDisk struct {
 	busy          bool  // or as another look still runs: this one did not begin
 	room          error // why there is no room for a successor; only a look for facts asks
 	unknown       error
+	lost          bool            // the trace of a loss is on this disk (receiver.LostRoot)
 	launches      []record.Launch // of the attempts that began here against the authority; only a look for facts asks
 	launchesErr   error
 	streams       []planStream
@@ -84,20 +86,43 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 }
 
 func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	d := n.planMemory(hash)
-	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
-	c := n.catchUp.Load()
+	d, c := n.planMemory(hash), n.catchUp.Load()
 	if c == nil {
+		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
 		d.unknown = errors.New("this node keeps no journals and copies that a plan can read")
 		return d
 	}
-	if now, still := c.still(); still {
+	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
+	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
+	lost, _ := c.lostFrames(ctx) // now, in case that the time is over behind the journals
+	if still {
 		c.lookUnopened(ctx, a, hash, now, &d)
-		return d
+	} else {
+		d.streams, d.unknown = c.planStreams(ctx, a)
+		d.readAll(ctx, hash)
 	}
-	d.streams, d.unknown = c.planStreams(ctx, a)
-	d.readAll(ctx, hash)
+	var err error
+	if d.lost = lost; !lost {
+		d.lost, err = c.lostFrames(ctx) // a round can have noted one meanwhile
+	}
+	switch {
+	case err == nil:
+	case !errors.Is(err, errPlanTime):
+		d.unknown = errors.Join(d.unknown, fmt.Errorf("whether this disk lost frames once cannot be read: %w", err))
+	case d.unknown == nil:
+		d.unknown = err
+	}
 	return d
+}
+
+// lostFrames is whether the trace of a loss is on this disk, whatever lies in its place. What is known of the journals says
+// nothing of it: if they and the copies were set back together, no word is left that names what is missing.
+func (c *CatchUp) lostFrames(ctx context.Context) (bool, error) {
+	_, err := c.journals.backend.Stat(ctx, receiver.LostRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, late(err)
 }
 
 // readAll reads every stream, first for the slots of all, as those need the least time.
@@ -107,10 +132,15 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 	}
 	for i := range d.streams {
 		s := &d.streams[i]
-		if d.read(ctx, s, hash, false); s.first > 1 && d.checkpoint == nil {
+		if d.read(ctx, s, hash, false); s.first > 1 && !d.covers(s.stream, s.first-1) {
 			s.err = errors.Join(s.err, errPlanTrimmed)
 		}
 	}
+}
+
+// covers is whether the checkpoint has the stream up to frame n. An older one than the trim does not.
+func (d *planDisk) covers(stream record.OriginStream, n uint64) bool {
+	return d.checkpoint != nil && slices.ContainsFunc(d.checkpoint.sources, func(c record.SourceCut) bool { return c.Stream == stream && c.Through >= n })
 }
 
 // planStreams are the own streams of the round and its copies, each with the doubt that this

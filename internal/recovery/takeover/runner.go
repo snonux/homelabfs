@@ -30,6 +30,7 @@ var (
 type RunnerConfig struct {
 	// Open gives the one Controller of the launch, which has Rights as its etcd and progress as its Progress. It
 	// opens the logs, so it can fail, and then the next command calls it again. No call comes after one that gave it.
+	// Without Open and Rights there is no controller: the Runner only gives turns (Do) and has nothing to show.
 	Open   func(ctx context.Context, progress func(Stand)) (*Controller, error)
 	Rights *Rights
 	// Volume is the one of this node, whose last attempt is shown after a start.
@@ -51,6 +52,7 @@ type Runner struct {
 
 	mu    sync.Mutex // held over no call to a disk, to etcd or to the Controller
 	ended bool
+	aside bool // an Aside is at work
 	job   *job // the attempt that has not ended for good
 	at    At
 }
@@ -71,6 +73,7 @@ type At struct {
 	Since   time.Time
 	Runs    bool // the Runner goes on with it
 	LastErr error
+	Fails   bool // LastErr is of the last call. False once the controller said anything after it: then it is over
 	ErrAt   time.Time
 	Command string // that is at work since Begun, or empty
 	Begun   time.Time
@@ -78,11 +81,14 @@ type At struct {
 
 // NewRunner opens the logs and looks for the last attempt. An error of that is no error of the daemon: At has it.
 func NewRunner(ctx context.Context, cfg RunnerConfig) (*Runner, error) {
-	if cfg.Open == nil || cfg.Rights == nil || cfg.Clock == nil || cfg.Patience <= 0 {
+	if (cfg.Open == nil) != (cfg.Rights == nil) || cfg.Clock == nil || cfg.Patience <= 0 {
 		return nil, errors.New("takeover: incomplete configuration of the runner")
 	}
 	r := &Runner{cfg: cfg}
 	r.life, r.end = context.WithCancel(context.WithoutCancel(ctx))
+	if cfg.Open == nil {
+		return r, nil
+	}
 	if _, err := r.controller(ctx); err == nil {
 		r.lookBack(ctx)
 	}
@@ -112,20 +118,28 @@ func (r *Runner) stands(s Stand) {
 	if was.Attempt != s.Attempt {
 		r.at.LastErr, r.at.ErrAt = nil, time.Time{}
 	}
-	r.at.Stand = s
+	r.at.Stand, r.at.Fails = s, false
 }
 
 // failed notes an error. The stand stays, as nothing says that the attempt is anywhere else.
 func (r *Runner) failed(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.at.LastErr, r.at.ErrAt = err, r.cfg.Clock.Now()
+	r.fails(err)
+}
+
+// fails is failed for who holds r.mu.
+func (r *Runner) fails(err error) {
+	r.at.LastErr, r.at.ErrAt, r.at.Fails = err, r.cfg.Clock.Now(), true
 }
 
 // controller opens the logs, unless they are open. The caller has the turn.
 func (r *Runner) controller(ctx context.Context) (*Controller, error) {
 	if r.ctl != nil {
 		return r.ctl, nil
+	}
+	if r.cfg.Open == nil {
+		return nil, errors.New("takeover: this daemon has no controller")
 	}
 	ctl, err := r.cfg.Open(ctx, r.progress)
 	r.mu.Lock()
@@ -158,6 +172,16 @@ func Do[T any](ctx context.Context, r *Runner, command string, f func(context.Co
 	if err := r.take(command); err != nil {
 		return none, err
 	}
+	got, back, err := leave(ctx, r, r.giveBack, func(ctx context.Context) (T, error) { return f(ctx, Turn{r}) })
+	if !back {
+		err = fmt.Errorf("%w: the command %s is still at work, and nobody knows what it did or will do; the status shows it", ErrHangs, command)
+	}
+	return got, err
+}
+
+// leave runs f, which r.work counts already, and does not wait for it past the end of ctx or of the daemon: then back is
+// false. after is called once f has returned.
+func leave[T any](ctx context.Context, r *Runner, after func(), f func(context.Context) (T, error)) (got T, back bool, err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	stop := context.AfterFunc(r.life, func() { cancel(ErrEnds) })
 	type said struct {
@@ -169,21 +193,48 @@ func Do[T any](ctx context.Context, r *Runner, command string, f func(context.Co
 		defer r.work.Done()
 		defer cancel(nil)
 		defer stop()
-		got, err := f(ctx, Turn{r})
-		r.giveBack()
+		got, err := f(ctx)
+		after()
 		came <- said{got, err}
 	}()
 	select {
 	case x := <-came:
-		return x.got, x.err
+		return x.got, true, x.err
 	case <-ctx.Done():
 	}
 	select {
 	case x := <-came:
-		return x.got, x.err
+		return x.got, true, x.err
 	case <-time.After(lastWords):
-		return none, fmt.Errorf("%w: the command %s is still at work, and nobody knows what it did or will do; the status shows it", ErrHangs, command)
+		return got, false, nil
 	}
+}
+
+// Aside runs f beside the command that has the turn, and leaves it as Do does. There is one at a time, or a disk that hangs
+// would keep one for each caller. Stop waits for it too.
+func (r *Runner) Aside(ctx context.Context, f func(context.Context) error) error {
+	r.mu.Lock()
+	switch {
+	case r.ended:
+		r.mu.Unlock()
+		return ErrEnds
+	case r.aside:
+		r.mu.Unlock()
+		return ErrRuns
+	}
+	r.aside = true
+	r.work.Add(1)
+	r.mu.Unlock()
+	over := func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.aside = false
+	}
+	_, back, err := leave(ctx, r, over, func(ctx context.Context) (struct{}, error) { return struct{}{}, f(ctx) })
+	if !back {
+		err = ErrHangs
+	}
+	return err
 }
 
 func (r *Runner) take(command string) error {
@@ -234,10 +285,28 @@ func (t Turn) Start(ctx context.Context, cmd Command) (record.UUID, error) {
 	return a.ID(), nil
 }
 
+// Reread opens the logs, unless they are open, and shows what they say now, as a command does that finds no attempt at work. It
+// is for one that is refused before: a person may have moved what was damaged. What fails is in At.
+func (t Turn) Reread(ctx context.Context) {
+	r := t.r
+	r.mu.Lock()
+	works := r.job != nil
+	r.mu.Unlock()
+	if works || r.cfg.Open == nil {
+		return
+	}
+	if _, err := r.controller(ctx); err == nil {
+		r.lookBack(ctx)
+	}
+}
+
 // begin is Start with the rights for it. After an error the attempt before, if it is still the current one, has the rights.
 func (r *Runner) begin(ctx context.Context, ctl *Controller, cmd Command, old *job) (*Attempt, func() error, error) {
 	release, err := r.cfg.Rights.Replace(ctx, cmd.Volume)
 	if err != nil {
+		if old == nil {
+			r.lookBack(ctx)
+		}
 		return nil, nil, err
 	}
 	a, err := ctl.Start(ctx, cmd)
@@ -251,9 +320,12 @@ func (r *Runner) begin(ctx context.Context, ctl *Controller, cmd Command, old *j
 		old.release = release
 		return nil, nil, err
 	}
-	if refused := new(Refused); !errors.As(err, &refused) {
+	refused := errors.As(err, new(*Refused))
+	if !refused {
 		r.forget(old)
-		r.lookBack(ctx)
+	}
+	r.lookBack(ctx) // also behind a refusal: the first look at the logs can have failed
+	if !refused {
 		r.failed(err)
 	}
 	return nil, nil, errors.Join(err, release())
@@ -395,7 +467,7 @@ func (r *Runner) over(j *job, s Stand, err error) {
 		r.stands(s)
 	}
 	if err != nil {
-		r.at.LastErr, r.at.ErrAt = err, r.cfg.Clock.Now()
+		r.fails(err)
 	}
 }
 

@@ -156,6 +156,8 @@ func (c *CatchUp) compareWords(ctx context.Context, a record.NormalAuthority, d 
 	c.mu.RLock()
 	was, lost := c.wasUnknown, maps.Clone(c.lost)
 	c.mu.RUnlock()
+	// The copy of a node that left S is not looked at, so a word about it finds nothing.
+	maps.DeleteFunc(d.words, func(s record.OriginStream, _ []record.NormalRef) bool { return !slices.Contains(a.Admitted, s.Origin) })
 	doubt := d.ownDoubt()
 	if was {
 		doubt = errOwnWasUnknown

@@ -65,7 +65,7 @@ func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
 func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
 	here, err := c.cfg.Facts(ctx, c.self().Node)
 	if err != nil {
-		l.add(BlockDiscovery, "see to this node", "this node cannot say what it has: %v", err)
+		l.facts(err, BlockDiscovery, "see to this node", "this node")
 		return s, l, ctx.Err()
 	}
 	other, ok := l.shape(cmd, here, c.self())
@@ -78,7 +78,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		err = errors.New("the answer is of another node")
 	}
 	if err != nil {
-		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s does not say what it has: %v", other, err)
+		l.facts(err, BlockPartner, "start the daemon of that node and see to the network between the two", "node "+other.String())
 		return s, l, ctx.Err()
 	}
 	s.launches, s.told = [2]record.Launch{here.By, there.By}, slices.Concat(here.Launches, there.Launches)

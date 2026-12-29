@@ -180,6 +180,16 @@ writer, or calls a disk whole that an open would refuse. What it does not see, a
 | 4 | Low | **A C that was resynced once waits for good,** until a later release puts another anchor there, also if the install was finished long ago. The text says it, and rule 11 leaves C no other way on | with T11 | compare the anchor with the root pointer, as `resyncBase` does; that only reads |
 | 5 | Low | **The look has less time than the text says.** It opens each frame's file three times, five times in a journal with a cut end, against two in an open round (counted). 3,900 small frames took 0.7 s here from the cache. *At least twice* is true, but a journal that an open round just reads in its 12 s is a wait for good at a node that was restarted | text, with 1 | say three and five. Later: take slots, words and transactions in the pass that verifies |
 
+**Done** (2026-12-29). The names in the text of a finding are those of the review; a test that held the faulty behaviour was turned round.
+
+| # | What was done | Test |
+| --- | --- | --- |
+| 1 | cured, text and code: the trace is the block `NEEDS_OPERATOR(replica-lost)` of the plan and of the facts, of an open round too. A block and no wait, as nothing that passes takes it away | `TestReviewT9c2ADiskThatWasSetBackIsNotCalledWhole`, `TestReviewT9c2AnOpenRoundNamesTheTrace` |
+| 2 | cured as proposed | `TestReviewT9c2AWordAboutANodeThatLeftIsNoWait` |
+| 3 | cured as proposed, both halves: the cut has to reach the first frame left, and `still` is asked before the checkpoint is read. The second half by reading, without a test | `TestReviewT9c2AReleasedBeginningThatNoCheckpointCovers`, `TestPlanReadsStreams` |
+| 4 | open, with T11 | none |
+| 5 | the text says three and five | none |
+
 ### The questions
 
 - **Does the look agree with an open?** 3,000 disks with one to three random faults each (shortened, flipped, zeroed, removed or foreign files, a stream set back, a cut

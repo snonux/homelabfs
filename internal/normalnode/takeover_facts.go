@@ -104,7 +104,7 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	if f.known {
 		out.Authority = f.authority
 		if f.disk = n.factsDisk(ctx, f.authority, f.hash); f.disk.busy {
-			return takeover.Facts{}, f.disk.hangs
+			return takeover.Facts{}, busyLook(f.disk.hangs)
 		}
 		if err := context.Cause(ctx); err != nil {
 			return takeover.Facts{}, err
@@ -126,6 +126,14 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}
 	return out, nil
+}
+
+// busyLook is err, and that another look runs, unless it is the end of the daemon that lets none begin.
+func busyLook(err error) error {
+	if errors.Is(err, ErrPlanHangs) {
+		return fmt.Errorf("%w: %w", takeover.ErrLookRuns, err)
+	}
+	return err
 }
 
 // factsDisk is planDisk and the room for a successor, in the time that ctx has left: the answer has to leave

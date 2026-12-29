@@ -1,7 +1,7 @@
 package takeover
 
-// Attacks of the independent review of T9e (docs/reviews/REVIEW-ad5-t3.md, "T9e"). A test with Shows in its name passes
-// while the finding is there.
+// Attacks of the independent review of T9e (docs/reviews/REVIEW-ad5-t3.md, "T9e"). Those that showed a finding are turned
+// round: they hold the cure.
 
 import (
 	"context"
@@ -63,11 +63,13 @@ func damagedInAWait(t *testing.T) (w *world, x *runs, a record.UUID, dir string,
 	return w, x, a, dir, func() { at(whole, true) }
 }
 
-// B may have stopped and C has. The person moves the damaged directory as they are told. From then on nothing at this node says
-// that anybody stopped, and of the next attempt, given up before its D3, that nobody needs to look.
-func TestReviewT9eShowsAMovedLogHidesTheStoppedNodes(t *testing.T) {
+// B may have stopped and C has. The person moves the damaged directory as they are told. The attempt log still has whom the attempt
+// asked, so every stand names them, also that of the next attempt, given up before its D3, and that after a restart. If the
+// log of the first attempt is moved away too, that is said, and never that nobody needs to look.
+func TestReviewT9eAMovedLogKeepsTheStoppedNodes(t *testing.T) {
 	w, x, a, dir, _ := damagedInAWait(t)
-	if before := x.At().Stand.Stopped; len(before) == 0 {
+	before := x.At().Stand.Stopped
+	if len(before) == 0 {
 		t.Fatal("nobody was asked")
 	}
 	if err := x.disk.Simulator.Rename(t.Context(), dir, "kept"); err != nil {
@@ -77,8 +79,8 @@ func TestReviewT9eShowsAMovedLogHidesTheStoppedNodes(t *testing.T) {
 	if err != nil || !s.Over {
 		t.Fatalf("%+v, %v", s, err)
 	}
-	if at := x.At(); len(s.Stopped) != 0 || len(at.Stand.Stopped) != 0 {
-		t.Fatalf("cured: %+v", at)
+	if at := x.At(); !slices.Equal(s.Stopped, before) || !slices.Equal(at.Stand.Stopped, before) || !slices.Equal(x.seat.forgot, []record.UUID{a}) {
+		t.Fatalf("%+v, %+v, forgot %v", s, at, x.seat.forgot)
 	}
 	looks := 0
 	w.mu.Lock()
@@ -95,24 +97,43 @@ func TestReviewT9eShowsAMovedLogHidesTheStoppedNodes(t *testing.T) {
 	if _, err := x.giveUp(b); err != nil {
 		t.Fatal(err)
 	}
-	if at := x.At(); at.Stand.Person || !strings.HasPrefix(at.Stand.Needs(), "nobody needs to look") {
-		t.Fatalf("cured: %+v", at.Stand)
+	needs := func(at At, stopped []record.UUID, unsure bool) {
+		t.Helper()
+		if s := at.Stand; s.Attempt != b || !s.Person || strings.Contains(s.String()+s.Needs(), "nobody needs to look") || !slices.Equal(s.Stopped, stopped) || s.Unsure != unsure || strings.Contains(s.Needs(), "takeover.stopped") != unsure {
+			t.Fatalf("%v, needs %s", s, s.Needs())
+		}
 	}
+	needs(x.At(), before, false)
+	again := func() At {
+		if err := errors.Join(x.Stop(time.Minute), x.seat.asks.Close()); err != nil {
+			t.Fatal(err)
+		}
+		x = w.runner(launch(nodeC, 90), x.disk.Cut)
+		return x.At()
+	}
+	needs(again(), before, false)
+	if err := x.disk.Simulator.Rename(t.Context(), "transition-v1/"+id(theCluster).String()+"/attempts/"+a.String(), "kept-too"); err != nil {
+		t.Fatal(err)
+	}
+	needs(again(), nil, true)
 }
 
-// A read that failed once, or bytes that a person put back: the attempt goes on. The error stays in the status, which takes it for
-// one that is there now (shownController): it says to move the directory of the attempt that runs.
-func TestReviewT9eShowsAnErrorThatIsOverStays(t *testing.T) {
+// A read that failed once, or bytes that a person put back: the attempt goes on. The error stays in the status as one that is
+// over, so nobody is told to move the directory of the attempt that runs (shownController).
+func TestReviewT9eAnErrorThatIsOverIsSaidToBe(t *testing.T) {
 	w, x, a, dir, heal := damagedInAWait(t)
+	if at := x.At(); !at.Fails {
+		t.Fatalf("it is there now: %+v", at)
+	}
 	heal()
 	asked := func() int { w.mu.Lock(); defer w.mu.Unlock(); return len(w.asked) }
 	n := asked()
 	at := x.until("asking again", func(at At) bool { return inAWait(at) && asked() > n+1 })
 	bad := new(participant.Damaged)
-	if at.Stand.Attempt != a || !at.Runs || !errors.As(at.LastErr, &bad) || bad.Path != dir {
-		t.Fatalf("cured: %+v", at)
+	if at.Stand.Attempt != a || !at.Runs || !errors.As(at.LastErr, &bad) || bad.Path != dir || at.Fails {
+		t.Fatalf("%+v", at)
 	}
-	// Whoever does what it says takes the log away from the attempt that runs. It comes to D5, and its log is damaged from then on.
+	// Whoever moves it all the same takes the log away from the attempt that runs. It comes to D5, and its log is damaged from then on.
 	if err := x.disk.Simulator.Rename(t.Context(), dir, "kept"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,9 +150,19 @@ func TestReviewT9eShowsAnErrorThatIsOverStays(t *testing.T) {
 }
 
 // The step log fails in the middle of a Start that takes the place of an attempt. takeover-end then ends the old one in the log
-// of the asks, and says that there is no such attempt here: the audit gets "rejected", which is "nothing was done".
-func TestReviewT9eShowsAnEndThatIsWrittenAndDenied(t *testing.T) {
-	seen := false
+// of the asks, and says so, with the attempt that has the volume. Neither is it denied for one that has its end already.
+func TestReviewT9eAnEndThatIsWrittenIsTold(t *testing.T) {
+	for range 40 { // how many writes the round before leaves is by chance, and only one failed write has the case
+		if endBesideAnOwner(t) {
+			return
+		}
+	}
+	t.Fatal("no attempt lost the volume before its end")
+}
+
+// endBesideAnOwner is whether the case came, over each write that can fail.
+func endBesideAnOwner(t *testing.T) (seen bool) {
+	t.Helper()
 	for left := range 60 {
 		w := newWorld(t)
 		s := w.atC()
@@ -146,7 +177,11 @@ func TestReviewT9eShowsAnEndThatIsWrittenAndDenied(t *testing.T) {
 		_, err := s.Start(t.Context(), naming(w, nil, a.ID()))
 		s.disk.Left = -1
 		if err == nil {
-			break
+			got, err := s.End(t.Context(), id(volume), a.ID())
+			if err != nil || !got.Owner.Valid() || got.Owner == a.ID() || !got.Superseded || got.Attempt != a.ID() || got.Person {
+				t.Fatalf("a replaced one: %+v, %v", got, err)
+			}
+			return seen
 		}
 		endOf := func() *participant.AskEnd {
 			all, err := s.asks.Attempts()
@@ -157,13 +192,16 @@ func TestReviewT9eShowsAnEndThatIsWrittenAndDenied(t *testing.T) {
 			return all[i].End
 		}
 		was := endOf()
-		if _, err = s.End(t.Context(), id(volume), a.ID()); errors.Is(err, ErrNoAttempt) && was == nil && endOf() != nil && endOf().Problem == reasonEnded {
+		got, err := s.End(t.Context(), id(volume), a.ID())
+		if err != nil || got.Attempt != a.ID() || !got.Over || len(got.Stopped) == 0 || endOf() == nil {
+			t.Fatalf("%d writes: %+v, %v", left, got, err)
+		}
+		if was == nil && endOf().Problem == reasonEnded && got.Owner.Valid() && got.Owner != a.ID() {
 			seen = true
 		}
 	}
-	if !seen {
-		t.Fatal("cured")
-	}
+	t.Fatal("no start went through")
+	return false
 }
 
 // Many commands at once, over nodes that answer, wait and refuse, and an end of the daemon in the middle. Never two commands,
@@ -244,5 +282,78 @@ func TestReviewT9eTheRepairFindsAFrameInTheAsks(t *testing.T) {
 		if err != nil || got.Clear() {
 			t.Fatalf("node %d: %+v, %v", n, got, err)
 		}
+	}
+}
+
+// An attempt that ended before its D1, so that only the attempt log has it, and that was replaced: it is over, and no
+// unknown one. One that no log has stays unknown, and so does one over another volume.
+func TestReviewT9eAReplacedAttemptWithoutAsksIsKnown(t *testing.T) {
+	w := newWorld(t)
+	s := w.atC()
+	a := s.start(w.command())
+	b := s.start(naming(w, nil, a.ID()))
+	got, err := s.End(t.Context(), id(volume), a.ID())
+	if err != nil || got.Owner != b.ID() || !got.Over || got.Attempt != a.ID() || len(got.Stopped) != 0 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, x := range [][2]record.UUID{{id(volume), id(222)}, {id(223), a.ID()}} {
+		if _, err := s.End(t.Context(), x[0], x[1]); !errors.Is(err, ErrNoAttempt) {
+			t.Fatalf("%v: %v", x, err)
+		}
+	}
+}
+
+// The first look at the logs failed though they are open. A command that is refused shows them, by its look and before one.
+func TestReviewT9eARefusedStartShowsTheLogAgain(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		w := newWorld(t)
+		x := w.runnerAtC()
+		x.mu.Lock()
+		x.at.Open = errors.New("a read failed")
+		x.mu.Unlock()
+		if early {
+			if _, err := Do(t.Context(), x.Runner, "refused", func(ctx context.Context, t Turn) (int, error) { t.Reread(ctx); return 0, nil }); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := x.give(naming(w, nil, id(222))); len(names(err)) == 0 {
+			t.Fatal(err)
+		}
+		if at := x.At(); at.Open != nil {
+			t.Fatal(early, at.Open)
+		}
+	}
+}
+
+// Beside the turn one thing more is done at a time, and it is left behind as a command is. The end of the daemon says so.
+func TestOneThingAsideIsLeftBehind(t *testing.T) {
+	r, err := NewRunner(t.Context(), RunnerConfig{Clock: &beat{}, Patience: patience})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := r.Aside(ctx, func(context.Context) error { <-block; return nil }); !errors.Is(err, ErrHangs) {
+		t.Fatal(err)
+	}
+	if err := r.Aside(t.Context(), func(context.Context) error { t.Error("a second one"); return nil }); !errors.Is(err, ErrRuns) {
+		t.Fatal(err)
+	}
+	if _, err := Do(t.Context(), r, "a command", func(ctx context.Context, t Turn) (int, error) {
+		t.Reread(ctx)
+		_, err := t.Start(ctx, Command{})
+		return 0, err
+	}); err == nil || errors.Is(err, ErrRuns) {
+		t.Fatal("a controller out of nothing", err)
+	}
+	if err := r.Stop(10 * time.Millisecond); !errors.Is(err, ErrHangs) {
+		t.Fatal(err)
+	}
+	close(block)
+	if err := errors.Join(r.Stop(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Aside(t.Context(), func(context.Context) error { t.Error("behind the end"); return nil }); !errors.Is(err, ErrEnds) {
+		t.Fatal(err)
 	}
 }

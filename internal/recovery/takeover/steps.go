@@ -60,6 +60,9 @@ func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []trans
 	switch r.Step.Code {
 	case codeD1, codeD5:
 		f, err := d.a.c.cfg.Facts(ctx, d.a.c.self().Node)
+		if errors.Is(err, ErrLookRuns) {
+			return false, &passing{reasonOtherLook, err}
+		}
 		if err != nil {
 			return false, &passing{"discovery", err}
 		}

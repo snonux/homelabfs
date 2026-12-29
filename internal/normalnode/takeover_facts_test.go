@@ -277,7 +277,7 @@ func TestOwnFactsAtADiskThatHangs(t *testing.T) {
 	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs}) || f.Room || len(f.Members) != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if _, err := n.ownFacts(t.Context()); !errors.Is(err, ErrPlanHangs) {
+	if _, err := n.ownFacts(t.Context()); !errors.Is(err, ErrPlanHangs) || !errors.Is(err, takeover.ErrLookRuns) {
 		t.Fatal(err)
 	}
 	if m := n.tellFacts(t.Context(), record.Launch{Node: id(3), Incarnation: id(31)}); m.State != record.FactsBusy || m.By != n.repl.local {
@@ -287,7 +287,7 @@ func TestOwnFactsAtADiskThatHangs(t *testing.T) {
 	if err := n.takeover.looks.end(time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ownFacts(t.Context()); err == nil || errors.Is(err, ErrPlanHangs) {
+	if _, err := n.ownFacts(t.Context()); err == nil || errors.Is(err, ErrPlanHangs) || errors.Is(err, takeover.ErrLookRuns) {
 		t.Fatalf("behind the end: %v", err)
 	}
 }

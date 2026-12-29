@@ -60,6 +60,46 @@ func (s *Store) Launches(ctx context.Context, volume record.UUID, predecessor re
 	return out, err
 }
 
+// Meant is an attempt that began at this node, and the nodes for which it has an INTENT of one step.
+type Meant struct {
+	Attempt record.UUID
+	Header  AttemptHeader
+	Nodes   []record.UUID
+}
+
+// Meant gives, over volume, every attempt that is not known elsewhere, with the nodes that it meant step for. all is false if
+// some attempt is known by its name only, or something cannot be read: then others can be missing. It is no error, as whoever
+// asks for it has to say so and go on.
+func (s *Store) Meant(ctx context.Context, volume record.UUID, step uint16, known func(record.UUID) bool) (out []Meant, all bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	attempts, err := s.attempts(ctx)
+	all = err == nil
+	there := map[record.UUID]bool{}
+	for _, id := range attempts {
+		if known(id) {
+			continue
+		}
+		recs, err := s.begun(ctx, id)
+		if there[id] = len(recs) > 0; err != nil {
+			all = false
+		}
+		if len(recs) == 0 || !slices.Contains(recs[0].Header.Members, volume) {
+			continue
+		}
+		m := Meant{Attempt: id, Header: *recs[0].Header}
+		for _, r := range recs {
+			if r.Type == TypeIntent && r.Step == step && r.Instance != nil && !slices.Contains(m.Nodes, *r.Instance) {
+				m.Nodes = append(m.Nodes, *r.Instance)
+			}
+		}
+		out = append(out, m)
+	}
+	claims, err := s.read(ctx, s.volumeDir(volume), false)
+	gone := slices.ContainsFunc(claims, func(r Record) bool { return r.Type == TypeIntent && !known(r.Attempt) && !there[r.Attempt] })
+	return out, all && err == nil && !gone
+}
+
 // launchEvidence names each launch once: class 6 of the evidence table, with the digest of the launch itself, as it
 // has acknowledged nothing yet. A build before reads it as it reads any evidence.
 func launchEvidence(launches []record.Launch) (out []Evidence) {

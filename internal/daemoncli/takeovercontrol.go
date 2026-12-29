@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -32,17 +33,17 @@ type takeoverControl struct {
 	c          Config
 	log        *slog.Logger
 	patience   time.Duration
-	unfinished bool // serveOptions.unfinishedTakeover
+	unfinished bool             // serveOptions.unfinishedTakeover
+	runner     *takeover.Runner // without the certificate of a controller it gives turns only
 
-	// The rest is nil without the certificate of a controller.
+	// The rest is nil without that certificate.
 	root *vfs.OS
 	disk participant.Root // root, or what a test put before it
 	// attempts is the only Store of this process: it is what keeps two attempts from one volume. Whoever lets the daemon run
 	// placement takes this one, and no second one over the same directory.
 	attempts *transition.Store
 	asks     *participant.AskStore // only for who has the turn of the runner, and after its Stop
-	runner   *takeover.Runner
-	told     string // what the log had last, only for the one Run
+	told     string                // what the log had last, only for the one Run
 }
 
 // takeoverSeams is what a test puts between a controller and its disk, and between it and the nodes that it asks, to end the
@@ -60,7 +61,8 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	}
 	t := &takeoverControl{c: c, log: s.log, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover}
 	if c.AllOriginTakeoverEtcdCert == "" {
-		return t, nil
+		t.runner, err = takeover.NewRunner(ctx, takeover.RunnerConfig{Clock: transport.WallClock(), Patience: t.patience})
+		return t, err
 	}
 	volume, err := fsapi.ParseUUID(c.VolumeID)
 	if err != nil {
@@ -102,7 +104,7 @@ func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights 
 	}
 	ctl, err := takeover.New(takeover.Config{Facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID}), Emergency: s.node.TakeoverEmergency,
 		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID, Ask: ask,
-		Progress: func(at takeover.Stand) { t.tell(at); progress(at) }})
+		Forgot: t.forgot, Progress: func(at takeover.Stand) { t.tell(at); progress(at) }})
 	if err != nil {
 		return nil, errors.Join(err, asks.Close())
 	}
@@ -122,6 +124,11 @@ func (t *takeoverControl) tell(at takeover.Stand) {
 		return
 	}
 	t.log.Info("takeover: an attempt goes on", "attempt", at.Attempt.String(), "step", at.Step, "state", at.Name())
+}
+
+// forgot: a command found that the directory of an attempt is gone from the log of the asks, and goes on without it.
+func (t *takeoverControl) forgot(attempt record.UUID) {
+	t.log.Warn("takeover: the directory of an attempt is gone from the log of the asks, and nothing of it is known from there any more", "attempt", attempt.String(), "directory", participant.AskDirectory)
 }
 
 // dialTakeover opens a takeover session to a node, for a question or a step.
@@ -147,7 +154,7 @@ func randomID() (id record.UUID, err error) {
 // stop is the first thing at the end of a daemon: an attempt asks this node and its sessions, so it ends before them. An
 // error is one that hangs, and then nothing may be closed.
 func (t *takeoverControl) stop() error {
-	if t == nil || t.runner == nil {
+	if t == nil {
 		return nil
 	}
 	err := t.runner.Stop(t.patience)
@@ -160,10 +167,7 @@ func (t *takeoverControl) stop() error {
 
 // close comes after everything that could give a command. It ends nothing that hangs.
 func (t *takeoverControl) close() error {
-	if t == nil || t.runner == nil {
-		return nil
-	}
-	if err := t.stop(); err != nil {
+	if err := t.stop(); err != nil || t == nil || t.root == nil {
 		return err
 	}
 	var err error
@@ -185,20 +189,34 @@ type auditFunc = func(ctx context.Context, outcome string) error
 
 func (t *takeoverControl) command(ctx context.Context, r admin.TakeoverRequest, audit auditFunc) (admin.TakeoverReply, error) {
 	if r.Volume != t.c.VolumeID {
-		return admin.TakeoverReply{}, fmt.Errorf("volume %s is not the one of this daemon", r.Volume)
+		return admin.TakeoverReply{}, t.notBegun(ctx, audit, fmt.Errorf("volume %s is not the one of this daemon", r.Volume))
 	}
-	do := func(ctx context.Context, turn takeover.Turn) (admin.TakeoverReply, error) {
+	var began atomic.Bool
+	reply, err := takeover.Do(ctx, t.runner, r.Operation, func(ctx context.Context, turn takeover.Turn) (admin.TakeoverReply, error) {
+		began.Store(true)
 		return t.audited(ctx, turn, r, audit)
-	}
-	var reply admin.TakeoverReply
-	var err error
-	if t.runner == nil {
-		reply, err = do(ctx, takeover.Turn{})
-	} else {
-		reply, err = takeover.Do(ctx, t.runner, r.Operation, do)
+	})
+	if err != nil && !began.Load() && !errors.Is(err, takeover.ErrHangs) {
+		err = t.notBegun(ctx, audit, err)
 	}
 	reply.Node, reply.Controller = t.c.NodeID, t.status()
 	return reply, err
+}
+
+// asideTime is how long a command that got no turn waits for its line in the audit.
+const asideTime = 5 * time.Second
+
+// notBegun is why a command got no turn, with its one line in the audit. The command that has the turn can hang under
+// the audit, so this one waits for a short time only. At the end of the daemon there is no line.
+func (t *takeoverControl) notBegun(ctx context.Context, audit auditFunc, why error) error {
+	ctx, cancel := context.WithTimeout(ctx, asideTime)
+	defer cancel()
+	err := t.runner.Aside(ctx, func(ctx context.Context) error { return audit(ctx, "rejected") })
+	if err == nil || errors.Is(err, takeover.ErrEnds) {
+		return why
+	}
+	t.log.Warn("takeover: a command that was refused has no line in the audit", "why", cutError(why), "error", cutError(err))
+	return fmt.Errorf("%w; and the audit may have no line of this: %w", why, err)
 }
 
 // audited is a command between its two lines of the audit. It has the turn, so a disk that hangs under the audit holds up
@@ -230,6 +248,7 @@ func (t *takeoverControl) audited(ctx context.Context, turn takeover.Turn, r adm
 
 func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r admin.TakeoverRequest) (reply admin.TakeoverReply, err error) {
 	if l := t.missing(r); l != nil {
+		turn.Reread(ctx) // each command opens the logs again, also one that is refused before it looks
 		return reply, &takeover.Refused{Lines: []takeover.Line{*l}}
 	}
 	if r.Operation == admin.OpTakeoverEnd {
@@ -237,8 +256,8 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 		if err != nil {
 			return reply, err
 		}
-		reply.Attempt, reply.Note = r.Attempt, "the attempt is over. No gate opens by this, and the volume stays with it: the next takeover-start has to name it"
-		_, err = turn.End(ctx, volume, attempt)
+		at, err := turn.End(ctx, volume, attempt)
+		reply.Attempt, reply.Note = r.Attempt, endNote(at)
 		return reply, err
 	}
 	cmd, err := startCommand(r)
@@ -252,10 +271,22 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 	return reply, err
 }
 
+// endNote says of an attempt that is over what the next command has to name.
+func endNote(at takeover.Stand) string {
+	const over = "the attempt is over. No gate opens by this, and "
+	switch {
+	case at.Owner.Valid():
+		return over + "the volume is with a later one, attempt " + at.Owner.String() + ": the next takeover-start has to name that one"
+	case at.Attempt.Valid() && at.Dir != "":
+		return over + "a log of the attempts at this node is damaged: controller names the directory to move, and the next takeover-start then names the attempt that etcd has"
+	}
+	return over + "the volume stays with it: the next takeover-start has to name it"
+}
+
 // missing is what this daemon does not have for any command of the kind.
 func (t *takeoverControl) missing(r admin.TakeoverRequest) *takeover.Line {
 	switch {
-	case t.runner == nil:
+	case t.root == nil:
 		return &takeover.Line{Name: takeover.BlockNoClient, Reason: "the configuration has no " + takeoverCertField + " and " + takeoverKeyField,
 			Needs: "both keys at this node from its next planned start on, or the command at the other node. " + takeover.RestartCost}
 	case r.Operation == admin.OpTakeoverStart && !t.unfinished:
@@ -299,7 +330,7 @@ func startCommand(r admin.TakeoverRequest) (cmd takeover.Command, err error) {
 
 // status is Takeover.Controller of replication-lag, nil without the certificate of a controller. It waits for nobody.
 func (t *takeoverControl) status() *admin.TakeoverController {
-	if t == nil || t.runner == nil {
+	if t == nil || t.root == nil {
 		return nil
 	}
 	return shownController(t.runner.At())
@@ -323,7 +354,7 @@ func shownController(at takeover.At) *admin.TakeoverController {
 	}
 	if at.LastErr != nil {
 		out.LastError, out.LastErrorAt = cutError(at.LastErr), shownTime(at.ErrAt)
-		if !s.Over {
+		if !s.Over && at.Fails { // one that is over is no reason to move the log of an attempt that runs
 			showDamage(out, at.LastErr)
 		}
 	}

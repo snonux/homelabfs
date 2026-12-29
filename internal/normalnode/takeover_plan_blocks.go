@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // The names of what blocks; those that the controller of an attempt gives too are its own (docs/spec/Takeover/15-the-status-of-a-takeover.md).
@@ -41,6 +42,7 @@ const (
 	BlockDiscovery    = takeover.BlockDiscovery
 	BlockNoSlot       = takeover.BlockNoSlot
 	BlockNoFrame      = takeover.BlockNoFrame
+	BlockLostFrames   = takeover.BlockLostFrames
 	BlockTransaction  = takeover.BlockTransaction
 	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
@@ -247,9 +249,16 @@ func (f planFacts) pair() ([2]record.Launch, error) {
 func (f planFacts) diskBlocks(l *planLines) {
 	d := f.disk
 	if d.hangs != nil {
-		l.add(BlockDiskHangs, "see to the disk of this node. The plan can be made again once the disk returns", "nothing on the disk of this node is known: %v", d.hangs)
+		needs := "see to the disk of this node. The plan can be made again once the disk returns"
+		if d.busy {
+			needs = "make the plan again: this node makes one look at a time, also for a takeover. Only if this stays so for minutes, see to the disk of this node"
+		}
+		l.add(BlockDiskHangs, needs, "nothing on the disk of this node is known: %v", d.hangs)
 		f.namelessBlock(l)
 		return
+	}
+	if d.lost {
+		l.add(BlockLostFrames, "a person: keep this disk, and "+receiver.LostRoot+" on it. Nothing clears the trace yet, and without it nobody would know of the loss", "this disk lost frames once or was set back: it has "+receiver.LostRoot+". Its report has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed")
 	}
 	if d.transaction != "" {
 		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
