@@ -144,3 +144,18 @@ Independent safety review of 0f22d3ab against b6cb34ae, 2026-12-29: the log of t
 ### What ran for T9
 
 The tests above, also with `-race`; `ShowsASecondStoreReplacesARecord` also over the store of b6cb34ae, where it fails as it should; two of T3's turned tests; `go vet` for Linux and FreeBSD. Not repeated: the author's tests. Not checked: a real etcd or a real restore of one, a real disk, FreeBSD at run time, ZFS, three daemons. No quick set and no suite.
+
+### T9, second part: the cures (be2256c4 to e2a431df)
+
+**Verdict: PASS. Nothing is due before the merge.** 12 to 18 are cured. No new finding; one remark for 9c.
+
+| Looked at | Answer |
+|---|---|
+| The lock of a log (15) | Two `Store`s with roots of their own, begun at once 60 times on a real disk: never two owners, and who was told that it has the volume has it. Another process that holds the lock and hangs: the write is refused at once and nothing is written; after its `kill -9` the same log goes on. Reads take no lock; one that sees a record before its name is synced can only be refused by it, or its next write syncs the name too. FreeBSD: the same `flock` as for the other stores, by reading |
+| A stopped asker (16) | `Run` drops it and `renew` always reconciles first. The end of a command fails at every operation, the reply with its `Kept` comes to the failed log, and the reconciliation fails at every operation too: nobody reserves before one succeeded, and then nobody below `Kept`, also after a power cut |
+| A failed emergency look (18) | It waits, and no ask and no reservation goes out behind it, at any of the looks. A real emergency afterwards ends the attempt. Only one round of asks, a minute, goes on without a new look, as before; the door of each node looks itself |
+| The texts (12, 13, 14, 17), T19 and the rules of 9c to 9f | Read against the code and my findings: right and complete |
+
+**For 9c:** only `ErrEmergencyUnknown` and a deadline are a wait. An error of the disk that 9c does not mark so still ends the attempt as `EMERGENCY`.
+
+Ran: all `ReviewT9` tests of the three packages with `-race`, `go vet` for both systems, the lint. Not run: FreeBSD, ZFS, the author's other tests, any suite.

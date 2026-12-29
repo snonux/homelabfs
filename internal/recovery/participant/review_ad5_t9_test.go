@@ -116,3 +116,68 @@ func TestReviewT9EveryByteOfARecordCounts(t *testing.T) {
 		}
 	}
 }
+
+// Second part of the review. Somebody else's end of the attempt fails, at every operation, and the reply with the kept revision comes to
+// the failed log. The reconciliation fails too, at every operation. No Asker reserves before one succeeded, and then none below the revision.
+func TestReviewT9AReplyToAFailedLogThroughAFailedReconcile(t *testing.T) {
+	pairs := 0
+	for first := 1; ; first++ {
+		for second := 1; ; second++ {
+			w, disk, s := askingOnDisk(t)
+			n, at := 0, 0
+			fail := func(next int) {
+				n, at = 0, next
+				disk.set(func(int, string, string) error {
+					if n++; n == at {
+						return errCut
+					}
+					return nil
+				})
+			}
+			failed := false
+			a := reviewKept(t, w, func() { // before the reply is written
+				fail(first)
+				failed = s.End(t.Context(), id(9), AskNeedsOperator, "a command") != nil
+				disk.set(nil)
+			})
+			members, reserved := w.log.intent.Members, false
+			reserve := func(context.Context) error { reserved = true; return nil }
+			_, err := a.Ask(t.Context(), w.log.intent.Request.Key)
+			if !failed {
+				if err != nil || pairs < 40 {
+					t.Fatal(pairs, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrAskerStopped) {
+				t.Fatal(first, second, err)
+			}
+			fail(second)
+			err = s.Reconcile(t.Context())
+			hit := n >= second
+			if hit != (err != nil) {
+				t.Fatal(first, second, err)
+			}
+			if err := newAsker(t, w).Reserve(t.Context(), members, reserve); err == nil || reserved {
+				t.Fatal("reserved", first, second)
+			}
+			disk.set(nil)
+			if err := s.Reconcile(t.Context()); err != nil {
+				t.Fatal(first, second, err)
+			}
+			for _, x := range []*Asker{a, newAsker(t, w)} {
+				if err := x.Reserve(t.Context(), members, reserve); err == nil || reserved {
+					t.Fatal("reserved", first, second)
+				}
+			}
+			_ = s.Close()
+			disk.Crash()
+			if f, err := openAsks(t, disk, controller).Highest(t.Context(), members); err != nil || f.Revision != 37 {
+				t.Fatalf("%d, %d: %+v %v", first, second, f, err)
+			}
+			if pairs++; !hit {
+				break
+			}
+		}
+	}
+}

@@ -557,3 +557,63 @@ func TestReviewT9AStoppedAskerIsReplaced(t *testing.T) {
 		t.Fatalf("%s, %v", got, w.asked)
 	}
 }
+
+// Second part of the review, on finding 18. The emergency look fails at each point, three times in a row, and then there is an emergency or
+// there is none. No ask and no reservation goes out behind a look that did not say that there is none.
+func TestReviewT9NothingGoesOutBehindAFailedEmergencyLook(t *testing.T) {
+	for _, joined := range []bool{false, true} {
+		for _, real := range []bool{false, true} {
+			points := 0
+			for at := 2; ; at++ {
+				w := newWorld(t)
+				s := w.atB()
+				looks, clear := 0, false
+				s.cfg.Emergency = func(context.Context) error {
+					looks++
+					clear = false
+					switch {
+					case looks >= at && looks < at+3 && joined:
+						return errors.Join(errors.New("a fork"), context.DeadlineExceeded)
+					case looks >= at && looks < at+3:
+						return fmt.Errorf("the registry: %w", ErrEmergencyUnknown)
+					case looks >= at+3 && real:
+						return errors.New("a fork")
+					}
+					clear = true
+					return nil
+				}
+				for _, n := range w.nodes {
+					n.onAsk = func(participant.Request) {
+						if !clear {
+							t.Errorf("look %d: an ask behind a look that failed", at)
+						}
+					}
+				}
+				s.client.before = func(call string) {
+					if call == "reserve" && !clear {
+						t.Errorf("look %d: a reservation behind a look that failed", at)
+					}
+				}
+				a := s.start(w.command())
+				at2, err := a.Run(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if looks < at {
+					if points < 7 {
+						t.Fatalf("only %d looks", points)
+					}
+					break
+				}
+				points++
+				want := atD5
+				if real {
+					want = "NEEDS_OPERATOR(EMERGENCY)"
+				}
+				if at2.Name() != want {
+					t.Errorf("look %d, real %v: %s", at, real, at2)
+				}
+			}
+		}
+	}
+}
