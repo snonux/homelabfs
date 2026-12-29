@@ -11,8 +11,8 @@
 #       start-1 to start-5   the start cases of docs/lab/Power-cut-starts.md, N rounds each
 #       start-counter        their counter-test: sync=disabled has to lose acknowledged bytes
 #       starts   all six, the most important first
-#       (--files N: their volumes begin with N files. Without KVM take 300: the replay of those lasts
-#       longer there than that of the 3500 of the plan on a real processor.)
+#       (--files N: their volumes begin with N files, 200 without it and at most 250: more would
+#       use up what a volume without trim can take before round 12.)
 #       zfsfull  TestZFSFull of the journal, N power-offs at "undone" and N at "failed"
 # --vm  has run.sh (starts the VM; may stay in the foreground), vssh (runs its one argument
 #       in the guest as root, with stdin) and vm.pid (the pid of qemu, written by run.sh).

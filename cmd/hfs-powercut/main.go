@@ -79,7 +79,7 @@ func parse(name string, args []string) (options, error) {
 	f.StringVar(&o.before, "before", "", "folder of the round before, for plan-start; empty for the first")
 	f.StringVar(&o.startCases, "cases", "", "start cases that judge-start must find, as 1,2; empty: those that are there")
 	f.IntVar(&o.start, "case", 0, "start case, 1 to 5; 6 is the counter-test")
-	f.IntVar(&o.files, "files", 0, "files of a start case's new volume; 0: as many as the case wants")
+	f.IntVar(&o.files, "files", 0, "files of a start case's new volume, at most 250; 0: 200")
 	f.IntVar(&o.number, "number", 0, "round number, from 1")
 	f.IntVar(&o.logged, "logged", 0, "what the round before acknowledged for its left volume")
 	f.IntVar(&o.n, "n", 0, "how many")

@@ -67,9 +67,11 @@ const (
 )
 
 const (
-	// The replay of 3500 files is long enough to cut into. The other cases need no long one. In an
-	// emulated VM that of 300 is (17 s), and all of these would take hours: PlanStartFiles.
-	manyFiles, someFiles, fewFiles = 3500, 1500, 300
+	// startFiles are the files of a new volume. More make a longer replay, but a volume without trim
+	// takes 14,336 operations and then no change any more (docs/NFS-guest-path.md, 2c5). A file
+	// takes 4 when it is made and 2 each time that all are compared, and a round compares twice:
+	// with 300 files cases 1 and 4 were full in round 12 (runs r6 and r7). mostFiles last 12 rounds.
+	startFiles, mostFiles = 200, 250
 	// tailOps change files after the copy of the journal that is put back later. They make no
 	// object, so only an index can say that they were there.
 	tailOps = 4
@@ -120,7 +122,6 @@ func startPlanOf(c, n int, past []Stretch) (p StartPlan, point string) {
 	if n%2 == 0 {
 		p.Mode = modeChange
 	}
-	files := manyFiles
 	switch c {
 	case startReplay:
 		point, p.Part = pointReplay, 5+(n-1)*7%12*8
@@ -130,14 +131,14 @@ func startPlanOf(c, n int, past []Stretch) (p StartPlan, point string) {
 			point = pointLast
 		}
 	case startCounter:
-		point, p.PauseMS, p.AfterMS, files = pointServed, 0, 2000, fewFiles
+		point, p.PauseMS, p.AfterMS = pointServed, 0, 2000
 	case startStop:
-		point, p.Mode, files = pointCommit, modeChange, someFiles
+		point, p.Mode = pointCommit, modeChange
 		if n%2 == 0 {
 			point, p.PauseMS, p.AfterMS = pointStopped, 0, (n/2-1)%6*startSpread/5
 		}
 	case startRemoval:
-		point, p.Part, files = pointRemoval, (n-1)*7%12*8, someFiles
+		point, p.Part = pointRemoval, (n-1)*7%12*8
 		if n%2 == 0 {
 			// 64 KiB, so that the quota refuses the first step too.
 			p.Quota, p.Slack = quotaRemoval, []int64{0, 64 << 10, 0}[n/4%3]
@@ -146,10 +147,10 @@ func startPlanOf(c, n int, past []Stretch) (p StartPlan, point string) {
 			}
 		}
 	case startTrim:
-		point, files = trimPoint(&p, n), fewFiles
+		point = trimPoint(&p, n)
 	}
 	if past == nil {
-		p.Past = []Stretch{{modeBase, 2 * files}, {modeChange, tailOps}}
+		p.Past = []Stretch{{modeBase, 2 * startFiles}, {modeChange, tailOps}}
 	}
 	return p, point
 }
@@ -172,10 +173,13 @@ func PlanStart(run, root string, c, n int, before *RoundEvidence) (Round, error)
 	return PlanStartFiles(run, root, c, n, 0, before)
 }
 
-// PlanStartFiles is PlanStart with so many files in a new volume; 0: as many as the case wants.
+// PlanStartFiles is PlanStart with so many files in a new volume; 0: startFiles.
 func PlanStartFiles(run, root string, c, n, files int, before *RoundEvidence) (Round, error) {
 	if c < startReplay || c > startCounter {
 		return Round{}, fmt.Errorf("powercut: start case %d", c)
+	}
+	if files > mostFiles {
+		return Round{}, fmt.Errorf("powercut: %d files would fill the volume's history before round 12, at most %d", files, mostFiles)
 	}
 	var past []Stretch
 	place := fmt.Sprintf("c%d", c)

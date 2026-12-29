@@ -61,7 +61,7 @@ func TestTheScriptOfAStart(t *testing.T) {
 // TestTheNextRoundOfAStart goes on only from a volume that was found whole.
 func TestTheNextRoundOfAStart(t *testing.T) {
 	es := madeUpStarts(t, startAfterLast, 3)
-	want := []Stretch{{modeBase, 2 * manyFiles}, {modeChange, tailOps}, {modeMake, 10}, {modeChange, tailOps}, {modeChange, 10}, {modeChange, tailOps}}
+	want := []Stretch{{modeBase, 2 * startFiles}, {modeChange, tailOps}, {modeMake, 10}, {modeChange, tailOps}, {modeChange, 10}, {modeChange, tailOps}}
 	if got := es[2].Round.Jobs[0].Start.Past; !slices.Equal(got, want) {
 		t.Errorf("round 3 goes on from %v", got)
 	}
@@ -77,5 +77,22 @@ func TestTheNextRoundOfAStart(t *testing.T) {
 	es[1].Results[0].Outcome = OutcomeLost
 	if _, err := PlanStart("r", "/x", startAfterLast, 3, &es[1]); err == nil {
 		t.Error("a volume that lost commands")
+	}
+}
+
+// TestAVolumeLastsTwelveRounds: a volume without trim takes 14,336 operations, and one that is full
+// refuses the change after the cut, which looks like a fault of the start (runs r6 and r7).
+func TestAVolumeLastsTwelveRounds(t *testing.T) {
+	if used := mostFiles * (4 + 12*2*2); used > 14336*95/100 {
+		t.Errorf("%d files use %d operations in 12 rounds", mostFiles, used)
+	}
+	if startFiles > mostFiles {
+		t.Error(startFiles, mostFiles)
+	}
+	if _, err := PlanStartFiles("r", "/x", startReplay, 1, mostFiles, nil); err != nil {
+		t.Error(err)
+	}
+	if _, err := PlanStartFiles("r", "/x", startReplay, 1, mostFiles+1, nil); err == nil {
+		t.Error("more files than a volume can carry")
 	}
 }

@@ -89,8 +89,9 @@ tools/lab/power-cut-vm.sh --vm /DIR/drive --bin /DIR/bin --run power-cut-YYYYMMD
 ```
 
 - `starts` is all six, the counter-test first. Name single cases to share them out between VMs; each run is judged by itself, and a run is never used twice.
-- **Without KVM add `--files 300`.** A start, a removal and a boot take ten times as long there, and with 3500 files a round would take most of an hour. The replay of 300 files lasts 17 s, longer than that of 3500 on a real
-  processor (4 s), so the cuts lie as well in it. What gets smaller is the index: see section 5.
+- **A volume begins with 200 files; `--files N` takes at most 250.** The review wanted 3500 for a long replay. No volume without `trim` can carry that through 12 rounds: it takes 14,336 operations and then answers `NO_SPACE`
+  to each change ([known limit](../NFS-guest-path.md), 2c5). A file takes 4 when it is made and 2 each time that all are compared, twice in a round. With 300 files cases 1 and 4 were full in round 12, and the judge said FAIL (r6, r7).
+  Without KVM the replay of 200 files lasts over 10 s, longer than that of 3500 on a real processor (4 s), so the cuts lie as well in it. What gets smaller is the index: see section 5.
 - Run the driver from a checkout that nobody edits meanwhile: bash reads a script while it runs.
 - The daemon's log and its `control_dir` lie beside the dataset whose quota case 4 lowers (`starts/cN.log`, `starts/cN.control`), as a lab guest has a dataset of its own for the `control_dir`. On the full dataset the log
   lost the reason of a refusal (r3), and the daemon found no room for its admin socket, so it was refused before the removal began (r5).
@@ -102,7 +103,7 @@ tools/lab/power-cut-vm.sh --vm /DIR/drive --bin /DIR/bin --run power-cut-YYYYMMD
 - **No real disk.** QEMU's death takes the guest's memory, as in the [power-cut test](Power-cut.md#1-what-it-can-and-cannot-show). What a disk does with a flush is the host's matter; f3's is open (E6 of `7m5`, condition 4 of `rc5`).
 - **No other file system.** ZFS keeps the order of the writes. One that reorders them can lose the evidence in a cut after `LAST` ([known](../spec/Durability/06-old-workspaces.md#not-done)).
 - Case 5 loses nothing even if each kept store is refused, for its journal is never trimmed. So read how it was taken: the verdict says `reused` or `built anew` for each round.
-- **A small index only, if `--files 300` was given.** The index of 3500 files has more pages, and a sync of it takes longer.
+- **A small index only.** The index of 3500 files has more pages, and a sync of it takes longer.
 - **A `control_dir` on the volume's own dataset.** There a full dataset has no room for the admin socket ([what follows from it](../spec/Durability/06-old-workspaces.md#before-you-set-the-key)); no round meets it.
 - A start on a dataset that is full before it begins, and a clean stop at the quota. The first is refused by the check for room, which has [its own test](../spec/Durability/05-full-dataset.md#the-start).
 - **Whether the disk under the pool takes flushes:** the setup file says "unknown", since the pool of such a VM lies on a raw disk without a label.
