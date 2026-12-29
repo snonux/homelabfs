@@ -289,9 +289,12 @@ func TestFirstOpening(t *testing.T) {
 	w.node.epoch = 2
 	w.round()
 	w.is(Unconfirmed)
-	w.node.epoch = 1
+	w.node.epoch, w.node.term = 0, 0 // the node started before the authority was registered
 	w.round()
 	w.is(Open)
+	if w.node.epoch != 1 || w.node.term != 1 {
+		t.Fatalf("the floor stays at %d", w.node.epoch)
+	}
 	w.node.installed = false
 	w.round()
 	w.is(Unconfirmed)

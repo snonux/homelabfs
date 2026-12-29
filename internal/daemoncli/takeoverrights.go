@@ -116,8 +116,7 @@ func openController(ctx context.Context, c Config, cluster fsapi.UUID, timeout t
 	if err != nil {
 		return nil, fmt.Errorf("the certificate of this daemon: %w", err)
 	}
-	config.Capability = coord.Controller
-	config.CertFile, config.KeyFile = c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey
+	config = controllerConfig(c, cluster, timeout)
 	g := &reopeningGrants{open: func() (grantClient, error) {
 		if err := checkTakeoverCertificate(c); err != nil {
 			return nil, err
@@ -128,6 +127,15 @@ func openController(ctx context.Context, c Config, cluster fsapi.UUID, timeout t
 		return nil, errors.Join(err, daemon.Close())
 	}
 	return &controllerEtcd{g, daemon}, nil
+}
+
+// controllerConfig is etcdConfig with the certificate of the controller. An attempt and the gate repeat their calls
+// and report themselves, so the client is quiet.
+func controllerConfig(c Config, cluster fsapi.UUID, timeout time.Duration) coord.EtcdConfig {
+	config := etcdConfig(c, cluster, timeout)
+	config.Quiet, config.Capability = true, coord.Controller
+	config.CertFile, config.KeyFile = c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey
+	return config
 }
 
 // controllerEtcd is a client with the controller's rights that is opened anew after a call that etcd did not

@@ -1,0 +1,316 @@
+//go:build linux
+
+package daemoncli
+
+// The etcd gate at three real daemons with a real etcd that has its access control on (ad5, T13; F04).
+// Clients of B and C write all the time.
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
+)
+
+// gateLab is three daemons with the gate. Each has its own way to etcd.
+type gateLab struct {
+	*proof
+	proxies [3]*icyProxy
+	policy  coord.Policy
+}
+
+func newGateLab(t *testing.T) *gateLab {
+	t.Helper()
+	e := startEtcdMembers(t, 1)
+	l := &gateLab{}
+	for m := range l.proxies {
+		l.proxies[m] = newIcyProxy(t, e.endpoints[0])
+	}
+	l.proof = newProof(t, e, "", func(s *catchUpCluster) {
+		daemon, daemonKey := e.pki.identity(t, "daemon", false)
+		control, controlKey := e.pki.identity(t, "controller", false)
+		for m := range s.configs {
+			s.set(m, func(c *Config) {
+				c.AllOriginEtcdEndpoints = []string{l.proxies[m].endpoint}
+				c.AllOriginEtcdCert, c.AllOriginEtcdKey = daemon, daemonKey
+				c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey = control, controlKey
+				c.AllOriginEtcdGate = true
+			})
+		}
+	})
+	return l
+}
+
+// open brings the daemons to where all gates are open and the clients write.
+func (l *gateLab) open() *gateLab {
+	l.t.Helper()
+	l.runGated(proofOptions())
+	for m := range l.lives {
+		l.lives[m] = append(l.lives[m], launchOf(l.serves[m]))
+	}
+	if s := l.gate(0); s.State != etcdgate.Unconfirmed {
+		l.t.Fatalf("before the authority is registered: %+v", s)
+	}
+	if _, err := l.call(1, clientRoot, createCommand(l.root(1), "early")); err == nil {
+		l.t.Fatal("a gate that never was open took a write")
+	}
+	l.register()
+	l.await("the reason of an etcd that lets everybody write", func() bool { return strings.Contains(l.gate(2).Waits, "all_origin_etcd_cert") })
+	l.e.withRoles(l.t)
+	l.ctl = l.attemptsAt("controller", l.e.endpoints[0])
+	l.all(etcdgate.Open)
+	l.write(1, 2)
+	return l
+}
+
+func (l *gateLab) register() {
+	l.t.Helper()
+	s, err := l.ctl.GetPolicy(l.t.Context())
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	hash, err := record.NormalAuthorityHash(l.auth)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if _, err := coord.RegisterFirst(l.t.Context(), l.e.client(coord.Operator), l.ctl, s.Policy, coord.First{Volume: uuidN(7), History: s.Policy.Registry.Volumes[0].History, Authority: hexHash(hash),
+		Lineage: []string{strings.Repeat("0f", 32)}, Sequencer: coord.Launch(l.auth.Sequencer), Partner: coord.Launch(l.auth.OwnerPartner)}); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+func (l *gateLab) gate(m int) etcdgate.Status { return l.serves[m].etcdGate.keeper.Status() }
+
+func (l *gateLab) comes(m int, state string) {
+	l.t.Helper()
+	l.await("the gate of daemon "+itoa(m)+" to be "+state, func() bool { return l.gate(m).State == state })
+}
+
+func (l *gateLab) all(state string) {
+	l.t.Helper()
+	for m := range l.serves {
+		l.comes(m, state)
+	}
+}
+
+// succeeded are the writes at the nodes that were acknowledged by now, whoever has looked at them.
+func (l *gateLab) succeeded(nodes ...int) (n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range l.calls {
+		select {
+		case <-c.request.Completion().Done():
+			r, _ := c.request.Completion().Wait(context.Background())
+			for _, m := range nodes {
+				if c.node == m && r.Code == fsapi.OK {
+					n++
+				}
+			}
+		default:
+		}
+	}
+	return n
+}
+
+// silent wants no write of the nodes to be acknowledged for a while. Their gates are closed all the time.
+func (l *gateLab) silent(during time.Duration, nodes ...int) {
+	l.t.Helper()
+	before := l.succeeded(nodes...)
+	time.Sleep(during)
+	if after := l.succeeded(nodes...); after != before {
+		l.t.Fatalf("%d writes were acknowledged behind a closed gate", after-before)
+	}
+}
+
+// kept stops the daemons and wants each acknowledged write in the journals of its node and of A, chosen and with its result.
+func (l *gateLab) kept() {
+	l.t.Helper()
+	l.quiet.Do(func() { close(l.stop) })
+	for m := range l.serves { // first: a write that waits at a closed gate ends with its daemon
+		l.stopOne(m)
+	}
+	l.ends()
+	for _, m := range []int{1, 2} {
+		found := map[string]bool{}
+		for _, j := range l.journalsOf(m) {
+			for _, raw := range j.Frames {
+				for _, line := range writesIn(raw) {
+					found[line] = true
+				}
+			}
+		}
+		acknowledged := 0
+		for _, c := range l.calls {
+			if c.node == m && c.done {
+				acknowledged++
+				if !found[c.data] {
+					l.t.Errorf("%q was acknowledged and is in no journal of daemon %d", c.data, m)
+				}
+			}
+		}
+		l.t.Logf("daemon %d: %d acknowledged writes, all kept", m, acknowledged)
+	}
+}
+
+// writesIn are the data of the clients' writes in a frame.
+func writesIn(raw []byte) (out []string) {
+	const begin, end = "write ", "."
+	for text := string(raw); ; {
+		_, rest, ok := strings.Cut(text, begin)
+		if !ok {
+			return out
+		}
+		if line, after, ok := strings.Cut(rest, end); ok && len(line) < 40 {
+			out, text = append(out, begin+line+end), after
+			continue
+		}
+		text = rest
+	}
+}
+
+// F04: etcd is killed and comes back over its data, for a moment and for longer. Every gate closes, no write is
+// acknowledged meanwhile, and all open again. A second outage does the same.
+func TestEtcdGateKilledEtcd(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	for i, away := range []time.Duration{0, 5 * time.Second} {
+		l.e.stop(0)
+		l.all(etcdgate.Closed)
+		l.silent(away, 1, 2)
+		l.e.start(0)
+		l.all(etcdgate.Open)
+		l.moves(1)
+		l.moves(2)
+		for m := range l.serves {
+			if s := l.gate(m); s.Closings != uint64(i+1) {
+				t.Fatalf("daemon %d: %+v", m, s)
+			}
+			if r, err := l.lagOf(m); err != nil || r.ReplicationLag.EtcdGate == nil || r.ReplicationLag.EtcdGate.State != etcdgate.Open {
+				t.Fatalf("daemon %d: %+v, %v", m, r.ReplicationLag, err)
+			}
+		}
+	}
+	l.kept()
+}
+
+// One node loses its way to etcd: C alone, then A alone. The gate of a node closes for itself, and that of A stops everybody.
+func TestEtcdGatePartition(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	l.proxies[2].freeze()
+	l.comes(2, etcdgate.Closed)
+	l.silent(300*time.Millisecond, 2)
+	l.moves(1)
+	l.proxies[2].melt()
+	l.comes(2, etcdgate.Open)
+	l.moves(2)
+
+	l.proxies[0].freeze()
+	l.comes(0, etcdgate.Closed)
+	time.Sleep(200 * time.Millisecond) // what A had granted before ends
+	l.silent(500*time.Millisecond, 1, 2)
+	if s := l.gate(1); s.State != etcdgate.Open {
+		t.Fatalf("%+v", s)
+	}
+	l.proxies[0].melt()
+	l.comes(0, etcdgate.Open)
+	l.moves(1)
+	l.moves(2)
+	l.kept()
+}
+
+// While C cannot ask etcd, a controller at B reserves an attempt. A and B close at that, and C when etcd is back: none opens
+// again, and no withdrawal is recorded.
+func TestEtcdGateReservationMeanwhile(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	l.proxies[2].freeze()
+	l.comes(2, etcdgate.Closed)
+	look, err := l.ctl.GateLook(t.Context(), uuidN(7), nodeOf(t, l.configs[2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := l.ctl.GetPolicy(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ctl.Reserve(t.Context(), coord.ReserveRequest{Attempt: uuidN(60), Controller: coord.Launch(l.launch(1)), Trigger: coord.TriggerSequencer,
+		Members: []coord.MemberRevision{{Volume: uuidN(7), Revision: look.Grant.Revision}}, Predecessors: []string{hexHash(l.hash)}, PolicyRevision: s.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	l.comes(0, etcdgate.Superseded)
+	l.comes(1, etcdgate.Superseded)
+	l.proxies[2].melt()
+	l.comes(2, etcdgate.Superseded)
+	l.silent(500*time.Millisecond, 1, 2)
+	for m := range l.configs {
+		if look, err := l.ctl.GateLook(t.Context(), uuidN(7), nodeOf(t, l.configs[m])); err != nil || look.Withdrawal != nil {
+			t.Fatalf("%+v, %v", look.Withdrawal, err)
+		}
+	}
+	l.kept()
+}
+
+// Etcd comes back from a copy of its data that is older than what the nodes saw. No gate opens, however long it runs.
+func TestEtcdGateOldCopy(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	dir := l.e.configs[0].Dir
+	l.e.stop(0)
+	l.all(etcdgate.Closed)
+	old := t.TempDir()
+	if err := os.CopyFS(old, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	l.e.start(0)
+	l.all(etcdgate.Open) // each has a withdrawal in etcd now
+	l.e.stop(0)
+	l.all(etcdgate.Closed)
+	l.e.configs[0].Dir = old
+	l.e.start(0)
+	l.silent(time.Second, 1, 2)
+	for m := range l.serves {
+		l.await("why daemon "+itoa(m)+" stays closed", func() bool {
+			s := l.gate(m)
+			return s.State == etcdgate.Closed && strings.Contains(s.Waits, "old copy")
+		})
+	}
+	l.kept()
+}
+
+// Without the key a daemon with all_origin_takeover serves on without etcd, as before, and has nothing of the gate.
+func TestEtcdGateIsOffWithoutItsKey(t *testing.T) {
+	t.Parallel()
+	e := startEtcdMembers(t, 1)
+	p := newProof(t, e, "", nil).serve(proofOptions())
+	e.stop(0)
+	p.moves(1)
+	p.moves(2)
+	for m := range p.serves {
+		if p.serves[m].etcdGate != nil || p.serves[m].node.EtcdGate() != nil {
+			t.Fatal("a gate without its key")
+		}
+		if _, err := os.Stat(p.configs[m].ControlDir + "/gate-v1"); err == nil {
+			t.Fatal("a log without the key")
+		}
+	}
+}
+
+// A record that hangs at the disk does not keep the daemon from its end, and nothing is closed under it.
+func TestEtcdGateEndsBesideAHangingDisk(t *testing.T) {
+	g := &etcdGate{patience: 10 * time.Millisecond, end: func() {}, ended: make(chan struct{})}
+	if err := g.stop(); !errors.Is(err, normalnode.ErrOwnWork) {
+		t.Fatal(err)
+	}
+	if err := g.close(); err != nil {
+		t.Fatal(err)
+	}
+}

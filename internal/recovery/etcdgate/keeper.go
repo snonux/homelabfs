@@ -275,7 +275,7 @@ func (k *Keeper) conditions(ctx context.Context, a record.NormalAuthority, look 
 	if err := k.cfg.Node.Holds(k.hash); err != nil {
 		return false, err
 	}
-	epoch, term, err := k.cfg.Node.Floor(v.Volume)
+	epoch, term, err := k.floor(ctx, v, look)
 	if err != nil {
 		return false, err
 	}
@@ -295,6 +295,19 @@ func (k *Keeper) conditions(ctx context.Context, a record.NormalAuthority, look 
 		return true, nil
 	}
 	return k.withdraw(ctx, look, c)
+}
+
+// floor is the floor of this node. One that started before its authority was registered in etcd found no grant, and gets
+// the floor now that its start would have written. That is only so before the gate was open.
+func (k *Keeper) floor(ctx context.Context, v record.NormalVolume, look coord.GateLook) (epoch, term uint64, err error) {
+	epoch, term, err = k.cfg.Node.Floor(v.Volume)
+	if err != nil || k.confirmed || epoch != 0 || look.Grant.Grant.History.Epoch != v.Epoch {
+		return epoch, term, err
+	}
+	if err := k.cfg.Node.Raise(ctx, v.Volume, *look.Grant); err != nil {
+		return 0, 0, err
+	}
+	return k.cfg.Node.Floor(v.Volume)
 }
 
 // withdraw writes the withdrawal here and has it recorded in etcd. The acknowledgement is a look that has it, so an answer
