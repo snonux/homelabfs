@@ -154,13 +154,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Ten of twelve conditions met. One lab tool test failed once and never again.
 - Next: Condition 11 is a question for Paul (below); 12 is the review of the change that sets the flag.
 
-### zb5: CSI: read-only views, several volumes and workers
-
-[notes](docs/todo-notes/zb5.md)
-
-- State: All code done.
-- Next: Try it with several workers in disposable VMs, with the issue and renewal of certificates.
-
 ### cw3: Adapter for the live smoke test
 
 [notes](docs/todo-notes/cw3.md)
@@ -179,8 +172,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/ya5.md)
 
-- State: Not started; all code it needs is there.
-- Next: Write the plan and rehearse it in VMs with k3s. K02 must end blocked.
+- State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261229-csi-vms/about.txt)).
+- Next: The lab step, for Paul: two isolated worker VMs ([what it needs](docs/design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul)).
 
 ### e65: Emergency mode: local writes, boot gate and controllers in the daemon
 
@@ -389,3 +382,4 @@ None of them blocks M1. Do not wait for an answer; take the default.
 766 tasks were finished before 2026-12-27; the Git history and `docs/` have their results.
 
 - `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.
+- `zb5` (2026-12-29): readers on two workers at once, several volumes and certificates, tried with a real Kubernetes in VMs ([results](docs/lab/results/20261229-csi-vms/about.txt)); subtree views stay unbuilt.
