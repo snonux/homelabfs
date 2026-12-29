@@ -61,6 +61,11 @@ type incompleteCreate struct {
 
 func (c commandEnds) incompleteCreate() incompleteCreate {
 	counts := map[string]map[string]int{"volume-init": {}, "serve": {}, "mount": {}}
+	for _, peer := range []string{"serve-a", "serve-b"} { // the daemons beside the owner's, if there are any
+		if c.any(peer, func(endedRecord) bool { return true }) {
+			counts[peer] = map[string]int{}
+		}
+	}
 	for key, end := range c {
 		_, rest, _ := strings.Cut(key, ".")
 		name, _, _ := strings.Cut(rest, ".")
@@ -116,6 +121,11 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	if err := f.note("versions", v.Owner, host, err); err != nil || f.open("versions") {
 		return err
 	}
+	if v.Formation != nil {
+		if err := a.othersReady(ctx, t, v, f); err != nil || f.open("connection", "versions") {
+			return err
+		}
+	}
 	atRest, err := a.withdraw(ctx, t, v, m, commands, f, r)
 	if err != nil || f.open("normal-unpublish", "clients-stopped") {
 		return err
@@ -126,6 +136,9 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	used, err := t.lastUsed(ctx, v, m, atRest)
 	if isUncertain(err) {
 		return err
+	}
+	if v.Formation != nil {
+		return t.keepFormed(ctx, v, m, commands, err, f, r)
 	}
 	return t.keep(ctx, v, m, atRest, used, err, f, r)
 }
@@ -141,13 +154,23 @@ func (a adapter) hostHealth(ctx context.Context, t *Transport, v labrunner.Smoke
 
 // absent proves that a volume for which nothing was ever sent does not exist.
 func (a adapter) absent(ctx context.Context, t *Transport, v labrunner.SmokeVolume, f findings, r *labrunner.SmokeReceipt) error {
-	control := labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID)
-	for _, q := range []struct {
+	control := v.ControlDir(t.req.Plan.RunID)
+	type place struct {
 		m     Machine
 		name  string
 		check string
 		paths []string
-	}{{Guest, v.Guest, "normal-unpublish", []string{v.GuestMount}}, {Host, v.Owner, "failed-data-preserved", []string{v.HostDir, control, pidFile(control)}}} {
+	}
+	places := []place{{Guest, v.Guest, "normal-unpublish", []string{v.GuestMount}}, {Host, v.Owner, "failed-data-preserved", []string{v.HostDir, control, pidFile(control)}}}
+	if v.Formation != nil {
+		if err := a.othersReady(ctx, t, v, f); err != nil || f.open("connection", "versions") {
+			return err
+		}
+		for name := range otherReplicas(v) {
+			places = append(places, place{replicaOn(name), name, "failed-data-preserved", places[1].paths})
+		}
+	}
+	for _, q := range places {
 		there, err := t.script(ctx, q.m, script{name: "residue", body: residueBody, args: q.paths})
 		if err == nil && there != "" {
 			err = refused("create was never sent, but there is %.300q", there)
@@ -254,7 +277,7 @@ type keptOnDisk struct {
 // whole enough to be opened again: the recorded one, at rest and free. unknown says why used
 // is not known.
 func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, atRest bool, used *uint64, unknown error, f findings, r *labrunner.SmokeReceipt) error {
-	config, pid := v.HostDir+"/config.json", pidFile(labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID))
+	config, pid := v.HostDir+"/config.json", pidFile(v.ControlDir(t.req.Plan.RunID))
 	if !atRest {
 		_, err := t.script(ctx, Host, script{name: "stop", body: stopBody, args: []string{config, pid, strconv.Itoa(m.DaemonPID)}, effects: true})
 		if err := f.note("normal-unpublish", v.Owner+" stop", map[string]int{"daemon_pid": m.DaemonPID}, err); err != nil || f.open("normal-unpublish") {

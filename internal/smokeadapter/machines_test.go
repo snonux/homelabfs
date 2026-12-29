@@ -29,7 +29,7 @@ import (
 // so is the daemon, unless the test brings the real one.
 
 // moved are the fixed paths and their places below the directory.
-var moved = [][2]string{{"/var/db/homelabfs-smoke", "db"}, {"/var/run/homelabfs-smoke", "run"}, {"/mnt/hfs-smoke", "mnt"},
+var moved = [][2]string{{"/var/db/homelabfs-smoke", "db"}, {"/var/run/homelabfs-smoke", "run"}, {"/var/db/hfs-smoke", "formed"}, {"/mnt/hfs-smoke", "mnt"},
 	{"/usr/local/bin/homelabfs", "bin/homelabfs"}, {"/usr/sbin/daemon", "bin/daemon"}, {"/proc/[0-9]*/task/[0-9]*/mountinfo", "mountinfo*"}, {"/proc/fs/nfsfs/volumes", "nfsfs"}, {"/proc/self/mountinfo", "mountinfo"}}
 
 const daemonEnv = "HFS_SMOKE_TEST_DAEMON"
@@ -77,6 +77,8 @@ const (
 type machines struct {
 	*lab
 	dir string
+	// peers are the nodes beside the owner that have a directory of their own, nodes/NAME (peer).
+	peers []string
 }
 
 func (m *machines) path(parts ...string) string {
@@ -148,11 +150,14 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &machines{l, dir}
+	m := &machines{lab: l, dir: dir}
 	m.adapter.health = func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) { return "the test says so", nil }
 	m.req.Plan.EvidenceDir = t.TempDir()
 	t.Cleanup(func() {
 		m.end("pid")
+		for _, name := range m.peers {
+			m.end("nodes/" + name + "/pid")
+		}
 		_ = os.RemoveAll(dir)
 	})
 	for _, d := range []string{"db", "bin"} { // the operator makes the first, a boot leaves no "run"
@@ -196,7 +201,7 @@ func (m *machines) programs(t *testing.T, start string) {
 	for name, body := range map[string]string{
 		"uname": `case "$M$1" in guest-s) echo Linux;; host-s) echo FreeBSD;; host-r) echo 15.0-TEST;; *) echo 5.14.0-test;; esac`,
 		// Digests are those of the text before its paths were moved.
-		"sha256": `[ $# = 1 ] && { sha256sum | cut -d" " -f1; exit; }; case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
+		"sha256": `[ $# = 1 ] && { sha256sum | cut -d" " -f1; exit; }; case "$2" in */bin/*) sha256sum "$2";; *) sed "s|$T/|` + m.dir + `/|g" "$2" | ` + back + ` | sha256sum;; esac | cut -d" " -f1`,
 		"daemon": `[ "$1 $2" = "-f -p" ] || exit 1; export f="$3"; shift 3; setsid sh -c '` + start + ` "$@" & echo $! >"$f"; echo $! >"$T/pid"; wait; unlink "$f"' x "$@" </dev/null >/dev/null 2>&1 &`,
 		// On the host it is only asked for the table, which Linux writes the same way.
 		"mount":  `[ "$M $1" = "host -p" ] && { [ -e "$T/oldpath" ] || cat /proc/self/mounts; cat "$T/hostmounts" 2>/dev/null; echo "x / ufs rw 1 1"; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
@@ -217,22 +222,24 @@ func (m *machines) programs(t *testing.T, start string) {
 	err := writeProgram(m.adapter.ssh, fmt.Sprintf(`#!/bin/sh
 for remote; do :; done
 case "$*" in *HostKeyAlias=r0*) M=guest;; *) M=host;; esac
-export M T='%s' %s='%s'
+D='%s'
 # The name of the machine, for those that differ in what they have.
 export H=$(printf '%%s' "$*" | sed 's/.*HostKeyAlias=\([^ ]*\) .*/\1/')
+T=$D; [ -d "$D/nodes/$H" ] && T=$D/nodes/$H
+export M T %s="$T"
 # With -race the fake daemon is this test program, which would sleep a second at each exit.
 export GORACE=atexit_sleep_ms=0
 export PATH="$T/bin:$PATH"
 printf '%%s\n' "$M $remote" >>'%s'
-line=$(printf '%%s\n' "$remote" | %s)
-case "$remote" in *hashlib*) cat;; *) %s;; esac | sh -c "$line" >"$T/out" 2>"$T/err"
+line=$(printf '%%s\n' "$remote" | %s | sed "s|$D/|$T/|g")
+case "$remote" in *hashlib*) cat;; *\ cat\ \>*authority.new*) cat;; *) %s | sed "s|$D/|$T/|g";; esac | sh -c "$line" >"$T/out" 2>"$T/err"
 s=$?
 # What the probe left goes into a real volume, whose journal the owner has.
 case "$remote" in *hashlib*) if [ -e "$T/mirrors" ]; then "$T/bin/homelabfs" mirror 2>>"$T/mirror.err" || exit 99; fi;; esac
-%s "$T/err" >&2
-%s "$T/out"
+sed "s|$T/|$D/|g" "$T/err" | %s >&2
+sed "s|$T/|$D/|g" "$T/out" | %s
 exit $s
-`, m.dir, daemonEnv, m.dir, m.log, there, there, back, back))
+`, m.dir, daemonEnv, m.log, there, there, back, back))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,11 +285,18 @@ type fakeConfig struct {
 	Control  string `json:"control_dir"`
 	Listen   string `json:"nfs_listen"`
 	Bytes    int64  `json:"nfs_logical_bytes"`
+	// Of a node of three.
+	AllOrigin bool   `json:"all_origin"`
+	Authority string `json:"all_origin_authority"`
+	LabListen string `json:"all_origin_nfs_lab_listen"`
 }
 
 // fakeDaemon answers like the daemon, as far as the adapter reads it.
 func fakeDaemon(dir string, args []string) {
-	const node = "11111111-1111-4111-8111-111111111111"
+	node := "11111111-1111-4111-8111-111111111111"
+	if raw, err := os.ReadFile(filepath.Join(dir, "node")); err == nil {
+		node = string(raw)
+	}
 	if args[0] == "node-init" {
 		fail(os.Mkdir(args[2], 0o700))
 		fail(os.WriteFile(filepath.Join(args[2], "node.json"), nil, 0o600))
@@ -308,12 +322,25 @@ func fakeDaemon(dir string, args []string) {
 		fmt.Println("v1")
 		return
 	}
+	if strings.HasPrefix(args[0], "authority-first") {
+		fail(fakeAuthority(args))
+		return
+	}
 	raw, err := os.ReadFile(args[2])
 	fail(err)
 	var c fakeConfig
 	fail(json.Unmarshal(raw, &c))
 	ready := filepath.Join(dir, "serving")
+	if c.AllOrigin {
+		c.Listen, c.Bytes = c.LabListen, labrunner.SmokeFormedBytes
+	}
 	switch args[0] {
+	case "authority-install":
+		raw, err := os.ReadFile(args[4])
+		fail(err)
+		fail(os.WriteFile(c.Authority, raw, 0o600))
+	case "replication-serve":
+		c.replicate(dir, ready)
 	case "volume-init":
 		for _, d := range []string{"", "reservations", "source", "workspaces"} {
 			fail(os.Mkdir(filepath.Join(c.Volume, d), 0o700))
@@ -330,6 +357,10 @@ func fakeDaemon(dir string, args []string) {
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
 	case "inspect":
+		if c.AllOrigin {
+			_, err := os.Stat(c.Authority)
+			fail(err)
+		}
 		at := admin.Position{Generation: "g"}
 		if raw, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
 			fail(json.Unmarshal(raw, &at))

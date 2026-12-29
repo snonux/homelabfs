@@ -1,0 +1,268 @@
+package smokeadapter
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/labrunner"
+)
+
+// The formation of a volume on three nodes, whose scripts run here for real. The fake daemon
+// serves once the authority is installed. TestFormationThreeVMs has the real one.
+
+// fakeAuthority is authority-first-identity and authority-first. The authority has a byte that
+// is no text, as the real one.
+func fakeAuthority(args []string) error {
+	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	config, output := f.String("config", "", ""), f.String("output", "", "")
+	f.Bool("disposable-validation", false, "")
+	f.Bool("from-identities", false, "")
+	var said [3]*string
+	for i, name := range []string{"a", "b", "c"} {
+		said[i] = f.String(name, "", "")
+	}
+	if err := f.Parse(args[1:]); err != nil {
+		return err
+	}
+	if args[0] == "authority-first-identity" {
+		raw, err := os.ReadFile(*config)
+		if err != nil {
+			return err
+		}
+		var c fakeConfig
+		if err := json.Unmarshal(raw, &c); err != nil {
+			return err
+		}
+		return os.WriteFile(*output, fmt.Appendf(nil, "{\"format_version\":1,\"node_id\":%q}\n", c.NodeID), 0o600)
+	}
+	authority := []byte{0, 0xff, '\n'}
+	for _, file := range said {
+		raw, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		authority = append(authority, raw...)
+	}
+	return os.WriteFile(*output, authority, 0o600)
+}
+
+// replicate is replication-serve: it has a socket at once, and an export once it has an authority.
+func (c fakeConfig) replicate(dir, ready string) {
+	if _, err := os.Stat(filepath.Join(dir, "dies")); err == nil {
+		fail(io.ErrUnexpectedEOF)
+	}
+	fail(os.Mkdir(filepath.Join(c.Control, "normal-journal"), 0o700))
+	end := make(chan os.Signal, 1)
+	signal.Notify(end, syscall.SIGTERM)
+	socket, err := net.Listen("unix", filepath.Join(c.Control, serveSocket))
+	fail(err)
+	fmt.Println("serving")
+	for {
+		select {
+		case <-end:
+			_ = os.Remove(ready)
+			fail(socket.Close())
+			fmt.Println("closed")
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+		_, never := os.Stat(filepath.Join(dir, "no-export"))
+		if _, err := os.Stat(c.Authority); err == nil && never != nil {
+			fail(os.WriteFile(ready, nil, 0o600))
+		}
+	}
+}
+
+// threeNodes is a lab with a directory of its own for each node. The owner is in the middle of
+// the plan's list, so that no place in it passes for a role.
+func threeNodes(t *testing.T) *machines {
+	t.Helper()
+	m := fakeMachines(t)
+	live := m.req.Plan.Live
+	live.ReplicaInspect, live.FailedRun = true, true
+	v := &live.Volumes[0]
+	v.Replicas, v.MaxBytes = []string{"f1", "f0", "f2"}, labrunner.SmokeFormedBytes
+	v.ReplicaSSH = []labrunner.SmokeSSH{{Address: "192.0.2.21", Port: 22, User: "operator", HostKeyAlias: "f1"}, v.HostSSH,
+		{Address: "192.0.2.22", Port: 22, User: "operator", HostKeyAlias: "f2"}}
+	v.Formation = &labrunner.SmokeFormation{Addresses: []string{"172.31.254.11", v.NFSServer, "172.31.254.12"}, Port: 7640,
+		Etcd: labrunner.SmokeEtcd{Endpoints: []string{"https://172.31.254.20:2379"}, CA: m.path("ca"), Cert: m.path("cert"), Key: m.path("key")}}
+	m.pin(t, "keys", "r0 "+hostKey(0)+"\nf0 "+hostKey(1)+"\nf1 "+hostKey(2)+"\nf2 "+hostKey(3)+"\n")
+	m.authorize(t)
+	m.adapter.pause = 50 * time.Millisecond
+	m.file(t, "node", nodeIDs["f0"])
+	m.peers = []string{"f1", "f2"}
+	for _, name := range m.peers {
+		must(t, os.MkdirAll(m.path("nodes", name, "db"), 0o700))
+		must(t, os.Symlink(m.path("bin"), m.path("nodes", name, "bin")))
+		m.file(t, "nodes/"+name+"/node", nodeIDs[name])
+	}
+	for _, at := range []string{"", "nodes/f1/", "nodes/f2/"} {
+		for _, file := range []string{"ca", "cert", "key"} {
+			m.file(t, at+file, "a file that nobody may read\n")
+		}
+	}
+	return m
+}
+
+var formScripts = []string{"etcd-files", "etcd-files", "etcd-files",
+	"host-dir-a", "node-init-a", "host-dir-b", "node-init-b", "host-dir", "node-init",
+	"cluster-a", "config-a", "serve-a", "cluster-b", "config-b", "serve-b", "cluster", "config", "serve",
+	"identity-a", "join-a", "identity-b", "join-b", "identity", "join-c",
+	"authority", "install-a", "authority-copy-b", "install-b", "authority-copy", "install", "mount"}
+
+// formedAt is where the control directory of the volume is on each node.
+func (m *machines) formedAt() string {
+	return strings.Replace(m.req.Plan.Live.Volumes[0].ControlDir("run"), labrunner.SmokeFormedRoot, "formed", 1)
+}
+
+// create forms the volume; a preservation stops all three daemons and keeps what each node
+// has; and a second one, which finds them ended, says the same.
+func TestFormVolumeAndKeepIt(t *testing.T) {
+	m := threeNodes(t)
+	m.mustCreate(t)
+	if got := m.sent(t); !slices.Equal(got, formScripts) {
+		t.Errorf("sent %q", got)
+	}
+	record, err := readMade(m.req)
+	must(t, err)
+	v := m.req.Plan.Live.Volumes[0]
+	if err := errors.Join(record.nodesOf(v), record.peersOf(v)); err != nil || record.Nodes["f1"] != nodeIDs["f1"] || record.NodeID != nodeIDs["f0"] {
+		t.Errorf("record: %+v, %v", record, err)
+	}
+	// A is the first node of the plan that is not the owner, and all have its authority.
+	want := "\x00\xff\n"
+	for _, name := range []string{"f1", "f2", "f0"} {
+		want += fmt.Sprintf("{\"format_version\":1,\"node_id\":%q}\n", nodeIDs[name])
+	}
+	places := map[string]string{"f1": "nodes/f1/", "f2": "nodes/f2/", "f0": ""}
+	for name, at := range places {
+		if raw, err := os.ReadFile(m.path(at + m.formedAt() + "/authority")); err != nil || string(raw) != want {
+			t.Errorf("authority of %s: %q, %v", name, raw, err)
+		}
+		if !m.exists(at + "serving") {
+			t.Errorf("%s does not serve", name)
+		}
+	}
+	for _, c := range m.calls(t) {
+		if strings.Contains(c, "nobody may read") {
+			t.Errorf("a key went out: %s", c)
+		}
+	}
+	if r, err := m.step(t, "create"); err != nil || r.Success || len(m.since(t, len(formScripts))) != 0 {
+		t.Errorf("again: %q, %v, %q", r.Message, err, m.since(t, len(formScripts)))
+	}
+
+	m.req.PreserveFailedData = true
+	for round, want := range [][]string{{"views-before", "names", "unmount", "views-after", "stop", "stop-b", "stop-a", "kept", "kept", "kept"}, {"views-after", "kept", "kept", "kept"}} {
+		before := len(m.sent(t))
+		r, err := m.step(t, "L10")
+		if err != nil || r.Success || !r.ClientsStopped || !r.PreservedFailedData || r.VolumeDeleted || !strings.Contains(string(r.Evidence["failed-data-preserved"]), nodeIDs["f2"]) {
+			t.Fatalf("round %d: %+v, %v", round, r, err)
+		}
+		if got := m.since(t, before); !slices.Equal(got, want) {
+			t.Errorf("round %d: sent %q", round, got)
+		}
+		for name, at := range places {
+			if m.exists(at+"serving") || !m.exists(at+volumeAt+"/daemon.log") || !m.exists(at+m.formedAt()+"/authority") || !m.exists(at+m.formedAt()+"/normal-journal") {
+				t.Errorf("round %d: %s still serves, or something is gone", round, name)
+			}
+		}
+	}
+}
+
+// What is missing at one node stops create, and before anything is made if that can be known.
+func TestFormVolumeStops(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before func(*testing.T, *machines)
+		want   string
+		last   string // the script that is sent last
+	}{
+		"no key at B":           {func(t *testing.T, m *machines) { must(t, os.Remove(m.path("nodes/f2/key"))) }, "failed: file", "etcd-files"},
+		"no root at A":          {func(t *testing.T, m *machines) { must(t, os.Remove(m.path("nodes/f1/db"))) }, "failed: root", "host-dir-a"},
+		"one ID twice":          {func(t *testing.T, m *machines) { m.file(t, "nodes/f2/node", nodeIDs["f1"]) }, "have the same node ID", "node-init-b"},
+		"the daemon of B dies":  {func(t *testing.T, m *machines) { m.file(t, "nodes/f2/dies", "") }, "unexpected EOF", "serve-b"},
+		"C never has an export": {func(t *testing.T, m *machines) { m.file(t, "no-export", "") }, "does not serve the volume", "install"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := threeNodes(t)
+			tc.before(t, m)
+			m.req.Operation, m.req.Step.ID = "create", "create-0"
+			r, err := m.adapter.handle(within(t, (keepSeconds+10)*time.Second), m.req)
+			sent := m.sent(t)
+			if err != nil || r.Success || !strings.Contains(r.Message, tc.want) || sent[len(sent)-1] != tc.last {
+				t.Errorf("%q, %v, sent %q", r.Message, err, sent)
+			}
+			if m.exists("mounted") {
+				t.Error("it was mounted")
+			}
+		})
+	}
+}
+
+// A clean L10 unmounts and keeps such a volume with its daemons: nothing removes one. The
+// preservation that follows stops them.
+func TestCleanL10KeepsAFormedVolume(t *testing.T) {
+	m := threeNodes(t)
+	m.mustCreate(t)
+	r, err := m.step(t, "L10")
+	if err != nil || r.Success || r.VolumeDeleted || !strings.Contains(r.Message, "nothing removes a volume of three nodes") || !m.exists("serving") || !m.exists("nodes/f1/serving") {
+		t.Fatalf("clean: %+v, %v", r, err)
+	}
+	m.req.PreserveFailedData = true
+	if r, err = m.step(t, "L10"); err != nil || !r.PreservedFailedData || m.exists("serving") || m.exists("nodes/f1/serving") || m.exists("nodes/f2/serving") {
+		t.Fatalf("then: %+v, %v", r, err)
+	}
+}
+
+// The preservation believes no node: another configuration or a daemon that is not the
+// recorded one leaves the data unproven, and that daemon gets no signal.
+func TestKeepNodesRefuses(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before func(*testing.T, *machines)
+		want   string
+	}{
+		"another configuration at A": {func(t *testing.T, m *machines) { m.file(t, "nodes/f1/"+volumeAt+"/config.json", `{"node_id":"x"}`) }, "failed: recorded configuration"},
+		"another PID at B": {func(t *testing.T, m *machines) {
+			m.file(t, "nodes/f2/"+m.formedAt()+".pid", fmt.Sprint(os.Getpid()))
+		}, "failed: recorded PID"},
+		"no authority at A": {func(t *testing.T, m *machines) { must(t, os.Remove(m.path("nodes/f1", m.formedAt(), "authority"))) }, "failed: authority"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := threeNodes(t)
+			m.mustCreate(t)
+			tc.before(t, m)
+			m.req.PreserveFailedData = true
+			r, err := m.step(t, "L10")
+			if err != nil || r.PreservedFailedData || !strings.Contains(r.Message, tc.want) {
+				t.Errorf("%q, %v", r.Message, err)
+			}
+		})
+	}
+}
+
+// If create sent nothing, all three nodes are asked whether anything is there.
+func TestPreservationWithoutAFormedVolume(t *testing.T) {
+	m := threeNodes(t)
+	m.req.PreserveFailedData = true
+	if r, err := m.step(t, "L10"); err != nil || !r.Success || !r.PreservedFailedData {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	must(t, os.MkdirAll(m.path("nodes/f2", volumeAt), 0o700))
+	if r, err := m.step(t, "L10"); err != nil || r.PreservedFailedData || !strings.Contains(r.Message, "create was never sent, but there is") {
+		t.Fatalf("something at f2: %+v, %v", r, err)
+	}
+}
