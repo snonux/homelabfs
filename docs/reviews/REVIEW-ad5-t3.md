@@ -31,7 +31,7 @@ Today every plan away from A has the block `REFUSED(all_origin_nameless_end)`, u
 
 **4.** `CopyExtent` holds `CatchUp.mu` for reading while it reads `CURRENT`, manifest, the whole baseline and a frame, once for each copy. The plan is its first caller in a daemon. An install that needs the lock meanwhile waits, and as Go lets no new reader pass a waiting writer, every frame of a peer (`ingest`) waits behind it: acknowledgements stop for as long as the read takes. Without an install at the same time nothing waits. *Cure:* read the cuts once and without the lock, then compare under it. Test: `ShowsAPlanHoldsUpAnInstallAndTheFrames`.
 
-**5.** `planStreams` does not compare the round's generation with that of the authority that `planFacts` or `Discoverer` read before. Its copies are judged against what is installed **now**. After an install in between, the journals of the new round are read for the slots of the old hash, and nothing is in doubt. etcd shows another activation then, so a plan is blocked; `D1` reads no etcd and gives its evidence. *Cure:* carry the generation along; another one is unknown. Test: `ShowsJournalsOfAnotherInstallCount`.
+**5.** `planStreams` does not compare the round's generation with that of the authority that `planFacts` or `Discoverer` read before. Its copies are judged against what is installed **now**. After an install in between, the journals of the new round are read for the slots of the old hash, and nothing is in doubt. etcd shows another activation then, so a plan is blocked; `D1` reads no etcd and gives its evidence. *Cure:* carry the generation along; another one is unknown. **Cured in T9,** before and after the read. Test: `JournalsOfAnotherInstallAreUnknown`.
 
 **6.** Grant and activation are of one revision. If an attempt is reserved, or is activated, between any two reads, the plan has `ATTEMPT_LIVE`, `OTHER_GRANT` or `OTHER_ACTIVATION`. But an emergency or a new policy written right after the first read is not seen, so the plan can join facts that were never true together. *Cure:* read the policy again at the end, or all four keys in one read, and refuse if it changed. Test: `EtcdChangesBetweenTheReads`.
 
@@ -69,7 +69,7 @@ Not checked: a real disk that hangs, below a real daemon (by the code, and in tw
 
 **Verdict: PASS. Nothing is due before the merge.** Findings 1, 2, 3, 6, 7, 8 and 10 are cured. 4, 5 and 9 stay as dated above. One new finding:
 
-**11 (low, before T9).** `planLooks.begin` hands over the value first and counts the look as over after it. Who asks at once again can hear `DISK_HANGS` at a healthy disk: 1.3 % of 200,000 looks back to back. A plan by hand hardly meets it; `Verify` right behind `Perform` of `D1` does. It blocks too much, never too little. *Cure:* close `done` first, then send (`out` has room for one). Test: `ShowsAHealthyDiskThatHangs`.
+**11 (low, before T9).** `planLooks.begin` hands over the value first and counts the look as over after it. Who asks at once again can hear `DISK_HANGS` at a healthy disk: 1.3 % of 200,000 looks back to back. A plan by hand hardly meets it; `Verify` right behind `Perform` of `D1` does. It blocks too much, never too little. *Cure:* close `done` first, then send (`out` has room for one). **Cured.** Test: `AHealthyDiskNeverHangs`.
 
 | Question on 4312b74d | Answer |
 |---|---|

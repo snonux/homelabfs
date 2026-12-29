@@ -233,6 +233,17 @@ func (s *SuccessorFiles) sweep() error {
 	return s.syncNames(dir)
 }
 
+// Room says whether one more successor could be stored now. A takeover asks it before it reserves
+// anything: at I3, where the file is written, every right is closed already. It reads the directory only.
+func (s *SuccessorFiles) Room() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unsynced.Load() {
+		return fmt.Errorf("%w: an earlier sync failed; restart", ErrSuccessorUnsynced)
+	}
+	return s.room()
+}
+
 // room counts the damaged files too: they lie on the same disk.
 func (s *SuccessorFiles) room() error {
 	n := 0

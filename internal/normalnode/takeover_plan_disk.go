@@ -29,6 +29,9 @@ const (
 // errPlanTime: the frame, or what follows from it, was not reached in planReads.
 var errPlanTime = errors.New("the time of the plan was over before every frame was read")
 
+// errOtherRound: the round that keeps the journals open is not of the authority that was asked for.
+var errOtherRound = errors.New("the open journals are not those of the authority that the plan is about: there was an install meanwhile")
+
 // errPlanTrimmed: what a trim took away is known only from a checkpoint.
 var errPlanTrimmed = errors.New("its first frames were released, and no checkpoint here that can be used covers them")
 
@@ -105,6 +108,8 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority) (ou
 	switch {
 	case r == nil || r.own == nil:
 		return nil, errors.New("this node runs under no authority, so its journals are not open")
+	case !c.isRoundOf(r, a):
+		return nil, errOtherRound
 	case r.unknown != nil:
 		unknown = fmt.Errorf("%w: %w", errOwnUnknown, r.unknown)
 	case was:
@@ -132,7 +137,17 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority) (ou
 			out = append(out, planStream{stream: record.OriginStream{Origin: node}, err: errors.New("no copy of a stream of this node is here")})
 		}
 	}
+	if !c.isRoundOf(r, a) {
+		return nil, errOtherRound
+	}
 	return out, unknown
+}
+
+// isRoundOf reports whether a is installed now and r runs under that install.
+func (c *CatchUp) isRoundOf(r *catchUpRound, a record.NormalAuthority) bool {
+	_, installed, generation, ok := c.repl.installedAt()
+	hash, err := record.NormalAuthorityHash(a)
+	return err == nil && ok && r.generation == generation && hash == installed
 }
 
 // read goes back through s, with slotOnly as far as the last frame that names a slot. A stream
