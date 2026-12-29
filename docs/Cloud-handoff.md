@@ -95,7 +95,7 @@ tools/cloud/vm.sh ssh n0 'zpool list'
 - `tools/cloud/three-nodes.sh` is milestone M1 in VMs: it makes and starts what is
   missing of `n0`, `n1`, `n2` (FreeBSD) and `r0` (Rocky, the client) and runs
   `TestLabNFSThreeVMs`, `TestLabMountThreeVMs` ([a kernel mount](design/Lab-mount.md)) and
-  `TestSnapshotThreeVMs` ([S01](lab/Snapshot-S01-VMs.md))
+  `TestSnapshotThreeVMs` ([S01](lab/results/20261229-snapshot-s01-vm/README.md))
   on them. The etcd runs in the test, on this machine. Without KVM
   the first start of the four took 10 minutes on 4 CPUs and each test 2 to 3 minutes
   (2026-12-27).

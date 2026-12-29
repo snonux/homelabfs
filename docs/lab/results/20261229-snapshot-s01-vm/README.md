@@ -1,16 +1,16 @@
 # S01 in VMs: a snapshot set of a live volume (cb5)
 
 Status, 2026-12-29: steps 1 to 3 and 7 of
-[S01](../spec/Simulation/05-placement-and-snapshots.md#s01-restore-one-old-replica-versus-intentional-whole-closure-rollback)
+[S01](../../../spec/Simulation/05-placement-and-snapshots.md#s01-restore-one-old-replica-versus-intentional-whole-closure-rollback)
 pass in VMs, except for the last part of step 7. **The row S01 of the
-[matrix](../Integration-tests.md) is not shown:** its two restores are steps 4 and 5,
+[matrix](../../../Integration-tests.md) is not shown:** its two restores are steps 4 and 5,
 which need `9d5` and `ad5`. Nothing ran on the lab.
 
 **The test:** `TestSnapshotThreeVMs`, run by `tools/cloud/three-nodes.sh`. Three FreeBSD 15.1
 VMs, each with its own pool and a dataset for control, journal and data; a Rocky 9 VM whose
-stock kernel mounts the volume at A and at C ([Lab mount](../design/Lab-mount.md)); one etcd
+stock kernel mounts the volume at A and at C ([Lab mount](../../../design/Lab-mount.md)); one etcd
 on the host. The daemons run as a user of their own, so root can be the recovery
-administrator. The [hold tool](../spec/Backup-policy/05-hold-tool.md) runs as that user on every host.
+administrator. The [hold tool](../../../spec/Backup-policy/05-hold-tool.md) runs as that user on every host.
 
 | Step | What happened | Seen |
 | --- | --- | --- |

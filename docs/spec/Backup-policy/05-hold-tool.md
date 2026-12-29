@@ -7,7 +7,7 @@
 
 Status: implemented, task `9b5`, 2026-12-27, off by default. Tested in process
 against a model of ZFS, and on real ZFS in emulated FreeBSD 15.1 VMs: three daemons in
-one, and [three hosts with a Linux client](../../lab/Snapshot-S01-VMs.md); not run on the lab. *Decided under the owner's standing rule
+one, and [three hosts with a Linux client](../../lab/results/20261229-snapshot-s01-vm/README.md); not run on the lab. *Decided under the owner's standing rule
 (fail closed, smallest scope); the owner may override.*
 
 The sequencer A cannot see ZFS. It believes the

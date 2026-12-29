@@ -80,4 +80,4 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same
   connection, or on A behind any change, waits with it. While a new file waits, Linux
-  also keeps back `ls` and every look at a name in its directory, [until the release](../lab/Snapshot-S01-VMs.md#what-a-linux-client-feels).
+  also keeps back `ls` and every look at a name in its directory, [until the release](../lab/results/20261229-snapshot-s01-vm/README.md#what-a-linux-client-feels).

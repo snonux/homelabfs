@@ -2,7 +2,7 @@
 # three-nodes.sh [GO TEST ARGUMENT...]: milestone M1 in VMs (TODO.md, step 8), and the same
 # volume mounted by a stock Linux kernel. Three FreeBSD storage hosts n0, n1 and n2 and a Rocky
 # client r0: what is missing is made, what is off is started, then TestLabNFSThreeVMs,
-# TestLabMountThreeVMs and TestSnapshotThreeVMs (S01, docs/lab/Snapshot-S01-VMs.md) run on them.
+# TestLabMountThreeVMs and TestSnapshotThreeVMs (S01, docs/lab/results/20261229-snapshot-s01-vm/README.md) run on them.
 # The last cuts the power of n0 and starts it again. The VMs stay up for the next run, and each
 # test leaves its folder /hfsdata0/m1-TIME on every VM. Exit 0 only if all passed.
 #
