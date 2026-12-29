@@ -706,7 +706,7 @@ func TestRunsLookAtTheDiskFirst(t *testing.T) {
 		t.Fatal("dark")
 	}
 	a := w.nodes[roleA].r
-	if _, err := a.roles.begin(t.Context(), w.authority); !errors.Is(err, ErrEarlierData) || !errors.Is(err, fsapi.Stale) || !strings.Contains(err.Error(), "whose roles are gone") {
+	if _, err := a.roles.begin(t.Context(), w.authority, nil); !errors.Is(err, ErrEarlierData) || !errors.Is(err, fsapi.Stale) || !strings.Contains(err.Error(), "whose roles are gone") {
 		t.Fatalf("the same authority again: %v", err)
 	}
 	if err := a.Install(w.authority); err != nil || w.names() != "two" {
