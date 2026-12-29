@@ -36,10 +36,13 @@ const (
 // Make writes one folder per node below out, a new private folder: identities,
 // the static cluster file and certificates of a CA that only this run has.
 // homelabfs is the reviewed daemon for this machine; it makes the node identities.
-func Make(out, run, homelabfs string) (Topology, error) { return makeOn(out, run, homelabfs, labNodes) }
+func Make(out, run, homelabfs string) (Topology, error) {
+	return makeOn(out, run, homelabfs, Topology{Nodes: labNodes})
+}
 
-func makeOn(out, run, homelabfs string, nodes [Nodes]Node) (Topology, error) {
-	t := Topology{Run: run, Nodes: nodes, Port: portDaemon, EtcdClient: portEtcdClient, EtcdPeer: portEtcdPeer, Echo: portEcho}
+// makeOn fills t, which has the nodes' addresses and what else is not the same in each suite.
+func makeOn(out, run, homelabfs string, t Topology) (Topology, error) {
+	t.Run, t.Port, t.EtcdClient, t.EtcdPeer, t.Echo = run, portDaemon, portEtcdClient, portEtcdPeer, portEcho
 	for _, p := range []*string{&t.Cluster, &t.Volume, &t.Generation, &t.Configuration, &t.Registry, &t.Recovery, &t.Closure} {
 		var id fsapi.UUID
 		if _, err := rand.Read(id[:]); err != nil {
@@ -162,7 +165,7 @@ func (g Guest) daemonConfig(part string) daemoncli.Config {
 		AllOrigin: true, AllOriginAuthority: g.authority(part), AllOriginCluster: g.conf("cluster.json"), AllOriginPort: g.Port,
 		AllOriginPromises: true, AllOriginPromiseGeneration: g.Recovery, AllOriginEtcdEndpoints: g.etcdEndpoints(),
 		AllOriginEtcdCA: g.conf("ca.crt"), AllOriginEtcdCert: g.conf("daemon.crt"), AllOriginEtcdKey: g.conf("daemon.key"),
-		AllOriginAdmin: true, AllOriginRetention: true}
+		AllOriginAdmin: true, AllOriginRetention: true, AllOriginSecurityLog: g.SecurityLog}
 }
 
 // certAuthority signs the run's certificates. Its key is never written.

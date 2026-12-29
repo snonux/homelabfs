@@ -107,6 +107,7 @@ guests_up() {
 	UP=1
 }
 
+readonly TOLD=15 # a refusal is in the daemon's log within 10 s, and has to be there before the stage ends
 # --- the parts ----------------------------------------------------------------------------------------
 # As in the driver: a stage begins after its fault is there and before it is taken away.
 # internal/nativesuite/security.go judges what the VMs recorded.
@@ -149,7 +150,7 @@ detours() { act 0 detour "$1" 1 && act 1 detour "$1" 0 && act 2 detour "$1" 0; }
 part_routes_moved() {
 	all guard off && fresh "$FRAMES" && stage before && begin 0 1 2 && authority 0 1 2 && all_well || return 1
 	act 0 watch open && act 1 watch open && detours on && act 2 via host && stage open && nap 45 || return 1
-	out plain-open 172.31.254.2 10.78.0.1 2 && out spoofed-open 10.78.0.2 10.78.0.1 2 && act 0 unwatch "$C" open && act 1 unwatch "$C" open || return 1
+	out plain-open 172.31.254.2 10.78.0.1 2 && out spoofed-open 10.78.0.2 10.78.0.1 2 && nap "$TOLD" && act 0 unwatch "$C" open && act 1 unwatch "$C" open || return 1
 	stage between && detours off && all strong 1 && all_well && act 0 watch strong && act 1 watch strong && detours on && stage strong && nap 45 || return 1
 	act 0 unwatch "$C" strong && act 1 unwatch "$C" strong && all strong 0 || return 1
 	all guard on && nap 5 && act 0 watch guarded && act 1 watch guarded && stage guarded && nap "$HOLD" && awaits 1 unready || return 1
@@ -180,7 +181,8 @@ part_replay() {
 	all guard on && fresh "$FRAMES" && stage first && begin 0 1 2 && authority 0 1 2 && all_well && halt && act 1 snap && old=$INC_B || return 1
 	stage second && begin 0 1 2 && authority 0 1 2 && all_well || return 1
 	stage between && native 1 end -name daemon && tap 1 control 10.78.0.2 10.78.0.1 1 "$INC_B" && act 1 rollback || return 1
-	stage replayed && tap 1 old-lifetime 10.78.0.2 10.78.0.1 1 "$old" && native 1 start -part "$C" -name daemon -no && nap "$HOLD" && halt || return 1
+	stage replayed && tap 1 old-lifetime 10.78.0.2 10.78.0.1 1 "$old" && nap "$TOLD" || return 1
+	stage restarted && native 1 start -part "$C" -name daemon -no && nap "$HOLD" && halt || return 1
 	stage again && begin 0 1 2 && authority 0 1 2 && all_well && halt
 }
 
@@ -188,7 +190,7 @@ part_family_six() {
 	all guard on && all family 6 && each end -name echo && each start -name echo && all_reach || return 1
 	fresh "$FRAMES" && begin 0 1 && authority 0 1 && awaits 0 owes-2 && act 0 listen "$C" && stage outside || return 1
 	tap 2 other-family 10.78.0.3 10.78.0.1 2 && tap 2 twin fd78::3 fd78::1 1 "$INC_B" || return 1
-	out mesh-peer fd78::9 fd78::1 2 && out borrowed-address fd78::3 fd78::1 2 || return 1
+	out mesh-peer fd78::9 fd78::1 2 && out borrowed-address fd78::3 fd78::1 2 && nap "$TOLD" || return 1
 	stage inside && begin 2 && authority 2 && all_well && halt || return 1
 	# The control comes last: n0 keeps to the first lifetime of n2 that it sees.
 	stage control && begin 0 1 && authority 0 1 && awaits 1 ready && tap 2 control fd78::3 fd78::1 2 && halt

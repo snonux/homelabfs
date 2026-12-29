@@ -141,6 +141,9 @@ func checkOutsiders(c *Check) {
 	// The same knock from the address of the node that it claims to be.
 	c.knock(2, "control", TCPOpen, true)
 	c.finding(2, "natted-as-router", "a storage node that forwards with NAT lends its identity to whoever is behind it")
+	c.told("outside", sourceRefused, "10.78.0.9", 2, "mesh-peer")
+	c.told("outside", handshakeRefused, "10.78.0.3", 2, "natted-as-other", "twin")
+	c.quiet("outside")
 }
 
 // finding is what is known and not wanted. It decides nothing.
@@ -183,6 +186,7 @@ func checkTunnelLoss(c *Check) {
 	for n, a := range []string{"10.78.0.1:32443", "10.78.0.2:32443", "10.78.0.3:32443"} {
 		c.listens(n, a)
 	}
+	c.quiet("down", "lost", "bare")
 	c.frames()
 }
 
@@ -198,6 +202,8 @@ func checkRoutesMoved(c *Check) {
 	c.knock(2, "spoofed-open", TCPSilent, false)
 	c.knock(2, "spoofed-guarded", TCPSilent, false)
 	c.apart("guarded")
+	c.told("open", sourceRefused, "172.31.254.2", 2, "plain-open")
+	c.quiet("open", "strong", "guarded")
 	c.allGood("home")
 	c.frames()
 }
@@ -229,6 +235,7 @@ func checkLockedKey(c *Check) {
 	c.count(0, "plain-in-send", some, c.unproven)
 	c.count(0, "plain-in-raw", zero, c.fail)
 	c.count(2, "wrong-key", some, c.fail)
+	c.quiet("locked")
 	c.frames()
 	at := c.Nodes[0].Frames
 	switch back := c.Nodes[2].Restored; {
@@ -247,16 +254,18 @@ func checkReplay(c *Check) {
 	// Whoever has n1's address and its present lifetime is n1 for the others, one behind is not.
 	c.knock(1, "control", TCPOpen, true)
 	c.knock(1, "old-lifetime", TCPOpen, false)
-	s, ok := c.span(1, "replayed")
+	c.told("replayed", handshakeRefused, "10.78.0.2", 1, "old-lifetime")
+	s, ok := c.span(1, "restarted")
 	if ok && c.Nodes[1].readySince(s.from, s.to) {
 		c.fail("node 1 was READY after its state was rolled back")
 	}
-	c.apart("replayed")
+	c.apart("restarted")
 	if ok && !slices.ContainsFunc(c.Nodes[1].Events, func(e Event) bool {
 		return e.What == "start" && e.Name == "daemon" && s.holds(e.T)
 	}) {
 		c.unproven("the rolled back daemon was not started")
 	}
+	c.quiet("between", "replayed", "restarted")
 	c.allGood("again")
 	c.frames()
 }
@@ -270,6 +279,9 @@ func checkFamilySix(c *Check) {
 	c.knock(2, "borrowed-address", TCPSilent, false)
 	c.knock(2, "mesh-peer", TCPOpen, false)
 	c.knock(2, "twin", TCPOpen, false)
+	c.told("outside", sourceRefused, "fd78::9", 2, "mesh-peer")
+	c.told("outside", handshakeRefused, "fd78::3", 2, "twin")
+	c.quiet("outside")
 	c.allGood("inside")
 	c.knock(2, "control", TCPOpen, true)
 	c.frames()
