@@ -202,22 +202,58 @@ func (d heldCopies) Open(ctx context.Context, name string, flag int, mode fs.Fil
 	return d.OS.Open(ctx, name, flag, mode)
 }
 
-// resyncCluster runs three daemons with the key. The copies of daemon m can be held back.
-func resyncCluster(t *testing.T, m int) (*catchUpCluster, *copyHold, serveOptions) {
+// heldEnds is A's journal disk. While it holds, A waits with the frame that ends an order: a
+// replica that catches up by itself, from the journals, before it installs the checkpoint also
+// completes its order. This test wants the install.
+type heldEnds struct {
+	*vfs.OS
+	hold *copyHold
+}
+
+func (d heldEnds) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
+	f, err := d.OS.Open(ctx, name, flag, mode)
+	if err != nil || flag&os.O_CREATE == 0 {
+		return f, err
+	}
+	return heldEndFile{f, f.(vfs.Statter), d.hold}, nil
+}
+
+type heldEndFile struct {
+	vfs.File
+	vfs.Statter
+	hold *copyHold
+}
+
+func (f heldEndFile) WriteAt(ctx context.Context, p []byte, at int64) (int, error) {
+	if r, err := record.DecodeNormal(p); err == nil && f.hold.on.Load() {
+		if policy, ok := r.Payload.(record.ReplicaPolicy); ok && policy.Policy == record.PolicyIncremental {
+			<-f.hold.open
+		}
+	}
+	return f.File.WriteAt(ctx, p, at)
+}
+
+// resyncCluster runs three daemons with the key. The copies of daemon m can be held back, and
+// at A the end of an order.
+func resyncCluster(t *testing.T, m int) (s *catchUpCluster, hold, end *copyHold, opts serveOptions) {
 	t.Helper()
-	s, hold, opts := newCheckpointCluster(t), &copyHold{open: make(chan struct{})}, everyFourSlots()
+	s, hold, end, opts = newCheckpointCluster(t), &copyHold{open: make(chan struct{})}, &copyHold{open: make(chan struct{})}, everyFourSlots()
 	for i := range s.configs {
 		withReplicaResync(&s.configs[i])
 		writeAllOrigin(t, configName(s.configs[i]), s.configs[i])
 	}
 	opts.assemble = func(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig) {
-		if c.NodeID == s.configs[m].NodeID {
+		switch c.NodeID {
+		case s.configs[m].NodeID:
 			r.Roles.Journals = normalnode.NewSharedJournals(heldCopies{journal, hold}, opts.journals)
+		case s.configs[0].NodeID:
+			r.Roles.Journals = normalnode.NewSharedJournals(heldEnds{journal, end}, opts.journals)
 		}
 	}
 	s.run(opts)
 	t.Cleanup(hold.release) // before the daemons stop
-	return s, hold, opts
+	t.Cleanup(end.release)
+	return s, hold, end, opts
 }
 
 // policyFor is the newest policy for daemon m in A's own journal, or nil.
@@ -297,8 +333,9 @@ func (s *catchUpCluster) fallBehind(m, writer int, hold *copyHold) {
 func TestReplicaResyncThreeDaemons(t *testing.T) {
 	for m, writer := range map[int]int{1: 2, 2: 1} {
 		t.Run(map[int]string{1: "B", 2: "C"}[m], func(t *testing.T) {
-			s, hold, opts := resyncCluster(t, m)
+			s, hold, end, opts := resyncCluster(t, m)
 			s.fallBehind(m, writer, hold)
+			end.on.Store(true)
 			var out bytes.Buffer
 			err := Run(t.Context(), resyncArgs(s.configs[0], s.configs[0].VolumeID, s.configs[m].NodeID), &out, io.Discard)
 			hold.release()
@@ -312,20 +349,21 @@ func TestReplicaResyncThreeDaemons(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.resynced(m, writer, out.Bytes())
+			s.resynced(m, writer, out.Bytes(), end)
 			s.restartedAfter(m, writer, opts)
 		})
 	}
 }
 
 // resynced follows the order that the command printed to its end.
-func (s *catchUpCluster) resynced(m, writer int, printed []byte) {
+func (s *catchUpCluster) resynced(m, writer int, printed []byte, end *copyHold) {
 	s.t.Helper()
 	var order admin.ReplicaResync
 	if err := json.Unmarshal(printed, &order); err != nil || order.Replica != s.configs[m].NodeID || order.Already {
 		s.t.Fatalf("%s, %v", printed, err)
 	}
 	s.await("the installed checkpoint", func() bool { return s.installed(m) == order.Checkpoint })
+	end.release()
 	s.await("the end of the order", func() bool { return s.policyFor(m).Policy == record.PolicyIncremental })
 	if p := s.policyFor(m); p.Serial != order.PolicySerial+1 || p.Reason != record.PolicyReasonResyncComplete {
 		s.t.Fatalf("the order %+v ended by %+v", order, p)

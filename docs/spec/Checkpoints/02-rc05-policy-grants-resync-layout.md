@@ -185,9 +185,26 @@ make it. A request begins no read after 5 s in the daemon; then the answer is
 `BUSY`. The holder keeps the manifest and the tables of the last two checkpoints
 asked for, and drops them after 5 minutes without a request, or 50 if a table is
 not finished, unless it is that of a baseline that names claim artifacts. A checkpoint takes over what was read of the artifacts that the
-kept ones name too. D must be the checkpoint that
-`CURRENT` or the root pointer names when its transfer begins; later the pointer
-may move on. One request at a time reads the disk.
+kept ones name too. One request at a time reads the disk.
+
+D must be the checkpoint that `CURRENT` or the root pointer names when its
+transfer begins; later the pointer may move on. With a resync on request
+(`RoleConfig.Resync`) A also serves each D that the newest policy of a replica
+of the installed authority asks for, if that policy is a valid
+`BASELINE_REQUIRED`, and the manifest of that D's predecessor, wherever `CURRENT`
+is. That ends with the policy that completes or supersedes it. A keeps these in
+memory beside the last two, at most one for each other replica, so replicas that
+fetch different ones do not displace each other. A notes them when it reads its
+journal for its own work. A request of a peer never reads the journal, and opens
+one manifest for each of them at most. Until A has read the journal under this
+install, or while it appends a policy, a D that it does not know is `BUSY` and not
+`NOT_HELD`.
+
+Nothing deletes a published checkpoint from the closure store today. **Whoever
+adds that must keep the manifest and the artifacts of every D that an
+outstanding policy names, and the manifest of its predecessor**, until a later
+policy completes or supersedes it. A file that is gone is `NOT_HELD`, and that
+request can then only be superseded.
 
 **Install.** In `INSTALLING`, r (1) copies the verified baseline into fresh empty
 private gated roots, as `apply.Resume` does, (2) for each stream s in the
@@ -306,14 +323,16 @@ override**):
   with the next one). Nothing begins without an operator.
   - *Request* (`CatchUp.RequestResync`, only at A). A names the checkpoint D that `CURRENT`
     names, if it is of the installed authority and reads whole. If the newest policy of r
-    already asks for D, that is the answer and nothing is written. A request for another D that
-    is not complete is superseded: A may not have that D any more, so to wait for it could
-    last for ever. If the present launch of r confirmed every foreign stream of D up to its
+    already asks for D, that is the answer and nothing is written. If `CURRENT` moves while A
+    reads D, A begins again with the new one, five times at most. A request for another D that
+    is not complete is superseded: a file of that D may be damaged or gone, so to wait for it
+    could last for ever. If the present launch of r confirmed every foreign stream of D up to its
     cut, the request is refused; if A knows less than that, it is taken. A frame that r
     confirmed and that A has with other bytes refuses it.
   - *Append.* A writes under the lock of its own stream, and asks there once more whether the
     install of the authority still stands and is open. A disk without room refuses.
-  - *Install.* r works beside its steps. After a failure it waits a minute. First it finishes an
+  - *Install.* r works beside its steps. After a failure it waits a minute, but
+    2 seconds if it had no connection to A or lost it. While A answers `BUSY` it asks on. First it finishes an
     install that ended between its first changed copy and the root pointer
     (`Receiver.FinishResync`): the gated copies take no frame, so no later policy may leave
     them. It takes the stage that the newest anchor names, under the policy of its `INTENT`,

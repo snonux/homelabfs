@@ -231,8 +231,8 @@ func TestResyncAndRunsExcludeEachOther(t *testing.T) {
 func TestAFailedRunPauses(t *testing.T) {
 	t.Parallel()
 	var f resyncFollow
-	if f.wait() != policyRecheck {
-		t.Fatal(f.wait())
+	if f.wait(false) != policyRecheck || f.wait(true) != awayRecheck {
+		t.Fatal(f.wait(false), f.wait(true))
 	}
 	w := newResyncWorld(t, 6232).opened()
 	svc := w.svc[roleB]

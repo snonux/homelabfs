@@ -37,8 +37,8 @@ type resyncAsk struct {
 // OPERATOR to A's stream; the replica reads that in its copy.
 //
 // A replica that has confirmed all that the checkpoint covers needs none, and is refused. An
-// earlier request for another checkpoint that is not complete is superseded: A may not have that
-// checkpoint any more, so a wait for it might never end. Nothing is written on A's own account.
+// earlier request for another checkpoint that is not complete is superseded: a file of that one may
+// be damaged or gone, so a wait for it might never end. Nothing is written on A's own account.
 func (c *CatchUp) RequestResync(ctx context.Context, volume, replica record.UUID) (ResyncRequested, error) {
 	if err := ctxlock.Lock(ctx, &c.asking); err != nil {
 		return ResyncRequested{}, err
@@ -48,6 +48,17 @@ func (c *CatchUp) RequestResync(ctx context.Context, volume, replica record.UUID
 	if err != nil {
 		return ResyncRequested{}, err
 	}
+	var got ResyncRequested
+	for range requestTries {
+		if got, err = c.requestCurrent(ctx, q); !errors.Is(err, errCurrentMoved) {
+			break
+		}
+	}
+	return got, err
+}
+
+// requestCurrent is one try of RequestResync, for the checkpoint that CURRENT names now.
+func (c *CatchUp) requestCurrent(ctx context.Context, q resyncAsk) (ResyncRequested, error) {
 	at, ok, err := closurestore.ReadCurrentManifest(ctx, c.journals.backend, q.a.Cluster, q.a.Closure)
 	if err != nil {
 		return ResyncRequested{}, fmt.Errorf("normalnode: this node's published checkpoint: %w", err)
@@ -71,10 +82,16 @@ func (c *CatchUp) RequestResync(ctx context.Context, volume, replica record.UUID
 		return ResyncRequested{}, fmt.Errorf("normalnode: checkpoint %x does not read whole: %w", at.Digest[:8], err)
 	}
 	if h == nil || h.Checkpoint() != at.Digest {
-		return ResyncRequested{}, fmt.Errorf("normalnode: another checkpoint was published meanwhile; ask again: %w", fsapi.Unavailable)
+		return ResyncRequested{}, errCurrentMoved
 	}
 	return c.appendRequest(ctx, q, at)
 }
+
+// requestTries is how often RequestResync begins again because the producer published another
+// checkpoint while it read the one before.
+const requestTries = 5
+
+var errCurrentMoved = fmt.Errorf("normalnode: other checkpoints were published while this node read %d of them; ask again: %w", requestTries, fsapi.Unavailable)
 
 // resyncAsk checks what needs no disk.
 func (c *CatchUp) resyncAsk(volume, replica record.UUID) (resyncAsk, error) {
@@ -126,6 +143,7 @@ func (c *CatchUp) newestAtALocked(ctx context.Context, q resyncAsk) (policyAt, e
 	if err != nil {
 		return policyAt{}, err
 	}
+	c.follow.requested.note(q.generation, requestsOf(latest, q.a, q.hash))
 	at, ok := latest[q.replica]
 	if !ok {
 		return policyAt{}, nil
@@ -220,6 +238,7 @@ func (c *CatchUp) appendPolicy(ctx context.Context, q resyncAsk, next func(polic
 		if !c.roles.room.spares(ctx, len(raw)) {
 			return fmt.Errorf("%w: the policy of a resync waits for room: %w", ErrWriteFloor, fsapi.NoSpace)
 		}
+		c.follow.requested.behind()
 		// Not cut by ctx: an append that ends in the middle closes the stream until a restart.
 		_, err = own.Append(context.WithoutCancel(ctx), raw)
 		c.follow.idle.Store(0)

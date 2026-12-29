@@ -20,13 +20,17 @@ import (
 // Everything runs beside the steps (resync_run.go), one run at a time.
 
 // resyncFollow is what those runs keep from one to the next. A run ends before the next one
-// begins, also over the end of a round, so all but idle needs no lock.
+// begins, also over the end of a round, so the plain fields need no lock.
 type resyncFollow struct {
 	generation uint64        // the round that until belongs to
 	until      time.Time     // nothing is tried again before, since the last run failed
 	pause      time.Duration // zero is policyRecheck; only tests set it
 	retired    bool          // RetireResync ended well since the last install of this lifetime
 
+	// away: the last fetch from A got no answer, since no connection to it runs yet or it ended.
+	away atomic.Bool
+	// requested is for A's holder (stage_requested.go).
+	requested requestedStages
 	// idle is the round in which A found no request outstanding (completeResyncs). A request
 	// comes from another goroutine and resets it.
 	idle atomic.Uint64
@@ -94,17 +98,25 @@ func (c *CatchUp) followResync(ctx context.Context, r *catchUpRound, a record.No
 	c.runResync(ctx, r, func(ctx context.Context) error {
 		err := part(ctx, r, a, hash)
 		if err != nil && ctx.Err() == nil && !errors.Is(err, receiver.ErrNotPermitted) {
-			f.until = time.Now().Add(f.wait())
+			f.until = time.Now().Add(f.wait(errors.Is(err, receiver.ErrNoHolder) && f.away.Load()))
 		}
 		return err
 	})
 }
 
-func (f *resyncFollow) wait() time.Duration {
+// awayRecheck is for how long a replica does not try again when it could not ask A at all. That is
+// no fault of a checkpoint and a try costs little (installRequested).
+const awayRecheck = 2 * time.Second
+
+func (f *resyncFollow) wait(away bool) time.Duration {
+	pause := policyRecheck
 	if f.pause != 0 {
-		return f.pause
+		pause = f.pause
 	}
-	return policyRecheck
+	if away {
+		pause = min(pause, awayRecheck)
+	}
+	return pause
 }
 
 // fetchRequested is the part of a replica. First it ends an install that was cut off behind its
@@ -118,6 +130,9 @@ func (c *CatchUp) fetchRequested(ctx context.Context, r *catchUpRound, a record.
 	installed, err := c.installRequested(ctx, r, a, hash)
 	if installed {
 		unfinished = nil
+	}
+	if unfinished != nil {
+		c.follow.away.Store(false) // that try was expensive
 	}
 	if finished || installed {
 		c.follow.retired = false
@@ -141,6 +156,10 @@ func (c *CatchUp) installRequested(ctx context.Context, r *catchUpRound, a recor
 	d := *at.p.Checkpoint
 	got, installed, err := r.receiver.InstalledWithin(ctx, receiver.InstalledRecheck)
 	if err != nil || installed && got == d {
+		return false, err
+	}
+	// installFrom begins with a read of all that is installed here, for nothing if A is away.
+	if err := c.reachHolder(ctx, a); err != nil {
 		return false, err
 	}
 	if err := c.installFrom(ctx, r, a, at.raw, d); err != nil {

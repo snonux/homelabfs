@@ -46,8 +46,12 @@ func (c *CatchUp) outstanding(ctx context.Context, r *catchUpRound, a record.Nor
 	defer c.resync.mu.Unlock()
 	latest, err := c.resync.policies.read(ctx, r.own.OriginSource)
 	if err != nil {
+		if ctx.Err() == nil {
+			c.follow.requested.note(r.generation, nil)
+		}
 		return nil, []error{err}
 	}
+	c.follow.requested.note(r.generation, requestsOf(latest, a, hash))
 	for _, replica := range a.Volumes[0].Replicas {
 		at, ok := latest[replica]
 		if !ok {
