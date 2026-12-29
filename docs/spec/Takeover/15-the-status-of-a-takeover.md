@@ -148,7 +148,7 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `OWN_LAUNCH_OVER`, `OTHER_LAUNCH_OVER`, `WAITING(partner-unavailable)` | B was restarted, so its RAM is gone; or the other node has no session that is ready. A node without an authority has none with anybody, so there it is no block but `WHETHER_THE_OTHER_NODE_RUNS` in `not_known` |
 | `SNAPSHOT_HOLDER`, `MOUNTED_FRONT_END` | this node has the snapshot barrier or the lab's NFS export |
 | `DISK_HANGS` | the disk of this node did not return in the time of this plan, or of an earlier one that still waits: `reason` says since when. No other look begins before it returns |
-| `TRANSACTION`, `WAITING(discovery)`, `NEEDS_OPERATOR(no-selected-slot)`, `NEEDS_OPERATOR(no-last-frame)`, `TOO_MANY_SLOTS` | from the frames here: one of a transaction; one that is missing, damaged, in doubt **or not read in the time**, as `D1` would wait for it too; no selected slot; no frame in any journal of this node itself, which `C2` could name; more than 4,096 slots after the last checkpoint here that can be used, or from slot 1 |
+| `TRANSACTION`, `WAITING(discovery)`, `NEEDS_OPERATOR(no-selected-slot)`, `NEEDS_OPERATOR(no-last-frame)`, `NEEDS_OPERATOR(replica-lost)`, `TOO_MANY_SLOTS` | from the disk here: a frame of a transaction; one that is missing, damaged, in doubt **or not read in the time**, as `D1` would wait for it too; no selected slot; no frame in any journal of this node itself, which `C2` could name; [the trace of a loss](18-building-the-controller.md#a-node-that-opened-no-journal); more than 4,096 slots after the last checkpoint here that can be used, or from slot 1 |
 | `REFUSED(all_origin_nameless_end)` | the old authority's setting is not this node's, or not known. **Only a checkpoint of A tells it today, and that is on A's disk, so every plan elsewhere has this block** until the authority has the setting (T7) |
 | `ETCD_NO_ANSWER`, `ETCD_DENIED`, `ETCD_UNREADABLE` | then nothing of etcd is known |
 | `POLICY_CHANGED_MEANWHILE` | the policy changed between the first and the last read: make the plan again |
@@ -163,5 +163,5 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 **Open** ([review](../../reviews/REVIEW-ad5-t3.md), its numbers):
 
 - 4, before the key is set on a volume in use: a plan holds the lock of the catch-up round while it reads the checkpoint. An install at that moment waits, and the frames of the peers behind it.
-- 9, before T7: any checkpoint that can be used counts as cover for a trimmed stream, also if its cut does not reach the first frame left.
+- 9: cured 2026-12-29. A checkpoint counts as cover for a trimmed stream only if its cut reaches the first frame left. Else the stream is not known.
 - The memory: cured in [9c](18-building-the-controller.md#9c-what-a-node-says-for-d1-and-d5). A plan verifies the bytes of the baseline in parts and reads its header only.

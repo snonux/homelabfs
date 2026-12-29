@@ -1,12 +1,13 @@
 package normalnode
 
-// Attacks of the review of T9c-2 (docs/reviews/REVIEW-ad5-t18.md, "Part T9c-2"). A test with Shows in its name
-// passes while the finding is there; the cure turns it round.
+// Attacks of the review of T9c-2 (docs/reviews/REVIEW-ad5-t18.md, "Part T9c-2"). Those that showed a finding
+// are turned round: they hold the cure.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -226,9 +228,9 @@ func TestReviewT9c2ALookAgreesWithAnOpen(t *testing.T) {
 }
 
 // The start found that the journals end before the note of the last clean stop: the disk was set back, own journal
-// and copies together, so that no word is left that the copies do not have. It wrote the trace of a loss for good. The look says
-// that everything is known, and no line of the facts names the trace.
-func TestReviewT9c2ShowsADiskThatWasSetBackIsCalledWhole(t *testing.T) {
+// and copies together, so that no word is left that the copies do not have. It wrote the trace of a loss for good. The journals
+// alone say that everything is known; the facts name the trace, as a block.
+func TestReviewT9c2ADiskThatWasSetBackIsNotCalledWhole(t *testing.T) {
 	u := newUnopened(t)
 	u.must(os.RemoveAll(u.at(u.own, 0)))
 	u.must(os.RemoveAll(filepath.Join(u.dir, "replica-v3")))
@@ -238,18 +240,84 @@ func TestReviewT9c2ShowsADiskThatWasSetBackIsCalledWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := u.discovery(); got != "" {
-		t.Fatalf("it is a wait now: %s", got)
+		t.Fatalf("nothing is missing for the look: %s", got)
 	}
-	for _, b := range u.facts(u.n).Blocks {
-		if strings.Contains(b.Reason, "loss") || strings.Contains(b.Reason, receiver.LostRoot) {
-			t.Fatalf("it is named now: %+v", b)
-		}
+	u.disk.writes = nil
+	before := diskFiles(t, u.disk)
+	u.namesTheTrace(true)
+	u.changedNothing(before)
+	// Whatever lies in its place is a trace too; without one there is no block.
+	u.must(os.RemoveAll(filepath.Join(u.dir, receiver.LostRoot)))
+	u.namesTheTrace(false)
+	u.write(filepath.Join(u.dir, receiver.LostRoot), nil)
+	u.namesTheTrace(true)
+}
+
+// namesTheTrace: the facts have the block of a loss, or not.
+func (u *unopened) namesTheTrace(want bool) {
+	u.t.Helper()
+	f := u.facts(u.n)
+	at := slices.IndexFunc(f.Blocks, func(b takeover.Line) bool { return b.Name == BlockLostFrames })
+	if (at >= 0) != want || want && !strings.Contains(f.Blocks[at].Reason, receiver.LostRoot) {
+		u.t.Fatalf("want %v: %+v", want, f.Blocks)
 	}
 }
 
+// An open round names the trace too, and also one that comes while it reads. If the disk does not say whether there is
+// one, that is a wait, and a lack of time is said as that.
+func TestReviewT9c2AnOpenRoundNamesTheTrace(t *testing.T) {
+	w := newTrimWorld(t, 9904)
+	svc, disk := w.svc[roleB], w.disks[roleB]
+	n := &Node{repl: svc.repl}
+	n.catchUp.Store(svc)
+	looks := func(ctx context.Context) planDisk { return n.planDisk(ctx, w.w.authority, record.Hash{}) }
+	if d := looks(t.Context()); d.lost || !d.all() {
+		t.Fatal(d.lost, d.doubt())
+	}
+	asked := 0
+	real := svc.journals.backend
+	svc.journals.backend = tracedDisk{real, func() error {
+		if asked++; asked == 2 {
+			return nil // it is there now
+		}
+		return fs.ErrNotExist
+	}}
+	if d := looks(t.Context()); !d.lost {
+		t.Fatal("the one that came meanwhile is not seen")
+	}
+	svc.journals.backend = tracedDisk{real, func() error { return errors.New("bad sector") }}
+	if d := looks(t.Context()); d.lost || d.all() || !strings.Contains(d.doubt().Error(), "bad sector") || d.onlyLate() {
+		t.Fatal(d.lost, d.doubt())
+	}
+	svc.journals.backend = tracedDisk{real, func() error { return context.DeadlineExceeded }}
+	if d := looks(t.Context()); d.lost || d.all() || !d.onlyLate() {
+		t.Fatal(d.lost, d.doubt())
+	}
+	svc.journals.backend = real
+	if err := receiver.MarkDoubt(t.Context(), disk, "set back"); err != nil {
+		t.Fatal(err)
+	}
+	if d := looks(t.Context()); !d.lost {
+		t.Fatal("no trace")
+	}
+}
+
+// tracedDisk says of the trace of a loss what the test wants.
+type tracedDisk struct {
+	segment.Backend
+	trace func() error
+}
+
+func (d tracedDisk) Stat(ctx context.Context, name string) (vfs.Info, error) {
+	if name == receiver.LostRoot {
+		return vfs.Info{}, d.trace()
+	}
+	return d.Backend.Stat(ctx, name)
+}
+
 // An own journal confirms a frame of a node that is no longer in S. Its copy is not looked at, as at an open, and
-// then the word about it is missing from the streams: a healthy node waits for good. An open is content.
-func TestReviewT9c2ShowsAWordAboutANodeThatLeftIsAWaitForGood(t *testing.T) {
+// neither is the word about it: a healthy node does not wait. An open is content too.
+func TestReviewT9c2AWordAboutANodeThatLeftIsNoWait(t *testing.T) {
 	u := newUnopened(t)
 	a := u.auth
 	a.Admitted = slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == id(4) })
@@ -257,7 +325,7 @@ func TestReviewT9c2ShowsAWordAboutANodeThatLeftIsAWaitForGood(t *testing.T) {
 	a.Volumes[0].Replicas = slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(n record.UUID) bool { return n == id(4) })
 	before, still := u.c.still()
 	var d planDisk
-	if u.c.lookUnopened(t.Context(), a, u.hash(), before, &d); !still || d.all() || !strings.Contains(d.doubt().Error(), "nothing of it is here") {
+	if u.c.lookUnopened(t.Context(), a, u.hash(), before, &d); !still || !d.all() {
 		t.Fatal(still, d.doubt())
 	}
 	u.auth = a
@@ -448,9 +516,9 @@ func TestReviewT9c2AHealthyTrimmedNodeDoesNotWait(t *testing.T) {
 	}
 }
 
-// A checkpoint that says nothing of a stream whose first frames were released: those frames are known from nowhere,
-// and all the same everything counts as read. It is so for an open round too (planDisk.readAll).
-func TestReviewT9c2ShowsAReleasedBeginningThatNoCheckpointCovers(t *testing.T) {
+// A checkpoint that says nothing of a stream whose first frames were released, or that ends before them: those frames are
+// known from nowhere, so the stream counts as not read. It is so for an open round too (planDisk.readAll).
+func TestReviewT9c2AReleasedBeginningThatNoCheckpointCovers(t *testing.T) {
 	w := newTrimWorld(t, 9903)
 	w.finish(w.kind(kindCopy))
 	svc := w.svc[roleB]
@@ -458,8 +526,19 @@ func TestReviewT9c2ShowsAReleasedBeginningThatNoCheckpointCovers(t *testing.T) {
 	d := planDisk{streams: open, unknown: unknown, checkpoint: &planCheckpoint{}}
 	d.readAll(t.Context(), record.Hash{})
 	at := slices.IndexFunc(d.streams, func(s planStream) bool { return s.stream == w.kind(kindCopy) })
-	if !d.all() || d.streams[at].first <= 1 {
-		t.Fatalf("it is a wait now: %v", d.doubt())
+	first1 := d.streams[at].first
+	if !errors.Is(d.streams[at].err, errPlanTrimmed) || first1 <= 1 {
+		t.Fatalf("%+v", d.streams[at])
+	}
+	upTo := func(n uint64) *planCheckpoint {
+		return &planCheckpoint{sources: []record.SourceCut{{Stream: w.kind(kindCopy), Through: n}}}
+	}
+	for n, all := range map[uint64]bool{first1 - 2: false, first1 - 1: true} {
+		open, unknown := svc.planStreams(t.Context(), w.w.authority)
+		d := planDisk{streams: open, unknown: unknown, checkpoint: upTo(n)}
+		if d.readAll(t.Context(), record.Hash{}); d.all() != all {
+			t.Fatalf("up to %d, the first frame is %d: %v", n, first1, d.doubt())
+		}
 	}
 	for _, s := range w.svc {
 		if err := s.Close(); err != nil {
@@ -469,8 +548,12 @@ func TestReviewT9c2ShowsAReleasedBeginningThatNoCheckpointCovers(t *testing.T) {
 	svc.repl.auth.Uninstall()
 	c := &CatchUp{self: svc.self, repl: svc.repl, journals: NewSharedJournals(w.disks[roleB].Simulator, trimLimits)}
 	d = planDisk{checkpoint: &planCheckpoint{}}
+	if c.lookUnopened(t.Context(), w.w.authority, record.Hash{}, first(c.still()), &d); d.all() || !errors.Is(d.doubt(), errPlanTrimmed) {
+		t.Fatal(d.doubt())
+	}
+	d = planDisk{checkpoint: upTo(first1 - 1)}
 	if c.lookUnopened(t.Context(), w.w.authority, record.Hash{}, first(c.still()), &d); !d.all() {
-		t.Fatalf("the look waits now: %v", d.doubt())
+		t.Fatal(d.doubt())
 	}
 }
 
