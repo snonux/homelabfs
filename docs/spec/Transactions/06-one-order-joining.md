@@ -226,7 +226,7 @@ owner's delegation, and the owner may override.
      writes frames of a chain to this node's disk without an install must drop that pass.
      *S1, cured (4d-6, second step):* a stop ends the look. The daemon installs with
      `InstallAuthorityWithin(ctx)`, and the context goes on into the install's own look, up to its
-     lock. A stop is no finding, no fault in the log and no reason that holds the node.
+     lock. A stop is no finding, no fault in the log, no reason that holds the node, and fails no start.
      *U1, cured (4d-6, second step):* a file that does not decode is no refusal, for a power cut
      leaves such a file on a healthy node; the look passes and says how many there are and names the
      first (`Node.LookGap`, in the daemon's log as `phase slots`). What the disk fails to read is
@@ -239,7 +239,7 @@ owner's delegation, and the owner may override.
      Now the successor also has the same recovery generation and admitted nodes, each volume with
      the same generation and replicas, every fence of before, and A on the same node, in any launch.
      A volume's configuration may be another: each reservation at the coordination service gives a
-     new one. Default taken for the epoch: later, and at most one after the highest of the
+     new one. Default taken for the epoch: every volume in the one after the highest of the
      closure, which is what the first reservation gives. If that one went to an attempt that
      failed, the command refuses; whoever builds the successor for the operator decides that.
      *R2, cured (4d-6, second step):* a power cut between the two renames left the old file and the

@@ -31,8 +31,12 @@ func replaceable(t *testing.T) (name string, old record.NormalAuthority, hash re
 	next.RegistryRevision++
 	next.ManifestVersion++
 	next.Volumes = slices.Clone(old.Volumes)
+	highest := uint64(0)
+	for _, v := range old.Volumes {
+		highest = max(highest, v.Epoch)
+	}
 	for i := range next.Volumes {
-		next.Volumes[i].Epoch++
+		next.Volumes[i].Epoch = highest + 1
 	}
 	other := slices.IndexFunc(old.Admitted, func(n record.UUID) bool { return n != old.Sequencer.Node && n != old.OwnerPartner.Node })
 	if other < 0 {

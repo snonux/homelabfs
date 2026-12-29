@@ -192,7 +192,9 @@ func TestAStopEndsTheLookOfAnInstall(t *testing.T) {
 			var ok bool
 			var err error
 			if start {
-				err = n.installAtStart(ctx, c.authority.Cluster)
+				if err = n.installAtStart(ctx, c.authority.Cluster); err != nil {
+					t.Fatalf("a stop fails the start: %v", err)
+				}
 			} else if ok, err = n.InstallAuthorityWithin(ctx); !errors.Is(err, context.Canceled) {
 				t.Fatalf("stopped at %d: %v", at, err)
 			}

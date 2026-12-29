@@ -354,9 +354,9 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
 	case n.takeover != nil:
-		if held, err := n.installOrHold(ctx, authority); !held {
+		if held, err := n.installOrHold(ctx, authority); !held && ctx.Err() == nil {
 			return err
-		}
+		} // a stop fails no start: the caller sees it at ctx
 		return nil // the node runs on without it (Held)
 	case n.refuseStoppedGates(ctx, authority) != nil, n.refuseEarlierData(ctx, authority) != nil:
 		return nil // unready, serves nothing; InstallAuthority reports why
@@ -365,7 +365,7 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 	}
 	// The install looks at the disk once more. What only that look meets, a read error,
 	// holds the node back as the first look does.
-	if err := n.repl.install(ctx, authority); !errors.Is(err, ErrEarlierData) && !errors.Is(err, ErrStoppedGates) {
+	if err := n.repl.install(ctx, authority); ctx.Err() == nil && !errors.Is(err, ErrEarlierData) && !errors.Is(err, ErrStoppedGates) {
 		return err
 	}
 	return nil
