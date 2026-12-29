@@ -303,18 +303,15 @@ recorded one is at rest with its authority and journals. It deletes nothing. A p
 - **The likeliest failure needs a person:** if A and C lose each other, C stops serving for good. L10 does not unmount from
   a daemon that does not serve, so the mount and all three daemons stay.
 
-**Tried in VMs** (2026-12-29, `tools/cloud/three-nodes.sh`, `TestLabSmokeThreeVMs`), with an empty etcd without a policy: `create` as a
-whole step in about 70 s; L01 with only `replicas-ready` open; the probe's L02 to L05 and then L07 and L08 as [above](#how-the-adapter-asks); a clean
+**Tried in VMs** (2026-12-29, `tools/cloud/three-nodes.sh`, `TestLabSmokeThreeVMs`), with 512 KiB and an empty etcd without a policy: `create` as a
+whole step in about 70 s; L01 with only `replicas-ready` open; the probe's L02 to L06 and then L07 and L08 as [above](#how-the-adapter-asks), at slot 102; a clean
 L10, which keeps the volume; and the preservation, after which no daemon runs. There the steps between L01 and L10 are not whole ones, for the reasons below.
 
 ### What A6 still needs
 
-- **L06 does not fit.** L02 to L05 make 25 changes, 26 with the rename that a kernel
-  client makes of a removed open file. They take about 26 KiB of the volume, names and records
-  included, 8 KiB of it content. L06 removes files
-  whose space stays taken: SQLite's two `-shm` files alone have 32 KiB each, and the volume
-  has 64 KiB. By its system calls L06 also needs more than the 37 changes that are left. L09 comes after it.
-  L07 always demands the records of L06; only the trials in VMs leave them out.
+- **Not missing any more: room for L06**, with `max_bytes` 524288. On a kernel mount L02 to L05 make 26 changes and L06 makes 75 (SQLite 3.34.1); space of removed
+  files stays taken, such as SQLite's two `-shm` files of 32 KiB. With 65536 there are 63 changes, so L06 fails, and L07, which demands its record, never runs.
+  L09, which comes later, makes some 25.
 - **A replay of the replicated volume's journal** for L02 to L06: today's reads only a volume without replicas, so these steps fail
   on a volume of three nodes, although their probes pass.
 - `replicas-ready` in L01 and `bounded-lag` in L09.

@@ -60,7 +60,8 @@ on when C comes back. The call that was under way gets `NFS3ERR_IO` all the same
 The key `all_origin_nfs_lab_large`, off by default, on all three nodes or on none, gives the
 volume 512 KiB instead of 64 and room for 255 changes instead of 63. It needs
 `all_origin_nfs_lab_mount` and excludes the restart of C, the snapshot checkpoints and the
-takeover, whose own bounds nobody has compared with it. `authority-first` refuses nodes of which only some have it; so
+takeover. The restart was never tested with it, and it does not fit: the messages of C's return list every write in at most 64 KiB,
+which holds little more than 64. The bounds of the other two nobody has compared with it. `authority-first` refuses nodes of which only some have it; so
 the file of `authority-first-identity` has a field for it, and all three files must come from
 one version of the program. Nobody compares the key again later, for instance in `authority-install`. If the nodes then differ, the
 smaller limit of A and C ends the writes with `NFS3ERR_NOSPC`, and a node without the key refuses to inspect
