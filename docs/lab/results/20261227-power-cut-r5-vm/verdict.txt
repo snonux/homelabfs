@@ -1,0 +1,21 @@
+PASS runs
+  power-cut-20261227-r5: no round, FreeBSD binary fbfdfa0b82cb
+  power-cut-20261227-r5: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r5: its state says that the window began, and no end: it runs yet, or its driver was killed
+  nothing else was read: every run that began has to be given, also one that ended early
+INCONCLUSIVE start-4
+  a cut in the removal of an old workspace
+  round 1 fell in the removal, held when 0 of 165 groups of objects are gone, without a quota
+  round 2 does not count: LAST names the new workspace all the same (it fell behind a start at the quota (refused): the daemon did not start: exit status 1: 2026/12/27 13:01:39 fsservice: start: disk reserve 30879856 bytes, 11769610240 are free, 11738730384 are left to grow; 2026/12/27 13:01:40 INFO a workspace of )
+  round 3 fell in the removal, held when 27 of 165 groups of objects are gone, without a quota
+  round 4 fell behind a start at the quota (refused): the daemon did not start: exit status 1: homelabfs: recover genesis into retained workspace /pc-power-cut-20261227-r5/starts/c4/v/volume/workspaces/80823793-24a3-4c10-bfff-d596d7a00075: IO: index comm
+  3 rounds count, 8 needed
+  a removal that began without its rename, which the quota refused: 0 rounds, 1 needed
+  a replay at the quota whose daemon served: 0 rounds, 1 needed
+  removal at the quota: 0 rounds, 2 needed
+  replay at the quota: 1 rounds, 2 needed
+  without a quota: 2 rounds, 4 needed
+INCONCLUSIVE start cases 4
+  power-cut-20261227-r5: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261227-r5: its state says that the window began, and no end: it runs yet, or its driver was killed
+  start-4 is INCONCLUSIVE

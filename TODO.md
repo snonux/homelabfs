@@ -119,19 +119,12 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ## 2. One server: features that are built and wait for their last proof
 
-### 6m5: Start of a volume with data is slow
-
-[notes](docs/todo-notes/6m5.md)
-
-- State: Fixed on `main` (3,500 files: 16.5 s to 3.8 s).
-- Next: D2 and D3: real power cuts at a start, stop and removal, on ZFS. Branch `power-cut-start-zfs` (`563911aa`) is unfinished: a test of the shell path, the run sheet, the whole `internal/powercut` run, review; then the run in a FreeBSD VM.
-
 ### 7m5: Before `remove_old_workspaces` may be set
 
 **lab** · [notes](docs/todo-notes/7m5.md)
 
-- State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged.
-- Next: D2 of `6m5`, then E6 on the real host. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
+- State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged. The power cuts on ZFS (D2 of `6m5`) passed in VMs on 2026-12-29.
+- Next: E6 on the real host (f3: time on its disk, on a pool that others use, under a snapshot job). Small, later: bind the admin socket before a start makes its workspace, so that a full `control_dir` cannot stop the removal half way. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
 
 ### 8m5: Before `nfs_restart_after_kill` may be set
 
@@ -144,8 +137,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/rc5.md)
 
-- State: Conditions 1 and 2 of five are met; the key stays off.
-- Next: D3 of `6m5`. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+- State: Conditions 1 and 2 of five are met, and D3 of `6m5` (cuts in the first starts with trim) in a VM on 2026-12-27; the key stays off.
+- Next: In the cloud: `noteSeal` can name too high a slot for a SEAL before the mark (examine, test, cure); `TestLoopCutTrimmed` no longer gets its cuts into a start. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
 
 ### cl5: Repair tool `journal-repair-tail`
 
@@ -394,3 +387,5 @@ None of them blocks M1. Do not wait for an answer; take the default.
 ## Done
 
 766 tasks were finished before 2026-12-27; the Git history and `docs/` have their results.
+
+- `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.

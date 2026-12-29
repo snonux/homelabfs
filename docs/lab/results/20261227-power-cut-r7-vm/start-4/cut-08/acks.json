@@ -1,0 +1,48 @@
+{
+ "count": {
+  "control.0": 50
+ },
+ "held_ms": {
+  "old": 211
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {},
+ "synced_through": {},
+ "daemon": {
+  "old": "starts"
+ },
+ "seen": [
+  {
+   "at_ms": 1798380403737,
+   "what": "found",
+   "of": "{\"last\":\"7c43ac1c-dbf2-4d75-a808-053e712afcf5\",\"reuse\":\"\",\"first\":1,\"spaces\":[{\"id\":\"4fde5819-49f0-47d6-af86-6ae37a48b11c\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1800866},{\"id\":\"7c43ac1c-dbf2-4d75-a808-053e712afcf5\",\"marker\":\"STOPPED\",\"number\":22,\"progress\":true,\"files\":604,\"bytes\":6314872},{\"id\":\"e4ed25a8-a24e-458d-9cc1-380a6bb0afe7\",\"marker\":\"\",\"number\":0,\"progress\":true,\"files\":604,\"bytes\":1810817}]}"
+  },
+  {
+   "at_ms": 1798380411289,
+   "what": "starting",
+   "of": "96900fdc-201f-4547-8cd9-7fbda1c579e1"
+  },
+  {
+   "at_ms": 1798380430402,
+   "what": "held",
+   "of": "the end of the replay"
+  },
+  {
+   "at_ms": 1798380431433,
+   "what": "quota",
+   "of": "1048576 bytes above what is used"
+  },
+  {
+   "at_ms": 1798380558065,
+   "what": "refused",
+   "of": "the daemon did not start: exit status 1: homelabfs: recover genesis into retained workspace /pc-power-cut-20261227-r7/starts/c4/v/volume/workspaces/96900fdc-201f-4547-8cd9-7fbda1c579e1: apply source sequence 9370: write /pc-power-cut-20261227-r7/starts/c4/v/volume/workspaces/96900fdc-201f-4547-8cd9-7fbda1c579e1/data/index.db: disc quota exceeded"
+  }
+ ],
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798380558335,
+ "errors": null
+}

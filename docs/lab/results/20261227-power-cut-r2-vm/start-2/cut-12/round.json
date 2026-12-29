@@ -1,0 +1,161 @@
+{
+ "run": "power-cut-20261227-r2",
+ "number": 12,
+ "jobs": [
+  {
+   "name": "old",
+   "case": "start-2",
+   "kind": "old-workspaces",
+   "dir": "/pc-power-cut-20261227-r2/starts/c2/v",
+   "seed": 73300467616507,
+   "reuse": false,
+   "trim": false,
+   "segment_bytes": 0,
+   "interval_bytes": 0,
+   "point": "start.served",
+   "left": false,
+   "resume": false,
+   "logged": 0,
+   "fill": false,
+   "pads": false,
+   "filler": 0,
+   "restart": false,
+   "kept_index": false,
+   "frame_bytes": 0,
+   "streams": 0,
+   "no_sync": false,
+   "min_acks": 0,
+   "start": {
+    "case": 2,
+    "past": [
+     {
+      "mode": "base",
+      "n": 600
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "make",
+      "n": 0
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "change",
+      "n": 27
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "make",
+      "n": 55
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "change",
+      "n": 12
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "make",
+      "n": 51
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "make",
+      "n": 41
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "change",
+      "n": 87
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "make",
+      "n": 17
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "change",
+      "n": 54
+     },
+     {
+      "mode": "change",
+      "n": 4
+     },
+     {
+      "mode": "make",
+      "n": 3
+     },
+     {
+      "mode": "change",
+      "n": 4
+     }
+    ],
+    "mode": "change",
+    "pause_ms": 0,
+    "after_ms": 6363,
+    "part": 0,
+    "quota": "",
+    "slack": 0
+   }
+  },
+  {
+   "name": "control",
+   "case": "control",
+   "kind": "frames",
+   "dir": "/pc-power-cut-20261227-r2/frames/s2-12-control",
+   "seed": 146975596427176,
+   "reuse": false,
+   "trim": false,
+   "segment_bytes": 0,
+   "interval_bytes": 0,
+   "point": "",
+   "left": false,
+   "resume": false,
+   "logged": 0,
+   "fill": false,
+   "pads": false,
+   "filler": 0,
+   "restart": false,
+   "kept_index": false,
+   "frame_bytes": 4096,
+   "streams": 1,
+   "no_sync": true,
+   "min_acks": 20
+  }
+ ]
+}
