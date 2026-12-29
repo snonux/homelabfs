@@ -132,7 +132,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
 - K3 is measured too: [a start with the longest history](docs/spec/Durability/06-old-workspaces.md#how-long-a-start-takes) takes 6 to 16 s on Linux, of the 120 s.
-- Next: K1, a pod with a probe on k3s in VMs. Then K5, the real host, with its own `start_ms`, and some K2 runs with the build that gets the key.
+- K1 passed in VMs with k3s: [a pod with a liveness probe](docs/lab/results/20261229-csi-probe/about.txt) through a short and a long gap.
+- Next: K5, the real host, with its own `start_ms`, and some K2 runs with the build that gets the key.
 
 ### rc5: Trim: give back the space of the journal
 

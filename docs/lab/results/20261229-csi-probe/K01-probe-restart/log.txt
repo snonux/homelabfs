@@ -1,0 +1,32 @@
+22:35:33 nfs_restart_after_kill is on for rwo-a at csi-h1, taken over by SIGHUP
+22:35:34 seen: kernel.hung_task_panic is 0 (0)
+22:35:34 seen: the kernel tells of tasks that wait too long (after 120 s, 10 times)
+22:35:55 seen: the mount is hard, with the options of the driver (10.77.0.21:/ /var/lib/kubelet/plugins/kubernetes.io/csi/csi.homelabfs.buetow.org/378ce06131ab9060faccef2d683b364677dd049cb507bccc1d90d534df0dd068/globalmount nfs rw,nosuid,nodev,relatime,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=20490,timeo=600,retrans=2,sec=sys,mountaddr=10.77.0.21,mountvers=3,mountport=20490,mountproto=tcp,lookupcache=pos,local_lock=all,addr=10.77.0.21 0 0)
+22:35:58 seen: at first: no write failed (17 confirmed)
+22:36:00 seen: at first: the container was started 1 times (1)
+22:36:04 seen: no probe has failed ({'Pulled': 1, 'Created': 1, 'Started': 1})
+22:36:35 seen: the supervisor started the daemon again by itself, once, and did not refuse (['ending', 'starting', 'starting', 'serving'] [])
+22:36:35 seen: it is a new daemon
+22:36:35 22 s from the kill until it served
+22:37:36 kubelet: {'Pulled': 1, 'Created': 1, 'Started': 1, 'Unhealthy': 1}, the container was started again 0 times
+22:37:39 probes that met the gap: [(0, None)], in seconds after the kill
+22:37:39 seen: probes were good after the gap (10)
+22:37:44 seen: over the kill: no write failed (177 confirmed)
+22:37:47 seen: over the kill: the container was started 1 times (1)
+22:37:49 seen: the pod has confirmed lines and no failed one (184)
+22:37:55 seen: 7a9ca19e-b5ac-44a8-a160-60736fe3fdfb.log can be read
+22:37:55 seen: every confirmed line is in the file once (184 lines)
+22:37:55 seen: it is the same pod
+22:38:02 seen: over the kill: the same stage, publications and mounts (s=7 g=[7] 2 mounts)
+22:38:02 seen: it served on, with no other start (['ending', 'starting', 'starting', 'serving'], started {2126})
+22:38:11 the pod ended by itself after 9 s, without force
+22:38:16 seen: afterwards: no mount of rwo-a at csi-w1
+22:38:30 seen: no program waits in the kernel
+22:38:32 seen: the worker did not boot
+22:38:37 seen: the kernel log of the case has no fault (5 lines)
+22:38:37 the kernel told of waiting tasks: none
+22:39:00 nfs_restart_after_kill is off for rwo-a at csi-h1, taken over by SIGHUP
+22:39:28 seen: afterwards nothing is left
+22:39:28 seen: every claim of rwo-a was free before the next (3 revisions)
+22:39:28 seen: every claim of rwo-b was free before the next (1 revisions)
+22:39:28 PASS K01-probe-restart

@@ -1,0 +1,41 @@
+A pod with a liveness probe while the daemon is killed, in throwaway VMs
+
+VMs in a cloud container, not the lab. 2026-12-29, task 8m5, K1 of
+docs/reviews/20261226-mc5-pair-evidence.md (M7 of docs/lab/Guest-gate-run.md). Cases
+K01-probe-restart and K01-probe-gap of docs/design/Canary-plan/10-csi-cases.md, with
+nfs_restart_after_kill on for them only; it stays off by default. Two FreeBSD hosts and two
+Rocky 9 workers with k3s, SELinux enforcing, emulated without KVM: no time here counts for a
+real host.
+
+result.txt has the versions. NAME/log.txt has every look with what was seen, NAME/kernel.txt
+the worker's whole kernel log of the case. The addresses are the VMs' own.
+
+What it shows
+- Short gap: the supervisor started the daemon again by itself. It served 22 s after the kill
+  here (7 and 9 s in two runs before, with less history). One probe failed, kubelet left the
+  container alone, no write failed, and each confirmed line is in the file once.
+- Long gap: nobody answered for 159 s, because the new daemon was held with SIGSTOP. The
+  supervisor ended it and refused, and the volume answered I/O errors. Only then kubelet ended
+  the container.
+- While the volume answers I/O errors, kubelet cannot start the container again: the runtime
+  looks at the mount first ("failed to stat ... input/output error"). kubelet tries on, with
+  longer and longer waits, up to 5 minutes.
+- After SIGHUP the same pod was well again by itself, on the same mount and stage. All 53
+  lines that were confirmed before the kill are there. It then ended in 9 s, without force,
+  and left no mount, no claim and no waiting program.
+- The kernel log of both gaps has no fault and names no waiting task. hung_task_panic is 0.
+
+A probe can fail late. Its limit was 10 s, but kubelet reported the first failure 133 s after
+the kill. The probe was a shell that started dd; dd waited in the kernel. Likely the runtime
+waits for the output of dd after it has killed the shell. That is a guess, not looked into.
+
+What it does not show
+- The 190 s of the sheet: the daemon was held before it was ready, so its end came after
+  about 155 s.
+- A probe with other limits, a probe over the network, or a pod with several containers.
+- The kernel settings of a real node (K4) and a real host (K5). They stay open in 8m5.
+
+Runs before this one, on the same VMs, stopped at mistakes of the cases: the supervisor says
+"starting" twice for one restart; a container was expected to start while its volume answers
+I/O errors; "input/output error" in small letters was not known. In all of them the daemon,
+the volume and the pod did what is written above.

@@ -97,7 +97,7 @@ restart the supervisor by itself (`Restart=no`); that would be this loop again.
 **Off by default,** key [`nfs_restart_after_kill`](Configuration.md#nfs-csi) (task `mc5`,
 `supervise_restart.go`). **Leave it off.** The [steps on Rocky](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill)
 passed on [a local pair of VMs](../lab/results/20261226-restart-pair-r2/README.md), not on the lab. Before it may be set (task `8m5`, [K1 to K5](../reviews/20261226-mc5-pair-evidence.md)):
-a pod with a probe on the mount; kills that hit a call the server is working on ([passed on emulated pairs](../lab/results/20261229-restart-pair-k2/README.md) for the build of 2026-12-27, some runs are due with the final one); for each volume, a start with its whole history (`start_ms` in the log) well below
+a pod with a probe on the mount ([passed in VMs with k3s](../lab/results/20261229-csi-probe/about.txt)); kills that hit a call the server is working on ([passed on emulated pairs](../lab/results/20261229-restart-pair-k2/README.md) for the build of 2026-12-27, some runs are due with the final one); for each volume, a start with its whole history (`start_ms` in the log) well below
 120 s; the client node's `kernel.hung_task_panic` is 0; on the host, a jail that sees its pool, the alarm, and one kill that a restart followed. With it, the supervisor
 starts a daemon again by itself, **once**, if a SIGKILL from outside ended it and nothing speaks
 against it. The guest's calls wait meanwhile and get no `NFS3ERR_IO`. The log has one line for each
@@ -133,6 +133,8 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
   supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written,
   **so an old one stays:** if the key is switched on again later with a new supervisor, an old `refused`
   stops its first start until SIGHUP. A refusal that cannot be written is tried again every second.
+- **A pod with a liveness probe on the volume:** after a short gap kubelet leaves it alone. If nobody answers for long, kubelet ends the container, and while the export answers IO it
+  cannot start another ("failed to stat": the runtime looks at the mount first). After SIGHUP the same pod comes back by itself, after kubelet's own waiting time of up to 5 minutes. A probe that waits for the volume can take much longer than its `timeoutSeconds` to fail ([seen](../lab/results/20261229-csi-probe/about.txt)).
 - **An alarm,** also if the restart worked: [`HomelabFSDaemonKilled`](#alarms), if `--textfile` is on. It ends
   with that SIGHUP too. `killed.json` keeps it for a new supervisor (`restarted`, or `spent` in a refusal).
 - **If the disk of the daemon's program hangs** during the restart, the supervisor waits 10 s for each look
