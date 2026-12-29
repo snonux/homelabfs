@@ -208,3 +208,52 @@ Independent safety review of the commits of T9c and T9d up to a665fc46 against `
 | The client taken out, leaks, a second controller | Taken out only between two calls. A caller that leaves beside each of three looks that hang ends nothing, and the next `Run` comes to `D5`. No goroutine stays but the one at the disk. A second `Controller` over the same `Rights` is refused; over a second `Rights` it is not, so **9e** has to call `takeoverRights` once |
 
 Ran: the eight tests, also with `-race`; `go vet` for Linux and FreeBSD on the changed packages; the lint. Not repeated: the author's tests, the measurement of the memory. Not checked: a real etcd with roles, a real disk that hangs, FreeBSD at run time, ZFS, three daemons, two builds against each other. No quick set and no suite.
+
+## T9e
+
+Independent safety review of 2ad6de24, 190a8195, f2818ed9 and dae422de, read at ee7cbfaf, 2026-12-29: the Runner, the two commands, the controller in the daemon, the journal repair. Tests: `review_ad5_t9e_test.go` in `internal/recovery/takeover` and `internal/daemoncli`. `Shows` in a name means as above. The findings have letters here, as others count on at the same time.
+
+**Verdict: PASS with conditions.** Nothing is due before the merge: a released daemon begins no attempt by any route that I found, and nothing here can lose a write or let two authorities act. E1 and E2 are due before 9f, as that slice proves what an operator is told. 19 to 23 were due before 9e and are not in this branch; now they are due before anything lifts `TAKEOVER_NOT_BUILT`.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| E1 | After a damaged directory was moved away, the status forgets who is stopped, and can say that nobody needs to look | medium | before 9f |
+| E2 | An error that is over still tells the person to move the log of the attempt that runs | medium | before 9f |
+| E3 | `takeover-end` writes the end, then says that there is no such attempt, and the audit has `rejected` | low | before 9f |
+| E4 | In a released daemon *the next command opens the log again* is not true for `takeover-start` | low | next change |
+| E5 | Without the certificate an audit that hangs holds the command and the end of the daemon | low | next change |
+| E6 | One refused or denied command keeps an older build from its start, and no text has the way out | low | before a release with the key |
+| E7 | A command that is told *another one runs* or *another volume* has no line in the audit | trivial | next change |
+
+**E1.** `Reopen` forgets the whole attempt, and with it `Stops`. `Controller.End` and `last` then read the list again, so `stopped` is empty, though B was asked for `D3`. That breaks rule 13. If the next attempt is given up before its first `D3`, its end is `ended-by-a-command` with nobody stopped, and `needs` says *nobody needs to look*. Both nodes serve nothing. The status of each node still shows its own stop. `Reopen` also forgets every other directory that is missing, not only the damaged one, and tells nobody. *Cure:* the attempt log still has the `INTENT` of each `D3` with its node: take the stopped nodes from there too. Or a stand says *not known* once a directory was forgotten, and never *nobody needs to look*. And a line in the log for each attempt that is forgotten. `TestReviewT9eShowsAMovedLogHidesTheStoppedNodes`.
+
+**E2.** `At.LastErr` stays until another attempt comes, and `shownController` takes a `Damaged` in it for damage that is there now. One read that came back short is enough (`tree.read` calls it corrupt, also with an `EIO` beside it). `Run` is called again after a second, all is well and the attempt goes on, and `directory` and `needs` say for good: *move this directory, and nothing else, out of control_dir*. No command is at work, so the person may do it. The attempt still comes to `D5`, but writes on in a new directory that has a hole: the log is damaged at the next look, and the next attempt costs another round. *Cure:* the Runner says whether the last call failed (cleared by the next word of the controller), and only then the damage is shown. `last_error` can stay. `TestReviewT9eShowsAnErrorThatIsOverStays`, `TestReviewT9eShowsTheStatusAsksToMoveALiveLog`.
+
+**E3.** The attempt log fails in the middle of a `Start` that replaces an attempt: the new one has the volume, and the old one has no end yet. `takeover-end` for the old one writes `ended-by-a-command` in `endEarlier`, then compares with the owner of the volume and gives `ErrNoAttempt`: *neither log has it*. The audit says `rejected`, which is *nothing was done*. A replaced attempt gets the same wrong words. It is safe, since nobody runs the old one. *Cure:* if the log of the asks has the attempt, give its own stand, and say which attempt has the volume. `TestReviewT9eShowsAnEndThatIsWrittenAndDenied`.
+
+**E4.** `missing` refuses before the Runner is asked, so a refused start opens nothing. The status goes on with `LOG_UNREADABLE` and a directory that is gone; only `takeover-end` helps. The same after a start that is refused by the look, if the logs were open and only the first look at them had failed: `begin` does not call `lookBack` then. *Cure:* open the log before the refusal, or name `takeover-end` in the text; and `lookBack` after a refusal. `TestReviewT9eShowsARefusedStartOpensNoLog`.
+
+**E5.** `TakeoverHook` has to return soon after its time, also if the audit hangs. With a Runner it does. With `runner == nil` the audit is written in the goroutine of the connection, and `Server.Close` waits for that. Other operations with an audit have the same wait, but this one promises more. *Cure:* the same leaving behind, or correct the comment. `TestReviewT9eShowsAnAuditThatHangsHoldsTheCommand`.
+
+**E6.** By reading. `validateAuditLine` refuses unknown fields, and `OpenAudit` refuses the start. This version writes two such lines for each refused start, and one for a peer with only `Read` that is denied. So a try that did nothing ends the way back to the older build, and at B a start that fails costs the takeover. Part 18 says that it is so, not what to do. *Cure:* the text and the help say it: with the daemon stopped, move the audit file away and keep it. `snapshot` and `csi_refused` lines are of the same kind.
+
+### The questions of T9e
+
+| Question | Answer |
+|---|---|
+| Can a released daemon begin an attempt? | No. `unfinishedTakeover` has one reader and no writer outside of tests; each form of it as a key is refused by the configuration, and as a field by the strict request. A command is refused each time, also repeated and with every option. A restart only reads the last attempt: `launch` is reached from `Start` and from `goesOn`, which needs an attempt of this launch. `takeover-end` asks nobody and needs no etcd. `Config.Close` is nil, so nothing goes behind `D5` |
+| Who may use the socket? | The user of the daemon, and with a policy only who has `Control`. That and the node are asked before the hook |
+| Two commands at once, and an end beside them | 25 runs, each with six callers that did twelve things at random (start, supersede, end, B mute or not), with the end of the daemon in the middle of every second one, also with `-race` and repeated: one at a time, no ask of an attempt after its end was told, no ask and no open client after `Stop` |
+| An end or a supersede while `D2` is on its way | `Run` returns first. Etcd may have the reservation, also later; then the next command has to name it, and a `D2` that comes in between loses the race. No second right |
+| Right after a `D3` was sent | The intent was synced before, so the node is in `stopped` of the reply, also without an answer. The words are right: no gate opens. But see E1 |
+| A `Run` that never returns | The command says so after 20 s and begins nothing. The turn is free again, the status answers, the attempt stays interrupted. A command that hangs itself keeps the turn, and the status names it. 22 still makes that one likelier |
+| The goroutine that calls again | One for an attempt. It ends with its context in a wait, in a pause and in a call, and `Stop` waits for it. None after an end |
+| Rights left open | Closed at each end that I made, and at `Stop`. An attempt that a command interrupted and could not end keeps the client, until the next command or the end of the daemon. It is used by nobody meanwhile |
+| The end of the daemon | The controller first, then steps and sessions, then the admin server, the logs last. If it hangs, nothing is closed. A start that fails closes the node first, but nobody could have given a command by then |
+| Does `Reopen` forget what it must know? | A `Kept` and the reservation, as rules 7 and 9 of 9a say: one more round. The stopped nodes: E1. An attempt that runs is over by it |
+| Can the journal repair now repair what it had to refuse? | I found nothing. It refuses less only for three names, and each file under them is read and searched. A frame that an answer in the log of the asks names is found (`TheRepairFindsAFrameInTheAsks`). Damage, a hole, a file in a wrong place, a newer version: no answer. A row that lost its end cannot be told, as at a load. What a person moved away is not searched; the node that answered has the same answer in its own store |
+| A damaged log at the start, at B | The daemon starts and serves. E4 for the words |
+| Without `all_origin_takeover` | Line by line in `replserve.go`, `w1keys.go`, `takeoverstart.go` and `server.go`: a nil control returns at each call, the hook is nil, so the operations are unknown ones, and there is no directory and no field. New are only the two words of the program and its usage text |
+| FreeBSD | `go vet` only. The same lock and the same calls as the other stores |
+
+Ran: the nine tests above, also with `-race`; `TestAWaitingTakeoverIsEnded` with real daemons and a real etcd, once; `go vet` for both systems on the five packages; the lint. Not repeated: the author's other tests. Not checked: a real disk that hangs below a daemon, kills and lost power (9f), an older build over a new audit, FreeBSD at run time, ZFS, how long a start takes with a full log of the asks. No quick set and no suite.
