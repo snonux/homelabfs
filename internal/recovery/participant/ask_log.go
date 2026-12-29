@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -166,7 +167,7 @@ func (s *AskStore) attempt(id record.UUID) (*askAttempt, error) {
 	return a, nil
 }
 
-// Found begins an attempt of this launch, before D2.
+// Found begins an attempt of this launch, before D2. The same again is no second one.
 func (s *AskStore) Found(ctx context.Context, attempt record.UUID, f AskFound) error {
 	if f.Controller != s.self {
 		return fmt.Errorf("%w: an attempt of another launch", ErrInvalid)
@@ -174,6 +175,11 @@ func (s *AskStore) Found(ctx context.Context, attempt record.UUID, f AskFound) e
 	f.Members, f.Predecessors, f.Activations = slices.Clone(f.Members), slices.Clone(f.Predecessors), slices.Clone(f.Activations)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if a, err := s.attempt(attempt); err == nil && reflect.DeepEqual(a.found, f) {
+		return nil
+	} else if err != nil && !errors.Is(err, ErrNoAsk) {
+		return err
+	}
 	return s.append(ctx, askRecord{Attempt: attempt, Kind: askFound, Found: f})
 }
 

@@ -1,0 +1,287 @@
+package takeover
+
+// The look: everything that has to be true before D2, at both nodes that are not A, in etcd and
+// in the logs of this node. It writes nothing. A command makes it once before there is an attempt, D1
+// makes it again, and so does D5.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+)
+
+// Command is what the operator says. It names what is to end, so that nobody ends another thing.
+type Command struct {
+	Volume    record.UUID
+	LostNode  record.UUID
+	Authority record.Hash
+	// Supersedes are the live attempts that this one takes the place of.
+	Supersedes []record.UUID
+	// NodesGone are the nodes of which the operator says that no controller runs there any more.
+	NodesGone []record.UUID
+}
+
+// Facts is what one node says of itself, of one look. What it does not know it has to name as a
+// block: unknown is never "no block".
+type Facts struct {
+	By        record.Launch          // the launch that looked, and that will be asked
+	Authority record.NormalAuthority // the one that it runs under
+	Members   []record.UUID          // the volumes that depend on one another as far as it can tell, none if it cannot
+	// Blocks are what a plan at that node would name. That it is stopped is one only if no attempt of
+	// Answered stopped it.
+	Blocks   []Line
+	Room     bool   // for one more successor beside its authority file (normalnode.SuccessorFiles.Room)
+	Registry uint64 // the revision of its registry
+	Epoch    uint64 // the floor of its promises for the closure, with Term (promise.Floor.Effective)
+	Term     uint64
+	Answered []record.UUID // every attempt over the closure that it gave an answer to
+}
+
+// seen is what a look without a line found.
+type seen struct {
+	authority  record.NormalAuthority
+	launches   [2]record.Launch // that said something, also if lines stand against them
+	pair       [2]record.Launch // A' and B'
+	etcd       Etcd
+	supersedes []record.UUID // every attempt that has the volume in etcd or in the log of this node
+}
+
+func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
+
+// look gives every line that it finds. own is the attempt that looks, zero before there is one. An
+// error is the end of ctx or of a log.
+func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
+	here, err := c.cfg.Facts(ctx, c.self().Node)
+	if err != nil {
+		l.add(BlockDiscovery, "see to this node", "this node cannot say what it has: %v", err)
+		return s, l, ctx.Err()
+	}
+	other, ok := l.shape(cmd, here, c.self())
+	if !ok {
+		return s, l, nil
+	}
+	s.authority = here.Authority
+	there, err := c.cfg.Facts(ctx, other)
+	if err == nil && there.By.Node != other {
+		err = errors.New("the answer is of another node")
+	}
+	if err != nil {
+		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s does not say what it has: %v", other, err)
+		return s, l, ctx.Err()
+	}
+	s.launches = [2]record.Launch{here.By, there.By}
+	l.launches(&s, here, there)
+	for _, f := range []Facts{here, there} {
+		l.node(cmd, f)
+	}
+	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {
+		l.add(BlockRegistry, "bring the registry files of both nodes to one revision and restart them", "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
+	}
+	if err := c.cfg.Emergency(ctx); err != nil {
+		l.add(BlockEmergency, "end the emergency first", "%v", err)
+	}
+	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
+	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
+	l = append(l, s.etcd.Blocks(s.authority, cmd.Authority, here.Registry)...)
+	if s.etcd.Err == nil {
+		err = errors.Join(c.kept(ctx, &l, s), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
+	}
+	return s, l, errors.Join(err, ctx.Err())
+}
+
+// shape is what the command and the authority of this node come to alone. other is the third node.
+func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UUID, ok bool) {
+	const name = "make a plan, and name exactly what is to end"
+	a := f.Authority
+	if hash, err := record.NormalAuthorityHash(a); err != nil || hash != cmd.Authority {
+		l.add(BlockAuthority, name, "authority %x is named, but this node has %x (%v)", cmd.Authority[:], hash[:], err)
+		return other, false
+	}
+	if len(a.Volumes) != 1 {
+		l.add(BlockVolumes, "none: the first version takes over one volume only", "the closure has %d volumes", len(a.Volumes))
+		return other, false
+	}
+	if v := a.Volumes[0]; v.Volume != cmd.Volume {
+		l.add(BlockVolume, name, "volume %s is named, but the authority has %s", cmd.Volume, v.Volume)
+	} else if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
+		l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and the volume has %d copies", len(a.Admitted), len(v.Replicas))
+	}
+	if a.Sequencer.Node != cmd.LostNode {
+		l.add(BlockLostNode, name, "node %s is named, but the sequencer A is %s", cmd.LostNode, a.Sequencer.Node)
+	}
+	if a.Sequencer.Node == self.Node {
+		l.add(BlockOnA, "give it on one of the other two nodes", "this node is A, the one that a takeover replaces")
+	}
+	if !slices.Contains(a.Admitted, self.Node) {
+		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
+	}
+	if f.By != self {
+		l.add(BlockOwnLaunch, "restart this node", "the facts of this node are of launch %s, and it runs as %s", f.By.Incarnation, self.Incarnation)
+	}
+	if len(*l) > 0 {
+		return other, false
+	}
+	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == a.Sequencer.Node || n == self.Node })
+	return rest[0], true
+}
+
+// launches finds the pair (docs/spec/Takeover/03-fr3-promotion-and-admission.md, "Choosing the
+// prospective pair"): B, in the launch that has the RAM of the old authority, and the third node.
+func (l *lines) launches(s *seen, here, there Facts) {
+	b := s.authority.OwnerPartner
+	const over = "a person: a B that was restarted has lost its RAM, and the first version has no way for that"
+	switch {
+	case here.By == b:
+		s.pair = [2]record.Launch{here.By, there.By}
+	case there.By == b:
+		s.pair = [2]record.Launch{there.By, here.By}
+	case here.By.Node == b.Node:
+		l.add(BlockOwnLaunch, over, "this node runs as launch %s, but the authority names %s as B", here.By.Incarnation, b.Incarnation)
+	default:
+		l.add(BlockOtherLaunch, over, "node %s runs as launch %s, but the authority names %s as B", there.By.Node, there.By.Incarnation, b.Incarnation)
+	}
+}
+
+// node is what the facts of one node alone say.
+func (l *lines) node(cmd Command, f Facts) {
+	at := f.By.Node
+	for _, b := range f.Blocks {
+		b.Reason = "node " + at.String() + ": " + b.Reason
+		*l = append(*l, b)
+	}
+	if hash, err := record.NormalAuthorityHash(f.Authority); err != nil || hash != cmd.Authority {
+		l.add(BlockAuthority, "bring both nodes under one authority first", "node %s runs under authority %x (%v)", at, hash[:], err)
+	}
+	switch {
+	case slices.Equal(f.Members, []record.UUID{cmd.Volume}):
+	case len(f.Members) == 0:
+		l.add(BlockDiscovery, "see to what that node cannot read", "node %s cannot say which volumes depend on one another", at)
+	default:
+		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
+	}
+	if !f.Room {
+		l.add(BlockRoom, "a person: look which stored successors can go", "node %s has no room for one more successor authority", at)
+	}
+}
+
+// kept is the registry revision that an earlier attempt of this node was refused for.
+func (c *Controller) kept(ctx context.Context, l *lines, s seen) error {
+	f, err := c.cfg.Asks.Highest(ctx, []record.UUID{s.volume()})
+	if err == nil && f.Revision > c.cfg.Ask.Revision {
+		l.add(BlockKept, "raise the registry of both nodes to that revision and restart them", "node %s keeps a promise of registry revision %d, and this node has %d", f.Node, f.Revision, c.cfg.Ask.Revision)
+	}
+	return err
+}
+
+// restored finds the traces of an etcd that was set back (F12): counters that somebody has already,
+// and attempts that were reserved once and are not there. Nothing in transitions/ is ever deleted.
+func (c *Controller) restored(ctx context.Context, l *lines, s seen, nodes ...Facts) error {
+	const needs = "a person: etcd was restored from an old copy, so nothing that it gives can be trusted"
+	epoch, term := s.etcd.Next(s.volume())
+	above := func(who string, e, t uint64) {
+		if s.etcd.Policy != nil && (epoch <= e || term <= t) {
+			l.add(BlockRestored, needs, "a reservation would get epoch %d and term %d, and %s has %d and %d", epoch, term, who, e, t)
+		}
+	}
+	reserved := map[record.UUID]int64{} // 0 is any revision
+	for _, f := range nodes {
+		above("a promise of node "+f.By.Node.String(), f.Epoch, f.Term)
+		for _, id := range f.Answered {
+			reserved[id] = 0
+		}
+	}
+	asked, err := c.cfg.Asks.Attempts()
+	for _, a := range asked {
+		if a.Reserved != nil && slices.Contains(a.Found.Members, s.volume()) {
+			above("attempt "+a.Attempt.String(), a.Reserved.Epoch, a.Reserved.Term)
+			reserved[a.Attempt] = int64(a.Reserved.Revision)
+		}
+	}
+	for _, id := range sortedKeys(reserved) {
+		rec, readErr := c.cfg.Etcd.GetAttempt(ctx, id)
+		switch want := reserved[id]; {
+		case errors.Is(readErr, coord.ErrNotFound):
+			l.add(BlockRestored, needs, "attempt %s was reserved, and etcd does not have it", id)
+		case readErr != nil:
+			l.unread(readErr)
+			return err
+		case want != 0 && rec.Revision != want:
+			l.add(BlockRestored, needs, "attempt %s was reserved at revision %d, and etcd has it at %d", id, want, rec.Revision)
+		}
+	}
+	return err
+}
+
+// live finds the attempts that have the volume. One that is not the active authority is given up only
+// by name, and that of another node only if the operator says that nobody runs it there.
+func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, own record.UUID, there Facts) error {
+	alive := map[record.UUID]bool{}
+	take := func(id record.UUID, what string) {
+		if id == own {
+			return
+		}
+		if s.supersedes = append(s.supersedes, id); s.etcd.Activation != nil && s.etcd.Activation.Activation.Attempt == id {
+			return // it made the active authority, so it is over
+		}
+		if alive[id] = true; !slices.Contains(cmd.Supersedes, id) {
+			l.add(BlockAttempt, "let that attempt go on, or name it to give it up", "attempt %s has the volume %s", id, what)
+		}
+	}
+	if r := s.etcd.Reservation; r != nil {
+		take(r.Reservation.Attempt, "in etcd")
+		if alive[r.Reservation.Attempt] {
+			c.controllerOf(ctx, l, cmd, r.Reservation.Attempt, there)
+		}
+	}
+	owner, ok, err := c.cfg.Attempts.Owner(ctx, s.volume())
+	if ok && !slices.Contains(s.supersedes, owner) {
+		take(owner, "in the log of this node")
+	}
+	slices.SortFunc(s.supersedes, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	for _, id := range cmd.Supersedes {
+		if own == (record.UUID{}) && !alive[id] {
+			l.add(BlockNotLive, "make a plan, and name what it shows", "attempt %s is named, but it does not have the volume", id)
+		}
+	}
+	return err
+}
+
+// controllerOf is about the node whose attempt has the volume. This one runs no other command now.
+func (c *Controller) controllerOf(ctx context.Context, l *lines, cmd Command, id record.UUID, there Facts) {
+	rec, err := c.cfg.Etcd.GetAttempt(ctx, id)
+	if err != nil {
+		if errors.Is(err, coord.ErrNotFound) {
+			l.add(BlockRestored, "a person: etcd lost a record", "attempt %s has the volume, and etcd does not have it", id)
+			return
+		}
+		l.unread(err)
+		return
+	}
+	switch owner := record.Launch(rec.Attempt.Controller); {
+	case owner.Node == c.self().Node:
+	case owner == there.By:
+		l.add(BlockControllerUp, "give the command on that node, or stop its daemon", "attempt %s is of node %s, and exactly that launch answers", id, owner.Node)
+	case !slices.Contains(cmd.NodesGone, owner.Node):
+		l.add(BlockOtherNode, "find out that no controller runs there, and say so with the command", "attempt %s is of node %s, launch %s", id, owner.Node, owner.Incarnation)
+	}
+}
+
+func sortedKeys(m map[record.UUID]int64) []record.UUID {
+	var out []record.UUID
+	for id := range m {
+		out = append(out, id)
+	}
+	slices.SortFunc(out, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return out
+}
+
+// found is what D1 leaves for D5, in the log of the asks.
+func (c *Controller) found(cmd Command, s seen) participant.AskFound {
+	return participant.AskFound{Controller: c.self(), Revision: c.cfg.Ask.Revision, Trigger: trigger, Members: []record.UUID{s.volume()},
+		Predecessors: []record.Hash{cmd.Authority}, Pair: s.pair, Activations: []uint64{uint64(s.etcd.Activation.Revision)}}
+}

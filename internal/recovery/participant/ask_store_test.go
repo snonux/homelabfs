@@ -354,7 +354,7 @@ func TestAskStoreRefuses(t *testing.T) {
 		"a pair of one node":     {0, func(s *AskStore) error { f := foundHere(t); f.Pair[1] = f.Pair[0]; return s.Found(ctx, id(9), f) }, ErrInvalid},
 		"no activation":          {0, func(s *AskStore) error { f := foundHere(t); f.Activations[1] = 0; return s.Found(ctx, id(9), f) }, ErrInvalid},
 		"nothing found":          {0, func(s *AskStore) error { return s.Reserved(ctx, id(9), AskReserved{2, 2, 7}) }, ErrNoAsk},
-		"found twice":            {1, func(s *AskStore) error { return s.Found(ctx, id(9), foundHere(t)) }, ErrInvalid},
+		"found another":          {1, func(s *AskStore) error { f := foundHere(t); f.Revision++; return s.Found(ctx, id(9), f) }, ErrInvalid},
 		"an ask before D2":       {1, func(s *AskStore) error { return s.Prepare(ctx, gate) }, ErrInvalid},
 		"another reservation":    {2, func(s *AskStore) error { return s.Reserved(ctx, id(9), AskReserved{3, 3, 8}) }, ErrInvalid},
 		"no reservation":         {1, func(s *AskStore) error { return s.Reserved(ctx, id(9), AskReserved{}) }, ErrInvalid},
@@ -429,7 +429,7 @@ func TestAskStoreTakesARepeat(t *testing.T) {
 		if err := call(t.Context(), s); err != nil {
 			t.Fatal(i, err)
 		}
-		if i == 0 || i == 3 || i == 4 {
+		if i == 3 || i == 4 {
 			continue // refused, above
 		}
 		disk.set(func(int, string, string) error { return nil })
