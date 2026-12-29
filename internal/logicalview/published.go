@@ -39,6 +39,10 @@ func (p PublishedSuffix) claim(ctx context.Context, i int, before storage.Image)
 	return p.Next(ctx, i, storage.CopyImage(before))
 }
 
+// RetiredClaims hands every claim up to a checkpoint's cut to visit, in the
+// order of the slots from slot 1 on. Each call reads them again.
+type RetiredClaims func(visit func(Claim) error) error
+
 // CheckPublication checks one retained claim against its predecessor
 // catalog. Both arguments are private copies.
 type CheckPublication func(context.Context, storage.Image, Claim) error

@@ -46,7 +46,7 @@ func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*fact
 	if err := v.checkGrant(g, s.Grant, f.grant); err != nil {
 		return f, err
 	}
-	if err := checkChoice(g, e, f); err != nil {
+	if err := v.checkChoice(g, e, f); err != nil {
 		return f, err
 	}
 	if err := checkAcceptances(g, e.Acceptances, s.Acceptance); err != nil {
@@ -55,11 +55,18 @@ func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*fact
 	if err := v.checkSlot(g, e, f); err != nil {
 		return f, err
 	}
+	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
+	if s.Choice.Creator != g.OriginLaunch {
+		seal, err := v.checkSuccessor(g, f, s.Choice, s.Acceptance)
+		if err != nil {
+			return f, err
+		}
+		roots = append(roots, seal) // no frame of the slot names it
+	}
 	if g.Previous != nil {
 		return f, nil
 	}
 	// Genesis: the typed closure is one slot, so the full graph check is bounded.
-	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
 	if len(e.Result) != 0 {
 		ref, _ := record.NormalReference(e.Result) // decoded by checkSlot
 		roots = append(roots, ref)
@@ -80,20 +87,21 @@ func (v *Verifier) checkGrant(g logicalview.Stage, ref record.NormalRef, grant r
 }
 
 // checkChoice requires O's own choice and its durable coverage on O. NO_EFFECT
-// is accepted only from DECLINE, and DECLINE never yields effects.
-func checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
+// is accepted only from DECLINE, and DECLINE never yields effects. A DECLINE of
+// a later launch passes here only for checkSuccessor; it never has a COMMIT.
+func (v *Verifier) checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
 	s := f.selection
 	if err := f.decode(s.Choice, &f.choice); err != nil {
 		return err
 	}
 	choice := f.choice
-	if s.Choice.Creator != g.OriginLaunch || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
+	if s.Choice.Creator != g.OriginLaunch && (s.Outcome != outcomeNoEffect || !v.finishes(g, s.Choice)) || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
 		return reject(fsapi.Invalid, "choice not made by the origin for this grant")
 	}
 	if e.NoEffect != (s.Outcome == outcomeNoEffect) {
 		return reject(fsapi.Invalid, "NO_EFFECT requires a selected DECLINE and COMMIT forbids it")
 	}
-	if !originDurable(g, e.Sources, s.Choice.Sequence) {
+	if !originDurable(g, e.Sources, s.Choice) {
 		return reject(fsapi.Unavailable, "origin choice is not durable on the origin")
 	}
 	return nil
@@ -136,25 +144,33 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 	if err := f.decode(ref, &result); err != nil {
 		return err
 	}
-	if ref.Creator != g.OriginLaunch || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
+	// Who declined in the place of an earlier launch writes the result too.
+	own := ref.Creator == g.OriginLaunch
+	choice := f.selection.Choice.Creator
+	if ref.Creator != choice && (choice != g.OriginLaunch || !v.finishes(g, ref)) || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
 		return reject(fsapi.Invalid, "result not protected by the origin for this selection")
 	}
-	if !originDurable(g, e.Sources, ref.Sequence) {
+	if !originDurable(g, e.Sources, ref) {
 		return reject(fsapi.Unavailable, "result is not durable on the origin")
 	}
 	for _, accepted := range e.Acceptances {
 		var a record.MemoryAcceptance
 		if f.decode(accepted, &a) == nil && a.Phase == phaseResult && a.Target == ref {
-			return nil
+			if own {
+				return nil
+			}
+			_, err := v.checkSuccessor(g, f, ref, accepted)
+			return err
 		}
 	}
 	return reject(fsapi.Unavailable, "missing RESULT_ACCEPT from the memory recipient")
 }
 
-// originDurable requires coverage held by O itself through sequence.
-func originDurable(g logicalview.Stage, sources []record.SourceCoverage, sequence uint64) bool {
+// originDurable requires coverage through ref held by the launch of O that
+// wrote it.
+func originDurable(g logicalview.Stage, sources []record.SourceCoverage, ref record.NormalRef) bool {
 	for _, s := range sources {
-		if s.Stream == g.Origin && s.Holder == g.OriginLaunch && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= sequence {
+		if s.Stream == g.Origin && s.Holder == ref.Creator && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= ref.Sequence {
 			return true
 		}
 	}

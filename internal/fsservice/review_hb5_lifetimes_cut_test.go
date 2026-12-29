@@ -6,14 +6,17 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 // Launch 2 resolved a slot in journal 1 and went on in journal 2. The first
 // checkpoint after that lists the slot. Every later one has it before its
-// slots, and journal 1 still ends in the same result. So the refusal is not
-// a rare one: it lasts until a further lifetime reports journal 1. This pins
-// the choice that e498ef13 made (fail closed); lift it before a daemon lets
-// a successor adopt a slot.
+// slots, and journal 1 still ends in the same result.
+//
+// This test was written to pin the refusal of those later checkpoints, which
+// e498ef13 chose since a manifest does not say whose journal 1 is. It is
+// turned round on purpose: the retired claims of the checkpoint name the launch
+// of each grant, so now they are accepted, and refused only without the claims.
 func TestReviewHb5AdoptedSlotRefusesLaterCuts(t *testing.T) {
 	adopted := lifetimeRef(3, 2, 1, 8, kindResult)
 	first := reviewHb5Slot(1, lifetimeRef(3, 1, 1, 4, kindPart))
@@ -28,7 +31,7 @@ func TestReviewHb5AdoptedSlotRefusesLaterCuts(t *testing.T) {
 		last  record.NormalRef // of journal 1
 		slots []record.SlotMapping
 		next  record.NormalRef
-		cut   bool
+		cut   bool // also without the claims
 	}{
 		"the slot is listed":         {adopted, []record.SlotMapping{first, own(2, 1)}, lifetimeRef(3, 2, 2, 4, kindPart), true},
 		"the next checkpoint":        {adopted, []record.SlotMapping{own(2, 1)}, lifetimeRef(3, 2, 2, 4, kindPart), false},
@@ -38,17 +41,79 @@ func TestReviewHb5AdoptedSlotRefusesLaterCuts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := lifetimeCut(tc.last, lifetimeRef(3, 2, 2, 3, kindResult))
 			m.Slots = tc.slots
-			pos, err := cutPositions(m)
-			if !tc.cut {
-				if !errors.Is(err, fsapi.Unsupported) {
-					t.Fatal("the documented refusal is gone:", err)
-				}
-				return
+			if _, err := cutPositions(m, nil); tc.cut != (err == nil) || err != nil && !errors.Is(err, fsapi.Unsupported) {
+				t.Fatal("without the claims:", err)
 			}
+			pos, err := cutPositions(m, adoptedClaims)
 			if err != nil || !pos.take(tc.next) {
 				t.Fatal("a real history is refused:", err)
 			}
+			ended := []record.NormalRef{lifetimeRef(3, 1, 1, 20, kindPart), lifetimeRef(3, 2, 5, 1, kindPart)}
+			if tc.last.Kind == kindResult { // a report asks for no claim, and does not name launch 1 here
+				ended = append(ended, lifetimeRef(3, 1, 4, 1, kindPart))
+			}
+			for _, ref := range ended {
+				if pos.take(ref) {
+					t.Fatal("taken from a launch that ended, or in a second journal:", ref)
+				}
+			}
 		})
+	}
+	failed := errors.New("unreadable claim artifact")
+	m := lifetimeCut(adopted)
+	if _, err := cutPositions(m, func(func(logicalview.Claim) error) error { return failed }); !errors.Is(err, failed) {
+		t.Fatal("went on without the claims:", err)
+	}
+}
+
+// adoptedClaims are those of slot 1, which A granted to launch 1 in journal 1,
+// and of slots 2 and 3 of launch 2 in journal 2.
+func adoptedClaims(visit func(logicalview.Claim) error) error {
+	for _, launch := range []byte{1, 2, 2} {
+		ref := lifetimeRef(3, launch, launch, 1, kindPart)
+		if err := visit(logicalview.Claim{Stage: logicalview.Stage{Origin: ref.Stream, OriginLaunch: ref.Creator}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A successor finishes a slot in the suffix. Its predecessor has ended with
+// that, and its own writes go on in its own journal, or behind its frames in
+// the old one. Without finish it may not write there at all.
+func TestReplicaLifetimesFinish(t *testing.T) {
+	at := func() positions {
+		pos, err := cutPositions(lifetimeCut(lifetimeRef(3, 1, 1, 4, kindResult)), nil)
+		if err != nil || !pos.take(lifetimeRef(3, 1, 1, 5, kindPart)) {
+			t.Fatal(err)
+		}
+		return pos
+	}
+	if at().take(lifetimeRef(3, 2, 1, 7, kindResult)) || at().finish(lifetimeRef(3, 2, 1, 5, kindResult)) {
+		t.Fatal("another writer without finish, or finish at a used position")
+	}
+	for name, tc := range map[string]struct {
+		next record.NormalRef
+		want bool
+	}{
+		"own journal":           {lifetimeRef(3, 2, 2, 1, kindPart), true},
+		"same journal":          {lifetimeRef(3, 2, 1, 8, kindPart), true},
+		"position of the end":   {lifetimeRef(3, 2, 1, 7, kindPart), false},
+		"predecessor":           {lifetimeRef(3, 1, 1, 8, kindPart), false},
+		"predecessor elsewhere": {lifetimeRef(3, 1, 3, 1, kindPart), false},
+		"a third launch":        {lifetimeRef(3, 3, 3, 1, kindPart), true},
+	} {
+		pos := at()
+		if !pos.finish(lifetimeRef(3, 2, 1, 7, kindResult)) {
+			t.Fatal("a successor may not finish the slot")
+		}
+		if pos.take(tc.next) != tc.want {
+			t.Errorf("%s: want %v", name, tc.want)
+		}
+	}
+	pos := at()
+	if !pos.take(lifetimeRef(3, 2, 2, 1, kindPart)) || !pos.take(lifetimeRef(3, 3, 3, 1, kindPart)) || pos.finish(lifetimeRef(3, 2, 1, 7, kindResult)) {
+		t.Fatal("a launch that ended finishes a slot")
 	}
 }
 
@@ -61,7 +126,7 @@ func TestReviewHb5FrontierLeavesTheOrderOpen(t *testing.T) {
 	m.Slots = []record.SlotMapping{reviewHb5Slot(20, lifetimeRef(3, 2, 2, 3, kindPart))}
 	one, two := lifetimeRef(3, 1, 1, 7, kindPart), lifetimeRef(3, 2, 2, 6, kindPart)
 	for _, order := range [][2]record.NormalRef{{one, two}, {two, one}} {
-		pos, err := cutPositions(m)
+		pos, err := cutPositions(m, nil)
 		if err != nil || !pos.take(order[0]) || pos.take(order[1]) {
 			t.Fatal("wanted the first one alone", order[0].Creator, err)
 		}
@@ -82,7 +147,7 @@ func TestReviewHb5ReceiptsStayApart(t *testing.T) {
 		"receipts of another B":     {[]record.NormalRef{lifetimeRef(2, 1, 8, 1, receipt), lifetimeRef(2, 2, 8, 2, receipt)}, 1},
 		"an ended B gives receipts": {[]record.NormalRef{lifetimeRef(2, 2, 2, 1, kindPart), lifetimeRef(2, 1, 8, 1, receipt)}, 1},
 	} {
-		pos, err := cutPositions(lifetimeCut(lifetimeRef(2, 1, 1, 4, kindFrontier)))
+		pos, err := cutPositions(lifetimeCut(lifetimeRef(2, 1, 1, 4, kindFrontier)), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

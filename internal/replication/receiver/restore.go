@@ -29,7 +29,7 @@ type RestoreInput struct {
 	Frames verify.Frames
 	// CheckPublished binds a new checker to this checkpoint. The checker
 	// sees the retained claims in slot order before the final ROOT check.
-	CheckPublished func(record.ClosureCheckpoint) (logicalview.CheckPublication, error)
+	CheckPublished func(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (logicalview.CheckPublication, error)
 }
 
 // RestoreInstalled opens a private view of the adopted single-volume ROOT
@@ -62,7 +62,7 @@ func (r *Receiver) RestoreInstalled(ctx context.Context, in RestoreInput) (*logi
 		if in.CheckPublished == nil {
 			return nil, empty, fmt.Errorf("receiver: missing publication check")
 		}
-		check, err := in.CheckPublished(m)
+		check, err := in.CheckPublished(m, func(visit func(logicalview.Claim) error) error { return b.EachClaim(ctx, visit) })
 		if err != nil {
 			return nil, empty, err
 		}

@@ -62,7 +62,7 @@ func TestReplicaLifetimes(t *testing.T) {
 		"nodes do not disturb each other":    {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{lifetimeRef(2, 1, 1, 1, kindResult), c(1, 1, 6), lifetimeRef(2, 2, 2, 1, kindResult), c(1, 1, 7)}, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pos, err := cutPositions(lifetimeCut(tc.cut...))
+			pos, err := cutPositions(lifetimeCut(tc.cut...), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +94,7 @@ func TestReplicaLifetimesOfSlots(t *testing.T) {
 		"earlier":        {lifetimeRef(3, 1, 1, 6, kindResult), false},
 		"second journal": {lifetimeRef(3, 2, 4, 6, kindResult), false},
 	} {
-		pos, err := cutPositions(m)
+		pos, err := cutPositions(m, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestReplicaLifetimesReceipts(t *testing.T) {
 		"moved since the cut": {[]record.NormalRef{lifetimeRef(2, 1, 1, 4, receipt)}, []record.NormalRef{lifetimeRef(2, 1, 8, 1, receipt)}, 0},
 		"A's, beside A's own": {nil, []record.NormalRef{lifetimeRef(1, 1, 8, 1, receipt)}, 0},
 	} {
-		pos, err := cutPositions(lifetimeCut(tc.cut...))
+		pos, err := cutPositions(lifetimeCut(tc.cut...), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,11 +144,11 @@ func TestReplicaLifetimesSuccessorEndsSlot(t *testing.T) {
 		first.Serial, first.Grant, first.Fragment = 1, lifetimeRef(1, 1, 1, 1, kindGrant), lifetimeRef(3, 1, 1, 1, kindPart)
 		m := lifetimeCut(result)
 		m.Slots = []record.SlotMapping{first, second}
-		if _, err := cutPositions(m); !errors.Is(err, fsapi.Unsupported) {
+		if _, err := cutPositions(m, nil); !errors.Is(err, fsapi.Unsupported) {
 			t.Errorf("%s: %v", name, err)
 		}
 		m.Slots = m.Slots[:1]
-		pos, err := cutPositions(m)
+		pos, err := cutPositions(m, nil)
 		if err != nil || pos.take(lifetimeRef(3, 1, 9, 1, kindResult)) || !pos.take(lifetimeRef(3, 2, 2, 1, kindResult)) {
 			t.Errorf("%s: only the successor goes on, in its own journal: %v", name, err)
 		}
@@ -172,7 +172,7 @@ func TestReplicaLifetimesRefuseCut(t *testing.T) {
 		"two last frames": lifetimeCut(one, two), "slot in another journal": split, "slots return to an earlier lifetime": back,
 		"certificate in another journal": lifetimeCut(lifetimeRef(1, 1, 2, 9, kindGrant)),
 	} {
-		if _, err := cutPositions(m); !errors.Is(err, fsapi.Unsupported) {
+		if _, err := cutPositions(m, nil); !errors.Is(err, fsapi.Unsupported) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

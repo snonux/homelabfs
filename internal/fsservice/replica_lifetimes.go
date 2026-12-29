@@ -19,8 +19,21 @@ type positions struct {
 	lifetimes
 }
 
-func cutPositions(m record.ClosureCheckpoint) (positions, error) {
-	l, err := cutLifetimes(m)
+// journalOrigins names for each journal the launch that A gave its last grant to
+// there. A successor's choice or result in it changes nothing about that.
+func journalOrigins(retired logicalview.RetiredClaims) (map[record.OriginStream]record.Launch, error) {
+	out := make(map[record.OriginStream]record.Launch)
+	if retired == nil {
+		return out, nil
+	}
+	return out, retired(func(c logicalview.Claim) error {
+		out[c.Stage.Origin] = c.Stage.OriginLaunch
+		return nil
+	})
+}
+
+func cutPositions(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (positions, error) {
+	l, err := cutLifetimes(m, retired)
 	if err != nil {
 		return positions{}, err
 	}
@@ -42,6 +55,18 @@ func (p positions) follows(g logicalview.Stage, s record.SlotSelection) bool {
 		return g.Previous == nil && s.Predecessor == nil
 	}
 	return s.Predecessor != nil && g.Previous != nil && *s.Predecessor == *g.Previous
+}
+
+// finish is take for the choice or result that a successor of the launch in the
+// grant wrote for it, in that launch's journal. It ends that launch, and binds
+// the successor to no journal: its own grants do that. verify proves the rest.
+func (p positions) finish(ref record.NormalRef) bool {
+	if ref.Sequence <= p.ends[ref.Stream] || !p.begin(ref.Creator) {
+		return false
+	}
+	p.writers[ref.Stream] = ref.Creator
+	p.ends[ref.Stream] = ref.Sequence
+	return true
 }
 
 // take uses one position for a frame of a publication.
@@ -84,7 +109,11 @@ func newLifetimes(sequencer record.Launch) lifetimes {
 // order of the launches that wrote them. The other journals of a node
 // stand there in no order of time: whichever launch publishes first after
 // the cut is the present one, since all of them began before the cut.
-func cutLifetimes(m record.ClosureCheckpoint) (lifetimes, error) {
+//
+// A journal that ends in a choice or result of an older slot than those does
+// not say whose it is. Then the grants of all earlier slots do, which the
+// retired claims of the checkpoint have.
+func cutLifetimes(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (lifetimes, error) {
 	l := newLifetimes(m.Cut.Certificate.Creator)
 	slots := make(map[record.OriginStream]bool)
 	for _, s := range m.Slots {
@@ -97,8 +126,18 @@ func cutLifetimes(m record.ClosureCheckpoint) (lifetimes, error) {
 		return lifetimes{}, fsapi.Unsupported
 	}
 	present := maps.Clone(l.known) // by the slots alone
+	var origins map[record.OriginStream]record.Launch
 	for _, sc := range m.Sources {
-		if sc.Last != nil && !l.source(*sc.Last, slots[sc.Stream], present) {
+		if sc.Last == nil {
+			continue
+		}
+		if origins == nil && !slots[sc.Stream] && endsSlot(sc.Last.Kind) {
+			var err error
+			if origins, err = journalOrigins(retired); err != nil {
+				return lifetimes{}, err
+			}
+		}
+		if !l.source(*sc.Last, slots[sc.Stream], origins, present) {
 			return lifetimes{}, fsapi.Unsupported
 		}
 	}
@@ -124,41 +163,51 @@ func (l lifetimes) slot(s record.SlotMapping) bool {
 	return true
 }
 
+func endsSlot(kind uint16) bool {
+	return kind == record.NormalChoiceKind || kind == record.NormalResultKind
+}
+
 // source takes the last frame of a journal in the cut. slots says that the
 // cut has slots of this journal, present who wrote the latest slots.
 //
 // A choice or result ends a slot. If the cut has slots of the journal, they
 // name its owner, and this frame may be a successor's. If not, its slot is
 // older than the cut's: a launch with later slots there followed this one.
-// Its owner is then not known. It counts as the writer's own journal, which
-// refuses the cut of a successor that resolved such an old slot; no daemon
-// does that yet (recovery/doc.go).
-func (l lifetimes) source(last record.NormalRef, slots bool, present map[record.UUID][]record.Launch) bool {
+// Its owner is then the launch in origins. Without one there it counts as the
+// writer's own journal, which refuses the cut if the writer has another.
+func (l lifetimes) source(last record.NormalRef, slots bool, origins map[record.OriginStream]record.Launch, present map[record.UUID][]record.Launch) bool {
 	launch := last.Creator
 	l.writers[last.Stream] = launch
 	if !slices.Contains(l.known[launch.Node], launch) {
 		l.known[launch.Node] = append(l.known[launch.Node], launch)
 	}
-	switch last.Kind {
-	case record.NormalLifetimeReportKind: // stands in a predecessor's journal
+	if last.Kind == record.NormalLifetimeReportKind { // stands in a predecessor's journal
 		return true
-	case record.NormalChoiceKind, record.NormalResultKind:
+	}
+	if endsSlot(last.Kind) {
 		if slots {
 			return true
 		}
 		if now := present[launch.Node]; len(now) != 0 && !slices.Contains(now, launch) {
 			l.ended[launch] = true
 		}
+		if origin, ok := origins[last.Stream]; ok && origin != launch {
+			l.ended[origin] = true // launch finished its last slot
+			return l.own(journalUse{launch: origin}, last.Stream.Journal)
+		}
 	}
 	return l.bind(last)
 }
 
 func (l lifetimes) bind(ref record.NormalRef) bool {
-	use := journalUse{ref.Creator, ref.Kind == record.NormalAcceptanceKind && ref.Creator != l.sequencer}
+	return l.own(journalUse{ref.Creator, ref.Kind == record.NormalAcceptanceKind && ref.Creator != l.sequencer}, ref.Stream.Journal)
+}
+
+func (l lifetimes) own(use journalUse, journal record.UUID) bool {
 	if j, ok := l.journals[use]; ok {
-		return j == ref.Stream.Journal
+		return j == journal
 	}
-	l.journals[use] = ref.Stream.Journal
+	l.journals[use] = journal
 	return true
 }
 
@@ -182,8 +231,9 @@ func (l lifetimes) publish(ref record.NormalRef) bool {
 }
 
 // write is publish for an exact frame after the cut. Another launch than
-// the last known writer needs a report in that stream first, which this
-// replay does not read, so a change of writer within a stream is refused.
+// the last known writer needs a report in that stream first. It is read only
+// for a slot that a successor finished (finish), so any other change of writer
+// within a stream is refused.
 func (l lifetimes) write(ref record.NormalRef) bool {
 	if w, ok := l.writers[ref.Stream]; ok && w != ref.Creator || !l.publish(ref) {
 		return false

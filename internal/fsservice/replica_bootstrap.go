@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -17,9 +18,16 @@ import (
 // No unresolved grant straddles the checkpoint in this path. Each journal
 // position used in a later slot must be beyond all earlier phases, and
 // each daemon lifetime writes all its phases to one journal (lifetimes).
-// A node may have restarted before the cut or in the suffix. A write that
-// a successor finished, with its DECLINE or with the result of its
-// predecessor's COMMIT, is no ordinary one and is refused.
+// A node may have restarted before the cut or in the suffix.
+//
+// A write that a successor finished, with its DECLINE or with the result of
+// its predecessor's choice, needs A's LifetimeSeal as proof, which verify
+// looks for in A's journal (verify.Config.Journals). So frames must be a
+// ReplicaHistory for that; with any other source such a write is refused.
+//
+// retired hands over every claim up to the cut in the order of the slots
+// (baseline.EachClaim). It is asked only if the journals of the cut need it
+// (cutLifetimes). nil: they are not known, and such a cut is refused.
 //
 // One exception: B's receipts in a stream of their own exist in RAM only
 // (KeptPartners.For), so no cut has that stream. Their positions are
@@ -27,7 +35,7 @@ import (
 //
 // The check serves one restore. It advances its positions before the last
 // checks, so after an error it refuses even the genuine publication.
-func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
+func CheckReplicaPublications(m record.ClosureCheckpoint, retired logicalview.RetiredClaims, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
 	if m.IssuedThrough != m.Cut.Slot.Serial || len(m.Unresolved) != 0 {
 		return nil, fsapi.Unsupported
 	}
@@ -35,7 +43,7 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 		// The empty suffix needs no frames. Any grant lookup will fail.
 		frames = verify.FrameMap{}
 	}
-	pos, err := cutPositions(m)
+	pos, err := cutPositions(m, retired)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +52,8 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 
 // checkPublications checks what follows trusted, or with nil all from slot 1 on.
 func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, frames verify.Frames, pos positions) (logicalview.CheckPublication, error) {
-	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: trusted})
+	journals, _ := frames.(ReplicaHistory)
+	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: trusted, Journals: journals})
 	if err != nil {
 		return nil, err
 	}
@@ -148,9 +157,11 @@ func publishedOperation(ctx context.Context, before storage.Image, g record.Norm
 
 // Require the sequencer's actual certificate and the origin's result.
 // A matching slot number alone lets a different selection enter the view.
+// The result, or a DECLINE and its result, may be of another launch of the
+// origin. Whether that is its proven successor, the caller asks verify.
 func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos positions) bool {
 	e, g := c.Evidence, c.Stage
-	if e == nil || len(e.Acceptances) != 2 || len(g.Operations) != 1 || len(g.Dependencies) != 0 || len(e.Sources) != 1 {
+	if e == nil || len(e.Acceptances) != 2 || len(g.Operations) != 1 || len(g.Dependencies) != 0 || len(e.Sources) == 0 {
 		return false
 	}
 	ref, err := record.NormalReference(e.Proof)
@@ -165,7 +176,7 @@ func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos position
 	if !ok || p.Slot != g.Slot || !pos.follows(g, p) || len(p.Volumes) != 1 || p.Volumes[0] != g.Origin.Volume {
 		return false
 	}
-	if (p.Outcome == 2) != e.NoEffect || p.Acceptance != e.Acceptances[0] || p.Choice.Creator != g.OriginLaunch || p.Choice.Stream != g.Origin {
+	if (p.Outcome == 2) != e.NoEffect || p.Acceptance != e.Acceptances[0] || p.Choice.Creator != g.OriginLaunch && p.Outcome != 2 || p.Choice.Stream != g.Origin {
 		return false
 	}
 	if p.Grant.Kind != record.NormalGrantKind || p.Grant.Creator != ref.Creator || p.Grant.Stream != ref.Stream || p.Grant.Sequence >= ref.Sequence {
@@ -173,15 +184,31 @@ func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos position
 	}
 	last := e.Acceptances[1]
 	result, err := record.NormalReference(e.Result)
-	if err != nil || e.Sources[0].Last != result || len(e.Sources[0].Dependencies) != 0 || !publicationRefs(g, ref, p, result, last, frames, pos) {
+	if err != nil || !publicationRefs(g, ref, p, result, last, frames, pos) || !publicationSources(e.Sources, g, p, result, frames) {
 		return false
 	}
 	res, err := record.DecodeNormal(e.Result)
-	if err != nil || res.Operation != g.Claim || res.Creator != g.OriginLaunch || res.Stream != g.Origin || res.Sequence <= p.Choice.Sequence {
+	if err != nil || res.Operation != g.Claim || res.Creator != p.Choice.Creator && p.Choice.Creator != g.OriginLaunch || res.Stream != g.Origin || res.Sequence <= p.Choice.Sequence {
 		return false
 	}
 	value, ok := res.Payload.(record.NormalResult)
 	return ok && value.Grant == p.Grant && value.Selected == e.Selected
+}
+
+// publicationSources wants the journal held through the result by who wrote it,
+// and if that was a successor, also what the origin launch held (lastOfOrigin).
+func publicationSources(sources []record.SourceCoverage, g logicalview.Stage, p record.SlotSelection, result record.NormalRef, frames verify.Frames) bool {
+	want := []record.NormalRef{result}
+	if result.Creator != g.OriginLaunch {
+		last, err := lastOfOrigin(frames, p, g.OriginLaunch)
+		if err != nil {
+			return false
+		}
+		want = append(want, last)
+	}
+	return slices.EqualFunc(sources, want, func(s record.SourceCoverage, last record.NormalRef) bool {
+		return s.Last == last && len(s.Dependencies) == 0
+	})
 }
 
 func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, result, last record.NormalRef, frames verify.Frames, pos positions) bool {
@@ -195,7 +222,14 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 	for _, ref := range append(refs, p.Choice, p.Acceptance, cert, result, last) {
 		want := g.Origin
 		want.Origin, want.Journal = ref.Creator.Node, ref.Stream.Journal
-		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() || !pos.take(ref) {
+		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() {
+			return false
+		}
+		use := pos.take
+		if (ref == p.Choice || ref == result) && ref.Creator != g.OriginLaunch {
+			use = pos.finish
+		}
+		if !use(ref) {
 			return false
 		}
 	}
