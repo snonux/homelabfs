@@ -1,0 +1,16 @@
+Power cuts in the replay of a start, before LAST (case 1, task 6m5). PASS.
+
+FreeBSD 15.1 with ZFS (pool on a raw second disk, sync=standard), emulated by QEMU without KVM, in a cloud
+container, 2026-12-29. NOT the lab: it says nothing about f3 or its disk. A cut is a SIGKILL of qemu.
+Run sheet: docs/lab/Power-cut-starts.md. Go 1.27.5, CGO_ENABLED=0; sums of the programs in plan.sha256sums.
+
+Tool and daemon: 9a9dcf469. Command: power-cut-vm.sh --run power-cut-20261229-r8 --last 12 start-1 (200 files)
+r6 is the same case before it, with a FAIL.
+
+verdict.txt         the judge that the driver had. judged-again.txt is the last judge (after four reviews) on the same
+                    evidence; that one decides.
+start-N/cut-NN      one round: round.json the plan, acks.log what the recorder outside the VM heard, acks.json what the
+                    writer saw, cut.json the cut, verify.json the workspaces after it and each start
+Not kept here: the file run (with it the lab's drivers take the folder for a lab run that owes its finish; to judge this
+folder again, copy it and put the name of the run into the file run) and vm.log (three lines that the VM came up). The
+UUIDs are those of volumes and workspaces that the run made.

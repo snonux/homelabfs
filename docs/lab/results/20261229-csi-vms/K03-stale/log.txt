@@ -1,0 +1,20 @@
+18:35:18 seen: the volume is staged again ((7, 8))
+18:35:18 seen: the old authority is another one
+18:35:20 seen: a late Unpublish under the old authority has no effect (success)
+18:35:24 seen: after the late Unpublish: the same stage, publications and mounts (s=8 g=[11] 2 mounts)
+18:35:26 seen: a late Unstage under the old authority has no effect (success)
+18:35:30 seen: after the late Unstage: the same stage, publications and mounts (s=8 g=[11] 2 mounts)
+18:35:33 seen: a late Unpublish under the present authority has no effect (success)
+18:35:37 seen: after the late Unpublish: the same stage, publications and mounts (s=8 g=[11] 2 mounts)
+18:35:40 seen: a late Unstage under the present authority has no effect (success)
+18:35:43 seen: after the late Unstage: the same stage, publications and mounts (s=8 g=[11] 2 mounts)
+18:35:58 seen: Unstage of the present stage under the authority from before the restart (stale-authority)
+18:36:02 seen: after that Unstage: the same stage, publications and mounts (s=8 g=[11] 2 mounts)
+18:36:04 seen: Publish of the present stage under the authority from before the restart (stale-authority)
+18:36:08 seen: after that Publish: the same stage, publications and mounts (s=8 g=[11] 2 mounts)
+18:36:11 seen: after all late calls: no write failed (109 confirmed)
+18:36:12 seen: after all late calls: the container was started 1 times (1)
+18:36:38 seen: afterwards nothing is left
+18:36:38 seen: every claim of rwo-a was free before the next (5 revisions)
+18:36:39 seen: every claim of rwo-b was free before the next (1 revisions)
+18:36:39 PASS K03-stale

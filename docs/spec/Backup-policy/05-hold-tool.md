@@ -77,5 +77,5 @@ If `zfs` hangs with its pool, so does the tool. No ack leaves, and A aborts at
   no ack leaves.
 - FreeBSD only: elsewhere the dataset of a directory is not known.
 - Nothing carries files between hosts, and nothing starts the tool by itself.
-- A's daemon still refuses every barrier: no front end runs beside the checkpoint producer
-  ([what is missing](../Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier)).
+- A's daemon refuses a barrier until somebody wrote to the volume; a client writes over
+  the [lab mount](../../design/Lab-mount.md) or `Node.Client`.

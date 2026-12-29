@@ -1,0 +1,26 @@
+PASS runs
+  power-cut-20261229-r9: no round, FreeBSD binary 318f62c4e3b5
+  power-cut-20261229-r9: a VM on a workstation, NOT the lab: it says nothing about f3
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS start-4
+  a cut in the removal of an old workspace
+  round 1 fell in the removal, held when 0 of 133 groups of objects are gone, without a quota
+  round 2 fell in the removal, held when 75 of 133 groups of objects are gone, removal at the quota
+  round 3 fell in the removal, held when 26 of 133 groups of objects are gone, without a quota
+  round 4 fell behind a start at the quota (refused): the daemon did not start: exit status 1: homelabfs: recover genesis into retained workspace /pc-power-cut-20261229-r9/starts/c4/v/volume/workspaces/2ff728df-7d1b-4cab-84b6-5f5833150a8f: IO: index comm
+  round 5 fell in the removal, held when 48 of 133 groups of objects are gone, without a quota
+  round 6 fell in the removal, held when 118 of 133 groups of objects are gone, removal at the quota
+  round 7 fell in the removal, held when 64 of 133 groups of objects are gone, without a quota
+  round 8 fell behind a start at the quota (refused): the daemon did not start: exit status 1: homelabfs: recover genesis into retained workspace /pc-power-cut-20261229-r9/starts/c4/v/volume/workspaces/83896796-dad5-4f4d-889c-48f10a1fbb42: IO: index comm
+  round 9 fell in the removal, held when 86 of 133 groups of objects are gone, without a quota
+  round 10 fell in the removal, held when 35 of 133 groups of objects are gone, removal at the quota
+  round 11 fell in the removal, held when 107 of 133 groups of objects are gone, without a quota
+  round 12 fell in the removal, held when 54 of 133 groups of objects are gone, replay at the quota
+  12 rounds count, 8 needed
+  a removal that began without its rename, which the quota refused: 2 rounds, 1 needed
+  a replay at the quota whose daemon served: 1 rounds, 1 needed
+  removal at the quota: 3 rounds, 2 needed
+  replay at the quota: 3 rounds, 2 needed
+  without a quota: 6 rounds, 4 needed
+PASS start cases 4
+  power-cut-20261229-r9: a VM on a workstation, NOT the lab: it says nothing about f3

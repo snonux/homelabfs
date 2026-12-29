@@ -364,6 +364,9 @@ func (t *turn) reserve() error {
 	if t.request.Slots == 0 {
 		return nil
 	}
+	if t.m.config.Issued.Stopped() {
+		return ErrGrantsStopped
+	}
 	if err := t.m.runs.mayRun(); err != nil {
 		return err
 	}

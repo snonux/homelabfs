@@ -1,0 +1,20 @@
+Power cuts in the replay of a start, before LAST (case 1, task 6m5). FAIL in round 12, by the plan of the test.
+
+FreeBSD 15.1 with ZFS (pool on a raw second disk, sync=standard), emulated by QEMU without KVM, in a cloud
+container, 2026-12-27. NOT the lab: it says nothing about f3 or its disk. A cut is a SIGKILL of qemu.
+Run sheet: docs/lab/Power-cut-starts.md. Go 1.27.5, CGO_ENABLED=0; sums of the programs in plan.sha256sums.
+
+Tool and daemon: d7944af9d. Command: power-cut-vm.sh --run power-cut-20261227-r6 --files 300 --last 12 start-1
+Rounds 1 to 11 are good. In round 12 the volume started after the cut and all files were right, and then the first
+change was refused with NFS status 28 (NO_SPACE). Not a fault of the start: the volume had used 15,052 operations, and one
+without trim takes no change any more at 14,336 (docs/NFS-guest-path.md, 2c5). The test itself had used them up, 2 for
+each of 300 files in each comparison. Counted afterwards with the daemon's own status, on a clone of the volume.
+Cured in 9a9dcf469 (200 files); the case ran anew as r8, which counts.
+
+verdict.txt         the judge that the driver had. judged-again.txt is the last judge (after four reviews) on the same
+                    evidence; that one decides.
+start-N/cut-NN      one round: round.json the plan, acks.log what the recorder outside the VM heard, acks.json what the
+                    writer saw, cut.json the cut, verify.json the workspaces after it and each start
+Not kept here: the file run (with it the lab's drivers take the folder for a lab run that owes its finish; to judge this
+folder again, copy it and put the name of the run into the file run) and vm.log (three lines that the VM came up). The
+UUIDs are those of volumes and workspaces that the run made.

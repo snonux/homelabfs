@@ -1,0 +1,15 @@
+18:40:27 seen: there is one staging mount (['/var/lib/kubelet/plugins/kubernetes.io/csi/csi.homelabfs.buetow.org/e97e4516afe36bf4cedbfb45840f3d3ddf4405cd65822d70f6ffee755a88d45b/globalmount'])
+18:40:32 seen: the pod's own mount works on: no write failed (23 confirmed)
+18:40:34 seen: the pod's own mount works on: the container was started 1 times (1)
+18:40:40 seen: a second pod: FailedPrecondition mount-gone for rwo-a ({('FailedPrecondition', 'mount-gone'): 3})
+18:40:40 seen: without the staging mount: no container of k04-2 ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:40:41 seen: no mount for the second pod ([])
+18:40:43 seen: nothing was written into the staging directory ([])
+18:40:44 seen: the pod has confirmed lines and no failed one (46)
+18:41:07 seen: a new stage with a higher number
+18:41:11 seen: UUID-12.log can be read
+18:41:11 seen: every confirmed line is in the file once (46 lines)
+18:41:42 seen: afterwards nothing is left
+18:41:42 seen: every claim of rwo-a was free before the next (5 revisions)
+18:41:42 seen: every claim of rwo-b was free before the next (1 revisions)
+18:41:42 PASS K04-mount-gone

@@ -15,7 +15,8 @@ import (
 // one record to the node's own origin stream durably and returns its exact
 // bytes; it must be idempotent per operation. Promise persists the attempt's
 // promise (RC07) and returns ErrSuperseded when a higher one is held.
-// Quiesce runs at A only: it stops new grants at once, and returns ErrNotReady
+// Quiesce runs at A only: it stops new grants once a step of A that runs has
+// ended, and returns ErrNotReady
 // until a slot of A's own that was open then is published or resolved; it is
 // asked again until it answers. CloseOrigin runs at W only, Catchup and
 // Readiness at D only; their ok results report "not yet". Install verifies and

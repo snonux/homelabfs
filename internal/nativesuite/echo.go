@@ -44,12 +44,16 @@ func (g Guest) echoAddress(n int) string {
 
 // dialEcho comes from the replication address, as a daemon's connection does.
 func (g Guest) dialEcho(ctx context.Context, peer int) (net.Conn, error) {
+	return g.dialFrom(ctx, g.Nodes[peer].Replication, g.Topology.Echo)
+}
+
+func (g Guest) dialFrom(ctx context.Context, address string, port int) (net.Conn, error) {
 	from, err := netip.ParseAddr(g.Nodes[g.Self].Replication)
 	if err != nil {
 		return nil, err
 	}
 	d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(from, 0)), KeepAlive: -1}
-	return d.DialContext(ctx, "tcp4", g.echoAddress(peer))
+	return d.DialContext(ctx, "tcp4", net.JoinHostPort(address, strconv.Itoa(port)))
 }
 
 // Reach tries for a few seconds to get one echo from peer on a new connection

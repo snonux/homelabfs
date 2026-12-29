@@ -14,7 +14,7 @@
 # HFS_VM_ARGS: more arguments for QEMU at a start, such as another disk.
 #
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
-# second disk, data.img, 8 GB: FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
+# second disk, data.img, 8 GB (DATA=16G for another size): FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
 # share a private wire (multicast on the loopback), on it a VM has the address
 # 10.77.0.(PORT modulo 200 + 10). Without /dev/kvm they are emulated: they work, but a
 # result that depends on time does not count (docs/lab/Canary-rehearsal.md, "The two VMs").
@@ -119,7 +119,7 @@ make_vm() {
 	mkdir -p "$dir"
 	ssh-keygen -q -t ed25519 -N '' -C "$name" -f "$dir/key"
 	qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$dir/root.qcow2" 20G
-	truncate -s 8G "$dir/data.img"
+	truncate -s "${DATA:-8G}" "$dir/data.img"
 	seed "$dir" "$kind" "$name" "$(address "$port")"
 	echo "$port" >"$dir/port" # last: without it no command takes the folder for a VM
 	echo "made $dir; next: vm.sh start $name"

@@ -29,6 +29,9 @@ type NodeRecord struct {
 	Frames  []OnDisk
 	Etcd    []EtcdLook
 	Stream  []StreamLook
+	// Only the part upgrade has these.
+	Refusals []Refusal
+	Refused  []versionRefusal
 }
 
 // PartRecord is one part of a run.
@@ -67,7 +70,7 @@ func loadNode(dir string) (r NodeRecord) {
 	}
 	r.Present = true
 	lines := func(name string) string { return filepath.Join(dir, name) }
-	var errs [7]error
+	var errs [9]error
 	r.Events, errs[0] = readLines[Event](lines("events.jsonl"))
 	r.Samples, errs[1] = readLines[Sample](lines("observe.jsonl"))
 	r.Seeds, errs[2] = readLines[Seed](lines("seeds.jsonl"))
@@ -78,6 +81,10 @@ func loadNode(dir string) (r NodeRecord) {
 	}
 	if errs[6] = readJSON(lines("frames.json"), &r.Frames); errors.Is(errs[6], fs.ErrNotExist) {
 		errs[6] = nil
+	}
+	r.Refusals, errs[7] = readLines[Refusal](lines("refusals.jsonl"))
+	if r.Refused, errs[8] = versionRefusals(lines("daemon.log")); errors.Is(errs[8], fs.ErrNotExist) {
+		errs[8] = nil
 	}
 	if err := errors.Join(errs[:]...); err != nil {
 		r.Damaged = strings.ReplaceAll(err.Error(), "\n", "; ")

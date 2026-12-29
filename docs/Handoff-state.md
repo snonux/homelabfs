@@ -108,7 +108,6 @@ completed on this stack. Repeat those checks in the new environment.
 - `mc5-kill-inside` at `9d1106c8` is parked K2 work. Reconcile the exclusive-create fix and review conditions C1–C4 before use.
 - `mc5-kill-inside-review` holds the earlier K2 review. Check it against the later fixes.
 - `mc5-kill-inside-review-tests` holds the independent K2 cases. Compare with the final driver before porting them.
-- `power-cut-start-zfs` at `563911aa` is parked. Missing test, run sheet, investigation of an earlier failure and review.
 - `claude/a45-lab-tests-parallel-lsaixp` needs another review of timing-sensitive module isolation before adoption.
 - `claude/a45-review-1-052svd` records the earlier blocking review. Compare with `916b51b8`.
 - `hb5-design` holds earlier lease-holder design and simulations. Compare with current retention before reusing any part.
