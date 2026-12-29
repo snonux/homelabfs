@@ -282,3 +282,24 @@ Independent safety review of 2ad6de24, 190a8195, f2818ed9 and dae422de, read at 
 | FreeBSD | `go vet` only. The same lock and the same calls as the other stores |
 
 Ran: the nine tests above, also with `-race`; `TestAWaitingTakeoverIsEnded` with real daemons and a real etcd, once; `go vet` for both systems on the five packages; the lint. Not repeated: the author's other tests. Not checked: a real disk that hangs below a daemon, kills and lost power (9f), an older build over a new audit, FreeBSD at run time, ZFS, how long a start takes with a full log of the asks. No quick set and no suite.
+
+### Second look at the last cures
+
+Independent, 2026-12-29 at 252cf6c9: only 45d24887, 7b0983a1 and de2f1cf0. Tests: `review_ad5_last_test.go` in `takeover`, `daemoncli` and `normalnode`.
+
+**Verdict: PASS. Nothing is due before a merge to `main`:** a released daemon refuses `takeover-start`, so it stops no node, and L1 and L2 cannot arise there. E1 is cured but for L1 and L2; E2 to E7, 1, 2, 3 and 5 of T9c-2 and the name of a busy look are cured, E7 but for L3.
+
+| | Finding | Severity | Due, cure |
+|---|---|---|---|
+| L1 | Both logs of the only attempt were moved away: `beside` knows that something is missing, but `last` finds no attempt and gives no stand. After a restart the status is `NO_ATTEMPT`, with no word of the stopped nodes (tested) | low | before `TAKEOVER_NOT_BUILT` is lifted: a stand without an attempt that has `Unsure` |
+| L2 | `shownController` puts other words in place of `needs` for an attempt that nobody runs, a damaged directory and `LOG_UNREADABLE`. *Not known who was stopped* is lost then, against part 15 (tested) | low | with L1: add it to each of these words |
+| L3 | A third command at the same moment as a second one that is refused has no line in the audit. It is told, and the log has it; part 18 says that only the end of the daemon does so (by reading) | trivial | next change: the text |
+
+- **An attempt without the certificate?** No. That Runner has no `Open`, and `missing` refuses before any call.
+- **The end of the daemon:** 60 rounds of six callers beside it, also with `-race`: it does not wait for its patience, and no line of the audit comes behind it. What hangs is an error, and nothing is closed.
+- **Stopped nodes** of a moved log are named while the next attempt runs too. A refused command does not hide damage that is still there.
+- **Facts:** only words about nodes outside `Admitted` are dropped (tested). A trim needs its stream in the cut of the checkpoint, so a healthy node is covered; a trim between the two reads of an open round is a wait that passes (by reading).
+- **The trace** is looked for before and behind the journals, and an error or no time is a wait. Healthy trimmed nodes have none (tested). Only a loss or a doubt writes it (by reading).
+- **Without `all_origin_takeover`:** the control is nil at each call, and nobody else calls the look (by reading).
+
+Ran: my tests, also with `-race`; the T9e tests of `daemoncli`; vet and lint. Not checked: real daemons, a real disk that hangs, FreeBSD at run time.
