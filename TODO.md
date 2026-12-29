@@ -224,7 +224,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
 - State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them.
-- Next: Conditions N1 to N9 of part 17, with `n15`. N2, N7 and N8 are faults of the unwired code and can be cured before.
+- Next: Conditions N1 to N9 of part 17, with `n15`. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
