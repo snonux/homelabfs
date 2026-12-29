@@ -229,8 +229,15 @@ func (r *startRun) settle() error {
 		r.d.client.close()
 		return r.d.err
 	default:
-		return r.d.stop()
 	}
+	err := r.d.stop()
+	if errors.Is(err, os.ErrProcessDone) {
+		// It was told to stop before the point was missed, and ended between the two questions:
+		// a process is reaped a moment before exited says so. How it ended decides, as above.
+		<-r.d.exited
+		return r.d.err
+	}
+	return err
 }
 
 // op runs the next command. False: nobody listens any more.
