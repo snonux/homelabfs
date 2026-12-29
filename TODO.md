@@ -87,7 +87,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
 - Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). No front end runs beside it yet, so in a daemon every barrier is still refused.
-- Next: The NFS mount beside the barrier: first a Sync that loses its session at the closed gate (item 7 of "Not done" there), then lift the exclusion of `all_origin_nfs_lab`. A restart with data waits for `9d5`.
+- Next: The NFS mount beside the barrier: lift the exclusion of `all_origin_nfs_lab` (item 7 of "Not done" there says what its numbered requests and its Sync need). A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
