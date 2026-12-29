@@ -61,6 +61,8 @@ type AskStore struct {
 	// pending is the record whose append failed. What it says is known only here, until
 	// Reconcile has it on the disk.
 	pending *askRecord
+	// late are the replies that came while the log was failed. They follow pending.
+	late []askRecord
 }
 
 // OpenAskStore reads the whole log for the controller of launch self. Anything in it that it does
@@ -277,12 +279,43 @@ func (s *AskStore) Reconcile(ctx context.Context) error {
 		}
 	}
 	s.attempts, s.failed, s.pending = found, nil, nil
-	if p == nil {
+	if p != nil {
+		err = s.append(context.WithoutCancel(ctx), *p)
+		if err != nil && s.failed == nil { // refused, though nothing changed: what p says is still not on the disk
+			s.failed, s.pending = err, p
+		}
+	}
+	for err == nil && len(s.late) > 0 {
+		r := s.late[0]
+		s.late = s.late[1:]
+		if refused := s.reply(ctx, r); s.failed != nil {
+			err = refused
+		}
+	}
+	return err
+}
+
+// reply adds what a node said. The caller holds s.mu. The end of ctx never stops it, and a registry revision
+// that a node keeps is on the disk after it, or the log is failed: else the next attempt would reserve
+// against what this process was told.
+func (s *AskStore) reply(ctx context.Context, r askRecord) error {
+	if s.lock != nil && s.failed != nil {
+		s.late = append(s.late, r)
+	}
+	a, err := s.attempt(r.Attempt)
+	if errors.Is(err, ErrAttemptOver) && s.attempts[r.Attempt].raises(r) {
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	if a != nil && r.Kind == askGone && a.asks[r.key()] != nil && a.asks[r.key()].gone {
 		return nil
 	}
-	err = s.append(context.WithoutCancel(ctx), *p)
-	if err != nil && s.failed == nil { // refused, though nothing changed: what p says is still not on the disk
-		s.failed, s.pending = err, p
+	err = s.append(context.WithoutCancel(ctx), r)
+	if err != nil && s.failed == nil && r.End.Floor.Revision > 0 && !errors.Is(err, ErrInvalid) { // no node says an invalid one
+		s.failed, s.pending = err, &r
+		err = fmt.Errorf("%w: %w", ErrAskLogFailed, err)
 	}
 	return err
 }

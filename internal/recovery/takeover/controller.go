@@ -264,6 +264,8 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 		s.Step = st.Transition.Step
 	}
 	switch {
+	case errors.Is(err, participant.ErrAskerStopped): // for whatever reason: only a new one goes on
+		return s, false, err
 	case err != nil && ctx.Err() == nil && noAnswer(err):
 		s.Hold, s.Reason = transition.Waiting, BlockEtcdAnswer
 		return s, false, nil

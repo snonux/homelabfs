@@ -381,15 +381,16 @@ func TestReviewT9AReplacedAttemptAsksNobody(t *testing.T) {
 	}
 }
 
-// deaf is a log whose write of a reply came too late (finding 7).
+// deaf is a log whose write of a reply came too late (finding 16).
 type deaf struct{ participant.AskLog }
 
 func (deaf) Sync(context.Context, transition.Key, participant.AskNote) error {
 	return context.DeadlineExceeded
 }
 
-// Finding 7, at the controller: its Asker has stopped, and it waits for etcd, for good.
-func TestReviewT9ShowsAStoppedAskerWaitsForEtcd(t *testing.T) {
+// Finding 16, at the controller, cured: a stopped Asker is no wait for etcd, whatever its reason is. The run ends with an
+// error, and the next one has a new Asker and goes on.
+func TestReviewT9AStoppedAskerIsReplaced(t *testing.T) {
 	w := newWorld(t)
 	s := w.atB()
 	a := s.start(w.command())
@@ -400,10 +401,11 @@ func TestReviewT9ShowsAStoppedAskerWaitsForEtcd(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.asker = asker
-	ctx, leave := context.WithCancel(t.Context())
-	s.cfg.Clock = &lastWait{clock: s.clock, last: 50, leave: leave}
-	at, err := a.Run(ctx)
-	if err == nil || at.Reason != BlockEtcdAnswer || len(w.asked) != 1 {
-		t.Fatalf("the finding is gone: %v %v, %d asks", at, err, len(w.asked))
+	at, err := a.Run(t.Context())
+	if !errors.Is(err, participant.ErrAskerStopped) || at.Over || at.Reason == BlockEtcdAnswer || len(w.asked) != 1 || s.clock.waits != 0 {
+		t.Fatalf("%v %v, %d asks, %d waits", at, err, len(w.asked), s.clock.waits)
+	}
+	if got := s.run(a); got != atD5 || len(w.asked) != 5 { // the reply that was lost is asked for again
+		t.Fatalf("%s, %v", got, w.asked)
 	}
 }

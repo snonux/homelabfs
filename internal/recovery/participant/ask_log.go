@@ -60,6 +60,8 @@ func (a *askAttempt) allows(r askRecord) error {
 	switch {
 	case first != (r.Kind == askFound):
 		return bad("an attempt begins once, with what D1 found")
+	case a.raises(r):
+		return nil
 	case a.end != nil:
 		return fmt.Errorf("%w: %s", ErrAttemptOver, a.end.Problem)
 	case r.Kind == askReserved && a.reserved != nil:
@@ -84,6 +86,12 @@ func (a *askAttempt) allows(r askRecord) error {
 		return sameAction(k.request, r.End.Response, r.End.Action)
 	}
 	return nil
+}
+
+// raises: the attempt was ended by somebody else while a node was asked, and the reply of that node has a
+// higher registry revision. The first end stays; only the revision counts.
+func (a *askAttempt) raises(r askRecord) bool {
+	return a.end != nil && r.Kind == askEnd && r.Step != 0 && r.End.Floor.Revision > a.end.Floor.Revision
 }
 
 // allowsIntent holds a request against D1 and D2, as the node that is asked will.
@@ -146,6 +154,11 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 	case askGone:
 		k.gone = true
 	case askEnd:
+		if a.end != nil { // what Attempts gave to others is not changed
+			first := *a.end
+			first.Floor = r.End.Floor
+			r.End = first
+		}
 		a.end = &r.End
 		a.forget()
 	}
@@ -246,7 +259,7 @@ func (s *AskStore) Load(ctx context.Context, key transition.Key) (AskIntent, err
 		Stored: Response{By: k.stored.By, Answer: bytes.Clone(k.stored.Answer)}, Gone: k.gone}, err
 }
 
-// Sync implements AskLog. That a launch is gone is said again by each later reply, and is noted once.
+// Sync implements AskLog. It waits for the disk, not for ctx: the reply is known already. That a launch is gone is said again by each later reply, and is noted once.
 func (s *AskStore) Sync(ctx context.Context, key transition.Key, n AskNote) error {
 	n = n.copy()
 	r := askRecord{Attempt: key.Attempt, Step: key.Code, Node: key.Instance}
@@ -265,14 +278,7 @@ func (s *AskStore) Sync(ctx context.Context, key transition.Key, n AskNote) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	a, err := s.attempt(key.Attempt)
-	if err != nil {
-		return err
-	}
-	if k := a.asks[key]; r.Kind == askGone && k != nil && k.gone {
-		return nil
-	}
-	return s.append(ctx, r)
+	return s.reply(ctx, r)
 }
 
 // End ends an attempt of this launch, or holds it for good, for a reason that is no reply to an ask.

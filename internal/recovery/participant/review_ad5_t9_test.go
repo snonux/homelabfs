@@ -13,9 +13,10 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Finding 7. The time of the Asker's one write was over before the log could take it, as behind an append that hangs. The log
-// does not count as failed, so another Asker goes on without a reconciliation, and Reconcile has nothing to write.
-func TestReviewT9ShowsAKeptRevisionLostWithoutAFailedLog(t *testing.T) {
+// Finding 16, cured. The time of the Asker's one write was over before the log could take it, as behind an append that hangs. The
+// reply waits for the disk, not for that time, so the next Asker reserves nothing below what the node keeps, before and after a
+// reconciliation.
+func TestReviewT9AKeptRevisionOutlivesItsTime(t *testing.T) {
 	w, _, s := askingOnDisk(t)
 	w.config.Timeout = 200 * time.Millisecond
 	a := reviewKept(t, w, func() {
@@ -23,12 +24,8 @@ func TestReviewT9ShowsAKeptRevisionLostWithoutAFailedLog(t *testing.T) {
 		time.AfterFunc(400*time.Millisecond, s.mu.Unlock)
 	})
 	key, members := w.log.intent.Request.Key, w.log.intent.Members
-	_, err := a.Ask(t.Context(), key)
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrAskLogFailed) {
-		t.Fatalf("the finding is gone: %v", err)
-	}
-	if err := a.Reserve(t.Context(), members, func(context.Context) error { return nil }); err == nil {
-		t.Fatal("the Asker that lost a note went on")
+	if n, err := a.Ask(t.Context(), key); err != nil || n.Action != AskSuperseded || n.Floor.Revision != 37 {
+		t.Fatalf("%+v %v", n, err)
 	}
 	for _, reconciled := range []bool{false, true} {
 		if reconciled {
@@ -36,8 +33,10 @@ func TestReviewT9ShowsAKeptRevisionLostWithoutAFailedLog(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := newAsker(t, w).Reserve(t.Context(), members, func(context.Context) error { return nil }); err != nil {
-			t.Fatalf("the finding is gone, reconciled %v: %v", reconciled, err)
+		for _, a := range []*Asker{a, newAsker(t, w)} {
+			if err := a.Reserve(t.Context(), members, func(context.Context) error { return nil }); !errors.Is(err, ErrRegistryBehind) {
+				t.Fatalf("reconciled %v: %v", reconciled, err)
+			}
 		}
 	}
 }

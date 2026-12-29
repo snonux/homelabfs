@@ -136,3 +136,81 @@ func TestAskerReservesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Somebody else uses the log while a node says which registry revision it keeps: he ends the attempt, his append
+// fails, or the log is full. The revision is on the disk at the end, or the log says that it is not.
+func TestAKeptRevisionBesideAnotherUser(t *testing.T) {
+	members := []record.UUID{id(0x30)}
+	for what, c := range map[string]struct {
+		other  func(s *AskStore, disk *faultFS)
+		failed bool // until the reconciliation
+	}{
+		"the attempt was ended": {func(s *AskStore, _ *faultFS) {
+			if err := s.End(t.Context(), id(9), AskSuperseded, "by a command"); err != nil {
+				t.Error(err)
+			}
+		}, false},
+		"an append failed": {func(s *AskStore, disk *faultFS) {
+			disk.set(func(int, string, string) error { return errCut })
+			if err := s.End(t.Context(), id(9), AskSuperseded, "by a command"); !errors.Is(err, ErrAskLogFailed) {
+				t.Error(err)
+			}
+			disk.set(nil)
+		}, true},
+	} {
+		w, disk, s := askingOnDisk(t)
+		a := reviewKept(t, w, func() { c.other(s, disk) })
+		_, err := a.Ask(t.Context(), w.log.intent.Request.Key)
+		if c.failed != errors.Is(err, ErrAskerStopped) || c.failed != errors.Is(err, ErrAskLogFailed) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if _, err := s.Highest(t.Context(), members); c.failed != errors.Is(err, ErrAskLogFailed) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if err := s.Reconcile(t.Context()); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		_ = s.Close()
+		disk.Crash()
+		s = openAsks(t, disk, controller)
+		all, err := s.Attempts()
+		if err != nil || len(all) != 1 || all[0].End == nil || all[0].End.Problem != "by a command" || all[0].End.Floor != (RevisionFloor{Node: id(nodeC), Revision: 37}) {
+			t.Fatalf("%s: %+v %v", what, all, err)
+		}
+		if f, err := s.Highest(t.Context(), members); err != nil || f.Revision != 37 {
+			t.Fatalf("%s: %+v %v", what, f, err)
+		}
+	}
+}
+
+// With no room left the log fails, and stays so until a person made room. A lower revision costs no record.
+func TestAKeptRevisionInAFullLog(t *testing.T) {
+	records := maxAskRecords
+	defer func() { maxAskRecords = records }()
+	w, _, s := askingOnDisk(t) // three records
+	maxAskRecords = 4
+	kept := func(revision uint64) error {
+		return s.Sync(t.Context(), w.log.intent.Request.Key, AskNote{Action: AskSuperseded, Problem: "kept", Floor: RevisionFloor{Node: id(nodeC), Revision: revision}})
+	}
+	if err := kept(9); err != nil {
+		t.Fatal(err)
+	}
+	if err := kept(8); !errors.Is(err, ErrAttemptOver) || errors.Is(err, ErrAskLogFailed) {
+		t.Fatal(err)
+	}
+	for _, try := range []func() error{func() error { return kept(37) }, func() error { return s.Reconcile(t.Context()) }} {
+		if err := try(); !errors.Is(err, ErrAskLogFull) {
+			t.Fatal(err)
+		}
+		if _, err := s.Attempts(); !errors.Is(err, ErrAskLogFailed) {
+			t.Fatal(err)
+		}
+	}
+	maxAskRecords = 5
+	if err := s.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := s.Highest(t.Context(), []record.UUID{id(0x30)}); err != nil || f.Revision != 37 {
+		t.Fatal(f, err)
+	}
+}

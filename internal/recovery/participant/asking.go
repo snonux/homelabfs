@@ -111,6 +111,10 @@ func NewAsker(cfg AskConfig) (*Asker, error) {
 	return &Asker{cfg: cfg}, nil
 }
 
+// ErrAskerStopped: a reply was not made durable, for whatever reason. Only a new Asker goes on, after the
+// log was reread. It is never a wait, also if the reason is a deadline.
+var ErrAskerStopped = errors.New("participant: asker stopped after log failure")
+
 // ErrRegistryBehind prevents a second round at the same registry revision.
 var ErrRegistryBehind = errors.New("participant: registry behind kept revision")
 
@@ -258,7 +262,7 @@ func (a *Asker) save(ctx context.Context, k transition.Key, n AskNote) error {
 	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.Timeout)
 	defer cancel()
 	if err := a.cfg.Log.Sync(write, k, n.copy()); err != nil {
-		a.stopped = fmt.Errorf("participant: asker stopped after log failure: %w", err)
+		a.stopped = fmt.Errorf("%w: %w", ErrAskerStopped, err)
 	}
 	return a.stopped
 }
