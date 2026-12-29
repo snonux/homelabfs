@@ -24,6 +24,7 @@ func pr3Goroutines() (n int) {
 // Writes, ends and a way that flaps, at once, from both ends: no race, no hang, and at the end nothing is kept,
 // nothing is watched and nobody is in the map but the one node.
 func TestReviewPR3PinnedUnderFire(t *testing.T) {
+	before := pr3Goroutines() // another test has one that asks once in an hour
 	w := &ways{}
 	p, dial, _ := pinnedPair(t, w)
 	p.Every = time.Millisecond
@@ -84,7 +85,7 @@ func TestReviewPR3PinnedUnderFire(t *testing.T) {
 	clients.Wait()
 	_ = l.Close()
 	wg.Wait()
-	within(t, "a watch stays", func() bool { return pr3Goroutines() == 0 })
+	within(t, "a watch stays", func() bool { return pr3Goroutines() <= before })
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.nodes) != 1 || some.Load() == 0 {

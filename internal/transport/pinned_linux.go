@@ -9,6 +9,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// queued counts what the other end of a connection has not confirmed, the end of the stream too.
+func queued(fd int) (int, error) {
+	// After a reset of the other end the kernel sends nothing more, but goes on counting.
+	if i, err := unix.GetsockoptTCPInfo(fd, unix.IPPROTO_TCP, unix.TCP_INFO); err != nil || i.State == unix.BPF_TCP_CLOSE {
+		return 0, err
+	}
+	return unix.IoctlGetInt(fd, unix.SIOCOUTQ)
+}
+
 // routeTo asks the kernel by which interface a packet from local to remote leaves.
 func routeTo(local, remote netip.Addr) (_ int, retErr error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)

@@ -97,16 +97,70 @@ func TestPinnedEndsWhatLeavesTheInterface(t *testing.T) {
 		if _, err := dial(); err == nil || !strings.Contains(err.Error(), "wgtest") || !strings.Contains(err.Error(), "another card") {
 			t.Fatalf("a new connection: %v", err)
 		}
+		within(t, "nobody heard of the loss", func() bool { return strings.HasSuffix(w.told(), "lost") })
 		w.move(nil)
+		again, err := dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = again.Close()
+		_ = accept().Close()
+		within(t, "nobody heard of the return", func() bool { return strings.HasSuffix(w.told(), "back") })
 	}
+	if got, want := w.told(), "127.0.0.1 lost, 127.0.0.1 back, 127.0.0.1 lost, 127.0.0.1 back"; got != want {
+		t.Errorf("told %q, want %q", got, want)
+	}
+}
+
+// A closed connection still delivers what was written, however slowly the other reads, and its
+// user gets no byte and no deadline any more.
+func TestPinnedCloseDelivers(t *testing.T) {
+	p, dial, accept := pinnedPair(t, &ways{})
 	c, err := dial()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = c.Close()
-	if got, want := w.told(), "127.0.0.1 lost, 127.0.0.1 back, 127.0.0.1 lost, 127.0.0.1 back"; got != want {
-		t.Errorf("told %q, want %q", got, want)
+	d := accept()
+	sent := make(chan int, 1)
+	reading := make(chan error, 1)
+	go func() { _, err := c.Read(make([]byte, 1)); reading <- err }()
+	go func() {
+		n := 0
+		for n < 1<<20 { // more than the kernel takes at once
+			_ = c.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+			k, err := c.Write(make([]byte, 64<<10))
+			n += k
+			if err != nil {
+				break
+			}
+		}
+		_ = c.Close()
+		sent <- n
+	}()
+	n := <-sent
+	if err := <-reading; !errors.Is(err, net.ErrClosed) {
+		t.Errorf("who read when it closed: %v", err)
 	}
+	for _, err := range []error{c.SetDeadline(time.Now().Add(time.Hour)), c.SetReadDeadline(time.Time{}), c.SetWriteDeadline(time.Time{}), c.Close()} {
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("a closed connection: %v", err)
+		}
+	}
+	got, err := io.Copy(io.Discard, d)
+	if err != nil || int(got) != n || n == 0 {
+		t.Errorf("%d bytes of %d arrived, %v", got, n, err)
+	}
+	_ = d.Close()
+	within(t, "still kept", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, n := range p.nodes {
+			if n.kept {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // Who connects is read, since the endpoint says whom it refuses, but nothing is written to them.

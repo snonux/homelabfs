@@ -62,11 +62,13 @@ Task `pr3`, 2026-12-29, off by default. *Decided under the owner's delegation; t
 - It asks the kernel for the way to the other node before it connects, before the first byte it writes on a
   connection, and ten times a second while one is open. If the way is by another interface, or there is
   none, it resets the connections with that node, which drops what the kernel has not sent yet, and tries
-  again until the way is back. The log says so once for each change. A node without a connection counts as
+  again until the way is back. That holds for a closed connection too, until its last byte is confirmed (at
+  most 10 s), and the end of the process resets all. The log says each change, at most one in a second. A node without a connection counts as
   one that is out of reach; no rule of quorum or authority changes.
 - **It is the second line, and the filter stays the first.** Up to a tenth of a second of replication can
   leave in clear before the daemon notices. It believes the name: whether the interface is WireGuard, it
-  does not ask. It does not look by which interface a packet came in.
+  does not ask. It does not look by which interface a packet came in, and it asks for the way of an address:
+  rules of the host that send packets by port, mark or user another way escape it.
 
 ## Membership and volume authorization
 
@@ -291,7 +293,7 @@ encrypted dataset. "Open" must not be claimed from any of them. *Emergency* ther
 | ID | Shown by | Open |
 |---|---|---|
 | SEC01 | *VMs* `outsiders`, `family-six`. *daemon* `TestSEC01ListensOnItsAddressAlone`, `TestSecurityLogKey` (a stranger is hung up on, and told). `transport`, `cluster`: `TestPinnedListenerNeverFallsBack`, `TestSECDualFamilyAddressMapping` (both families of a node), `TestRegistryDefaultDeny`, `TestRegistryRejectsInvalidSnapshots` | f3s: AllowedIPs, filter, the real gateway, VMs and roaming peers |
-| SEC02 | *daemon* `TestSEC02FalseGreetingsFromANodesAddress` (UUID, lifetime, cluster, registry revision), `TestSEC02FalseClaimsOnAnOpenSession` (on a session that is READY: node, lifetime, session, authority, role, volume, epoch, generation, configuration, cluster; it ends, is told, and leaves nothing in the journals). `authz`: `TestSECClaimMismatchTable`, `TestDeclaredRolesLimitTraffic`, `TestStaleIncarnationReceiptRejected`. Sequence, in `receiver`: `TestDuplicateFrameIsNoOp`, `TestConflictingFrameIsQuarantined`, `TestGapLeadsToNeed` | none |
+| SEC02 | *daemon* `TestSEC02FalseGreetingsFromANodesAddress` (UUID, lifetime, cluster, registry revision), `TestSEC02FalseClaimsOnAnOpenSession`, `TestReviewPR3TheEnvelopeAloneIsChecked` (on a session that is READY: node, lifetime, session, authority, role, volume, epoch, generation, configuration, cluster; it ends, is told, and leaves nothing in the journals). `authz`: `TestSECClaimMismatchTable`, `TestDeclaredRolesLimitTraffic`, `TestStaleIncarnationReceiptRejected`. Sequence, in `receiver`: `TestDuplicateFrameIsNoOp`, `TestConflictingFrameIsQuarantined`, `TestGapLeadsToNeed` | none |
 | SEC03 | *VMs* `tunnel-loss`, `routes-moved`, with the [hosts' filter](lab/Security-suite.md#what-the-hosts-have-to-do). `transport`: `TestPinned*`; `daemoncli`: `TestReplicationInterfaceKey`; `transport`: `TestSECForwardedSourceRefused`, `TestObservedHostAndClaimMismatch` | f3s: loss and routes on the real interfaces |
 | SEC04 | *daemon* `TestSEC04RemovedNodeGetsNoSession` (cluster file changed, daemon started again), the earlier lifetime in `TestSEC02FalseGreetingsFromANodesAddress`. `transport`: `TestRevocationClosesAllClassesAndRegistryReplacement`, `TestRevocationDuringAuthorizationFailsClosed`, `TestRevokeCancelsPendingDial`, `TestSECRotationInFlightThenResume` (resent, delivered once). `authz`: `TestSECRevokeRotateResumeDeduplicated` | **A daemon reads the registry only at its start:** a removal closes the sessions of a running one by its restart alone ([why](spec/Takeover/12-participant-messages.md)); `nr3`, `n15`. f3s: rotation of WireGuard keys |
 | SEC05 | *daemon* `TestBootGateBarredAdmitsNoNormalSession`, `TestBootGateRefuseOpensNoListener`, `TestALiveDaemonInAnEmergency` (it begins while the daemon runs; no takeover step is answered). `gate`, over real sockets: `TestLoopbackBarredPeerRefusedAndClosed`, `TestLoopbackGrantAfterEmergency`. `admit`: `TestSEC05BarredPeerWithValidIdentityRefused`, `TestSEC05RecoveryOnlyPeerNeverServesOrAcks`, `TestSEC05RevokedPeerRefused` | *Emergency*: no daemon has a launch guard, so with the gate each start is refused, and none is a survivor or takes a recovery-only peer. f3s: lab E03 under EW1 |

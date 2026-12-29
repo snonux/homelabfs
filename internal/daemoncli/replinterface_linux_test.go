@@ -1,10 +1,16 @@
 package daemoncli
 
 import (
+	"context"
+	"errors"
 	"log/slog"
+	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // SEC03: three daemons whose replication has to go by the loopback interface, where it goes,
@@ -42,5 +48,32 @@ func TestReplicationInterfaceKey(t *testing.T) {
 		if err := checkAllOrigin(c, true); err == nil || !strings.Contains(err.Error(), "all_origin_replication_interface") {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+type noNetwork struct{}
+
+var errNoNetwork = errors.New("the network of the test")
+
+func (noNetwork) Listen(context.Context, netip.AddrPort) (net.Listener, error) {
+	return nil, errNoNetwork
+}
+func (noNetwork) Dial(context.Context, netip.AddrPort, netip.AddrPort) (net.Conn, error) {
+	return nil, errNoNetwork
+}
+
+// The endpoint of --ordered-restart goes by the interface too.
+func TestReplicationInterfaceOfTheRestart(t *testing.T) {
+	s := newServeCluster(t)
+	serve, stop := runSolo(t, s, 0, serveOptions{timeout: time.Second, tick: 50 * time.Millisecond, maxBackoff: 200 * time.Millisecond}, func(c *Config) { c.AllOriginReplicationInterface = "lo" })
+	if p, ok := serve.network.(*transport.Pinned); !ok || p.Interface != "lo" {
+		t.Fatalf("the network of the daemon is %T", serve.network)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	serve.network, serve.opts.restartPort = noNetwork{}, 1
+	if err := serve.startRestartEndpoint(t.Context()); !errors.Is(err, errNoNetwork) {
+		t.Fatalf("the restart listens by another network: %v", err)
 	}
 }

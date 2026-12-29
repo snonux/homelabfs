@@ -11,6 +11,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// queued counts what the other end of a connection has not confirmed.
+func queued(fd int) (int, error) {
+	const fionwrite = 0x40046677 // of sys/filio.h, which x/sys does not have
+	return unix.IoctlGetInt(fd, fionwrite)
+}
+
 var routeAsked atomic.Uint32
 
 // routeTo asks the kernel by which interface a packet to remote leaves. FreeBSD does not look at
