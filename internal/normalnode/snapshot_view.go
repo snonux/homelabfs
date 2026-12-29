@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -81,7 +82,8 @@ func (r *Replication) SnapshotCut(ctx context.Context, generation uint64, id rec
 
 // cut is SnapshotCut under the hold of the gate's owner, from memory alone: own
 // reads A's stream up to the cut. Its durable frames never change, so the gate
-// may be open again by then.
+// may be open again by then. A Sync can come at the closed gate, after the drain; the
+// cut waits for it as long as the owner holds the gate.
 func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (_ SnapshotCut, own func(context.Context) (ckpt.Stream, error), err error) {
 	r, generation := s.r, s.generation
 	cl, err := r.snapshotClosure(generation, id)
@@ -94,9 +96,13 @@ func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (_ SnapshotCut, o
 	}
 	out := SnapshotCut{Authority: in.Authority, Own: ckpt.Stream{Stream: cl.serial.Stream()}}
 	var next uint64
-	err = cl.serial.Sequence(ctx, func(context.Context) error {
-		if !r.snapshot.held(s.owner) || !cl.machine.Quiescent() {
-			return errors.New("normalnode: snapshot cut outside a closed, drained gate")
+	busy := true
+	take := func(context.Context) error {
+		if !r.snapshot.held(s.owner) {
+			return errors.New("normalnode: snapshot cut outside a closed gate")
+		}
+		if busy = !cl.machine.Quiescent(); busy {
+			return nil // a Sync came after the drain
 		}
 		if cl.gaveRun() {
 			return errCutRuns
@@ -106,9 +112,19 @@ func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (_ SnapshotCut, o
 		}
 		out.Covered, next = cl.machine.Coverage(), cl.serial.Next()
 		return nil
-	})
-	if err != nil {
-		return SnapshotCut{}, nil, err
+	}
+	for busy {
+		if err := cl.serial.Sequence(ctx, take); err != nil {
+			return SnapshotCut{}, nil, err
+		}
+		if !busy {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return SnapshotCut{}, nil, fmt.Errorf("normalnode: a Sync holds up the snapshot cut: %w", ctx.Err())
+		case <-time.After(drainPoll):
+		}
 	}
 	return out, func(ctx context.Context) (ckpt.Stream, error) {
 		stream := out.Own
