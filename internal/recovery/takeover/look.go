@@ -87,6 +87,11 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
 	l.selected(ctx, c.cfg.Close, s.authority)
+	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read has to be known before a node is
+	// stopped, and before A is.
+	if _, err := c.cfg.Attempts.Launches(ctx, s.volume(), cmd.Authority); err != nil && !l.damaged(err) {
+		return s, l, errors.Join(err, ctx.Err())
+	}
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
@@ -253,9 +258,7 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 		}
 	}
 	owner, ok, err := c.cfg.Attempts.Owner(ctx, s.volume())
-	var damage *transition.DamagedLog
-	if errors.As(err, &damage) {
-		l.add(BlockAttemptLog, "a person: with no command at work, move the directory "+damage.Dir+", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. "+RestartCost, "%v", err)
+	if l.damaged(err) {
 		return nil
 	}
 	if ok && !slices.Contains(s.supersedes, owner) {
@@ -268,6 +271,19 @@ func (c *Controller) live(ctx context.Context, l *lines, s *seen, cmd Command, o
 		}
 	}
 	return err
+}
+
+// damaged adds the one directory that a person has to move, and is false if err is of no damaged log. Of two the first is
+// named, and the next command names the other one.
+func (l *lines) damaged(err error) bool {
+	var damage *transition.DamagedLog
+	if !errors.As(err, &damage) {
+		return false
+	}
+	if !slices.ContainsFunc(*l, func(x Line) bool { return x.Name == BlockAttemptLog }) {
+		l.add(BlockAttemptLog, "a person: with no command at work, move the directory "+damage.Dir+", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. "+RestartCost, "%v", err)
+	}
+	return true
 }
 
 // controllerOf is about the node whose attempt has the volume. This one runs no other command now.

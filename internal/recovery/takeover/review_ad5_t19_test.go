@@ -161,26 +161,50 @@ func TestReviewAd5T19ARightOfAIsClosedByAReplyOfC3(t *testing.T) {
 	}
 }
 
-// Finding 5. A damaged log of an old attempt is seen by C4 only, behind the stop of A and with B and C closed.
-func TestReviewAd5T19AnOldDamagedLogIsFoundAfterTheStop(t *testing.T) {
-	w, b := fenced(t)
-	s := w.atC()
-	first := s.start(w.command())
-	if got := s.run(first); got != atC4 {
-		t.Fatal(got)
-	}
-	cmd := w.command()
-	cmd.Supersedes = []record.UUID{first.ID()}
-	second := s.start(cmd) // from here the log of the volume names another attempt
-	damage(t, s, "transition-v1/"+id(theCluster).String()+"/attempts/"+first.ID().String()+fmt.Sprintf("/r%020d.hfsntrx", 3))
-	cmd.Supersedes = []record.UUID{second.ID(), first.ID()}
-	before := b.asked
-	a, err := s.Start(t.Context(), cmd)
-	if err != nil {
-		t.Fatalf("cured? %v", err)
-	}
-	if got := s.run(a); got != BlockAttemptLog || b.asked != before+1 {
-		t.Fatalf("cured? %s, C3 was asked %d times", got, b.asked-before)
+// Finding 5. A damaged log of an old attempt is seen by the look: a command is refused by its directory before anybody is asked, and
+// one that is damaged after D5 ends the attempt before C3, with A not stopped. Once the directory is moved a command goes on.
+func TestReviewAd5T19AnOldDamagedLogIsFoundBeforeTheStop(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		w, b := fenced(t)
+		s := w.atC()
+		first := s.start(w.command())
+		if got := s.run(first); got != atC4 {
+			t.Fatal(got)
+		}
+		cmd := w.command()
+		cmd.Supersedes = []record.UUID{first.ID()}
+		second := s.start(cmd) // from here the log of the volume names another attempt
+		cmd.Supersedes = []record.UUID{second.ID(), first.ID()} // etcd has the first one
+		dir := "transition-v1/" + id(theCluster).String() + "/attempts/" + first.ID().String()
+		bend := func() { damage(t, s, dir+fmt.Sprintf("/r%020d.hfsntrx", 3)) }
+		asks, before := len(w.asked), b.asked
+		if late {
+			a := s.start(cmd)
+			w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
+				if r.Key.Code == participant.StepRights { // C is the last one that is asked
+					bend()
+				}
+			}
+			if got := s.run(a); got != BlockAttemptLog || b.asked != before {
+				t.Fatalf("%s, C3 was asked %d times", got, b.asked-before)
+			}
+			cmd.Supersedes = []record.UUID{a.ID()}
+			asks = len(w.asked)
+			w.nodes[id(nodeC)].onAsk = nil
+		} else {
+			bend()
+		}
+		_, err := s.Start(t.Context(), cmd)
+		refused := new(Refused)
+		if !slices.Equal(names(err), []string{BlockAttemptLog}) || !errors.As(err, &refused) || !strings.Contains(refused.Lines[0].Needs, dir+",") || len(w.asked) != asks || b.asked != before {
+			t.Fatalf("late %v: %v, %d asks", late, err, len(w.asked)-asks)
+		}
+		if err := errors.Join(s.disk.Rename(t.Context(), dir, "kept-for-a-person"), s.disk.SyncDir(t.Context(), ".")); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.run(s.start(cmd)); got != atC4 {
+			t.Fatalf("late %v, moved: %s", late, got)
+		}
 	}
 }
 

@@ -173,32 +173,37 @@ func TestReviewT9cBentFacts(t *testing.T) {
 	t.Logf("%d of %d bent messages are taken", taken-1, 12*len(body))
 }
 
-// The merge with T19: the look asks also for the last selected slot, from the disk of this node, and this one
-// read has neither the minute of a look nor a name. Beside a disk that hangs the command never returns.
-func TestReviewT9cdShowsTheSelectedSlotHasNoTimeOfALook(t *testing.T) {
+// The merge with T19: the look asks also for the last selected slot, from the disk of this node. That read has the time of a
+// look and a name: beside a disk that hangs the command returns, and the stand can be read.
+func TestReviewT9cdTheSelectedSlotHasTheTimeOfALook(t *testing.T) {
 	w := closing(t)
-	s := w.atC()
-	s.clock.round = 20 * time.Millisecond
-	in, free := make(chan struct{}), make(chan struct{})
-	was := s.cfg.Close.Selected
-	s.cfg.Close.Selected = func(ctx context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
-		close(in)
+	in, free := make(chan struct{}, 9), make(chan struct{})
+	was := w.close.Selected
+	w.close.Selected = func(ctx context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
+		in <- struct{}{}
 		<-free
 		return was(ctx, a, v)
 	}
-	back := make(chan error, 1)
-	go func() { _, err := s.Start(t.Context(), w.command()); back <- err }()
-	<-in
-	select {
-	case err := <-back:
-		t.Fatalf("it returns: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if _, _, err := s.Last(t.Context(), id(volume)); !errors.Is(err, ErrRuns) {
-		t.Fatalf("the stand can be read: %v", err)
+	s := w.atC()
+	s.clock.round = 20 * time.Millisecond
+	for i := range 2 {
+		if _, err := s.Start(t.Context(), w.command()); !slices.Equal(names(err), []string{BlockDiscovery}) {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Last(t.Context(), id(volume)); err != nil {
+			t.Fatalf("the stand: %v", err)
+		}
+		if len(in) != 1 {
+			t.Fatalf("try %d: %d reads at the disk that hangs", i, len(in))
+		}
 	}
 	close(free)
-	if err := <-back; err != nil {
-		t.Fatal(err)
+	s.clock.round = 0
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := s.Start(t.Context(), w.command()); err == nil {
+			return
+		} else if time.Now().After(until) {
+			t.Fatal(err)
+		}
 	}
 }
