@@ -88,7 +88,7 @@ func CallLoss(ctx context.Context, path string, request LossRequest) (LossReply,
 		return LossReply{}, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c); err != nil {
+	if err := exchangeDeadline(ctx, c, ioTimeout); err != nil {
 		return LossReply{}, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
@@ -147,13 +147,9 @@ func dialPrivate(ctx context.Context, path string, expectedPID int) (*net.UnixCo
 	return c, nil
 }
 
-// exchangeDeadline bounds one exchange by ioTimeout or the context's
+// exchangeDeadline bounds one exchange by limit or the context's
 // earlier deadline.
-func exchangeDeadline(ctx context.Context, c *net.UnixConn) error {
-	return exchangeWithin(ctx, c, ioTimeout)
-}
-
-func exchangeWithin(ctx context.Context, c *net.UnixConn, limit time.Duration) error {
+func exchangeDeadline(ctx context.Context, c *net.UnixConn, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -165,6 +161,9 @@ func exchangeWithin(ctx context.Context, c *net.UnixConn, limit time.Duration) e
 // bytes, growing its buffer only as data arrives.
 func readFrameLimit(r io.Reader, limit int) ([]byte, error) {
 	raw, err := bufio.NewReader(io.LimitReader(r, int64(limit)+1)).ReadBytes('\n')
+	if err != nil && len(raw) == 0 {
+		return nil, fmt.Errorf("%w: %w", errNoFrame, err)
+	}
 	if err != nil || len(raw) > limit {
 		return nil, fmt.Errorf("admin frame must be one newline-terminated JSON object, at most %d bytes", limit)
 	}

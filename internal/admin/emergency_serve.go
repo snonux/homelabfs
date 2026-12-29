@@ -64,7 +64,7 @@ func CallEmergency(ctx context.Context, path string, frame []byte) (json.RawMess
 		return nil, err
 	}
 	defer func() { _ = c.Close() }()
-	if err := exchangeDeadline(ctx, c); err != nil {
+	if err := exchangeDeadline(ctx, c, ioTimeout); err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })

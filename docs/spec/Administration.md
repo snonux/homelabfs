@@ -195,7 +195,7 @@ are refused. Status accepts no control or expected-target fields. A fault toggle
 fault name and an explicit boolean, including `false` when disabling it.
 
 The listener permits at most 16 concurrent requests and applies two-second
-socket deadlines; extra connections close immediately. Status reads an immutable
+socket deadlines (the two CSI operations wait [longer for the claim store](CSI-records.md#provisioning-a-claim-yb5)); extra connections close immediately. Status reads an immutable
 in-memory snapshot and never queues behind filesystem work. Control callbacks
 are serialized and must honor their context. Local audit fsync and underlying
 storage operations retain their native kernel I/O behavior; a socket timeout

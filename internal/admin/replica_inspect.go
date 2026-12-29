@@ -151,7 +151,7 @@ func CallReplicaInspect(ctx context.Context, path string, r ReplicaInspectReques
 	} else if _, err := decodeReplicaInspect(raw); err != nil {
 		return ReplicaInspection{}, err
 	}
-	response, err := exchangeFor(ctx, path, r, 0, inspectTimeout+2*ioTimeout)
+	response, err := exchangeWithin(ctx, path, r, 0, inspectTimeout+2*ioTimeout)
 	if err != nil {
 		return ReplicaInspection{}, err
 	}

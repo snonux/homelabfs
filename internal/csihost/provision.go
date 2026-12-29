@@ -35,6 +35,9 @@ func (b *Backend) Provision(ctx context.Context) (c csirecord.Claim, created boo
 		r, err := csirecord.ReadClaim(ctx, b.c.Claims, b.c.Volume)
 		if !errors.Is(err, csirecord.ErrNoClaim) {
 			c = r.Claim
+			if err != nil {
+				err = fmt.Errorf("the claim store did not give the claim, and nothing was written: %w", err)
+			}
 			return err
 		}
 		if last := b.c.Records.LastStage(); last != 0 {
@@ -50,6 +53,9 @@ func (b *Backend) Provision(ctx context.Context) (c csirecord.Claim, created boo
 		case errors.Is(err, coord.ErrConflict):
 			r, err := csirecord.ReadClaim(ctx, b.c.Claims, b.c.Volume)
 			c = r.Claim
+			if err != nil {
+				err = fmt.Errorf("another call made a claim, and the claim store did not give it: %w", err)
+			}
 			return err
 		case errors.Is(err, coord.ErrDenied):
 			return err

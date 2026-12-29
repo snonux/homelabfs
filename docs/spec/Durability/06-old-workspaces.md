@@ -335,6 +335,19 @@ The frames of the third row were counted on Linux, for the same files.
 | 3500 files of 1 byte, a journal of only 10.5 MB | 3.8 s, **measured** | 16.5 s, **measured** |
 | 13 files of 4 MiB, written 4 KiB at a time | 5.5 s | 5.5 and 5.8 s, **measured** |
 
+**The longest history, against the 120 s of [a restart after a kill](../CSI-supervisor.md#one-restart-after-a-kill)** (2026-12-29, 8m5, K3).
+A start reads the whole history again, so without `trim` each is slower than the one before. That ends: the volume takes 14,336 to 16,384 operations and 512 MB of journal
+at most, then it is full. Starts of such volumes on Linux, tmpfs, 4 cloud CPUs of 2.6 GHz:
+
+| Volume at a limit | Journal | Frames | Start |
+| --- | --- | --- | --- |
+| 3500 files of 1 byte | 10.5 MB | 21,020 | 5.7 s |
+| 13 of 4 MiB, written 4 KiB at a time | 68 MB | 26,808 | 7.6 s |
+| 120 of 4 MiB | 512 MB | 16,864 | 15.8 s, with 2.2 GB of memory |
+
+So the slowest is an eighth of the limit. No start from a full volume was measured on FreeBSD, on a real disk or on the target host: there the supervisor's `start_ms` says it for each start, and with the key
+it warns from 30 s on. The memory must be free as well: a host that swaps has no such times.
+
 **A small journal is no short start**: the frames count, and the 10.5 MB of the many small files take more than twice as long as the 75 MB of the mix.
 
 **Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. With an older build,
