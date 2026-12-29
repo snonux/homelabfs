@@ -102,7 +102,7 @@ func TestLabRestartThreeVMs(t *testing.T) {
 	<-v.exits[2] //nolint:errcheck // the ssh of a VM that is gone
 	v.daemons[2] = nil
 	v.logged(0, "node C is gone")
-	v.on(3, nil, "nohup sh -c 'cd "+a+" && echo during >d/during && cat d/name d/during >/run/hfs-waited' </dev/null >/run/hfs-waiter 2>&1 & sleep 5; ! test -s /run/hfs-waited")
+	v.on(3, nil, "nohup sh -c 'cd "+a+" && echo during >d/during && cat d/name d/during >/run/hfs-part && mv /run/hfs-part /run/hfs-waited' </dev/null >/run/hfs-waiter 2>&1 & sleep 5; ! test -s /run/hfs-waited")
 	v.host("start", 2)
 	v.on(2, nil, "rm "+v.dir+"/control/"+serveAdminSocket) // the operator's part after a power cut
 	v.flags = orderedPortFlag + " --restart"
@@ -110,8 +110,8 @@ func TestLabRestartThreeVMs(t *testing.T) {
 	v.logged(0, "node C is back")
 	v.logged(2, labReady)
 	out := v.on(3, nil, "for i in $(seq 120); do test -s /run/hfs-waited && break; sleep 1; done; cat /run/hfs-waited /run/hfs-waiter; rm -f /run/hfs-waited; cd "+a+
-		"; cmp /run/hfs-kept d/kept && stat -c %a d/name && echo new >>d/name && cat d/name && ls d")
-	if string(out) != "old\nduring\n640\nold\nnew\nduring\nkept\nname\n" {
+		"; cmp /run/hfs-kept d/kept && stat -c %a d/name && echo new >>d/name && cat d/name d/during && ls d")
+	if string(out) != "old\nduring\n640\nold\nnew\nduring\nduring\nkept\nname\n" {
 		t.Fatalf("after C's return: %q", out)
 	}
 	c := v.dir + "/c" // and C serves its own clients again
