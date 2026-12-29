@@ -385,6 +385,9 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		OwnRoom: func(awaited bool) bool {
 			return c.roles.room.with(c.hold()).sparesCheckpoint(context.Background(), awaited)
 		},
+		// Another authority can come without a promise. The last checkpoints of the round are
+		// still written then, but no copy is changed for the authority that ended.
+		MayInstall: func() bool { return c.repl.stillInstalled(r.generation) },
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		},
