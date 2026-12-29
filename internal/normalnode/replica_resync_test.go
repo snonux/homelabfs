@@ -193,7 +193,7 @@ func readyB(t *testing.T, w *coveredWorld, b *Replication, disk *gcDisk) *CatchU
 		t.Fatal(err)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: disk, Self: b.local, Authority: w.authority, Volume: w.authority.Volumes[0].Volume,
-		Own: src, OwnStream: ownStream, OwnLimits: trimLimits, CopyLimits: trimLimits})
+		Own: src, OwnStream: ownStream, OwnLimits: trimLimits, CopyLimits: trimLimits, Readback: &c.journals.installed})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,10 +214,10 @@ func writePoliciesOnA(t *testing.T, w *coveredWorld) error {
 		return err
 	}
 	own := &SharedJournal{OriginSource: src, stream: stream}
-	if err := appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{}); err == nil {
+	if err := appendMissingPolicies(t.Context(), own, new(policyScan), a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{}); err == nil {
 		t.Fatal("appended policies with no installed capacity policy")
 	}
-	return appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{authority: m.Authority, digest: record.Hash{1}})
+	return appendMissingPolicies(t.Context(), own, new(policyScan), a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{authority: m.Authority, digest: record.Hash{1}})
 }
 
 func copyJournalsTo(t *testing.T, w *coveredWorld, rcv *receiver.Receiver) {

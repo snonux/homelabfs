@@ -18,8 +18,7 @@ import (
 // A StageBusy says that the holder works. The fetch then asks again, and what the holder
 // took so far counts only against a third, much longer limit. A pass of the resync must
 // not end for it: the next one may ask for a newer checkpoint, and the work would be for
-// nothing. But the caller is the goroutine that also ends the round of a replaced
-// authority (CatchUp.step), so another install ends the wait.
+// nothing. Another install ends the wait: the next step would cancel it (resync_run.go).
 //
 // A fetch that ends early leaves the connection open, since delivery uses it too. What
 // still comes for it has a correlation that nobody waits for, and is dropped.

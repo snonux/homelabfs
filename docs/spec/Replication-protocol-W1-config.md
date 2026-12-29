@@ -27,7 +27,7 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_promises` + `all_origin_promise_generation` | `ReplicationConfig.Promises` with that recovery generation |
 | `all_origin_etcd_endpoints`, `_ca`, `_cert`, `_key` | the promise floor's `GrantReader`: `coord.NewEtcd` with the daemon capability and verified mutual TLS, for the static registry's cluster |
 | `all_origin_etcd_watch` | `etcdWatch`, report only; needs the etcd keys; [below](#etcd-watch-ad5-t1) |
-| `all_origin_admin` | the replication-serve admin socket ([Administration](Administration.md#replication-serve-socket-155)), with `admin.Config.Readiness` when readiness is on |
+| `all_origin_admin` | the replication-serve admin socket ([Administration](Administration.md#replication-serve-socket-155)), with `admin.Config.Readiness` when readiness is on, and `InspectReplica` with `all_origin_replica_inspect` ([replica inspection](../design/Lab-mount.md#inspect-a-replica); needs client io) |
 | `all_origin_transition` | `admin.Config.Transition` (`Node.AdminTransitions`); needs admin and readiness |
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
 | `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
@@ -266,7 +266,7 @@ owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
 as its basename on each node. Keep it outside the volume, mount and control
 paths. Only on the first launch give `replication-serve` its absolute path
 with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
-Use readiness, promises and coordination on all three nodes. Keep client
+Use readiness, promises and coordination on all three nodes. But for the lab mount keep client
 service, retention, takeover and snapshots off. From first launch the
 ordered port also excludes the transition and accept-loss admin operations.
 Admit exactly three replicas of one volume. For formation and installation
@@ -367,7 +367,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     A pointer naming this node in either role or a role outside S stops
     plain restart. Neither hint proves authority or revocation.
   - **Local exclusion.** Only ordered starts of a fresh replication-only
-    deployment with readiness, no client path, emergency service or custom
+    deployment with readiness, no client path (but the [lab mount's](../design/Lab-mount.md#node-c-comes-back)), emergency service or custom
     assembly can record the no-frontend contract. Each start before the
     first listener writes a private `replica-only-v1-<incarnation>.json`
     under the lifetime lock. It syncs the file and control directory and
@@ -383,7 +383,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     use this path even when no guest is connected.
   - **Sessions.** A separate port on each registry address uses the normal
     handshake with features 34. Only one installation, one volume, three
-    admitted replicas, readiness and no mesh, takeover or clients. C contacts
+    admitted replicas, readiness and no mesh, takeover or clients (but the lab mount's). C contacts
     B but needs only A. Before its final HELLO_OK A requires the old pin and
     no bound session or active dispatch for C. A blocks both launches even on disconnect.
     On handshake EOF C may dial A once more within the same timeout, before

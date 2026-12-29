@@ -36,10 +36,11 @@ type labNFSSettings struct {
 	listen netip.AddrPort
 	client netip.Addr
 	mount  bool // for a kernel client (labmount.go)
+	again  bool // C may come back with its data (labrestart.go)
 }
 
 func hasLabNFSKey(c Config) bool {
-	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
+	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
 }
 
 // labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
@@ -51,7 +52,10 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if !c.AllOriginNFSLab || !c.AllOriginClientIO || c.AllOriginNFSLabListen == "" || c.AllOriginNFSLabClient == "" {
 		return nil, errors.New("all_origin_nfs_lab, all_origin_nfs_lab_listen and all_origin_nfs_lab_client go together, all_origin_nfs_lab_mount needs them, and all require all_origin_client_io")
 	}
-	if c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+	if err := checkLabRestart(c); err != nil {
+		return nil, err
+	}
+	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
 		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _checkpoints, _emergency, _accept_loss and trim")
 	}
 	listen, err := netip.ParseAddrPort(c.AllOriginNFSLabListen)
@@ -74,7 +78,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if client.Is4() != listen.Addr().Is4() || client.IsLoopback() != listen.Addr().IsLoopback() {
 		return nil, errors.New("all_origin_nfs_lab_client must be of the family and the kind (loopback or private) of the listen address")
 	}
-	return &labNFSSettings{listen, client, c.AllOriginNFSLabMount}, nil
+	return &labNFSSettings{listen, client, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart}, nil
 }
 
 // labAddress admits loopback, for three processes on one host, and the private
@@ -96,7 +100,8 @@ type labEnd interface {
 // labNFS is one node's export. Its loop starts it, once; close ends it.
 type labNFS struct {
 	labNFSSettings
-	auth *nfsfront.Authority
+	auth     *nfsfront.Authority
+	launches int // of this node before this one
 
 	mu     sync.Mutex
 	closed bool
@@ -113,7 +118,10 @@ type labNFS struct {
 // ran before stays out: the export cannot serve a volume again (no restart with
 // data in M1), and a second launch must not pass for the first. replication is
 // this node's own listener.
-func openLabNFS(c Config, newRoot bool, replication netip.AddrPort) (*labNFS, error) {
+//
+// restart says that the operator asked for a restart with data. The restart pass
+// then decides, before this node is ready, so the export only waits for it.
+func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*labNFS, error) {
 	settings, err := labNFSSettingsOf(c)
 	if err != nil || settings == nil {
 		return nil, err
@@ -125,10 +133,12 @@ func openLabNFS(c Config, newRoot bool, replication netip.AddrPort) (*labNFS, er
 	if err != nil {
 		return nil, err
 	}
-	if !newRoot || len(launches) != 0 {
+	if first := newRoot && len(launches) == 0; settings.again && restart == first {
+		return nil, errors.New("all_origin_nfs_lab_restart: the first start of a node takes no --restart, and every later one needs it")
+	} else if !first && !settings.again {
 		return nil, errors.New("all_origin_nfs_lab: this node ran before, so it stays out: the lab export takes only the first start of three empty nodes. Its data is kept; a new run needs a new control_dir on every node")
 	}
-	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority()}, nil
+	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority(), launches: len(launches)}, nil
 }
 
 // run starts the export once this node is ready, and says when the run is over.
@@ -138,7 +148,15 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	}
 	t := time.NewTicker(s.opts.tick)
 	defer t.Stop()
+	away := false
 	for !l.told {
+		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && r.Away() != away {
+			if away = !away; away {
+				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart; it can come back once")
+			} else if !r.Failed() {
+				s.log.Info("lab NFS: node C is back with its data")
+			}
+		}
 		if l.endpoint == nil {
 			s.report("lab NFS export", fsapi.UUID{}, l.start(ctx, s))
 		} else if err := l.stopped(); err != nil && ctx.Err() == nil {
@@ -147,6 +165,12 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 			s.log.Error("lab NFS: the run is over: this node's export stopped by itself; every call gets an error from now on", "err", err)
 		} else if l.endpoint.Failed() && ctx.Err() == nil {
 			l.told = true
+			if l.again && !s.opts.restart {
+				if _, ok := l.endpoint.(*normalnode.LabMount); ok {
+					s.log.Error("lab NFS: this node's export is over: an answer or its confirmation is in doubt, or the session with A ended; every call gets an error from now on. The run can go on: stop this node, reboot it and start it with --restart")
+					continue
+				}
+			}
 			s.log.Error("lab NFS: the run is over: an answer or its confirmation is in doubt, or the session between A and C ended; every call gets an error from now on, and a new run needs three empty nodes")
 		}
 		select {

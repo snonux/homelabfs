@@ -27,6 +27,9 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 		return err
 	}
 	l := s.config.Limits
+	if s.replayed {
+		return errReplayed
+	}
 	if s.closed || s.pending != nil || s.transaction != nil || s.selected != s.visible {
 		return fsapi.Busy
 	}

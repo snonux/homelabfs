@@ -17,6 +17,7 @@ type labRoute struct {
 	work chan labMessage
 	mu   sync.Mutex
 	wait *labWait
+	word record.UUID // the newest session on which the peer asked for something
 }
 
 type labMessage struct {
@@ -74,6 +75,25 @@ func (r *labRoute) receive(link *carrierLink, frame transport.Frame) error {
 	default:
 		return fsapi.Busy
 	}
+}
+
+// heard notes a request on the session id. The peer sends one only when the
+// session is READY at its end too, and before that it refuses a record of A's,
+// which would cost the session.
+func (r *labRoute) heard(id record.UUID) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.word = id
+}
+
+// listens reports whether C is known to take records on link.
+func (r *labRoute) listens(link *carrierLink) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.word == link.header.Session
 }
 
 func (r *labRoute) ended(id record.UUID) {

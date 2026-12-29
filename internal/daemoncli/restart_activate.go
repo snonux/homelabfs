@@ -48,7 +48,7 @@ func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, f
 		return err
 	}
 	issue := sessions.SealReplica
-	if s.opts.orderedRequests {
+	if s.opts.orderedRequests || s.labRestarts() {
 		issue = sessions.SealPublishedReplica
 	}
 	seal, err := issue(ctx, next, first.Binding, msg[4:end], msg[end:])
@@ -114,10 +114,22 @@ type installReplica struct {
 	report   record.NormalRef
 	seal     record.Hash
 	appended bool
+	frames   []recovery.Frame // of the stream that was scanned last
+}
+
+func (d *installReplica) Scan(ctx context.Context, s record.OriginStream) (recovery.Scan, error) {
+	scan, err := d.restartDisk.Scan(ctx, s)
+	d.frames = scan.Frames
+	return scan, err
+}
+
+// published says that this node comes back with writes, not empty.
+func (d *installReplica) published() bool {
+	return d.exchange.service.opts.orderedPublished || d.exchange.service.labRestarts()
 }
 
 // One report of the sole inspected stream. Only the in-process ordered
-// origin can submit a nonempty prefix. A requires every slot published.
+// origin and the lab mount can submit a nonempty prefix. A requires every slot published.
 func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	if d.copies.present || len(d.origins) != 1 || len(s.Reports) != 1 || d.report.Sequence != 0 {
 		return false
@@ -128,10 +140,16 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 		return false
 	}
 	if p.Through == 0 {
-		return !d.exchange.service.opts.orderedPublished
+		return !d.published()
 	}
-	return d.exchange.service.opts.orderedPublished && p.Through%3 == 0 && r.Payload.Torn == nil &&
-		r.Payload.Last != nil && r.Payload.Last.Sequence == p.Through && r.Payload.Last.Kind == record.NormalResultKind
+	// What is beside three frames for each write is a client's sync. A only counts
+	// those, as it never sees the bytes here.
+	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
+	n, last := len(r.Payload.Results), r.Payload.Last
+	return ok && d.published() && n > 0 && uint64(len(d.frames)) == p.Through && r.Payload.Torn == nil &&
+		last != nil && last.Sequence == p.Through &&
+		(last.Kind == record.NormalResultKind || last.Kind == record.NormalBarrierKind) &&
+		recovery.OnlySyncsBeside(d.frames, n, h, s.Old, a.Sequencer)
 }
 
 func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (recovery.Sealed, error) {
@@ -157,7 +175,7 @@ func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (
 func (d *installReplica) Append(ctx context.Context, stream record.OriginStream, raw []byte) (record.NormalRef, error) {
 	var none record.NormalRef
 	ref, err := record.NormalReference(raw)
-	if err != nil || d.appended || ref != d.report || stream != ref.Stream || len(d.origins) != 1 || ref.Sequence != d.origins[0].Through+1 || (ref.Sequence > 1) != d.exchange.service.opts.orderedPublished {
+	if err != nil || d.appended || ref != d.report || stream != ref.Stream || len(d.origins) != 1 || ref.Sequence != d.origins[0].Through+1 || (ref.Sequence > 1) != d.published() {
 		return none, errRestartInventory
 	}
 	if err := d.stillCurrent(ctx); err != nil {
@@ -201,7 +219,10 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 		if err := verifyPlan(); err != nil {
 			return err
 		}
-		return d.checkInstalledReport(ctx)
+		if err := d.checkInstalledReport(ctx); err != nil {
+			return err
+		}
+		return d.stillCurrent(ctx) // again: the reads can take long
 	}
 	if err := check(); err != nil {
 		return err

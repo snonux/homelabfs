@@ -83,6 +83,11 @@ func (p Plan) checkSmokeEndpoints() error {
 		if err := errors.Join(add(v.Guest, v.GuestSSH), add(v.Owner, v.HostSSH)); err != nil {
 			return err
 		}
+		for j, e := range v.ReplicaSSH { // as many as Replicas: validateSmokeVolume
+			if err := add(v.Replicas[j], e); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

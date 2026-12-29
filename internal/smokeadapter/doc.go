@@ -3,8 +3,9 @@
 // SSH to the two machines of a volume, with nothing taken from the operator's own
 // SSH configuration, slice A2, the reads of preflight and L01, slice A3, create and
 // L10 after a clean run, slice A4, the steps in which the probe writes, which are off
-// unless the plan sets live.guest_writes, and slice A5, L10 after a failed run, which is off
-// unless it sets live.failed_run and deletes nothing. Preflight, L01 and L09 cannot pass yet, because nothing
+// unless the plan sets live.guest_writes, slice A5, L10 after a failed run, which is off
+// unless it sets live.failed_run and deletes nothing, and of slice A6 the steps L07 and L08, which
+// ask every replica, write nothing, and are off unless it sets live.replica_inspect. Preflight, L01 and L09 cannot pass yet, because nothing
 // answers all they must prove; the receipt names what is missing. L10 can pass only if the
 // plan sets live.daemon_facts; else it unmounts and then keeps daemon and volume. Serve refuses every other operation before anything is
 // sent.

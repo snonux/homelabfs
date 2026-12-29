@@ -622,6 +622,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"restart_hint.go sameVector: x.Partner",
 			"restart_hint.go sameVector: y.Partner",
 		},
+		"The choice of a successor compares the partner's launch with etcd and opens no service": {
+			"successor_choice.go SuccessorFiles.Choose: x.Partner",
+		},
 		"B's roles, which the End steps under PartnerMemory": {
 			"run_partners.go KeptPartners.For: p.Partner",
 			"run_partners.go a declaration: origintxn.Partner",
@@ -646,7 +649,7 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_partner_release.go Replication.releaseOwn: partners.of",
 		},
 		"B's pin of its copy of A's stream: it reads the receipts under B's lock and without B's right, for a stopped or sealed B must keep what it released; it only makes a trim keep more": {
-			"run_partner_pin.go Replication.partnerPins: partners.of",
+			"run_partner_pin.go Replication.partnerPinsWithin: partners.of",
 		},
 		"B reads its own receipts under B's lock and without B's right, for a view of its own that serves nobody; it changes nothing": {
 			"replica_history.go KeptPartner.given: p.Writes",

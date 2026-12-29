@@ -10,13 +10,15 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-// Only the first in-process ordered origin uses this path. No delivery,
-// retirement, mounted domains or clients. The accepting session supplies
+// Only the first in-process ordered origin and the lab mount use this path. No
+// delivery, retirement, mounted domains or clients. An NFS client of the lab
+// mount is no domain: C's NFS server was part of the old launch, and A's only
+// passes calls to C (LabRelay), so nothing here submits for A. The accepting session supplies
 // the pinned old launch and the successor separately from the proposal.
 func (s RestartSessions) SealPublishedReplica(ctx context.Context, peer record.Launch, prior record.UUID, proof, raw []byte) (*RestartSeal, error) {
 	a, h, ok := s.Candidate()
 	r := s.Node.repl
-	if !ok || !r.ordered || s.Node.Client() != nil || s.Node.Promises() == nil || s.Node.Transport() == nil {
+	if !ok || !r.ordered || s.Node.Client() != nil && !s.Node.Client().restarts || s.Node.Promises() == nil || s.Node.Transport() == nil {
 		return nil, ErrNotReady
 	}
 	old := record.Launch{Node: peer.Node, Incarnation: prior}

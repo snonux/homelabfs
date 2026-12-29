@@ -514,7 +514,7 @@ func TestNoTimeAndNoAgentAreKnownFailures(t *testing.T) {
 }
 
 func TestOtherOperationsAreNotBuilt(t *testing.T) {
-	for _, operation := range []string{"L02", "L03", "L07", "L09", "collect", "L10"} {
+	for _, operation := range []string{"L02", "L03", "L07", "L08", "L09", "collect", "L10"} {
 		l := newLab(t, operation)
 		l.req.PreserveFailedData = true // only for L10
 		r, err := l.run(t)
@@ -523,6 +523,8 @@ func TestOtherOperationsAreNotBuilt(t *testing.T) {
 			want = "is off: the plan does not set live.guest_writes"
 		} else if operation == "L10" {
 			want = "is off: the plan does not set live.failed_run"
+		} else if operation == "L07" || operation == "L08" {
+			want = "is off: the plan does not set live.replica_inspect"
 		}
 		if err != nil || !r.Terminal || r.Success || len(r.Checks) != 0 || !strings.Contains(r.Message, want) || len(l.calls(t)) != 0 {
 			t.Errorf("%s: %+v, %v", operation, r, err)

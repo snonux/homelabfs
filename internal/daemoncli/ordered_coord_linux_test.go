@@ -29,12 +29,27 @@ func orderedConnection(t *testing.T, m *coord.Memory, as coord.Capability) *coor
 func registerOrdered(t *testing.T, s *serveCluster, m *coord.Memory) record.NormalAuthority {
 	t.Helper()
 	revision := livePolicy(t, orderedConnection(t, m, coord.Operator), s)
-	ctl := orderedConnection(t, m, coord.Controller)
-	launch := func(i int) record.Launch {
-		id := s.serves[i].node.Identity()
-		return record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	var launches [3]record.Launch
+	for i, srv := range s.serves {
+		id := srv.node.Identity()
+		launches[i] = record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	}
-	a, b, c := launch(0), launch(1), launch(2)
+	auth := activateOrdered(t, orderedConnection(t, m, coord.Controller), revision, launches)
+	source := writeSource(t, auth, nil)
+	for _, cfg := range s.configs {
+		args := []string{"--config", configName(cfg), "--cluster", auth.Cluster.String(), "--authority", source}
+		if err := runAuthorityInstall(t.Context(), args, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return auth
+}
+
+// activateOrdered makes the authority of the launches A, B and C and has the
+// coordinator activate it.
+func activateOrdered(t *testing.T, ctl *coord.Client, revision int64, launches [3]record.Launch) record.NormalAuthority {
+	t.Helper()
+	a, b, c := launches[0], launches[1], launches[2]
 	ids := sortedIDs(a.Node, b.Node, c.Node)
 	members := []coord.MemberRevision{{Volume: uuidN(7)}}
 	pred := record.Hash{1}
@@ -55,13 +70,6 @@ func registerOrdered(t *testing.T, s *serveCluster, m *coord.Memory) record.Norm
 		Manifest: hexHash(record.Hash{2}), Sequencer: coord.Launch(a), Partner: coord.Launch(b), Activations: members})
 	if err != nil {
 		t.Fatal(err)
-	}
-	source := writeSource(t, auth, nil)
-	for _, cfg := range s.configs {
-		args := []string{"--config", configName(cfg), "--cluster", auth.Cluster.String(), "--authority", source}
-		if err := runAuthorityInstall(t.Context(), args, io.Discard, io.Discard); err != nil {
-			t.Fatal(err)
-		}
 	}
 	return auth
 }
@@ -86,10 +94,20 @@ func checkOrderedFloors(t *testing.T, s *serveCluster, reader *coord.Client) {
 
 func coordinatedMembers(t *testing.T, requests bool) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
 	t.Helper()
-	return coordinatedBy(t, requests, registerOrdered)
+	return coordinatedMembersWith(t, requests, func(*Config) {})
+}
+
+func coordinatedMembersWith(t *testing.T, requests bool, edit func(*Config)) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
+	t.Helper()
+	return coordinatedAs(t, requests, edit, registerOrdered)
 }
 
 func coordinatedBy(t *testing.T, requests bool, register func(*testing.T, *serveCluster, *coord.Memory) record.NormalAuthority) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
+	t.Helper()
+	return coordinatedAs(t, requests, func(*Config) {}, register)
+}
+
+func coordinatedAs(t *testing.T, requests bool, edit func(*Config), register func(*testing.T, *serveCluster, *coord.Memory) record.NormalAuthority) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
 	t.Helper()
 	s := newServeCluster(t)
 	m, err := coord.NewMemory(uuidN(1))
@@ -105,6 +123,7 @@ func coordinatedBy(t *testing.T, requests bool, register func(*testing.T, *serve
 	for i, c := range s.configs {
 		restartKeys(&c)
 		c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+		edit(&c)
 		s.configs[i] = c
 		writeAllOrigin(t, configName(c), c)
 		d := orderedConnection(t, m, coord.Daemon)

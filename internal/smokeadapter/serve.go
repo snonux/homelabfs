@@ -25,7 +25,7 @@ type adapter struct {
 }
 
 // Serve answers the one request on in with one receipt on out. Built are preflight and L01,
-// which only read, create, the steps in which the probe writes, if the plan switches them on,
+// which only read, create, the steps in which the probe writes and those that ask the replicas, if the plan switches them on,
 // L10 after a clean run and, if the plan switches it on, after a failed one; every other valid request gets a terminal failure and nothing
 // is sent. An invalid request, and a remote command whose end is unknown, get
 // no receipt but an error.
@@ -74,6 +74,15 @@ func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrun
 			return receipt, nil
 		}
 		perform = a.workload
+	case "L07", "L08":
+		if !req.Plan.Live.ReplicaInspect {
+			receipt.Message = req.Operation + " is off: the plan does not set live.replica_inspect (docs/Live-smoke-tests.md); nothing was sent"
+			return receipt, nil
+		}
+		perform = a.catchUp
+		if req.Operation == "L08" {
+			perform = a.compareReplicas
+		}
 	default:
 		receipt.Message = req.Operation + " is not built (cw3, docs/Live-smoke-runner.md); nothing was sent"
 		return receipt, nil
