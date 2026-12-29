@@ -55,10 +55,12 @@ type Quiesced struct {
 	Head          *record.UUID
 }
 
-// OriginClose is I7 at W, the origin of the unpublished head slot.
+// OriginClose is I7 at W, the origin of the unpublished head slot. The cuts of
+// its answer reach IssuedThrough, the issued frontier of A's I6 answer.
 type OriginClose struct {
-	Attempt record.UUID
-	Origin  record.UUID
+	Attempt       record.UUID
+	Origin        record.UUID
+	IssuedThrough uint64
 }
 
 // ReadinessRequest is P2 at D: the kind-29 record through the boundary cut of
@@ -187,9 +189,9 @@ func (g *Gate) Open(attempt record.UUID) error {
 func (q Quiesced) settled(a record.UUID) bool {
 	top := highest(q.Boundary)
 	if q.Head == nil {
-		return top >= q.IssuedThrough
+		return top == q.IssuedThrough
 	}
-	return *q.Head != a && top+1 >= q.IssuedThrough
+	return *q.Head != a && top <= q.IssuedThrough && q.IssuedThrough-top <= 1
 }
 
 // highest is the highest serial over the cuts of all member volumes.

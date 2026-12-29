@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 const quiesceCode uint16 = 102 // I6
@@ -24,6 +26,14 @@ func (g *guarded) BeforeIntent(_ context.Context, r Request) (bool, error) {
 		return false, nil
 	}
 	return g.ends, g.err
+}
+
+// Participants gives I6 its one instance A.
+func (g *guarded) Participants(ctx context.Context, r Request) ([]record.UUID, error) {
+	if r.Step.Code == quiesceCode {
+		return []record.UUID{nodeX}, nil
+	}
+	return g.fake.Participants(ctx, r)
 }
 
 func (w *world) guard(c *Controller, step string) *guarded {
@@ -76,8 +86,13 @@ func TestIntentGuardIsNotAskedAfterTheIntent(t *testing.T) {
 	g.ends = true
 	w.fake.scripts["I6"] = script{{Hold: Waiting, Reason: "quiesce"}, {}}
 	w.fake.scripts["I8"] = script{{Hold: Waiting, Reason: "promise"}, {}}
-	if _, err := c.Run(context.Background()); err != nil || c.Result() != Finished {
-		t.Fatalf("result %v, %v", c.Result(), err)
+	for n := 0; c.Result() == Active; n++ { // Step: nobody advances the clock
+		if _, err := c.Step(context.Background()); err != nil || n > 100 {
+			t.Fatalf("step %d: %v", n, err)
+		}
+	}
+	if c.Result() != Finished || len(g.asked) == 0 {
+		t.Fatalf("result %v, asked %v", c.Result(), g.asked)
 	}
 	for k, n := range g.asked {
 		if n != 1 || k.code == quiesceCode {

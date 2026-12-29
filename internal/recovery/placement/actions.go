@@ -126,12 +126,14 @@ func (unused) Verify(context.Context, transition.Request, []transition.Evidence)
 	return false, errUnused
 }
 
-// PastQuiesce reports the INTENT of I6 in an attempt log: the point of no
-// return (Takeover, part 17). The answer can be late or lost while A has
-// stopped granting.
+// PastQuiesce reports the point of no return of an attempt log (Takeover, part
+// 17): the INTENT of I6, whose answer can be late or lost while A has stopped
+// granting. A re-install is past it from its first record on, for the attempt
+// that it supersedes was: A's gate may be shut already.
 func PastQuiesce(log transition.Recorded) bool {
 	return slices.ContainsFunc(log.Records(), func(r transition.Record) bool {
-		return r.Type == transition.TypeIntent && r.Step == codeI6
+		reinstall := r.Header != nil && r.Header.Trigger == transition.TriggerPlacement && len(r.Header.Supersedes) != 0
+		return reinstall || (r.Type == transition.TypeIntent && r.Step == codeI6)
 	})
 }
 
@@ -209,7 +211,7 @@ func (a *Actions) Perform(ctx context.Context, r transition.Request) (transition
 		return transition.Outcome{Superseded: lost}, err
 	}
 	if untilActivation(r.Step.Code) {
-		if hold, err := a.policyHold(ctx, pred); err != nil || hold.Hold != transition.Running {
+		if hold, err := a.policyHold(ctx, pred); err != nil || stopped(hold) {
 			return hold, err
 		}
 	}
@@ -274,18 +276,52 @@ func (a *Actions) policyChanged(ctx context.Context, pred record.NormalAuthority
 }
 
 // policyHold is NEEDS_OPERATOR(policy-changed) of an attempt that can no
-// longer end by itself: only a re-install (or a takeover) goes on from here.
+// longer end by itself: only a re-install (or a takeover) goes on from here. An
+// attempt that was superseded since the last look ends instead: the hold of a
+// controller stays until a reload.
 func (a *Actions) policyHold(ctx context.Context, pred record.NormalAuthority) (transition.Outcome, error) {
 	changed, err := a.policyChanged(ctx, pred)
 	if err != nil || !changed {
 		return transition.Outcome{}, err
 	}
+	if lost, err := a.lost(ctx, pred); err != nil || lost {
+		return transition.Outcome{Superseded: lost}, err
+	}
 	return transition.Outcome{Hold: transition.NeedsOperator, Reason: ReasonPolicy}, nil
 }
 
+// stopped reports an outcome that is not the way on to the step's evidence.
+func stopped(o transition.Outcome) bool { return o.Superseded || o.Hold != transition.Running }
+
+// refused is the outcome of a plan that no longer passes at D1, D2 or D5. A
+// move or an admission has touched no gate and ends. A re-install may have
+// found A's gate shut, so it ends only when another attempt took over; else it
+// stays the live attempt, which waits or which a next re-install names.
+func (a *Actions) refused(ctx context.Context, pred record.NormalAuthority, reason string) (transition.Outcome, error) {
+	if a.cfg.Plan.Profile != record.PlacementReinstall {
+		return transition.Outcome{Superseded: true}, nil
+	}
+	switch reason {
+	case ReasonRegistry, ReasonPolicy:
+		return transition.Outcome{Hold: transition.NeedsOperator, Reason: ReasonPolicy}, nil
+	case ReasonPair, ReasonEmergency, ReasonNoSlot:
+		return transition.Outcome{Hold: transition.Waiting, Reason: reason}, nil
+	}
+	// The activated authority is another one. If the stuck attempt itself
+	// activated it after all, nobody is left for its V1.
+	act, err := a.cfg.Coord.GetActivation(ctx, members(pred)[0])
+	if err != nil && !errors.Is(err, coord.ErrNotFound) {
+		return transition.Outcome{}, err
+	}
+	if err == nil && slices.Contains(a.cfg.Plan.Supersedes, act.Activation.Attempt) {
+		return transition.Outcome{Hold: transition.NeedsOperator, Reason: reason}, nil
+	}
+	return transition.Outcome{Superseded: true}, nil
+}
+
 // discover is D1 and D5: the plan preconditions against the current view, and
-// at D5 (reserved) the policy of the reservation. A refusal ends the attempt;
-// after its own I4 the check is moot.
+// at D5 (reserved) the policy of the reservation. A refusal ends the attempt,
+// but for a re-install (refused); after its own I4 the check is moot.
 func (a *Actions) discover(ctx context.Context, pred record.NormalAuthority, reserved bool) (transition.Outcome, error) {
 	if _, done, err := a.activated(ctx, pred); err != nil {
 		return transition.Outcome{}, err
@@ -294,12 +330,17 @@ func (a *Actions) discover(ctx context.Context, pred record.NormalAuthority, res
 		if err != nil {
 			return transition.Outcome{}, err
 		}
-		if err := check(a.cfg.Plan, v, true); err != nil {
-			return transition.Outcome{Superseded: true}, nil
+		var no *Refusal
+		if err := check(a.cfg.Plan, v, true); errors.As(err, &no) {
+			return a.refused(ctx, pred, no.Reason)
+		} else if err != nil {
+			return transition.Outcome{}, err
 		}
 		if reserved {
-			if changed, err := a.policyChanged(ctx, pred); err != nil || changed {
-				return transition.Outcome{Superseded: changed}, err
+			if changed, err := a.policyChanged(ctx, pred); err != nil {
+				return transition.Outcome{}, err
+			} else if changed {
+				return a.refused(ctx, pred, ReasonPolicy)
 			}
 		}
 	}
@@ -312,7 +353,8 @@ func authorityEvidence(h record.Hash) []transition.Evidence {
 
 // reserve is D2: a linearizable read of transitions/<attempt> first, so a
 // resend never reserves twice. A plan that loses the reservation race, or
-// meets an unfinished attempt it may not supersede, ends without a write.
+// meets an unfinished attempt it may not supersede, ends without a write. So
+// does one whose policy revision is over, but for a re-install (refused).
 func (a *Actions) reserve(ctx context.Context, pred record.NormalAuthority) (transition.Outcome, error) {
 	rec, err := a.cfg.Coord.GetAttempt(ctx, a.attempt())
 	if errors.Is(err, coord.ErrNotFound) {
@@ -323,8 +365,14 @@ func (a *Actions) reserve(ctx context.Context, pred record.NormalAuthority) (tra
 		if rec, err = a.cfg.Coord.Reserve(ctx, req); errors.Is(err, coord.ErrRediscover) {
 			return transition.Outcome{Superseded: true}, nil
 		} else if err != nil {
-			// Unknown outcome: the read decides.
-			if rec, err = a.cfg.Coord.GetAttempt(ctx, a.attempt()); err != nil {
+			// Unknown outcome: the read decides. The policy is read first: a
+			// reservation that is not there after its policy changed never comes.
+			policy, perr := a.cfg.Coord.GetPolicy(ctx)
+			rec, err = a.cfg.Coord.GetAttempt(ctx, a.attempt())
+			if errors.Is(err, coord.ErrNotFound) && perr == nil && policy.Revision != a.cfg.PolicyRevision {
+				return a.refused(ctx, pred, ReasonPolicy)
+			}
+			if err != nil {
 				return transition.Outcome{}, err
 			}
 		}
@@ -460,7 +508,7 @@ func (a *Actions) activate(ctx context.Context, pred record.NormalAuthority) (tr
 			if lost, lerr := a.lost(ctx, pred); lerr == nil && lost {
 				return transition.Outcome{Superseded: true}, nil
 			}
-			if hold, err := a.policyHold(ctx, pred); err != nil || hold.Hold != transition.Running {
+			if hold, err := a.policyHold(ctx, pred); err != nil || stopped(hold) {
 				return hold, err
 			}
 			if aerr != nil && !errors.Is(aerr, coord.ErrConflict) {

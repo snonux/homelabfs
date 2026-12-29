@@ -184,29 +184,61 @@ func TestControllerRefusesCutBelowFrontier(t *testing.T) {
 	}
 }
 
+// headOfC makes C the origin of an unpublished head slot at I6, and I7 there
+// answer with a cut of V2 at serial.
+func (f *fixture) headOfC(serial uint64) {
+	f.nodes[nA].open = func(q *Quiesced) {
+		q.Boundary[0].Selected.Slot.Serial, q.Boundary[1].Selected.Slot.Serial = 8, 7
+		c := nC
+		q.Head = &c
+	}
+	f.nodes[nC].closed = func(q *Quiesced) { q.Boundary[1].Selected.Slot.Serial = serial }
+}
+
 // N7: a head slot of another origin does not hold A's answer up. I7 settles
 // it, and then b has to be the frontier too, whether the slot had an effect or
-// not: b then names its selection.
+// not: b then names its selection. A cut that is short is not kept as W's
+// answer, so I7 goes on once W has the right one.
 func TestHeadOfAnotherOriginIsSettledByI7(t *testing.T) {
-	for name, serial := range map[string]uint64{"settled": 9, "still open": 8} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1, vol2)
-			f.nodes[nA].open = func(q *Quiesced) {
-				q.Boundary[0].Selected.Slot.Serial, q.Boundary[1].Selected.Slot.Serial = 8, 7
-				c := nC
-				q.Head = &c
-			}
-			f.nodes[nC].closed = func(q *Quiesced) { q.Boundary[1].Selected.Slot.Serial = serial }
-			c := mustBegin(t, f, f.move(1, vol1, nC, nD))
-			if serial == 9 {
-				f.serving(c)
-				return
-			}
-			if s, err := c.Run(f.ctx); err == nil || s.Transition.Step != "I7" || f.nodes[nA].promised != 0 {
-				t.Fatalf("b below the frontier after I7: %+v %v", s.Transition, err)
-			}
-		})
+	f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1, vol2)
+	f.headOfC(8)
+	c := mustBegin(t, f, f.move(1, vol1, nC, nD))
+	f.waits(c, "I7", ReasonOrigin)
+	if len(f.nodes[nC].answers) != 0 || f.nodes[nA].promised != 0 {
+		t.Fatal("W answered, or A promised, with the head still open")
 	}
+	f.headOfC(9)
+	f.serving(c)
+
+	// The controller refuses a short b by itself, too.
+	f = newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1, vol2)
+	f.headOfC(9)
+	f.tamper = forged(codeI7, func(a *Answer) {
+		a.Boundary = append([]record.NormalCut(nil), a.Boundary...)
+		a.Boundary[1].Selected.Slot.Serial = 8
+		a.Digest = ackDigest(codeI7, a.Launch, closeContent{*a.Ref, a.Boundary})
+		l := f.nodes[nC]
+		for k := range l.answers {
+			l.answers[k] = *a
+		}
+	})
+	c = mustBegin(t, f, f.move(1, vol1, nC, nD))
+	if s, err := c.Run(f.ctx); err == nil || s.Transition.Step != "I7" || f.nodes[nA].promised != 0 {
+		t.Fatalf("b below the frontier after I7: %+v %v", s.Transition, err)
+	}
+}
+
+// An answer above the frontier is an error of A's node. It is not kept: once
+// the node reports correctly the attempt goes on.
+func TestCutAboveFrontierIsNotKept(t *testing.T) {
+	f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
+	c := mustBegin(t, f, f.move(1, vol1, nC, nD))
+	f.nodes[nA].overFrontier = true
+	if s, err := c.Run(f.ctx); err == nil || s.Transition.Step != "I6" || len(f.nodes[nA].answers) != 0 {
+		t.Fatalf("%+v %v", s.Transition, err)
+	}
+	f.nodes[nA].overFrontier = false
+	f.serving(c)
 }
 
 // Only one member has to reach the frontier: slots are numbered over the
@@ -252,16 +284,64 @@ func TestEveryMemberNeedsASlot(t *testing.T) {
 }
 
 // N8: a policy change before the INTENT ends the attempt with the volume
-// serving, and a new plan under the new revision runs.
+// serving, and a new plan under the new revision runs. An ADMIT has no P1
+// between D5 and I6.
 func TestPolicyChangeBeforeIntentEnds(t *testing.T) {
-	for _, point := range []string{"D5.before-intent", "P1.before-intent", "I6.before-intent"} {
+	for _, point := range []string{"D1.after-complete", "D2.before-intent", "D5.before-intent", "D5.after-complete", "I6.before-intent"} {
 		t.Run(point, func(t *testing.T) {
-			f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
-			c := mustBegin(t, f, f.move(1, vol1, nC, nD))
-			f.changeAt(point)
-			f.ends(c)
-			f.serving(mustBegin(t, f, f.move(2, vol1, nC, nD)))
+			profiles(t, func(t *testing.T, f *fixture, p Plan) {
+				c := mustBegin(t, f, p)
+				f.changeAt(point)
+				f.ends(c)
+				if n := intents(f.logs[p.Attempt], codeI6); n != 0 {
+					t.Fatalf("%d INTENTs of I6", n)
+				}
+				next := p
+				next.Attempt = uid(2)
+				f.serving(mustBegin(t, f, next))
+			})
 		})
+	}
+}
+
+// The look at D5 is its own: the attempt ends there and not only at I6.
+func TestPolicyChangeEndsAtD5(t *testing.T) {
+	profiles(t, func(t *testing.T, f *fixture, p Plan) {
+		c := mustBegin(t, f, p)
+		f.changeAt("D5.before-intent")
+		f.ends(c)
+		recs := f.logs[p.Attempt].Records()
+		if last := recs[len(recs)-2]; last.Type != transition.TypeIntent || last.Step != codeD5 {
+			t.Fatalf("ended after %+v", last)
+		}
+	})
+}
+
+func intents(log transition.Recorded, code uint16) int {
+	n := 0
+	for _, r := range log.Records() {
+		if r.Type == transition.TypeIntent && r.Step == code {
+			n++
+		}
+	}
+	return n
+}
+
+// An attempt that another one superseded right before the INTENT of I6 ends
+// without writing it.
+func TestSupersededBeforeIntentWritesNone(t *testing.T) {
+	f := newFixture(t, []record.UUID{nA, nB, nC}, vol1)
+	f.serving(mustBegin(t, f, f.admit(1, nD)))
+	p := f.move(2, vol1, nC, nD)
+	c := mustBegin(t, f, p)
+	f.hook = func(at string) {
+		if at == "I6.before-intent" {
+			f.hook = nil
+			supersedeByCrashPath(t, f, uid(8))
+		}
+	}
+	if _, err := c.Run(f.ctx); err != nil || c.Result() != transition.Superseded || intents(f.logs[p.Attempt], codeI6) != 0 {
+		t.Fatalf("%v %v", c.Result(), err)
 	}
 }
 
@@ -301,13 +381,16 @@ func (f *fixture) needsReinstall(c *transition.Controller, p Plan) {
 // N8: from the INTENT until I4 has committed a policy change needs a person,
 // at every step between, and is no wait.
 func TestPolicyChangeAfterIntentNeedsOperator(t *testing.T) {
-	for _, point := range []string{"I6.after-intent", "I6.after-complete", "I7.after-complete", "P2.after-complete", "I8.after-effect",
-		"I1.before-intent", "I2.after-intent", "I3.after-complete", "I4.before-intent", "I4.after-intent"} {
+	for point, step := range map[string]string{"I6.after-intent": "I6", "I6.after-complete": "I7", "I7.after-complete": "P2", "P2.after-complete": "I8",
+		"I8.after-effect": "I8", "I1.before-intent": "I1", "I2.after-intent": "I2", "I3.after-complete": "I3", "I4.before-intent": "I4", "I4.after-intent": "I4"} {
 		t.Run(point, func(t *testing.T) {
 			f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
 			p := f.move(1, vol1, nC, nD)
 			c := mustBegin(t, f, p)
 			f.changeAt(point)
+			if s, err := c.Run(f.ctx); err != nil || !s.OperatorNeeded || s.Transition.Step != step {
+				t.Fatalf("hold at another step than %s: %+v %v", step, s.Transition, err)
+			}
 			f.needsReinstall(c, p)
 		})
 	}
@@ -387,5 +470,94 @@ func TestPolicyChangeAfterActivationIsNothing(t *testing.T) {
 				t.Fatalf("activation: %+v %v", act, err)
 			}
 		})
+	}
+}
+
+// lateActivation loses the first I4 on the way. It commits after all, and the
+// policy changes right behind it, just after the first read of the next look.
+type lateActivation struct {
+	Coordination
+	f     *fixture
+	sent  *coord.ActivateRequest
+	armed bool
+}
+
+func (l *lateActivation) Activate(ctx context.Context, req coord.ActivateRequest) (coord.ActivatedClosure, error) {
+	if l.sent == nil {
+		l.sent = &req
+		return coord.ActivatedClosure{}, coord.ErrUnavailable
+	}
+	return l.Coordination.Activate(ctx, req)
+}
+
+func (l *lateActivation) arrives() {
+	if !l.armed {
+		return
+	}
+	l.armed = false
+	if _, err := l.Coordination.Activate(l.f.ctx, *l.sent); err != nil {
+		l.f.t.Errorf("late activation: %v", err)
+	}
+	l.f.changePolicy()
+}
+
+func (l *lateActivation) GetPolicy(ctx context.Context) (coord.Snapshot, error) {
+	s, err := l.Coordination.GetPolicy(ctx)
+	l.arrives()
+	return s, err
+}
+
+func (l *lateActivation) GetActivation(ctx context.Context, v record.UUID) (coord.ActivationRecord, error) {
+	a, err := l.Coordination.GetActivation(ctx, v)
+	l.arrives()
+	return a, err
+}
+
+// The policy is read before the activation. In the other order an I4 that
+// commits between the two reads would be held for a person although it did.
+func TestPolicyIsReadBeforeTheActivation(t *testing.T) {
+	f := newFixture(t, []record.UUID{nA, nB, nC, nD}, vol1)
+	l := &lateActivation{Coordination: f.ctl, f: f}
+	f.coord = l
+	f.hook = func(at string) {
+		if at == "I4.before-intent" && l.sent != nil {
+			f.hook, l.armed = nil, true
+		}
+	}
+	f.serving(mustBegin(t, f, f.move(1, vol1, nC, nD)))
+}
+
+// supersededInRead lets a re-install reserve while the old controller looks at
+// the activation.
+type supersededInRead struct {
+	Coordination
+	f     *fixture
+	armed bool
+}
+
+func (r *supersededInRead) GetActivation(ctx context.Context, v record.UUID) (coord.ActivationRecord, error) {
+	a, err := r.Coordination.GetActivation(ctx, v)
+	if r.armed {
+		r.armed = false
+		supersedeByCrashPath(r.f.t, r.f, uid(8))
+	}
+	return a, err
+}
+
+// An attempt that lost its reservation during the look is over, not held.
+func TestSupersededDuringPolicyLookEnds(t *testing.T) {
+	f := newFixture(t, []record.UUID{nA, nB, nC}, vol1)
+	f.serving(mustBegin(t, f, f.admit(1, nD)))
+	r := &supersededInRead{Coordination: f.ctl, f: f}
+	f.coord = r
+	c := mustBegin(t, f, f.move(2, vol1, nC, nD))
+	f.hook = func(at string) {
+		if at == "I8.before-intent" {
+			f.hook, r.armed = nil, true
+			f.changePolicy()
+		}
+	}
+	if s, err := c.Run(f.ctx); err != nil || c.Result() != transition.Superseded {
+		t.Fatalf("%v %+v %v", c.Result(), s, err)
 	}
 }

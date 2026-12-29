@@ -160,6 +160,7 @@ func (f *fixture) view(context.Context) (View, error) {
 		}
 	}
 	for id, log := range f.logs {
+		v.Ended = append(v.Ended, log.Header().Supersedes...)
 		if Ended(log) {
 			v.Ended = append(v.Ended, id)
 		}

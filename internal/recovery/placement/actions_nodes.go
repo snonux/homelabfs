@@ -72,9 +72,10 @@ func (a *Actions) participant(ctx context.Context, r transition.Request, pred re
 
 // BeforeIntent asks once more, right before the INTENT of I6, what can only
 // fail after it. From the INTENT on the attempt only rolls forward or is
-// superseded.
+// superseded. A re-install is past that point from its start (PastQuiesce), so
+// it is not asked: I6 itself waits or holds.
 func (a *Actions) BeforeIntent(ctx context.Context, r transition.Request) (bool, error) {
-	if r.Step.Code != codeI6 {
+	if r.Step.Code != codeI6 || a.cfg.Plan.Profile == record.PlacementReinstall {
 		return false, nil
 	}
 	pred, err := a.pred(ctx)
@@ -97,8 +98,7 @@ func (a *Actions) BeforeIntent(ctx context.Context, r transition.Request) (bool,
 // I8 and I2 need a slot of every member under the predecessor; I4 needs the
 // policy of the reservation.
 func (a *Actions) endsBeforeQuiesce(ctx context.Context, pred record.NormalAuthority, v View) (bool, error) {
-	hash, err := record.NormalAuthorityHash(v.Authority)
-	if err != nil || hash != a.cfg.Plan.Authority || !pairContinuous(pred, v) || !v.published() {
+	if !pairContinuous(pred, v) || !v.published() {
 		return true, nil
 	}
 	return a.policyChanged(ctx, pred)
@@ -267,7 +267,8 @@ func (a *Actions) request(ctx context.Context, code uint16, node record.UUID, pr
 		}
 		return Request{Quiesce: &Quiesce{Attempt: p.Attempt, Epoch: rec.Attempt.Reserved[0].History.Epoch, Predecessor: p.Authority}}, nil
 	case codeI7:
-		return Request{Close: &OriginClose{Attempt: p.Attempt, Origin: node}}, nil
+		q, err := a.quiesced(ctx, pred)
+		return Request{Close: &OriginClose{Attempt: p.Attempt, Origin: node, IssuedThrough: q.IssuedThrough}}, err
 	case codeP2:
 		q, err := a.boundary(ctx, pred)
 		if err != nil {

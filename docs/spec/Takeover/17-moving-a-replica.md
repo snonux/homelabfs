@@ -39,12 +39,13 @@ Where the two differ, this part decides. All else in part 3 stands.
 
 **It is the INTENT of `I6` in the controller's log,** not A's answer. The answer can be late or lost while A has stopped granting.
 
-- **Before the INTENT** an attempt may end by itself. No gate was touched, and the next plan can start.
+- **Before the INTENT** a move or an admission may end by itself. It touched no gate, and the next plan can start.
+- **A re-install is past the point from its first record on.** The gate may be shut already by the attempt that it supersedes, and that one is over. So it never ends because of what it finds: without A or B it waits, and with a changed policy it is `NEEDS_OPERATOR(policy-changed)`. A next re-install can name it, also when it has reserved nothing yet. It ends only when another attempt took over.
 - **From the INTENT on** it goes on to `V1` or is superseded: by the crash path, by `PARTNER`, or by a re-install. It never just ends. Else A's gate stays shut and no attempt is left whose `V1` could end that.
 - **A re-install is admitted from the INTENT on,** against a `PLACEMENT` or an `ADMIT` attempt, whether D is lost or well.
 - **`PARTNER` and a re-install each run their own `I6`.** It finds the gate shut or shuts it, and each takes b from its own `I6` and `I7`, never from the older attempt. The crash path has no `I6`: `D3` stops everything, also at an A that is only suspected.
 
-*In the code* (N2): `placement.PastQuiesce` and `Live.Quiesced` go by the INTENT. After it an attempt that does not see A or B alive waits (`WAITING(quiesce)`). Until 2026-12-27 both were wrong: **one look** without B, after A had shut its gate, ended the attempt, the gate stayed shut with all four nodes well, and a re-install was refused.
+*In the code* (N2): `placement.PastQuiesce` and `Live.Quiesced` go by the INTENT, and by the first record of a re-install. After it an attempt that does not see A or B alive waits (`WAITING(quiesce)`). Until 2026-12-27 both were wrong: **one look** without B, after A had shut its gate, ended the attempt, the gate stayed shut with all four nodes well, and a re-install was refused.
 
 ### What is asked before the INTENT
 
@@ -54,7 +55,9 @@ What can only fail later must be known before it, or a healthy volume stops:
 - **The policy revision is still that of the reservation.** `I4` commits under no other. **Any** change of the policy during a move stops it, also one about another node. From the INTENT until `I4` has committed such a change is `NEEDS_OPERATOR(policy-changed)`, which names the re-install, and not a wait. The controller first reads whether `I4` did commit: after it a change of the policy holds back nothing.
 - A and B run in the launches that the authority names, as before.
 
-*In the code* (N8): `placement.Check` refuses a plan with `volume-without-slot`; `D5`, each try of `P1` and a last look right before the INTENT (`transition.IntentGuard`) ask all of it again. An attempt that ends there says `superseded` and no reason; the next plan is refused with one. A change between the last look and the INTENT is `policy-changed`. From `I6` to `I4` each step asks for the policy first, so a change is mostly found before `I8`, while A still answers reads. The policy is read *before* the activation: in the other order an `I4` that commits between the two reads would be missed.
+*In the code* (N8): `placement.Check` refuses a plan with `volume-without-slot`; `D5`, each try of `P1` and a last look right before the INTENT (`transition.IntentGuard`) ask all of it again. `D2` ends too if the policy has left the revision that it was to reserve under. An attempt that ends so says `superseded` and no reason; the next plan is refused with one. A re-install waits or holds at `D1`, `D2`, `D5` and `I6` instead. A change between the last look and the INTENT is `policy-changed`. From `I6` to `I4` each step asks for the policy first, so a change is mostly found before `I8`, while A still answers reads. The policy is read *before* the activation: in the other order an `I4` that commits between the two reads would be missed.
+
+*One case has no way out but the crash path:* the `I4` of the stuck attempt commits after a re-install began and before that has reserved. The new authority is active, nobody is left for its `V1`, and without a slot under it no re-install is admitted. The re-install then says `NEEDS_OPERATOR(stale-authority)`; a restart of A starts the crash path. A wiring avoids it if it stops the controller of the stuck attempt, and waits for its last request, before the re-install begins.
 
 ## Who runs the attempt
 
