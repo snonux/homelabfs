@@ -157,6 +157,7 @@
 - [docs/lab/results/20261226-old-workspaces-pair-r4/README.md](lab/results/20261226-old-workspaces-pair-r4/README.md) (S): Its run r4: PASS.
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair.
 - [docs/lab/results/20261226-restart-pair-r2/README.md](lab/results/20261226-restart-pair-r2/README.md) (S): Its runs: r1 FAIL, r2 PASS.
+- [docs/lab/results/20261229-restart-pair-k2/README.md](lab/results/20261229-restart-pair-k2/README.md) (S): Its step K2: 257 kills in 38 runs, PASS.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
