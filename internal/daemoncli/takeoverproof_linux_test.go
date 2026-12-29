@@ -99,6 +99,7 @@ type proofCall struct {
 type proof struct {
 	*catchUpCluster
 	e        *etcdMembers
+	ctl      *coord.Client // with the rights of a controller, at etcd itself
 	revision int64
 	hash     record.Hash
 
@@ -119,7 +120,7 @@ func proofOptions() serveOptions {
 // newProof starts the daemons, with etcd at endpoint or, if that is empty, as it is. set may change them before.
 func newProof(t *testing.T, e *etcdMembers, endpoint string, set func(*catchUpCluster)) *proof {
 	t.Helper()
-	p := &proof{catchUpCluster: newClientCluster(t), e: e, stop: make(chan struct{})}
+	p := &proof{catchUpCluster: newClientCluster(t), e: e, ctl: e.client(coord.Controller), stop: make(chan struct{})}
 	p.revision = livePolicy(t, e.client(coord.Operator), p.serveCluster)
 	if endpoint == "" {
 		endpoint = e.endpoints[0]
@@ -249,7 +250,7 @@ func (p *proof) leadAt(m int, etcd participant.Attempts) *lead {
 	node := p.serves[m].node
 	l := &lead{controller: &controller{t: p.t, s: p.serveCluster, me: launchOf(p.serves[m]), auth: p.auth, hash: p.hash}, p: p, m: m, log: newProofLog(), sent: map[uint16]record.StepAsk{}}
 	if etcd == nil {
-		etcd = p.e.client(coord.Controller)
+		etcd = p.ctl
 	}
 	self := func(ctx context.Context, r participant.Request) (participant.Response, error) {
 		a, err := node.AskSelf(ctx, r)
@@ -282,7 +283,7 @@ func (l *lead) reserves(attempt byte, instead ...record.UUID) error {
 	if err := l.asker.BeforeReserve(l.t.Context(), []record.UUID{uuidN(7)}); err != nil {
 		return err
 	}
-	r, err := l.p.e.client(coord.Controller).Reserve(l.t.Context(), coord.ReserveRequest{Attempt: uuidN(attempt), Controller: coord.Launch{Node: l.me.Node, Incarnation: l.me.Incarnation},
+	r, err := l.p.ctl.Reserve(l.t.Context(), coord.ReserveRequest{Attempt: uuidN(attempt), Controller: coord.Launch{Node: l.me.Node, Incarnation: l.me.Incarnation},
 		Trigger: coord.TriggerSequencer, Members: []coord.MemberRevision{{Volume: uuidN(7)}}, Predecessors: []string{hexHash(l.hash)}, Supersedes: instead, PolicyRevision: l.p.revision})
 	if err != nil {
 		return err
