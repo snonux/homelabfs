@@ -1,0 +1,44 @@
+22:40:26 nfs_restart_after_kill is on for rwo-a at csi-h1, taken over by SIGHUP
+22:40:28 seen: kernel.hung_task_panic is 0 (0)
+22:40:28 seen: the kernel tells of tasks that wait too long (after 120 s, 10 times)
+22:40:55 seen: the mount is hard, with the options of the driver (10.77.0.21:/ /var/lib/kubelet/plugins/kubernetes.io/csi/csi.homelabfs.buetow.org/378ce06131ab9060faccef2d683b364677dd049cb507bccc1d90d534df0dd068/globalmount nfs rw,nosuid,nodev,relatime,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=20490,timeo=600,retrans=2,sec=sys,mountaddr=10.77.0.21,mountvers=3,mountport=20490,mountproto=tcp,lookupcache=pos,local_lock=all,addr=10.77.0.21 0 0)
+22:40:59 seen: at first: no write failed (21 confirmed)
+22:41:01 seen: at first: the container was started 1 times (1)
+22:41:11 seen: no probe has failed ({'Pulled': 1, 'Created': 1, 'Started': 1})
+22:41:25 seen: the held daemon is the one that the supervisor starts, and it has not served ([{'supervisor': 'starting', 'listen': '10.77.0.21:20490', 'client': '10.77.0.31', 'volume_id': '65dce660-fc6b-44a1-b9c0-be13eace80f4', 'pid': 2213}])
+22:41:25 the daemon was killed, and the new one (2213) is stopped before it serves
+22:41:29 11 s: supervisor ['starting'], container started again 0 times, waiting programs ['dd rpc_wait_bit_killable']
+22:43:24 126 s: supervisor ['ending'], container started again 0 times, waiting programs ['dd rpc_wait_bit_killable']
+22:43:57 158 s: supervisor ['refusing'], container started again 0 times, waiting programs []
+22:43:57 seen: nobody answered for at least 120 s, then the supervisor refused (159 s, ['ending', 'starting', 'starting', 'ending', 'refusing'])
+22:43:57 seen: because the new daemon did not serve in time
+22:43:57 seen: the held daemon is gone
+22:43:57 seen: killed.json says refused (refused)
+22:44:03 seen: the volume answers an I/O error (dd: failed to open '/var/lib/kubelet/pods/490ab98a-fb49-4d59-a6a2-fd422d879020/volumes/kubernetes.io~csi/hfs-5bd82cdf-rwo-a/mount/data/probe-490ab98a-fb49-4d59-a6a2-fd422d879020': Input/output error
+exit 1)
+22:44:08 seen: nothing but the I/O error keeps the container from starting (2 reasons, container started again 0 times: kubelet/pods/490ab98a-fb49-4d59-a6a2-fd422d879020/volumes/kubernetes.io~csi/hfs-5bd82cdf-rwo-a/mount: input/output error)
+22:44:08 seen: kubelet saw the probe fail and ended the container ({'Pulled': 3, 'Created': 1, 'Started': 1, 'Unhealthy': 3, 'Killing': 1, 'Failed': 2})
+22:44:11 kubelet, in seconds after the kill: Pulled 3 times from -39 s to 165 s, Unhealthy 2 times from 133 s to 151 s, Killing 1 times from 159 s to 159 s, Unhealthy 1 times from 159 s to 159 s, Failed 1 times from 164 s to 164 s, Failed 1 times from 165 s to 165 s
+22:44:11 seen: the pod got no other error than I/O errors (14 failed lines)
+22:44:12 seen: the mounts stay
+22:44:12 seen: nobody started a daemon
+22:44:39 SIGHUP: a new daemon serves
+22:44:48 the pod writes again after 8 s, in container 2; failed lines of that container before: 0
+22:45:26 seen: it stays well ({'Pulled': 4, 'Created': 2, 'Started': 2, 'Unhealthy': 3, 'Killing': 1, 'Failed': 2})
+22:45:29 seen: its probes are good
+22:45:30 seen: it is the same pod ({'Pulled': 4, 'Created': 2, 'Started': 2, 'Unhealthy': 3, 'Killing': 1, 'Failed': 2})
+22:45:30 the container was started again 1 times in all; kubelet, in seconds after the kill: Pulled 4 times from -39 s to 180 s, Created 2 times from -39 s to 192 s, Started 2 times from -36 s to 197 s, Unhealthy 2 times from 133 s to 151 s, Killing 1 times from 159 s to 159 s, Unhealthy 1 times from 159 s to 159 s, Failed 1 times from 164 s to 164 s, Failed 1 times from 165 s to 165 s
+22:45:38 seen: after the gap: the same stage, publications and mounts (s=8 g=[8] 2 mounts)
+22:45:43 seen: 490ab98a-fb49-4d59-a6a2-fd422d879020.log can be read
+22:45:43 seen: every line that the first container confirmed is in the file, once and in order (53 lines)
+22:45:53 the pod ended by itself after 9 s, without force
+22:45:58 seen: afterwards: no mount of rwo-a at csi-w1
+22:46:12 seen: no program waits in the kernel
+22:46:14 seen: the worker did not boot
+22:46:18 seen: the kernel log of the case has no fault (5 lines)
+22:46:18 the kernel told of waiting tasks: none
+22:46:44 nfs_restart_after_kill is off for rwo-a at csi-h1, taken over by SIGHUP
+22:47:11 seen: afterwards nothing is left
+22:47:11 seen: every claim of rwo-a was free before the next (3 revisions)
+22:47:11 seen: every claim of rwo-b was free before the next (1 revisions)
+22:47:11 PASS K01-probe-gap
