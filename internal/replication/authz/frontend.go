@@ -45,6 +45,14 @@ func (v view) frontend(f transport.Frame) error {
 		if m.Header == h {
 			return v.need(Origin, Sequencer)
 		}
+	case transport.FrontendRecord:
+		if m.Header == h {
+			return v.need(Sequencer, Origin)
+		}
+	case transport.FrontendAnswer:
+		if m.Header == h {
+			return v.need(Origin, Sequencer)
+		}
 	case transport.FrontendObserved:
 		if m.Header == h {
 			// C echoes the exact confirmed digest only after releasing the RPC.

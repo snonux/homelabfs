@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,13 +28,13 @@ type rebuildWorld struct {
 	c   *CatchUp
 }
 
-func newRebuildWorld(t *testing.T, seed uint64) *rebuildWorld {
+func newRebuildWorld(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *rebuildWorld {
 	t.Helper()
-	w := newCoveredWorld(t, seed)
+	w := newCoveredWorld(t, seed, edit...)
 	return &rebuildWorld{coveredWorld: w, b: w.nodes[roleB].r, own: newStoreDisk(t, vfs.Config{})}
 }
 
-// meets gives A and B a new session, so that A's manifest names its cut now.
+// meets gives A and the node that rebuilds a new session, so that A's manifest names its cut now.
 func (w *rebuildWorld) meets() {
 	w.t.Helper()
 	w.net.settle()
@@ -44,7 +45,12 @@ func (w *rebuildWorld) meets() {
 		}
 	}
 	w.net.settle()
-	w.net.open(roleA, roleB)
+	w.net.open(roleA, w.role())
+}
+
+// role is the node that rebuilds: B, unless a test chose another.
+func (w *rebuildWorld) role() int {
+	return slices.IndexFunc(w.nodes[:], func(n *simNode) bool { return n.r == w.b })
 }
 
 // catchesUp brings B's disk to where the driver of a running catch-up brings
@@ -59,7 +65,7 @@ func (w *rebuildWorld) catchesUp(ended ...endedJournal) {
 	}
 	w.c = readyB(t, w.coveredWorld, w.b, w.own)
 	stream := originStream(w.authority, w.b.local.Node, w.b.roles.cfg.Journal)
-	src, err := segment.OpenOriginSource(t.Context(), w.disks[roleB], stream, segment.Limits{})
+	src, err := segment.OpenOriginSource(t.Context(), w.disks[w.role()], stream, segment.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +77,12 @@ func (w *rebuildWorld) catchesUp(ended ...endedJournal) {
 			}
 		}
 	}
-	copyJournalsTo(t, w.coveredWorld, w.c.round.receiver)
+	copyJournalsFor(t, w.coveredWorld, w.role(), w.c.round.receiver)
 	_, hash, _, _ := w.b.installedAt()
-	w.b.roles.cfg.runs = &runsConfig{capacity: replicaCapacity{authority: hash, digest: record.Hash{1}}}
+	if w.b.roles.cfg.runs == nil {
+		w.b.roles.cfg.runs = &runsConfig{}
+	}
+	w.b.roles.cfg.runs.capacity = replicaCapacity{authority: hash, digest: record.Hash{1}}
 	h, _, err := storeHolder(t.Context(), w.disk, w.authority)
 	if err != nil || h == nil {
 		t.Fatal(h, err)

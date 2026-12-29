@@ -250,6 +250,7 @@ class Probe:
 
     def enter(self):
         v = self.volume
+        os.umask(0o022)  # the login's may differ, and the controller knows every mode before
         fd = self.open_mount()
         try:
             leaf = "hfs-smoke-" + self.plan["run_id"] + "-" + self.op
@@ -444,6 +445,13 @@ class Probe:
                     raise RuntimeError("SQLite reopen/integrity mismatch")
             finally:
                 connection.close()
+            # The plan does not determine these bytes, so what the server has after the last
+            # close is all that anybody outside can hold a replica to.
+            limit = 8 * 4096
+            data = self.read_back(path, limit + 1)
+            if not 0 < len(data) <= limit:
+                raise RuntimeError("SQLite left a file beyond its page limit")
+            self.history.append({"name": path, "sha256": hashlib.sha256(data).hexdigest(), "length": len(data)})
         self.check("sqlite-reopen-integrity", True)
 
     def mix(self):

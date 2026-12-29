@@ -386,6 +386,7 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	s.handles = handles
 	s.nextHandle = state.NextHandle
 	s.frontiers = cloneFrontiers(state.Frontiers)
+	s.shown.Store(cloneCut(s.frontiers.Visible))
 	if err := evidenceSize(Evidence{Sources: state.Sources}, l); err != nil {
 		return err
 	}

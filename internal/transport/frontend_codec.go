@@ -16,6 +16,8 @@ const (
 	frontendCallTag     = 1
 	frontendReplyTag    = 2
 	frontendObservedTag = 3
+	frontendRecordTag   = 4
+	frontendAnswerTag   = 5
 )
 
 type frontendPrefix struct {
@@ -64,7 +66,7 @@ func (r FrontendReply) valid() bool {
 	return r.Call != (record.Hash{}) && frontendResult(r.Operation, r.Result)
 }
 
-// EncodeFrontend accepts exactly one call, reply or positive observation.
+// EncodeFrontend accepts exactly one message of this file or of frontend_record.go.
 func EncodeFrontend(m any) ([]byte, error) {
 	switch x := m.(type) {
 	case FrontendCall:
@@ -90,6 +92,17 @@ func EncodeFrontend(m any) ([]byte, error) {
 	case FrontendObserved:
 		if x.Reply != (record.Hash{}) {
 			return encodeFrontend(frontendPrefix{frontendObservedTag, x.Header, x.ID}, x.Reply, "", nil)
+		}
+	case FrontendRecord:
+		if n := len(x.Body); n > 0 && n <= frontendRecord {
+			return encodeFrontend(frontendPrefix{frontendRecordTag, x.Header, x.ID}, uint32(n), "", x.Body)
+		}
+	case FrontendAnswer:
+		if n := len(x.Body); n <= frontendRecord && x.Call != (record.Hash{}) {
+			return encodeFrontend(frontendPrefix{frontendAnswerTag, x.Header, x.ID}, struct {
+				Call  record.Hash
+				Bytes uint32
+			}{x.Call, uint32(n)}, "", x.Body)
 		}
 	}
 	return nil, errFrontend
@@ -157,6 +170,8 @@ func decodeFrontend(raw []byte) (frontendPrefix, any, error) {
 		if len(b) == len(record.Hash{}) && record.Hash(b) != (record.Hash{}) {
 			return p, FrontendObserved{p.Header, p.ID, record.Hash(b)}, nil
 		}
+	case frontendRecordTag, frontendAnswerTag:
+		return p.decodeRecord(b)
 	}
 	return p, nil, errFrontend
 }

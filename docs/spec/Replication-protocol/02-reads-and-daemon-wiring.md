@@ -65,8 +65,8 @@ yet submitted by a buffered guest require the verified frontend drain contract.
 
 ### Remote Sync (9d5)
 
-Only tests set `ClientOptions.Barriers`, on all nodes of one fresh install.
-It is refused with runs, checkpoints or retirement. There is no daemon key.
+`ClientOptions.Barriers` is on only in tests and with `all_origin_nfs_lab` (32, with
+[the mount](../../design/Lab-mount.md) 64), on all nodes of one fresh install. Refused with runs, checkpoints or retirement.
 O must differ from A. The client queues Sync behind its local mutations and
 checks the object and durability scope with GETATTR at A. It takes no handle.
 File, data and directory scopes all ask for the whole closure's cut.
@@ -83,14 +83,15 @@ send the cut ends only that origin’s session. The previous publisher still
 gets its answer. GETATTR and Sync share the read deadline. A lost session or
 timeout without confirmation is a failure, even if the frame reached disk.
 
-A lost session withdraws a queued barrier. A dispatched cut stays held if
-its proof or reply cannot be delivered. After the holder wait, A refuses
-queued and later writes with UNAVAILABLE. Neither time nor a reconnect
-releases the cut. Each client allows 32 submissions and A accepts at most
-32 per install because the evidence is retained. A second concurrent Sync
-or a full allowance gets BUSY. There is no recovery for a stuck cut, no
-O = A path and no mounted frontend. `TestClientSyncOverSockets` verifies
-the caller's journal against another daemon's write after a normal stop.
+A lost session withdraws a queued barrier and fails the Sync at O. A dispatched cut stays
+held until O is back: O then sends CANCEL for it (`origin.Resume`), A gives it up
+(`Machine.EndBarrier`), and O drops it with A's answer. That is safe: a barrier changes
+nothing, no DONE for it counts any more, and a frame of it on O's disk is verified prefix
+only. Meanwhile, after the holder wait, A refuses queued and later writes with UNAVAILABLE;
+time alone releases nothing, and an O that restarted, or whose authority was installed
+again, does not ask. Each client allows 32 submissions and A accepts at most 32 per install,
+lost ones too, because the evidence is retained. A full allowance, or a Sync while A still
+has another one, gets BUSY. No O = A path, no mount. Test: `TestClientSyncOverSockets`.
 
 ### All-origin adapter (R10 part 2)
 
@@ -408,7 +409,7 @@ Not in this slice: a real committed store and trust delegate (the serve
 path runs on an empty baseline and refuses every phase but `Baseline`), a
 keepalive for idle normal sessions (reconnect only), reconciliation of
 incarnations and of the peer's unresolved grants and retained acceptances,
-BARRIER routing by default ([remote Sync](#remote-sync-9d5) is a test option, CANCEL is routed only with
+BARRIER routing by default ([remote Sync](#remote-sync-9d5) is for tests and the lab export, CANCEL is routed only with
 `all_origin_client_io`), an O = A loopback, replacing an
 installed authority (R17/R19), G-13 option (b), the G-09 request mapping
 (in part there with `all_origin_client_io`, see G-09 above),
@@ -445,8 +446,8 @@ gate stays beside a READY session.
    floor, which `Negotiate` reads again.
 3. *Nothing in doubt at O.* Each operation is `Replied`, or A denied it before
    any grant. Each barrier is attested or refused. With `all_origin_client_io`
-   an operation in doubt is no hindrance: once the session is READY, O sends its
-   own durable frames again and cancels a REQUEST without a grant (`origin.Resume`;
+   neither is a hindrance in doubt: once the session is READY, O sends its
+   own durable frames again and cancels a REQUEST without a grant and a barrier (`origin.Resume`;
    [design](../../design/Core-client-io.md), "A holder that stops, goes away or is slow").
 4. *Everything acknowledged is still there.* The `Selected` cut in M's manifest
    is the newest slot O replied for, or a later one of the same sequencer.

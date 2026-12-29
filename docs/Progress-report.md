@@ -25,7 +25,8 @@ noon of 12-26 brought much of client access, restart and resync between servers 
 suite was green on `43ebcad4`; the merges after it had smaller checks. **Milestone M1
 was reached the same day:** three servers as normal programs serve one test client in both
 directions, also after B stopped, on one Linux machine and in three FreeBSD VMs
-(`tools/cloud/three-nodes.sh`). Off by default, no kernel mount yet, never on the lab.
+(`tools/cloud/three-nodes.sh`). Since then a stock Rocky kernel
+[mounts that volume](design/Lab-mount.md) at two nodes, in VMs. Off by default, never on the lab.
 
 **Change of course (Paul, 2026-12-17): the way into the VM moves from 9p with a
 custom kernel to a [local NFS mount](NFS-guest-path.md) with the stock kernel.

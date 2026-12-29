@@ -160,10 +160,11 @@ type Replication struct {
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
 	generation uint64
-	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
-	mesh       bool          // sessions with every admitted node (joinMesh)
-	clients    bool          // the client path runs (startClient)
-	order      orderParts    // of the one order; nothing, as no daemon has runs (run_roles.go)
+	ended      map[record.Hash]bool // authorities before one whose recovery began to keep (mayKeep)
+	snapshot   *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
+	mesh       bool                 // sessions with every admitted node (joinMesh)
+	clients    bool                 // the client path runs (startClient)
+	order      orderParts           // of the one order; nothing, as no daemon has runs (run_roles.go)
 	// roomRefused is why this node's producer had no room for its last checkpoint, or nil
 	// (archive_room.go).
 	roomRefused atomic.Pointer[roomRefusal]

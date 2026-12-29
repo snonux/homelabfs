@@ -36,6 +36,7 @@ const (
 	ReasonTargetInR     = "target-in-r"
 	ReasonPair          = "pair-continuity"
 	ReasonNotInR        = "not-in-r-of-every-member"
+	ReasonNoSlot        = "volume-without-slot"
 )
 
 // Refusal is a refused plan or pair with its reason.
@@ -121,7 +122,8 @@ func (p Plan) shape() error {
 }
 
 // Live is one live controller attempt of the closure, as the controller
-// node's record store knows it. Quiesced reports a completed I6.
+// node's record store knows it. Quiesced reports that it
+// is past the point of no return (PastQuiesce).
 type Live struct {
 	Attempt  record.UUID
 	Trigger  transition.Trigger
@@ -134,7 +136,11 @@ type Live struct {
 // admission of static config v2, Alive the verified current launches,
 // Emergency an emergency policy or loss_hold naming a member. Live lists the
 // closure's live attempts and Ended the attempts known to hold a terminal
-// controller record.
+// controller record. Superseded lists what the re-installs of this record store
+// took over from (Superseded of each log): a re-install over a re-install that
+// never reserved still meets the reservation of the attempt before. Published lists the member volumes of which A has
+// published a slot under Authority; one that is not known to have a slot is
+// left out.
 type View struct {
 	Authority        record.NormalAuthority
 	RegistryRevision uint64
@@ -143,6 +149,8 @@ type View struct {
 	Emergency        bool
 	Live             []Live
 	Ended            []record.UUID
+	Superseded       []record.UUID
+	Published        []record.UUID
 }
 
 func (v View) alive(node record.UUID) (record.Launch, bool) {
@@ -157,6 +165,11 @@ func (v View) alive(node record.UUID) (record.Launch, bool) {
 // pairAlive reports that A and B run the launches the authority names.
 func (v View) pairAlive() bool {
 	return slices.Contains(v.Alive, v.Authority.Sequencer) && slices.Contains(v.Alive, v.Authority.OwnerPartner)
+}
+
+// published reports a published slot of every member volume.
+func (v View) published() bool {
+	return !slices.ContainsFunc(v.Authority.Volumes, func(m record.NormalVolume) bool { return !slices.Contains(v.Published, m.Volume) })
 }
 
 // Check is the plan refusal rule of "Step 2: placement move" and the F05
@@ -198,12 +211,15 @@ func check(p Plan, v View, begun bool) error {
 	if !v.pairAlive() {
 		return refuse(ReasonPair)
 	}
+	if !v.published() {
+		return refuse(ReasonNoSlot)
+	}
 	return nil
 }
 
 // checkLive: no other attempt is live, except that a re-install names
-// exactly the live PLACEMENT or ADMIT attempt stuck past its I6. An attempt
-// of any other trigger is never superseded by a re-install.
+// exactly the live PLACEMENT or ADMIT attempt past the INTENT of its I6. An
+// attempt of any other trigger is never superseded by a re-install.
 func checkLive(p Plan, v View) error {
 	var others []Live
 	for _, l := range v.Live {
