@@ -104,7 +104,8 @@ type proof struct {
 	revision int64
 	hash     record.Hash
 
-	lives [3][]record.Launch // of each node, the last one runs or ran last
+	lives   [3][]record.Launch // of each node, the last one runs or ran last
+	victims []*victimProcess   // the launches of a daemon that is a process of its own
 
 	mu       sync.Mutex
 	calls    []*proofCall
@@ -189,6 +190,11 @@ func (p *proof) acknowledged(m int) (n int) {
 	for _, c := range p.calls {
 		if c.node == m && c.done {
 			n++
+		}
+	}
+	for _, v := range p.victims {
+		if v.m == m {
+			n += len(v.said("done"))
 		}
 	}
 	return n
@@ -570,6 +576,9 @@ func (p *proof) done() (out []string) {
 		if c.done {
 			out = append(out, c.data)
 		}
+	}
+	for _, v := range p.victims {
+		out = append(out, v.said("done")...)
 	}
 	return out
 }
