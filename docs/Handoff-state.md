@@ -15,13 +15,12 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-**Race runs since then, of `internal/normalnode` and `internal/daemoncli` only** (4 CPUs,
-`HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): every test on 27 December on `6913dc0` and later commits, and
-all 2,722 on 29 December on `e368c3610` with PRs 27 and 28: 2,680 passes, 37 skips, 5 failures.
-Main had repaired one already; PR 42, PR 44 and the change with this note repair the others,
-which then passed alone. All faults were in tests, except a race in `RoleConfig.resumes` (PR 27)
-that only tests can hit. No single commit has a green run of both packages yet, and the next run
-is due: 25 merges came after `e368c3610`.
+**Race run of `internal/normalnode` and `internal/daemoncli` only**, 29 December, all on the one
+commit `a017c5062` (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 2,939 tests 2,897 passed, 39
+were skipped and 3 failed. The 3 only lacked new takeover code in their lists of code places;
+PR 52 adds it. Under more load `TestReviewRoomOfAFullView` failed too; the change with this note
+repairs it. No fault of the product was found. An earlier run on `e368c3610` led to PRs 27, 28,
+42, 44 and 47. Another thread runs the other packages on the same commit.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since
