@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -18,27 +19,37 @@ import (
 // Each exchange is sequential and bound to the initial STATUS. Never
 // accept a durable acknowledgement on a replacement connection.
 func receiveRestart(ctx context.Context, c *transport.Conn, first transport.Frame, tag byte) ([]byte, error) {
-	f, err := c.Receive(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if f.Kind != transport.Status || f.Session != first.Session || f.Binding != first.Binding ||
-		len(f.Body) <= 33 || f.Body[32] != tag || !bytes.Equal(f.Body[:32], first.Body) {
+	got, body, err := receiveRestarts(ctx, c, first)
+	if err == nil && got != tag {
 		return nil, normalnode.ErrNotReady
 	}
-	return f.Body[33:], nil
+	return body, err
+}
+
+func receiveRestarts(ctx context.Context, c *transport.Conn, first transport.Frame) (byte, []byte, error) {
+	f, err := c.Receive(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if f.Kind != transport.Status || f.Session != first.Session || f.Binding != first.Binding ||
+		len(f.Body) <= 33 || !bytes.Equal(f.Body[:32], first.Body) {
+		return 0, nil, normalnode.ErrNotReady
+	}
+	return f.Body[32], f.Body[33:], nil
 }
 
 func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, first transport.Frame) error {
-	msg, err := receiveRestart(ctx, c, first, transport.RestartSeal)
+	tag := transport.RestartSeal
+	if s.labRestarts() {
+		tag = transport.RestartOpen
+	}
+	msg, err := receiveRestart(ctx, c, first, tag)
 	if errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	// The restart codec bounds both fields before dispatch.
-	end := 4 + int(binary.BigEndian.Uint32(msg))
 	sessions := normalnode.RestartSessions{Node: s.node}
 	next := record.Launch{Node: first.Source, Incarnation: first.SourceIncarnation}
 	check := func() error {
@@ -47,40 +58,76 @@ func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, f
 	if err := check(); err != nil {
 		return err
 	}
-	issue := sessions.SealReplica
-	if s.opts.orderedRequests || s.labRestarts() {
-		issue = sessions.SealPublishedReplica
+	var seal *normalnode.RestartSeal
+	if parts, ok := transport.SplitRestart(msg); tag == transport.RestartOpen && ok && len(parts) >= 2 {
+		seal, err = sessions.SealOpenReplica(ctx, next, first.Binding, parts[0], parts[1], parts[2:])
+	} else if tag == transport.RestartOpen {
+		err = normalnode.ErrNotReady
+	} else {
+		issue := sessions.SealReplica
+		if s.opts.orderedRequests {
+			issue = sessions.SealPublishedReplica
+		}
+		// The restart codec bounds both fields before dispatch.
+		end := 4 + int(binary.BigEndian.Uint32(msg))
+		seal, err = issue(ctx, next, first.Binding, msg[4:end], msg[end:])
 	}
-	seal, err := issue(ctx, next, first.Binding, msg[4:end], msg[end:])
 	if err != nil {
 		return err
 	}
-	return finishRestart(ctx, c, first, seal, check)
+	return finishRestart(ctx, c, first, tag, seal, check)
 }
 
 // Keep the receipt on this connection through both acknowledgments.
-func finishRestart(ctx context.Context, c *transport.Conn, first transport.Frame, seal *normalnode.RestartSeal, check func() error) error {
+func finishRestart(ctx context.Context, c *transport.Conn, first transport.Frame, tag byte, seal *normalnode.RestartSeal, check func() error) error {
 	raw := seal.Bytes()
 	send := func(tag byte, payload []byte) error {
 		b := append(bytes.Clone(first.Body), tag)
 		return c.Send(ctx, transport.StatusReply, first.Binding, first.Session, append(b, payload...))
 	}
-	if err := send(transport.RestartSeal, raw); err != nil {
+	if err := send(tag, raw); err != nil {
 		return err
 	}
-	ack, err := receiveRestart(ctx, c, first, transport.RestartActivate)
+	last, ack, err := receiveRestarts(ctx, c, first)
 	if err != nil {
 		return err
+	}
+	ends := tag == transport.RestartOpen && last == transport.RestartEnd // it left a write open
+	if !ends && last != transport.RestartActivate || len(ack) < len(record.Hash{}) {
+		return normalnode.ErrNotReady
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	if err := seal.Activate(ctx, record.Hash(ack)); err != nil {
+	var decline []byte
+	if len(ack) > len(record.Hash{}) {
+		decline = ack[len(record.Hash{}):]
+	}
+	if err := seal.ActivateOpen(ctx, record.Hash(ack[:len(record.Hash{})]), decline); err != nil {
 		return err
 	}
 	digest := sha256.Sum256(raw)
-	if err := send(transport.RestartActivate, digest[:]); err != nil {
+	certificate := seal.Certificate()
+	if (certificate != nil) != ends {
+		return normalnode.ErrNotReady
+	}
+	if err := send(last, append(digest[:], certificate...)); err != nil {
 		return err
+	}
+	if ends { // the successor writes the result of the write that was open
+		result, err := receiveRestart(ctx, c, first, transport.RestartFinish)
+		if err != nil {
+			return err
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		if err := seal.Finish(ctx, result); err != nil {
+			return err
+		}
+		if err := send(transport.RestartFinish, digest[:]); err != nil {
+			return err
+		}
 	}
 	_, _ = c.Receive(ctx) // hold through delivery and the dialler's final check
 	return nil
@@ -115,6 +162,7 @@ type installReplica struct {
 	seal     record.Hash
 	appended bool
 	frames   []recovery.Frame // of the stream that was scanned last
+	added    [][]byte         // behind the report: the DECLINE and the result of an open write
 }
 
 func (d *installReplica) Scan(ctx context.Context, s record.OriginStream) (recovery.Scan, error) {
@@ -146,10 +194,21 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	// those, as it never sees the bytes here.
 	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
 	n, last := len(r.Payload.Results), r.Payload.Last
-	return ok && d.published() && n > 0 && uint64(len(d.frames)) == p.Through && r.Payload.Torn == nil &&
-		last != nil && last.Sequence == p.Through &&
-		(last.Kind == record.NormalResultKind || last.Kind == record.NormalBarrierKind) &&
-		recovery.OnlySyncsBeside(d.frames, n, h, s.Old, a.Sequencer)
+	if !ok || !d.published() || n == 0 || uint64(len(d.frames)) != p.Through || r.Payload.Torn != nil || last == nil || last.Sequence != p.Through {
+		return false
+	}
+	open := recovery.OpenTail(d.frames)
+	return (open == 0 || d.exchange.service.labRestarts()) &&
+		recovery.OnlySyncsBeside(d.frames[:len(d.frames)-open], n, h, s.Old, a.Sequencer)
+}
+
+// openWrite is the write that the previous launch left without a result, if any.
+func (d *installReplica) openWrite() (record.OpenWrite, bool) {
+	var raws [][]byte
+	for _, f := range d.frames[len(d.frames)-recovery.OpenTail(d.frames):] {
+		raws = append(raws, f.Raw)
+	}
+	return record.OpenWriteOf(raws)
 }
 
 func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (recovery.Sealed, error) {
@@ -160,9 +219,14 @@ func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (
 	if err := d.stillCurrent(ctx); err != nil {
 		return none, err
 	}
+	tag := transport.RestartSeal
 	buf := binary.BigEndian.AppendUint32(nil, uint32(len(s.Attestation)))
-	buf = append(buf, s.Attestation...)
-	raw, err := d.exchange.roundTrip(ctx, transport.RestartSeal, append(buf, s.Reports[0].Raw...))
+	buf = append(append(buf, s.Attestation...), s.Reports[0].Raw...)
+	if d.exchange.service.labRestarts() {
+		tag = transport.RestartOpen
+		buf = transport.JoinRestart(append([][]byte{s.Attestation, s.Reports[0].Raw}, recovery.LastFrames(d.frames)...)...)
+	}
+	raw, err := d.exchange.roundTrip(ctx, tag, buf)
 	if err != nil {
 		return none, err
 	}
@@ -170,21 +234,69 @@ func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (
 	return recovery.Sealed{Seal: raw, Durable: true}, nil
 }
 
-// The machine already checked the seal and synced the exact plan. Open
-// only the inspected existing directory. Never create or repair a stream.
+// The machine already checked the seal and synced the exact plan. It appends the
+// report, and then the DECLINE of a write that the previous launch left open.
 func (d *installReplica) Append(ctx context.Context, stream record.OriginStream, raw []byte) (record.NormalRef, error) {
 	var none record.NormalRef
 	ref, err := record.NormalReference(raw)
+	if err == nil && d.appended && d.isDecline(raw, ref) {
+		return d.add(ctx, raw)
+	}
 	if err != nil || d.appended || ref != d.report || stream != ref.Stream || len(d.origins) != 1 || ref.Sequence != d.origins[0].Through+1 || (ref.Sequence > 1) != d.published() {
+		return none, errRestartInventory
+	}
+	ref, err = d.append(ctx, raw)
+	d.appended = err == nil
+	return ref, err
+}
+
+// isDecline reports whether raw may follow the report: this launch's DECLINE of the one
+// write whose fragment is the last frame of the previous launch.
+func (d *installReplica) isDecline(raw []byte, ref record.NormalRef) bool {
+	w, open := d.openWrite()
+	f, err := record.DecodeNormal(raw)
+	p, ok := f.Payload.(record.OriginChoice)
+	return open && w.Choice == nil && err == nil && ok && p.Choice == 2 && p.Grant == w.GrantRef && len(d.added) == 0 && ref.Creator == d.report.Creator
+}
+
+// add appends a frame that follows the report.
+func (d *installReplica) add(ctx context.Context, raw []byte) (record.NormalRef, error) {
+	if d.exchange.service.labRestarts() {
+		if ref, err := d.append(ctx, raw); err != nil {
+			return ref, err
+		}
+		d.added = append(d.added, raw)
+		return record.NormalReference(raw)
+	}
+	return record.NormalRef{}, errRestartInventory
+}
+
+// next is the free position behind the report and what follows it.
+func (d *installReplica) next() uint64 {
+	if !d.appended {
+		return d.report.Sequence
+	}
+	return d.report.Sequence + uint64(len(d.added)) + 1
+}
+
+// append opens only the inspected existing directory. Never create or repair a stream.
+func (d *installReplica) append(ctx context.Context, raw []byte) (record.NormalRef, error) {
+	var none record.NormalRef
+	ref, err := record.NormalReference(raw)
+	if err != nil || ref.Stream != d.report.Stream || ref.Sequence != d.next() {
 		return none, errRestartInventory
 	}
 	if err := d.stillCurrent(ctx); err != nil {
 		return none, err
 	}
-	if err := d.confirmReports(ctx, d.origins); err != nil {
+	confirm := func(ctx context.Context) error { return d.confirmReports(ctx, d.origins) }
+	if d.appended {
+		confirm = d.checkInstalledReport
+	}
+	if err := confirm(ctx); err != nil {
 		return none, err
 	}
-	src, err := segment.OpenRollingOriginSource(ctx, d.exchange.service.journal, stream, d.limits)
+	src, err := segment.OpenRollingOriginSource(ctx, d.exchange.service.journal, ref.Stream, d.limits)
 	if err != nil {
 		return none, err
 	}
@@ -202,7 +314,6 @@ func (d *installReplica) Append(ctx context.Context, stream record.OriginStream,
 	if wrote != ref || !bytes.Equal(back, raw) {
 		return none, errRestartInventory
 	}
-	d.appended = true
 	return ref, ctx.Err()
 }
 
@@ -227,17 +338,51 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 	if err := check(); err != nil {
 		return err
 	}
-	ack, err := d.exchange.roundTrip(ctx, transport.RestartActivate, d.report.SHA256[:])
+	w, open := d.openWrite()
+	tag := transport.RestartActivate
+	if open {
+		tag = transport.RestartEnd
+	}
+	ack, err := d.exchange.roundTrip(ctx, tag, bytes.Join(append([][]byte{d.report.SHA256[:]}, d.added...), nil))
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(ack, d.seal[:]) {
+	if !bytes.HasPrefix(ack, d.seal[:]) || open != (len(ack) > len(d.seal)) {
 		return normalnode.ErrNotReady
+	}
+	if open {
+		if err := d.endWrite(ctx, w, ack[len(d.seal):]); err != nil {
+			return err
+		}
 	}
 	return check()
 }
 
-// Check the sole inspected prefix plus exactly the successor's report
+// endWrite writes the result of the open write under A's certificate for its choice,
+// and has A publish it.
+func (d *installReplica) endWrite(ctx context.Context, w record.OpenWrite, certificate []byte) error {
+	choice := w.Choice
+	if choice == nil {
+		if len(d.added) != 1 {
+			return normalnode.ErrNotReady
+		}
+		choice = d.added[0]
+	}
+	raw, err := w.EndFrame(certificate, choice, d.next(), d.report.Creator, fsapi.WallClock{}.Now())
+	if err != nil {
+		return err
+	}
+	if _, err := d.add(ctx, raw); err != nil {
+		return err
+	}
+	ack, err := d.exchange.roundTrip(ctx, transport.RestartFinish, raw)
+	if err == nil && !bytes.Equal(ack, d.seal[:]) {
+		err = normalnode.ErrNotReady
+	}
+	return err
+}
+
+// Check the sole inspected prefix plus exactly the successor's report and what it added
 // with the same read-only inventory and copy limits. Never repair a tip.
 func (d *installReplica) checkInstalledReport(ctx context.Context) error {
 	check := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
@@ -252,9 +397,14 @@ func (d *installReplica) checkInstalledReport(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	n := len(scan.Frames)
-	if check.copies.present || scan.Inspection.Torn != nil || n == 0 || scan.Frames[n-1].Ref != d.report {
+	n := len(scan.Frames) - len(d.added)
+	if check.copies.present || scan.Inspection.Torn != nil || n < 1 || scan.Frames[n-1].Ref != d.report {
 		return errRestartInventory
+	}
+	for i, raw := range d.added {
+		if !bytes.Equal(scan.Frames[n+i].Raw, raw) {
+			return errRestartInventory
+		}
 	}
 	// Compare the old bytes separately from the appended report.
 	scan.Frames = scan.Frames[:n-1]

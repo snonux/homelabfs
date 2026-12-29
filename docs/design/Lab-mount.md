@@ -72,10 +72,24 @@ that yet; `TestLabRestartThreeVMs` does it by its own code.
 ([restart driver](../spec/Replication-protocol-W1-config.md#restart-driver-355)). C proves
 by its new boot ID that the old daemon is gone, and sends A a report of its journal. A
 compares it with its own memory: every frame of every write must be the same and
-published, and there must be as many syncs as A completed. A never sees the bytes of
-those, so C checks its own before it reports. Only then does A take the new launch of C,
+published, but for one that C left open, and there must be as many syncs as A completed.
+A never sees the bytes of those, so C checks its own before it reports. Only then does A take the new launch of C,
 once. A passes calls on after C has asked A for something: before that C would refuse
 one, which would end the session. C does not touch the root's mode again.
+
+**What C left open.** One change or one sync can be under way when C stops. It ends before
+C serves again, on the same connection:
+
+| C's disk has of the change | Then |
+| --- | --- |
+| its content only | It never happened. C's new launch writes that down behind its report, a DECLINE |
+| also C's decision for it | It happened. A selects it, if it had not, and C's new launch writes the result |
+| also the result | It happened. A publishes it, if it had not |
+
+A gets the last frames of C's journal with the report, as it may lack them, and takes them
+only if they are the ones that the report names. C's new launch never decides for a change.
+A sync that was open is dropped, since nobody was told that it ended. The client sends its
+call again, as after the restart of any NFS server. If one of these steps fails, C stays out.
 
 **The operator.**
 
@@ -98,8 +112,8 @@ again for 60 s.
 - A start that passes these checks and then fails for another reason, such as a full disk,
   a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
-- C that stopped in the middle of a change or a sync stays out: A refuses an open write
-  and a sync that it did not complete. C's log says why the restart driver stopped, and
+- C that stopped before its disk had the first frame of a change stays out, also if that
+  frame is there only in part. C's log says why the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops

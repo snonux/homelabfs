@@ -53,6 +53,9 @@ func (m *Machine) Choose(ctx context.Context, c Choice) error {
 		return err
 	}
 	s.phase, s.choice, s.selRaw, s.evidence = selected, c, raw, e
+	if s.silent {
+		return nil
+	}
 	if err := m.config.Network.Selected(ctx, s.request.Launch, raw); err != nil {
 		return fmt.Errorf("%s: send selected: %w", errPrefix, err)
 	}
@@ -74,7 +77,7 @@ func (m *Machine) choiceOutcome(s *outstanding, ref record.NormalRef) (uint8, er
 		return 0, reject(fsapi.Invalid, "choice bytes do not decode")
 	}
 	choice, ok := r.Payload.(record.OriginChoice)
-	if !ok || choice.Grant != s.grant || choice.Slot != s.stage.Slot || ref.Creator != s.request.Launch {
+	if !ok || choice.Grant != s.grant || choice.Slot != s.stage.Slot || !s.adopted.Chooses(s.stage.Slot, s.stage.OriginLaunch, ref.Creator, choice.Choice) {
 		return 0, reject(fsapi.Invalid, "choice not made by the origin for the outstanding grant")
 	}
 	return choice.Choice, nil

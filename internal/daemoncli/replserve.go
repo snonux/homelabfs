@@ -94,6 +94,8 @@ type serveOptions struct {
 	// snapshotCheckpoints changes the producer of all_origin_snapshot_checkpoints.
 	// Only tests set it.
 	snapshotCheckpoints func(*normalnode.CheckpointOptions)
+	// wrapJournals puts something between the roles and their journals. Only tests set it.
+	wrapJournals func(normalnode.Journals) normalnode.Journals
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
 }
@@ -321,6 +323,9 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 	}
 	if err == nil && (c.AllOriginRetention || opts.restartPort != 0 && c.AllOriginPromises) {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
+	}
+	if err == nil && opts.wrapJournals != nil {
+		s.roles.Journals = opts.wrapJournals(s.roles.Journals)
 	}
 	if err == nil {
 		s.emergency, err = installEmergencyControl(ctx, c)

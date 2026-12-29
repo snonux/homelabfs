@@ -221,9 +221,18 @@ type replicaPlan struct {
 	saved    bool // stays true after consumption, including on a failed step
 }
 
+// declines is how many writes the first restart may end without effect: the one that a lab
+// mount's C left open.
+func (p *replicaPlan) declines() int {
+	if c := p.node.Client(); c != nil && c.restarts {
+		return 1
+	}
+	return 0
+}
+
 func (p *replicaPlan) save(ctx context.Context, plan recovery.InstallPlan) error {
 	p.pending, p.consumed = nil, nil
-	if plan.Reports.Count != 1 || plan.Seals != 1 || plan.Resend != 0 || plan.Declines != 0 {
+	if plan.Reports.Count != 1 || plan.Seals != 1 || plan.Resend != 0 || plan.Declines > p.declines() {
 		return ErrNotReady
 	}
 	if err := p.installPlan(ctx, plan, p.saved); err != nil {

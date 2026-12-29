@@ -106,8 +106,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		return slices.Contains([]string{"Exclusive", "serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
 	}), map[string][]string{
 		"first seal and reply only: verify the shared lock and gate, then read and install inside Sequence": {
-			"published_seal.go closure.retainedReport: machine.Between",
-			"published_seal.go closure.retainedReport: machine.Quiescent",
+			"published_seal.go closure.retainedReport: machine.LeftBy",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
 			"published_install.go RestartSeal.applyPublished: cl.serial",
@@ -125,6 +124,22 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serial_seal.go closure.serialSeal: serial.mu",
 			"serial_seal.go closure.writeFirstSeal: Ledger().Install",
 			"serial_seal.go closure.writeFirstSeal: serial.Ledger",
+		},
+		"the restarted origin of a lab mount: end its open write inside Sequence, before it is admitted": {
+			"restart_finish.go RestartSeal.Finish: machine.Quiescent",
+			"restart_finish.go RestartSeal.Finish: serial.Sequence",
+			"restart_finish.go closure.endResult: machine.Protect",
+			"restart_finish.go closure.endResult: recipient.Result",
+			"restart_finish.go closure.endWrite: machine.Choose",
+			"restart_finish.go closure.endWrite: recipient.Choose",
+			"restart_finish.go closure.endWrite: recipient.Prepare",
+			"restart_finish.go closure.finishLeft: machine.Adopt",
+			"restart_finish.go closure.finishLeft: machine.Adopted",
+			"restart_finish.go closure.finishLeft: machine.EndRevokedBarriers",
+			"restart_finish.go closure.finishLeft: machine.LeftBy",
+			"restart_finish.go closure.finishLeft: recipient.Adopt",
+			"restart_finish.go closure.step: Ledger().Install",
+			"restart_finish.go closure.step: serial.Ledger",
 		},
 		"a number, not the stream": {
 			"answers.go answer.acceptance: a.serial",
@@ -325,6 +340,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
+			"restart_finish.go closure.finishLeft: view.Adopt",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

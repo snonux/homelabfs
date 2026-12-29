@@ -106,8 +106,9 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | Path | Begun by | Right |
 | --- | --- | --- |
 | `closure.serialSeal` checks the shared lock and gate | first restart, live only with an empty ledger | yes, `Sequence` holds the sequencer right and stream lock through `firstHistory`, `writeFirstSeal`, sync and readback. A stopped gate refuses both new seals and read-only reply replay. Replay checks the tip and never calls `writeFirstSeal` |
-| `closure.publishedEvidence` and `closure.retainedReport` check quiescence, publication and retained frames of C and optionally B | first C report after serial writes, test caller only | `serialSeal` holds the same sequencer right and stream lock through the check and seal. Only a fully published history fits |
+| `closure.publishedEvidence` and `closure.retainedReport` check what is open, publication and retained frames of C and optionally B | first C report after serial writes, by tests and by a [lab mount](../../design/Lab-mount.md#node-c-comes-back) | `serialSeal` holds the same sequencer right and stream lock through the check and seal. Only a fully published history fits, but for one write or sync of the lab mount's C |
 | `RestartSeal.applyPublished` verifies the published seal | A after C reads its report back, test caller only | Authority lease and `Sequence` through repeat verification, coverage and authorizer update. Only the in-process session path then updates the endpoint and lifts the latch under that lease |
+| `closure.finishLeft`, `endWrite`, `endResult` and `step`, and `RestartSeal.Finish`: they adopt the write that the lab mount's C left open, accept its frames and those of C's new launch, select and publish | A, on the connection of the restart, before C's new launch is admitted | `Sequence`, the first four inside that of `applyPublished`, `Finish` in one of its own that checks the latch and the closure again. After a stop nothing of it happens, and C stays out |
 | `RestartSeal.install` verifies the tip and seeds coverage of C | continuous A with the empty first seal and C’s synced report | `Sequence` holds the same gate through readback, `SeedCoverage` and the authorizer update. The transport pin and latch release follow outside the stream lock |
 | `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none |
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
@@ -170,6 +171,7 @@ Everything that reads A's committed view or its published history, and what beco
 | Path | Shows it to | After a stop |
 | --- | --- | --- |
 | `closure.publishedEvidence` and `closure.retainedReport` compare each origin's last result with `machine.Coverage` | only A, inside the seal check | `Sequence` holds the sequencer gate |
+| `closure.finishLeft` gives the view the successor that ends the open slot (`view.Adopt`) | nobody: only what the slot's evidence is checked against changes | `Sequence` holds the sequencer gate |
 | `RestartSeal.applyPublished` constructs `recovery.Coverage` | only A, from the rechecked report | `Sequence` holds the sequencer gate |
 | `RestartSeal.install` constructs `recovery.Coverage` | only A, from the acknowledged report | `Sequence` holds the sequencer gate |
 | `closure.quiesced` reads `view.Frontiers().Visible` | the attempt of a move, as the boundary of its `I6` | refused by the sequencer gate inside `Sequence` |
