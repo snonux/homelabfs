@@ -72,6 +72,7 @@ type CatchUp struct {
 	closeErr  error
 	late      time.Duration // when a release that still runs is reported (release)
 	resync    resyncMemory  // of the replica resync, from one step to the next
+	views     viewRuns      // rebuilds of the view at one slot (replica_view.go)
 
 	// mu guards round, lost and wasUnknown. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
@@ -443,6 +444,7 @@ func (c *CatchUp) end() error {
 	r := c.round
 	c.round = nil
 	c.mu.Unlock()
+	c.views.stop() // it reads the copies; a later one finds no round
 	if r == nil {
 		return nil
 	}

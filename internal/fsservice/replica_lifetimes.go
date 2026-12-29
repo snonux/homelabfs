@@ -6,13 +6,16 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 // positions holds what the replayed history has used so far: the last
 // sequence of each stream and the journal of each daemon lifetime. Both
-// start from the cut and advance with each publication.
+// start from the cut, or from nothing, and advance with each publication.
 type positions struct {
 	ends map[record.OriginStream]uint64
+	// genesis: the history starts with slot 1, the only slot that has none before it.
+	genesis bool
 	lifetimes
 }
 
@@ -26,6 +29,19 @@ func cutPositions(m record.ClosureCheckpoint) (positions, error) {
 		pos.ends[sc.Stream] = sc.Through
 	}
 	return pos, nil
+}
+
+// genesisPositions has nothing used and no launch known but the sequencer.
+func genesisPositions(a record.NormalAuthority) positions {
+	return positions{ends: map[record.OriginStream]uint64{}, genesis: true, lifetimes: newLifetimes(a.Sequencer)}
+}
+
+// follows says that stage and certificate name the same slot before theirs.
+func (p positions) follows(g logicalview.Stage, s record.SlotSelection) bool {
+	if p.genesis && g.Slot.Serial == 1 {
+		return g.Previous == nil && s.Predecessor == nil
+	}
+	return s.Predecessor != nil && g.Previous != nil && *s.Predecessor == *g.Previous
 }
 
 // take uses one position for a frame of a publication.
@@ -58,14 +74,18 @@ type journalUse struct {
 	receipts bool
 }
 
+func newLifetimes(sequencer record.Launch) lifetimes {
+	return lifetimes{sequencer: sequencer, journals: make(map[journalUse]record.UUID), writers: make(map[record.OriginStream]record.Launch),
+		known: make(map[record.UUID][]record.Launch), ended: make(map[record.Launch]bool)}
+}
+
 // cutLifetimes takes from the cut what it proves about launches and
 // journals. A cut that contradicts the rule is refused. Its slots give the
 // order of the launches that wrote them. The other journals of a node
 // stand there in no order of time: whichever launch publishes first after
 // the cut is the present one, since all of them began before the cut.
 func cutLifetimes(m record.ClosureCheckpoint) (lifetimes, error) {
-	l := lifetimes{sequencer: m.Cut.Certificate.Creator, journals: make(map[journalUse]record.UUID), writers: make(map[record.OriginStream]record.Launch),
-		known: make(map[record.UUID][]record.Launch), ended: make(map[record.Launch]bool)}
+	l := newLifetimes(m.Cut.Certificate.Creator)
 	slots := make(map[record.OriginStream]bool)
 	for _, s := range m.Slots {
 		if !l.slot(s) {
