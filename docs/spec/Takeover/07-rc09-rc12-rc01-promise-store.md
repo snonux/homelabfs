@@ -69,10 +69,9 @@ under the owner's delegation; the owner may override.**
   attempt runs the RC02b steps and writes no `WAITING(partner-steps)` HOLD.
 - **Log full.** The hold `NEEDS_OPERATOR(step-log-full)` is in memory only,
   since its HOLD record would exceed the cap.
-- **Torn tail.** A crash inside a record write (file and directory entry
-  synced, body not) leaves a torn last record, and the log then fails closed
-  as the layout requires. RC09's crash test crashes only between records, so
-  RC13 must exercise this path.
+- **Torn tail.** A record gets its name only after its bytes are synced (T9), so a
+  crash leaves no torn one. A torn record is damage: the log fails closed as the
+  layout requires.
 - **In-memory supersession.** Supersession by another attempt on the same
   node is noticed at `Load`; a still-running attempt learns it from a
   participant's refusal of its lower promise.
@@ -549,7 +548,7 @@ the earlier launch by exclusion. It is two other rules:
 2. **The rights of a later launch count too.** One that shows up before `C4` is complete enlarges the
    [inventory](08-rc01-close-and-notes.md#per-domain-close-handshake-p6): each of its rights is closed as well, or it is given none. A close set that has only the earlier launch is not complete.
 
-This library holds neither: it gives a later launch its choice right. The check belongs to the controller's `C4` (T9). To close every
+This library holds neither: it gives a later launch its choice right. The check belongs to the controller's `C4` (T19). To close every
 authority of the node instead would let one bad sector of an old attempt stop the node for good. An unknown name, or another cluster's
 directory, refuses the **whole store**. All files stay as they are. An undamaged record of a newer version or step has an error of its own,
 `newer format`: every version keeps magic, version and the CRC32C at the end, so damage does not look like it.

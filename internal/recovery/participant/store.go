@@ -8,12 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -65,8 +62,8 @@ type stored struct {
 // or removed. From OpenStore to Close it holds the lock of its directory, so it
 // is the only writer.
 type Store struct {
+	tree
 	mu      sync.Mutex // of the steps, held over the syncs of an answer
-	root    Root
 	cluster record.UUID
 	node    record.UUID
 	lock    io.Closer // nil once closed
@@ -103,52 +100,18 @@ func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *St
 	if s.lock, err = root.LockDir(ctx, Directory); err != nil {
 		return nil, err
 	}
-	if err := errors.Join(s.newerElsewhere(ctx), s.load(ctx)); err != nil {
+	if err := errors.Join(s.newerElsewhere(ctx, directoryStem, Directory), s.load(ctx)); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
 }
 
 func newStore(root Root, cluster, node record.UUID) *Store {
-	return &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}, traces: map[record.UUID]*trace{}}
+	return &Store{tree: tree{root}, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}, traces: map[record.UUID]*trace{}}
 }
 
 // directoryStem and a number name the directory of every version of the store.
 const directoryStem = "participant-v"
-
-// newerElsewhere refuses a control root in which another version has answered
-// in a directory of its own: the keys that it answered are not known here.
-func (s *Store) newerElsewhere(ctx context.Context) error {
-	names, err := s.names(ctx)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		version, ok := strings.CutPrefix(name, directoryStem)
-		if _, err := strconv.ParseUint(version, 10, 64); ok && err == nil && name != Directory {
-			return fmt.Errorf("%w: directory %s", ErrNewer, name)
-		}
-	}
-	return nil
-}
-
-// namer lists names only. The control root of a daemon that runs has its admin socket in it,
-// and a listing with what each name is refuses a socket (vfs.Discovery).
-type namer interface {
-	Names(ctx context.Context, dir string) ([]string, error)
-}
-
-func (s *Store) names(ctx context.Context) ([]string, error) {
-	if r, ok := s.root.(namer); ok {
-		return r.Names(ctx, ".")
-	}
-	entries, err := s.list(ctx, ".")
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name)
-	}
-	return names, err
-}
 
 func (s *Store) load(ctx context.Context) error {
 	clusters, err := s.dirs(ctx, Directory)
@@ -194,46 +157,6 @@ func (s *Store) dir() string { return Directory + "/" + s.cluster.String() }
 
 func fileName(step uint16) string { return fmt.Sprintf("s%05d%s", step, suffix) }
 
-// dirs lists a level whose every entry must be a directory named by a UUID.
-func (s *Store) dirs(ctx context.Context, dir string) ([]record.UUID, error) {
-	entries, err := s.list(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	var out []record.UUID
-	for _, e := range entries {
-		u, err := fsapi.ParseUUID(e.Name)
-		if err != nil || !u.Valid() || u.String() != e.Name || !e.Info.Mode.IsDir() {
-			return nil, corrupt("unexpected entry " + dir + "/" + e.Name)
-		}
-		out = append(out, u)
-	}
-	return out, nil
-}
-
-// list syncs a directory and returns its entries.
-func (s *Store) list(ctx context.Context, dir string) ([]vfs.Entry, error) {
-	d, err := s.root.OpenDir(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = d.Close() }()
-	if err := s.root.SyncDir(ctx, dir); err != nil {
-		return nil, err
-	}
-	var out []vfs.Entry
-	for {
-		page, err := d.ReadDir(ctx, vfs.MaxReadDir)
-		out = append(out, page...)
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-}
-
 func (s *Store) loadAttempt(ctx context.Context, attempt record.UUID) error {
 	dir := s.dir() + "/" + attempt.String()
 	entries, err := s.list(ctx, dir)
@@ -250,7 +173,7 @@ func (s *Store) loadAttempt(ctx context.Context, attempt record.UUID) error {
 			continue // never renamed, so never given
 		}
 		k := transition.Key{Attempt: attempt, Code: step, Instance: s.node}
-		raw, damage, err := s.read(ctx, dir+"/"+name, e.Info)
+		raw, damage, err := s.read(ctx, dir+"/"+name, e.Info, maxRecordBytes)
 		if err != nil {
 			return err
 		}
@@ -283,27 +206,6 @@ func (s *Store) verify(k transition.Key, raw []byte) error {
 		return corrupt("foreign answer")
 	}
 	return nil
-}
-
-// read syncs a file and returns its bytes. damage says that this file cannot be
-// read; err, that nothing can be said about the disk or the caller gave up.
-func (s *Store) read(ctx context.Context, name string, info vfs.Info) (b []byte, damage, err error) {
-	if !info.Mode.IsRegular() || info.Size <= 0 || info.Size > maxRecordBytes {
-		return nil, corrupt("type or size"), nil
-	}
-	f, err := s.root.Open(ctx, name, os.O_RDONLY, 0)
-	if err != nil {
-		return nil, err, ctx.Err()
-	}
-	defer func() { _ = f.Close() }()
-	if err := f.Sync(ctx); err != nil {
-		return nil, nil, fmt.Errorf("sync %s: %w", name, err)
-	}
-	b = make([]byte, info.Size)
-	if n, err := f.ReadAt(ctx, b, 0); n != len(b) {
-		return nil, errors.Join(corrupt("short read"), err), ctx.Err()
-	}
-	return b, nil, nil
 }
 
 func (s *Store) get(k transition.Key) (stored, bool) {
@@ -397,7 +299,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	if err := s.writableLocked(); err != nil {
 		return nil, err
 	}
-	if err := s.ensureDirs(ctx, a.Key.Attempt.String()); err != nil {
+	if err := s.ensureDirs(ctx, Directory, s.dir(), s.dir()+"/"+a.Key.Attempt.String()); err != nil {
 		return nil, fmt.Errorf("%w: %w", errNotStored, err)
 	}
 	name := s.dir() + "/" + a.Key.Attempt.String() + "/" + fileName(a.Key.Code)
@@ -427,20 +329,4 @@ func (s *Store) fails(why error) {
 	s.shown.Lock()
 	defer s.shown.Unlock()
 	s.failed = why
-}
-
-// ensureDirs creates each level and syncs its parent, also of a level that
-// exists: an earlier process may have ended between the two.
-func (s *Store) ensureDirs(ctx context.Context, attempt string) error {
-	parent := "."
-	for _, dir := range []string{Directory, s.dir(), s.dir() + "/" + attempt} {
-		if err := s.root.Mkdir(ctx, dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		if err := s.root.SyncDir(ctx, parent); err != nil {
-			return err
-		}
-		parent = dir
-	}
-	return nil
 }

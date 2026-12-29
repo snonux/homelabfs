@@ -151,6 +151,16 @@ type ClosureAllocator interface {
 
 var _ ClosureAllocator = (*Client)(nil)
 
+// AttemptKey and ReservationKey are the names under which the evidence of D2 is found again.
+func AttemptKey(cluster, attempt fsapi.UUID) string {
+	return keyPrefix(cluster) + "transitions/" + attempt.String()
+}
+
+// ReservationKey: see AttemptKey.
+func ReservationKey(cluster, volume fsapi.UUID) string {
+	return keyPrefix(cluster) + "reservations/" + volume.String()
+}
+
 func (c *Client) attemptKey(a fsapi.UUID) string { return c.prefix + "transitions/" + a.String() }
 func (c *Client) reservationKey(v fsapi.UUID) string {
 	return c.prefix + "reservations/" + v.String()

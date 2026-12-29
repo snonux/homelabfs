@@ -256,15 +256,17 @@ func TestReviewT3ShowsAPlanHoldsUpAnInstallAndTheFrames(t *testing.T) {
 	<-frames
 }
 
-// Finding 5. The journals of another install count for the authority that the plan is about.
-func TestReviewT3ShowsJournalsOfAnotherInstallCount(t *testing.T) {
+// Finding 5, cured in T9. The journals of another install do not count for the authority that the plan is about.
+func TestReviewT3JournalsOfAnotherInstallAreUnknown(t *testing.T) {
 	w := newReleaseWorld(t, 9951)
 	c := w.lifetime(90)
 	old := w.authority
 	old.ManifestVersion += 7 // what the plan saw installed before the round of the next one began
-	_, unknown := c.planStreams(t.Context(), old)
-	if unknown != nil {
-		t.Fatalf("finding 5 is cured, turn this test: %v", unknown)
+	if out, unknown := c.planStreams(t.Context(), w.authority); unknown != nil || len(out) == 0 {
+		t.Fatalf("the installed one: %d streams, %v", len(out), unknown)
+	}
+	if out, unknown := c.planStreams(t.Context(), old); !errors.Is(unknown, errOtherRound) || len(out) != 0 {
+		t.Fatalf("%d streams, %v", len(out), unknown)
 	}
 }
 
@@ -426,9 +428,9 @@ func TestReviewT3ThePlanBlocksWhatD1Refuses(t *testing.T) {
 	}
 }
 
-// Second part, finding 11. The value of a look comes before the look counts as over, so the next plan, or the
-// Verify behind a Perform of D1, can find an "earlier look that still waits" at a healthy disk.
-func TestReviewT3ShowsAHealthyDiskThatHangs(t *testing.T) {
+// Second part, finding 11, cured. A look counts as over before its value comes, or the next plan, or the
+// Verify behind a Perform of D1, could find an "earlier look that still waits" at a healthy disk.
+func TestReviewT3AHealthyDiskNeverHangs(t *testing.T) {
 	n := &Node{takeover: &takeoverStart{}}
 	f := planGood(t)
 	wrong := 0
@@ -437,8 +439,7 @@ func TestReviewT3ShowsAHealthyDiskThatHangs(t *testing.T) {
 			wrong++
 		}
 	}
-	t.Log(wrong, "of 20000 looks said that the disk hangs")
-	if wrong == 0 {
-		t.Fatal("finding 11 is cured, turn this test")
+	if wrong != 0 {
+		t.Fatal(wrong, "of 20000 looks said that the disk hangs")
 	}
 }

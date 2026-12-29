@@ -15,28 +15,29 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
-// The names of what blocks (docs/spec/Takeover/15-the-status-of-a-takeover.md).
+// The names of what blocks; those that the controller of an attempt gives too are its own (docs/spec/Takeover/15-the-status-of-a-takeover.md).
 const (
 	BlockNotNamed     = "NOT_NAMED"
-	BlockVolume       = "OTHER_VOLUME"
-	BlockAuthority    = "OTHER_AUTHORITY"
-	BlockLostNode     = "LOST_NODE_NOT_A"
-	BlockOnA          = "COMMAND_ON_A"
-	BlockNotInS       = "NODE_NOT_IN_S"
-	BlockCopies       = "NOT_THREE_COPIES"
-	BlockVolumes      = "MORE_THAN_ONE_VOLUME"
+	BlockVolume       = takeover.BlockVolume
+	BlockAuthority    = takeover.BlockAuthority
+	BlockLostNode     = takeover.BlockLostNode
+	BlockOnA          = takeover.BlockOnA
+	BlockNotInS       = takeover.BlockNotInS
+	BlockCopies       = takeover.BlockCopies
+	BlockVolumes      = takeover.BlockVolumes
 	BlockNotInstalled = "NOT_INSTALLED"
 	BlockStopped      = "STOPPED_HERE"
-	BlockEmergency    = "EMERGENCY"
+	BlockEmergency    = takeover.BlockEmergency
 	BlockLoss         = "LOSS_HOLD"
-	BlockOwnLaunch    = "OWN_LAUNCH_OVER"
-	BlockOtherLaunch  = "OTHER_LAUNCH_OVER"
-	BlockPartner      = "WAITING(partner-unavailable)"
-	BlockDiskHangs    = "DISK_HANGS"
-	BlockDiscovery    = "WAITING(discovery)"
+	BlockOwnLaunch    = takeover.BlockOwnLaunch
+	BlockOtherLaunch  = takeover.BlockOtherLaunch
+	BlockPartner      = takeover.BlockPartner
+	BlockDiskHangs    = takeover.BlockDiskHangs
+	BlockDiscovery    = takeover.BlockDiscovery
 	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockTransaction  = "TRANSACTION"
 	BlockSnapshots    = "SNAPSHOT_HOLDER"
@@ -44,23 +45,23 @@ const (
 	BlockSlots        = "TOO_MANY_SLOTS"
 	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
 
-	BlockEtcdAnswer   = "ETCD_NO_ANSWER"
-	BlockEtcdDenied   = "ETCD_DENIED"
-	BlockEtcdRead     = "ETCD_UNREADABLE"
-	BlockEtcdChanged  = "POLICY_CHANGED_MEANWHILE"
-	BlockNoPolicy     = "NO_POLICY"
-	BlockPolicyVolume = "VOLUME_NOT_IN_POLICY"
-	BlockGeneration   = "OTHER_RECOVERY_GENERATION"
-	BlockSet          = "SET_CHANGED"
-	BlockRegistry     = "OTHER_REGISTRY_REVISION"
-	BlockNoGrant      = "NO_GRANT"
-	BlockNoActivation = "NO_ACTIVATION"
-	BlockNotFirst     = "AUTHORITY_NOT_FIRST"
-	BlockGrant        = "OTHER_GRANT"
-	BlockActivation   = "OTHER_ACTIVATION"
-	BlockTwoWrites    = "GRANT_WITHOUT_ITS_ACTIVATION"
-	BlockEpoch        = "EPOCH_NOT_ABOVE"
-	BlockAttempt      = "ATTEMPT_LIVE"
+	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
+	BlockEtcdDenied   = takeover.BlockEtcdDenied
+	BlockEtcdRead     = takeover.BlockEtcdRead
+	BlockEtcdChanged  = takeover.BlockEtcdChanged
+	BlockNoPolicy     = takeover.BlockNoPolicy
+	BlockPolicyVolume = takeover.BlockPolicyVolume
+	BlockGeneration   = takeover.BlockGeneration
+	BlockSet          = takeover.BlockSet
+	BlockRegistry     = takeover.BlockRegistry
+	BlockNoGrant      = takeover.BlockNoGrant
+	BlockNoActivation = takeover.BlockNoActivation
+	BlockNotFirst     = takeover.BlockNotFirst
+	BlockGrant        = takeover.BlockGrant
+	BlockActivation   = takeover.BlockActivation
+	BlockTwoWrites    = takeover.BlockTwoWrites
+	BlockEpoch        = takeover.BlockEpoch
+	BlockAttempt      = takeover.BlockAttempt
 )
 
 // planLines collects lines. Never nil, so that the JSON has an empty list.
@@ -120,10 +121,10 @@ func (f planFacts) nodeBlocks(l *planLines) {
 		l.add(BlockLoss, "follow the loss record; a takeover does not go on from an authority that it retired", "a loss record retired the authority")
 	}
 	if f.snapshots {
-		l.add(BlockSnapshots, "end the snapshots and run without the snapshot barrier", "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
+		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
 	}
 	if f.o.FrontEnd {
-		l.add(BlockFrontEnd, "unmount and stop the FUSE or NFS front end of the volume", "this node serves a mounted front end, and nothing closes one in a takeover yet")
+		l.add(BlockFrontEnd, "unmount the volume. A front end that is part of the daemon goes only with a restart, and then there is no way today. "+takeover.RestartCost, "this node serves a mounted front end, and nothing closes one in a takeover yet")
 	}
 }
 
@@ -276,6 +277,6 @@ func (f planFacts) namelessBlock(l *planLines) {
 	case c == nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
 	case c.nameless != f.nameless:
-		l.add(BlockNamelessEnd, "set the key of this node as the old authority had it, and restart it", "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
+		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
 	}
 }

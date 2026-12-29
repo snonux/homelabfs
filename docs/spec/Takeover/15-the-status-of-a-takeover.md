@@ -144,5 +144,4 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 
 - 4, before the key is set on a volume in use: a plan holds the lock of the catch-up round while it reads the checkpoint. An install at that moment waits, and the frames of the peers behind it.
 - 9, before T7: any checkpoint that can be used counts as cover for a trimmed stream, also if its cut does not reach the first frame left.
-- 5, before T9: after an install during the plan, the journals of the new round count for the old authority.
-- Before T9: measure the memory. A plan holds a whole baseline beside that of the producer, on a node with 2 GiB.
+- In [9c](13-building-the-messages.md#the-slices-of-t9): measure the memory. A plan holds a whole baseline beside that of the producer, on a node with 2 GiB.

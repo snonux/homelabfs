@@ -425,9 +425,15 @@ func TestStoreSuccessorOfAnotherAttempt(t *testing.T) {
 func TestStoreSuccessorBound(t *testing.T) {
 	b := newBeside(t)
 	for i := range uint64(maxSuccessorFiles) {
+		if err := b.process().Room(); err != nil {
+			t.Fatalf("with %d files: %v", i, err)
+		}
 		b.store(nextPair(b.old, 2+i))
 	}
 	before := b.entries()
+	if err := b.process().Room(); !errors.Is(err, ErrSuccessorRoom) {
+		t.Fatalf("room beside %d files: %v", maxSuccessorFiles, err)
+	}
 	if err := b.process().Store(nextPair(b.old, 99), b.preds()); !errors.Is(err, ErrSuccessorRoom) {
 		t.Fatalf("one more: %v", err)
 	}
