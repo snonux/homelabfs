@@ -684,3 +684,62 @@ func TestAskRecordBytes(t *testing.T) {
 		}
 	}
 }
+
+// Damage names the one directory that a person moves away. While it is there neither Reconcile nor Reopen takes the log;
+// after that only Reopen does, and it forgets that attempt alone, also what of it never got to the disk.
+func TestAskStoreReopenForgetsWhatWasMoved(t *testing.T) {
+	ctx := t.Context()
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openAsks(t, disk, controller)
+	if err := s.Found(ctx, id(8), foundHere(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range askLife(t)[:3] {
+		if err := call(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := s.attemptDir(id(9))
+	if err := disk.Simulator.Unlink(ctx, dir+"/"+askName(2)); err != nil {
+		t.Fatal(err)
+	}
+	disk.set(func(int, string, string) error { return errors.New("no space") })
+	if err := s.Sync(ctx, key(9, StepGate, nodeC), AskNote{Action: AskExclude}); err == nil {
+		t.Fatal("it was written")
+	}
+	disk.set(nil)
+	bad := new(Damaged)
+	for _, read := range []func(context.Context) error{s.Reconcile, s.Reopen} {
+		if err := read(ctx); !errors.As(err, &bad) || bad.Path != dir || !errors.Is(err, ErrCorrupt) {
+			t.Fatal(err)
+		}
+	}
+	if err := disk.Simulator.Rename(ctx, dir, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reconcile(ctx); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("a record is gone, and nobody said so: %v", err)
+	}
+	if err := s.Reopen(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.Attempts(); err != nil || len(all) != 1 || all[0].Attempt != id(8) {
+		t.Fatalf("%+v, %v", all, err)
+	}
+	_ = s.Close()
+	if all, err := openAsks(t, disk, controller).Attempts(); err != nil || len(all) != 1 {
+		t.Fatalf("%+v, %v", all, err)
+	}
+}
+
+// A file or a directory that is no attempt is named itself.
+func TestAskStoreNamesWhatDoesNotBelongThere(t *testing.T) {
+	for _, name := range []string{AskDirectory + "/" + cluster.String() + "/notes", AskDirectory + "/" + id(77).String() + "/x"} {
+		disk := newDisk(t, 1, vfs.Lose)
+		plant(t, disk.Simulator, name, []byte("x"))
+		_, err := OpenAskStore(t.Context(), disk, cluster, controller)
+		if bad := new(Damaged); !errors.As(err, &bad) || !strings.HasPrefix(name, bad.Path) || bad.Path == AskDirectory {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

@@ -43,7 +43,7 @@ func (a *Attempt) ask(ctx context.Context, r transition.Request) (transition.Out
 	case errors.Is(err, participant.ErrAskerStopped): // may be a deadline too, but not that of the round
 		return transition.Outcome{}, err
 	case err != nil && ctx.Err() == nil && round.Err() != nil && errors.Is(err, round.Err()):
-		return transition.Outcome{Hold: transition.Waiting, Reason: "no-answer:" + key.Instance.String()}, nil
+		return transition.Outcome{Hold: transition.Waiting, Reason: noAnswerOf + key.Instance.String()}, nil
 	case err != nil:
 		return transition.Outcome{}, err
 	}

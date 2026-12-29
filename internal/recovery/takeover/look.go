@@ -25,6 +25,8 @@ type Command struct {
 	Supersedes []record.UUID
 	// NodesGone are the nodes of which the operator says that no controller runs there any more.
 	NodesGone []record.UUID
+	// OnB: the operator wants the controller at the node of B, though C is the better place.
+	OnB bool
 }
 
 // Facts is what one node says of itself, of one look. What it does not know it has to name as a
@@ -77,6 +79,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	}
 	s.launches = [2]record.Launch{here.By, there.By}
 	l.launches(&s, here, there)
+	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		l.node(cmd, f)
 	}
@@ -145,6 +148,16 @@ func (l *lines) launches(s *seen, here, there Facts) {
 	default:
 		l.add(BlockOtherLaunch, over, "node %s runs as launch %s, but the authority names %s as B", there.By.Node, there.By.Incarnation, b.Incarnation)
 	}
+}
+
+// preferC refuses a command at B unless the operator asks for it. An attempt whose controller is there can only be
+// replaced there, so the way stays open.
+func (l *lines) preferC(cmd Command, a record.NormalAuthority, self, other record.UUID) {
+	if a.OwnerPartner.Node != self || cmd.OnB {
+		return
+	}
+	l.add(BlockOnB, "give it on node "+other.String()+", which is C: if the daemon with the controller ends there, a later command can still go on, and at B none can, at no node. Only if the attempt that you name was begun here, or C cannot do it, say so (--on-b)",
+		"this node is B, and a controller here ends the takeover for good if its daemon ends")
 }
 
 // node is what the facts of one node alone say.

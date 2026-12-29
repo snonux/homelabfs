@@ -119,7 +119,7 @@ func (w *world) connect(c coord.Capability) *coord.MemoryClient {
 }
 
 func (w *world) command() Command {
-	return Command{Volume: id(volume), LostNode: id(nodeA), Authority: w.hash}
+	return Command{Volume: id(volume), LostNode: id(nodeA), Authority: w.hash, OnB: true}
 }
 
 // facts is what a node says; it has to be a copy, as the test may change it.
@@ -386,20 +386,29 @@ func newDisk(t *testing.T, seed uint64, data, names vfs.LossMode) *vfstest.Cut {
 // sit starts a controller. It is an error only if a log cannot be opened.
 func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 	w.t.Helper()
-	s := &seat{w: w, self: self, disk: disk, client: &client{MemoryClient: w.connect(coord.Controller)}, clock: &clock{}}
-	var err error
-	if s.asks, err = participant.OpenAskStore(w.t.Context(), disk, id(theCluster), self); err != nil {
-		w.t.Fatal(err)
-	}
-	attempts, err := transition.NewStore(disk, id(theCluster))
+	s, err := w.open(w.t.Context(), self, disk, disk, nil)
 	if err != nil {
 		w.t.Fatal(err)
+	}
+	return s
+}
+
+// open is sit with an error. The controller sees disk through root.
+func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut, root participant.Root, progress func(Stand)) (*seat, error) {
+	s := &seat{w: w, self: self, disk: disk, client: &client{MemoryClient: w.connect(coord.Controller)}, clock: &clock{}}
+	var err error
+	if s.asks, err = participant.OpenAskStore(ctx, root, id(theCluster), self); err != nil {
+		return nil, err
+	}
+	attempts, err := transition.NewStore(root, id(theCluster))
+	if err != nil {
+		return nil, err
 	}
 	etcd := EtcdClient(s.client)
 	if w.rights != nil {
 		etcd = w.rights(s)
 	}
-	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock,
+	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
 				s.hangs(ctx)
@@ -430,10 +439,7 @@ func (w *world) sit(self record.Launch, disk *vfstest.Cut) *seat {
 				}
 				return participant.Response{By: by, Answer: out.([]byte)}, nil
 			}}})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return s
+	return s, err
 }
 
 func (w *world) atB() *seat { return w.sit(launch(nodeB, lifeB), newDisk(w.t, 1, vfs.Lose, vfs.Lose)) }

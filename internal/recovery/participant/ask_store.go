@@ -2,9 +2,9 @@ package participant
 
 // The controller's log of its asks on the disk of its node (T9, slice 9a, task ad5;
 // docs/spec/Takeover/13-building-the-messages.md, "The log of the asks"). What is written and
-// how it is read back is here; what the log means for an attempt is in ask_log.go. A library:
-// no daemon opens one.
-
+// how it is read back is here; what the log means for an attempt is in ask_log.go. A Runner of
+// how it is read back is here; what the log means for an attempt is in ask_log.go. The daemon opens one only for
+// a takeover with the keys of a controller (internal/daemoncli/takeovercontrol.go).
 import (
 	"context"
 	"crypto/sha256"
@@ -98,6 +98,8 @@ func (s *AskStore) Close() error {
 
 func (s *AskStore) dir() string { return AskDirectory + "/" + s.cluster.String() }
 
+func (s *AskStore) attemptDir(id record.UUID) string { return s.dir() + "/" + id.String() }
+
 func askName(ordinal uint64) string { return fmt.Sprintf("a%020d%s", ordinal, askSuffix) }
 
 func (s *AskStore) load(ctx context.Context) (map[record.UUID]*askAttempt, error) {
@@ -111,7 +113,7 @@ func (s *AskStore) load(ctx context.Context) (map[record.UUID]*askAttempt, error
 	out := map[record.UUID]*askAttempt{}
 	for _, c := range clusters {
 		if c != s.cluster {
-			return nil, corrupt("asks of cluster " + c.String())
+			return nil, &Damaged{AskDirectory + "/" + c.String(), corrupt("asks of another cluster")}
 		}
 		ids, err := s.dirs(ctx, s.dir())
 		if err != nil {
@@ -119,7 +121,9 @@ func (s *AskStore) load(ctx context.Context) (map[record.UUID]*askAttempt, error
 		}
 		for _, id := range ids {
 			a, err := s.loadAttempt(ctx, id)
-			if err != nil {
+			if errors.Is(err, ErrCorrupt) {
+				return nil, &Damaged{s.attemptDir(id), err}
+			} else if err != nil {
 				return nil, fmt.Errorf("asks of attempt %v: %w", id, err)
 			}
 			if len(a.hashes) > 0 { // else its first record was never whole
@@ -133,7 +137,7 @@ func (s *AskStore) load(ctx context.Context) (map[record.UUID]*askAttempt, error
 // loadAttempt reads the records in their order. A row with a hole is damage. One that lost its
 // end, as an older copy that was put back, cannot be told from a whole one.
 func (s *AskStore) loadAttempt(ctx context.Context, id record.UUID) (*askAttempt, error) {
-	dir := s.dir() + "/" + id.String()
+	dir := s.attemptDir(id)
 	entries, err := s.list(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -228,7 +232,7 @@ func (s *AskStore) append(ctx context.Context, r askRecord) error {
 }
 
 func (s *AskStore) write(ctx context.Context, a *askAttempt, r askRecord, raw []byte) error {
-	dir := s.dir() + "/" + r.Attempt.String()
+	dir := s.attemptDir(r.Attempt)
 	name := dir + "/" + askName(r.Ordinal)
 	err := s.ensureDirs(ctx, AskDirectory, s.dir(), dir)
 	if err == nil {
@@ -255,13 +259,23 @@ func (s *AskStore) write(ctx context.Context, a *askAttempt, r askRecord, raw []
 //
 // A process that ends before that loses what only the failed record said. Its attempt goes no
 // further then, and a lost registry revision costs one more round of asks, no safety.
-func (s *AskStore) Reconcile(ctx context.Context) error {
+func (s *AskStore) Reconcile(ctx context.Context) error { return s.reconcile(ctx, nil) }
+
+// Reopen is Reconcile for a command of a person, who may have moved a damaged attempt out of the control root:
+// one whose directory is gone is forgotten, with all that only this process knew of it, as a new start of the
+// daemon would forget it. Every other attempt has to be there in full.
+func (s *AskStore) Reopen(ctx context.Context) error { return s.reconcile(ctx, s.forgetMoved) }
+
+func (s *AskStore) reconcile(ctx context.Context, first func(context.Context) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lock == nil {
 		return errClosed
 	}
 	found, err := s.load(ctx)
+	if err == nil && first != nil {
+		err = first(ctx)
+	}
 	if err == nil {
 		err = s.compare(found)
 	}
@@ -292,6 +306,23 @@ func (s *AskStore) Reconcile(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// forgetMoved forgets each attempt that was on the disk and has no directory there any more.
+func (s *AskStore) forgetMoved(ctx context.Context) error {
+	for _, id := range s.order() {
+		if _, err := s.root.Stat(ctx, s.attemptDir(id)); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		delete(s.attempts, id)
+		if s.pending != nil && s.pending.Attempt == id {
+			s.pending = nil
+		}
+		s.late = slices.DeleteFunc(s.late, func(r askRecord) bool { return r.Attempt == id })
+	}
+	return nil
 }
 
 // reply adds what a node said. The caller holds s.mu. The end of ctx never stops it, and a registry revision
@@ -340,7 +371,7 @@ func (s *AskStore) compare(found map[record.UUID]*askAttempt) error {
 			had = append(slices.Clone(had), sha256.Sum256(raw))
 		}
 		if !slices.Equal(had, has) {
-			return corrupt(fmt.Sprintf("the disk has %d records of attempt %v, and other ones than the %d that were synced", len(has), id, len(had)))
+			return &Damaged{s.attemptDir(id), corrupt(fmt.Sprintf("the disk has %d records of attempt %v, and other ones than the %d that were synced", len(has), id, len(had)))}
 		}
 	}
 	return nil

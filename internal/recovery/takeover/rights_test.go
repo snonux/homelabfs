@@ -231,3 +231,43 @@ func TestTwoCommandsBeginAtOnce(t *testing.T) {
 }
 
 var _ participant.Attempts = (*Rights)(nil)
+
+// Replace is for a command over an attempt that has a client: only a new one with the rights takes its place, and none while
+// the attempt is at work.
+func TestAClientIsReplacedOnlyByOneWithRights(t *testing.T) {
+	w := newWorld(t)
+	l := w.withRights()
+	old := l.begin(t)
+	l.as = coord.Daemon
+	if _, err := l.Replace(t.Context(), id(volume)); !slices.Equal(names(err), []string{BlockEtcdDenied}) {
+		t.Fatal(err)
+	}
+	if _, err := l.GetPolicy(t.Context()); err != nil {
+		t.Fatalf("the old client is gone: %v", err)
+	}
+	l.as = coord.Controller
+	done, err := l.use()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Replace(t.Context(), id(volume)); !errors.Is(err, ErrRuns) || len(l.opened) != 2 {
+		t.Fatal(err)
+	}
+	done()
+	end, err := l.Replace(t.Context(), id(volume))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.opened[0].GetPolicy(t.Context()); !errors.Is(err, coord.ErrUnavailable) {
+		t.Fatalf("the old client is open: %v", err)
+	}
+	if err := old(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.GetPolicy(t.Context()); err != nil {
+		t.Fatalf("the end of the old command took the new client: %v", err)
+	}
+	if err := end(); err != nil {
+		t.Fatal(err)
+	}
+}

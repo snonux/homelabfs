@@ -51,22 +51,48 @@ func NewRights(open func(context.Context) (RightsClient, error)) *Rights { retur
 // client, as an attempt outlives the command that began it. The caller calls end when the Run of
 // the attempt has ended for good, or if Start gave none; before that a second Begin is ErrRuns.
 func (r *Rights) Begin(ctx context.Context, volume record.UUID) (end func() error, err error) {
+	return r.begin(ctx, volume, false)
+}
+
+// Replace is Begin for a command over an attempt whose client is still there, and whose Run has returned. Only a new
+// client that etcd gives the rights to takes the place of the old one, which is closed then; an error leaves the old one.
+// The end of the old Begin does nothing any more.
+func (r *Rights) Replace(ctx context.Context, volume record.UUID) (end func() error, err error) {
+	return r.begin(ctx, volume, true)
+}
+
+func (r *Rights) begin(ctx context.Context, volume record.UUID, replace bool) (end func() error, err error) {
 	r.mu.Lock()
-	if r.begins || r.client != nil {
+	if r.begins || r.client != nil && !replace || r.used > 0 {
 		r.mu.Unlock()
 		return nil, ErrRuns
 	}
 	r.begins = true
 	r.mu.Unlock()
 	client, err := r.checked(ctx, volume)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.begins = false
+	unused, err := r.put(client, err)
+	if unused != nil {
+		_ = unused.Close() // nothing is under way on it
+	}
 	if err != nil {
 		return nil, err
 	}
-	r.client = client
 	return func() error { return r.end(client) }, nil
+}
+
+// put is the end of begin: client is the one of the launch now, unless somebody is at work with the old one after all.
+func (r *Rights) put(client RightsClient, err error) (unused RightsClient, _ error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.begins = false
+	switch {
+	case err != nil:
+		return nil, err
+	case r.used > 0:
+		return client, ErrRuns
+	}
+	unused, r.client = r.client, client
+	return unused, nil
 }
 
 // checked is a new client that etcd gives the rights to.

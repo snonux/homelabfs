@@ -105,6 +105,7 @@ func (a *Attempt) stop(ctx context.Context, action participant.AskAction, proble
 	if err := a.end(ctx, action, problem); err != nil {
 		return transition.Outcome{}, err
 	}
+	a.over.Detail = a.detail
 	if a.over.Superseded {
 		return transition.Outcome{Superseded: true}, nil
 	}
@@ -114,6 +115,7 @@ func (a *Attempt) stop(ctx context.Context, action participant.AskAction, proble
 // against is what the lines of a look mean for an attempt that has begun.
 func (a *Attempt) against(ctx context.Context, l lines) (transition.Outcome, error) {
 	h, reason := l.hold()
+	a.detail = l.text()
 	if h == transition.Waiting {
 		return transition.Outcome{Hold: h, Reason: reasonText(reason)}, nil
 	}
