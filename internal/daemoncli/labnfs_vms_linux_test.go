@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -32,6 +33,8 @@ type labVMs struct {
 	dir       string // this run's folder, on every VM; kept
 	starts    int    // of all daemons
 	export    func(c *Config, listen string)
+	user      string      // of the daemons and their commands; "" is root
+	prepared  func(m int) // called when VM m has its folder and node identity, or nil
 }
 
 // vm is a command of tools/cloud/vm.sh.
@@ -44,6 +47,15 @@ func (v *labVMs) vm(ctx context.Context, args ...string) *exec.Cmd {
 // on runs script on VM m, with stdin, and returns its output.
 func (v *labVMs) on(m int, stdin io.Reader, script string) []byte {
 	v.t.Helper()
+	out, err := v.try(m, stdin, script)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return out
+}
+
+// try is on for a script that may fail. The error has all that it said.
+func (v *labVMs) try(m int, stdin io.Reader, script string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(v.t.Context(), vmStep)
 	defer cancel()
 	c := v.vm(ctx, "ssh", v.names[m], script)
@@ -51,15 +63,27 @@ func (v *labVMs) on(m int, stdin io.Reader, script string) []byte {
 	c.Stdin, c.Stderr = stdin, &said
 	out, err := c.Output()
 	if err != nil {
-		v.t.Fatalf("%s: %s: %v\n%s%s", v.names[m], script, err, out, said.String())
+		return out, fmt.Errorf("%s: %s: %w\n%s%s", v.names[m], script, err, out, said.String())
 	}
-	return out
+	return out, nil
 }
 
-// put writes a private file into this run's folder on VM m.
+// put writes a private file of the daemon's user into this run's folder on VM m.
 func (v *labVMs) put(m int, name string, r io.Reader) {
 	v.t.Helper()
-	v.on(m, r, "umask 077; cat >"+v.dir+"/"+name)
+	script := "umask 077; cat >" + v.dir + "/" + name
+	if m != 3 {
+		script += v.given(v.dir + "/" + name)
+	}
+	v.on(m, r, script)
+}
+
+// given ends a script of root that made names for the daemon's user.
+func (v *labVMs) given(names string) string {
+	if v.user == "" {
+		return ""
+	}
+	return " && chown " + v.user + " " + names
 }
 
 func (v *labVMs) putFile(m int, name, local string) {
@@ -74,7 +98,16 @@ func (v *labVMs) putFile(m int, name, local string) {
 
 func (v *labVMs) homelabfs(m int, args string) []byte {
 	v.t.Helper()
-	return v.on(m, nil, v.dir+"/homelabfs "+args)
+	return v.on(m, nil, v.program()+args)
+}
+
+// program is how a shell of root on a VM starts homelabfs as the daemon's user, as this
+// very process: chroot to / only changes the user.
+func (v *labVMs) program() string {
+	if v.user == "" {
+		return v.dir + "/homelabfs "
+	}
+	return "chroot -u " + v.user + " -g " + v.user + " / " + v.dir + "/homelabfs "
 }
 
 func (v *labVMs) address(m int) string { return v.addresses[m] }
@@ -83,6 +116,14 @@ func (v *labVMs) address(m int) string { return v.addresses[m] }
 // client. tools/cloud/three-nodes.sh makes and starts them. export sets the keys
 // of the export.
 func startLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
+	t.Helper()
+	v := newLabVMs(t, export)
+	v.start()
+	return v
+}
+
+// newLabVMs is startLabVMs before anything is on the VMs.
+func newLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 	t.Helper()
 	names := strings.Fields(os.Getenv("HFS_M1_VMS"))
 	if len(names) != 4 {
@@ -97,6 +138,11 @@ func startLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 		}
 		v.addresses[m] = strings.TrimSpace(string(out))
 	}
+	return v
+}
+
+func (v *labVMs) start() {
+	v.t.Helper()
 	v.build()
 	v.on(3, nil, "mkdir -p -m 700 "+v.dir)
 	v.putFile(3, "hfs-m1-client", filepath.Join(v.bin, "hfs-m1-client"))
@@ -105,12 +151,11 @@ func startLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 		v.prepare(m)
 	}
 	e := v.configure()
-	livePolicyAt(t, e.client(coord.Operator), v.serveCluster, v.address)
-	t.Cleanup(v.clean)
+	livePolicyAt(v.t, e.client(coord.Operator), v.serveCluster, v.address)
+	v.t.Cleanup(v.clean)
 	for m := range v.configs {
 		v.launch(m)
 	}
-	return v
 }
 
 // build builds the daemon for FreeBSD and the client for this Linux.
@@ -131,12 +176,15 @@ func (v *labVMs) prepare(m int) {
 	v.t.Helper()
 	v.on(m, nil, "! pgrep -l homelabfs && zfs create "+strings.TrimPrefix(v.dir, "/")+" && chmod 700 "+v.dir+" && mkdir -m 700 "+v.dir+"/mount")
 	v.putFile(m, "homelabfs", filepath.Join(v.bin, "homelabfs"))
-	v.on(m, nil, "chmod 700 "+v.dir+"/homelabfs")
+	v.on(m, nil, "chmod 700 "+v.dir+"/homelabfs"+v.given(v.dir+" "+v.dir+"/mount"))
 	var node nodeIdentity
 	if err := json.Unmarshal(v.homelabfs(m, "node-init --control "+v.dir+"/control"), &node); err != nil {
 		v.t.Fatal(err)
 	}
 	v.configs[m] = Config{FormatVersion: 1, NodeID: node.NodeID, VolumeID: uuidN(7).String(), ControlDir: v.dir + "/control", VolumeDir: v.dir + "/volume", Mountpoint: v.dir + "/mount"}
+	if v.prepared != nil {
+		v.prepared(m)
+	}
 }
 
 // configure starts the etcd and gives each VM its configuration.
@@ -173,7 +221,7 @@ func (v *labVMs) launch(m int) {
 	v.t.Helper()
 	v.starts++
 	log := v.dir + "/log" + itoa(v.starts)
-	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec ./homelabfs replication-serve --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
+	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec "+v.program()+"replication-serve --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
 }
 
 func (v *labVMs) term(m int) {
@@ -191,7 +239,7 @@ func (v *labVMs) clean() {
 		}
 		if v.t.Failed() {
 			ctx, cancel := context.WithTimeout(context.Background(), vmStep)
-			out, err := v.vm(ctx, "ssh", v.names[m], "p=$(cat "+v.dir+"/pid) && ! ps -p $p -o args= | grep -q ^./homelabfs || { kill -TERM $p; pwait -t 60 $p; }").CombinedOutput()
+			out, err := v.vm(ctx, "ssh", v.names[m], "p=$(cat "+v.dir+"/pid) && ! ps -p $p -o args= | grep -q 'homelabfs replication-serve' || { kill -TERM $p; pwait -t 60 $p; }").CombinedOutput()
 			cancel()
 			if err != nil {
 				v.t.Logf("daemon %d on %s may still run: %v\n%s", m, v.names[m], err, out)
@@ -273,7 +321,7 @@ func (v *labVMs) form() record.NormalAuthority {
 	var from string
 	for m, node := range []string{"a", "b", "c"} {
 		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
-		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange")
+		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange"+v.given(v.dir+"/exchange"))
 		file := "exchange/" + node + ".identity"
 		v.homelabfs(m, "authority-first-identity --disposable-validation --config "+v.dir+"/config.json --output "+v.dir+"/"+file)
 		if m != 0 {
