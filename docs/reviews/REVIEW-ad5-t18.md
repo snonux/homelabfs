@@ -130,6 +130,20 @@ An independent review of 2026-12-29 at a665fc46: `C1` with `C2`, and `C4`, with 
 | 6 | Low | One closing answer with other bytes hides an exclusion that covers the launch: `C4` closes a part by the answers and waits (tested). Rule 5 says "in one way" | before T10 | count an answer only with the bytes of the promise |
 | 7 | Low (by reading) | *No last frame*, or all frames trimmed, is known at a node before `D3`, and is found at `C2`, when both nodes have promised. A selected slot that only a checkpoint has passes the look | before a command goes past `D5` | the facts say it as a block |
 
+### What was done
+
+2026-12-29; none of it was cured by 9e or 9c-2 before. A test that held the faulty behaviour was turned round.
+
+| # | What was done | Commit | Test |
+| --- | --- | --- | --- |
+| 1 | cured as proposed. Whatever else closed the floor, and a grant above the authority, stays a block. The model says what a node says | `5cf880ba` | `TestReviewAd5T19ANodeSaysItsOwnPromiseIsNoBlock`, `TestReviewAd5T19ThePromiseDoesNotBlockItsOwnAttempt`, `TestOnlyAPromiseOfAnAnsweredAttemptIsNoBlock` |
+| 2 | both cured. (a) the first record of an attempt log names the pair, and an attempt whose `D1` finds another one ends. (b) the facts have `Launches`, of the logs, the answers and the sessions of a node | `6a7b8f2b` | `TestReviewAd5T19AMovedAskLogLosesNoLaunch`, `TestReviewAd5T19ALaunchOnlyTheOtherNodeKnows`, `TestOwnFactsHaveTheLaunchesOfTheLogs`, `TestAPairOtherThanInTheAttemptLogEndsIt` |
+| 3 | cured as proposed, `WAITING(discovery)`, with A in rule 4. **Left for T10:** a launch that no log, no session and not `C3` knows is still missed | `6a7b8f2b` | `TestReviewAd5T19ALaterLaunchOfA` |
+| 4 | cured as proposed. A refusal counts as before | `2760a7d1` | `TestReviewAd5T19AReplyOfC3ClosesNoRightOfA` |
+| 5 | cured as proposed. The chain of attempts in etcd is still read at `C4` only | `831f1d6a` | `TestReviewAd5T19AnOldDamagedLogIsFoundBeforeTheStop` |
+| 6 | cured as proposed | `2760a7d1` | `TestReviewAd5T19AWrongAnswerHidesNoExclusion` |
+| 7 | the first half: no frame in the own journals is `NEEDS_OPERATOR(no-last-frame)` in facts and plan. **Left for whoever builds `Selected`:** a slot that only a checkpoint has must be *none* there | `ef7181d4` | `TestFactsWithoutAFrameOfItsOwn`, `TestPlanBlocksOfTheDisk` |
+
 ### The questions
 
 - **`C4` without a real exclusion:** by findings 3 and 4. A proof of another launch, a refused one, or a record without its proof closes nothing (tested). An attestation has no attempt in it and the verifier is not told one: that it belongs to this attempt is up to `Proofs` (T10).
