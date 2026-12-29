@@ -138,11 +138,12 @@ func (s *vmSnapshots) mount() {
 	})
 }
 
-// vmWriter writes one new file after the other in one directory. After each it says its name
-// and how long it took: from then on the file has to be there, whole. The text of a
-// file follows from its name.
+// vmWriter writes one new file after the other in one directory. It says "begin" before the
+// first. After each it says its name and how long it took: from then on the file has to be
+// there, whole. The text of a file follows from its name.
 const vmWriter = `import os, sys, time
 d, names = sys.argv[1], sys.argv[2:]
+print("begin", flush=True)
 for name in names:
     start = time.monotonic()
     fd = os.open(os.path.join(d, name), os.O_WRONLY | os.O_CREAT, 0o644)
@@ -169,6 +170,7 @@ func vmText(name string) string { return "text of " + name + "\n" }
 type vmWriting struct {
 	s     *vmSnapshots
 	names []string
+	done  int         // of names
 	lines chan string // closed at its end
 	err   error       // then
 	stop  context.CancelFunc
@@ -178,6 +180,9 @@ func (s *vmSnapshots) writing(dir string, names ...string) *vmWriting {
 	s.t.Helper()
 	w := s.client3("write.py " + dir + " " + strings.Join(names, " "))
 	w.names = names
+	if line := <-w.lines; line != "begin" { // it runs now: that it says no more later means that it waits
+		s.t.Fatalf("the writer of %v says %q", names, line)
+	}
 	return w
 }
 
@@ -212,12 +217,52 @@ func (w *vmWriting) next() {
 	if !ok {
 		w.s.t.Fatalf("the writer of %v ended: %v", w.names, w.err)
 	}
+	w.finished(line)
+}
+
+func (w *vmWriting) finished(line string) {
+	w.s.t.Helper()
 	name, took, _ := strings.Cut(line, " ")
 	if !slices.Contains(w.names, name) {
 		w.s.t.Fatalf("the writer of %v says %q", w.names, line)
 	}
 	w.s.files[name] = vmText(name)
+	w.done++
 	w.s.t.Logf("%s written in %s s", name, took)
+}
+
+// caught takes the files that were finished until now, and wants more to come.
+func (w *vmWriting) caught(when string) {
+	w.s.t.Helper()
+	for len(w.lines) > 0 {
+		w.next()
+	}
+	if w.done == len(w.names) {
+		w.s.t.Fatalf("%s the writer of %v is through: the gate did not close while it wrote", when, w.names)
+	}
+}
+
+// fails waits for the end of a writer that must not finish another file, and wants an I/O error.
+func (w *vmWriting) fails(when string) {
+	w.s.t.Helper()
+	said := ""
+	for end := time.After(vmStep); ; {
+		select {
+		case line, ok := <-w.lines:
+			if !ok {
+				if w.err == nil || !strings.Contains(said, "Input/output error") {
+					w.s.t.Fatalf("%s the writer of %v ended with %v and says %q", when, w.names, w.err, said)
+				}
+				return
+			}
+			if name, _, _ := strings.Cut(line, " "); slices.Contains(w.names, name) {
+				w.s.t.Fatalf("%s: %q", when, line)
+			}
+			said += line + "\n"
+		case <-end:
+			w.s.t.Fatalf("%s the writer of %v still waits; it says %q", when, w.names, said)
+		}
+	}
 }
 
 // reads takes what a reader has read until now: at least so many times, always the text.
@@ -422,7 +467,7 @@ func (s *vmSnapshots) receive(set *evidenceSet) {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			s.t.Fatal(err)
 		}
-		untar(s.t, dir, s.on(m, nil, "zfs holds -H "+x.Dataset+"@"+tag+" | grep -q "+tag+" && tar -C "+roleDir(s.configs[m], x.Role)+"/.zfs/snapshot/"+tag+" --exclude '*.sock' -cf - ."))
+		untar(s.t, dir, s.on(m, nil, "zfs holds -H "+x.Dataset+"@"+tag+" | cut -f2 | grep -qx "+tag+" && tar -C "+roleDir(s.configs[m], x.Role)+"/.zfs/snapshot/"+tag+" --exclude '*.sock' -cf - ."))
 		if x.Role == "control" { // the empty place of the journal's dataset
 			if err := os.Remove(filepath.Join(dir, "normal-journal")); err != nil {
 				s.t.Fatal(err)
@@ -627,15 +672,18 @@ func (s *vmSnapshots) capture() (*evidenceSet, restore.Input) {
 	for _, r := range readers {
 		<-r.lines
 	}
-	atA, atC := s.writing(s.a, "a0", "a1", "a2", "a3"), s.writing(s.c, "c0", "c1", "c2", "c3")
+	var many [2][]string // more than fit between the first and the gate
+	for i := range 7 {
+		many[0], many[1] = append(many[0], "a"+itoa(i)), append(many[1], "c"+itoa(i))
+	}
+	atA, atC := s.writing(s.a, many[0]...), s.writing(s.c, many[1]...)
 	atA.next()
 	atC.next()
-	before := maps.Clone(s.files)
 	set := s.set(0x41)
 	begin := time.Now()
 	s.started(set.id, vmDeadlines)
 	st := s.phase(set.id, "HELD")
-	t.Logf("HELD after %v, the two programs had written %d of their files", time.Since(begin).Round(time.Second/10), 2+len(atA.lines)+len(atC.lines))
+	t.Logf("HELD after %v", time.Since(begin).Round(time.Second/10))
 	during := []*vmWriting{s.writing(s.a, "during-a"), s.writing(s.c, "during-c")}
 	for _, r := range readers {
 		r.reads("before HELD", 0)
@@ -645,6 +693,11 @@ func (s *vmSnapshots) capture() (*evidenceSet, restore.Input) {
 	for _, w := range during {
 		w.quiet("before the last hold-ack")
 	}
+	// What a program was told is done until now was done before the gate closed: a change can
+	// only be done again after the release. So the set must have it.
+	atA.caught("before the last hold-ack")
+	atC.caught("before the last hold-ack")
+	before := maps.Clone(s.files)
 	for _, r := range readers {
 		r.reads("under HELD", 1)
 		r.stop()
@@ -659,9 +712,10 @@ func (s *vmSnapshots) capture() (*evidenceSet, restore.Input) {
 	for _, w := range during {
 		w.next()
 	}
-	for range 3 {
-		atA.next()
-		atC.next()
+	for _, w := range []*vmWriting{atA, atC} {
+		for w.done < len(w.names) {
+			w.next()
+		}
 	}
 	s.write(s.a, "k3")
 	s.write(s.c, "k4")
@@ -670,14 +724,17 @@ func (s *vmSnapshots) capture() (*evidenceSet, restore.Input) {
 		t.Fatalf("A has the phases %v and %d hold-acks", phases, n)
 	}
 	s.receive(set)
-	set.streams = s.streams()
+	if set.streams = s.streams(); len(set.streams) != 3 {
+		t.Fatalf("the nodes keep the streams %v of their own", set.streams)
+	}
 	in, got := s.restores(set)
 	s.checkCut(before, got)
 	return set, in
 }
 
-// checkCut looks at the files of a set: all that were done before its request, none that
-// was begun under HELD or later, and no gap in what one program wrote.
+// checkCut looks at the files of a set: all that were done before its gate closed, none that
+// was begun under HELD or later, and no gap in what one program wrote. Only the last file
+// of a program can be empty, when the gate closed between its CREATE and its WRITE.
 func (s *vmSnapshots) checkCut(before, got map[string]string) {
 	s.t.Helper()
 	for name, text := range before {
@@ -706,9 +763,9 @@ func (s *vmSnapshots) replaceSet(set *evidenceSet, in restore.Input) {
 	s.t.Helper()
 	call := s.replace(set.id, in)
 	s.refused("a release by the daemon's own user", s.release(snapUser, call), "control denied or unsupported")
-	short := call
+	short := in // the request names this inventory, so only the missing component is wrong
 	short.Inventory = short.Inventory[:len(short.Inventory)-1]
-	s.refused("a release with an inventory that lacks one component", s.release("root", short), barrier.RefuseSet)
+	s.refused("a release with an inventory that lacks one component", s.release("root", s.replace(set.id, short)), barrier.RefuseSet)
 	r := s.release("root", call)
 	if r.Error != "" || !r.BackupRelease.Result.Status.Pinned {
 		s.t.Fatalf("REPLACE: %+v", r)
@@ -718,7 +775,7 @@ func (s *vmSnapshots) replaceSet(set *evidenceSet, in restore.Input) {
 		if !slices.Equal(phases, vmCaptured) || n != 9 { // B gets the end of a set at the latest with its release
 			s.t.Fatalf("node %d has the phases %v and %d hold-acks", m, phases, n)
 		}
-		if len(releases) != 1 || releases[0].Mode != snapshot.ModeReplace || !slices.Equal(releases[0].Installed, cut.Floors) || !slices.Equal(releases[0].Released, cut.Floors) {
+		if len(cut.Floors) == 0 || len(releases) != 1 || releases[0].Mode != snapshot.ModeReplace || !slices.Equal(releases[0].Installed, cut.Floors) || !slices.Equal(releases[0].Released, cut.Floors) {
 			s.t.Fatalf("node %d has the releases %+v of the cut %+v", m, releases, cut.Floors)
 		}
 	}
@@ -739,6 +796,18 @@ func (s *vmSnapshots) faults(in restore.Input) {
 		s.write(s.c, fmt.Sprintf("after-%x", id))
 		return set
 	}
+	// ended wants the pins only where A's records have a CUT, and one end.
+	ended := func(set *evidenceSet, want ...snapshot.Phase) {
+		t.Helper()
+		phases, _, _, _ := s.phases(0, set.id)
+		var all []uint8
+		for _, p := range want {
+			all = append(all, uint8(p))
+		}
+		if st := s.phase(set.id, "ABORTED"); !slices.Equal(phases, all) || st.Pinned != slices.Contains(want, snapshot.PhaseCut) {
+			t.Fatalf("phases %v, want %v; %+v", phases, all, st)
+		}
+	}
 	pinned := func(set *evidenceSet, want bool) {
 		t.Helper()
 		if st := s.phase(set.id, "ABORTED"); st.Pinned != want || *st.Outcome != "INCOMPLETE" {
@@ -747,10 +816,13 @@ func (s *vmSnapshots) faults(in restore.Input) {
 	}
 	gate := aborted(0x42, "gate-timeout", admin.SnapshotDeadlines{GateMS: 1, CutMS: 30000, HoldMS: 120000})
 	pinned(gate, false)
+	ended(gate, snapshot.PhaseRequested, snapshot.PhaseAborted)
 	cut := aborted(0x43, "cut-timeout", admin.SnapshotDeadlines{GateMS: 30000, CutMS: 1, HoldMS: 120000})
-	t.Logf("after the cut-timeout: %+v", s.phase(cut.id, "ABORTED"))
-	if s.phase(cut.id, "ABORTED").Pinned {
+	if s.phase(cut.id, "ABORTED").Pinned { // the CUT was just in time
+		ended(cut, snapshot.PhaseRequested, snapshot.PhaseCut, snapshot.PhaseAborted)
 		s.discard(cut.id)
+	} else {
+		ended(cut, snapshot.PhaseRequested, snapshot.PhaseAborted)
 	}
 
 	held := admin.SnapshotDeadlines{GateMS: 30000, CutMS: 30000, HoldMS: 2000}
@@ -762,6 +834,7 @@ func (s *vmSnapshots) faults(in restore.Input) {
 	if st, err := s.barrier(hold.id, held); err != nil || st.Phase != "ABORTED" {
 		t.Fatalf("the same request again: %+v %v", st, err)
 	}
+	ended(hold, snapshot.PhaseRequested, snapshot.PhaseCut, snapshot.PhaseAborted) // and nothing twice
 	if _, err := s.barrier(hold.id, vmDeadlines); err == nil || !strings.Contains(err.Error(), barrier.RefuseSetReused) {
 		t.Fatalf("another request of the same set: %v", err)
 	}
@@ -785,6 +858,7 @@ func (s *vmSnapshots) faults(in restore.Input) {
 	}
 	s.write(s.a, "after-46")
 	pinned(operator, true)
+	ended(operator, snapshot.PhaseRequested, snapshot.PhaseCut, snapshot.PhaseAborted)
 	s.refused("a REPLACE of an aborted set", s.release("root", s.replace(operator.id, in)), barrier.RefuseMode)
 	pinned(operator, true)
 	s.discard(operator.id)
@@ -815,8 +889,7 @@ func (s *vmSnapshots) powerCut() {
 	if out, err := start.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	writer.quiet("after the power cut")
-	writer.stop()
+	writer.fails("after the power cut")
 	if out := string(s.on(0, nil, "zpool status -x")); !strings.Contains(out, "healthy") {
 		t.Fatalf("A's pool: %s", out)
 	}
@@ -833,9 +906,12 @@ func (s *vmSnapshots) powerCut() {
 		t.Fatalf("a hold-ack at B: %v", err)
 	}
 	for m := range 2 {
-		phases, _, _, _ := s.phases(m, set.id)
+		phases, _, n, _ := s.phases(m, set.id)
 		if !slices.Equal(phases, []uint8{uint8(snapshot.PhaseRequested), uint8(snapshot.PhaseCut)}) {
 			t.Fatalf("node %d has the phases %v of the set that A left open", m, phases)
+		}
+		if t.Logf("node %d has %d hold-acks of the open set", m, n); m == 0 && n != 3 {
+			t.Fatal("A took three and lost some of them with its power")
 		}
 	}
 	s.receive(set) // each is there and held
