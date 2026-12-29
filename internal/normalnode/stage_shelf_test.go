@@ -216,7 +216,7 @@ func TestStageDamageOutlivesTheShelf(t *testing.T) {
 	var told []error
 	tr := &catchUpTransport{report: func(_ string, _ record.UUID, err error) { told = append(told, err) }}
 	bad := errors.New("damaged")
-	one, two := receiver.StageRequest{Checkpoint: record.Hash{1}}, receiver.StageRequest{Checkpoint: record.Hash{2}}
+	one, two := receiver.StageRequest{Checkpoint: record.Hash{1}, Artifact: "a"}, receiver.StageRequest{Checkpoint: record.Hash{1}, Artifact: "b"}
 	tr.tellDamage(one, true, nil)
 	tr.tellDamage(one, false, bad)
 	tr.tellDamage(one, false, bad)
@@ -226,6 +226,7 @@ func TestStageDamageOutlivesTheShelf(t *testing.T) {
 	if len(told) != 2 {
 		t.Fatalf("one of two mended: %v", told)
 	}
+	one.Checkpoint = record.Hash{2} // CURRENT moved, and names the same artifact
 	tr.tellDamage(one, true, nil)
 	if len(told) != 3 || told[2] != nil {
 		t.Fatal(told)

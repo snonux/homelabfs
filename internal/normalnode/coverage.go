@@ -71,7 +71,7 @@ func (s *roleState) coverage(hash record.Hash, sequencer bool) (Coverage, error)
 		if err != nil {
 			return Coverage{}, err
 		}
-		shown := cl.view.Frontiers().Visible
+		shown := cl.view.Shown()
 		if cut, ok := cl.published.Newest(); ok {
 			c.Selected, c.Visible = &cut, shownCut(shown, cut)
 		}

@@ -18,7 +18,8 @@ import (
 // A StageBusy says that the holder works. The fetch then asks again, and what the holder
 // took so far counts only against a third, much longer limit. A pass of the resync must
 // not end for it: the next one may ask for a newer checkpoint, and the work would be for
-// nothing.
+// nothing. But the caller is the goroutine that also ends the round of a replaced
+// authority (CatchUp.step), so another install ends the wait.
 //
 // A fetch that ends early leaves the connection open, since delivery uses it too. What
 // still comes for it has a correlation that nobody waits for, and is dropped.
@@ -65,6 +66,7 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 	if l.header.Session != p.session || !validStageRequest(req) {
 		return nil, fmt.Errorf("%w: invalid stage request or stale session", ErrNotReady)
 	}
+	_, _, generation, _ := c.repl.installedAt()
 	for start := time.Now(); ; {
 		got, err := p.askStage(ctx, l.header, req)
 		if err != nil || !slices.ContainsFunc(got, func(c receiver.StageChunk) bool { return c.Code == receiver.StageBusy }) {
@@ -72,6 +74,9 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 		}
 		if time.Since(start) >= p.limits.busy {
 			return nil, errStageSlow
+		}
+		if _, _, now, _ := c.repl.installedAt(); now != generation {
+			return nil, errStageRole
 		}
 		select {
 		case <-time.After(p.limits.pause):
@@ -86,6 +91,7 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 var (
 	errHolderClosed = fmt.Errorf("%w: the holder closed the bulk connection", ErrNotReady)
 	errStageSilent  = fmt.Errorf("%w: the holder sends nothing of the stage chunk any more", ErrNotReady)
+	errStageRole    = fmt.Errorf("%w: another authority was installed during the stage transfer", ErrNotReady)
 	errStageSlow    = fmt.Errorf("%w: the holder takes too long for a stage chunk", ErrNotReady)
 )
 

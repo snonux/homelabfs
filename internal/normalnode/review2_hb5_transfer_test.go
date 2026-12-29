@@ -12,8 +12,8 @@ import (
 )
 
 // Second look at the transfer from files (02da98de9), my own attacks. Two tests
-// fail on that commit and each shows a finding: EndOfDamageWhenTheCheckpointMoved and
-// RoleChangeDuringABusyHolder.
+// failed on that commit and each showed a finding: EndOfDamageWhenTheCheckpointMoved and
+// RoleChangeDuringABusyHolder. Both are fixed since.
 
 // Two holders of a baseline that names claim artifacts, one taking over from the other at
 // each point of its scan, asked in turns. Both list and serve the claim artifacts.
@@ -152,9 +152,14 @@ func TestReview2RoleChangeDuringABusyHolder(t *testing.T) {
 	case err := <-done:
 		t.Log("ended:", err)
 	case <-time.After(5 * limits.silence):
-		t.Errorf("the fetch goes on under a replaced authority, for up to %v", limits.busy)
+		t.Fatalf("the fetch goes on under a replaced authority, for up to %v", limits.busy)
 	}
-	cancel() // the end of the service does end it
+	for len(h.asked) > 0 {
+		<-h.asked
+	}
+	go func() { done <- h.fetch(ctx) }()
+	<-h.asked
+	cancel() // the end of the service ends one too
 	select {
 	case err := <-done:
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, ErrNotReady) {

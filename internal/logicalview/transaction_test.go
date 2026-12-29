@@ -404,3 +404,43 @@ func TestTransactionCutSurvivesRecoveryExport(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Shown answers while a publication waits for its verifier, with the cut before it, and is
+// the visible frontier otherwise.
+func TestShownDoesNotWaitForAPublication(t *testing.T) {
+	f := newViewFixture(t)
+	var before *record.SelectedRef
+	asked := 0
+	f.config.Verifier = verifierFunc(func(_ context.Context, c logicalview.Check) error {
+		if c.Phase != logicalview.TransactionPublished {
+			return nil
+		}
+		asked++
+		if got := f.view.Shown(); (before == nil) != (got == nil) || got != nil && *got != *before {
+			return errors.New("not the cut before")
+		}
+		return nil
+	})
+	var err error
+	if f.view, err = logicalview.New(t.Context(), f.config); err != nil {
+		t.Fatal(err)
+	}
+	for serial := range uint64(2) {
+		r := prepared(t, f, byte(70+serial))
+		r.Gate()
+		p := txnPublication(f, serial+1)
+		if err := r.Publish(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.view.Shown(); got == nil || *got != p.Cut || *f.view.Frontiers().Visible != p.Cut {
+			t.Fatalf("shown %+v, not %+v", got, p.Cut)
+		}
+		before = &p.Cut
+	}
+	if asked != 2 {
+		t.Fatalf("asked %d times", asked)
+	}
+}

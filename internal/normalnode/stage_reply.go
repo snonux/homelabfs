@@ -218,7 +218,8 @@ func (t *catchUpTransport) holdPiece(ctx context.Context, req receiver.StageRequ
 		return none
 	}
 	got, err := h.piece(ctx, c.journals.backend, req, more)
-	if ctx.Err() == nil {
+	// The manifest of the checkpoint itself is in memory and says nothing about the disk.
+	if own := req.Part == receiver.PartManifest && req.Checkpoint == h.files.Checkpoint(); ctx.Err() == nil && !own {
 		t.tellDamage(req, got.Code == receiver.StageOK, err)
 	}
 	return got

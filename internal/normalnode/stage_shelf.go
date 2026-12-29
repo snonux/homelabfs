@@ -30,7 +30,8 @@ const (
 	shelfIdle = 10
 	// shelfScan is how many times longer a checkpoint is kept whose scan has not ended, 50
 	// minutes in the daemon: a replica reads all that it has before it asks again. Such a
-	// scan takes no more room than a finished one (receiver.StageFiles.Unfinished).
+	// scan takes no more room than a finished one (receiver.StageFiles.Unfinished), but a
+	// half-read baseline of the same checkpoint stays with it.
 	shelfScan = 10
 	// maxDamaged bounds what is remembered of damage: a peer may ask for any name. A
 	// failure beyond it is reported each time.
@@ -43,8 +44,9 @@ type stageShelf struct {
 	timer *time.Timer
 	idle  time.Duration // what the timer was set to last (keepShelf)
 	late  bool          // it ran out once, and only unfinished scans are left
-	// damaged is what was asked for, not held and reported (tellDamage). It outlives the
-	// checkpoints: whoever forgot it could not say that it ended.
+	// damaged is what was asked for, not held and reported (tellDamage), by the key of
+	// damagedPart. It outlives the checkpoints: whoever forgot it could not say that it
+	// ended.
 	damaged map[receiver.StageRequest]bool
 }
 
@@ -148,12 +150,21 @@ func (t *catchUpTransport) stageFor(ctx context.Context, b segment.Backend, a re
 	return h
 }
 
-// tellDamage reports once each part of a checkpoint that is not held though it should be,
-// and the end of it once all of them were served again, whatever checkpoint they are of.
-// It says nothing about parts that nobody asks for. So damage of a checkpoint that is not
-// asked for again never ends here, which is what is known of it.
+// damagedPart is req for the memory of damage. An artifact is named by its hash, so a
+// part of it is the same one under every checkpoint, and so is the manifest of the
+// predecessor for this purpose: once CURRENT moved, nobody can ask for the older one.
+func damagedPart(req receiver.StageRequest) receiver.StageRequest {
+	req.Checkpoint, req.Count = record.Hash{}, 0
+	return req
+}
+
+// tellDamage reports once each part that is not held though it should be, and the end of
+// it once all of them were served again. It says nothing about parts that nobody asks
+// for. So damage of an artifact that no newer checkpoint names never ends here, which is
+// what is known of it.
 func (t *catchUpTransport) tellDamage(req receiver.StageRequest, served bool, err error) {
 	damaged := t.shelf.damaged
+	req = damagedPart(req)
 	switch {
 	case err != nil && !damaged[req]:
 		if damaged == nil {

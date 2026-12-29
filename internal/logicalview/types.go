@@ -7,6 +7,7 @@ package logicalview
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -209,6 +210,7 @@ type Store struct {
 	readers           int
 	pinCount          int
 	frontiers         Frontiers
+	shown             atomic.Pointer[record.SelectedRef] // frontiers.Visible, for Shown
 	closed            bool
 }
 
