@@ -71,8 +71,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
 
-- State: Steps up to T6 step 7 on `main` as libraries and with one held node; no daemon selects a successor or asks for a fence.
-- Next: After M1: T6 step 8, the controller's log (T9), then real dispatch. C89 and C90 before the key, C91 in T9, T17. Fail closed without proof of a fence.
+- State: Steps up to T6 step 7 on `main` as libraries and with one held node. T3 (`takeover-plan`, read only), T17 (`authority-register`) and T18 (the successor on disk, a library) built and reviewed. No daemon selects a successor or asks for a fence.
+- Next: T9 (`takeover-start` and the controller's log) with [its conditions](docs/design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18), a builder of a first authority for an ordered formation, T6 step 8, then T7, T8 and T13. C89 and C90 before the key, C91 in T9. Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 
