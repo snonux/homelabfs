@@ -98,7 +98,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	// known before a node is stopped, and before A is.
 	switch _, err := c.begun(ctx, s.volume(), cmd.Authority); {
 	case errors.Is(err, transition.ErrNoPair):
-		l.add(BlockDiscovery, needsNoPair, "%v", err)
+		l.add(BlockDiscovery, NeedsNoPair, "%v", err)
 	case err != nil && !l.damaged(err):
 		return s, l, errors.Join(err, ctx.Err())
 	}
@@ -299,6 +299,11 @@ func (l *lines) damaged(err error) bool {
 // NeedsMoved is what helps against a damaged log of attempts at this node.
 func NeedsMoved(dir string) string {
 	return "a person: with no command at work, move the directory " + dir + ", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. " + RestartCost
+}
+
+// NeedsAsksMoved is what helps against a damaged log of the asks at a node that says it in its facts.
+func NeedsAsksMoved(dir string) string {
+	return "a person: with no command at work at that node, move the directory " + dir + ", and no other, out of its control root and keep it. Then give a takeover-end there, also for no attempt: it opens the log again. " + RestartCost
 }
 
 // controllerOf is about the node whose attempt has the volume. This one runs no other command now.

@@ -23,6 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -37,6 +38,10 @@ import (
 // one says that an emergency may have come and gone since the start, which only a new start judges. Every other one is a
 // look that failed, for which a takeover waits; so is each one without the two. FrontEnd is as in
 // PlanOptions, for what this node says to a controller.
+//
+// Begun gives the launches that the logs of this node's controller know under an authority (takeover.Begun). It has to
+// read them through the stores that write them, or a log that grows meanwhile can look damaged. Nil is a node without a
+// controller: it reads them itself.
 type TakeoverOptions struct {
 	Pause       time.Duration
 	Attempts    participant.Attempts
@@ -45,6 +50,7 @@ type TakeoverOptions struct {
 	FrontEnd    bool
 
 	EmergencyChanged func(error) bool
+	Begun            func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error)
 }
 
 // noAttempts is a node without a client for etcd: nobody is the controller of anything.
@@ -132,8 +138,8 @@ type takeoverStart struct {
 
 	started  time.Time
 	reader   *attemptWatch
-	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
-	begun    *transition.Store    // the attempts of the controllers of this node, only to read them for its facts
+	attempts participant.Attempts                                                                          // TakeoverOptions.Attempts, for a plan
+	begun    func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) // TakeoverOptions.Begun
 	looks    planLooks
 
 	isEmergency func(error) bool // TakeoverOptions, nil for none
@@ -168,8 +174,14 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 	if t.pause <= 0 {
 		t.pause = startupPause
 	}
-	if t.begun, err = transition.NewStore(root, cluster); err != nil {
-		return err
+	if t.begun = o.Begun; t.begun == nil {
+		attempts, err := transition.NewStore(root, cluster)
+		if err != nil {
+			return err
+		}
+		t.begun = func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
+			return takeover.ReadBegun(ctx, root, attempts, cluster, volume, authority)
+		}
 	}
 	if t.answers, err = participant.OpenStore(ctx, root, cluster, n.lifetime.Identity().Node); err != nil {
 		return fmt.Errorf("answers of takeover steps: %w", err)

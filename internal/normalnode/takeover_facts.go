@@ -153,7 +153,7 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		}
 		d := n.planDisk(ctx, a, hash)
 		d.room = room
-		d.launches, d.launchesErr = n.takeover.begun.Launches(ctx, a.Volumes[0].Volume, hash)
+		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
 		return d
 	})
 }
@@ -208,7 +208,10 @@ func (s floorShut) unless(answered []record.UUID) floorShut {
 func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
 	passes := func(reason string) bool { return byAttempt(reason) || reason == HeldClosed && len(shut.by) > 0 }
 	role := roleOf(f.authority, f.self.Node)
-	if h := f.held; h != nil && passes(h.Reason) && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return !passes(a.Reason) && a.Reason != HeldStartupFloor }) {
+	if h, met := f.held, false; heldOnly(h, passes, &met) {
+		if met { // the next try says all that holds the node
+			l.add(BlockDiscovery, heldNeeds(HeldAsked, ""), "the last try to install met a step of a takeover or another install: %s", h.Error)
+		}
 		if f.held, f.installed = nil, true; shut.err != nil {
 			reason := heldReason(shut.err)
 			f.held = &admin.NotInstalled{Reason: reason, Error: cutText(shut.err.Error()), Needs: needsOf(reason, h.Floor, role, shut.err)}
@@ -236,6 +239,30 @@ func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
 	f.nodeBlocks(l)
 }
 
+// heldOnly: nothing holds the node but what passes, a floor that is not complete, which has its own line, or the door, which a step
+// or another install had at the last try (met).
+func heldOnly(h *admin.NotInstalled, passes func(reason string) bool, met *bool) bool {
+	if h == nil || h.Reason == HeldStartupFloor {
+		return false
+	}
+	for _, reason := range append([]string{h.Reason}, alsoReasons(h)...) {
+		switch {
+		case reason == HeldAsked || reason == HeldInstalling:
+			*met = true
+		case !passes(reason) && reason != HeldStartupFloor:
+			return false
+		}
+	}
+	return true
+}
+
+func alsoReasons(h *admin.NotInstalled) (out []string) {
+	for _, a := range h.Also {
+		out = append(out, a.Reason)
+	}
+	return out
+}
+
 func byAttempt(reason string) bool { return reason == HeldGates || reason == HeldUnanswered }
 
 // factsOfDisk are the blocks of diskBlocks. Of a disk that hangs only that is said: it can pass, and what a
@@ -249,10 +276,14 @@ func (f planFacts) factsOfDisk(l *planLines) {
 	if err := f.disk.room; err != nil {
 		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
 	}
-	damage := new(transition.DamagedLog)
+	damage, asks := new(transition.DamagedLog), new(participant.Damaged)
 	switch err := f.disk.launchesErr; {
 	case errors.As(err, &damage): // the reason begins with what a person has to move, as it is cut for a message
 		l.add(takeover.BlockAttemptLog, takeover.NeedsMoved(damage.Dir), "%s: %v", damage.Dir, damage.Unwrap())
+	case errors.As(err, &asks):
+		l.add(takeover.BlockAskLog, takeover.NeedsAsksMoved(asks.Path), "%s: %v", asks.Path, asks.Unwrap())
+	case errors.Is(err, transition.ErrNoPair):
+		l.add(BlockDiscovery, takeover.NeedsNoPair, "%v", err)
 	case err != nil:
 		l.add(BlockDiscovery, "see to the disk of this node", "the attempts that began at this node cannot be read: %v", err)
 	}
@@ -291,7 +322,7 @@ func (n *Node) factsFloor(l *planLines, a record.NormalAuthority) (epoch, term u
 		case state == FloorRefused: // and by what
 			l.add(BlockStopped, "a person: see to the promise store of this node", "its promises cannot be used: %v", n.promises.Shut(a))
 		case state != FloorComplete:
-			l.add(BlockDiscovery, "etcd must answer this node", "the promise floor of volume %s is not complete: %s", v.Volume, state)
+			l.add(BlockDiscovery, heldNeeds(HeldStartupFloor, state), "the promise floor of volume %s is not complete: %s", v.Volume, state)
 		}
 	}
 	return epoch, term

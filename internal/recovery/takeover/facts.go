@@ -43,7 +43,7 @@ var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockTransaction: true, BlockSnapshots: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
-	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockMore: true,
+	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }
 
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
@@ -78,6 +78,8 @@ func (f Facts) bounded() Facts {
 		blocks[i].Reason = reasonText(b.Reason)
 		if b.Needs == "" && b.Name == BlockAttemptLog {
 			blocks[i].Needs = "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
+		} else if b.Needs == "" && b.Name == BlockAskLog {
+			blocks[i].Needs = NeedsAsksMoved("that the reason names")
 		} else if b.Needs == "" {
 			blocks[i].Needs = planThere
 		}

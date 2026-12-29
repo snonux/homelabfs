@@ -66,6 +66,7 @@ const (
 	BlockEmergencyUnknown = "WAITING(" + reasonUnknown + ")"
 	BlockEmergencyChanged = "NEEDS_OPERATOR(emergency-changed)"
 	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
+	BlockAskLog           = "NEEDS_OPERATOR(" + reasonAsksDamaged + ")"
 	BlockOnB              = "COMMAND_ON_B"
 )
 
@@ -112,8 +113,8 @@ var (
 // RestartCost is said wherever somebody could think of a restart, or could need one.
 const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
 
-// needsNoPair is for an attempt log of a build that did not write the pair.
-const needsNoPair = "a person: a launch that this attempt began with can be unknown. It passes only if the log of the asks of this node has the attempt. " + RestartCost
+// NeedsNoPair is for an attempt log of a build that did not write the pair.
+const NeedsNoPair = "a person: a launch that this attempt began with can be unknown. It passes only if the log of the asks of this node has the attempt. " + RestartCost
 
 // NeedsChangedEmergency is what a person does about BlockEmergencyChanged at a node.
 const NeedsChangedEmergency = "a person: find out what the emergency was. No later look of that daemon says more, and only a new start of it would judge anew. " + RestartCost

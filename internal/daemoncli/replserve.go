@@ -132,6 +132,7 @@ type replicationServe struct {
 	watch            *etcdWatch          // all_origin_etcd_watch, or nil
 	lab              *labNFS             // all_origin_nfs_lab, or nil
 	takeover         *takeoverControl    // all_origin_takeover, or nil
+	takeoverLogs     takeoverLogs        // takeover for the facts of the node, once it is whole
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -363,7 +364,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 		s.snapshotCheckpoints(r.Checkpoints)
 	}
 	if r.Takeover != nil {
-		r.Takeover.Pause = startupPauseTicks * s.opts.tick
+		r.Takeover.Pause, r.Takeover.Begun = startupPauseTicks*s.opts.tick, s.begunHere(c)
 		if s.emergency != nil { // with the boot gate or without it
 			r.Takeover.Barred = s.emergency.StillNormal(s.opts.timeout / 6) // three looks of an ask take three quarters of its time at most
 		}

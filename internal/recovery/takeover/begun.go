@@ -28,6 +28,15 @@ func Begun(ctx context.Context, attempts *transition.Store, asked []participant.
 	return Distinct(append(out, began...)), err
 }
 
+// ReadBegun is Begun for a node whose controller has not opened the logs, so that nobody writes them. It writes nothing.
+func ReadBegun(ctx context.Context, root participant.Root, attempts *transition.Store, cluster, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
+	asked, err := participant.ReadAsks(ctx, root, cluster)
+	if err != nil {
+		return nil, err
+	}
+	return Begun(ctx, attempts, asked, volume, authority)
+}
+
 // begun is Begun with the logs of this controller.
 func (c *Controller) begun(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
 	asked, err := c.cfg.Asks.Attempts()
