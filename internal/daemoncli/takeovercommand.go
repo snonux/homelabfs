@@ -15,6 +15,13 @@ import (
 // takeover-start and takeover-end (task ad5, T9, slice 9e; docs/spec/Takeover/18-building-the-controller.md, "9e"). The
 // daemon does the work and goes on with it; the command asks, prints and leaves.
 
+// olderBuildHelp: validateAuditLine refuses a field that it does not know, and OpenAudit then refuses the start.
+const olderBuildHelp = `
+An older build of the daemon does not start with an audit that has a line of takeover-start or
+takeover-end, also of a refused one. The way back to it: with the daemon stopped, move
+` + serveAdminAudit + ` out of control_dir and keep it. The daemon begins a new one.
+`
+
 const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
                                [--supersede UUID]... [--node-gone UUID]... [--on-b]
 
@@ -24,17 +31,18 @@ attempt that began at B ends for good with the daemon of B, so there it needs --
 
 THIS VERSION REFUSES IT (TAKEOVER_NOT_BUILT): no attempt can be finished yet.
 Look at takeover-plan first, on both nodes.
+Every try leaves lines in the audit of the daemon, also a refused one. See below for an older build.
 
 --supersede  an attempt to give up. Every attempt over the volume that etcd or this node still
              has must be named.
 --node-gone  a node of which you know that no controller runs there any more.
-`
+` + olderBuildHelp
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
 
 Gives an attempt up that began at this node: nobody is asked for it any more. It opens no gate,
 and a node that it stopped stays stopped. The next takeover-start has to name it (--supersede).
-`
+` + olderBuildHelp
 
 // takeoverWarning is said before a start is sent, as afterwards it is too late.
 const takeoverWarning = `takeover-start: before it begins, know this:

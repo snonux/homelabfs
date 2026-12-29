@@ -83,9 +83,9 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 | `attempt`, `step`, `since` | `since` is when it came to this state and step, or when this launch first saw it. A wait that is tried again keeps it |
 | `runs`, `over` | this process goes on with it by itself; nobody ever does. **With neither, nobody goes on until a command does** |
 | `detail` | what was read or said behind a wait |
-| `stopped` | every node that this controller stopped or may have, under this authority (rule 13) |
+| `stopped` | every node that this controller stopped or may have, under this authority (rule 13). If one can be missing, as the logs of an attempt are gone, `needs` says so |
 | `last_error`, `last_error_at` | the last call that failed, also if a later one went well |
-| `directory` | the one damaged directory, below `control_dir`. With no command at work a person moves it out and keeps it; the next command opens the log again |
+| `directory` | the one damaged directory, below `control_dir`, only while the last call failed by it. With no command at work a person moves it out and keeps it; the next command opens the log again |
 | `command`, `command_since` | one that is at work. If that stays for longer than four minutes, a disk hangs |
 | `needs` | what a person does |
 

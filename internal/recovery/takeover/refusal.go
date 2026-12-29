@@ -91,7 +91,7 @@ func (r *Refused) Error() string {
 var (
 	// ErrRuns: this node has a command at work. Nothing was looked at.
 	ErrRuns = errors.New("takeover: another command runs at this node")
-	// ErrNoAttempt: neither log of this node has the attempt, so there is nothing to end here.
+	// ErrNoAttempt: neither log of this node has the attempt over that volume, so there is nothing to end here.
 	ErrNoAttempt = errors.New("takeover: this node has no such attempt over the volume")
 	// ErrNotCurrent: a later command of this node took the place of the attempt.
 	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
@@ -195,6 +195,10 @@ type Stand struct {
 	// one. Each may have stopped, also if it never answered, and then serves nothing until a successor
 	// authority is installed. What the controller of another node stopped is not here.
 	Stopped []record.UUID
+	// Unsure: there was an attempt of which no log here says any more whom it asked. So Stopped may lack one.
+	Unsure bool
+	// Owner is the attempt that has the volume in the log of this node, if that is another one. Only End says it.
+	Owner record.UUID
 	// Person: somebody has to look. An attempt that is over needs nobody only if it stopped no node or if
 	// another attempt has the volume, as that one now has the nodes too.
 	Person bool
@@ -208,6 +212,9 @@ func (s Stand) String() string {
 	}
 	for i, n := range s.Stopped {
 		out += [...]string{"; asked to stop, and stopped until a successor is installed: ", ", "}[min(i, 1)] + n.String()
+	}
+	if s.Unsure {
+		out += "; there was an attempt of which nobody here knows whom it stopped"
 	}
 	if s.Over && !s.Person {
 		out += "; nobody needs to look"
@@ -228,6 +235,13 @@ func (s Stand) Name() string {
 
 // Needs is what a person does.
 func (s Stand) Needs() string {
+	if s.Unsure {
+		return s.needs() + ". No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
+	}
+	return s.needs()
+}
+
+func (s Stand) needs() string {
 	const again = "a later takeover-start has to name the attempt (--supersede)"
 	switch {
 	case !s.Over:
@@ -264,6 +278,9 @@ func standOf(attempt record.UUID, e participant.AskEnd) Stand {
 // reasonRestarted is of an attempt of an earlier launch of this node.
 const reasonRestarted = "controller-restarted"
 
+// reasonGivenUp is of an attempt without an end in a log, which a later command took the volume from or was to.
+const reasonGivenUp = "given-up"
+
 // noAnswerOf comes before the node that was asked and did not answer yet.
 const noAnswerOf = "no-answer:"
 
@@ -284,7 +301,8 @@ func (s Stand) complete(asked []participant.AskedAttempt, counts func(participan
 	slices.SortFunc(s.Stopped, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 	s.Stopped = slices.Compact(s.Stopped)
 	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
-	nobody := s.Superseded && (other || len(s.Stopped) == 0) || s.Reason == reasonEnded && len(s.Stopped) == 0
+	none := len(s.Stopped) == 0 && !s.Unsure
+	nobody := s.Superseded && (other || none) || s.Reason == reasonEnded && none
 	s.Person = s.Over && !nobody
 	return s
 }

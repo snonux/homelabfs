@@ -82,3 +82,57 @@ func TestLaunchesOfThePair(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+// Whom an attempt meant a step for, of those that are not known elsewhere. A log that is gone, damaged or not begun leaves no
+// name out in silence.
+func TestWhomAnAttemptMeantAStepFor(t *testing.T) {
+	w := newWorld(t)
+	ctx, step := t.Context(), uint16(19)
+	a1, a2 := testAttempt, fill[record.UUID](0x21)
+	n1, n2 := fill[record.UUID](0x31), fill[record.UUID](0x32)
+	begin := func(id record.UUID, meant map[record.UUID]uint16, supersedes ...record.UUID) {
+		h := testHeader(TriggerSequencer)
+		h.Supersedes = supersedes
+		l, err := w.store.Create(ctx, id, launch1, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, code := range meant {
+			if err := l.commit(ctx, Record{Type: TypeIntent, Step: code, Instance: &n}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	is := func(what string, volume record.UUID, whole bool, known []record.UUID, want map[record.UUID][]record.UUID) {
+		t.Helper()
+		got, all := w.store.Meant(ctx, volume, step, func(id record.UUID) bool { return slices.Contains(known, id) })
+		if all != whole || len(got) != len(want) {
+			t.Fatalf("%s: %+v, all %v", what, got, all)
+		}
+		for _, m := range got {
+			if nodes, ok := want[m.Attempt]; !ok || !slices.Equal(m.Nodes, nodes) || !slices.Contains(m.Header.Members, volume) {
+				t.Fatalf("%s: %+v", what, m)
+			}
+		}
+	}
+	is("nothing yet", volA, true, nil, nil)
+	begin(a1, map[record.UUID]uint16{n1: step, n2: step + 1})
+	begin(a2, nil, a1)
+	both := map[record.UUID][]record.UUID{a1: {n1}, a2: nil}
+	is("two", volA, true, nil, both)
+	is("one is known", volA, true, []record.UUID{a1}, map[record.UUID][]record.UUID{a2: nil})
+	is("another volume", fill[record.UUID](0x77), true, nil, nil)
+	if err := w.disk.Mkdir(ctx, w.store.root()+"/attempts/"+fill[record.UUID](0x23).String(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	is("a directory without a record that no volume names", volA, true, nil, both)
+	if err := w.disk.Rename(ctx, w.store.attemptDir(a1), "kept"); err != nil {
+		t.Fatal(err)
+	}
+	is("its log is gone", volA, false, nil, map[record.UUID][]record.UUID{a2: nil})
+	is("and it is known", volA, true, []record.UUID{a1}, map[record.UUID][]record.UUID{a2: nil})
+	if err := w.disk.Rename(ctx, w.store.attemptDir(a2)+"/"+recordName(1), w.store.attemptDir(a2)+"/strange"); err != nil {
+		t.Fatal(err)
+	}
+	is("a damaged one", volA, false, []record.UUID{a1}, nil)
+}

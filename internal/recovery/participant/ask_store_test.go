@@ -710,7 +710,14 @@ func TestAskStoreReopenForgetsWhatWasMoved(t *testing.T) {
 	}
 	disk.set(nil)
 	bad := new(Damaged)
-	for _, read := range []func(context.Context) error{s.Reconcile, s.Reopen} {
+	reopen := func(ctx context.Context) error {
+		forgot, err := s.Reopen(ctx)
+		if len(forgot) != 0 {
+			t.Errorf("it forgot %v, which is there", forgot)
+		}
+		return err
+	}
+	for _, read := range []func(context.Context) error{s.Reconcile, reopen} {
 		if err := read(ctx); !errors.As(err, &bad) || bad.Path != dir || !errors.Is(err, ErrCorrupt) {
 			t.Fatal(err)
 		}
@@ -721,8 +728,8 @@ func TestAskStoreReopenForgetsWhatWasMoved(t *testing.T) {
 	if err := s.Reconcile(ctx); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a record is gone, and nobody said so: %v", err)
 	}
-	if err := s.Reopen(ctx); err != nil {
-		t.Fatal(err)
+	if forgot, err := s.Reopen(ctx); err != nil || !slices.Equal(forgot, []record.UUID{id(9)}) {
+		t.Fatal(forgot, err)
 	}
 	if all, err := s.Attempts(); err != nil || len(all) != 1 || all[0].Attempt != id(8) {
 		t.Fatalf("%+v, %v", all, err)

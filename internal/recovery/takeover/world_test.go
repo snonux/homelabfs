@@ -376,6 +376,7 @@ type seat struct {
 	looks     int // how often it was asked for one
 	atLook    int // when there is one, 0 for never
 	hangs     func(context.Context)
+	forgot    []record.UUID // what Config.Forgot heard
 }
 
 func newDisk(t *testing.T, seed uint64, data, names vfs.LossMode) *vfstest.Cut {
@@ -413,6 +414,7 @@ func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut,
 		etcd = w.rights(s)
 	}
 	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
+		Forgot: func(a record.UUID) { s.forgot = append(s.forgot, a) },
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
 				s.hangs(ctx)

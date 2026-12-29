@@ -251,8 +251,14 @@ func (s *AskStore) Reconcile(ctx context.Context) error { return s.reconcile(ctx
 
 // Reopen is Reconcile for a command of a person, who may have moved a damaged attempt out of the control root:
 // one whose directory is gone is forgotten, with all that only this process knew of it, as a new start of the
-// daemon would forget it. Every other attempt has to be there in full.
-func (s *AskStore) Reopen(ctx context.Context) error { return s.reconcile(ctx, s.forgetMoved) }
+// daemon would forget it. Every other attempt has to be there in full. It gives those that it forgot, also with an error.
+func (s *AskStore) Reopen(ctx context.Context) (forgot []record.UUID, err error) {
+	err = s.reconcile(ctx, func(ctx context.Context) (err error) {
+		forgot, err = s.forgetMoved(ctx)
+		return err
+	})
+	return forgot, err
+}
 
 func (s *AskStore) reconcile(ctx context.Context, first func(context.Context) error) error {
 	s.mu.Lock()
@@ -297,20 +303,21 @@ func (s *AskStore) reconcile(ctx context.Context, first func(context.Context) er
 }
 
 // forgetMoved forgets each attempt that was on the disk and has no directory there any more.
-func (s *AskStore) forgetMoved(ctx context.Context) error {
+func (s *AskStore) forgetMoved(ctx context.Context) (forgot []record.UUID, err error) {
 	for _, id := range s.order() {
 		if _, err := s.root.Stat(ctx, s.attemptDir(id)); err == nil {
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return forgot, err
 		}
 		delete(s.attempts, id)
+		forgot = append(forgot, id)
 		if s.pending != nil && s.pending.Attempt == id {
 			s.pending = nil
 		}
 		s.late = slices.DeleteFunc(s.late, func(r askRecord) bool { return r.Attempt == id })
 	}
-	return nil
+	return forgot, nil
 }
 
 // reply adds what a node said. The caller holds s.mu. The end of ctx never stops it, and a registry revision

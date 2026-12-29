@@ -238,6 +238,18 @@ Independent safety review of 2ad6de24, 190a8195, f2818ed9 and dae422de, read at 
 | E6 | One refused or denied command keeps an older build from its start, and no text has the way out | low | before a release with the key |
 | E7 | A command that is told *another one runs* or *another volume* has no line in the audit | trivial | next change |
 
+**Done** (2026-12-29). The names below in the text of a finding are those of the review; a test that held the faulty behaviour was turned round.
+
+| | What was done | Test |
+|---|---|---|
+| E1 | cured by both proposals: whom an attempt asked comes from the attempt log if the log of the asks does not have it, also after a restart; if neither has it, every stand says that it is not known. A line in the log of the daemon for each attempt that is forgotten | `TestReviewT9eAMovedLogKeepsTheStoppedNodes`, `TestWhomAnAttemptMeantAStepFor` |
+| E2 | cured as proposed: `At.Fails`. `last_error` stays | `TestReviewT9eAnErrorThatIsOverIsSaidToBe`, `TestReviewT9eTheStatusMovesNoLiveLog` |
+| E3 | cured as proposed, also for an attempt that only the attempt log has. The reply names the attempt that has the volume, the audit has *applied* | `TestReviewT9eAnEndThatIsWrittenIsTold`, `TestReviewT9eAReplacedAttemptWithoutAsksIsKnown`, `TestReviewT9eTheNoteOfAnEnd` |
+| E4 | cured: a command that is refused opens the logs first, and looks at them again behind a refusal | `TestReviewT9eARefusedStartOpensTheLog`, `TestReviewT9eARefusedStartShowsTheLogAgain` |
+| E5 | cured by the same leaving behind. The end of the daemon knows of it too, and closes nothing then | `TestReviewT9eAnAuditThatHangsHoldsNoCommand` |
+| E6 | the text and both helps have the way back | `TestReviewT9eTheHelpHasTheWayBack` |
+| E7 | cured: one line, *rejected*, written beside the command that is at work | `TestReviewT9eEachCommandIsInTheAudit`, `TestOneThingAsideIsLeftBehind` |
+
 **E1.** `Reopen` forgets the whole attempt, and with it `Stops`. `Controller.End` and `last` then read the list again, so `stopped` is empty, though B was asked for `D3`. That breaks rule 13. If the next attempt is given up before its first `D3`, its end is `ended-by-a-command` with nobody stopped, and `needs` says *nobody needs to look*. Both nodes serve nothing. The status of each node still shows its own stop. `Reopen` also forgets every other directory that is missing, not only the damaged one, and tells nobody. *Cure:* the attempt log still has the `INTENT` of each `D3` with its node: take the stopped nodes from there too. Or a stand says *not known* once a directory was forgotten, and never *nobody needs to look*. And a line in the log for each attempt that is forgotten. `TestReviewT9eShowsAMovedLogHidesTheStoppedNodes`.
 
 **E2.** `At.LastErr` stays until another attempt comes, and `shownController` takes a `Damaged` in it for damage that is there now. One read that came back short is enough (`tree.read` calls it corrupt, also with an `EIO` beside it). `Run` is called again after a second, all is well and the attempt goes on, and `directory` and `needs` say for good: *move this directory, and nothing else, out of control_dir*. No command is at work, so the person may do it. The attempt still comes to `D5`, but writes on in a new directory that has a hole: the log is damaged at the next look, and the next attempt costs another round. *Cure:* the Runner says whether the last call failed (cleared by the next word of the controller), and only then the damage is shown. `last_error` can stay. `TestReviewT9eShowsAnErrorThatIsOverStays`, `TestReviewT9eShowsTheStatusAsksToMoveALiveLog`.
