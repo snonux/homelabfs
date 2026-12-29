@@ -87,3 +87,51 @@ func TestStageScanOfAnotherFile(t *testing.T) {
 		t.Fatal(c.Code, err, disk.opens)
 	}
 }
+
+// Two checkpoints that name the same artifact share its scan, and one that names another
+// content under the same name does not get it.
+func TestStageScanIsSharedByReference(t *testing.T) {
+	h, disk, a := scanFixture(t)
+	one, all := func() bool { return false }, func() bool { return true }
+	req := StageRequest{Part: PartTable, Artifact: "a", Count: 1}
+	if h.Unfinished() {
+		t.Fatal("no scan has begun")
+	}
+	if c, err := h.Piece(t.Context(), req, one); err != nil || c.Code != StageBusy || !h.Unfinished() {
+		t.Fatal(c, err)
+	}
+	next := func(a record.ArtifactRef) *StageFiles {
+		n := &StageFiles{b: disk, path: h.path, refs: map[string]record.ArtifactRef{"a": a}, scans: map[string]*tableScan{}}
+		n.Share(h)
+		return n
+	}
+	same := next(a)
+	if c, err := same.Piece(t.Context(), req, all); err != nil || c.Code != StageOK || !validTable(a, c.Data) || disk.opens != 3 {
+		t.Fatal(c.Code, err, disk.opens)
+	}
+	if c, err := h.Piece(t.Context(), req, one); err != nil || c.Code != StageOK || disk.opens != 3 || h.Unfinished() {
+		t.Fatal(c.Code, err, disk.opens)
+	}
+	a.ChunkRoot[0] ^= 1
+	if c, err := next(a).Piece(t.Context(), req, all); !errors.Is(err, segment.ErrCorrupt) || c.Code != StageNotHeld || disk.opens != 6 {
+		t.Fatal(c.Code, err, disk.opens)
+	}
+}
+
+// Every read behind the first asks for a turn, also that of the chunk behind the scan.
+func TestStagePieceReadsOnceWithoutATurn(t *testing.T) {
+	h, disk, _ := scanFixture(t)
+	req := StageRequest{Part: PartChunk, Artifact: "a", Index: 1, Count: 1}
+	for n := 1; ; n++ {
+		c, err := h.Piece(t.Context(), req, func() bool { return false })
+		if err != nil || disk.opens != n {
+			t.Fatalf("request %d: %v, %d reads", n, err, disk.opens)
+		}
+		if c.Code == StageOK {
+			if n != 4 {
+				t.Fatalf("%d requests", n)
+			}
+			return
+		}
+	}
+}
