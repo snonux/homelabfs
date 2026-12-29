@@ -402,6 +402,37 @@ class HostScript(Lab):
         self.assertRegex(out, r'OK pwait command line: pwait -v [0-9]+\n')
         self.assertIn('OK pwait -v output', out)
 
+    def test_a_lost_connection_leaves_no_pwait_behind(self):
+        """`remove` refuses while a pwait -v runs, so the probe's must not outlive the script by a minute (review)."""
+        write(self.t / 'args-slow', '40')
+        with subprocess.Popen([str(self.t / 'bin/ssh'), '-q', 'f3', 'doas -n /bin/sh -s -- facts'], stdin=subprocess.PIPE,
+                              env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as p:
+            p.stdin.write(HOST.read_bytes())
+            p.stdin.close()
+            waiter = self.until(self.pwaits, 20)[0]
+            script = int(Path('/proc/%d/stat' % waiter).read_text().rsplit(')', 1)[1].split()[1])
+            time.sleep(1.5)  # the script is in its slow look now
+            os.kill(script, signal.SIGKILL)
+            self.until(lambda: not self.pwaits(), 15)
+
+    def until(self, what, seconds):
+        end = time.time() + seconds
+        while not (got := what()):
+            self.assertLess(time.time(), end, 'not within %d s' % seconds)
+            time.sleep(0.1)
+        return got
+
+    def pwaits(self):
+        """The PIDs of this test's own `pwait -v`: others run beside it."""
+        found = []
+        for d in Path('/proc').iterdir():
+            try:
+                if d.name.isdigit() and b'/pwait\0-v\0' in (d / 'cmdline').read_bytes() and str(self.t).encode() in (d / 'environ').read_bytes():
+                    found.append(int(d.name))
+            except OSError:
+                pass
+        return found
+
     def test_each_wrong_fact_is_bad(self):
         lab = self.t / 'root/zroot/bhyve/homelabfs-lab'
 

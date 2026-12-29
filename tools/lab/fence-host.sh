@@ -8,8 +8,9 @@
 # Read-only:
 #   facts                 every fact Fence-exercise.md lists first; one "OK",
 #                         "NOTE" or "BAD" line each; exit 1 on any BAD. Its
-#                         probes are own processes of about 3 s, and one shared
-#                         file (/COPYRIGHT) that is locked but never written
+#                         probes are own processes of about 3 s, longer only on
+#                         a busy host (a minute at most), and one shared file
+#                         (/COPYRIGHT) that is locked but never written
 #   before-stop           with Rocky running: whatever would bar its restart, and
 #                         "AFTER-STOP BYTES", the memory left once it is down
 #   timing                vm list, five times
@@ -226,15 +227,20 @@ timing() {
 real_dir() { check "$1 type and owner" 'Directory 0' "$(stat -f '%HT %u' "$1" 2>&1)"; }
 
 # The child ends when pwait has been looked at, not after a fixed time: on a busy host it was
-# gone before the second ps, which then showed nothing. Without the word it ends after a minute.
+# gone before the second ps, which then showed nothing. It also ends when this script is gone
+# (a lost ssh), and after a minute at the latest: `remove` refuses while a pwait -v runs.
 probe_pwait() {
 	d=$(mktemp -d) || refuse mktemp
-	(i=0; while [ ! -e "$d/seen" ] && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; exit 1) </dev/null &
+	(i=0; while [ ! -e "$d/seen" ] && kill -0 $$ 2>/dev/null && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; exit 1) </dev/null &
 	child=$!
 	pwait -v "$child" </dev/null >"$d/out" 2>&1 &
 	waiter=$!
-	sleep 1
-	check 'pwait wchan' kqread "$(ps -p "$waiter" -o wchan= | tr -d ' ')"
+	i=0
+	until w=$(ps -p "$waiter" -o wchan= | tr -d ' '); [ "$w" = kqread ] || [ "$i" -ge 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	check 'pwait wchan' kqread "$w"
 	check 'pwait command line' "pwait -v $child" "$(ps -ww -p "$waiter" -o args=)"
 	: >"$d/seen"
 	wait "$waiter" || true

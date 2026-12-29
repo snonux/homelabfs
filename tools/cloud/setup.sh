@@ -49,6 +49,8 @@ shell_lint() {
 	tar -xJf "$d/sc.tar.xz" -C "$d"
 	as_root install -m 755 "$d/shellcheck-v$SHELLCHECK/shellcheck" /usr/local/bin/shellcheck
 	rm -rf "$d"
+	hash -r
+	case $(shellcheck --version) in *"version: $SHELLCHECK"*) ;; *) echo "NOTE another shellcheck comes first in PATH: $(command -v shellcheck)" ;; esac
 }
 
 report() {
