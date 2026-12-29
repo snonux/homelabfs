@@ -87,7 +87,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_snapshot_checkpoints requires all_origin_snapshot_holder and all_origin_retention and excludes all_origin_transition")
 	case c.AllOriginRetention && (!c.AllOriginPromises || !c.AllOriginAdmin):
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
-	case c.AllOriginClientIO && !c.AllOriginRetention:
+	case c.AllOriginClientIO && !c.AllOriginRetention && !c.AllOriginNFSLabRestart: // which excludes it
 		return fmt.Errorf("all_origin_client_io requires all_origin_retention")
 	case c.AllOriginClientIO && c.AllOriginSnapshotHolder != "" && !c.AllOriginSnapshotCheckpoints:
 		return fmt.Errorf("all_origin_client_io with all_origin_snapshot_holder requires all_origin_snapshot_checkpoints")
@@ -218,6 +218,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		}
 		if c.AllOriginNFSLab {
 			r.Client.Barriers, r.Client.ReplyTimeout, r.Client.LabMount = true, labReplyTimeout, c.AllOriginNFSLabMount
+			r.Client.LabRestart = c.AllOriginNFSLabRestart
 			r.Client.LabNFS, r.Client.Numbered = !c.AllOriginNFSLabMount, !c.AllOriginNFSLabMount
 		}
 	}

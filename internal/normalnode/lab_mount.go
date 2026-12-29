@@ -64,7 +64,8 @@ var _ fsapi.Filesystem = (*LabMount)(nil)
 // READY session with A. The first call also makes the volume's first change,
 // the mode of the root: before a publication no read has an answer, so nobody
 // could mount. It is Unsupported on A and B, and Unavailable until A grants
-// that change.
+// that change. A launch that returned only reads the root. Either call tells A
+// that C takes records now (labRoute.heard).
 func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if c == nil || c.mount == nil {
 		return nil, fsapi.Unsupported
@@ -98,6 +99,12 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	root, err := c.Root()
 	if err != nil {
 		return nil, err
+	}
+	if c.returned { // the volume has a history, and its root perhaps another mode
+		if r := m.run(ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}); r.Code != fsapi.OK {
+			return nil, r.Code
+		}
+		return m, nil
 	}
 	mode := uint16(0o755)
 	q := fsapi.Command{Operation: fsapi.Setattr, Mount: root.Home, Object: root, Attributes: fsapi.Attributes{Mode: &mode}}
