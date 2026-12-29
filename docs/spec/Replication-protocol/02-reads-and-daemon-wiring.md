@@ -65,8 +65,8 @@ yet submitted by a buffered guest require the verified frontend drain contract.
 
 ### Remote Sync (9d5)
 
-Only tests set `ClientOptions.Barriers`, on all nodes of one fresh install.
-It is refused with runs, checkpoints or retirement. There is no daemon key.
+`ClientOptions.Barriers` is on only in tests and with `all_origin_nfs_lab` (32, with
+[the mount](../../design/Lab-mount.md) 64), on all nodes of one fresh install. Refused with runs, checkpoints or retirement.
 O must differ from A. The client queues Sync behind its local mutations and
 checks the object and durability scope with GETATTR at A. It takes no handle.
 File, data and directory scopes all ask for the whole closure's cut.
@@ -408,7 +408,7 @@ Not in this slice: a real committed store and trust delegate (the serve
 path runs on an empty baseline and refuses every phase but `Baseline`), a
 keepalive for idle normal sessions (reconnect only), reconciliation of
 incarnations and of the peer's unresolved grants and retained acceptances,
-BARRIER routing by default ([remote Sync](#remote-sync-9d5) is a test option, CANCEL is routed only with
+BARRIER routing by default ([remote Sync](#remote-sync-9d5) is for tests and the lab export, CANCEL is routed only with
 `all_origin_client_io`), an O = A loopback, replacing an
 installed authority (R17/R19), G-13 option (b), the G-09 request mapping
 (in part there with `all_origin_client_io`, see G-09 above),
