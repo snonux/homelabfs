@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/sockpath"
 )
 
 // Event is one line of a node's events.jsonl, in that guest's own time. What:
@@ -80,6 +82,9 @@ type supervisorReply struct {
 // Start runs argv as name under a supervisor of its own that outlives the
 // caller. It returns once the process exists.
 func (g Guest) Start(part, name string, argv []string) error {
+	if err := sockpath.Check("the supervisor's socket", g.supervisor(name)); err != nil {
+		return err
+	}
 	for _, dir := range []string{g.partDir(part), filepath.Join(g.Root, "run")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
