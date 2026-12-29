@@ -73,14 +73,25 @@ func seedOver(old, s record.SourceCoverage) error {
 // expected incarnation and its barrier could yet complete. A barrier whose
 // lease.Release fails is kept and not counted; the caller may retry.
 func (m *Machine) EndRevokedBarriers(old record.Launch) int {
+	return m.endBarriers(func(r BarrierRequest) bool { return r.Launch == old })
+}
+
+// EndBarrier ends the barrier operation of from in the same way, for an origin that says
+// with CANCEL that its Sync has failed: it takes no DONE for it any more, and sends no
+// frame of it. It reports whether there was one.
+func (m *Machine) EndBarrier(from record.Launch, operation record.UUID) bool {
+	return m.endBarriers(func(r BarrierRequest) bool { return r.Launch == from && r.Operation == operation }) > 0
+}
+
+func (m *Machine) endBarriers(which func(BarrierRequest) bool) int {
 	n := 0
 	for lease, r := range m.barriers {
-		if r.Launch == old && lease.Release() == nil {
+		if which(r) && lease.Release() == nil {
 			delete(m.barriers, lease)
 			n++
 		}
 	}
-	if b := m.barrier; b != nil && b.request.Launch == old && b.lease.Release() == nil {
+	if b := m.barrier; b != nil && which(b.request) && b.lease.Release() == nil {
 		m.barrier = nil
 		n++
 	}

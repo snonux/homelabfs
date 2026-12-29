@@ -65,7 +65,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, most slices on `main`, no caller yet.
-- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. Before one: a test over a whole view with A's own writes, checkpoints read once per transfer and not per request, a deadline for a stalled fetch, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
+- Next: `rebuildReplica` gives a lagging node its private view from its own copies and A's word (2026-12-27); no caller. A whole view with A's own writes is tested, a transfer reads the checkpoint once per artifact and chunk, and a stalled one ends (2026-12-29). Before a caller: dial an ended bulk connection again for a transfer, run the transfer beside the catch-up step, going on from the rebuilt view to A's newest cut. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 
@@ -87,7 +87,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
 - Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). No front end runs beside it yet, so in a daemon every barrier is still refused.
-- Next: The NFS mount beside the barrier: first a Sync that loses its session at the closed gate (item 7 of "Not done" there), then lift the exclusion of `all_origin_nfs_lab`. A restart with data waits for `9d5`.
+- Next: The NFS mount beside the barrier: lift the exclusion of `all_origin_nfs_lab` (item 7 of "Not done" there says what its numbered requests and its Sync need). A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -172,8 +172,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed; nothing calls it yet.
-- Next: Check A6: the live inspection of replicas in the daemon, after the kernel mount of the shared volume (`9d5`), then [what adapter and probe lack](docs/Live-smoke-tests.md#what-a6-still-needs).
+- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed on both sides in tests: from the controller's records and from a replica's view. No daemon answers for a replica yet.
+- Next: Check A6: waits for a daemon that rebuilds a replica's view (`hb5`) and for a shared volume with checkpoints and more than 64 KiB (`9d5`); then the daemon's answer, L07 and L08 ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
 
 ### tr3: FreeBSD package with rc script and boot order
 

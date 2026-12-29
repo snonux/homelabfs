@@ -263,6 +263,7 @@ func (s *Store) Publish(ctx context.Context, e Evidence) error {
 	}
 	s.visible = s.selected
 	s.frontiers.Visible = cloneCut(s.selected.cut)
+	s.shown.Store(cloneCut(s.selected.cut))
 	s.pending = nil
 	return nil
 }
@@ -273,6 +274,11 @@ func (s *Store) Frontiers() Frontiers {
 	defer s.mu.Unlock()
 	return cloneFrontiers(s.frontiers)
 }
+
+// Shown is Frontiers().Visible, but does not wait for a publication that runs. That one
+// waits for the domains, and a domain that lost its session needs the cut for a new one.
+// Until the publication ends it is the cut before it.
+func (s *Store) Shown() *record.SelectedRef { return cloneCut(s.shown.Load()) }
 
 // ObserveSource records actual received/durable coverage without selecting or
 // exposing anything. Complete stream identity is checked against authority.
@@ -431,6 +437,7 @@ func (s *Store) Close() error {
 	s.handles = nil
 	s.config.Sources = nil
 	s.frontiers = Frontiers{}
+	s.shown.Store(nil)
 	return nil
 }
 

@@ -208,9 +208,10 @@ func TestReplayRefusals(t *testing.T) {
 
 // Each difference of a file from the record is seen.
 func TestMatches(t *testing.T) {
-	o := operation{Files: []writtenFile{{Name: "f", Size: 1, SHA256: sum([]byte("x")), Owner: &owner{1, 2}, Mode: "0600"}}, Unpredicted: []string{"d"}}
+	o := operation{Files: []writtenFile{{Name: "f", Size: 1, SHA256: sum([]byte("x")), Owner: &owner{1, 2}, Mode: "0600"}}, Unpredicted: []string{"d"},
+		seen: []writtenFile{{Name: "d", Size: 16, SHA256: sum([]byte("SQLite format 3\x00"))}}}
 	good := func() map[string]keptFile {
-		return map[string]keptFile{"f": {Size: 1, SHA256: sum([]byte("x")), Owner: owner{1, 2}, Mode: "0600", plain: true}, "d": {data: []byte("SQLite format 3\x00"), plain: true}}
+		return map[string]keptFile{"f": {Size: 1, SHA256: sum([]byte("x")), Owner: owner{1, 2}, Mode: "0600", plain: true}, "d": {Size: 16, SHA256: sum([]byte("SQLite format 3\x00")), data: []byte("SQLite format 3\x00"), plain: true}}
 	}
 	must(t, o.matches(good()))
 	for name, change := range map[string]func(map[string]keptFile, keptFile){
@@ -223,6 +224,12 @@ func TestMatches(t *testing.T) {
 		"missing":  func(k map[string]keptFile, _ keptFile) { delete(k, "f") },
 		"one more": func(k map[string]keptFile, f keptFile) { k["g"] = f },
 		"database": func(k map[string]keptFile, f keptFile) { k["d"] = f },
+		"database that the client did not read": func(k map[string]keptFile, _ keptFile) {
+			d := k["d"]
+			d.SHA256 = sum(nil)
+			k["d"] = d
+		},
+		"longer database": func(k map[string]keptFile, _ keptFile) { d := k["d"]; d.Size++; k["d"] = d },
 	} {
 		k := good()
 		change(k, k["f"])

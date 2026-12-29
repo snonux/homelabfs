@@ -74,6 +74,9 @@ func (w *retireWorld) launchC(l record.Launch, journal record.UUID) *Node {
 		t.Fatal(err)
 	}
 	carrier.planner, carrier.observe = cfg.Carrier.Planner, cfg.Carrier.Observe
+	if w.nodes[roleA].r.roles.cfg.runs != nil {
+		withRuns(cfg.Roles) // as its peers have
+	}
 	if err := r.AttachRoles(*cfg.Roles); err != nil {
 		t.Fatal(err)
 	}

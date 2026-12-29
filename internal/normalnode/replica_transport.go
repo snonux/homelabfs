@@ -67,36 +67,6 @@ func fromRecordRequest(r record.StageRequest) receiver.StageRequest {
 	return receiver.StageRequest{Checkpoint: r.Checkpoint, Part: receiver.StagePart(r.Part), Artifact: r.Artifact, Index: r.Index, Count: r.Count}
 }
 
-func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequest) ([]receiver.StageChunk, error) {
-	p.fetchMu.Lock()
-	defer p.fetchMu.Unlock()
-	l, err := c.transport.carrier.link(p.replica)
-	if err != nil {
-		return nil, err
-	}
-	if l.header.Session != p.session || req.Count < 1 || req.Count > 16 || req.Index > ^uint64(0)-uint64(req.Count-1) {
-		return nil, fmt.Errorf("%w: invalid stage request or stale session", ErrNotReady)
-	}
-	corr, err := newCorrelation()
-	if err != nil {
-		return nil, err
-	}
-	got := newStageAssembly(corr, req)
-	p.setStage(got)
-	defer p.setStage(nil)
-	if err := sendStageFrame(ctx, p.conn, l.header, corr, toRecordRequest(req)); err != nil {
-		return nil, err
-	}
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-p.ended:
-		return nil, fmt.Errorf("%w: the holder closed the bulk connection", ErrNotReady)
-	case <-got.done:
-		return got.whole, got.err
-	}
-}
-
 // setStage makes a the fetch that takes pieces from now on; nil takes none.
 func (p *bulkPeer) setStage(a *stageAssembly) {
 	p.stageMu.Lock()

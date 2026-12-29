@@ -243,6 +243,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go Replication.SlotWait: serial.stopped",
 		},
 		"without the right": {
+			"sync_route.go closure.endSync: machine.EndBarrier", // for CANCEL, also on a stopped A: it writes and tells nothing
 			"client_release.go Replication.HeldResults: recipient.Settled",
 			"client_release.go closure.releasePublished: recipient.Release",
 			"client_release.go closure.releasePublished: recipient.Settled",
@@ -308,7 +309,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
 		"a replica: how far A's view shows, in A's session manifest": {
-			"coverage.go roleState.coverage: view.Frontiers",
+			"coverage.go roleState.coverage: view.Shown",
 		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
