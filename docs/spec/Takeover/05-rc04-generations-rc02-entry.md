@@ -419,9 +419,13 @@ payload, journal and replica directory, in its own tree:
 `attempts/` log is the step record of one attempt. The `volumes/` log is the
 per-volume entry the v1 section asks for: each record names the attempt that
 currently owns the volume on this node. Both logs follow the `OriginSource`
-file rules: exclusive create, mode 0600, single link, private 0700 parents
+file rules: mode 0600, single link, private 0700 parents
 with no symlink, the file and its directory synced before the step continues,
-contiguous ordinals from 1, no rewrite, no deletion. Any other name, a hole or
+contiguous ordinals from 1, no rewrite, no deletion. A record is written and synced
+as `<name>.tmp` and then renamed. Whoever writes holds the lock of the log's
+directory from the look for the name to the end of the write, so also a second
+store over the same root never replaces a record: it is refused. A left `.tmp` is
+no record, and the next record of its number replaces it. Any other name, a hole or
 a bad record fails closed and preserves the files. A log holds at most 4096
 records; reaching the cap is `NEEDS_OPERATOR(step-log-full)`. Retries reuse
 the existing intent and add no record. Only `C3` may write a further INTENT, after

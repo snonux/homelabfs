@@ -22,18 +22,18 @@ const (
 	gatePauseMax = 200 * time.Millisecond
 )
 
-// throughGate runs try until its result is not refused, the code of a request that A
+// throughGate runs try until its result is not BUSY, the code of a request that A
 // answered at a closed gate, and at most until the time of the call that run executes is
 // up. Then the result is Unavailable, as if the node stopped or another install came
 // meanwhile. Without the gate it runs try once.
-func (c *Client) throughGate(refused fsapi.Errno, try func() fsapi.Result) fsapi.Result {
+func (c *Client) throughGate(try func() fsapi.Result) fsapi.Result {
 	if c.gateWait == 0 {
 		return try()
 	}
 	_, _, install, _ := c.repl.installedAt()
 	for pause := gatePause; ; pause = min(2*pause, gatePauseMax) {
 		result := try()
-		if result.Code != refused {
+		if result.Code != fsapi.Busy {
 			return result
 		}
 		left := time.Until(c.until)

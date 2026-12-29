@@ -21,7 +21,7 @@ func TestThroughGate(t *testing.T) {
 			start := time.Now()
 			c.until = start.Add(clientGateWait)
 			edit(c, halt)
-			code = c.throughGate(fsapi.Busy, func() fsapi.Result {
+			code = c.throughGate(func() fsapi.Result {
 				if tries++; tries <= refusals {
 					return busy
 				}

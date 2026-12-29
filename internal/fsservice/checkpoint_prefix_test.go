@@ -154,7 +154,11 @@ func TestCheckpointOfALaterAuthority(t *testing.T) {
 		}
 	}
 	in.Offered, in.Captured = nil, state.Versions[0].Images
-	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Unsupported) {
+	if got, err := RecoverTransactions(t.Context(), in); err != nil || !reflect.DeepEqual(got.Images(), want.Images()) {
 		t.Errorf("captured images of a later authority: %v", err)
+	}
+	in.Captured = second.Offered // its state, with the receipts of a replay for its own write too
+	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Stale) {
+		t.Errorf("prepared images as captured ones: %v", err)
 	}
 }

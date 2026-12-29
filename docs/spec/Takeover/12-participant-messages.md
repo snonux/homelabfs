@@ -259,7 +259,7 @@ nothing of that kind, and nobody may read it as a revocation. When R17's handsha
 | the new launch, key free | the new one | an ordinary request. It closes the rights of the **new** launch only |
 | the new launch, key answered by the old one | the new one | `PERSON(other-request)`. The controller does not send it: one key, one answer. It starts another attempt |
 
-A new launch before `C4` [enlarges the inventory](07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5); that check is the controller's (T9). An answer that says it was made by a launch which was not asked is refused, whoever sends it.
+A new launch before `C4` [enlarges the inventory](07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5); that check is the controller's (T19). An answer that says it was made by a launch which was not asked is refused, whoever sends it.
 
 ## A stored answer holds the node
 
@@ -341,4 +341,4 @@ How the next attempt is started, and that the command names these costs, is T9.
 | `PERSON` | holds. Asks for no stop of the guest because of it |
 | `OTHER_LAUNCH` | leaves the old launch to `C3` |
 
-The last rule of `NEVER` is not kept today: `fence.Closer` forgets `ErrRediscover`, takes an exclusion afterwards and is complete, so a healthy guest could be stopped for a dead attempt (finding 12). Due before a controller uses `Closer` (T9).
+The last rule of `NEVER` is not kept today: `fence.Closer` forgets `ErrRediscover`, takes an exclusion afterwards and is complete, so a healthy guest could be stopped for a dead attempt (finding 12). Due before a controller uses `Closer` (T19).

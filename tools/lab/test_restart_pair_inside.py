@@ -471,11 +471,11 @@ class Judged(unittest.TestCase):
         self.assertEqual(drive_again(self, old, new, nets), 2, 'the new folder is there')
 
     def test_a_run_that_stops(self):
-        run = run_of(type(self), fault={'k2-017-strike': lambda lines: (1, lines)})
+        run = run_of(type(self), fault={'k2-018-strike': lambda lines: (1, lines)})
         self.assertEqual(run.go(), 1)
-        self.assertIn('k2-017-strike', run.said)
+        self.assertIn('k2-018-strike', run.said)
         self.assertEqual(verdict.judge(run.evidence)['k2'][0], 'FAIL')
-        self.assertTrue((run.evidence / 'k2-018-burst.txt').exists(), 'what the writers said is kept too')
+        self.assertTrue((run.evidence / 'k2-019-burst.txt').exists(), 'what the writers said is kept too')
 
 
 def drive_again(test, old, new, nets):
@@ -652,7 +652,7 @@ class Writers(unittest.TestCase):
         parts = []
         for n in (1, 2):
             logs = [Path(self.p.file('k2-%02d-%s' % (n, w), 'a', 'log')) for w in rocky.inside_writers()]
-            had = 1 + (n > 1) * rocky.STOCK
+            had = 1 + (n > 1) * rocky.STOCK  # more lines than any writer finds
 
             def connected(_, logs=logs, had=had):
                 return not all(p.exists() and p.read_text().count('\n') > had for p in logs)
@@ -666,11 +666,11 @@ class Writers(unittest.TestCase):
     def test_what_a_burst_made(self):
         """Counted here once more from the logs: folders, first files, the files for the next kill, and each call."""
         first, second = self.two_bursts()
-        stock = rocky.INSIDE['rm'] * rocky.STOCK
-        for n, burst, folders, had in ((1, first, 13 + 4, 0), (2, second, 9 + 4, stock)):
+        stock, firsts = rocky.INSIDE['rm'] * rocky.STOCK + rocky.INSIDE['mv'], rocky.INSIDE['sync']  # firsts have a line of another kind
+        for n, burst, folders, had in ((1, first, 13 + 13, -firsts), (2, second, 13, stock)):
             said = [x for w in rocky.inside_writers() for x in rocky.lines_of(self.p, n, 'a', w)]
             want = {k: sum(x[0] == k for x in said) for k in inside.KINDS}
-            want['excl'] += rocky.INSIDE['sync'] + stock - had
+            want['excl'] += firsts + stock - had
             want['mkdir'] += folders
             self.assertEqual(burst.made, want)
             self.assertEqual(list(inside.writers_ran(burst)), [])
@@ -679,6 +679,21 @@ class Writers(unittest.TestCase):
             self.assertEqual([x[0] for x in all_[:rocky.STOCK + 1]], ['excl'] * rocky.STOCK + ['rm'])
             self.assertEqual({x[2] for x in all_}, {'ok'})
             self.assertEqual(rocky.audit_one(self.p, 2, 'a', name)[1:], (0, 0, 0))
+
+    def test_with_a_stock_each_first_call_is_of_the_writers_kind(self):
+        """And the audit asks nothing of the stock for a kill that never came."""
+        rocky.stock(self.p, 1, 'a')
+        before = {w: len(rocky.lines_of(self.p, 1, 'a', w)) for w in rocky.inside_writers() if os.path.exists(self.p.file('k2-01-' + w, 'a', 'log'))}
+        self.assertEqual(before, {'sync-1': 1, 'sync-2': 1, 'rm-1': 4, 'rm-2': 4, 'rm-3': 4, 'mv-1': 1, 'mv-2': 1, 'mv-3': 1})
+        burst, _ = self.two_bursts()
+        self.assertEqual((list(inside.writers_ran(burst)), burst.odd, burst.first), ([], [], []))
+        for writer in rocky.inside_writers():
+            kind = rocky.lines_of(self.p, 1, 'a', writer)[before.get(writer, 0)][0]
+            self.assertEqual(kind, 'fsync' if writer.startswith('sync') else writer[:-2])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rocky.audit(self.p, 'a')
+        self.assertEqual({x.split()[1] for x in out.getvalue().splitlines()}, {'1', '2'})
+        self.assertEqual({x.split(maxsplit=4)[4] for x in out.getvalue().splitlines()}, {'0 0 0'})
 
     def test_the_writer_whose_first_file_exists(self):
         """It says so, goes on, and is read back; the wire's "half" explains it, and only O_EXCL is a FAIL for it."""

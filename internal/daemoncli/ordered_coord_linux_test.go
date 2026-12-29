@@ -86,6 +86,11 @@ func checkOrderedFloors(t *testing.T, s *serveCluster, reader *coord.Client) {
 
 func coordinatedMembers(t *testing.T, requests bool) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
 	t.Helper()
+	return coordinatedBy(t, requests, registerOrdered)
+}
+
+func coordinatedBy(t *testing.T, requests bool, register func(*testing.T, *serveCluster, *coord.Memory) record.NormalAuthority) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
+	t.Helper()
 	s := newServeCluster(t)
 	m, err := coord.NewMemory(uuidN(1))
 	if err != nil {
@@ -106,7 +111,7 @@ func coordinatedMembers(t *testing.T, requests bool) (*serveCluster, *coord.Memo
 		o.grants, o.activations, o.formationDir = d, d, freshFormationDir(t)
 		s.startOne(i, o)
 	}
-	a := registerOrdered(t, s, m)
+	a := register(t, s, m)
 	carryOrderedRecords(t, s, "attestation")
 	carryOrderedRecords(t, s, "receipt")
 	s.await("coordinated formation", s.allReady)

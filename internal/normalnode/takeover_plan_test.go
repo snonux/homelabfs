@@ -1,0 +1,361 @@
+package normalnode
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+func planID(n byte) record.UUID { var u record.UUID; u[0], u[15] = 0x40, n; return u }
+
+func planLaunchOf(node, launch byte) record.Launch {
+	return record.Launch{Node: planID(node), Incarnation: planID(launch)}
+}
+
+// planGood are the facts of B where nothing blocks: nodes 1 (A), 2 (B, this one) and 3 (C).
+func planGood(t *testing.T) planFacts {
+	t.Helper()
+	nodes := []record.UUID{planID(1), planID(2), planID(3)}
+	a := record.NormalAuthority{Cluster: planID(20), Registry: planID(21), RegistryRevision: 1, RecoveryGeneration: planID(22), Closure: planID(23), ManifestVersion: 1, Admitted: nodes,
+		Volumes:   []record.NormalVolume{{Volume: planID(7), Generation: planID(24), Configuration: planID(25), Epoch: 1, Replicas: nodes}},
+		Sequencer: planLaunchOf(1, 11), OwnerPartner: planLaunchOf(2, 12), FenceLineage: []record.Hash{{1}}}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := planLaunchOf(3, 13)
+	f := planFacts{self: a.OwnerPartner, known: true, installed: true, authority: a, hash: hash, registry: 5, sessions: []admin.PlanSession{{PlanLaunch: planLaunch(c), Ready: true}}, peers: map[record.UUID]record.Launch{c.Node: c}}
+	f.ask = admin.TakeoverPlanRequest{Volume: planID(7).String(), LostNode: planID(1).String(), Authority: hex.EncodeToString(hash[:])}
+	f.disk = planDisk{streams: []planStream{{stream: record.OriginStream{Origin: planID(1)}, first: 1, through: 9, slot: 9}}, slot: 9, selected: 9, checkpoint: &planCheckpoint{slot: 4}}
+	f.etcd = planEtcdGood(a, hash)
+	return f
+}
+
+func planEtcdGood(a record.NormalAuthority, hash record.Hash) planEtcd {
+	history := cluster.History{Generation: a.RecoveryGeneration, Configuration: planID(25), Epoch: 1, CoordinatorTerm: 1}
+	p := coord.Policy{Mode: coord.Normal, Registry: cluster.Config{Revision: 5, Volumes: []cluster.Volume{{ID: planID(7), History: history}}}}
+	for _, n := range a.Admitted {
+		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: n, Admission: cluster.Admitted})
+		p.Registry.Volumes[0].Members = append(p.Registry.Volumes[0].Members, cluster.Member{Node: n})
+	}
+	return planEtcd{policy: &coord.Snapshot{Policy: p, Revision: 3}, grant: &coord.Allocation{Grant: coord.Grant{Owner: a.Sequencer.Node, Incarnation: a.Sequencer.Incarnation, History: history}, Revision: 4},
+		activation: &coord.ActivationRecord{Revision: 4, Activation: coord.Activation{Authority: hex.EncodeToString(hash[:]), Attempt: planID(60), Sequencer: coord.Launch(a.Sequencer), Partner: coord.Launch(a.OwnerPartner)}}}
+}
+
+func planNames(l []admin.PlanLine) (names []string) {
+	for _, b := range l {
+		names = append(names, b.Name)
+	}
+	return names
+}
+
+func TestPlanWithoutABlock(t *testing.T) {
+	p := planGood(t).plan(time.Unix(0, 0))
+	if p.Verdict != admin.PlanNoBlock || p.Blocks == nil || len(p.Blocks) != 0 {
+		t.Fatalf("%s %+v", p.Verdict, p.Blocks)
+	}
+	if !strings.Contains(p.Note, "promises nothing about a later moment") {
+		t.Fatal(p.Note)
+	}
+	want := []string{UnknownSlotsOfA, UnknownTransactionsOfA, UnknownDiskOfA, UnknownLifeOfA, UnknownBroker, UnknownOther, UnknownFrontEnds, UnknownController, UnknownClaims}
+	if got := planNames(p.NotKnown); !slices.Equal(got, want) {
+		t.Fatalf("not known: %v", got)
+	}
+	f := p.Found
+	if f.Role != "B" || f.Pair == nil || f.Pair.A.Node != planID(2).String() || f.Pair.B.Node != planID(3).String() || f.Etcd.NextEpoch != 2 {
+		t.Fatalf("%+v", f)
+	}
+	if s := f.Slots; s.AtLeast != 9 || s.Checkpoint != 4 || s.After != 5 || !s.All || s.Limit != 4096 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// planBlock is one refusal: what makes it, and the names that it gives.
+type planBlock struct {
+	what string
+	set  func(*planFacts)
+	want []string
+}
+
+func checkPlanBlocks(t *testing.T, blocks []planBlock) {
+	t.Helper()
+	for _, b := range blocks {
+		t.Run(b.what, func(t *testing.T) {
+			f := planGood(t)
+			b.set(&f)
+			p := f.plan(time.Unix(0, 0))
+			if got := planNames(p.Blocks); !slices.Equal(got, b.want) {
+				t.Fatalf("blocks %+v, want %v", p.Blocks, b.want)
+			}
+			if p.Verdict != admin.PlanBlocked {
+				t.Fatal(p.Verdict)
+			}
+			for _, l := range append(p.Blocks, p.NotKnown...) {
+				if l.Reason == "" || l.Needs == "" {
+					t.Errorf("%+v does not say all", l)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanBlocksOfTheRequestAndTheNode(t *testing.T) {
+	checkPlanBlocks(t, []planBlock{
+		{"nothing named", func(f *planFacts) { f.ask = admin.TakeoverPlanRequest{} }, []string{BlockNotNamed}},
+		{"no authority named", func(f *planFacts) { f.ask.Authority = "" }, []string{BlockNotNamed}},
+		{"another volume", func(f *planFacts) { f.ask.Volume = planID(8).String() }, []string{BlockVolume}},
+		{"another authority", func(f *planFacts) { f.ask.Authority = strings.Repeat("0", 64) }, []string{BlockAuthority}},
+		{"the lost node is not A", func(f *planFacts) { f.ask.LostNode = planID(3).String() }, []string{BlockLostNode}},
+		{"on A", func(f *planFacts) { f.self = f.authority.Sequencer }, []string{BlockOnA}},
+		{"outside S", func(f *planFacts) { f.self = planLaunchOf(9, 9) }, []string{BlockNotInS}},
+		{"not installed", func(f *planFacts) { f.installed, f.held = false, &admin.NotInstalled{Reason: HeldClosed, Needs: "x"} }, []string{BlockNotInstalled}},
+		{"not installed now", func(f *planFacts) { f.installed = false }, []string{BlockNotInstalled}},
+		{"stopped", func(f *planFacts) { f.stopped = &admin.HeldAlso{Reason: HeldGates, Needs: "x"} }, []string{BlockStopped}},
+		{"emergency", func(f *planFacts) { f.barred = ErrEmergencyActive }, []string{BlockEmergency}},
+		{"retired by a loss", func(f *planFacts) { f.stopped = &admin.HeldAlso{Reason: HeldRetired, Needs: "x"} }, []string{BlockStopped, BlockLoss}},
+		{"held by a loss", func(f *planFacts) {
+			f.installed, f.held = false, &admin.NotInstalled{Reason: HeldClosed, Needs: "x", Also: []admin.HeldAlso{{Reason: HeldRetired}}}
+		}, []string{BlockNotInstalled, BlockLoss}},
+		{"snapshots", func(f *planFacts) { f.snapshots = true }, []string{BlockSnapshots}},
+		{"front end", func(f *planFacts) { f.o.FrontEnd = true }, []string{BlockFrontEnd}},
+		{"B was restarted", func(f *planFacts) {
+			f.self.Incarnation, f.stopped = planID(99), &admin.HeldAlso{Reason: HeldEarlierLaunch}
+		}, []string{BlockOwnLaunch}},
+	})
+}
+
+func TestPlanBlocksOfTheClosureAndThePeers(t *testing.T) {
+	atC := func(f *planFacts, b record.Launch) {
+		f.self = planLaunchOf(3, 13)
+		f.sessions, f.peers = []admin.PlanSession{{PlanLaunch: planLaunch(b), Ready: true}}, map[record.UUID]record.Launch{b.Node: b}
+	}
+	checkPlanBlocks(t, []planBlock{
+		{"two volumes", func(f *planFacts) { f.authority.Volumes = append(f.authority.Volumes, f.authority.Volumes[0]) }, []string{BlockVolumes}},
+		{"two copies", func(f *planFacts) {
+			f.authority.Volumes[0].Replicas = f.authority.Admitted[:2]
+			f.etcd.policy.Policy.Registry.Volumes[0].Members = f.etcd.policy.Policy.Registry.Volumes[0].Members[:2]
+		}, []string{BlockCopies}},
+		{"no session with C", func(f *planFacts) { f.sessions, f.peers = nil, nil }, []string{BlockPartner}},
+		{"C is not ready", func(f *planFacts) { f.sessions[0].Ready = false }, []string{BlockPartner}},
+		{"at C, B was restarted", func(f *planFacts) { atC(f, planLaunchOf(2, 99)) }, []string{BlockOtherLaunch}},
+	})
+	f := planGood(t)
+	atC(&f, f.authority.OwnerPartner)
+	if pair, err := f.pair(); err != nil || pair[0] != f.authority.OwnerPartner || pair[1] != f.self || len(f.blocks()) != 0 || f.found().Role != "C" {
+		t.Fatalf("%v %v %v", pair, err, f.blocks())
+	}
+}
+
+func TestPlanBlocksOfTheDisk(t *testing.T) {
+	other := transition.Dependency{Kind: transition.DependTransaction, Volumes: []record.UUID{planID(7), planID(8)}, Known: true}
+	checkPlanBlocks(t, []planBlock{
+		{"transaction", func(f *planFacts) { f.disk.transaction = "frame 3" }, []string{BlockTransaction}},
+		{"tied to another volume", func(f *planFacts) { f.disk.dependencies = []transition.Dependency{other} }, []string{BlockVolumes}},
+		{"a stream cannot be read", func(f *planFacts) { f.disk.streams[0].err = errors.New("bad") }, []string{BlockDiscovery}},
+		{"bad and late", func(f *planFacts) { f.disk.streams[0].err = errors.Join(errors.New("bad"), errPlanTime) }, []string{BlockDiscovery}},
+		{"own streams unknown", func(f *planFacts) { f.disk.unknown = errOwnUnknown }, []string{BlockDiscovery}},
+		{"no stream", func(f *planFacts) { f.disk.streams = nil }, []string{BlockDiscovery}},
+		{"no slot, and no checkpoint", func(f *planFacts) { f.disk.slot, f.disk.selected, f.disk.checkpoint = 0, 0, nil }, []string{BlockNoSlot, BlockNamelessEnd}},
+		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},
+		{"4097 slots from the first on", func(f *planFacts) { f.disk.slot, f.disk.checkpoint = 4097, nil }, []string{BlockSlots, BlockNamelessEnd}},
+		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
+		{"a bad checkpoint", func(f *planFacts) { f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad") }, []string{BlockNamelessEnd}},
+	})
+	f := planGood(t)
+	f.disk.slot = 4 + 4096
+	if b := f.blocks(); len(b) != 0 {
+		t.Fatalf("4096 slots: %+v", b)
+	}
+}
+
+// Too little time is a block, as nobody knows what is in the frames, and it says how many they are.
+func TestPlanOutOfTime(t *testing.T) {
+	f := planGood(t)
+	f.disk.streams[0].err, f.disk.streams[0].seen = errPlanTime, 8
+	p := f.plan(time.Unix(0, 0))
+	if !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) || p.Verdict != admin.PlanBlocked || !strings.Contains(p.Blocks[0].Reason, "at least 7 frames") || !slices.Contains(planNames(p.NotKnown), UnknownFrames) || p.Found.Slots.All || p.Found.Slots.Streams[0].Unknown == "" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestPlanBlocksOfEtcd(t *testing.T) {
+	bad := func(err error) func(*planFacts) { return func(f *planFacts) { f.etcd = planEtcd{err: err} } }
+	volume := func(f *planFacts) *cluster.Volume { return &f.etcd.policy.Policy.Registry.Volumes[0] }
+	reserved := func(attempt byte) *coord.ReservationRecord {
+		return &coord.ReservationRecord{Reservation: coord.Reservation{Attempt: planID(attempt), History: cluster.History{Epoch: 2}}}
+	}
+	checkPlanBlocks(t, []planBlock{
+		{"no answer", bad(fmt.Errorf("x: %w", coord.ErrUnavailable)), []string{BlockEtcdAnswer}},
+		{"too late", bad(context.DeadlineExceeded), []string{BlockEtcdAnswer}},
+		{"denied", bad(coord.ErrDenied), []string{BlockEtcdDenied}},
+		{"unreadable", bad(errors.New("bad JSON")), []string{BlockEtcdRead}},
+		{"the policy changed", func(f *planFacts) { f.etcd.changed = true }, []string{BlockEtcdChanged}},
+		{"no policy", func(f *planFacts) { f.etcd.policy = nil }, []string{BlockNoPolicy}},
+		{"emergency", func(f *planFacts) { f.etcd.policy.Policy.Mode = coord.Emergency }, []string{BlockEmergency}},
+		{"registry", func(f *planFacts) { f.registry = 6 }, []string{BlockRegistry}},
+		{"volume missing", func(f *planFacts) { volume(f).ID = planID(8) }, []string{BlockPolicyVolume, BlockEpoch}},
+		{"generation", func(f *planFacts) { volume(f).History.Generation = planID(90) }, []string{BlockGeneration}},
+		{"a node left", func(f *planFacts) { f.etcd.policy.Policy.Registry.Nodes[2].Admission = cluster.Removed }, []string{BlockSet}},
+		{"another member", func(f *planFacts) { volume(f).Members[2].Node = planID(9) }, []string{BlockSet}},
+		{"no grant", func(f *planFacts) { f.etcd.grant = nil }, []string{BlockNoGrant}},
+		{"no activation", func(f *planFacts) { f.etcd.activation = nil }, []string{BlockNoActivation}},
+		{"not the first, no grant", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.grant = 2, nil }, []string{BlockNotFirst, BlockNoGrant}},
+		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockNotFirst, BlockNoActivation}},
+		{"grant of another configuration", func(f *planFacts) { f.etcd.grant.Grant.History.Configuration = planID(91) }, []string{BlockGrant}},
+		{"grant of a later epoch", func(f *planFacts) { f.etcd.grant.Grant.History.Epoch = 2 }, []string{BlockGrant}},
+		{"grant of another node", func(f *planFacts) { f.etcd.grant.Grant.Owner = planID(3) }, []string{BlockGrant}},
+		{"grant of another launch of A", func(f *planFacts) { f.etcd.grant.Grant.Incarnation = planID(93) }, []string{BlockGrant}},
+		{"another authority is active", func(f *planFacts) { f.etcd.activation.Activation.Authority = strings.Repeat("0", 64) }, []string{BlockActivation}},
+		{"another A is active", func(f *planFacts) { f.etcd.activation.Activation.Sequencer.Incarnation = planID(92) }, []string{BlockActivation}},
+		{"another B is active", func(f *planFacts) { f.etcd.activation.Activation.Partner.Incarnation = planID(92) }, []string{BlockActivation}},
+		{"two writes", func(f *planFacts) { f.etcd.activation.Revision = 9 }, []string{BlockTwoWrites}},
+		{"another attempt", func(f *planFacts) { f.etcd.reservation = reserved(61) }, []string{BlockAttempt}},
+		{"an old etcd", func(f *planFacts) { f.authority.Volumes[0].Epoch = 7 }, []string{BlockGrant, BlockEpoch}},
+	})
+	f := planGood(t)
+	f.etcd.reservation = reserved(60) // the attempt that is active is over
+	if b := f.blocks(); len(b) != 0 || f.etcd.nextEpoch(planID(7)) != 3 {
+		t.Fatalf("%+v", b)
+	}
+}
+
+// The next epoch is above each of the three, as in coord.Client.Reserve; one that has no next is refused.
+func TestPlanNextEpoch(t *testing.T) {
+	f := planGood(t)
+	f.etcd.grant.Grant.History.Epoch = 8
+	if n := f.etcd.nextEpoch(planID(7)); n != 9 {
+		t.Fatal(n)
+	}
+	f.etcd.policy.Policy.Registry.Volumes[0].History.Epoch = ^uint64(0)
+	if n := f.etcd.nextEpoch(planID(7)); n != 0 || !slices.Contains(planNames(f.blocks()), BlockEpoch) {
+		t.Fatal(n)
+	}
+}
+
+// A node that knows no authority says so, and what it did not look at.
+func TestPlanWithoutAnAuthority(t *testing.T) {
+	f := planFacts{self: planLaunchOf(2, 12), held: &admin.NotInstalled{Reason: HeldNoAuthority, Needs: "x"}}
+	p := f.plan(time.Unix(0, 0))
+	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestDiscoverer(t *testing.T) {
+	f := planGood(t)
+	c := closureDiscoverer{look: func(context.Context) (planFacts, error) { return f, nil }}
+	r := transition.Request{Step: transition.Step{ID: "D1"}, Header: transition.AttemptHeader{Predecessors: []record.Hash{f.hash}}}
+	perform := func(hold transition.Hold, reason string) transition.Outcome {
+		t.Helper()
+		out, err := c.Perform(t.Context(), r)
+		if err != nil || out.Hold != hold || out.Reason != reason || (hold != transition.Running) != (out.Evidence == nil && out.Members == nil) {
+			t.Fatalf("%+v %v", out, err)
+		}
+		return out
+	}
+	out := perform(transition.Running, "")
+	if !slices.Equal(out.Members, []record.UUID{planID(7)}) {
+		t.Fatalf("%v", out.Members)
+	}
+	for _, e := range [][]transition.Evidence{out.Evidence, nil, {{Class: transition.ClassAuthority}}} {
+		if ok, err := c.Verify(t.Context(), r, e); err != nil || ok != (len(e) == 1 && e[0].Digest == f.hash) {
+			t.Fatalf("%v: %v %v", e, ok, err)
+		}
+	}
+	good := f
+	f.disk.streams = []planStream{{err: errPlanTime}}
+	perform(transition.Waiting, "discovery")
+	f = good
+	f.disk.selected, f.disk.checkpoint = 0, nil
+	perform(transition.NeedsOperator, "no-selected-slot")
+	f = good
+	f.sessions = nil
+	perform(transition.Waiting, "partner-unavailable")
+	f = good
+	r.Header.Predecessors = []record.Hash{{1}}
+	if _, err := c.Perform(t.Context(), r); err == nil {
+		t.Fatal("D1 about another authority")
+	}
+	r.Step.ID = "D2"
+	if _, err := c.Perform(t.Context(), r); !errors.Is(err, ErrNotDiscovery) {
+		t.Fatal(err)
+	}
+}
+
+// Streams that were read, that end the time, that cannot be read, and that were trimmed.
+func TestPlanReadsStreams(t *testing.T) {
+	disk, err := vfs.NewSimulator(vfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := planGood(t)
+	v := f.authority.Volumes[0]
+	stream := record.OriginStream{Cluster: f.authority.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: 1, Origin: planID(2), Journal: planID(40)}
+	j, err := NewSharedJournals(disk, segment.OriginLimits{Instance: segment.Limits{Segments: 8, Bytes: 1 << 20}}).Journal(t.Context(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := record.NormalRef{Stream: stream, Sequence: 9, Creator: f.authority.Sequencer, Kind: record.NormalGrantKind, SHA256: record.Hash{1}}
+	grant.Stream.Origin = planID(1)
+	origin := grant.Stream
+	origin.Origin = planID(3)
+	for n, payload := range []any{record.OriginOpen{Segment: planID(41), MaximumBytes: 1024},
+		record.MemoryAcceptance{Grant: grant, Slot: record.OrderedSlot{Authority: f.hash, Sequencer: f.authority.Sequencer, Serial: 7}, Origin: origin, Recipient: f.self, Phase: 1, Target: grant, Dependencies: []record.NormalRef{grant}},
+		record.MemoryAcceptance{Grant: grant, Slot: record.OrderedSlot{Authority: record.Hash{9}, Sequencer: f.authority.Sequencer, Serial: 70}, Origin: origin, Recipient: f.self, Phase: 1, Target: grant, Dependencies: []record.NormalRef{grant}}} {
+		raw, err := record.EncodeNormal(record.NormalRecord{Stream: stream, Sequence: uint64(n + 1), Operation: planID(42), Creator: f.self, Payload: payload})
+		if err == nil {
+			_, err = j.Append(t.Context(), raw)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(ctx context.Context) planDisk {
+		d := planDisk{streams: []planStream{{stream: stream, src: j.OriginSource}}}
+		d.readAll(ctx, f.hash)
+		return d
+	}
+	if d := read(t.Context()); !d.all() || d.slot != 7 || d.selected != 0 || d.streams[0].through != 3 || d.onlyLate() { // the slot of another authority does not count
+		t.Fatalf("%+v", d)
+	}
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	if d := read(over); d.all() || !d.onlyLate() {
+		t.Fatalf("%+v", d)
+	}
+	trimmed := planDisk{streams: []planStream{{stream: stream, first: 7}}}
+	trimmed.readAll(t.Context(), f.hash)
+	if trimmed.all() || trimmed.onlyLate() || !errors.Is(trimmed.doubt(), errPlanTrimmed) {
+		t.Fatalf("%+v", trimmed)
+	}
+	trimmed = planDisk{checkpoint: &planCheckpoint{slot: 3}, streams: []planStream{{stream: stream, first: 7}}}
+	if trimmed.readAll(t.Context(), f.hash); !trimmed.all() {
+		t.Fatalf("%+v", trimmed)
+	}
+}
+
+// Whoever has the answer of one look may begin the next one at once: a healthy disk is never
+// said to hang because the look before was a moment behind its own answer (finding 11).
+func TestPlanLookAfterLook(t *testing.T) {
+	var p planLooks
+	for i := range 20_000 {
+		out, err := p.begin(func() planDisk { return planDisk{} })
+		if err != nil {
+			t.Fatalf("look %d: %v", i, err)
+		}
+		<-out
+	}
+}

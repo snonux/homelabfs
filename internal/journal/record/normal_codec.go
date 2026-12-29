@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"reflect"
+	"slices"
 )
 
 const normalHeaderBytes = 172
@@ -105,6 +106,18 @@ func NormalAuthorityHash(a NormalAuthority) (Hash, error) {
 		return Hash{}, err
 	}
 	return sha256.Sum256(b), nil
+}
+
+// InheritsFences reports whether next has every fence of old's lineage. A successor inherits
+// them all (docs/spec/Transactions/03-sn20-schemas-sn23-phases.md, "A node's disk is gone
+// behind a copy"): with one missing, recovery cannot see that a fenced node came back.
+func InheritsFences(next, old NormalAuthority) bool {
+	for _, fence := range old.FenceLineage {
+		if !slices.Contains(next.FenceLineage, fence) {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalReference derives identity exclusively from verified creator bytes.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -24,7 +25,8 @@ func (s *Store) read(ctx context.Context, dir string, attempts bool) ([]Record, 
 }
 
 // readLog is read plus the SHA-256 of the exact bytes of the last record.
-func (s *Store) readLog(ctx context.Context, dir string, attempts bool) ([]Record, record.Hash, error) {
+func (s *Store) readLog(ctx context.Context, dir string, attempts bool) (_ []Record, _ record.Hash, err error) {
+	defer func() { err = damaged(dir, err) }()
 	if _, err := s.backend.Stat(ctx, dir); errors.Is(err, fs.ErrNotExist) && !attempts {
 		return nil, record.Hash{}, nil
 	} else if err != nil {
@@ -63,9 +65,29 @@ func (s *Store) readLog(ctx context.Context, dir string, attempts bool) ([]Recor
 	return out, last, nil
 }
 
+// DamagedLog is one log that says ErrCorrupt. Nothing else of the store is concerned: a person moves
+// exactly Dir out of the control root and keeps it, and then the store goes on without it, also in a
+// process that runs.
+type DamagedLog struct {
+	Dir string // below the control root
+	err error
+}
+
+func (e *DamagedLog) Error() string {
+	return "transition: the log " + e.Dir + " is damaged: " + e.err.Error()
+}
+func (e *DamagedLog) Unwrap() error { return e.err }
+
+func damaged(dir string, err error) error {
+	if !errors.Is(err, ErrCorrupt) {
+		return err
+	}
+	return &DamagedLog{dir, err}
+}
+
 // settle makes a log of n records durable before anything relies on it. A
-// record is written under its final name, so a process that ended before its
-// two syncs left one that a power cut can still take or tear. That can only be
+// process that ended between the rename of a record and the sync of its name
+// left one that a power cut can still take. That can only be
 // the last record: append never goes on after a failed sync, and a later
 // process comes through here first. A failed sync refuses the log.
 func (s *Store) settle(ctx context.Context, dir string, n uint64) error {
@@ -120,6 +142,11 @@ func (s *Store) scan(ctx context.Context, dir string) (n uint64, retErr error) {
 	for {
 		entries, err := d.ReadDir(ctx, 64)
 		for _, e := range entries {
+			if name, temp := strings.CutSuffix(e.Name, tempSuffix); temp && e.Info.Mode.IsRegular() {
+				if _, ok := parseName(name); ok {
+					continue
+				}
+			}
 			ord, ok := parseName(e.Name)
 			if !ok || e.Info.Mode != 0o600 || e.Info.Links != 1 || e.Info.Size > MaxRecordBytes {
 				return 0, fmt.Errorf("%w: file %q", ErrCorrupt, e.Name)

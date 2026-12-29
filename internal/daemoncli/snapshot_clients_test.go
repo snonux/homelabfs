@@ -29,16 +29,22 @@ type snapshotClients struct {
 // and numbered requests, which have no key of their own.
 func clientsBesideSnapshots(t *testing.T, interval time.Duration, syncs bool) snapshotClients {
 	t.Helper()
+	return clientsBesideSnapshotsWith(t, interval, syncs, func(*Config) {})
+}
+
+func clientsBesideSnapshotsWith(t *testing.T, interval time.Duration, syncs bool, edit func(*Config)) snapshotClients {
+	t.Helper()
 	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)}, patience: 20 * time.Second}
 	e.published = true
 	for i := range e.configs {
 		withSnapshotCheckpoints(&e.configs[i])
 		e.configs[i].AllOriginClientIO = true
+		edit(&e.configs[i])
 		writeAllOrigin(t, configName(e.configs[i]), e.configs[i])
 	}
 	opts := checkpointingOptions(interval)
 	opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
-		r.Client.Barriers = syncs
+		r.Client.Barriers = r.Client.Barriers || syncs
 	}
 	e.start(opts)
 	e.auth = e.install(0, 1)
@@ -97,11 +103,18 @@ func TestSnapshotBesideClients(t *testing.T) {
 	s.c.must(1, fsapi.Command{Operation: fsapi.Sync, Object: file, Durability: fsapi.FileDurability})
 	set := s.held(0x71)
 
-	// Reads go on. A write, a removal and a Sync wait, and end as not done.
+	// Reads go on, and so does a Sync: what it confirms is done already. A write and a
+	// removal wait, and end as not done.
+	for m := 1; m <= 2; m++ {
+		start := time.Now()
+		if s.c.must(m, fsapi.Command{Operation: fsapi.Sync, Object: file, Durability: fsapi.FileDurability}); time.Since(start) > 2*time.Second {
+			t.Fatalf("the Sync of daemon %d took %v", m, time.Since(start))
+		}
+	}
 	if r := s.c.must(2, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 64}); string(r.Data) != "before" {
 		t.Fatalf("read %q", r.Data)
 	}
-	for _, c := range []fsapi.Command{createCommand(root, "late"), {Operation: fsapi.Unlink, Parent: root, Name: "gone"}, {Operation: fsapi.Sync, Object: file, Durability: fsapi.FileDurability}} {
+	for _, c := range []fsapi.Command{createCommand(root, "late"), {Operation: fsapi.Unlink, Parent: root, Name: "gone"}} {
 		start := time.Now()
 		if _, err := s.c.call(1, clientRoot, c); !errors.Is(err, fsapi.Unavailable) || time.Since(start) < 2*time.Second {
 			t.Fatalf("operation %d ended with %v after %v", c.Operation, err, time.Since(start))

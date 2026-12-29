@@ -75,3 +75,7 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
 | Restart of any node | the node stays out; the data is on its disk, but not served |
+- **Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
+  during a snapshot is told to come again and has no effect; the client waits until the
+  release. Each change is held for up to 3 s first, and a read behind it on the same
+  connection, or on A behind any change, waits with it.
