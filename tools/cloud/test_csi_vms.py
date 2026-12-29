@@ -331,7 +331,7 @@ class Looks(Offline):
     def test_not_started(self):
         self.world(pod=self.waiting)
         self.c.not_started('x', 'p')
-        for status in ({'state': {'running': {}}}, {'state': {'terminated': {}}}, {'state': {'waiting': {}}, 'restartCount': 1}):
+        for status in ({'state': {'running': {'startedAt': 'x'}}}, {'state': {'terminated': {}}}, {'state': {'waiting': {}}, 'restartCount': 1}):
             self.world(pod={'status': {'containerStatuses': [status]}})
             self.assertRaises(cases.Failed, self.c.not_started, 'x', 'p')
         self.world(pod=None)
@@ -381,7 +381,7 @@ class Looks(Offline):
             self.assertFalse(look())
         self.world(claim={'Worker': 'csi-w1', 'Stage': 5})
         self.assertRaises(cases.Failed, look)
-        self.world(claim={'Worker': '', 'Stage': 0}, pod={'status': {'containerStatuses': [{'state': {'running': {}}}]}})
+        self.world(claim={'Worker': '', 'Stage': 0}, pod={'status': {'containerStatuses': [{'state': {'running': {'startedAt': 'x'}}}]}})
         self.assertRaises(cases.Failed, look)
         self.world(claim={'Worker': 'csi-w0', 'Stage': 5}, status={'Stage': None}, mounts=[])
         self.assertTrue(look())
@@ -600,7 +600,7 @@ class Runs(Offline):
     def test_tidy_says_when_something_is_left(self):
         for wrong, code in (('', 0), ('a mount is left', 1)):
             with mock.patch.object(cases, 'end_pods') as end, mock.patch.object(cases, 'wait_clean', return_value=wrong), mock.patch.object(self.lab, 'supervisor', side_effect=lambda h, v: [{'supervisor': 'refusing' if v.name == 'rwo-b' else 'serving'}]), \
-                    mock.patch.object(cases.Case, 'hangup') as up, mock.patch('builtins.print'), mock.patch('time.strftime', return_value=f't{code}'):
+                    mock.patch.object(cases.Case, 'hangup') as up, mock.patch.object(probe, 'config_of', return_value={}), mock.patch('builtins.print'), mock.patch('time.strftime', return_value=f't{code}'):
                 self.assertEqual(cases.tidy(self.lab), code)
             self.assertEqual([x.args[1].name for x in up.call_args_list], ['rwo-b'] * 2)
             end.assert_called_once()
@@ -665,18 +665,24 @@ class Probe(Offline):
     def setUp(self):
         super().setUp()
         self.c = mock.Mock(lab=self.lab, rwo_a=self.lab.volumes['rwo-a'], dir=self.tmp)
+        self.lab.state['nodes'] = {'csi-h1/rwo-a': 'n1'}
 
         def want(what, good, seen=''):
             if not good:
                 raise cases.Failed(what)
         self.c.want.side_effect = want
 
-    def test_the_key_goes_in_and_out_and_nothing_else_changes(self):
-        old = {'format_version': 1, 'nfs_csi': '/x'}
-        for before, on, after in ((old, True, old | {probe.KEY: True}), (old | {probe.KEY: True}, False, old)):
-            with mock.patch.object(self.lab, 'ssh', return_value=json.dumps(before)), mock.patch.object(self.lab, 'put') as put:
+    def ssh(self, text):
+        return mock.patch.object(self.lab, 'ssh', return_value=text)
+
+    def test_the_key_goes_in_and_out(self):
+        config = {}
+        for on in (True, False):
+            with mock.patch.object(self.lab, 'ssh', return_value=mock.Mock(stdout='yes')), mock.patch.object(self.lab, 'put') as put:
                 probe.set_key(self.c, on)
-            self.assertEqual(json.loads(put.call_args.args[2]), after)
+            config[on] = json.loads(put.call_args.args[2])
+        self.assertEqual(config[False], json.loads(csi_vms.host_config(self.c.rwo_a, 'n1', 'csi-w1', True)))
+        self.assertEqual(config[True], config[False] | {probe.KEY: True, probe.READY: 120000})  # more is a no: restartable() of the supervisor
         self.assertEqual(self.c.hangup.call_count, 2)
 
     def test_only_a_pod_that_asks_for_it_has_a_probe(self):
@@ -685,26 +691,87 @@ class Probe(Offline):
         self.assertEqual(one(probe.PROBE)['livenessProbe']['failureThreshold'], 3)
         self.assertEqual(one()['env'][1]['value'], '/v/rwo-a/data')
 
+    def kernel(self, *lines):
+        with self.ssh('\n'.join(['[1.0] w kernel: hfs-probe begin u', *lines, '[9.9] w kernel: hfs-probe end u'])):
+            return probe.kernel(self.c, 'u')
+
     def test_the_kernel_log(self):
-        waits = '[ 9.1] w kernel: INFO: task dd:4711 blocked in I/O wait for more than 122 seconds.\n'
-        with mock.patch.object(self.lab, 'ssh', return_value=waits):
-            probe.kernel(self.c, 1)
+        waits = '[ 9.1] w kernel: INFO: task dd:4711 blocked in I/O wait for more than 122 seconds.'
+        self.assertEqual(self.kernel(waits, ' Call Trace:', ' nfs_wait'), [])
         self.assertIn('dd over 122 s', self.c.step.call_args.args[0])
-        for bad in ('BUG: unable to handle', 'Oops: 0000', 'Kernel panic - not syncing', 'watchdog: BUG: soft lockup'):
-            with mock.patch.object(self.lab, 'ssh', return_value=waits + bad), self.assertRaises(cases.Failed):
-                probe.kernel(self.c, 1)
+        self.assertEqual(self.kernel('debug: nothing'), [])
+        for bad in ('BUG: unable to handle', 'Oops: 0000', 'Kernel panic - not syncing', 'WARNING: CPU: 0 at nfs', 'list_del corruption', 'Out of memory: Killed process 1', 'Call Trace:'):
+            self.assertRaises(cases.Failed, self.kernel, bad)
+
+    def test_a_starved_cpu_is_no_fault_but_told(self):
+        lockup = 'watchdog: BUG: soft lockup - CPU#0 stuck for 22s!'
+        self.assertEqual(self.kernel(lockup, 'Call Trace:', 'do_idle'), [lockup])
+        self.assertRaises(cases.Failed, self.kernel, lockup, 'Call Trace:', 'nfs_updatepage')
+
+    def test_a_kernel_log_without_the_marks_is_no_answer(self):
+        for text in ('', '-- No entries --', 'hfs-probe begin u'):
+            with self.ssh(text), self.assertRaises(csi_lab.LabError):
+                probe.kernel(self.c, 'u')
 
     def test_waiting_programs(self):
-        with mock.patch.object(self.lab, 'ssh', return_value='D    dd\nDs   cat\nS    sh\nD    kworker/0:1\n'):
-            self.assertEqual(len(probe.waiting(self.c)), 2)
+        with self.ssh('  1  9 D    dd rpc_wait\n 2 9 Dl   umount.nfs x\n 3 9 S    sh -\n 4 2 D    kworker/0:1 -\n 5 1 D runc:[2:INIT] y\n'):
+            self.assertEqual(probe.waiting(self.c), {'1': 'dd rpc_wait', '2': 'umount.nfs x', '5': 'runc:[2:INIT] y'})
 
     def test_no_new_daemon_is_no_answer(self):
-        with mock.patch.object(self.lab, 'ssh', return_value=''), self.assertRaises(csi_lab.LabError):
-            probe.hold_new(self.c, 7)
+        with self.ssh(''), self.assertRaises(csi_lab.LabError):
+            probe.hold_new(self.c, 7, 0)
 
-    def test_a_worker_that_panics_at_a_hung_task_is_refused(self):
-        with mock.patch.object(self.lab, 'ssh', return_value='b\n5\n1\n'), self.assertRaises(cases.Failed):
-            probe.worker_facts(self.c)
+    def test_the_held_daemon_is_the_supervisors(self):
+        for line, good in (({'supervisor': 'starting', 'pid': 9}, True), ({'supervisor': 'starting', 'pid': 8}, False), ({'supervisor': 'serving', 'pid': 9}, False)):
+            with self.ssh('9\n'), mock.patch('time.sleep'), mock.patch.object(self.lab, 'supervisor', return_value=[line]):
+                if good:
+                    self.assertEqual(probe.hold_new(self.c, 7, 0), '9')
+                else:
+                    self.assertRaises(cases.Failed, probe.hold_new, self.c, 7, 0)
+
+    def test_the_workers_settings(self):
+        for text, good in (('b\n0\n120\n10\n', True), ('b\n1\n120\n10\n', False), ('b\n0\n0\n10\n', False), ('b\n0\n120\n0\n', False), ('b\n0\n120\n-1\n', True)):
+            with self.ssh(text):
+                if good:
+                    self.assertEqual(probe.worker_facts(self.c), 'b')
+                else:
+                    self.assertRaises(cases.Failed, probe.worker_facts, self.c)
+
+    def test_only_a_hard_mount(self):
+        line = '10.77.0.31:/ /x nfs rw,vers=3,{},port=20490,timeo=600,retrans=2 0 0'
+        with self.ssh(line.format('hard')):
+            probe.mount_line(self.c)
+        for text in (line.format('soft'), ''):
+            with self.ssh(text), self.assertRaises(cases.Failed):
+                probe.mount_line(self.c)
+
+    def test_a_later_container_does_not_answer_for_a_lost_line(self):
+        for have, good in (([0, 1, 2, 3, 0, 1], True), ([0, 1, 0, 1, 2, 3], False), ([0, 1, 1, 2, 3], False), ([0, 1, 3], False)):
+            self.c.from_the_server.return_value = '\n'.join(map(str, have))
+            if good:
+                probe.begins_with(self.c, 'u', [0, 1, 2, 3])
+            else:
+                self.assertRaises(cases.Failed, probe.begins_with, self.c, 'u', [0, 1, 2, 3])
+        self.assertRaises(cases.Failed, probe.begins_with, self.c, 'u', [])
+
+    def well(self, *logs, restarts=(1, 1, 1)):
+        """well_again with a log for each look: the newest container's lines only."""
+        pod = {'status': {'containerStatuses': [{'state': {'running': {'startedAt': 'x'}}, 'restartCount': restarts[0]}]}}
+        with mock.patch.object(self.lab, 'pod', return_value=pod), mock.patch.object(self.lab, 'pod_log', side_effect=logs), mock.patch.object(probe, 'kubelet_said', return_value={}), \
+                mock.patch.object(probe, 'probed', return_value=[(1, 2)]), mock.patch('time.sleep'), mock.patch.object(probe, 'until', side_effect=lambda what, look, *a: look() or self.fail(what)):
+            probe.well_again(self.c, 'u', 0)
+
+    def test_well_again(self):
+        ok = [f'ok {i}' for i in range(6)]
+        self.well(ok, ok + ['ok 6'])
+        self.assertRaises(cases.Failed, self.well, ok, ok)  # it prints nothing more
+        self.assertRaises(cases.Failed, self.well, ok, ok + ['ERR 6 I/O error'])
+        for silent in ([], ok[:2], ok + ['ERR 6']):
+            self.assertRaises(self.failureException, self.well, silent)
+
+    def test_the_probes_of_a_container(self):
+        with mock.patch.object(pods, 'execute', return_value=mock.Mock(stdout='begin 5\ngood 6\nbegin 15\nbegin 25\ngood 26\n')):
+            self.assertEqual(probe.probed(self.c), [(5, 6), (15, None), (25, 26)])
 
 
 class Plan(unittest.TestCase):

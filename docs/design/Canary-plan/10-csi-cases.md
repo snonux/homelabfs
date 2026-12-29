@@ -90,21 +90,23 @@ The result file has one line for each case: `PASS`, `FAIL`, `SKIP` or `UNTESTED`
 - Then once more: kill the daemon and delete both pods. Unpublish and unstage work while it refuses, and the claim is free. SIGHUP ends the case.
 - FAIL: the daemon comes back without SIGHUP, a synced line is missing, or a pod gets a directory without a mount.
 
-**K01-probe-restart** (task `8m5`, K1). `nfs_restart_after_kill` is on for `rwo-a` at `h1`, for this case and the next only. Before: a writing pod whose liveness probe opens
-and reads a file of the mount, every 10 s, up to 10 s, three failures.
+**K01-probe-restart** (task `8m5`, K1). `nfs_restart_after_kill` is on for `rwo-a` at `h1`, for this case and the next only, with
+`nfs_ready_timeout_ms` 120000: with more the supervisor never restarts. Before: a writing pod whose liveness probe reads a file of the mount with `O_DIRECT`, so from the server,
+every 10 s, up to 10 s, three failures. The mount's line is printed: `hard,timeo=600,retrans=2`.
 1. SIGKILL the daemon, not the supervisor.
 - Expect: the supervisor starts the daemon again by itself, once, and never says `refusing`; no write fails; the same pod, mounts, `s` and `g`; every confirmed line is there once. If
-  the gap was under 20 s, kubelet left the container alone. Otherwise what it did is only recorded.
+  the gap was under 20 s, kubelet left the container alone. Otherwise what it did is only recorded, and the lines that the first container confirmed must begin the file.
 - FAIL: an I/O error, a second start, a remount.
 
 **K01-probe-gap** (M7 of [the steps on Rocky](../../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill)). Before: the same pod.
-1. SIGKILL the daemon, and SIGSTOP the new one before it serves, so that nobody answers until the supervisor's 120 s are over. 2. SIGHUP the supervisor. 3. Delete the pod.
-- Expect after 1: the supervisor ends the held daemon and refuses. kubelet sees the probe fail, ends the container and starts it again; when is recorded. The mount stays.
+1. SIGKILL the daemon, and SIGSTOP the new one before it serves, so that nobody answers until the supervisor's 120 s are over and SIGKILL has ended it 30 s later. 2. SIGHUP the supervisor. 3. Delete the pod.
+- Expect after 1: the supervisor ends the held daemon and refuses, `killed.json` says `refused`, and a read gets an I/O error and no other. kubelet sees the probe fail, ends the container and starts it again; when is recorded. The mount stays.
 - Expect after 2: the same pod is well again by itself, on the same mount, `s` and `g`; each line confirmed before the kill is there.
 - Expect after 3: the pod ends without force; no mount and no program that waits in the kernel stays; the claim is free.
-- For both: `kernel.hung_task_panic` is 0, the worker does not boot, and its kernel log, read whole, has no fault. Tasks that it calls blocked are listed.
+- For both: `kernel.hung_task_panic` is 0, the worker does not boot, and its kernel log, kept whole between two marks, has no fault. Tasks that it calls blocked are listed.
+  A lockup or stall of the emulated CPU without NFS in its trace makes the case `UNTESTED`.
 - FAIL: a pod or a program that does not end, a lost line, a fault in the kernel log.
-- Does not show: another probe (one with 1 s and one failure ends the container sooner), or how long a pod is away on a real host.
+- Does not show: the 190 s of M7, as the held daemon is stopped before it is ready and so ends after about 150 s; the `hung_task_panic` of a real node; another probe (one with 1 s and one failure ends the container sooner), or how long a pod is away on a real host.
 
 **K01-guest-cut.** Last of all cases: it uses up its volumes. Before: on `w1` a pod with `rwo-a` and one with
 `shared`, on `w0` a pod with `shared`.

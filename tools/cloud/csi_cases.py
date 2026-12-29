@@ -873,6 +873,7 @@ def collect(c):
     looks = {'events.txt': lambda: c.lab.kubectl('get', 'events', '-A', '-o', 'wide'), 'pods.txt': lambda: c.lab.kubectl('get', 'pods', '-A', '-o', 'yaml')}
     for w in WORKERS:
         looks[f'{w}.driver.txt'] = lambda w=w: c.lab.ssh(w, "journalctl --no-pager -n 400 -u 'homelabfs-csi-node-*'")
+        looks[f'{w}.kernel.txt'] = lambda w=w: c.lab.ssh(w, 'journalctl -k -b --no-pager -o short-monotonic')
         looks[f'{w}.mounts.txt'] = lambda w=w: c.lab.ssh(w, 'cat /proc/1/mountinfo')
         for v in c.lab.volumes.values():
             looks[f'{host_of(w)}.{v.name}.txt'] = lambda w=w, v=v: c.lab.ssh(host_of(w), f'tail -n 200 {v.dir}/out.jsonl {v.dir}/log')
@@ -920,6 +921,8 @@ def tidy(lab):
             if c.supervisor_states(w, v)[-1:] == ['refusing']:
                 c.hangup(w, v)
     end_pods(c)
+    if csi_probe.KEY in csi_probe.config_of(c):
+        csi_probe.set_key(c, False)
     wrong = wait_clean(c, 600)
     c.step(wrong or 'clean')
     return 1 if wrong else 0
