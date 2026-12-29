@@ -46,7 +46,7 @@ type Config struct {
 	// for the same node; so it is with Emergency.
 	Facts func(context.Context, record.UUID) (Facts, error)
 	// Emergency gives nil only while this node knows of no emergency, and ErrEmergencyUnknown if it cannot say.
-	// Any other error ends the attempt.
+	// Any other error ends the attempt; ErrEmergencyChanged is one with a name of its own.
 	Emergency func(context.Context) error
 	Etcd      EtcdClient
 	Attempts  *transition.Store

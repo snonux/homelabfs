@@ -63,6 +63,7 @@ const (
 	BlockControllerUp     = "CONTROLLER_LIVES"
 	BlockRestored         = "NEEDS_OPERATOR(etcd-restored)"
 	BlockEmergencyUnknown = "WAITING(" + reasonUnknown + ")"
+	BlockEmergencyChanged = "NEEDS_OPERATOR(emergency-changed)"
 	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
 	BlockOnB              = "COMMAND_ON_B"
 )
@@ -96,10 +97,16 @@ var (
 	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
 	// ErrEmergencyUnknown is for Config.Emergency: the look could not be made. The attempt waits for it.
 	ErrEmergencyUnknown = errors.New("takeover: this node cannot say whether there is an emergency")
+	// ErrEmergencyChanged is for Config.Emergency: none is there now, and one may have come and gone since the start of the
+	// daemon. No later look of this launch says more, so the attempt ends.
+	ErrEmergencyChanged = errors.New("takeover: there may have been an emergency since the start of this daemon")
 )
 
 // RestartCost is said wherever somebody could think of a restart, or could need one.
 const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
+
+// NeedsChangedEmergency is what a person does about BlockEmergencyChanged at a node.
+const NeedsChangedEmergency = "a person: find out what the emergency was. No later look of that daemon says more, and only a new start of it would judge anew. " + RestartCost
 
 // reasonEnded is of an attempt that a person ended (Controller.End).
 const reasonEnded = "ended-by-a-command"
@@ -122,6 +129,8 @@ func (l *lines) emergency(err error) {
 	case err == nil:
 	case errors.Is(err, ErrEmergencyUnknown), errors.Is(err, context.DeadlineExceeded):
 		l.add(BlockEmergencyUnknown, "see to the emergency registry of this node", "%v", err)
+	case errors.Is(err, ErrEmergencyChanged):
+		l.add(BlockEmergencyChanged, NeedsChangedEmergency, "%v", err)
 	default:
 		l.add(BlockEmergency, "end the emergency first", "%v", err)
 	}

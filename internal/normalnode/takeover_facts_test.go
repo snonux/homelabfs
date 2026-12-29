@@ -228,22 +228,25 @@ func TestOwnFactsRoom(t *testing.T) {
 
 // Only an emergency that is there is one. What a look came to otherwise is a wait, never a leave.
 func TestAnEmergencyLookThatFailedIsNoEmergency(t *testing.T) {
-	there := errors.New("there")
+	there, changed := errors.New("there"), errors.New("changed")
 	var says error
-	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond, Barred: func() error { return says }, IsEmergency: func(err error) bool { return errors.Is(err, there) }})
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond, Barred: func() error { return says }, IsEmergency: func(err error) bool { return errors.Is(err, there) },
+		EmergencyChanged: func(err error) bool { return errors.Is(err, changed) }})
 	n := h.start()
 	for _, c := range []struct {
 		says  error
 		block string
-	}{{nil, ""}, {fmt.Errorf("x: %w", there), BlockEmergency}, {errors.New("slow"), takeover.BlockEmergencyUnknown}} {
+	}{{nil, ""}, {fmt.Errorf("x: %w", there), BlockEmergency}, {fmt.Errorf("x: %w", changed), takeover.BlockEmergencyChanged}, {errors.New("slow"), takeover.BlockEmergencyUnknown}} {
 		says = c.says
 		err := n.TakeoverEmergency(t.Context())
-		if !errors.Is(err, says) || errors.Is(err, takeover.ErrEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) {
+		if !errors.Is(err, says) || errors.Is(err, takeover.ErrEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) || errors.Is(err, takeover.ErrEmergencyChanged) != (c.block == takeover.BlockEmergencyChanged) {
 			t.Errorf("%v: %v", says, err)
 		}
 		names := factNames(h.facts(n))
-		if slices.Contains(names, BlockEmergency) != (c.block == BlockEmergency) || slices.Contains(names, takeover.BlockEmergencyUnknown) != (c.block == takeover.BlockEmergencyUnknown) {
-			t.Errorf("%v: %v", says, names)
+		for _, name := range []string{BlockEmergency, takeover.BlockEmergencyUnknown, takeover.BlockEmergencyChanged} {
+			if slices.Contains(names, name) != (c.block == name) {
+				t.Errorf("%v: %v", says, names)
+			}
 		}
 	}
 	n.takeover.isEmergency, says = nil, there

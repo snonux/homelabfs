@@ -3,6 +3,7 @@ package takeover
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -222,5 +223,29 @@ func TestQuestionToAnotherNode(t *testing.T) {
 		if !c.line.shut {
 			t.Errorf("%s: the session stays open", what)
 		}
+	}
+}
+
+// An emergency that may have come and gone is no wait: no later look says more. A command is refused by that name, and an attempt
+// that has stopped nodes ends by it.
+func TestAChangedEmergencyIsNoWait(t *testing.T) {
+	changed := fmt.Errorf("%w: revision 3", ErrEmergencyChanged)
+	w := newWorld(t)
+	s := w.atC()
+	s.emergency = changed
+	_, err := s.Start(t.Context(), w.command())
+	if !slices.Equal(names(err), []string{BlockEmergencyChanged}) {
+		t.Fatal(err)
+	}
+	safeAdvice(t, err)
+	s.emergency = nil
+	a := s.start(w.command())
+	w.nodes[id(nodeB)].onAsk = func(participant.Request) { s.emergency = changed }
+	if got := s.run(a); got != BlockEmergencyChanged || s.clock.waits != 0 {
+		t.Fatal(got, s.clock.waits)
+	}
+	// What the other node says by that name is known here.
+	if f := (Facts{Blocks: []Line{{Name: BlockEmergencyChanged}}}).bounded(); f.Blocks[0].Name != BlockEmergencyChanged {
+		t.Fatalf("%+v", f.Blocks)
 	}
 }

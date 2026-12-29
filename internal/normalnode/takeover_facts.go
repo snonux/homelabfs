@@ -49,11 +49,18 @@ func (n *Node) TakeoverFacts(r TakeoverRoute) func(context.Context, record.UUID)
 }
 
 // TakeoverEmergency is takeover.Config.Emergency at this node: nil in normal mode, an
-// ErrEmergencyUnknown if the look failed, and any other error for an emergency that is there.
-func (n *Node) TakeoverEmergency(context.Context) error {
-	err := n.barred()
-	if err == nil || n.isEmergency(err) {
+// ErrEmergencyUnknown if the look failed, an ErrEmergencyChanged if one may have come and gone since the start, and any
+// other error for an emergency that is there.
+func (n *Node) TakeoverEmergency(context.Context) error { return n.emergencyOf(n.barred()) }
+
+// emergencyOf puts an error of barred into its class.
+func (n *Node) emergencyOf(err error) error {
+	changed := n.takeover != nil && n.takeover.emergencyChanged != nil && n.takeover.emergencyChanged(err)
+	switch {
+	case err == nil || n.isEmergency(err):
 		return err
+	case changed:
+		return fmt.Errorf("%w: %w", takeover.ErrEmergencyChanged, err)
 	}
 	return fmt.Errorf("%w: %w", takeover.ErrEmergencyUnknown, err)
 }
@@ -202,9 +209,13 @@ func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
 			f.stopped = &admin.HeldAlso{Reason: reason, Error: cutText(shut.err.Error()), Needs: needsOf(reason, "", role, shut.err)}
 		}
 	}
-	if err := f.barred; err != nil && !n.isEmergency(err) {
+	switch err := n.emergencyOf(f.barred); {
+	case errors.Is(err, takeover.ErrEmergencyUnknown):
 		f.barred = nil
-		l.add(takeover.BlockEmergencyUnknown, "see to the emergency registry of this node", "this node cannot say whether there is an emergency: %v", err)
+		l.add(takeover.BlockEmergencyUnknown, "see to the emergency registry of this node", "%v", err)
+	case errors.Is(err, takeover.ErrEmergencyChanged):
+		f.barred = nil
+		l.add(takeover.BlockEmergencyChanged, takeover.NeedsChangedEmergency, "%v", err)
 	}
 	if err := n.takeover.answers.Takes(); errors.Is(err, participant.ErrFull) {
 		l.add(BlockStopped, "a person: nothing makes room in the answer store of this node yet", "this launch can keep no further answer: %v", err)

@@ -37,7 +37,7 @@ const (
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockTransaction: true, BlockSnapshots: true,
-	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true,
+	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
 	BlockAnswerUnread: true, BlockAnswers: true, BlockMore: true,
 }
