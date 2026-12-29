@@ -1,0 +1,13 @@
+18:32:45 seen: after a restart of kubelet: the same stage, publications and mounts (s=5 g=[7] 2 mounts)
+18:32:47 seen: after a restart of kubelet: no write failed (89 confirmed)
+18:32:48 seen: after a restart of kubelet: the container was started 1 times (1)
+18:33:05 seen: a second pod: the same stage, a higher publication ({'UUID-8': 7, 'UUID-9': 8})
+18:33:05 seen: one stage mount and one for each pod ([('399', '0:52', '/var/lib/kubelet/plugins/kubernetes.io/csi/csi.homelabfs.buetow.org/e97e4516afe36bf4cedbfb45840f3d3ddf4405cd65822d70f6ffee755a88d45b/globalmount'), ('540', '0:52', '/var/lib/kubelet/pods/UUID-8/volumes/kubernetes.io~csi/hfs-241cba97-rwo-a/mount'), ('664', '0:52', '/var/lib/kubelet/pods/UUID-9/volumes/kubernetes.io~csi/hfs-241cba97-rwo-a/mount')])
+18:33:18 seen: after the second pod ended: the same stage, publications and mounts (s=5 g=[7] 2 mounts)
+18:33:24 seen: after the second pod ended: no write failed (161 confirmed)
+18:33:26 seen: after the second pod ended: the container was started 1 times (1)
+18:33:51 seen: a new stage after the unstage has a higher number, and its publication too (({'s': 5, 'g': {'UUID-8': 7}, 'mounts': [('399', '0:52', '/var/lib/kubelet/plugins/kubernetes.io/csi/csi.homelabfs.buetow.org/e97e4516afe36bf4cedbfb45840f3d3ddf4405cd65822d70f6ffee755a88d45b/globalmount'), ('540', '0:52', '/var/lib/kubelet/pods/UUID-8/volumes/kubernetes.io~csi/hfs-241cba97-rwo-a/mount')]}, {'s': 6, 'g': {'UUID-10': 9}, 'mounts': [('399', '0:52', '/var/lib/kubelet/plugins/kubernetes.io/csi/csi.homelabfs.buetow.org/e97e4516afe36bf4cedbfb45840f3d3ddf4405cd65822d70f6ffee755a88d45b/globalmount'), ('540', '0:52', '/var/lib/kubelet/pods/UUID-10/volumes/kubernetes.io~csi/hfs-241cba97-rwo-a/mount')]}))
+18:34:19 seen: afterwards nothing is left
+18:34:19 seen: every claim of rwo-a was free before the next (5 revisions)
+18:34:19 seen: every claim of rwo-b was free before the next (1 revisions)
+18:34:19 PASS K03-repeat

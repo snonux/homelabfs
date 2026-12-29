@@ -1,0 +1,13 @@
+18:42:02 the daemon of rwo-b at csi-h1 is killed; its supervisor says refusing
+18:42:09 seen: rwo-b is not ready: Unavailable not-ready for rwo-b ({('Unavailable', 'not-ready'): 3})
+18:42:14 seen: while it is not ready: no mount of rwo-b at csi-w1
+18:42:14 seen: and no claim of rwo-b
+18:42:15 seen: with one volume of two: no container of k05 ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:42:43 seen: into both volumes: no write failed (18 confirmed)
+18:42:44 seen: into both volumes: the container was started 1 times (1)
+18:42:49 seen: rwo-a, after rwo-b came: the same stage, publications and mounts (s=12 g=[15] 2 mounts)
+18:42:50 seen: rwo-b has its two mounts
+18:43:17 seen: afterwards nothing is left
+18:43:17 seen: every claim of rwo-a was free before the next (3 revisions)
+18:43:17 seen: every claim of rwo-b was free before the next (3 revisions)
+18:43:17 PASS K05-uneven
