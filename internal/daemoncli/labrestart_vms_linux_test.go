@@ -1,0 +1,130 @@
+package daemoncli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+const orderedPortFlag = " --ordered-restart-port 7641"
+
+// formationDirs makes the exchange folder of an ordered first launch on each VM.
+func (v *labVMs) formationDirs() string {
+	v.t.Helper()
+	dir := v.dir + "/" + uuidN(101).String()
+	for m := range v.configs {
+		v.on(m, nil, "mkdir -m 700 "+dir)
+	}
+	return orderedPortFlag + " --ordered-formation-dir " + dir
+}
+
+// formOrdered does by hand what docs/spec/Replication-protocol-W1-config.md,
+// "Ordered first launch", asks of the operator, and activates the authority as the
+// coordinator, which has no program yet.
+func (v *labVMs) formOrdered() {
+	v.t.Helper()
+	var launches [3]record.Launch
+	for m := range v.configs {
+		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
+		name := strings.TrimSpace(string(v.on(m, nil, "ls "+v.dir+"/control/launch-order-v1")))
+		_, id, ok := strings.Cut(strings.TrimSuffix(name, ".json"), "-")
+		incarnation, err := fsapi.ParseUUID(id)
+		if !ok || err != nil {
+			v.t.Fatalf("first launch %q: %v", name, err)
+		}
+		launches[m] = record.Launch{Node: nodeOf(v.t, v.configs[m]), Incarnation: incarnation}
+	}
+	a := activateOrdered(v.t, v.etcd.client(coord.Controller), v.policy, launches)
+	source, err := os.Open(writeSource(v.t, a, nil))
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	for m := range v.configs {
+		if _, err := source.Seek(0, 0); err != nil {
+			v.t.Fatal(err)
+		}
+		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange")
+		v.put(m, "exchange/source", source)
+		v.homelabfs(m, "authority-install --config "+v.dir+"/config.json --authority "+v.dir+"/exchange/source --cluster "+a.Cluster.String())
+	}
+	dir := uuidN(101).String()
+	for _, kind := range []string{"attestation", "receipt"} {
+		for m := range v.configs {
+			name := filepath.Join(dir, formationFile(launches[m].Node, kind))
+			path := v.dir + "/" + name
+			raw := v.on(m, nil, "for i in $(jot 120); do test -s "+path+" && test -z \"$(tail -c 1 "+path+")\" && exec cat "+path+"; sleep 1; done; exit 1")
+			for to := range v.configs {
+				if to != m {
+					v.put(to, name+".part", bytes.NewReader(raw))
+					v.on(to, nil, "mv "+v.dir+"/"+name+".part "+v.dir+"/"+name)
+				}
+			}
+		}
+	}
+}
+
+// host runs a command of tools/cloud/vm.sh on the VM m itself.
+func (v *labVMs) host(command string, m int) {
+	v.t.Helper()
+	c := v.vm(v.t.Context(), command, v.names[m])
+	c.Stdout, c.Stderr = os.Stderr, os.Stderr // no pipe: the VM would hold it
+	if err := c.Run(); err != nil {
+		v.t.Fatalf("%s %s: %v", command, v.names[m], err)
+	}
+}
+
+// Node C loses its power and comes back with its data, under a kernel client that
+// mounts A and never lets go. What was confirmed is there, and the program that
+// wrote while C was away ends as if nothing had happened.
+func TestLabRestartThreeVMs(t *testing.T) {
+	v := startLabVMs(t, withLabRestart)
+	v.formOrdered()
+	v.logged(0, labReady)
+	v.logged(2, labReady)
+	a := v.dir + "/a"
+	v.on(3, nil, "umask 022; mkdir "+a+" && mount -t nfs -o "+labMountOptions+" "+v.addresses[0]+":/ "+a)
+	mounted := true
+	defer func() {
+		if mounted { // the test failed: free the VM for the next run
+			_ = v.vm(t.Context(), "ssh", v.names[3], "umount -f -l "+a).Run()
+		}
+	}()
+	v.on(3, nil, "set -e; cd "+a+"; mkdir d; head -c 10000 /dev/urandom >/run/hfs-kept; dd if=/run/hfs-kept of=d/kept bs=4096 conv=fsync status=none; echo old >d/text; chmod 640 d/text; mv d/text d/name; sync -f d")
+	v.host("cut", 2)
+	<-v.exits[2]
+	v.daemons[2] = nil
+	v.logged(0, "node C is gone")
+	v.on(3, nil, "nohup sh -c 'cd "+a+" && echo during >d/during && cat d/name d/during >/run/hfs-waited' </dev/null >/run/hfs-waiter 2>&1 & sleep 5; ! test -s /run/hfs-waited")
+	v.host("start", 2)
+	v.on(2, nil, "rm "+v.dir+"/control/"+serveAdminSocket) // the operator's part after a power cut
+	v.flags = orderedPortFlag + " --restart"
+	v.launch(2)
+	v.logged(0, "node C is back")
+	v.logged(2, labReady)
+	out := v.on(3, nil, "for i in $(seq 120); do test -s /run/hfs-waited && break; sleep 1; done; cat /run/hfs-waited /run/hfs-waiter; rm -f /run/hfs-waited; cd "+a+
+		"; cmp /run/hfs-kept d/kept && stat -c %a d/name && echo new >>d/name && cat d/name && ls d")
+	if string(out) != "old\nduring\n640\nold\nnew\nduring\nkept\nname\n" {
+		t.Fatalf("after C's return: %q", out)
+	}
+	c := v.dir + "/c" // and C serves its own clients again
+	out = v.on(3, nil, "mkdir "+c+" && mount -t nfs -o "+labMountOptions+" "+v.addresses[2]+":/ "+c+" && cat "+c+"/d/name; umount "+c)
+	if string(out) != "old\nnew\n" {
+		t.Fatalf("at C: %q", out)
+	}
+	mounted = false
+	v.on(3, nil, "umount "+a)
+	v.notOver(0)
+	v.notOver(2)
+	time.Sleep(time.Second)
+	v.term(2)
+	v.term(1)
+	v.term(0)
+}

@@ -59,6 +59,9 @@ type ClientOptions struct {
 	// LabMount reserves client dispatch for the lab export of a kernel NFS
 	// client, instead of LabNFS (lab_mount.go). All three peers must have it.
 	LabMount bool
+	// LabRestart lets the node of a LabMount come back once with its data, under
+	// the A and B that run on (restart_published.go). All three peers must have it.
+	LabRestart bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -111,6 +114,8 @@ type Client struct {
 	entry        *LabEndpoint // with lab, on every node
 	mount        *LabMount    // LabMount, on every node; so is relay
 	relay        *LabRelay
+	restarts     bool // ClientOptions.LabRestart
+	returned     bool // and this launch is not the node's first
 	barrierLimit int
 	syncs        int           // run only, one call at a time
 	gateWait     time.Duration // client_gate.go; zero without the snapshot gate
@@ -160,6 +165,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabMount && (c.Client.LabNFS || c.Client.Numbered || !c.Client.Barriers || c.Client.ReplyTimeout == 0) {
 		return c, fmt.Errorf("the lab mount needs Sync and a bounded reply wait, and excludes numbered requests and lab NFS")
 	}
+	if c.Client.LabRestart && (!c.Client.LabMount || !c.OrderedReplica) {
+		return c, fmt.Errorf("a restart with data needs the lab mount and ordered launches")
+	}
 	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
 		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
 	}
@@ -188,6 +196,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabMount {
 		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
 		k.barrierLimit = maxMountBarriers
+		if k.restarts = c.Client.LabRestart; k.restarts && n.lifetime != nil {
+			_, k.returned = n.lifetime.Previous()
+		}
 	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)

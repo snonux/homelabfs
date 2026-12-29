@@ -251,14 +251,14 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 	}
 	for _, r := range s.Reports {
 		// First restart supports only ordinary fragment, choice and
-		// result frames. Reconcile already proved distinct positions
+		// result frames, and those of syncs. Reconcile already proved distinct positions
 		// within 1..VerifiedThrough and exact equality at the end.
 		// Even a single unlisted position needs a wider recovery path.
 		if uint64(len(r.Frames)) != r.Payload.VerifiedThrough {
 			return false
 		}
 		for ref, raw := range r.Frames {
-			if ref.Creator != s.Old || !b.originOrder(ref, raw) {
+			if ref.Creator != s.Old || !b.originOrder(ref, raw) && !b.syncOrder(ref, raw, r) {
 				return false
 			}
 			frames[ref] = raw
@@ -296,4 +296,30 @@ func (b *serialBuilder) originOrder(ref record.NormalRef, raw []byte) bool {
 		return c != nil && c.selection != nil && *c.selection == p.Selected && c.choice.Sequence < ref.Sequence
 	}
 	return false
+}
+
+// syncOrder checks a client's sync. A captures its cut with no slot open, so it
+// is that of the last result before it in the stream. This holds with one origin
+// only, so B's writes beside it are refused. The one source is Old's own prefix.
+func (b *serialBuilder) syncOrder(ref record.NormalRef, raw []byte, r Report) bool {
+	f, err := record.DecodeNormal(raw)
+	p, ok := f.Payload.(record.NormalBarrier)
+	if err != nil || !ok || b.partner != nil || len(p.Sources) != 1 || !p.MatchesClientBarrier(b.hash, b.l.Old, b.l.Authority.Sequencer) {
+		return false
+	}
+	var last record.NormalRef
+	for _, result := range r.Payload.Results {
+		if result.Sequence < ref.Sequence && result.Sequence > last.Sequence {
+			last = result
+		}
+	}
+	f, err = record.DecodeNormal(r.Frames[last])
+	result, ok := f.Payload.(record.NormalResult)
+	if err != nil || !ok || p.Cuts[0].Selected != result.Selected {
+		return false
+	}
+	src := p.Sources[0]
+	_, held := r.Frames[src.Last]
+	return held && src.Stream == ref.Stream && src.Holder == b.l.Old && src.Through == src.Last.Sequence &&
+		src.Through >= last.Sequence && src.Through < ref.Sequence && len(src.Dependencies) == 0
 }

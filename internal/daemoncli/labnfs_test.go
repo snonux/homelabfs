@@ -192,10 +192,10 @@ func TestLabNFSTakesOnlyAFirstStart(t *testing.T) {
 func TestLabNFSRefusesTheReplicationAddress(t *testing.T) {
 	c := newLabCluster(t).configs[0]
 	at := netip.MustParseAddrPort(c.AllOriginNFSLabListen)
-	if l, err := openLabNFS(c, true, at); l != nil || err == nil || !strings.Contains(err.Error(), "replication address") {
+	if l, err := openLabNFS(c, true, false, at); l != nil || err == nil || !strings.Contains(err.Error(), "replication address") {
 		t.Fatalf("%v, %v", l, err)
 	}
-	if l, err := openLabNFS(c, true, netip.AddrPortFrom(at.Addr(), at.Port()+1)); l == nil || err != nil {
+	if l, err := openLabNFS(c, true, false, netip.AddrPortFrom(at.Addr(), at.Port()+1)); l == nil || err != nil {
 		t.Fatal(err)
 	}
 }
@@ -258,7 +258,7 @@ func TestLabNFSOffByDefault(t *testing.T) {
 	c := newServeCluster(t).configs[0]
 	withRetention(&c)
 	c.AllOriginClientIO = true
-	if l, err := openLabNFS(c, false, netip.AddrPort{}); l != nil || err != nil {
+	if l, err := openLabNFS(c, false, false, netip.AddrPort{}); l != nil || err != nil {
 		t.Fatalf("%v, %v", l, err)
 	}
 	r := serveReplication(c, nil, nil)
