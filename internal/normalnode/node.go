@@ -46,7 +46,9 @@ type Config struct {
 	// OrderLaunches requires a full history from the first lifetime (9d5).
 	OrderLaunches bool
 	// ReplicaOnlyBoot is the kernel boot ID on an ordered test deployment
-	// that cannot enroll clients or publish a frontend in this lifetime.
+	// that cannot enroll clients or publish a frontend in this lifetime. The
+	// lab mount's NFS server is none: it ends with this process, holds nothing
+	// for its clients and promises them no cache (LabMount).
 	ReplicaOnlyBoot fsapi.UUID
 	// Replication is the all-origin wiring (R11). Its zero value is off: no
 	// replication service is built and startup is unchanged.
@@ -199,8 +201,8 @@ func (cfg Config) startLifetime(ctx context.Context, id fsapi.UUID) (*cluster.Li
 	}
 	if cfg.ReplicaOnlyBoot.Valid() {
 		r := cfg.Replication
-		if !cfg.OrderLaunches || !r.Enabled || r.Readiness == nil || r.Client != nil || cfg.Emergency != nil {
-			return nil, errors.New("replica-only boot requires ordered replication with readiness and no client or emergency service")
+		if !cfg.OrderLaunches || !r.Enabled || r.Readiness == nil || r.Client != nil && !r.Client.LabRestart || cfg.Emergency != nil {
+			return nil, errors.New("replica-only boot requires ordered replication with readiness and no client (but a lab mount's) or emergency service")
 		}
 		return cluster.StartReplicaOnly(ctx, cfg.ControlDir, id, cfg.Node, cfg.ReplicaOnlyBoot)
 	}
@@ -319,8 +321,8 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return err
 	}
 	n.startClient()
-	if c.OrderedReplica && (n.promises == nil || c.Readiness == nil || c.Client != nil || c.Takeover != nil || c.Delivery != nil) {
-		return errors.New("normalnode: ordered installation needs replica-only roles, readiness and promises")
+	if c.OrderedReplica && (n.promises == nil || c.Readiness == nil || c.Client != nil && !c.Client.LabRestart || c.Takeover != nil || c.Delivery != nil) {
+		return errors.New("normalnode: ordered installation needs replica-only roles or the restart of a lab mount, readiness and promises")
 	}
 	if (n.takeover != nil || c.OrderedReplica) && c.Roles != nil {
 		roles := *c.Roles

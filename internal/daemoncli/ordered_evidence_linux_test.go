@@ -90,3 +90,36 @@ func checkActivationEvidence(t *testing.T, after, plan bool) {
 		t.Fatalf("missing evidence replaced %v %v", found, err)
 	}
 }
+
+// lateRefusal is the coordinator that names another authority from the second look
+// after A took the successor on.
+type lateRefusal struct {
+	*coord.Client
+	after func() bool
+	looks atomic.Int32
+}
+
+func (r *lateRefusal) Observe(ctx context.Context, volume record.UUID) (coord.Observation, error) {
+	if r.after() && r.looks.Add(1) > 1 {
+		return coord.Observation{}, coord.ErrNotFound
+	}
+	return r.Client.Observe(ctx, volume)
+}
+
+// The plan and the whole prefix are read after A's reply, which can take long. What
+// the coordinator says after that decides, not what it said before.
+func TestOrderedActivationAsksAgainAfterTheReads(t *testing.T) {
+	s, o, a, stream := orderedPublishedOrigin(t)
+	auth := s.serves[0].node.Replication().Authorizer()
+	old, _ := auth.Expected(stream.Origin)
+	reader := &lateRefusal{Client: o.activations.(*coord.Client), after: func() bool {
+		pin, ok := auth.Expected(stream.Origin)
+		return ok && pin != old
+	}}
+	o.orderedPublished, o.activations = true, reader
+	s.startOne(2, o)
+	n := s.serves[2].node
+	if st, _ := n.Readiness().Status(a.Closure); st.Readiness().ServingReady || n.Replication().Ready() == nil || reader.looks.Load() < 2 {
+		t.Fatalf("status %+v after %d looks: %s", st, reader.looks.Load(), s.logs[2].String())
+	}
+}

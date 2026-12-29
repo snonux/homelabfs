@@ -103,6 +103,10 @@ type hostVersions struct {
 }
 
 func (t *Transport) hostVersions(ctx context.Context, want labrunner.Artifact) (hostVersions, error) {
+	return t.versionsOn(ctx, Host, want)
+}
+
+func (t *Transport) versionsOn(ctx context.Context, m Machine, want labrunner.Artifact) (hostVersions, error) {
 	v := hostVersions{Binary: daemonBinary}
 	var err error
 	for _, q := range []struct {
@@ -113,16 +117,16 @@ func (t *Transport) hostVersions(ctx context.Context, want labrunner.Artifact) (
 		{&v.BinarySHA256, "binary", "sha256 -q " + daemonBinary},
 		{&v.Version, "version", daemonBinary + " -version"},
 	} {
-		if *q.to, err = t.readLine(ctx, Host, q.name, q.line); err != nil {
+		if *q.to, err = t.readLine(ctx, m, q.name, q.line); err != nil {
 			return v, err
 		}
 		// Do not start a binary that is not the candidate, not even for its version.
 		if q.to == &v.BinarySHA256 && v.BinarySHA256 != want.SHA256 {
-			return v, refused("the owner's %s has SHA-256 %s, the candidate has %s", daemonBinary, v.BinarySHA256, want.SHA256)
+			return v, refused("the %s's %s has SHA-256 %s, the candidate has %s", m, daemonBinary, v.BinarySHA256, want.SHA256)
 		}
 	}
 	if v.Version != want.Version {
-		return v, refused("the owner's daemon says version %q, the candidate is %q", v.Version, want.Version)
+		return v, refused("the %s's daemon says version %q, the candidate is %q", m, v.Version, want.Version)
 	}
 	return v, nil
 }
@@ -227,11 +231,12 @@ type daemonFacts struct {
 // like false or empty. The daemon itself leaves out writes_refused if nothing is refused,
 // and binary_sha256 until it knows it.
 var said = map[string][]string{
-	"nfs-status": {"enabled", "listen", "epoch", "serving", "domain_closed", "root_file_id"},
-	"status":     {"node_id", "volumes", "enabled_faults", "test_hooks_enabled"},
-	"volume":     {"volume_id", "state", "wait_reason", "source_position"},
-	"position":   {"volume", "generation"},
-	"inspect":    {"node_id", "volume_id", "generation"},
+	"nfs-status":      {"enabled", "listen", "epoch", "serving", "domain_closed", "root_file_id"},
+	"status":          {"node_id", "volumes", "enabled_faults", "test_hooks_enabled"},
+	"volume":          {"volume_id", "state", "wait_reason", "source_position"},
+	"position":        {"volume", "generation"},
+	"inspect":         {"node_id", "volume_id", "generation"},
+	"replica-inspect": {"node", "volume", "slot", "certificate", "received", "durable", "applied", "digest"},
 }
 
 // says checks that raw is one object with every name of said[what], spelled so.
@@ -273,13 +278,22 @@ func saysAll(command string, raw []byte) error {
 // plainID is what a shell takes literally in a path.
 var plainID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
+// plainHostDir says why v's host directory is not the one of this run, which any shell takes
+// literally, or nothing.
+func (t *Transport) plainHostDir(v labrunner.SmokeVolume) error {
+	run := t.req.Plan.RunID
+	if !plainID.MatchString(run) || !plainID.MatchString(v.ID) || v.HostDir != labrunner.SmokeHostDir(run, v.ID) {
+		return refused("not a smoke volume's host directory: %q", v.HostDir)
+	}
+	return nil
+}
+
 // daemon asks the daemon of v. Its configuration is config.json in v's host directory,
 // and the login user must be the daemon's own: the commands check that.
 func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemonFacts, error) {
 	var d daemonFacts
-	run := t.req.Plan.RunID
-	if !plainID.MatchString(run) || !plainID.MatchString(v.ID) || v.HostDir != labrunner.SmokeHostDir(run, v.ID) {
-		return d, refused("not a smoke volume's host directory: %q", v.HostDir)
+	if err := t.plainHostDir(v); err != nil {
+		return d, err
 	}
 	for _, q := range []struct {
 		command string

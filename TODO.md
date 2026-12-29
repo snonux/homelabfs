@@ -58,7 +58,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
-- Next: Restart with data. A stock kernel mount works in VMs with `all_origin_nfs_lab_mount` ([Lab mount](docs/design/Lab-mount.md): 64 changes, no restart). Before data restarts are switched on: check coordination again after slow plan and prefix reads, and read note N2 in the [notes of hb5](docs/todo-notes/hb5.md).
+  A stock Linux kernel mounts the volume in VMs, and node C comes back once with its data after a power cut ([Lab mount](docs/design/Lab-mount.md)).
+- Next: Let a returning C finish a write or a sync that was open when it stopped; that change must lift the refusal of note N2 in the [notes of hb5](docs/todo-notes/hb5.md). Then: a program that activates the first authority in etcd, more than one return, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -159,8 +160,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. The form of L08's digest [is specified](docs/Live-smoke-tests.md#the-digest-of-the-replicas-l08-slice-a6) and computed on both sides in tests: from the controller's records and from a replica's view. No daemon answers for a replica yet.
-- Next: Check A6: waits for a daemon that rebuilds a replica's view (`hb5`) and for a shared volume with checkpoints and more than 64 KiB (`9d5`); then the daemon's answer, L07 and L08 ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
+- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). In VMs the questions, the search for the checkpoint and the comparison work on three real daemons after L02 to L05; no whole step ran there.
+- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): `create` for a volume of three nodes, `nfs-status` from `replication-serve`, and a shared volume of more than 64 KiB for L06 (`9d5`).
 
 ### tr3: FreeBSD package with rc script and boot order
 

@@ -64,6 +64,15 @@ func written(t *testing.T) *machines {
 	return m
 }
 
+// expectedDigest is the digest at checkpoint, or none without every record.
+func expectedDigest(req labrunner.SmokeRequest, checkpoint uint64) (string, error) {
+	want, err := expectedOf(req, treeSteps)
+	if err != nil {
+		return "", err
+	}
+	return want.digest(checkpoint)
+}
+
 // The controller's records alone give the digest of what the probe really left.
 func TestExpectedDigestIsWhatTheProbeLeft(t *testing.T) {
 	t.Parallel()
@@ -77,7 +86,7 @@ func TestExpectedDigestIsWhatTheProbeLeft(t *testing.T) {
 	must(t, err)
 	got, err := expectedDigest(m.req, 26)
 	if err != nil || got != want || len(tree) != 12 {
-		expected, terr := expectedTree(m.req)
+		expected, terr := expectedTree(m.req, treeSteps)
 		t.Fatalf("%s, %v; want %s of %d objects\n%+v, %v\n%+v", got, err, want, len(tree), expected, terr, tree)
 	}
 	// One wrong bit in the volume is another digest.

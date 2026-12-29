@@ -268,7 +268,7 @@ owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
 as its basename on each node. Keep it outside the volume, mount and control
 paths. Only on the first launch give `replication-serve` its absolute path
 with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
-Use readiness, promises and coordination on all three nodes. Keep client
+Use readiness, promises and coordination on all three nodes. But for the lab mount keep client
 service, retention, takeover and snapshots off. From first launch the
 ordered port also excludes the transition and accept-loss admin operations.
 Admit exactly three replicas of one volume. For formation and installation
@@ -369,7 +369,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     A pointer naming this node in either role or a role outside S stops
     plain restart. Neither hint proves authority or revocation.
   - **Local exclusion.** Only ordered starts of a fresh replication-only
-    deployment with readiness, no client path, emergency service or custom
+    deployment with readiness, no client path (but the [lab mount's](../design/Lab-mount.md#node-c-comes-back)), emergency service or custom
     assembly can record the no-frontend contract. Each start before the
     first listener writes a private `replica-only-v1-<incarnation>.json`
     under the lifetime lock. It syncs the file and control directory and
@@ -385,7 +385,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     use this path even when no guest is connected.
   - **Sessions.** A separate port on each registry address uses the normal
     handshake with features 34. Only one installation, one volume, three
-    admitted replicas, readiness and no mesh, takeover or clients. C contacts
+    admitted replicas, readiness and no mesh, takeover or clients (but the lab mount's). C contacts
     B but needs only A. Before its final HELLO_OK A requires the old pin and
     no bound session or active dispatch for C. A blocks both launches even on disconnect.
     On handshake EOF C may dial A once more within the same timeout, before

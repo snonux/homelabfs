@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // StartReplicaOnly is for an ordered deployment that cannot enroll any
-// frontend, including remote clients, for the entire lifetime. It records
+// frontend, including remote clients, for the entire lifetime. (The NFS server
+// of the lab mount enrolls none: normalnode.Config.ReplicaOnlyBoot.) It records
 // that contract before its caller can start a service. A gap (including
 // an ordinary ordered start) cannot later be treated as an empty inventory.
 func StartReplicaOnly(ctx context.Context, dir string, cluster, node, boot fsapi.UUID) (*Lifetime, error) {
@@ -123,4 +126,28 @@ func readBoot(ctx context.Context, d lifetimeDisk, id Identity, number int) (fsa
 		return fsapi.UUID{}, errors.New("invalid boot record")
 	}
 	return boot, nil
+}
+
+// ReplicaRanIn reports whether a replica-only launch of dir already ran under
+// boot. It is a look before a start, so that one without a reboot need not use up
+// a launch; the evidence itself is ReplicaBoot's.
+func ReplicaRanIn(dir string, boot fsapi.UUID) (bool, error) {
+	names, err := filepath.Glob(filepath.Join(dir, "replica-only-v1-*.json"))
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		raw, err := os.ReadFile(name) //nolint:gosec // below the node's own control directory
+		if err != nil {
+			return false, err
+		}
+		var note bootNote
+		if err := json.Unmarshal(raw, &note); err != nil {
+			return false, fmt.Errorf("cluster: %s: %w", name, err)
+		}
+		if note.Boot == boot.String() {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -218,6 +218,8 @@ func (m *machines) programs(t *testing.T, start string) {
 for remote; do :; done
 case "$*" in *HostKeyAlias=r0*) M=guest;; *) M=host;; esac
 export M T='%s' %s='%s'
+# The name of the machine, for those that differ in what they have.
+export H=$(printf '%%s' "$*" | sed 's/.*HostKeyAlias=\([^ ]*\) .*/\1/')
 # With -race the fake daemon is this test program, which would sleep a second at each exit.
 export GORACE=atexit_sleep_ms=0
 export PATH="$T/bin:$PATH"
@@ -292,6 +294,14 @@ func fakeDaemon(dir string, args []string) {
 	}
 	if args[0] == "mirror" {
 		fail(mirror(dir))
+		return
+	}
+	if args[0] == "replica-inspect" { // --config FILE --volume UUID --slot N
+		c := exec.Command("sh", filepath.Join(dir, "replica"), os.Getenv("H"), args[4], args[6]) //nolint:gosec // the test's own script
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			os.Exit(c.ProcessState.ExitCode())
+		}
 		return
 	}
 	if args[0] == "-version" {
