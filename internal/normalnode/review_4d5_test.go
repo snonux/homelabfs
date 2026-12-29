@@ -165,8 +165,8 @@ func TestLook4d5ASuccessorThatNamesLess(t *testing.T) {
 // What a power cut in the middle leaves, as far as files can show it. The replacement
 // keeps the predecessor first and then renames the successor over the file. A cut between
 // the two leaves the old file and the kept copy: the file still loads as the old
-// authority, and the same command again is refused for the copy that is there, with
-// nothing changed (R2 says what the operator is told). A leftover of a cut write beside
+// authority, and the same command again goes through over the copy that is there. Until R2
+// was cured it was refused for it, with nothing changed. A leftover of a cut write beside
 // the file does not disturb either.
 func TestLook4d5AReplacementThatWasCut(t *testing.T) {
 	name, old, hash, next := replaceable(t)
@@ -186,15 +186,15 @@ func TestLook4d5AReplacementThatWasCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := ReplaceAuthorityFile(name, hash, next)
-	if !sameAuthority(t, name, old) {
-		t.Fatal("the file changed")
-	}
 	if err == nil {
 		if !sameAuthority(t, name, next) || !sameAuthority(t, again, old) {
 			t.Fatal("the second run went through and the files are wrong")
 		}
 		t.Log("R2 is cured: the command goes through over the copy of a run that was cut")
 		return
+	}
+	if !sameAuthority(t, name, old) {
+		t.Fatal("the command was refused and the file changed")
 	}
 	t.Logf("R2: behind a cut between the two renames the same command says: %v", err)
 	if err := os.Remove(kept); err != nil {

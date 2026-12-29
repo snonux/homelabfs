@@ -155,7 +155,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 	want := []string{
 		"internal/emergency/admit/controller.go Install: Install of Authorizer",
 		"internal/emergency/hostreg/boot.go Install: Install of auth",
-		node + "node.go installAtStart: Install of repl",
+		node + "node.go installAtStart: install of repl",
 		node + "node.go startReplication: before of r",
 		node + "replication.go Install: install of r",
 		node + "replication.go install: installChanging",
@@ -163,7 +163,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "replication.go installChanging: replaceLocked",
 		node + "replication.go installOwn: install of r",
 		node + "replication.go replaceLocked: Install of auth",
-		node + "serve.go InstallAuthority: Install of repl",
+		node + "serve.go InstallAuthorityWithin: install of repl",
 		node + "stopped_gates.go beforeInstall: door.GiveUp",
 		node + "stopped_gates.go beforeInstall: door.GiveUpOwn",
 		node + "stopped_gates.go beforeInstall: door.Shut",
