@@ -183,6 +183,7 @@ func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Accepta
 // have got its grant, so A sends the same one again; O declines it.
 func (c *closure) cancel(ctx context.Context, header record.ControlHeader, q record.Cancel) error {
 	err := c.sequence(ctx, func(ctx context.Context) error {
+		c.endSync(header.Sender, q.Operation)
 		reply := c.machine.CancelFrom(header.Sender, q.Operation)
 		if err := c.carrier.Control(ctx, header.Sender, record.NormalControl{Header: reversed(header), Payload: reply}); err != nil {
 			return err
