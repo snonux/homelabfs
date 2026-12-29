@@ -233,6 +233,25 @@ closed floor hides a grant, a damaged store or somebody else's promise, and none
 | 7 | Trivial (by reading) | *Full* is counted at 4,096 answers exactly. With one place left the look passes, and `D4` finds none. If `C2` took the last one, the look before `C3` ends the attempt, though nothing more is to be stored | with a way to make room | want room for four at the start and at `D1`, none behind `C2` |
 | 8 | Trivial (by reading) | `lastReserved` speaks also if the attempt that had the volume is *finished*, as then nobody has it: the status would say `controller-restarted`, *a person*, after a takeover that went well | with T13 | not for an attempt whose own log is over |
 
+### What was done with the cures
+
+On `ad5-pret10`; each test that showed a finding is turned round. L1 to L3 are those of the [second look](REVIEW-ad5-t3.md#second-look-at-the-last-cures).
+
+| # | Done | Commit |
+| --- | --- | --- |
+| 1 | A launch that the attempt does not name goes into the log of the asks (*Told*), and every later attempt reads it. What a refused command heard is kept too, by the process and by the next attempt | `c9177e9e` |
+| 2 | A node reads both logs. One that it cannot read is a block of its own, `ask-log-damaged` | `ff0dfdc4` |
+| 3 | A try to install beside `C1` is a wait, not *none* | `ff0dfdc4` |
+| 4 | An error counts only if a second look finds it too. Beside a controller the facts read through its own stores | `c9177e9e`, `ff0dfdc4` |
+| 5 | *Needs* names the certificate. It stays a wait | `ff0dfdc4` |
+| 6 | A log without the pair is a wait, unless the log of the asks has it | `c9177e9e`, `ff0dfdc4` |
+| 7, 8 | Open, as due | |
+| L1 | A stand without an attempt: `NEEDS_OPERATOR(attempt-unknown)`, and *not known who was stopped* | `fc8005c8` |
+| L2 | That word is added to each of the others | `fc8005c8` |
+| L3 | The text of 9e | `65c5a969` |
+
+**Left:** if both directories of an attempt are moved away, its pair is unknown and nothing refuses for it, else no takeover would ever begin again. The status says so. `C3` (T10) has to cover it.
+
 ### The questions
 
 - **A closed floor that is no block.** The promise has to name exactly the authority of this node, and its attempt has to be among the answered ones. Only the highest promise is looked at: a lower one of somebody else is superseded by it.
