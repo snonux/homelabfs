@@ -138,3 +138,33 @@ func TestEndRevokedBarriersReopensClosure(t *testing.T) {
 		t.Fatalf("next event %+v, want O2's barrier", e)
 	}
 }
+
+// An origin gives up its own barrier only, by its ID, queued or dispatched; the closure
+// goes on, and evidence for it that comes later counts for nothing.
+func TestEndBarrierIsOfItsOrigin(t *testing.T) {
+	f := newFixture(t)
+	h := f.appendHandle()
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Write, Handle: h, Data: []byte("ab")})
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+	cut := f.submitBarrier(launchO1, 2)
+	f.step(sequencer.BarrierIssued)
+	queued := f.submitBarrier(launchO1, 3)
+	other := f.submitBarrier(launchO2, 4)
+	if f.machine.EndBarrier(launchO2, cut) || f.machine.EndBarrier(launchO1, other) {
+		t.Fatal("ended the barrier of another origin")
+	}
+	f.step(sequencer.Waiting)
+	if !f.machine.EndBarrier(launchO1, queued) || !f.machine.EndBarrier(launchO1, cut) || f.machine.EndBarrier(launchO1, cut) {
+		t.Fatal("a barrier ends once")
+	}
+	if len(f.net.dones) != 0 {
+		t.Fatal("DONE for a barrier that was given up")
+	}
+	if err := f.machine.CompleteBarrier(t.Context(), sequencer.BarrierProof{Operation: cut}); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("late evidence: %v", err)
+	}
+	if e := f.step(sequencer.BarrierIssued); e.Operation != other {
+		t.Fatalf("next event %+v, want O2's barrier", e)
+	}
+}

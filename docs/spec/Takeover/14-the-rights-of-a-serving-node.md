@@ -52,7 +52,7 @@ A refused message ends its session, as at every gated origin. The next session i
 | `Submit`, `Resume` | yes |
 | `SubmitBarrier`, `HandleBarrier`, `HandleBarrierDone` | yes |
 | `Cancel`, `Drain` | no: they can write a DECLINE and nothing else |
-| `HandleCancelReply`, `Refused` | no: *A holds no grant* |
+| `HandleCancelReply`, `Refused` | no: *A holds no grant*. For a barrier that failed: *A holds no cut*, and it is dropped |
 | `Wait`, `WaitBarrier` | they wake at the stop, and tell what the paths above noted |
 | `Status`, `BarrierStatus`, `Outcome`, `Unresolved`, `Blocked` | no: they tell what was noted, and `Outcome` only what is done |
 | `Own`, `Newest` (r15 4d-4g part 2: A's own origin beside A's Machine) | no: `Own` gives the bytes of frames that the origin synced before, as evidence for A's closure, and `Newest` the newest slot that was published to it. Neither writes, and neither is an answer; the Machine that they feed asks its own right |
@@ -129,6 +129,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
 | `closure.checkSyncHolder` | the sweep while a barrier is queued or issued, denying waiting writes if overdue | yes, through `checkHolder` |
 | `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |
+| `closure.endSync` | CANCEL of a barrier | none: it gives up a queued barrier or an issued cut, which its origin has failed already. It writes nothing and tells nobody |
 
 **The writers without a right go on after a stop, so A's stream can grow after `Drain`,** and whoever counts on "A writes nothing after `D3`" is wrong. It is safe, for none of them grants, accepts, selects or publishes: a checkpoint of the receiver says only what A has on its disk of *other* streams, a release takes only what a checkpoint and the other nodes have, and the trim deletes only that. A successor that finds them learns nothing false, and they end when the floor closes the authority.
 
@@ -157,7 +158,7 @@ C48. What a client hears comes from one of these. The list is in `TestWhoAnswers
 | numbered mutation (test option) | `sendID` and `settle` as for other writes. An exact retry may return the answer already recorded under this install | replay makes no choice, sends no frame and cannot cross an install. Draining may return a recorded answer, including IO in doubt |
 | remote Sync (test option) | GETATTR at A first, then `SubmitBarrier` and `WaitBarrier` | the read follows the rules above. Submission, the cut and DONE each need `OriginChoice`. A wait can tell an already completed outcome. A stop cannot complete an unconfirmed cut |
 | **UNLINK, RMDIR, RENAME** | they look up the names at A first. **If A refuses that read, its answer is the result of the write, and the origin is never asked** | as a read. Once A is stopped: `Unavailable`, also for a name that is missing. If only this node's `OriginChoice` is stopped and A serves: `NOT_FOUND` for a missing name, `Unavailable` for one that is there |
-| a call of the M1 lab export (`LabOrigin.run`, off by default) | the outcome of the read, write or Sync that it hands to C's client path | as the rows above. An outcome in doubt also ends the lab run |
+| a call of the lab export (`LabOrigin.run`; for a kernel client `LabMount`; off by default) | the outcome of the read, write or Sync that it hands to C's client path | as the rows above. An outcome in doubt also ends the lab run |
 
 So such a `NOT_FOUND` is a read and has its limits: an A that was not reached by a `D3` still gives it, and only `C3` proves that nobody hears it any more. Nothing was sent for it, so no write is lost.
 

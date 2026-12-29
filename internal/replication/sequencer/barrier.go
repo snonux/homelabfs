@@ -122,7 +122,7 @@ func (m *Machine) SubmitBarrier(r BarrierRequest) error {
 
 // CancelBarrier withdraws a queued barrier of its own origin. An issued
 // barrier is not withdrawn: like a grant it holds the closure until its
-// evidence arrives.
+// evidence arrives, or until its origin gives it up (EndBarrier).
 func (m *Machine) CancelBarrier(origin record.OriginStream, operation record.UUID) bool {
 	for lease, r := range m.barriers {
 		if r.Operation == operation && r.Origin == origin && lease.Release() == nil {

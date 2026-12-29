@@ -195,6 +195,7 @@ type Origin struct {
 	bars     error                 // why no DECLINE is written either; set by block and gate
 	reported atomic.Pointer[error] // blocked, for readers that must not wait for mu
 	again    []*operation          // in doubt at the last Return: Resume sends them again
+	ends     []record.UUID         // barriers that A still has to end: Resume asks for it
 	// forgotten is the newest cut of the operations that ForgetAnswered dropped, or nil.
 	forgotten *record.SelectedRef
 }
@@ -378,7 +379,7 @@ func (o *Origin) cancel(ctx context.Context, op *operation) (Status, error) {
 	switch op.state {
 	case Submitted:
 		op.cancelled, op.state = true, Cancelled
-		return op.status(), o.sendCancel(ctx, op)
+		return op.status(), o.sendCancel(ctx, op.id)
 	case Cancelled, Declined:
 		return op.status(), nil
 	case Staged:

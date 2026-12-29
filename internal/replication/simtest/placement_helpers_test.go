@@ -165,6 +165,12 @@ func (pw *placementWorld) view(context.Context) (placement.View, error) {
 		return placement.View{}, err
 	}
 	v := placement.View{Authority: a, RegistryRevision: snap.Policy.Registry.Revision}
+	// A harness value, as the cuts of simLocal.Quiesce are: every member counts
+	// as written under the activated authority. The rule itself is tested in
+	// internal/recovery/placement.
+	for _, m := range a.Volumes {
+		v.Published = append(v.Published, m.Volume)
+	}
 	for _, n := range snap.Policy.Registry.Nodes {
 		if n.Admission == cluster.Admitted {
 			v.Admitted = append(v.Admitted, n.ID)
@@ -180,6 +186,7 @@ func (pw *placementWorld) view(context.Context) (placement.View, error) {
 		return v, err
 	}
 	for id, log := range pw.logs {
+		v.Superseded = append(v.Superseded, placement.Superseded(log)...)
 		if placement.Ended(log) {
 			v.Ended = append(v.Ended, id)
 		}
