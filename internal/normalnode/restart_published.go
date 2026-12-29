@@ -40,7 +40,7 @@ func (s RestartSessions) sealPublished(ctx context.Context, peer record.Launch, 
 		att.LocalCache != segment.CacheBootChanged || len(att.Revocations) != 1 || att.Revocations[0] != a.Sequencer {
 		return nil, ErrNotReady
 	}
-	sub, ok := publishedSubmission(proof, raw)
+	sub, ok := publishedSubmission(proof, raw, open)
 	if !ok || sub.Old != old || sub.Successor != peer || sub.Reports[0].Payload.Authority != h {
 		return nil, ErrNotReady
 	}

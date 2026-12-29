@@ -137,36 +137,67 @@ func reviewTear(t *testing.T, x *labMounts, n int64) {
 	}
 }
 
-// Power is cut while C writes a frame: only a part of it is on the disk. C then
-// stays out, as Lab-mount.md says, and A gives no answer.
+// Power is cut while C writes a frame: only a part of it is on the disk, or an empty file.
+// It counts as never written.
 func TestReviewOpenWriteTornFrame(t *testing.T) {
-	for name, kind := range map[string]uint16{"fragment": record.NormalFragmentKind, "choice": record.NormalChoiceKind,
-		"result": record.NormalResultKind, "sync": record.NormalBarrierKind, "empty choice": record.NormalChoiceKind} {
+	for name, tc := range map[string]struct {
+		kind  uint16
+		empty bool
+		want  string // "": C stays out
+	}{
+		"fragment":     {record.NormalFragmentKind, false, ""},
+		"choice":       {record.NormalChoiceKind, false, "before"},
+		"empty choice": {record.NormalChoiceKind, true, "before"},
+		"result":       {record.NormalResultKind, false, "during"},
+		"empty result": {record.NormalResultKind, true, "during"},
+		"sync":         {record.NormalBarrierKind, false, "during"},
+		"empty sync":   {record.NormalBarrierKind, true, "during"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			x, m, o, c := cutLab(t)
 			file := x.create(0, "file")
 			if st := x.write(0, file, "before"); st != 0 {
 				t.Fatal(st)
 			}
-			c.arm(kind, true)
+			c.arm(tc.kind, true)
 			x.endAt(c, 0, 7, x.writeArgs(file, "during"))
-			n := int64(9)
-			if name == "empty choice" {
-				n = 0
-			}
-			reviewTear(t, x, n)
+			reviewTear(t, x, map[bool]int64{false: 9}[tc.empty])
 			x.back(m, o, 8)
-			time.Sleep(2 * time.Second)
-			out := strings.Contains(x.logs[2].String(), "restart driver failed") || strings.Contains(x.logs[2].String(), "restart-inventory")
-			t.Logf("C stays out: %v\n%s", out, x.logs[2].String())
-			if waits, st := x.reviewWaits(file, time.Second); waits != out {
-				t.Errorf("out %v, A waits %v %d", out, waits, st)
+			if tc.want == "" {
+				x.staysOut(file)
+				return
 			}
-			if !out { // Lab-mount.md, "Limits"
-				t.Errorf("a torn %s was not refused", name)
+			x.goesOn(file, tc.want)
+			aside, err := filepath.Glob(filepath.Join(x.configs[2].ControlDir, "normal-journal", "origin-v3", "torn-evidence", "*", "*", "*", "*", "*", "*", "*", "*.partial"))
+			if err != nil || len(aside) != 1 {
+				t.Fatalf("set aside: %q %v", aside, err)
 			}
 		})
 	}
+}
+
+func (x *labMounts) staysOut(file []byte) {
+	x.t.Helper()
+	x.await("C's word", func() bool {
+		return strings.Contains(x.logs[2].String(), "restart driver failed") || strings.Contains(x.logs[2].String(), "restart driver stopped")
+	})
+	if waits, st := x.reviewWaits(file, time.Second); !waits {
+		x.t.Fatalf("A answered %d", st)
+	}
+}
+
+// A frame that C once said was durable is damaged now. That is no torn write: C stays out.
+func TestReviewTornFrameThatWasDurable(t *testing.T) {
+	x, m, o := restartLab(t)
+	file := x.create(0, "file")
+	if st := x.write(0, file, "kept"); st != 0 {
+		t.Fatal(st)
+	}
+	x.stopOne(2)
+	x.await("A's word", func() bool { return strings.Contains(x.logs[0].String(), "node C is gone") })
+	reviewTear(t, x, 9)
+	x.back(m, o, 8)
+	x.staysOut(file)
 }
 
 // Both clients have calls under way at each step of C.

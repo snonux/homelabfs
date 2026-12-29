@@ -13,18 +13,20 @@ import (
 // single report. Reconstruct the listed bytes from A's unretired store.
 // This is not a client exclusion proof or permission to serve.
 func (c *closure) firstPublishedSeal(ctx context.Context, x serialExclusion, proof, raw []byte, at record.Time) (recovery.Sealed, error) {
-	s, ok := publishedSubmission(proof, raw)
+	s, ok := publishedSubmission(proof, raw, x.unfinished)
 	if !ok || x.emptyOnly {
 		return recovery.Sealed{Hold: recovery.Quarantined, Reason: "published-report"}, nil
 	}
 	return c.serialSeal(ctx, x, s, at, sealPublished)
 }
 
-func publishedSubmission(proof, raw []byte) (recovery.Submission, bool) {
+// publishedSubmission takes a report with a torn tail only from an origin that may have
+// left work open: the tail is the frame that it was writing.
+func publishedSubmission(proof, raw []byte, unfinished bool) (recovery.Submission, bool) {
 	f, err := record.DecodeNormal(raw)
 	p, ok := f.Payload.(record.LifetimeReport)
 	ref, rerr := record.NormalReference(raw)
-	if err != nil || !ok || rerr != nil || p.Torn != nil || p.Last == nil {
+	if err != nil || !ok || rerr != nil || p.Torn != nil && !unfinished || p.Last == nil {
 		return recovery.Submission{}, false
 	}
 	r := recovery.Report{Stream: f.Stream, Ref: ref, Payload: p, Raw: raw}

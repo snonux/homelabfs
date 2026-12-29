@@ -184,7 +184,7 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 		return false
 	}
 	p, r := d.origins[0], s.Reports[0]
-	if p.Torn != (record.TornTail{}) || p.Stream != r.Stream || p.Through != r.Payload.VerifiedThrough ||
+	if p.Torn != (record.TornTail{}) && !d.exchange.service.labRestarts() || p.Stream != r.Stream || p.Through != r.Payload.VerifiedThrough ||
 		p.Through >= 4096 || r.Ref.Sequence != p.Through+1 {
 		return false
 	}
@@ -195,12 +195,50 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	// those, as it never sees the bytes here.
 	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
 	n, last := len(r.Payload.Results), r.Payload.Last
-	if !ok || !d.published() || n == 0 || uint64(len(d.frames)) != p.Through || r.Payload.Torn != nil || last == nil || last.Sequence != p.Through {
+	if !ok || !d.published() || n == 0 || uint64(len(d.frames)) != p.Through || last == nil || last.Sequence != p.Through {
 		return false
 	}
 	open := recovery.OpenTail(d.frames)
 	return (open == 0 || d.exchange.service.labRestarts()) &&
 		recovery.OnlySyncsBeside(d.frames[:len(d.frames)-open], n, h, s.Old, a.Sequencer)
+}
+
+// Release sets the frame aside that the previous launch was writing when it stopped, once
+// A's seal names exactly these bytes. A has no word of C for that position. The scan that
+// every later check compares with is then the one of the stream without it.
+func (d *installReplica) Release(ctx context.Context, stream record.OriginStream, sealed record.TornTail) error {
+	if !d.exchange.service.labRestarts() || d.appended || len(d.origins) != 1 || sealed == (record.TornTail{}) || sealed != d.origins[0].Torn ||
+		sealed.Stream != stream || stream != d.report.Stream || sealed.Sequence != d.report.Sequence {
+		return errRestartInventory
+	}
+	if err := d.stillCurrent(ctx); err != nil {
+		return err
+	}
+	if err := d.confirmReports(ctx, d.origins); err != nil {
+		return err
+	}
+	if _, err := segment.ReleaseOriginTornTail(ctx, d.exchange.service.journal, stream, segment.TornRelease{Limits: d.limits, Sealed: sealed,
+		Authorize: func(ctx context.Context, _ record.TornTail) error { return d.stillCurrent(ctx) }}); err != nil {
+		return err
+	}
+	want := d.origins[0]
+	want.Torn = record.TornTail{}
+	after := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
+	streams, err := after.list(ctx, d.copies.a, d.copies.previous)
+	if err != nil {
+		return err
+	}
+	if len(streams) != 1 || streams[0] != stream {
+		return errRestartInventory
+	}
+	if _, err := after.Scan(ctx, stream); err != nil {
+		return err
+	}
+	if after.copies.present || after.origins[0] != want {
+		return errRestartInventory
+	}
+	d.files, d.origins, d.local = after.files, after.origins, after.local
+	return nil
 }
 
 // openWrite is the write that the previous launch left without a result, if any.

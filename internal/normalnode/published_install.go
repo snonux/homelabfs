@@ -24,7 +24,7 @@ func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, rea
 		t.prior.next != x.successor.Incarnation || t.report.Stream.Origin != x.old.Node || t.report.Creator != x.successor {
 		return ErrNotReady
 	}
-	sub, ok := publishedSubmission(t.attestation, readback)
+	sub, ok := publishedSubmission(t.attestation, readback, x.unfinished)
 	if !ok || sub.Reports[0].Ref != t.report || sub.Old != x.old || sub.Successor != x.successor ||
 		sub.Attempt != x.attempt || sub.Exclusion != x.exclusion {
 		return ErrNotReady
