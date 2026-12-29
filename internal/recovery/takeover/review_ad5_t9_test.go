@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -278,23 +279,130 @@ func TestReviewT9DamageUnderAnAttempt(t *testing.T) {
 	}
 }
 
-// Finding 5. The own node could not say in time what it has. The wait is called one for etcd.
-func TestReviewT9ShowsASlowNodeIsCalledEtcd(t *testing.T) {
-	w := newWorld(t)
-	s := w.atB()
-	facts, looks := s.cfg.Facts, 0
-	s.cfg.Facts = func(ctx context.Context, n record.UUID) (Facts, error) {
-		if looks++; looks == 5 { // the command and D1 look at two nodes each; then D1 verifies
-			return Facts{}, fmt.Errorf("the disk of this node: %w", context.DeadlineExceeded)
+// Finding 18, cured. A deadline that is over says whose it was: the own node, the emergency look, etcd, the other node, or
+// the caller. Each but the last is a wait by its name, and the attempt goes on when it is over.
+func TestReviewT9EachTimeoutHasItsName(t *testing.T) {
+	late := fmt.Errorf("late: %w", context.DeadlineExceeded)
+	at := func(nth int) func() error { // only that call is late
+		n := 0
+		return func() error {
+			if n++; n == nth {
+				return late
+			}
+			return nil
 		}
-		return facts(ctx, n)
 	}
-	ctx, leave := context.WithCancel(t.Context())
-	s.cfg.Clock = &lastWait{clock: s.clock, last: 1, leave: leave}
-	a := s.start(w.command())
-	at, err := a.Run(ctx)
-	if err == nil || at.Reason != BlockEtcdAnswer {
-		t.Fatalf("the finding is gone: %v %v", at, err)
+	facts := func(s *seat, node byte, nth int) {
+		was, is := s.cfg.Facts, at(nth)
+		s.cfg.Facts = func(ctx context.Context, n record.UUID) (Facts, error) {
+			if n == id(node) {
+				if err := is(); err != nil {
+					return Facts{}, err
+				}
+			}
+			return was(ctx, n)
+		}
+	}
+	emergency := func(nth int, err error) func(*world, *seat) {
+		return func(_ *world, s *seat) {
+			is := at(nth)
+			s.cfg.Emergency = func(context.Context) error {
+				if is() != nil {
+					return err
+				}
+				return nil
+			}
+		}
+	}
+	for what, c := range map[string]struct {
+		set  func(*world, *seat)
+		want string
+	}{
+		// The command and D1 look first; then D1 is verified.
+		"the own node":              {func(_ *world, s *seat) { facts(s, nodeB, 3) }, "discovery"},
+		"the other node":            {func(_ *world, s *seat) { facts(s, nodeC, 2) }, "partner-unavailable"},
+		"the emergency look at D1":  {emergency(2, late), reasonUnknown},
+		"the emergency look at D2":  {emergency(3, ErrEmergencyUnknown), reasonUnknown},
+		"the emergency look at D3":  {emergency(4, late), reasonUnknown},
+		"etcd, two reads later":     {func(_ *world, s *seat) { etcdLate(s, 5, late) }, BlockEtcdAnswer},
+		"the answer to a D3 from C": {func(w *world, s *seat) { s.clock.round = 100 * time.Millisecond; silentOnce(w, s) }, "no-answer:" + id(nodeC).String()},
+		"etcd, the read before":     {func(_ *world, s *seat) { etcdLate(s, 2, late) }, BlockEtcdAnswer},
+		"etcd, as D2 is verified":   {func(_ *world, s *seat) { etcdLate(s, 3, late) }, BlockEtcdAnswer},
+		"etcd, one read later":      {func(_ *world, s *seat) { etcdLate(s, 4, late) }, BlockEtcdAnswer},
+	} {
+		w := newWorld(t)
+		s := w.atB()
+		c.set(w, s)
+		a := s.start(w.command())
+		ctx, leave := context.WithCancel(t.Context())
+		s.cfg.Clock = &lastWait{clock: s.clock, last: 1, leave: leave}
+		got, err := a.Run(ctx)
+		if !errors.Is(err, context.Canceled) || got.Over || got.Hold != transition.Waiting || got.Reason != c.want {
+			t.Errorf("%s: %v %v", what, got, err)
+			continue
+		}
+		s.cfg.Clock = s.clock
+		if got := s.run(a); got != atD5 {
+			t.Errorf("%s: and then %s", what, got)
+		}
+	}
+}
+
+// etcdLate makes the nth read of an attempt late.
+func etcdLate(s *seat, nth int, err error) {
+	n := 0
+	s.cfg.Etcd = lateEtcd{s.client, func() error {
+		if n++; n == nth {
+			return err
+		}
+		return nil
+	}}
+}
+
+type lateEtcd struct {
+	*client
+	late func() error
+}
+
+func (e lateEtcd) GetAttempt(ctx context.Context, a record.UUID) (coord.AttemptRecord, error) {
+	if err := e.late(); err != nil {
+		return coord.AttemptRecord{}, err
+	}
+	return e.client.GetAttempt(ctx, a)
+}
+
+// silentOnce: C gives no answer until the attempt waits for the first time.
+func silentOnce(w *world, s *seat) {
+	w.nodes[id(nodeC)].reply = func(participant.Request) any {
+		s.clock.mu.Lock()
+		defer s.clock.mu.Unlock()
+		if s.cfg.Clock == s.clock {
+			return nil
+		}
+		return errors.New("the line is cut")
+	}
+}
+
+// A caller that leaves in the emergency look ends nothing.
+func TestReviewT9ACallerWhoLeavesInTheEmergencyLook(t *testing.T) {
+	for nth := 2; nth < 8; nth++ {
+		w := newWorld(t)
+		s := w.atB()
+		a := s.start(w.command())
+		ctx, leave := context.WithCancel(t.Context())
+		n := 1
+		s.cfg.Emergency = func(ctx context.Context) error {
+			if n++; n == nth {
+				leave()
+			}
+			return ctx.Err()
+		}
+		if at, err := a.Run(ctx); !errors.Is(err, context.Canceled) || at.Over {
+			t.Fatalf("look %d: %v %v", nth, at, err)
+		}
+		if got := s.run(a); got != atD5 {
+			t.Fatalf("look %d: %s", nth, got)
+		}
 	}
 }
 

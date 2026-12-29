@@ -110,7 +110,7 @@ Independent safety review of 0f22d3ab against b6cb34ae, 2026-12-29: the log of t
 
 **17.** One bad byte in the last attempt's log at B: `Start` and `Last` give a bare error without a name; a command at C is `CONTROLLER_LIVES` as long as B lives, so no node can take over. Rule 9 has a way out for `asks-v1` only. Moving `transition-v1/<cluster>` away by hand works: the next command, naming the attempt, comes to `D5`. *Cure:* a name for it, and that way out in part 13. **Cured:** `NEEDS_OPERATOR(attempt-log-damaged)` with the one directory to move, and rule 14 of 9b. Tests: `DamageOfTheAttemptLogHasAWayOut` (both kinds of directory, the store stays open), `DamageUnderAnAttempt`.
 
-**18.** `noAnswer` takes every deadline that is over. The `Verify` of `D1` and `D5` asks the own node; if its disk is slow, the wait is called one for etcd. *Cure:* mark the errors of etcd where they are read. Test: `ShowsASlowNodeIsCalledEtcd`.
+**18.** `noAnswer` takes every deadline that is over. The `Verify` of `D1` and `D5` asks the own node; if its disk is slow, the wait is called one for etcd. *Cure:* mark the errors of etcd where they are read. **Cured** (rule 15 of 9b); an emergency look that is late no longer ends the attempt either. Tests: `EachTimeoutHasItsName`, `ACallerWhoLeavesInTheEmergencyLook`.
 
 ### The questions of T9
 

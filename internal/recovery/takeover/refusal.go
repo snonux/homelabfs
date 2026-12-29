@@ -6,6 +6,7 @@ package takeover
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -53,14 +54,18 @@ const (
 	BlockAttempt      = "ATTEMPT_LIVE"
 
 	// Of the controller alone.
-	BlockRoom         = "NO_ROOM_FOR_SUCCESSOR"
-	BlockKept         = "REGISTRY_BEHIND_KEPT"
-	BlockNotLive      = "NAMED_ATTEMPT_NOT_LIVE"
-	BlockOtherNode    = "ATTEMPT_OF_ANOTHER_NODE"
-	BlockControllerUp = "CONTROLLER_LIVES"
-	BlockRestored     = "NEEDS_OPERATOR(etcd-restored)"
-	BlockAttemptLog   = "NEEDS_OPERATOR(" + reasonDamaged + ")"
+	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
+	BlockKept             = "REGISTRY_BEHIND_KEPT"
+	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
+	BlockOtherNode        = "ATTEMPT_OF_ANOTHER_NODE"
+	BlockControllerUp     = "CONTROLLER_LIVES"
+	BlockRestored         = "NEEDS_OPERATOR(etcd-restored)"
+	BlockEmergencyUnknown = "WAITING(" + reasonUnknown + ")"
+	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
 )
+
+// reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.
+const reasonUnknown = "emergency-unknown"
 
 // reasonDamaged ends an attempt whose step log cannot be read. The log of the asks is another one.
 const reasonDamaged = "attempt-log-damaged"
@@ -84,6 +89,8 @@ var (
 	ErrRuns = errors.New("takeover: another command runs at this node")
 	// ErrNotCurrent: a later command of this node took the place of the attempt.
 	ErrNotCurrent = errors.New("takeover: the attempt is not the current one of this node")
+	// ErrEmergencyUnknown is for Config.Emergency: the look could not be made. The attempt waits for it.
+	ErrEmergencyUnknown = errors.New("takeover: this node cannot say whether there is an emergency")
 )
 
 // RestartCost is said wherever somebody could think of a restart, or could need one.
@@ -91,6 +98,26 @@ const RestartCost = "Do not stop or restart a daemon for it: only the present la
 
 // noRaise is the short form of participant.WayOut.
 const noRaise = "raise nothing and stop no guest: there is no safe way yet to raise a registry (docs/spec/Takeover/12-participant-messages.md, What is missing for a raised registry). " + RestartCost
+
+// passing is an error of a check that the step rule makes: what could not be read can come back. Whoever reads
+// knows whom it waits for; a deadline alone does not say.
+type passing struct {
+	reason string
+	error
+}
+
+func (e *passing) Unwrap() error { return e.error }
+
+// emergency adds what the emergency look of this node said, if it is not a leave.
+func (l *lines) emergency(err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrEmergencyUnknown), errors.Is(err, context.DeadlineExceeded):
+		l.add(BlockEmergencyUnknown, "see to the emergency registry of this node", "%v", err)
+	default:
+		l.add(BlockEmergency, "end the emergency first", "%v", err)
+	}
+}
 
 type lines []Line
 

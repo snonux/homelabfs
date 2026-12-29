@@ -44,7 +44,8 @@ type Config struct {
 	// Facts asks a node of the authority what it has. An answer that came from another node, or was not of
 	// one look, is an error.
 	Facts func(context.Context, record.UUID) (Facts, error)
-	// Emergency is nil only while this node knows of no emergency.
+	// Emergency gives nil only while this node knows of no emergency, and ErrEmergencyUnknown if it cannot say.
+	// Any other error ends the attempt.
 	Emergency func(context.Context) error
 	Etcd      EtcdClient
 	Attempts  *transition.Store
@@ -277,11 +278,10 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	if st.Transition != nil {
 		s.Step = st.Transition.Step
 	}
+	var pass *passing
 	switch {
-	case errors.Is(err, participant.ErrAskerStopped): // for whatever reason: only a new one goes on
-		return s, false, err
-	case err != nil && ctx.Err() == nil && noAnswer(err):
-		s.Hold, s.Reason = transition.Waiting, BlockEtcdAnswer
+	case ctx.Err() == nil && errors.As(err, &pass):
+		s.Hold, s.Reason = transition.Waiting, pass.reason
 		return s, false, nil
 	case err != nil:
 		return s, false, err

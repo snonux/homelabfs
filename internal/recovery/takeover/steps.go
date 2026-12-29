@@ -61,7 +61,7 @@ func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []trans
 	case codeD1, codeD5:
 		f, err := d.a.c.cfg.Facts(ctx, d.a.c.self().Node)
 		if err != nil {
-			return false, err
+			return false, &passing{"discovery", err}
 		}
 		hash, err := record.NormalAuthorityHash(f.Authority)
 		if err != nil {
@@ -72,6 +72,9 @@ func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []trans
 		rec, why, err := d.a.readReserved(ctx)
 		if err == nil && why != "" { // the step rule would only say that the evidence is not there
 			_, err = d.a.lost(ctx, why)
+		}
+		if err != nil && noAnswer(err) {
+			err = &passing{BlockEtcdAnswer, err}
 		}
 		if err != nil || why != "" {
 			return false, err
@@ -113,6 +116,17 @@ func (a *Attempt) against(ctx context.Context, l lines) (transition.Outcome, err
 		return transition.Outcome{Hold: h, Reason: reasonText(reason)}, nil
 	}
 	return a.stop(ctx, participant.AskNeedsOperator, reason)
+}
+
+// noEmergency is the look right before something that others see. A caller that left ends nothing.
+func (a *Attempt) noEmergency(ctx context.Context) (out transition.Outcome, ok bool, err error) {
+	var l lines
+	l.emergency(a.c.cfg.Emergency(ctx))
+	if len(l) == 0 || ctx.Err() != nil {
+		return out, len(l) == 0, ctx.Err()
+	}
+	out, err = a.against(ctx, l)
+	return out, false, err
 }
 
 // discover is D1: the look again, now for the attempt, and what it found into the log.
@@ -159,8 +173,8 @@ func (a *Attempt) reserve(ctx context.Context) (out transition.Outcome, err erro
 	if a.seen == nil {
 		return out, errors.New("takeover: D2 without a look of this process")
 	}
-	if err := a.c.cfg.Emergency(ctx); err != nil {
-		return a.stop(ctx, participant.AskNeedsOperator, BlockEmergency)
+	if out, ok, err := a.noEmergency(ctx); !ok || err != nil {
+		return out, err
 	}
 	err = a.c.asker.Reserve(ctx, []record.UUID{a.seen.volume()}, func(ctx context.Context) error {
 		out, err = a.reserveLocked(ctx)

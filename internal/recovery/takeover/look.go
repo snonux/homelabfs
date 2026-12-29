@@ -83,9 +83,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
-	if err := c.cfg.Emergency(ctx); err != nil {
-		l.add(BlockEmergency, "end the emergency first", "%v", err)
-	}
+	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
 	l = append(l, s.etcd.Blocks(s.authority, cmd.Authority, here.Registry)...)

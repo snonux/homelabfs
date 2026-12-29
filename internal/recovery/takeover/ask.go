@@ -21,8 +21,8 @@ func (a *Attempt) ask(ctx context.Context, r transition.Request) (transition.Out
 	if r.Instance == nil || r.Step.Code != participant.StepGate && r.Step.Code != participant.StepPreserve {
 		return transition.Outcome{}, fmt.Errorf("takeover: nobody is asked for %s", r.Step.ID)
 	}
-	if err := a.c.cfg.Emergency(ctx); err != nil {
-		return a.stop(ctx, participant.AskNeedsOperator, BlockEmergency)
+	if out, ok, err := a.noEmergency(ctx); !ok || err != nil {
+		return out, err
 	}
 	if out, ok, err := a.unchanged(ctx); !ok || err != nil {
 		return out, err
@@ -39,6 +39,8 @@ func (a *Attempt) ask(ctx context.Context, r transition.Request) (transition.Out
 		return a.otherLaunch(ctx, key)
 	case errors.Is(err, participant.ErrRegistryBehind):
 		return a.stop(ctx, participant.AskNeedsOperator, BlockKept)
+	case errors.Is(err, participant.ErrAskerStopped): // may be a deadline too, but not that of the round
+		return transition.Outcome{}, err
 	case err != nil && ctx.Err() == nil && round.Err() != nil && errors.Is(err, round.Err()):
 		return transition.Outcome{Hold: transition.Waiting, Reason: "no-answer:" + key.Instance.String()}, nil
 	case err != nil:
