@@ -120,10 +120,10 @@ is as before.
 | Command | A and C | B |
 |---|---|---|
 | `nfs-status` | The address, the one client, the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536 | `enabled` false |
-| `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | No volume |
+| `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | The command fails: `admin status target mismatch` |
 | `inspect` | Node, volume, generation and configuration, from the installed authority on the disk; it needs no daemon | The same |
 
-- Until the authority is installed `status` names no volume: `authority-first` takes only a node that has none. `nfs-status` then has the addresses and nothing else.
+- Until the authority is installed the socket names no volume, because `authority-first` takes only a node that has none. So the command `status` fails there as on B. `nfs-status` then has the addresses, the size, and `serving` false; B too says `enabled` true until it knows that it is B.
 - `source_position` is at C the newest slot that A named to it. At A the sequence is always 0; it does not mean an empty volume.
 - Used bytes and the facts of the host (`daemon_facts`) are not there.
 

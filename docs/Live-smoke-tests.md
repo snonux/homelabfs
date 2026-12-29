@@ -284,8 +284,8 @@ The addresses belong to `replicas`, in their order; the owner's is `nfs_server`.
 daemon changes that size), and at least 300 s each for `create` and L10.
 
 **Before the run a person** installs the candidate on all three nodes, makes `/var/db/homelabfs-smoke` there, and puts the
-three etcd files on each, the key with no access for others. The adapter looks only whether they are
-there, and never reads them. The daemons only read in etcd.
+three etcd files on each. The key must be a plain file of the login user with no access for anybody else. The adapter
+checks that from outside and never reads them. The daemons only read in etcd.
 
 `create` follows [the first formation](design/Core-client-io.md#m1-for-one-disposable-volume). The owner is node C, which serves the guest;
 the other two are A and B in the plan's order. After a look at all three nodes: directories and `node-init` on each; `cluster.json`,
