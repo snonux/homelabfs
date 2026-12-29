@@ -159,3 +159,52 @@ The tests above, also with `-race`; `ShowsASecondStoreReplacesARecord` also over
 **For 9c:** only `ErrEmergencyUnknown` and a deadline are a wait. An error of the disk that 9c does not mark so still ends the attempt as `EMERGENCY`.
 
 Ran: all `ReviewT9` tests of the three packages with `-race`, `go vet` for both systems, the lint. Not run: FreeBSD, ZFS, the author's other tests, any suite.
+
+## T9c and T9d
+
+Independent safety review of the commits of T9c and T9d up to a665fc46 against `origin/main`, with their merge into T19, 2026-12-29. T19 itself is another review. Tests: `review_ad5_t9c_test.go` in `internal/normalnode` and `internal/daemoncli`, `review_ad5_t9d_test.go` in `internal/recovery/takeover`. `Shows` in a name means as above: it passes while the finding is there.
+
+**Verdict: PASS with conditions.** Nothing is due before the merge: no daemon has a controller, nobody sends kind 52, and nothing here can lose a write or give two nodes a right. 19 to 23 are due before 9e.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| 19 | A store of answers that failed is *no block* once an attempt was answered before | medium | before 9e |
+| 20 | A question that is told *busy* takes away the stop of the look that runs | low | before 9e |
+| 21 | An emergency that came and went is a wait that never ends | medium | before 9e |
+| 22 | The certificate files at a disk that hangs hold every command | low | before 9e |
+| 23 | Nobody can tell whether the daemon's own user has the controller's rights | low | before 9e |
+| 24 | The last selected slot is read in the look, without the time of a look | low | before a daemon sets `Close` |
+| 25 | A held node says a closed floor only after its next try to install | low | before 9f |
+| 26 | Eight comments name part 13 for text that is in part 18 | trivial | next change |
+
+**19.** `Gates.Held` gives only `ErrGatesStopped` if an answer is stored, and drops the failed store. So the reason is `GATES_STOPPED`, `factsOfNode` takes it for *stopped by an attempt*, and its own question for `participant.ErrFailed` gets the same short answer. D3 is answered, the write of D4 ends uncertainly: the facts name no `STOPPED_HERE`, and the next attempt is refused at the door with `ErrFailed`. The text says that a store that failed stays a block. The next command would reserve and supersede for nothing. *Cure:* the store says by a method of its own whether it can take an answer (failed, closed, and full too: 4,096 answers are 1,024 attempts of four steps, so the list still fits then), and the facts ask that. `TestReviewT9cShowsAFailedStoreBehindAnAnswerIsNoBlock`.
+
+**20.** `factsDisk` calls `endsWith(stop)` before it knows whether its look begins. A second question is refused as busy, but its `stop` has replaced that of the first. At the end of the daemon nobody ends the first look. One of the own node has up to 54 s, `EndSteps` waits 20 s, says that the disk hangs, and the process ends without a close. *Cure:* set `stop` in `begin`, under the same lock, only for a look that began. `TestReviewT9cShowsABusyQuestionTakesTheStopOfTheLook`.
+
+**21.** `hostreg.ErrChanged` says itself that only a new start can judge it. `isEmergency` does not know it, so it is `WAITING(emergency-unknown)`: at `D1`, and also after `D3`, with both nodes stopped. No leave is given, so it is safe. But the operator is told to wait for what cannot come, and at B the restart costs the takeover. *Cure:* a third class with a name of its own, `NEEDS_OPERATOR(emergency-changed)`, and its cost in the text. `TestReviewT9cShowsAChangedRegistryIsAWaitThatNeverEnds`.
+
+**22.** `Rights.Begin` calls `open` itself, without the context, and `open` reads five files. At a disk that hangs it does not return when the caller leaves, and each later command is `ErrRuns` without a reason. *Cure:* as `reopeningGrants` does: the opening runs by itself, the command waits a short time and names it. `TestReviewT9dShowsAnOpeningThatHangsHoldsEveryCommand`.
+
+**23.** By reading. The start and each command compare file, key and user name. Two routes stay: the user of the daemon has the role `Controller` in etcd as well, and a person puts the controller's certificate into the daemon's files later (the daemon's client reads them again after a failed call and compares nothing). `coord.Client` refuses each write of a daemon all the same, so only the second lock is gone. *Cure:* `Begin` sends the transaction that is never true with the daemon's certificate too and wants the refusal of etcd itself, not that of `coord.Client`. That also finds the etcd without access control, of which the text says that the check cannot tell.
+
+**24.** The merge put `lines.selected` into the look, and `Config.bounded` limits only `Facts` and `Emergency`. `Selected` is to read a verified copy from the own disk. If that hangs, `Start` and `Run` keep the lock of the controller for good, and `Last` is `ErrRuns`. *Cure:* put it under `oneLook` too. `TestReviewT9cdShowsTheSelectedSlotHasNoTimeOfALook`.
+
+**25.** `held` and its causes are of the last try. A promise since then closes the authority, and for up to one pause (5 s) the facts say no block; the epoch beside it is right. A loss record and damage are seen at once. *Cure:* `factsOfNode` asks `promises.Shut` itself. `TestReviewT9cShowsAHeldNodeHidesAPromiseUntilItsNextTry`.
+
+### The questions of T9c and T9d
+
+| Question | Answer |
+|---|---|
+| An unreadable, hanging, lying or restarted node becomes *no block* | 19 and 25, else no. What was not read is a wait or a refusal at each branch of the disk. An unknown name blocks and never waits. A later launch of B is refused by the pair, one of C has no open journals and waits. A node of the authority that lies on purpose is believed: nothing in the design protects from that |
+| Bound to launch, attempt and look | To the launch that sends it, the session and the random ID. Not to an attempt: it says none, and `D5` compares both looks with `D1`. A look that was left behind hands its answer to nobody |
+| Bytes and limits of 52 and 53 | Each byte of the body changed in ten ways, each length cut, a byte put in at each place, all with a right checksum: refused, or one form only and the block still there. The body is limited before it is allocated |
+| An older build; asks in flight | It ends the session and the asker waits, naming both causes. A new dial of the same node ends its older session, but the lock of the controller lets no ask be open beside a look. **9e:** nothing else may dial, for example the status |
+| Can a question disturb a serving node | It waits for no lock that is held over the disk, takes 4 MiB and one look at a time, and writes nothing. How often it comes has no limit; the text has that as open |
+| The checkpoint read by its header | `CheckCurrent` checks length, digest, chunk root, mode and links as `ReadCurrent`, and looks again for the same reasons. `closureCuts` never decoded, so it is as strong as before. The plan loses only what is written: a baseline with right bytes that a faulty writer made. Its setting for nameless objects then comes from the header alone. It is right that T11 has to decode it |
+| *Stopped by an attempt* hides another reason | A closed floor, a loss record, damage of the promises, an unreadable answer: no, they come first by `heldReason`, or stand in `Also`. The failed store: yes, 19 |
+| The emergency classifier | Active at the start, in the registry, in the gate: an emergency. No policy, a slow look: unknown. 21 is the third case |
+| Keys in logs and errors | None: Go's texts for a pair have no bytes of it, and the reasons have paths only |
+| The files between check and use | Read twice, so they can differ. Then the user is another one: etcd denies it, or all have the rights anyway. No finding |
+| The client taken out, leaks, a second controller | Taken out only between two calls. A caller that leaves beside each of three looks that hang ends nothing, and the next `Run` comes to `D5`. No goroutine stays but the one at the disk. A second `Controller` over the same `Rights` is refused; over a second `Rights` it is not, so **9e** has to call `takeoverRights` once |
+
+Ran: the eight tests, also with `-race`; `go vet` for Linux and FreeBSD on the changed packages; the lint. Not repeated: the author's tests, the measurement of the memory. Not checked: a real etcd with roles, a real disk that hangs, FreeBSD at run time, ZFS, three daemons, two builds against each other. No quick set and no suite.
