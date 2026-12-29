@@ -202,7 +202,7 @@ func TestReviewRebuildHolderMovedOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := appendMissingPolicies(t.Context(), &SharedJournal{OriginSource: src, stream: stream}, a.launch, w.authority, m, first.Checkpoint(),
+	if err := appendMissingPolicies(t.Context(), &SharedJournal{OriginSource: src, stream: stream}, new(policyScan), a.launch, w.authority, m, first.Checkpoint(),
 		replicaCapacity{authority: m.Authority, digest: record.Hash{1}}); err != nil {
 		t.Fatal(err)
 	}

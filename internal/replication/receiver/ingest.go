@@ -260,6 +260,11 @@ func (r *Receiver) Checkpoints() ([]Checkpoint, error) {
 	return out, nil
 }
 
+// ReadCheckpoint reads the frame of k, one of Checkpoints, from the disk again.
+func (r *Receiver) ReadCheckpoint(ctx context.Context, k Checkpoint) ([]byte, error) {
+	return r.cfg.Own.Read(ctx, k.Ref)
+}
+
 // Status reports the receiver side of the lag vector for s; State is zero for
 // a stream the receiver has never seen.
 func (r *Receiver) Status(s record.OriginStream) Status {

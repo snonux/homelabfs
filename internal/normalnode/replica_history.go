@@ -85,6 +85,22 @@ func (h *replicaHistory) Frame(ref record.NormalRef) ([]byte, bool) {
 	return raw, true
 }
 
+// HoldsOther reports whether this node holds a whole frame in the place of ref
+// that is not ref. One below the base of a copy was trimmed: that is no other.
+func (h *replicaHistory) HoldsOther(ref record.NormalRef) bool {
+	for _, r := range h.receipts[ref.Stream] {
+		if r.ref.Sequence == ref.Sequence {
+			return r.ref != ref
+		}
+	}
+	src, err := h.journal(ref.Stream)
+	if err != nil {
+		return false
+	}
+	_, err = src.Read(h.ctx, ref)
+	return err != nil && ref.Sequence >= suffixBase(src) && src.Lacks(ref, err)
+}
+
 // After looks behind ref for the first frame that match accepts.
 func (h *replicaHistory) After(ref record.NormalRef, match func(record.NormalRecord) bool) ([]byte, bool) {
 	next, err := h.behind(ref)

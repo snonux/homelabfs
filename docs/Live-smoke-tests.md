@@ -131,8 +131,8 @@ and what an equal digest does not prove.
 
 **State (2026-12-29):** both sides can compute the digest, in tests: the controller from its
 records (`internal/smokeadapter/expected.go`), an inspection from a committed view
-(`internal/viewdigest`). No daemon answers for a replica yet, so the adapter still
-refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
+(`internal/viewdigest`). A daemon has the [request for it](design/Lab-mount.md#inspect-a-replica), but the adapter does
+not send it and still refuses L07 and L08 ([slice A6](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
 [What is missing](#what-a6-still-needs) is listed at the end.
 
 ### Form of the digest
@@ -246,9 +246,9 @@ service, and with a node B that rebuilt the volume from its own disk.
 
 **What the mount's limits block:**
 
-- **No view of a replica.** Only A has a committed view, in RAM. B can rebuild one from its
-  disk (`rebuildReplica`), but only from an installed checkpoint, and the lab mount refuses
-  `all_origin_checkpoints`. No daemon calls the rebuild either (`hb5`).
+- **The adapter does not ask yet.** Since 2026-12-29 a daemon rebuilds the view of its own replica
+  and tells its digest ([Inspect a replica](design/Lab-mount.md#inspect-a-replica)), without checkpoints.
+  The adapter of the smoke check does not send that request.
 - **L06 does not fit.** L02 to L05 make 25 changes, 26 with the rename that a kernel
   client makes of a removed open file. They take about 26 KiB of the volume, names and records
   included, 8 KiB of it content. L06 removes files
@@ -262,7 +262,7 @@ No locks, one client address and no restart block nothing here: L05 needs only t
 
 **What is missing besides:**
 
-- The daemon: an operation that answers for its own replica, with a durable and an applied position.
+- The daemon: the request that answers for its own replica [is there](design/Lab-mount.md#inspect-a-replica), off by default; it needs the rebuild of B's view above.
 - The adapter: L07 and L08; `create` for a volume of three nodes, since it makes only one
   of a single node; a replay of the replicated volume's journal, since today's reads only that of a
   volume without replicas.

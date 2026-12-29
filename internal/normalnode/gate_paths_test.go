@@ -315,8 +315,11 @@ func TestWhoShowsACut(t *testing.T) {
 			"slot_holder.go closure.repeat: published.again",
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
-		"a replica: how far A's view shows, in A's session manifest": {
+		"a replica, and A's own rebuild of a view: how far A's view shows, in A's session manifest": {
 			"coverage.go roleState.coverage: view.Shown",
+		},
+		"the admin socket: a digest of the view that this node rebuilt from its disk, at a slot that A said is published": {
+			"catchup_inspect.go CatchUp.InspectReplica: view.Close",
 		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
@@ -460,6 +463,9 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",
+		},
+		"no client: this node asks A with a read of its own how far A published": {
+			"replica_frontier.go Replication.askPublished: q.Completion",
 		},
 	})
 }

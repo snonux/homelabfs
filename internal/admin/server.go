@@ -14,17 +14,20 @@ import (
 
 // Server owns a private listener and at most sixteen short-lived requests.
 type Server struct {
-	config   Config
-	listener *net.UnixListener
-	socket   os.FileInfo
-	slots    chan struct{}
-	done     chan struct{}
-	workers  sync.WaitGroup
-	once     sync.Once
-	closeErr error
-	control  sync.Mutex
-	planning planTurn
-	closing  chan struct{} // closed by Close
+	config     Config
+	listener   *net.UnixListener
+	socket     os.FileInfo
+	slots      chan struct{}
+	done       chan struct{}
+	workers    sync.WaitGroup
+	once       sync.Once
+	closeErr   error
+	control    sync.Mutex
+	planning   planTurn
+	closing    chan struct{}   // closed by Close
+	inspecting sync.Mutex      // held by the one replica inspection
+	inspectCtx context.Context // of an inspection: Close ends it
+	stop       context.CancelFunc
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved.
@@ -62,11 +65,12 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{config: c, listener: l, socket: st, slots: make(chan struct{}, maxConnections), done: make(chan struct{}), closing: make(chan struct{})}
+	s.inspectCtx, s.stop = context.WithCancel(context.Background())
 	go s.accept()
 	return s, nil
 }
 
-// Close stops admission, drains in-flight requests and removes only this
+// Close stops admission, cancels a replica inspection, drains in-flight requests and removes only this
 // listener's unchanged socket. Network inactivity is bounded; injected callbacks
 // and native audit I/O retain their own cancellation behavior; only a takeover plan is
 // left behind. Replacements survive.
@@ -75,6 +79,7 @@ func (s *Server) Close() error {
 		close(s.closing)
 		s.closeErr = s.listener.Close()
 		<-s.done
+		s.stop()
 		s.workers.Wait()
 		st, err := os.Lstat(s.config.SocketPath)
 		if err == nil && os.SameFile(st, s.socket) {
@@ -138,6 +143,10 @@ func (s *Server) handle(c *net.UnixConn) {
 		answerLate(c, response)
 		return
 	}
+	if response, ok := s.serveInspect(c, peer, raw); ok {
+		_ = writeFrame(c, response)
+		return
+	}
 	request, err := decodeRequest(raw)
 	if err != nil {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request"})
@@ -180,6 +189,10 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 	}
 	if len(raw) > limit {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
+		return
+	}
+	if response, ok := s.serveInspect(c, peer, raw); ok {
+		_ = writeFrame(c, response)
 		return
 	}
 	if s.serveTakeoverPlan(c, peer, raw) {

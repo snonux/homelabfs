@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -151,7 +152,7 @@ func (r *Receiver) AdvanceResync(ctx context.Context, rs Resync) (Phase, error) 
 	if err != nil {
 		return r.failedPhase(err)
 	}
-	root, err := r.adoptPublished(ctx)
+	root, err := r.adoptPublished(ctx, 0)
 	if err != nil {
 		return r.failedPhase(err)
 	}
@@ -538,11 +539,22 @@ func (r *Receiver) pointsTo(ctx context.Context, d record.Hash) (bool, error) {
 	return root != nil && root.d == d, err
 }
 
-// readPointer loads the root pointer and checks the files it names. It
+// readPointer loads the root pointer and reads all the files it names. It
 // returns nil when no pointer was ever published. It makes the pointer durable first: an install
 // that ended before the sync of the directory left one that a power cut takes
 // back to the older root, after this one was reported as installed.
 func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
+	return r.readPointerWithin(ctx, 0)
+}
+
+// readPointerWithin is readPointer, but reads only the pointer and the manifest if a complete
+// readback of the same checkpoint began less than limit ago.
+func (r *Receiver) readPointerWithin(ctx context.Context, limit time.Duration) (_ *installedRoot, retErr error) {
+	defer func() {
+		if retErr != nil {
+			r.cfg.Readback.forget()
+		}
+	}()
 	d, policy, present, err := r.readPointerFile(ctx)
 	if err != nil || !present {
 		return nil, err
@@ -551,8 +563,12 @@ func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyInstalledFiles(ctx, r.cfg.Backend, r.installDir(d), m); err != nil {
-		return nil, err
+	if dir := r.installDir(d); !r.cfg.Readback.within(dir, limit) {
+		whole := r.cfg.Readback.begin(dir)
+		if err := verifyInstalledFiles(ctx, r.cfg.Backend, dir, m); err != nil {
+			return nil, err
+		}
+		whole()
 	}
 	root := &installedRoot{d: d, policy: policy, cuts: map[record.OriginStream]record.SourceCut{}}
 	for _, sc := range m.Sources {
@@ -598,9 +614,16 @@ func (r *Receiver) readManifest(ctx context.Context, d record.Hash) (record.Clos
 // finishing any outstanding adoption by this receiver. Nothing
 // of a stage is visible here before its pointer is published.
 func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, error) {
+	return r.InstalledWithin(ctx, 0)
+}
+
+// InstalledWithin is InstalledCheckpoint for a caller that asks again and again: the files are
+// not read back if that was done less than limit ago (InstalledReadback) and no adoption is
+// outstanding.
+func (r *Receiver) InstalledWithin(ctx context.Context, limit time.Duration) (record.Hash, bool, error) {
 	r.resyncMu.Lock()
 	defer r.resyncMu.Unlock()
-	root, err := r.adoptPublished(ctx)
+	root, err := r.adoptPublished(ctx, limit)
 	if err != nil || root == nil {
 		return record.Hash{}, false, err
 	}
@@ -610,6 +633,10 @@ func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, 
 // install runs E5 INSTALLING: (1) the verified artifacts into a fresh private
 // install root, (2) per foreign stream the install-time seal and RESYNC
 // anchor, (3) the root pointer, then reopens the copies from their anchors.
+// From the first copy that step 2 changes to the end of step 3 ctx does not cut it, which is
+// short: a changed copy takes no frame until the pointer is there. Before that, and in the
+// readback behind it, ctx ends the install. The readback takes as long as the disk needs for
+// the whole checkpoint. The pointer is durable then, and the next call or Open goes on from it.
 func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.installRoot(ctx, p); err != nil {
 		return err
@@ -619,12 +646,15 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.mayInstall(ctx); err != nil {
+		return err
+	}
 	if err := r.installCopies(ctx, p); err != nil {
 		return err
 	}
 	// Even a failed publication can have renamed ROOT before a sync failed.
 	r.pendingRoot = &pendingInstall{p.d, p.basis, p.m.Sources}
-	if err := r.publishPointer(ctx, p); err != nil {
+	if err := r.publishPointer(context.WithoutCancel(ctx), p); err != nil {
 		return err
 	}
 	root, err := r.readPointer(ctx)
@@ -635,6 +665,18 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 		return fmt.Errorf("receiver: ROOT changed during install: %w", ErrStagingBlocked)
 	}
 	return r.finishInstall(ctx, root)
+}
+
+// mayInstall is asked before the first copy changes: the round of the caller may have ended, or
+// a promise may have closed the authority, while the install waited for r.mu or read a copy.
+func (r *Receiver) mayInstall(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !r.permitted() {
+		return ErrNotPermitted
+	}
+	return nil
 }
 
 func (r *Receiver) installDir(d record.Hash) string {
@@ -753,8 +795,9 @@ func readVerified(ctx context.Context, b segment.Backend, name string, a record.
 // installCopies is E5 install step 2 for every foreign stream of v in the
 // manifest whose copy ends below Sources[s].Through. It looks at every copy before it changes
 // the first one: a changed copy takes no frame until the root pointer is published, so a
-// refusal in between would close whole copies beside the one that stops it. The caller holds
-// r.mu.
+// refusal in between would close whole copies beside the one that stops it. A copy that is not
+// open is read whole for that, which ctx ends; the changes themselves are short and ctx does
+// not cut them. The caller holds r.mu.
 func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 	var copies []*copyState
 	var cuts []record.SourceCut
@@ -762,7 +805,7 @@ func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 		if !r.copyStream(sc.Stream) || sc.Through == 0 || sc.Last == nil {
 			continue
 		}
-		c, err := r.load(ctx, sc.Stream)
+		c, err := r.loadUntil(ctx, sc.Stream)
 		if err != nil {
 			return err
 		}
@@ -773,9 +816,13 @@ func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 		}
 		copies, cuts = append(copies, c), append(cuts, sc)
 	}
+	if err := r.mayInstall(ctx); err != nil {
+		return err
+	}
+	whole := context.WithoutCancel(ctx)
 	for i, c := range copies {
 		sc, stream := cuts[i], c.stream
-		_, err := c.src.InstallResync(ctx, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
+		_, err := c.src.InstallResync(whole, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
 			TempName: newTempName, Failpoint: func(point string) error {
 				return p.fail.at(fmt.Sprintf("copy:%s/%s:%s", stream.Origin, stream.Journal, point))
 			}})

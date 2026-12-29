@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"context"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -29,6 +30,57 @@ func (r *Replication) toldPublished(hash record.Hash) (*record.SelectedRef, erro
 		return told, nil // no write of this node yet
 	}
 	return laterCut(told, o.Newest())
+}
+
+// heardPublished is toldPublished with what A said in its replies to reads of
+// this node: a node that only listens hears nothing else once its session is
+// open. A's view answered them, so their cut is published. On A it is what A
+// would say in a manifest.
+func (r *Replication) heardPublished(a record.NormalAuthority, hash record.Hash) (*record.SelectedRef, error) {
+	if r.local == a.Sequencer {
+		mine, err := r.roles.coverage(hash, true)
+		return mine.Visible, err
+	}
+	told, err := r.toldPublished(hash)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	client := r.client
+	r.mu.Unlock()
+	if client == nil {
+		return told, nil
+	}
+	read := client.newest(hash)
+	if read != nil && read.Slot.Sequencer != a.Sequencer {
+		return nil, fmt.Errorf("%w: A's reply names a cut of another sequencer", fsapi.Stale)
+	}
+	return laterCut(told, read)
+}
+
+// askPublished lets A tell its newest cut: by an ordinary read of the root,
+// whose reply the client path notes (Client.saw). The answer itself does not
+// matter. A gives none before its first publication.
+func (r *Replication) askPublished(ctx context.Context) error {
+	r.mu.Lock()
+	client := r.client
+	r.mu.Unlock()
+	if client == nil {
+		return fmt.Errorf("%w: this node has no client path to ask A with", ErrNotReady)
+	}
+	root, err := client.Root()
+	if err != nil {
+		return err
+	}
+	q := fsapi.NewRequest(fsapi.Cred{})
+	if err := client.dispatch(ctx, q, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}, record.RequestID{}); err != nil {
+		return err
+	}
+	answer, err := q.Completion().Wait(ctx)
+	if err == nil && answer.Code != fsapi.OK {
+		err = answer.Code
+	}
+	return err
 }
 
 func (r *Replication) manifestCutLocked() (*record.SelectedRef, error) {

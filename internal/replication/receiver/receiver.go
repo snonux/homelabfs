@@ -83,8 +83,8 @@ type Config struct {
 	// CheckpointLoan lets checkpoints use a part of the whole own stream when
 	// the budget of an instance is used up (budget.go). Off by default.
 	CheckpointLoan bool
-	// Permitted is asked before each frame that r appends to Own; nil means always.
-	// It must not call r.
+	// Permitted is asked before each frame that r appends to Own, and before a resync install
+	// changes the copies; nil means always. It must not call r.
 	Permitted func() bool
 	// OwnRoom is asked before each checkpoint; nil means always. awaited: a trim waits for it
 	// (keep.go). One without room stays pending as CHECKPOINT_BLOCKED, and the pass goes on to
@@ -106,6 +106,9 @@ type Config struct {
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
 	Interval time.Duration
 	Now      func() time.Time
+	// Readback is what is known of the installed checkpoint on Backend, shared with the other
+	// readers of that disk (InstalledCutsWithin); nil: r has one of its own.
+	Readback *InstalledReadback
 }
 
 // Reply is the PROGRESS content for one stream: the current copy length, the
@@ -252,6 +255,9 @@ func checkConfig(cfg *Config) (record.NormalVolume, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Readback == nil {
+		cfg.Readback = &InstalledReadback{Now: cfg.Now}
 	}
 	for _, v := range cfg.Authority.Volumes {
 		if v.Volume != cfg.Volume {
