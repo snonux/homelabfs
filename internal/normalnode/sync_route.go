@@ -114,9 +114,9 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 		if wait || s.request.Operation.Valid() || s.count >= r.roles.cfg.barrierLimit {
 			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Busy)}})
 		}
-		if r.snapshot.closed() { // the client asks again (client_gate.go)
-			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Unavailable)}})
-		}
+		// The snapshot gate lets a barrier through (9b5): it changes nothing that a cut
+		// takes, and the change it confirms is done already, so its caller could not
+		// begin again. A cut waits for it (SnapshotGate.cut).
 		req := sequencer.BarrierRequest{Operation: q.Operation, Origin: q.Origin, Launch: h.Sender, Scope: sequencer.BarrierScope(q.Scope)}
 		if err := c.machine.SubmitBarrier(req); err != nil {
 			return err

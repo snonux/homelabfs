@@ -54,7 +54,7 @@ func TestConfirmPublishedOrigins(t *testing.T) {
 	}
 	h := TransactionHistory{images: slices.Clone(f.config.Baseline)}
 	in := TransactionRecovery{MaxBytes: f.config.Limits.MaxSnapshotBytes}
-	if err := h.replayEffects(t.Context(), in, []origintxn.Effect{first, second, third}, publishedReplay); err != nil {
+	if err := h.replayEffects(t.Context(), in, []origintxn.Effect{first, second, third}, replayMode(0)); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(h.images, state.Versions[0].Images) {

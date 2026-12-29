@@ -1,0 +1,13 @@
+18:26:07 the driver pod was deleted: homelabfs-csi-node-e66d36cdf856c353.service -> homelabfs-csi-node-b73d0914710bff19.service
+18:26:11 seen: after the driver pod was deleted: the same stage, publications and mounts (s=2 g=[2] 2 mounts)
+18:26:18 seen: after the driver pod was deleted: no write failed (107 confirmed)
+18:26:19 seen: after the driver pod was deleted: the container was started 1 times (1)
+18:26:35 the driver was killed: homelabfs-csi-node-b73d0914710bff19.service -> homelabfs-csi-node-f3bc7b7b6264d0e3.service
+18:26:39 seen: after the driver was killed: the same stage, publications and mounts (s=2 g=[2] 2 mounts)
+18:26:46 seen: after the driver was killed: no write failed (162 confirmed)
+18:26:47 seen: after the driver was killed: the container was started 1 times (1)
+18:27:05 seen: the new driver publishes for a second pod under the same stage ({'UUID-5': 2, 'UUID-6': 3})
+18:27:42 seen: afterwards nothing is left
+18:27:42 seen: every claim of rwo-a was free before the next (3 revisions)
+18:27:42 seen: every claim of rwo-b was free before the next (1 revisions)
+18:27:42 PASS K01-driver

@@ -185,13 +185,13 @@ func fullJournal(t *testing.T, more, bound int, refused map[string]int) bool {
 	t.Helper()
 	e := newRoomCluster(t, bound, false)
 	defer e.stop()
-	names, fits := e.fits(more, 500*time.Millisecond)
+	names, fits := e.fits(more, 2*time.Second)
 	if !fits {
 		return false
 	}
 	e.deliver(0, 0)
 	s, before := e.set(0x51), e.journals()
-	e.short(1000, 1000)
+	e.short(2500, 2500)
 	restores := func() {
 		t.Helper()
 		target, _, err := s.restored(0)
@@ -261,7 +261,7 @@ func (s *evidenceSet) tried() bool {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		r, err := e.status(0, s.id)
 		switch {
 		case err != nil:

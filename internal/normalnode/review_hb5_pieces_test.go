@@ -376,14 +376,21 @@ func TestReviewHB5PiecesEmptyChunkBehindAFullPart(t *testing.T) {
 func (b *bigHolderNet) stuckReply(t *testing.T, conn *transport.Conn) record.UUID {
 	t.Helper()
 	stack := make([]byte, 4<<20)
-	for range 10 {
+	for try := range 10 {
 		corr := b.request(t, conn, 3)
-		time.Sleep(300 * time.Millisecond)
-		for sample := 0; strings.Contains(string(stack[:runtime.Stack(stack, true)]), "normalnode.sendStagePieces"); sample++ {
-			if sample == 5 {
+		// A request ends the reply before it, so each one gets more time to read the
+		// baseline: a loaded machine needs longer than any fixed time.
+		begins := time.Now().Add(time.Duration(try+1) * 300 * time.Millisecond)
+		for sample := 0; sample > 0 || time.Now().Before(begins); time.Sleep(100 * time.Millisecond) {
+			if !strings.Contains(string(stack[:runtime.Stack(stack, true)]), "normalnode.sendStagePieces") {
+				if sample > 0 {
+					break // it went through
+				}
+				continue
+			}
+			if sample++; sample == 20 { // 2 s: a slow machine is still sending after half a second
 				return corr
 			}
-			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	t.Fatal("the reply is never stuck")

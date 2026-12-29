@@ -1,0 +1,33 @@
+18:22:08 seen: csi-w0's certificate for rwo-a: its one name, client only (['URI:homelabfs-csi://5e870e8a-d32e-4980-b352-274cdb168ec9/node/csi-w0'])
+18:22:10 seen: the keys are root's alone (['700:root', '600:root', '700:root', '600:root'])
+18:22:11 seen: csi-h0's certificate has its address
+18:22:13 seen: csi-w0's certificate for rwo-b: its one name, client only (['URI:homelabfs-csi://5e870e8a-d32e-4980-b352-274cdb168ec9/node/csi-w0'])
+18:22:14 seen: the keys are root's alone (['700:root', '600:root', '700:root', '600:root'])
+18:22:15 seen: csi-h0's certificate has its address
+18:22:16 seen: csi-w0's certificate for shared: its one name, client only (['URI:homelabfs-csi://5e870e8a-d32e-4980-b352-274cdb168ec9/node/csi-w0'])
+18:22:18 seen: the keys are root's alone (['700:root', '600:root', '700:root', '600:root'])
+18:22:18 seen: csi-h0's certificate has its address
+18:22:20 seen: csi-w1's certificate for rwo-a: its one name, client only (['URI:homelabfs-csi://5e870e8a-d32e-4980-b352-274cdb168ec9/node/csi-w1'])
+18:22:22 seen: the keys are root's alone (['700:root', '600:root', '700:root', '600:root'])
+18:22:22 seen: csi-h1's certificate has its address
+18:22:24 seen: csi-w1's certificate for rwo-b: its one name, client only (['URI:homelabfs-csi://5e870e8a-d32e-4980-b352-274cdb168ec9/node/csi-w1'])
+18:22:26 seen: the keys are root's alone (['700:root', '600:root', '700:root', '600:root'])
+18:22:26 seen: csi-h1's certificate has its address
+18:22:28 seen: csi-w1's certificate for shared: its one name, client only (['URI:homelabfs-csi://5e870e8a-d32e-4980-b352-274cdb168ec9/node/csi-w1'])
+18:22:29 seen: the keys are root's alone (['700:root', '600:root', '700:root', '600:root'])
+18:22:29 seen: csi-h1's certificate has its address
+18:22:29 seen: here are only keys of CAs (['clients.key', 'rwo-a.key', 'rwo-b.key', 'shared.key'])
+18:22:35 seen: the driver runs with the check for distinct CAs
+18:22:38 seen: Status of rwo-a for csi-w0: ready, the right kind
+18:22:41 seen: Status of rwo-b for csi-w0: ready, the right kind
+18:22:43 seen: Status of shared for csi-w0: ready, the right kind
+18:22:46 seen: Status of rwo-a for csi-w1: ready, the right kind
+18:22:48 seen: Status of rwo-b for csi-w1: ready, the right kind
+18:22:50 seen: Status of shared for csi-w1: ready, the right kind
+18:22:50 seen: rwo-a has a claim that nobody holds
+18:22:50 seen: rwo-b has a claim that nobody holds
+18:22:50 seen: shared has a claim that nobody holds
+18:23:08 seen: afterwards nothing is left
+18:23:08 seen: every claim of rwo-a was free before the next (1 revisions)
+18:23:08 seen: every claim of rwo-b was free before the next (1 revisions)
+18:23:08 PASS CERT-issue

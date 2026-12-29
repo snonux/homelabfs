@@ -263,6 +263,7 @@ Covered by open tasks, so no new one:
 | [7](Canary-plan/07-failures.md) | CN8, `fail F1`, `F2`, `F3`: what each step does in order, what it refuses, **the way back from every point**, the workload's names, what only a real host can show |
 | [8](Canary-plan/08-load.md) | CN5, `smoke`, `load`, `unload`, `verdict`: **the whole run in commands**, what each step does and refuses, the way back from every point, the served volume that may go, what only a stock Rocky can show |
 | [9](Canary-plan/09-laptop-pair.md) | 24 hours on the laptop pair, while f3 carries production: what changes, INTERRUPTED, **what stays unproved** |
+| [10](Canary-plan/10-csi-cases.md) | CSI cases K01 to K05 with several workers (`ya5`, `zb5`): expected answers, the run in four VMs, **the lab step for Paul** |
 
 ## Where older documents disagree
 

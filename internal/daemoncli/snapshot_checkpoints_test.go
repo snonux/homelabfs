@@ -295,7 +295,7 @@ func TestSnapshotCheckpointsHolderStopsForGood(t *testing.T) {
 		if st, err := e.reviewEnd(b, op, 5*time.Second); err != nil || st.Denied == nil || st.Grant != nil {
 			t.Fatalf("B's write behind it: %+v, %v", st, err)
 		}
-		if phase := e.reviewHeld(0x76); phase == "HELD" {
+		if phase := e.reviewHeld(0x76, 3*time.Second); phase == "HELD" {
 			t.Fatal("a barrier passed an open slot")
 		}
 		return

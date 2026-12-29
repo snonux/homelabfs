@@ -2,7 +2,7 @@
 
 Reviewed: `git diff origin/main...589e9fa8c` (tools and documents only, no Go). First review:
 [20261226-8m5-kill-inside.md](20261226-8m5-kill-inside.md), on ff6c6e8e. Tests of this one:
-`tools/lab/test_review_8m5_2.py`. **D1 to D4 are cured since; what is open is in [The cures](#the-cures).** The text before it is that of the look at 589e9fa8c.
+`tools/lab/test_review_8m5_2.py`. **All conditions are met since, see [The cures](#the-cures).** The text before it is that of the look at 589e9fa8c.
 
 ## Verdict: PASS with conditions
 
@@ -55,24 +55,25 @@ What the real pair shows was not looked at: this judges the judge.
 
 ## The cures
 
-Looked at: b4a1a5140 and then 2c1f9430b, each against the commit before. **PASS with one small condition, F1.** Tests: class `Cures` in
-`tools/lab/test_review_8m5_2.py`, 13: 12 attacks that failed or findings that are cured, 1 `expectedFailure`. No other test of mine is open.
+Looked at: b4a1a5140, 2c1f9430b and 89ee032ae. **PASS, nothing is open.** Tests: class `Cures` in `tools/lab/test_review_8m5_2.py`.
 
-- **D1 is met.** "Carried out" behind one that was not is a FAIL of its kind, and only of that. Calls of the same time, as in one segment, keep the order of the wire. A `LOST` call ahead makes all of K2 a FAIL.
-  With several connections the order is mixed: that can only give a FAIL too many, and Rocky has one.
-- **D2 is met.** The last turn must be `end-freebsd freebsd 0`.
-- **D3 is met.** The table has the names, and those beside them that were not given, now also evidence that cannot be read. The exit status stays 0, so the report must say why one was left out, as the sheet asks.
-- **D4 is met.** Both sentences are right now.
-- **E1, which I found in b4a1a5140, is met by 2c1f9430b.** "No such file" for a `rm` or `mv` that waited behind another call proves nothing: the server may never have had it, and the file was lost. My first report was wrong to say that the
-  order of the lines is enough. Now such a call never counts, whatever is ahead of it: a `WRITE`, a `GETATTR` or a call that was carried out (tests). `mkdir` and `O_EXCL` still count from behind: no name is used twice, so only the server can have made it.
+- **D1 to D4 are met.** D1 is a FAIL of its kind, and only of that; calls of the same time keep the order of the wire; a `LOST` call ahead makes all of K2 a FAIL. D3: the exit status stays 0 if a run was left out, so the report must say why.
+- **E1, found in b4a1a5140, is met by 2c1f9430b.** "No such file" for a `rm` or `mv` that waited behind another call proves nothing: the server may never have had it, and the file was lost. My first report was wrong to say that the
+  order of the lines is enough. Such a call never counts now, whatever is ahead of it. `mkdir` and `O_EXCL` still count from behind: no name is used twice, so only the server can have made it.
+- **F1 is met by 89ee032ae:** the total prints how many `rm` and `mv` found no file without an explanation, as each run does.
 - **The end of the connection for `O_EXCL`, instead of the time read before SIGKILL: right.** Only the killed server can have made such a file before it. If no end is seen, the old rule holds and K2 is a FAIL anyway.
-- **The later kill** (70 to 110 KB) changes no rule. The 40 moments are all different (test).
-- **The played pair** gives each waiting call a connection of its own, so that one kill can hit all kinds. Rocky has one connection, so this is a shortcut of the tests; the runs for D1 and E1 use the one queue. No assertion was weakened:
-  "`mv` NOT SHOWN, 0 inside" became 40, because these calls are now begun, and none had been carried out.
+- **The played pair** gives each waiting call a connection of its own, a shortcut of the tests; the runs for D1 and E1 use the one queue that Rocky has. No assertion was weakened.
+Small, no condition: of two copies of a run one that was cut short by hand is not seen as the same. Remark 5 is done: the link and `TODO.md`.
 
-**F1. The total is silent about those of E1.** A run says "40 OF THOSE FOUND NO FILE, WHICH NOTHING EXPLAINS FOR CERTAIN: look at the captures"; `restart_pair_total.py` does not, though its table is the one that is read before the key is set. So 20 good
-kills of `rm` and any number of files that may be lost are a PASS without a word. Input: `WRITE` ahead of `REMOVE` as above, 40 kills (test). Cure: add up `unproved()` and print it. **Due before the total is used.** The runs may go on.
+## The stock: folders and first files before the kill
 
-Small, no condition: of two copies of a run one that was cut short by hand is not seen as the same. Remark 5 is open: the link in `CSI-supervisor.md` and the entry in `TODO.md`.
-Seen in the first 7 kills of the run r1 of today (of b4a1a5140, so it does not add to later ones): 3 hit `O_EXCL`, 2 a `WRITE` or `COMMIT`, 2 none of the five, and no `rm` or `mv` was hit; no call behind another seemed carried out.
-What ran: the four small modules of K2 and the documentation checks. The evidence of today was only read.
+Looked at: 16385cf0f. **PASS, no condition.** Tests: class `Stock`, 7 attacks, all failed. No rule of what counts was changed, and I found nothing that lets a kill count that should not.
+
+- **MADE is right.** Counted against the system calls themselves, in all processes: 30 in the turn `stock`, and every later one is in just one burst. What a burst makes for the next kill comes after its own kill, so it is no kill "under" a kind.
+- **The audit cannot pass over a burst.** Without the log of `excl-1` it stops there, but the judge compares it with the bursts that ran: "it did not look at all that the writers did", and K2 is a FAIL. Only files made for a kill that never came are not read back.
+- **A first file that the stock could not make** is told by the burst that uses it: a FAIL of `O_EXCL`, and of `rm` or `mv` if there is no file. For `fsync` "exists" is still a FAIL of `O_EXCL` only (C4). If its file is not there the writer dies, and K2 is a FAIL:
+  that is right, since the writer no longer makes a lost file anew. A file of the stock that is lost before its burst is a FAIL of `rm` or `mv`, unless the kill hits that very call: this limit is in the sheet.
+- **The extra turn:** a run whose `stock` stopped or is missing is a FAIL, also in the total. The rule for a slow start looks at the last four turns, which are the same as before.
+- Small: the sheet says that `--read-again` needs commit `2f2889d7` for all runs "before 2026-12-27". The runs r1 to r3 **of** that day have the old plan too. A wrong checkout gives a FAIL, never a PASS.
+
+What ran: the four small modules of K2 and the documentation checks. There was no evidence of 16385cf0f yet.

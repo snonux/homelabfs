@@ -78,16 +78,16 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/r15.md)
 
-- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1 and R1 to R3 of the key (part 6, item 8) are met. No daemon sets `runs`.
-- Next: What a trim below a start needs (part 11, item 6), and the records of `keepstore` below it. The race runs of the last merges are part of the next full suite.
+- State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), the proof with the captured view of any authority, a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1 and R1 to R3 of the key (part 6, item 8) are met. No daemon sets `runs`.
+- Next: Waits. A trim below a start (part 11, item 6), with the records of `keepstore` below it, needs `hb5`; who runs a recovery in a daemon needs `9d5` and `ad5`; the 3.5 image on the wire needs `lz3`. The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
 [notes](docs/todo-notes/9b5.md)
 
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
-- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). No front end runs beside it yet, so in a daemon every barrier is still refused.
-- Next: The NFS mount beside the barrier: lift the exclusion of `all_origin_nfs_lab` (item 7 of "Not done" there says what its numbered requests and its Sync need). A restart with data waits for `9d5`.
+- Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). The kernel mount (`all_origin_nfs_lab_mount`) runs beside it: changes come again after the release, and reads can wait behind them.
+- Next: `cb5`. A restart with data waits for `9d5`.
 
 ### 8r3: Journal retention that respects every replica, and resync of lagging ones
 
@@ -130,15 +130,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/8m5.md)
 
-- State: The "File exists" fault after a kill is fixed on `main`. Kill test K2 is on `main` too, reviewed twice, with `restart_pair_total.py` to add up runs.
-- Next: Runs of K2 on a FreeBSD and a Rocky VM until the total has 20 kills inside each kind of call. K1 needs a pod on k3s, K3 a long history, K5 the host.
+- State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
+- Next: K1 needs a pod on k3s, K3 a long history (each start took longer than the last), K5 the host. Some K2 runs with the build that gets the key. The first claim hides a timeout of the claim store.
 
 ### rc5: Trim: give back the space of the journal
 
 **lab** · [notes](docs/todo-notes/rc5.md)
 
 - State: Conditions 1 and 2 of five are met, and D3 of `6m5` (cuts in the first starts with trim) in a VM on 2026-12-27; the key stays off.
-- Next: In the cloud: `noteSeal` can name too high a slot for a SEAL before the mark (examine, test, cure); `TestLoopCutTrimmed` no longer gets its cuts into a start. Then on f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+- Next: Nothing left in the cloud. On f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
 
 ### cl5: Repair tool `journal-repair-tail`
 
@@ -153,13 +153,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Ten of twelve conditions met. One lab tool test failed once and never again.
 - Next: Condition 11 is a question for Paul (below); 12 is the review of the change that sets the flag.
-
-### zb5: CSI: read-only views, several volumes and workers
-
-[notes](docs/todo-notes/zb5.md)
-
-- State: All code done.
-- Next: Try it with several workers in disposable VMs, with the issue and renewal of certificates.
 
 ### cw3: Adapter for the live smoke test
 
@@ -179,8 +172,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/ya5.md)
 
-- State: Not started; all code it needs is there.
-- Next: Write the plan and rehearse it in VMs with k3s. K02 must end blocked.
+- State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261229-csi-vms/about.txt)).
+- Next: The lab step, for Paul: two isolated worker VMs ([what it needs](docs/design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul)).
 
 ### e65: Emergency mode: local writes, boot gate and controllers in the daemon
 
@@ -338,7 +331,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Not started.
-- Next: After the NFS mount runs beside the barrier (`9b5`, its next step): S01 steps 1 to 3 and 7, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
+- Next: S01 steps 1 to 3 and 7 with the kernel mount beside the barrier, first in VMs. Step 4 needs `9d5`; step 5 and S02 need `ad5` and `9d5`.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
@@ -389,3 +382,4 @@ None of them blocks M1. Do not wait for an answer; take the default.
 766 tasks were finished before 2026-12-27; the Git history and `docs/` have their results.
 
 - `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.
+- `zb5` (2026-12-29): readers on two workers at once, several volumes and certificates, tried with a real Kubernetes in VMs ([results](docs/lab/results/20261229-csi-vms/about.txt)); subtree views stay unbuilt.

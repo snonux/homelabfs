@@ -1,0 +1,25 @@
+19:27:25 csi-w1 was switched off without warning; it starts again
+19:30:19 seen: every check at csi-w0 was that of the fixture made here (63 checks, 42 files each)
+19:30:21 seen: the reader at csi-w0 was never restarted (1)
+19:32:27 seen: csi-w1 asks for rwo-a after its boot: no container of again-a ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:32:28 seen: csi-w1 asks for rwo-a after its boot: no mount of rwo-a at csi-w1
+19:32:28 seen: csi-w1 asks for rwo-a after its boot: blocked for 122 s (8 times other-stage; in all {('Unavailable', 'other-stage'): 8})
+19:34:30 seen: csi-w1 asks for shared after its boot: no container of again-s ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:34:32 seen: csi-w1 asks for shared after its boot: no mount of shared at csi-w1
+19:34:32 seen: csi-w1 asks for shared after its boot: blocked for 121 s (8 times other-stage; in all {('Unavailable', 'other-stage'): 8})
+19:36:37 seen: csi-w0 asks for rwo-a: no container of other-a ever started ({'waiting': {'reason': 'ContainerCreating'}})
+19:36:38 seen: csi-w0 asks for rwo-a: no mount of rwo-a at csi-w0
+19:36:38 seen: csi-w0 asks for rwo-a: blocked for 124 s (8 times claim-held; in all {('Unavailable', 'claim-held'): 8})
+19:36:46 seen: every check at csi-w0 was that of the fixture made here (202 checks, 42 files each)
+19:36:47 seen: the reader at csi-w0 was never restarted (1)
+19:37:24 seen: every check at csi-w0 was that of the fixture made here (4 checks, 42 files each)
+19:37:25 seen: the reader at csi-w0 was never restarted (1)
+19:37:25 seen: a new reader at csi-w0 was admitted beside the dead one ([('csi-w1', 7), ('csi-w0', 9)])
+19:37:28 seen: the old stage of rwo-a stays at the host (19)
+19:37:30 seen: the old stage of shared stays at the host (7)
+19:37:31 seen: the supervisor is alive
+19:37:34 seen: it serves on
+19:37:34 seen: the claim of rwo-a still names csi-w1 and the old stage (('csi-w1', 19))
+19:37:34 seen: every claim of rwo-a was free before the next (2 revisions)
+19:37:34 seen: every claim of rwo-b was free before the next (1 revisions)
+19:37:34 PASS K01-guest-cut

@@ -1,0 +1,20 @@
+18:30:05 the daemon of rwo-a at csi-h1 is killed; its supervisor says refusing
+18:30:08 seen: the open file gets an I/O error (dd: error writing 'standard output': Input/output error
+0+1 records in
+0+0 records out
+0 bytes (0B) copied, 0.017199 seconds, 0B/s
+exit 1)
+18:30:14 seen: a second pod while it refuses: Unavailable not-ready for rwo-a ({('Unavailable', 'not-ready'): 3})
+18:30:14 seen: while it refuses: no container of k01-2 ever started ({'waiting': {'reason': 'ContainerCreating'}})
+18:30:14 seen: it still refuses, nobody restarted it
+18:30:16 seen: the first mount stays
+18:30:44 seen: the same stage, publication and mounts, and one publication more ({'UUID-2': 5, 'UUID-3': 6})
+18:30:50 seen: kept-UUID-2 can be read
+18:30:50 seen: the synced line is there ('synced\n')
+18:30:50 the daemon of rwo-a at csi-h1 is killed; its supervisor says refusing
+18:31:08 seen: unpublished and unstaged: no mount of rwo-a at csi-w1
+18:31:08 seen: and all that while it refused
+18:31:35 seen: afterwards nothing is left
+18:31:35 seen: every claim of rwo-a was free before the next (3 revisions)
+18:31:35 seen: every claim of rwo-b was free before the next (1 revisions)
+18:31:35 PASS K01-daemon-killed
