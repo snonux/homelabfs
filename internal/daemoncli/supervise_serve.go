@@ -17,11 +17,19 @@ const (
 	hangs    = "THE DAEMON HANGS, or was killed and does not end; the export may not answer. It still has the volume, so nothing is ended and no second server is started; SIGHUP restarts it"
 )
 
+// startSlow comes with nfs_restart_after_kill once a start took more than 1/slowStart of the time that
+// a restart has: the margin is for a busy host and for the history that is still to come (8m5, K3).
+const (
+	startSlow = "this start was slow: each start reads the volume's whole history, which grows, and an automatic restart after a kill that takes longer than the limit ends in IO errors for the guest"
+	slowStart = 4
+)
+
 // child is the daemon that runs now.
 type child struct {
 	s                       *supervisor
 	cmd                     *exec.Cmd
 	pid                     int
+	begun                   time.Time   // when it was launched
 	timer                   *time.Timer // for the ready line, then for each signal
 	ready, ending, survived bool
 	restart                 bool
@@ -45,6 +53,7 @@ func (s *supervisor) serve(ctx context.Context) {
 	limit, deadline, arms := s.startLimit(), s.deadline, s.asked && s.judges
 	s.start, s.deadline, s.asked, s.no = false, time.Time{}, false, nil
 	itself := !deadline.IsZero()
+	begun := time.Now()
 	cmd, first, err := s.launch(itself)
 	if err != nil {
 		err = fmt.Errorf("the daemon was not started: %w", err)
@@ -55,7 +64,7 @@ func (s *supervisor) serve(ctx context.Context) {
 		return
 	}
 	s.started = true
-	d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, timer: time.NewTimer(limit), output: first, deadline: deadline, arms: arms}
+	d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, begun: begun, timer: time.NewTimer(limit), output: first, deadline: deadline, arms: arms}
 	defer d.timer.Stop()
 	defer d.watch.stop()
 	s.tell("starting", "", d.pid)
@@ -137,7 +146,11 @@ func (d *child) isReady(ctx context.Context, line []byte) {
 func (d *child) serving(ctx context.Context) {
 	d.watch = d.s.watchDaemon(ctx, d.pid, superviseProbe)
 	d.s.tell("serving", "", d.pid)
-	d.s.logger.Info("the daemon serves the export under supervision", "pid", d.pid)
+	took := time.Since(d.begun)
+	d.s.logger.Info("the daemon serves the export under supervision", "pid", d.pid, "start_ms", took.Milliseconds())
+	if d.s.judges && took > superviseRestart/slowStart {
+		d.s.logger.Warn(startSlow, "pid", d.pid, "start_ms", took.Milliseconds(), "limit_ms", superviseRestart.Milliseconds())
+	}
 }
 
 // late acts on a daemon that is not ready, or has not ended, in time.

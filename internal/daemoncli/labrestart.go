@@ -24,13 +24,14 @@ import (
 
 // checkLabRestart validates the key. The ordered restart compares C's journal
 // with A's memory and refuses beside the copies of all_origin_retention, so the
-// mount does without them: a write is on C's disk only, until C is back.
+// mount does without them: a write is on C's disk only, until C is back. An
+// inspection rebuilds from the copies and takes no journal of an earlier launch.
 func checkLabRestart(c Config) error {
 	if !c.AllOriginNFSLabRestart {
 		return nil
 	}
-	if !c.AllOriginNFSLabMount || !c.AllOriginReadiness || !c.AllOriginPromises || c.AllOriginRetention {
-		return errors.New("all_origin_nfs_lab_restart needs all_origin_nfs_lab_mount, all_origin_readiness and all_origin_promises, and excludes all_origin_retention")
+	if !c.AllOriginNFSLabMount || !c.AllOriginReadiness || !c.AllOriginPromises || c.AllOriginRetention || c.AllOriginReplicaInspect {
+		return errors.New("all_origin_nfs_lab_restart needs all_origin_nfs_lab_mount, all_origin_readiness and all_origin_promises, and excludes all_origin_retention and all_origin_replica_inspect")
 	}
 	return nil
 }

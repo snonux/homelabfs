@@ -2,7 +2,7 @@
 // docs/Live-smoke-tests.md ("The digest of the replicas") over one volume at one cut.
 //
 // It judges the view that it is given and nothing else. That the view is the replica's own,
-// built from that node's disk, is the caller's to see to. No daemon calls it yet.
+// built from that node's disk, is the caller's to see to (normalnode.CatchUp.InspectReplica).
 package viewdigest
 
 import (

@@ -1,8 +1,10 @@
 package csihost
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/coord"
@@ -133,6 +135,18 @@ func TestProvisionFailures(t *testing.T) {
 	<-h.turn
 	if _, err := csirecord.ReadClaim(t.Context(), h.memory, volA); !errors.Is(err, csirecord.ErrNoClaim) {
 		t.Fatal("written by a refused call", err)
+	}
+}
+
+// TestProvisionReadWithoutAnswer: a store that does not even answer the read left nothing
+// uncertain, and the error says so.
+func TestProvisionReadWithoutAnswer(t *testing.T) {
+	h := newUnprovisioned(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, created, err := h.Provision(ctx)
+	if created || errors.Is(err, ErrUncertain) || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing was written") {
+		t.Fatal(created, err)
 	}
 }
 

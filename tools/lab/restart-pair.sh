@@ -42,7 +42,7 @@
 # A part prints lines "READ name value", "STATE {json}", "LOG ...", "KILLED {json}|none", and ends
 # with "RESULT OK LABEL" or "RESULT STOP LABEL: why". It judges nothing: restart_pair_judge.py does.
 # Exit: 0 done, 1 a check failed or STOP, 2 refused.
-# shellcheck disable=SC2329 # some functions are called by until_true only
+# shellcheck disable=SC2329 # some functions are called by until_true and at_once only
 set -eu
 umask 077
 LC_ALL=C TZ=UTC
@@ -189,12 +189,17 @@ begin() {
 
 # --- the processes --------------------------------------------------------------------
 
-until_true() { # SECONDS COMMAND...
-	end=$(($(now) + $1))
-	shift
+# Each look starts some programs. For 3 s until_true looks ten times a second, then once: in a slow VM with one CPU the
+# looks took three quarters of it from the daemon that they waited for (task 8m5, K3). at_once goes on looking ten times
+# a second: for a moment that is itself measured, or that decides when the kill comes.
+until_true() { look_every 1 "$@"; }
+at_once() { look_every 0.1 "$@"; }
+look_every() { # PAUSE SECONDS COMMAND...
+	pause=$1 end=$(($(now) + $2)) often=$(($(now) + 3))
+	shift 2
 	until "$@" 2>/dev/null; do
 		[ "$(now)" -lt "$end" ] || return 1
-		sleep 0.1
+		if [ "$(now)" -lt "$often" ]; then sleep 0.1; else sleep "$pause"; fi
 	done
 }
 # our_jail: the jail with that name is this run's, not one of an earlier run.
@@ -340,9 +345,9 @@ gap() {
 	while [ "$(millis)" -lt "$over" ]; do sleep 0.2; done
 	echo "READ started $(fine)"
 	start_alone
-	until_true 150 listening "$PORT" || stop 'nobody listens'
+	at_once 150 listening "$PORT" || stop 'nobody listens'
 	echo "READ listens $(fine)"
-	until_true "$CALL_S" test -s "$first" || true
+	at_once "$CALL_S" test -s "$first" || true
 	echo "READ call $(sed -n '1s/^\([0-9.]*\) .*/\1/p' "$first")"
 	until_true 150 is_ready || stop 'the daemon is not ready'
 	echo "READ ready $(fine)"
@@ -446,7 +451,7 @@ arm() {
 	hup
 }
 captured() { [ "$(stat -f %z "$DIR/log/$(cat "$DIR/dump").pcap")" -ge "$1" ]; }
-calls_come() { until_true 120 captured "$1" || stop 'Rocky sends nothing'; }
+calls_come() { at_once 120 captured "$1" || stop 'Rocky sends nothing'; }
 strike() {
 	match "$1" '[1-9][0-9]{3,6}' || refuse "bytes $1"
 	is_dump || stop 'nothing captures'

@@ -2,6 +2,7 @@ package logicalview
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math"
 
@@ -75,6 +76,52 @@ func RestorePublished(ctx context.Context, c Config, r io.Reader, proof []byte, 
 	return s, nil
 }
 
+// GenesisReplay is RangedReplay without a checkpoint: Suffix are all writes
+// from slot 1 on.
+type GenesisReplay struct {
+	Suffix  PublishedSuffix
+	Check   CheckPublication
+	Confirm func(context.Context) error
+}
+
+var errReplayed = fmt.Errorf("%w: a replayed view takes no write", fsapi.Unsupported)
+
+// ReplayGenesis opens a view on the baseline of c and brings it through every
+// write of the authority from the first slot on. As for RestorePublished an
+// error discards only this private reconstruction.
+//
+// The view is one to look at. It takes no further write, and its claims are
+// copies: whoever staged them still owes what they stand for. So Close gives
+// back the whole reservation at any time without a reader.
+func ReplayGenesis(ctx context.Context, c Config, r GenesisReplay) (*Store, error) {
+	if r.Check == nil || r.Confirm == nil || len(c.Authority.Volumes) != 1 || len(c.Domains) != 0 {
+		return nil, fsapi.Invalid
+	}
+	s, err := New(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.replayAll(ctx, r); err != nil {
+		releaseArenas(s.arena)
+		releaseArenas(s.recovery)
+		return nil, err
+	}
+	s.replayed = true
+	return s, nil
+}
+
+func (s *Store) replayAll(ctx context.Context, r GenesisReplay) error {
+	end := r.Suffix.Through.Slot
+	count, ok := r.Suffix.length(record.OrderedSlot{})
+	if !ok || count == 0 || end.Authority != s.hash || end.Sequencer != s.config.Authority.Sequencer {
+		return fsapi.Stale
+	}
+	if count > s.config.Limits.Claims || count >= s.config.Limits.Versions {
+		return ErrFull
+	}
+	return s.replaySuffix(ctx, r.Suffix, count, r.Check, r.Confirm)
+}
+
 func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 	if len(s.versions) != 1 || s.pending != nil || s.pinCount != 0 || len(s.handles) != 0 || len(s.claims) != 0 || s.selected != s.visible || !sameCut(s.selected.cut, &r.Cut) {
 		return fsapi.Stale
@@ -99,9 +146,15 @@ func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 	if err := s.ForgetReceipts(volume, s.selected.images[volume].Image.Position.Sequence); err != nil {
 		return err
 	}
+	return s.replaySuffix(ctx, r.Suffix, count, r.Check, r.Confirm)
+}
+
+// replaySuffix brings the view through the count publications of p.
+func (s *Store) replaySuffix(ctx context.Context, p PublishedSuffix, count int, check CheckPublication, confirm func(context.Context) error) error {
+	volume := s.config.Authority.Volumes[0].Volume
 	for i := range count {
 		before := s.visible.images[volume].Image
-		claim, err := r.Suffix.claim(ctx, i, before)
+		claim, err := p.claim(ctx, i, before)
 		if err != nil {
 			return err
 		}
@@ -110,14 +163,14 @@ func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 		}
 		// Inspect exactly what Select kept, even if a verifier reused
 		// the input buffers. No intermediate image escapes this restore.
-		if err := r.Check(ctx, storage.CopyImage(before), cloneClaim(s.claims[claim.Stage.Claim])); err != nil {
+		if err := check(ctx, storage.CopyImage(before), cloneClaim(s.claims[claim.Stage.Claim])); err != nil {
 			return err
 		}
 	}
-	if !sameCut(s.visible.cut, &r.Suffix.Through) {
+	if !sameCut(s.visible.cut, &p.Through) {
 		return fsapi.Stale
 	}
-	if err := r.Confirm(ctx); err != nil {
+	if err := confirm(ctx); err != nil {
 		return err
 	}
 	return ctx.Err()

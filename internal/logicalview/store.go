@@ -288,6 +288,9 @@ func (s *Store) ObserveSource(f SourceFrontier) error {
 	if s.closed || !s.validOrigin(f.Stream) || f.Durable > f.Received {
 		return fsapi.Invalid
 	}
+	if s.replayed {
+		return errReplayed
+	}
 	for i, old := range s.frontiers.Sources {
 		if old.Stream == f.Stream {
 			if f.Received < old.Received || f.Durable < old.Durable {
@@ -412,14 +415,15 @@ func (s *Store) Claims() []Claim {
 }
 
 // Close releases a local arena only after all protocol claims, handles and
-// observations are resolved. Uncertain state stays retained for inspection.
+// observations are resolved. Uncertain state stays retained for inspection. The
+// claims of a view of ReplayGenesis are copies, so they hold nothing back.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil
 	}
-	if s.pending != nil || s.transaction != nil || len(s.claims) > 0 || len(s.handles) > 0 || s.readers > 0 {
+	if s.pending != nil || s.transaction != nil || len(s.claims) > 0 && !s.replayed || len(s.handles) > 0 || s.readers > 0 {
 		return fsapi.Busy
 	}
 	for _, v := range s.versions {
@@ -528,8 +532,11 @@ func baselineBounds(c Config) (ledger, error) {
 	return known, nil
 }
 
-func reserve(c Config) ([]*admission.Lease, []*admission.Lease, error) {
-	l := c.Limits
+// Room is what one view of one volume with these limits reserves of its budget:
+// memory of the class Memory for the view, and of the class Recovery to write
+// and read its recovery.
+func (l Limits) Room() (view, recovery uint64, err error) {
+	l = l.WithDefaults()
 	count := uint64(l.Versions + 4 + 2*l.Readers)
 	snapshot := uint64(l.MaxSnapshotBytes)
 	overhead := uint64(l.Identities)*1024 + uint64(l.Handles)*256 + uint64(l.Dependencies)*512 + uint64(l.MaxClaimBytes)*2
@@ -537,9 +544,17 @@ func reserve(c Config) ([]*admission.Lease, []*admission.Lease, error) {
 	overhead += uint64(l.Ledger) * (ledgerBytes + ledgerCopyBytes)
 	claim := uint64(l.MaxClaimBytes)*uint64(2*l.Claims+8) + overhead
 	if snapshot > math.MaxUint64/count || snapshot*count > math.MaxUint64-claim {
-		return nil, nil, fsapi.NoSpace
+		return 0, 0, fsapi.NoSpace
 	}
-	bytes := snapshot*count + claim
+	recovery = 4 * (snapshot*uint64(l.Versions+2) + uint64(l.MaxClaimBytes)*uint64(2*l.Claims) + overhead)
+	return snapshot*count + claim, recovery, nil
+}
+
+func reserve(c Config) ([]*admission.Lease, []*admission.Lease, error) {
+	bytes, again, err := c.Limits.Room()
+	if err != nil {
+		return nil, nil, err
+	}
 	var normal, recovery []*admission.Lease
 	for _, volume := range c.Authority.Volumes {
 		request := admission.Request{Peer: c.Authority.Sequencer.Node.String(), Volume: volume.Volume.String(), Closure: c.Authority.Closure.String(), Class: admission.Memory, Cost: admission.Resources{Bytes: bytes, OwnerRAM: bytes, Operations: 1}}
@@ -551,8 +566,7 @@ func reserve(c Config) ([]*admission.Lease, []*admission.Lease, error) {
 		}
 		normal = append(normal, lease)
 		request.Class = admission.Recovery
-		request.Cost.Bytes = 4 * (snapshot*uint64(l.Versions+2) + uint64(l.MaxClaimBytes)*uint64(2*l.Claims) + overhead)
-		request.Cost.OwnerRAM = request.Cost.Bytes
+		request.Cost.Bytes, request.Cost.OwnerRAM = again, again
 		lease, err = c.Budget.Reserve(request)
 		if err != nil {
 			releaseArenas(normal)

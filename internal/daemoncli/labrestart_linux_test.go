@@ -265,6 +265,7 @@ func TestLabRestartKey(t *testing.T) {
 		"without the mount": func(c *Config) { withLabRestart(c, listen); c.AllOriginNFSLabMount = false },
 		"without readiness": func(c *Config) { withLabRestart(c, listen); c.AllOriginReadiness = false },
 		"with copies":       func(c *Config) { withLabRestart(c, listen); c.AllOriginRetention = true },
+		"with inspection":   func(c *Config) { withLabRestart(c, listen); c.AllOriginReplicaInspect = true },
 		"with checkpoints":  func(c *Config) { withLabRestart(c, listen); c.AllOriginCheckpoints = true },
 		"readiness, no key": func(c *Config) { withLabMount(c, listen); c.AllOriginReadiness = true },
 		"no copies, no key": func(c *Config) { withLabMount(c, listen); c.AllOriginRetention = false },

@@ -212,6 +212,7 @@ type Store struct {
 	frontiers         Frontiers
 	shown             atomic.Pointer[record.SelectedRef] // frontiers.Visible, for Shown
 	closed            bool
+	replayed          bool // by ReplayGenesis: takes no write
 }
 
 // Observation pins one atomic visible closure cut. All planning, metadata,
