@@ -102,9 +102,15 @@ func (o operation) matches(kept map[string]keptFile) error {
 			return refused("the owner kept %+v as %s, the record says %d bytes, %s, %+v, mode %q", k.said(), f.Name, f.Size, f.SHA256, f.Owner, f.Mode)
 		}
 	}
-	for _, name := range o.Unpredicted { // SQLite's
+	if len(o.seen) != len(o.Unpredicted) {
+		return refused("nobody read back %q", o.Unpredicted)
+	}
+	for i, name := range o.Unpredicted { // SQLite's
 		if !strings.HasPrefix(string(kept[name].data), "SQLite format 3\x00") {
 			return refused("%s on the owner is no database", name)
+		}
+		if s := o.seen[i]; kept[name].Size != uint64(s.Size) || kept[name].SHA256 != s.SHA256 { //nolint:gosec // readBack bounds it
+			return refused("the owner kept %+v as %s, the client read %d bytes, %s", kept[name].said(), name, s.Size, s.SHA256)
 		}
 	}
 	return nil
