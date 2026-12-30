@@ -61,6 +61,7 @@ type keptStart struct {
 	serial           uint64
 	digest           record.Hash
 	predecessor      *record.Hash
+	highest          map[record.Hash]uint64 // of each authority in line
 }
 
 // part is one file of parts. A payload is named by storage.PayloadDigest, all else by SHA-256.
@@ -173,11 +174,11 @@ func (s *Starts) reopen(ctx context.Context, n startNote) error {
 }
 
 // Keep makes a start durable that this node proved, with its images: first all parts, then its
-// digest. It returns nil only then. The same one again writes nothing. It refuses a start that is
+// digest. It returns nil only then. The same one again writes nothing and reads it. It refuses a start that is
 // not whole (origintxn.ErrContradiction), one that is not inside an authority
 // (origintxn.ErrUnsupported), one that does not name the last one of its authority that is kept as its
 // predecessor, or lies at or below it (ErrNotNext), and one of another closure or line of authorities, or
-// another one at the same slot (ErrDiffer).
+// another one at the same slot, or one that has less of an authority before than a kept one (ErrDiffer).
 //
 // The first start of an authority may name any one of the authorities before, or none: the A of that
 // authority says which. This node can have one more than that A had when it took over, and the chain
@@ -192,7 +193,10 @@ func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []stora
 	if err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
-	if slices.ContainsFunc(s.kept, func(x keptStart) bool { return x.digest == k.digest }) {
+	if i := slices.IndexFunc(s.kept, func(x keptStart) bool { return x.digest == k.digest }); i >= 0 {
+		if _, _, err := s.whole(ctx, i); err != nil {
+			return fmt.Errorf("keepstore: start %x: %w", k.digest[:4], err)
+		}
 		return nil
 	}
 	if err := s.follows(k); err != nil {
@@ -403,6 +407,9 @@ func (s *Starts) follows(k keptStart) error {
 		return fmt.Errorf("%w: the start speaks of other authorities than the last one", ErrDiffer)
 	}
 	for _, y := range s.kept {
+		if of := y.line[len(y.line)-1]; len(k.line) > len(y.line) && k.highest[of] < y.serial {
+			return fmt.Errorf("%w: it knows authority %x up to slot %d, and a start at its slot %d is kept, so slots are lost", ErrDiffer, of[:4], k.highest[of], y.serial)
+		}
 		if slices.Equal(y.line, k.line) && y.serial == k.serial {
 			return fmt.Errorf("%w: slot %d has the start %x and %x", ErrDiffer, k.serial, y.digest[:4], k.digest[:4])
 		}

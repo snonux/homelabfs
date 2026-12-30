@@ -157,10 +157,11 @@ func (ix *index) add(ref record.NormalRef, payload any) {
 // (with every view stream as the obligation inventory) and VerifyFrames, so a
 // returned manifest has passed both.
 func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
-	return capture(v, meta, false)
+	return capture(v, meta, false, false)
 }
 
-func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, error) {
+// capture takes the frames as a typed graph if the view has a phase grant, and always if typed.
+func capture(v View, meta Meta, allowMixed, typed bool) (record.ClosureCheckpoint, error) {
 	pred, err := before(meta.Predecessor, meta.Start)
 	if err != nil {
 		return record.ClosureCheckpoint{}, err
@@ -169,6 +170,7 @@ func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, erro
 	if err != nil {
 		return record.ClosureCheckpoint{}, err
 	}
+	ix.mixed = ix.mixed || typed
 	if meta.Start != nil {
 		if err := ix.behind(*meta.Start); err != nil {
 			return record.ClosureCheckpoint{}, err
@@ -298,6 +300,9 @@ func (ix *index) slot(cert record.NormalRef, sel record.SlotSelection) (record.S
 	return s, nil
 }
 
+// ErrNoCut refuses a capture at a place that no slot of one of the volumes lies before.
+var ErrNoCut = errors.New("no selected cut for volume")
+
 // volumeCuts takes, per member volume, the newest captured selection that
 // affects it, else the predecessor's cut for it.
 func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping, pred *predecessor) ([]record.VolumeCut, error) {
@@ -316,7 +321,7 @@ func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping,
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("closure capture: no selected cut for volume %s", member.Volume)
+			return nil, fmt.Errorf("closure capture: %w %s", ErrNoCut, member.Volume)
 		}
 		out = append(out, cut)
 	}

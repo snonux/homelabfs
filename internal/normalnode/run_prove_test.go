@@ -64,7 +64,7 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	}
 	p := w.provers(d)
 	ctx := t.Context()
-	if _, err := p[0].make(ctx, w.authority); !errors.Is(err, startproof.ErrNoPlace) {
+	if _, _, err := p[0].make(ctx, w.authority); !errors.Is(err, startproof.ErrNoPlace) {
 		t.Fatalf("a start of nothing: %v", err)
 	}
 	transactions := 0
@@ -84,7 +84,7 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	}
 	make := func(i int) madeStart {
 		t.Helper()
-		m, err := p[i].make(ctx, w.authority)
+		m, _, err := p[i].make(ctx, w.authority)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +101,7 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	first := w.authority
 	work("five", "own", true)
 	one := make(0)
-	if _, err := p[0].make(ctx, first); !errors.Is(err, startproof.ErrNoPlace) {
+	if _, _, err := p[0].make(ctx, first); !errors.Is(err, startproof.ErrNoPlace) {
 		t.Fatalf("a second start at one slot: %v", err)
 	}
 	prove(1, first, one)
@@ -170,31 +170,155 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	if s, _, err := startproof.Make(ctx, in, four.Serial); err != nil || s.Digest != four.Digest {
 		t.Fatalf("behind a takeover that began at a start: %v", err)
 	}
+	if _, err := x.evidence(ctx, second, four.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(start)") {
+		t.Fatalf("from the first baseline behind such a takeover: %v", err)
+	}
 
 	w.cut(true)
-	in = p[2].first
+	w.recoversFrom(p[2].first, p[:], five.Digest)
+}
+
+// recoversFrom checks, with A and B dead, that the recovery from the last start of each prover has the
+// images of the full replay.
+func (w *powerWorld) recoversFrom(in fsservice.TransactionRecovery, all []*startProver, last record.Hash) {
+	t := w.t
+	t.Helper()
 	in.Evidence = w.mixedInput()
 	in.Retain = func(context.Context, []origintxn.Equivalent) error { return nil }
-	want, err := fsservice.RecoverTransactions(ctx, in)
+	want, err := fsservice.RecoverTransactions(t.Context(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, x := range p {
-		start, images, ok, err := x.starts.Load(ctx)
-		if err != nil || !ok || start.Digest != five.Digest {
+	for i, x := range all {
+		start, images, ok, err := x.starts.Load(t.Context())
+		if err != nil || !ok || start.Digest != last {
 			t.Fatalf("node %d: %v %v", i, ok, err)
 		}
 		from := in
 		from.Evidence.Start, from.Images = start, images
-		got, err := fsservice.RecoverTransactions(ctx, from)
+		got, err := fsservice.RecoverTransactions(t.Context(), from)
 		if err != nil {
 			t.Fatalf("node %d: %v", i, err)
 		}
 		a, b := storage.CopyImage(got.Images()[0].Image), storage.CopyImage(want.Images()[0].Image)
 		a.Receipts, b.Receipts = nil, nil
-		if !reflect.DeepEqual(a, b) {
-			t.Fatalf("node %d: the successor begins from other images", i)
+		if !reflect.DeepEqual(a, b) || got.Baseline() != want.Baseline() || got.Generation() != want.Generation() {
+			t.Fatalf("node %d: the successor begins from another history", i)
 		}
+	}
+}
+
+// The authority has only ordinary writes so far, of C and of A's own. There is a start among them, and
+// the next one behind it, and the first session comes later. Whether A dies behind the first start,
+// the second or the session, the recovery has the history of the full replay.
+func TestStartsBeforeTheFirstSession(t *testing.T) {
+	for life := range 3 {
+		w := newPowerWorld(t, 656, vfs.Lose)
+		look5cOn(w)
+		if !w.begin() {
+			t.Fatal("dark")
+		}
+		p := w.provers(newTakeoverDisks(w))
+		var last madeStart
+		step := func(theirs, own string) {
+			t.Helper()
+			w.asksOfC(theirs)
+			if err := w.published(w.asks(own), own); err != nil {
+				t.Fatal(err)
+			}
+			m, short, err := p[0].make(t.Context(), w.authority)
+			if err != nil || short != nil || m.Base != last.Digest {
+				t.Fatalf("%+v: %v, %v", m, short, err)
+			}
+			if got, err := p[1].prove(t.Context(), w.authority, m); err != nil || got != m.Digest {
+				t.Fatal(err)
+			}
+			last = m
+		}
+		step("five", "own")
+		if life > 0 {
+			step("four", "last")
+		}
+		if life > 1 && !w.work(1) {
+			t.Fatal("dark")
+		}
+		if _, effect := w.toldC(w.asksOfC("more")); !effect {
+			t.Fatal("C's client was not answered")
+		}
+		w.cut(true)
+		w.recoversFrom(p[0].first, p[:2], last.Digest)
+	}
+}
+
+// A start that is damaged on this disk is not what this node has proven any more.
+func TestANodeDoesNotVouchForADamagedStart(t *testing.T) {
+	w := newPowerWorld(t, 657, vfs.Lose)
+	look5cOn(w)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	p := w.provers(newTakeoverDisks(w))
+	m, _, err := p[0].make(t.Context(), w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := vfs.NewSimulator(vfs.Config{Seed: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p[1].starts, err = keepstore.OpenStarts(t.Context(), disk, "starts", keepstore.StartLimits{Images: p[1].first.Limits}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p[1].prove(t.Context(), w.authority, m); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := readEntries(t.Context(), disk, "starts/parts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name, ".payload") {
+			gone++
+			if err := disk.Unlink(t.Context(), "starts/parts/"+e.Name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got, err := p[1].prove(t.Context(), w.authority, m); gone == 0 || !errors.Is(err, keepstore.ErrCorrupt) || got != (record.Hash{}) {
+		t.Fatalf("%d payloads are gone: %x %v", gone, got[:4], err)
+	}
+}
+
+// The bound of the frames holds beside that of the slots.
+func TestAStartHasNotTooManyFrames(t *testing.T) {
+	w := newPowerWorld(t, 658, vfs.Lose)
+	look5cOn(w)
+	if !w.begin() || !w.work(1) || !w.work(2) {
+		t.Fatal("dark")
+	}
+	p := w.provers(newTakeoverDisks(w))
+	p[0].frameLimit = 40
+	for last := uint64(0); ; {
+		m, short, err := p[0].make(t.Context(), w.authority)
+		if errors.Is(err, startproof.ErrNoPlace) && last > 0 {
+			return
+		}
+		if err != nil || short != nil || m.Serial <= last {
+			t.Fatalf("%+v: %v, %v", m, short, err)
+		}
+		s, _, _, err := p[0].starts.Load(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := uint64(0)
+		for _, c := range s.Checkpoint.Manifest.Sources {
+			n += c.Through - c.Anchor + 1
+		}
+		if n > 40 {
+			t.Fatalf("a start of %d frames", n)
+		}
+		last = m.Serial
 	}
 }
 
@@ -211,7 +335,7 @@ func TestAMakesSeveralStartsWhenItIsBehind(t *testing.T) {
 	var starts []madeStart
 	back := false
 	for {
-		m, err := p[0].make(t.Context(), w.authority)
+		m, _, err := p[0].make(t.Context(), w.authority)
 		if errors.Is(err, startproof.ErrNoPlace) {
 			break
 		}

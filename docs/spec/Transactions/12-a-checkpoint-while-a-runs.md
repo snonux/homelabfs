@@ -124,7 +124,9 @@ The rest is a plan.
      to the others, and the comparison of the digests. It must install none of the starts where B's
      pin (part 9, item 4) reads what a checkpoint covers: that would release frames before 6e.
    - *6e, the trim below a start:* only once every such node has all of 6d durably, with a power
-     cut test between each two steps (part 11, item 6). It must not trust the fields that no
+     cut test between each two steps (part 11, item 6). That all have the same start must be durable
+     itself: A keeps its start before anybody compares, so its last one can be one on which the nodes
+     differ, and neither a recovery nor a trim may rest on that. It must not trust the fields that no
      recovery proves (part 10, item 7, 5f). In each journal the frame at the cut stays, own
      journal or copy (item 8). A node that trims its copies of an authority keeps durably that it
      had some: the seal of its disk is all that says that it was alive.
@@ -205,9 +207,8 @@ The rest is a plan.
      these images and stands every check of item 8. A recovery refuses other images than the start
      names. No later recovery proves them, so a producer must have the images, the checkpoint and
      the start's digest durable before it trims anything.
-   - *Not every prefix makes a start.* The capture refuses a place that no phase slot
-     of the same authority lies before (a session or a floor is one too), and one where a volume has no
-     finished slot yet. A producer has to choose another K then (item 14).
+   - *Not every prefix makes a start.* The capture refuses a place where a
+     volume has no finished slot yet. A producer has to choose another K then (item 14).
    - *What a prefix does not do.* It proves no other images and keeps no evidence for a later
      recovery, so it refuses `Offered`, `Captured`, `Retain` and `Accept`.
 
@@ -233,8 +234,9 @@ The rest is a plan.
       names the digest of the manifest before it. `StartInside` refuses one that names another
       start than its own prefix began at, or none. A start inside an earlier authority, or at the
       end of one, may be named and need not be; a producer names it always (item 4).
-    - *It may have only ordinary slots.* The first mixed checkpoint needs a phase slot, or it could
-      be an ordinary one. Behind a start there is no such choice.
+    - *It may have only ordinary slots.* So may the first start inside an authority, before any session.
+      Only a mixed checkpoint that is no start (version 1), or one behind a whole authority, needs a
+      phase slot, or it could be an ordinary one.
     - *The typed graph* (`record.VerifyJournalTxnGraphBehind`) has the frames behind the start.
       What they name below it is held against what the start says: the session of a claim, a floor
       or a close, the results that a floor lists (each answer that it retires, and no other), the
@@ -357,7 +359,8 @@ The rest is a plan.
       and lies behind it, else `ErrNotNext`. The first start of an authority names any kept one of the
       authorities before, or none. The A of the new authority may have had one less than this node, and
       then the chain goes on without that one. Nothing was trimmed for it, since not all had it. It
-      stays in the store.
+      stays in the store. If the new start knows less of an authority than a kept one has, slots
+      are lost, and it is refused (`ErrDiffer`).
       Another start at a slot that has one, another closure and another line of authorities are
       refused as `ErrDiffer`. A start behind a whole authority (version 2) is refused.
     - *What vouches for it.* It is the node's own note of what its own prefix proved. `Keep` must get
@@ -369,7 +372,8 @@ The rest is a plan.
       Opening reads the digests, frames and images, and looks whether each other part is there. A
       payload that a new start shares with an earlier one is read again before the new start rests on it.
     - *What it cannot see.* The loss of the last digest file looks like a `Keep` that was cut: then
-      the start before it is the last one. 6e has to know that before it trims.
+      the start before it is the last one, and the next `Keep` removes the parts of the lost one. 6e
+      has to know that before it trims.
     - *Its size.* 1 GiB by default over all files, and 4096 starts; more is refused as `ErrFull`, with
       nothing written. A payload or image that did not change is there once. Frame and table are
       written anew each time, so 20 starts with a full table (item 12) fill it. The images and
@@ -390,18 +394,24 @@ The rest is a plan.
       The fields of the manifest that nobody reads of a start (`Checkpoint`, `Baseline`, `Catalog`,
       `Payload`, `Ledgers`) are made of the authority, K, the images and the table. No artifact with
       the name in `Baseline` exists.
-    - *A's part* (`make`). It takes the newest slot that gives a start, at most 400 slots behind the
-      last one (item 5), and keeps the start. Where a transaction is open, between the halves of the
-      affinity, and before each volume has a slot there is none (`ErrNoPlace`), nor where the end of
-      a stream is not there yet; it goes back slot by slot then, 64 at most. An A that is further
-      behind makes several in a row.
+    - *A's part* (`make`). It takes the newest slot that gives a start, at most 400 slots and about
+      3,000 frames behind the last one (item 5), and keeps the start. Where a transaction is open,
+      between the halves of the affinity, and before each volume has a slot there is none
+      (`ErrNoPlace`), nor where a frame is not there; it goes back slot by slot then. An A that is
+      further behind makes several in a row. If one of several volumes has no slot among the first 400
+      of an authority, that authority never gets a start.
+    - *A frame that is missing* at A. `make` says so beside the start or beside `ErrNoPlace`. For the slot that
+      A is in that is as it should be. A frame that is gone for good stops every start behind it, and
+      whoever calls `make` has to see that the same slot is short again and again.
     - *What A has to say* is the authority, K, the start that it began from, and its digest
       (`madeStart`). No way to another node is built.
     - *The others' part* (`prove`). A node makes the start at K from its own evidence. If it finds the
       same digest it keeps the start. If not, it keeps nothing and says so by name, with its own
       digest: that is what stops a trim. A node that missed a start waits by name
-      (`WAITING(start)`) and proves the missed ones first, in their order, also those of an authority
-      that ended since.
+      (`WAITING(start)`) and proves the missed ones first, in their order. Of an authority that ended
+      since it can do so only if it has that one's frames up to there. If it has not, it stays behind for
+      as long as the chain goes on from that start: then the A has to go on from an older one that all have,
+      which `make` cannot do yet. A node reads its kept start whole before it gives the digest again.
     - *Behind a takeover* the new A goes on from the last start that it has. A node that has a later
       one of the authority before proves from the one that A names. `WAITING(takeover)`: the evidence
       of the takeover is not on this node.
@@ -414,4 +424,4 @@ The rest is a plan.
     the same bytes, and a recovery from there has the history of the full replay. By
     `TestProveStartWaitsForAWholeSlot`, each frame missing once. Over the frames of real nodes, with a
     takeover, a node that lags and one that is ahead: `TestNodesProveTheStartsOfARunningAuthority`,
-    `TestAMakesSeveralStartsWhenItIsBehind`.
+    `TestAMakesSeveralStartsWhenItIsBehind`; before any session: `TestStartsBeforeTheFirstSession`.

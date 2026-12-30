@@ -31,8 +31,8 @@ var ErrNoPlace = errors.New("no start can be made at this slot")
 // it has by then (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 14).
 //
 // The start names the one that in begins at as its predecessor, also one in an earlier authority.
-// ErrNoPlace: the history is right, but a transaction is open there, a volume has no slot yet, or
-// the like. Any other error is one of the evidence.
+// ErrNoPlace: the history is right, but a transaction is open there, the closure's affinity is not
+// whole, or a volume has no slot yet. Any other error is one of the evidence.
 func Make(ctx context.Context, in fsservice.TransactionRecovery, serial uint64) (*origintxn.Start, []storage.Snapshot, error) {
 	from := in.Evidence.Start
 	p, err := origintxn.PrefixAt(in.Evidence.Successor, from, in.Evidence.Journals, serial)
@@ -64,8 +64,11 @@ func Make(ctx context.Context, in fsservice.TransactionRecovery, serial uint64) 
 		meta.Start = &from.Checkpoint
 	}
 	cp, err := closure.CaptureMixed(v, meta, facts)
-	if err != nil {
+	if errors.Is(err, closure.ErrNoCut) {
 		return nil, nil, fmt.Errorf("%w: %w", ErrNoPlace, err)
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	if from != nil && !inside {
 		cp.Manifest.Predecessor = &from.Digest // the capture knows no start of another authority

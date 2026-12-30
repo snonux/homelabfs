@@ -71,6 +71,10 @@ func keptOf(start origintxn.Start) (keptStart, error) {
 		return keptStart{}, fmt.Errorf("%w: the start has another digest", origintxn.ErrContradiction)
 	}
 	k := keptStart{cluster: m.Cluster, closure: m.Closure, serial: m.Cut.Slot.Serial, digest: start.Digest, predecessor: m.Predecessor}
+	k.highest = map[record.Hash]uint64{}
+	for _, x := range c.Highest {
+		k.highest[x.Authority] = x.Serial
+	}
 	for _, a := range c.Start.Alive {
 		k.line = append(k.line, a.Authority)
 	}

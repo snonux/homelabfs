@@ -66,6 +66,9 @@ func provenAt(t *testing.T, n, serial uint64, before *proven, edits ...func(*pro
 	c := &p.Checkpoint.Mixed
 	*c = record.MixedChain{Version: 3, Place: k, History: record.Hash{byte(serial)}, Highest: []record.AuthoritySerial{{Authority: hash, Serial: serial}}, Start: &record.MixedStart{Generation: 1}, Inside: &record.MixedInside{Baseline: record.Hash{9}}}
 	for i := uint64(1); i <= n; i++ {
+		if i < n {
+			c.Highest = append(c.Highest, record.AuthoritySerial{Authority: hashOf(t, authority(i)), Serial: 20})
+		}
 		c.Start.Alive = append(c.Start.Alive, record.MixedAlive{Authority: hashOf(t, authority(i)), Nodes: []record.UUID{id(1)}})
 	}
 	for i := range 10*n + serial {
@@ -82,6 +85,7 @@ func provenAt(t *testing.T, n, serial uint64, before *proven, edits ...func(*pro
 		}
 		c.Start.Images = append(c.Start.Images, record.MixedImage{Volume: volume, SHA256: sha256.Sum256(raw)})
 	}
+	slices.SortFunc(c.Highest, func(a, b record.AuthoritySerial) int { return bytes.Compare(a.Authority[:], b.Authority[:]) })
 	for _, edit := range edits {
 		edit(p)
 	}
@@ -417,6 +421,9 @@ func TestDamagedStartsAreRefused(t *testing.T) {
 		}
 		if _, _, _, err := s.Load(t.Context()); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("the %s goes below an open store: %v", name, err)
+		}
+		if err := s.Keep(t.Context(), all[2].Start, all[2].images); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("the %s is gone, and the start counts as kept: %v", name, err)
 		}
 	}
 	d := kept(t) // the next start rests on a payload of before that is damaged

@@ -60,7 +60,7 @@ func PrefixAt(a record.NormalAuthority, from *Start, journals []Journal, serial 
 		}
 	}
 	if p.Cut.Slot.Serial == 0 {
-		return p, fmt.Errorf("%w: no certificate of A for slot %d", ErrWaiting, serial)
+		return Prefix{}, fmt.Errorf("%w: no certificate of A for slot %d", ErrWaiting, serial)
 	}
 	p.Sources = slices.SortedFunc(maps.Values(cuts), func(x, y record.SourceCut) int { return compareSources(x.Stream, y.Stream) })
 	return p, nil
