@@ -38,7 +38,7 @@ func planGood(t *testing.T) planFacts {
 		t.Fatal(err)
 	}
 	c := planLaunchOf(3, 13)
-	f := planFacts{self: a.OwnerPartner, known: true, installed: true, authority: a, hash: hash, registry: 5, sessions: []admin.PlanSession{{PlanLaunch: planLaunch(c), Ready: true}}, peers: map[record.UUID]record.Launch{c.Node: c}}
+	f := planFacts{self: a.OwnerPartner, known: true, installed: true, authority: a, hash: hash, retires: true, registry: 5, sessions: []admin.PlanSession{{PlanLaunch: planLaunch(c), Ready: true}}, peers: map[record.UUID]record.Launch{c.Node: c}}
 	f.ask = admin.TakeoverPlanRequest{Volume: planID(7).String(), LostNode: planID(1).String(), Authority: hex.EncodeToString(hash[:])}
 	f.disk = planDisk{streams: []planStream{{stream: record.OriginStream{Origin: planID(1)}, first: 1, through: 9, slot: 9}, {stream: record.OriginStream{Origin: planID(2)}, first: 1, through: 3},
 		{stream: record.OriginStream{Origin: planID(3)}, first: 1, through: 3}}, slot: 9, selected: 9, checkpoint: &planCheckpoint{slot: 4}}
@@ -202,6 +202,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
 			}
 		}, []string{BlockReport}},
+		{"more journals of A than a recovery names", func(f *planFacts) { f.disk.streams = manyJournals(f, record.MaxFactsJournals-planJournalsLeft+1) }, []string{BlockReport}},
 		{"more starts than a report has room for", func(f *planFacts) {
 			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
 			for i := range 1000 {
@@ -225,6 +226,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 			f.disk.begun = 1000
 		}, []string{BlockReport}},
 		{"starts that cannot be listed", func(f *planFacts) { f.disk.starts = errors.New("too many") }, []string{BlockReport}},
+		{"no permanent ledger", func(f *planFacts) { f.retires = false }, []string{BlockRetirement}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
 		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},
 		{"a checkpoint that contradicts the authority", func(f *planFacts) { f.says(true) }, []string{BlockNamelessEnd}},
@@ -252,9 +254,9 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 	if b := f.blocks(); len(b) != 0 {
 		t.Fatalf("3584 slots: %+v", b)
 	}
-	f.disk.stopped, f.disk.slot, f.disk.work = true, 4+4096, record.MaxReportWork+record.ReportWorkMargin
+	f.disk.stopped, f.disk.slot, f.disk.work = true, 4+4096-64, record.MaxReportWork+record.ReportWorkMargin-8<<20
 	if b := f.blocks(); len(b) != 0 {
-		t.Fatalf("a stopped node needs no margin: %+v", b)
+		t.Fatalf("a stopped node needs room only for what A has under way: %+v", b)
 	}
 	f.disk.slot++
 	f.disk.work++
@@ -294,10 +296,40 @@ func TestFactsWithoutAFrameOfItsOwn(t *testing.T) {
 // Too little time is a block, as nobody knows what is in the frames, and it says how many they are.
 func TestPlanOutOfTime(t *testing.T) {
 	f := planGood(t)
-	f.disk.streams[0].err, f.disk.streams[0].seen = errPlanTime, 8
+	f.disk.streams[0].err, f.disk.streams[0].unread = errPlanTime, 7
 	p := f.plan(time.Unix(0, 0))
 	if !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) || p.Verdict != admin.PlanBlocked || !strings.Contains(p.Blocks[0].Reason, "at least 7 frames") || !slices.Contains(planNames(p.NotKnown), UnknownFrames) || p.Found.Slots.All || p.Found.Slots.Streams[0].Unknown == "" {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// manyJournals are the journals of f and more of A, with a frame in n of them.
+func manyJournals(f *planFacts, n int) []planStream {
+	out := slices.Clone(f.disk.streams)
+	for i := len(out); i < n; i++ {
+		s := out[0]
+		s.stream.Journal = record.UUID{2, byte(i >> 8), byte(i)}
+		out = append(out, s)
+	}
+	empty := out[0]
+	empty.stream.Journal, empty.through = planID(51), 0
+	return append(out, empty)
+}
+
+// Up to the limit a node reports, and one that is stopped may have used the margin.
+func TestPlanTakesAsManyJournalsAsARecoveryNames(t *testing.T) {
+	most := record.MaxFactsJournals - planJournalsLeft
+	for n, stopped := range map[int]bool{most: false, most + 1: true, record.MaxFactsJournals: true} {
+		f := planGood(t)
+		f.disk.streams, f.disk.stopped = manyJournals(&f, n), stopped
+		if err := f.disk.reports(); err != nil {
+			t.Errorf("%d journals, stopped %v: %v", n, stopped, err)
+		}
+	}
+	f := planGood(t)
+	f.disk.streams, f.disk.stopped = manyJournals(&f, record.MaxFactsJournals+1), true
+	if f.disk.reports() == nil {
+		t.Error("more than the facts of a node tell")
 	}
 }
 
@@ -322,18 +354,29 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"another member", func(f *planFacts) { volume(f).Members[2].Node = planID(9) }, []string{BlockSet}},
 		{"no grant", func(f *planFacts) { f.etcd.grant = nil }, []string{BlockNoGrant}},
 		{"no activation", func(f *planFacts) { f.etcd.activation = nil }, []string{BlockNoActivation}},
-		{"not the first, no grant", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.grant = 2, nil }, []string{BlockNotFirst, BlockNoGrant}},
-		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockNotFirst, BlockNoActivation}},
+		{"not the first, no grant", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.grant = 2, nil }, []string{BlockSecond, BlockNotFirst, BlockNoGrant}},
+		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockSecond, BlockNotFirst, BlockNoActivation}},
+		{"a takeover came before, and etcd is whole", func(f *planFacts) { f.authority.ManifestVersion = 2 }, []string{BlockSecond}},
+		{"a takeover came before, and etcd is away", func(f *planFacts) {
+			f.authority.ManifestVersion = 2
+			f.etcd = planEtcd{err: coord.ErrUnavailable}
+		}, []string{BlockSecond, BlockEtcdAnswer}},
 		{"grant of another configuration", func(f *planFacts) { f.etcd.grant.Grant.History.Configuration = planID(91) }, []string{BlockGrant}},
 		{"grant of a later epoch", func(f *planFacts) { f.etcd.grant.Grant.History.Epoch = 2 }, []string{BlockGrant}},
 		{"grant of another node", func(f *planFacts) { f.etcd.grant.Grant.Owner = planID(3) }, []string{BlockGrant}},
 		{"grant of another launch of A", func(f *planFacts) { f.etcd.grant.Grant.Incarnation = planID(93) }, []string{BlockGrant}},
 		{"another authority is active", func(f *planFacts) { f.etcd.activation.Activation.Authority = strings.Repeat("0", 64) }, []string{BlockActivation}},
+		{"its successor is active", func(f *planFacts) {
+			hash := ptHash(t, f.authority)
+			x := &f.etcd.activation.Activation
+			x.Authority, x.Lineage = strings.Repeat("0", 64), []string{hex.EncodeToString(hash[:])}
+			f.etcd.grant.Grant.Owner = planID(3)
+		}, []string{BlockSucceeded}},
 		{"another A is active", func(f *planFacts) { f.etcd.activation.Activation.Sequencer.Incarnation = planID(92) }, []string{BlockActivation}},
 		{"another B is active", func(f *planFacts) { f.etcd.activation.Activation.Partner.Incarnation = planID(92) }, []string{BlockActivation}},
 		{"two writes", func(f *planFacts) { f.etcd.activation.Revision = 9 }, []string{BlockTwoWrites}},
 		{"another attempt", func(f *planFacts) { f.etcd.reservation = reserved(61) }, []string{BlockAttempt}},
-		{"an old etcd", func(f *planFacts) { f.authority.Volumes[0].Epoch = 7 }, []string{BlockGrant, BlockEpoch}},
+		{"an old etcd", func(f *planFacts) { f.authority.Volumes[0].Epoch = 7 }, []string{BlockSecond, BlockGrant, BlockEpoch}},
 	})
 	f := planGood(t)
 	f.etcd.reservation = reserved(60) // the attempt that is active is over
@@ -359,7 +402,7 @@ func TestPlanNextEpoch(t *testing.T) {
 func TestPlanWithoutAnAuthority(t *testing.T) {
 	f := planFacts{self: planLaunchOf(2, 12), held: &admin.NotInstalled{Reason: HeldNoAuthority, Needs: "x"}}
 	p := f.plan(time.Unix(0, 0))
-	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
+	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled, BlockRetirement}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
 		t.Fatalf("%+v", p)
 	}
 }

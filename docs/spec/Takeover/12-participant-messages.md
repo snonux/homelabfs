@@ -18,7 +18,7 @@ Everything is behind the key `all_origin_takeover`, off by default. Without it a
 ## The three messages
 
 [Control bodies](../Normal-format/02-control-async-release-transition.md) (`HFSNCTL`), on a [takeover session](#the-takeover-session) only, on its control
-connection. Kinds 49 to 55 are reserved for this task; 52 and 53 are in [part 18](18-building-the-controller.md#9c-what-a-node-says-for-d1-and-d5). A kind that a session does not know, or one in the wrong direction, ends the session.
+connection. Kinds 49 to 57 are of this task; 52 and 53 are in [part 18](18-building-the-controller.md#9c-what-a-node-says-for-d1-and-d5), 56 and 57 in [part 11](11-broker-process.md#the-join-record-at-the-nodes). A kind that a session does not know, or one in the wrong direction, ends the session.
 
 | Kind | Body after `ControlHeader` |
 | ---: | --- |

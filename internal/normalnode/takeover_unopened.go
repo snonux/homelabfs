@@ -60,8 +60,13 @@ func (c *CatchUp) begins() (over func()) {
 func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, hash record.Hash, before stillness, d *planDisk) {
 	clean := *d
 	d.words = map[record.OriginStream][]record.NormalRef{}
-	own, err := c.lookAtOwn(ctx, a)
-	copies, cerr := receiver.LookAtCopies(ctx, c.journals.backend, a, c.self.Node, c.journals.limits)
+	if d.kept == nil {
+		d.kept = &planKept{}
+		d.kept.begins(hash, before.installs)
+	}
+	looks := d.kept.unopened(before)
+	own, err := c.lookAtOwn(ctx, a, looks)
+	copies, cerr := receiver.LookAtCopies(ctx, c.journals.backend, a, c.self.Node, c.journals.limits, looks)
 	d.streams, d.unknown = own, late(errors.Join(err, cerr))
 	if !slices.Contains(a.Volumes[0].Replicas, c.self.Node) {
 		d.unknown = errors.Join(d.unknown, errors.New("this node keeps no copies of the volume"))
@@ -72,7 +77,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	seen := map[record.UUID]bool{c.self.Node: true}
 	for _, l := range copies {
 		seen[l.Stream.Origin] = true
-		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err)})
+		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true})
 	}
 	if cerr == nil {
 		d.streams = append(d.streams, withoutCopy(a, seen)...)
@@ -80,7 +85,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	d.readAll(ctx, hash)
 	c.compareWords(ctx, a, d)
 	if now, ok := c.still(); !ok || now != before {
-		*d = clean
+		*d.kept, *d = planKept{now: d.kept.now, span: d.kept.span}, clean // somebody may have written what was read here
 		d.unknown = errLookedBeside
 	}
 }
@@ -95,7 +100,7 @@ func late(err error) error {
 
 // lookAtOwn are the streams that every launch of this node wrote under a. One that this launch has open already, for
 // a step of the takeover or before it was stopped, is read as it is open, once no append to it runs.
-func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority) ([]planStream, error) {
+func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks *segment.OriginLooks) ([]planStream, error) {
 	streams, err := EarlierStreams(ctx, segment.ReadOnly(c.journals.backend), a, c.self.Node, record.UUID{})
 	if err == nil && len(streams) > maxStreams {
 		err = fmt.Errorf("this node has %d journals of its own: %w", len(streams), segment.ErrLimit)
@@ -113,9 +118,10 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority) ([]pl
 			s.src, err = j.OriginSource, j.settled(ctx)
 		default:
 			var end *segment.OwnCutEnd
-			if s.src, end, err = segment.LookAtOriginSource(ctx, c.journals.backend, stream, c.journals.limits); err == nil && end != nil {
+			if s.src, end, err = looks.Look(ctx, c.journals.backend, stream, c.journals.limits); err == nil && end != nil {
 				err = errOwnCut
 			}
+			s.unread, s.stands = looks.Left(stream), true // it has just listed the files
 		}
 		s.err = late(err)
 		out = append(out, s)
@@ -135,19 +141,13 @@ func withoutCopy(a record.NormalAuthority, seen map[record.UUID]bool) (out []pla
 
 // word notes what an own receiver checkpoint confirms, of each stream the highest frame, and each different one of
 // that number, as the receiver does at its open.
-func (d *planDisk) word(r record.NormalRecord) error {
-	f, err := receiver.ValidateCheckpoint(r)
-	if err != nil || f.Durable == 0 {
-		return err
+func (d *planDisk) word(w factWord) {
+	switch had := d.words[w.stream]; {
+	case len(had) == 0 || w.last.Sequence > had[0].Sequence:
+		d.words[w.stream] = []record.NormalRef{w.last}
+	case w.last.Sequence == had[0].Sequence && !slices.Contains(had, w.last):
+		d.words[w.stream] = append(had, w.last)
 	}
-	last, had := f.Sources[0].Last, d.words[f.Stream]
-	switch {
-	case len(had) == 0 || last.Sequence > had[0].Sequence:
-		d.words[f.Stream] = []record.NormalRef{last}
-	case last.Sequence == had[0].Sequence && !slices.Contains(had, last):
-		d.words[f.Stream] = append(had, last)
-	}
-	return nil
 }
 
 // compareWords wants each stream to have what this node once confirmed of it, by its receiver checkpoints and by

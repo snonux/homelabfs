@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/coord"
@@ -15,6 +16,7 @@ import (
 // lease is what opens the client of a seat, with the client that it opened last.
 type lease struct {
 	*Rights
+	mu     sync.Mutex // an opening can go on behind the command that began it
 	opened []*client
 	err    error
 	as     coord.Capability
@@ -44,6 +46,8 @@ func (w *world) withRights() *lease {
 			return nil, l.err
 		}
 		c := &client{MemoryClient: w.connect(l.as)}
+		l.mu.Lock()
+		defer l.mu.Unlock()
 		l.opened = append(l.opened, c)
 		return leased{c, l}, nil
 	})

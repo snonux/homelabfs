@@ -448,6 +448,9 @@ const (
 
 	ControlReportAskKind  uint16 = 54 // ad5 T8b: a takeover's controller asks for a report or its frames, or brings them
 	ControlReportPartKind uint16 = 55 // and the node answers with a part
+
+	ControlFenceAskKind  uint16 = 56 // ad5 T12: a node brings or asks for what C3 has to find at two nodes
+	ControlFenceSaidKind uint16 = 57 // and the other one answers
 )
 
 // MaxPlacementSummary bounds a PlacementSummary's bytes. The largest valid one

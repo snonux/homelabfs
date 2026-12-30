@@ -55,7 +55,7 @@ func TestReviewT64NoInstallWithoutEveryFloor(t *testing.T) {
 		h := twoVolumes(t, g)
 		third := h.auth.Volumes[0]
 		third.Volume, third.Generation, third.Configuration = id(33), id(34), id(35)
-		h.auth.Volumes = append(h.auth.Volumes, third)
+		h.change(func(a *record.NormalAuthority) { a.Volumes = append(h.auth.Volumes, third) })
 		raw, err := record.EncodeNormalAuthority(h.auth)
 		if err != nil {
 			t.Fatal(err)

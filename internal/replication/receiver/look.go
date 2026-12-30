@@ -14,11 +14,12 @@ import (
 // and that was started again opens none, and has to say all the same what it has.
 
 // LookedCopy is a copy as LookAtCopies found it. Err says why nobody may rest on it, with what can be read
-// of it in Source, or nil.
+// of it in Source, or nil. Left is how many of its frames were not verified yet when the time was over.
 type LookedCopy struct {
 	Stream record.OriginStream
 	Source *segment.OriginSource
 	Err    error
+	Left   uint64
 }
 
 // maxLooked bounds the copies of one look. More are an error, never left out.
@@ -33,8 +34,9 @@ var (
 // directory, syncs nothing and sets nothing aside. A copy with a cut end is read up to its last whole
 // frame, as an open would go on from there. Whether the copies have all that self confirmed is for the
 // caller to compare: that is in the own streams and in the closure checkpoint. An error says that there may
-// be more copies than these. The caller excludes a receiver on b, as for segment.LookAtOriginSource.
-func LookAtCopies(ctx context.Context, b segment.Backend, a record.NormalAuthority, self record.UUID, limits segment.OriginLimits) ([]LookedCopy, error) {
+// be more copies than these. The caller excludes a receiver on b, as for segment.LookAtOriginSource. looks has what earlier
+// calls verified, and takes what this one does.
+func LookAtCopies(ctx context.Context, b segment.Backend, a record.NormalAuthority, self record.UUID, limits segment.OriginLimits, looks *segment.OriginLooks) ([]LookedCopy, error) {
 	if len(a.Volumes) != 1 {
 		return nil, fmt.Errorf("receiver: a look at the copies of %d volumes, not one", len(a.Volumes))
 	}
@@ -68,13 +70,14 @@ func LookAtCopies(ctx context.Context, b segment.Backend, a record.NormalAuthori
 		}
 	}
 	for i := range out {
-		out[i].look(ctx, b, limits)
+		out[i].look(ctx, b, limits, looks)
 	}
 	return out, nil
 }
 
-func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment.OriginLimits) {
-	if c.Source, _, c.Err = segment.LookAtOriginSource(ctx, replicaBackend{b}, c.Stream, limits); c.Err != nil {
+func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment.OriginLimits, looks *segment.OriginLooks) {
+	if c.Source, _, c.Err = looks.Look(ctx, replicaBackend{b}, c.Stream, limits); c.Err != nil {
+		c.Left = looks.Left(c.Stream)
 		return
 	}
 	if n := c.Source.Anchors(); len(n) > 0 && n[len(n)-1].Basis == segment.AnchorResync {

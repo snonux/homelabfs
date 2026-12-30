@@ -198,6 +198,38 @@ func TestAProvenLaunchHasNoOpenRequest(t *testing.T) {
 	}
 }
 
+// A question of I5 comes behind the proof and never before it, has one answer that counts, and is read again as what it is. The proof
+// of C3 stays.
+func TestAQuestionAgain(t *testing.T) {
+	a := guestOf(nodeA, 0x40)
+	again := func(nonce byte) Exchange { x := questionAbout(t, a, nonce); x.Again = true; return x }
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openAsks(t, disk, controller)
+	play(t, s, append(brokerLife(t)[:3], sends(questionAbout(t, a, 1))))
+	refused := func(what string, call askCall) {
+		t.Helper()
+		if err := call(t.Context(), s); !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	refused("before a proof", sends(again(2)))
+	play(t, s, []askCall{proves(1, "signed"), sends(again(3)), sends(again(4))})
+	request := stopOf(t, a, 9)
+	request.Again = true
+	refused("a request again", sends(request))
+	refused("an answer to the one before", proves(3, "x"))
+	play(t, s, []askCall{proves(4, "signed again")})
+	refused("after its answer", sends(again(5)))
+	refused("a second answer", proves(4, "x"))
+	before := exchangesSay(t, s)
+	_ = s.Close()
+	s = openAsks(t, disk, controller)
+	all, err := s.Exchanges(id(9))
+	if exchangesSay(t, s) != before || err != nil || len(all) != 3 || all[0].Again || !all[1].Again || !all[2].Again || string(all[0].Proof) != "signed" || string(all[2].Proof) != "signed again" {
+		t.Fatalf("%d exchanges, %v", len(all), err)
+	}
+}
+
 // A nonce stays used after its attempt is over, and after a restart.
 func TestANonceIsUsedOnceByAllAttempts(t *testing.T) {
 	disk := newDisk(t, 1, vfs.Lose)

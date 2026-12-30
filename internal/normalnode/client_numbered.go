@@ -18,6 +18,8 @@ type clientJob struct {
 	clientCall
 	id    record.RequestID
 	until time.Time // Client.until
+	// first is the authority of a first write (successor_first_write.go), zero for every call of a client.
+	first record.Hash
 }
 
 type requestSeries struct {
@@ -102,6 +104,8 @@ func (c *Client) DispatchNumbered(ctx context.Context, r *fsapi.Request, id fsap
 
 func (c *Client) executeJob(job clientJob) fsapi.Result {
 	switch {
+	case job.first != (record.Hash{}) && !c.lacksFirst(job.first):
+		return fsapi.Result{Code: fsapi.Unavailable} // a client wrote since this was queued, and what it was told has to stay
 	case job.id.Valid():
 		return c.numbered(job)
 	case job.command.Operation == fsapi.Sync:

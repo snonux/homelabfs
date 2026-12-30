@@ -323,8 +323,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		},
 		// S1 and S2 of a takeover. reportFor lets nobody come here before the promise closed the authority and each right of this
 		// launch is drained, and endWork ended the writers above for the life of this launch. The frames are OriginCloseReports, and for
-		// S2, by forward, the ForwardedReports that keep those of the other node. Nobody reads either as work.
-		"after every right has ended: the reports of a takeover, and nothing else": {
+		// S2, by forward, the ForwardedReports that keep those of the other node. M2 and M3 write a NormalRecovery behind them. Nobody
+		// reads any of these as work.
+		"after every right has ended: the reports of a takeover and its recovery, and nothing else": {
 			"takeover_report.go nodeReport.write: j.Exclusive",
 		},
 		"A's own origin, under OriginChoice": {
@@ -358,6 +359,24 @@ func TestWhoShowsACut(t *testing.T) {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
+		},
+		"the controller of a takeover, as digests: the view of the next authority, made of this disk": {
+			"takeover_choice.go nodeReport.makesOf: r.view",
+		},
+		"the roles of a successor at V1, which begin with what the old authority left: no reply, and reads of it pass the gates of the new authority": {
+			"successor_roles.go inheritedTrust.same: view.Digest",
+			"successor_roles.go inheritedTrust.same: view.Parts",
+			"successor_roles.go roleState.rootOf: view.Inherited",
+			"successor_roles.go succession.begins: view.Inherited",
+			"successor_roles.go succession.opens: view.Digest",
+			"successor_roles.go succession.opens: view.Succeed",
+			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply
+			"successor_serve.go nodeReport.inherits: r.view",
+			"successor_serve.go nodeReport.inherits: view.Digest",
+			"successor_serve.go nodeReport.inherits: view.Through",
+		},
+		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
+			"successor_roles.go Node.EarlierAnswer: view.Answer",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",
@@ -461,10 +480,10 @@ func TestWhoAnswersAClient(t *testing.T) {
 	compareUses(t, uses(t, func(x, name string) bool {
 		return name == "Dispatch" || name == "DispatchNumbered" || name == "Completion" ||
 			x == "c" && slices.Contains([]string{"read", "readUntil", "lookup", "look", "mutateNames", "mutate", "send", "settle",
-				"executeJob", "numbered", "replay", "sendID", "finishStopped", "syncCall", "syncBarrier"}, name)
+				"executeJob", "numbered", "replay", "sendID", "finishStopped", "syncCall", "syncBarrier", "admit", "dispatchFirst"}, name)
 	}), map[string][]string{
 		"a read of A, which hangs on SequencerGate": {
-			"client.go Client.dispatch: c.read",
+			"client.go Client.admit: c.read",
 			"client_sync.go Client.syncCall: c.readUntil",
 			"client_calls.go Client.read: c.readUntil",
 			"client_calls.go Client.readUntil: adapter.Dispatch",
@@ -493,6 +512,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client_names.go Client.lookup: c.readUntil",
 		},
 		"hands on": {
+			"client.go Client.dispatch: c.admit",
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
 			"lab_mount.go LabMount.run: r.Completion",
@@ -503,6 +523,11 @@ func TestWhoAnswersAClient(t *testing.T) {
 		},
 		"no client: this node asks A with a read of its own how far A published": {
 			"replica_frontier.go Replication.askPublished: q.Completion",
+		},
+		"no client: a successor makes its first write itself, by the way of any client's call, and drops the result": {
+			"successor_first_write.go successorServer.writesFirst: c.dispatchFirst",
+			"successor_first_write.go Client.dispatchFirst: c.admit",
+			"successor_first_write.go successorServer.writesFirst: request.Completion",
 		},
 		"no client: takeover-plan reads disks for the operator, and c is no Client": {
 			"takeover_discover.go closureDiscoverer.Perform: c.look",

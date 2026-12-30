@@ -54,12 +54,19 @@ func TestReviewCuresSomebodyIsToldToGiveTheNewCommand(t *testing.T) {
 }
 
 // C4 named the later launch as open, and the guest runs. Then its join record is not among those that are read, without an
-// error. Shows: C4 completes. What the nodes tell of launches is kept in the log; what the join records said is not.
-func TestReviewCuresShowsC4ForgetsTheLaunchThatItNamed(t *testing.T) {
+// error. C4 completed (K2). Now what the join records said once is in the log, also for the next attempt.
+func TestReviewCuresC4KeepsTheLaunchThatItNamed(t *testing.T) {
 	w, s, a := laterA(t)
 	w.runs = w.runs[:3]
-	if got := s.Run(a); got != AtC4 {
-		t.Fatal("cured? ", got)
+	if got := s.Waits(a); got != "WAITING(discovery)" {
+		t.Fatal(got)
+	}
+	b, err := s.Begin(a.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Waits(b); got != "WAITING(discovery)" {
+		t.Fatal(got)
 	}
 	if !w.rig.Guest(IDOf(NodeA)).Running {
 		t.Fatal("A is down, so the test tests nothing")

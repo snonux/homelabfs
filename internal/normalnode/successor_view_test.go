@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/recovery/selection/squaretest"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -30,6 +31,7 @@ import (
 // lastWorld is a world with clients at B and C and A's producer, whose disks lose at random
 // what nobody synced.
 type lastWorld struct {
+	whole bool // catch-up had all of A's journal but its last frame (copied)
 	*claimWorld
 	journals [roles]*vfs.Simulator
 	users    [2]*lastUser
@@ -242,6 +244,7 @@ func (w *clientWorld) input(disks []survey.Disk, k *baseline.Baseline) nextview.
 	if in.Survey, err = survey.InputOf(a, reports); err != nil {
 		w.t.Fatal(err)
 	}
+	squaretest.Same(w.t, in.Survey)
 	if in.Grants, err = nextview.FromDisks(disks); err != nil {
 		w.t.Fatal(err)
 	}

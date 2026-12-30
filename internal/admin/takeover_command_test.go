@@ -53,12 +53,12 @@ func TestTakeoverCommandsAreOffByDefault(t *testing.T) {
 	if _, err := command(t, c, startRequest(c)); err == nil || err.Error() != "invalid request" {
 		t.Fatal(err)
 	}
-	for _, op := range []string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept} {
+	for _, op := range []string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors} {
 		if r, err := Call(t.Context(), c.SocketPath, Request{Version: protocolVersion, Operation: op}); err == nil || r.Error != "control denied or unsupported" {
 			t.Fatalf("%+v, %v", r, err)
 		}
 	}
-	if got := a.outcomes(); !slices.Equal(got, []string{"denied", "denied", "denied"}) {
+	if got := a.outcomes(); !slices.Equal(got, []string{"denied", "denied", "denied", "denied"}) {
 		t.Fatal(got)
 	}
 }
@@ -99,7 +99,10 @@ func TestATakeoverCommandIsServed(t *testing.T) {
 		if _, err := command(t, c, TakeoverRequest{Operation: OpEtcdAccept, ExpectedNode: c.NodeID, Volume: "v", Etcd: "e", Revision: 9}); err != nil || got.Etcd != "e" || got.Revision != 9 {
 			t.Fatal(got, err)
 		}
-		if e := a.events[len(a.events)-1]; e.Operation != OpEtcdAccept || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", Etcd: "e", Revision: 9}) {
+		if _, err := command(t, c, TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", NewGuests: true}); err != nil || !got.NewGuests || !a.events[len(a.events)-1].Takeover.NewGuests {
+			t.Fatal(got, err)
+		}
+		if e := a.events[len(a.events)-3]; e.Operation != OpEtcdAccept || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", Etcd: "e", Revision: 9}) {
 			t.Fatalf("%+v", e)
 		}
 	}
@@ -127,6 +130,10 @@ func TestATakeoverCommandIsRefusedBeforeTheHook(t *testing.T) {
 		"an end of a start": func(r *TakeoverRequest) { r.Operation, r.Attempt = OpTakeoverEnd, "i" },
 		"an etcd":           func(r *TakeoverRequest) { r.Etcd = "e" },
 		"a revision":        func(r *TakeoverRequest) { r.Revision = 1 },
+		"new guests":        func(r *TakeoverRequest) { r.NewGuests = true },
+		"floors of an attempt": func(r *TakeoverRequest) {
+			*r = TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", Attempt: "i"}
+		},
 		"an accept without a revision": func(r *TakeoverRequest) {
 			*r = TakeoverRequest{Operation: OpEtcdAccept, ExpectedNode: c.NodeID, Volume: "v", Etcd: "e"}
 		},

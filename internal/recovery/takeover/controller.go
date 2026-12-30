@@ -35,6 +35,7 @@ type EtcdClient interface {
 	Reader
 	participant.Attempts
 	Reserve(context.Context, coord.ReserveRequest) (coord.AttemptRecord, error)
+	Activate(context.Context, coord.ActivateRequest) (coord.ActivatedClosure, error)
 }
 
 // Config is what a controller works with. It opens nothing itself, and all of it has to live longer.
@@ -190,6 +191,9 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 	if err := c.renewForACommand(ctx); err != nil {
 		return nil, err
 	}
+	if a, err := c.goesOn(ctx, cmd); a != nil || err != nil {
+		return a, err
+	}
 	c.beside(ctx, cmd.Volume)
 	cmd.Supersedes, cmd.NodesGone = slices.Clone(cmd.Supersedes), slices.Clone(cmd.NodesGone)
 	s, l, err := c.look(ctx, cmd, record.UUID{})
@@ -282,19 +286,48 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 		}
 		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
 	}
-	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
+	s, err := c.standAt(ctx, id, all)
+	if err != nil {
+		return Stand{}, false, err
+	}
+	return c.complete(s, all, under(old)), true, nil
+}
+
+// standAt is where attempt id stands, by this process or by what its logs have.
+func (c *Controller) standAt(ctx context.Context, id record.UUID, all []participant.AskedAttempt) (s Stand, err error) {
+	s = Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
 	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
 	switch {
 	case c.current != nil && c.current.id == id:
-		if s, err = c.current.stand(); err != nil {
-			return Stand{}, false, err
-		}
+		return c.current.stand()
 	case i >= 0 && all[i].End != nil:
 		s = standOf(id, *all[i].End)
+		if began, _, err := c.cfg.Attempts.Reached(ctx, id, codeI4); err == nil && began && !s.Superseded {
+			s.Step = "I4" // an end of a build that wrote it there
+		}
 	case i >= 0 && !all[i].Restarted:
 		s.Reason = reasonGivenUp // for a later command of this launch, which did not begin
+	default:
+		return c.committed(ctx, s)
 	}
-	return c.complete(s, all, under(old)), true, nil
+	return s, nil
+}
+
+// committed is s of an attempt of an earlier launch, unless that began I4: then it is no attempt to give up as any other.
+func (c *Controller) committed(ctx context.Context, s Stand) (Stand, error) {
+	began, done, err := c.cfg.Attempts.Reached(ctx, s.Attempt, codeI4)
+	switch {
+	case errors.As(err, new(*transition.DamagedLog)):
+		return s, nil // the next command reads it too and names the directory, and etcd says whether there is a successor
+	case done:
+		held, bad := c.cfg.Attempts.LastHold(ctx, s.Attempt)
+		if s.Step, s.Reason, err = "I4", reasonNotServed, bad; held == serveNotBuilt {
+			s.Step, s.Hold, s.Reason = "V1", transition.Waiting, serveNotBuilt
+		}
+	case began:
+		s.Step, s.Reason = "I4", reasonMaybeActivated
+	}
+	return s, err
 }
 
 // lastReserved is the attempt that etcd has for a volume that no attempt here has, below zero if there is none. A process that
@@ -427,7 +460,11 @@ type Attempt struct {
 	seen     *seen                  // of D1
 	reserved *coord.AttemptRecord   // of D2, read back
 	survey   surveyed
-	sends    bool // its log has a promise, and an INTENT may name it
+	choice   chosen
+	asksPast bool                 // the log was read again, and etcd has to say whether it is past I4 (looksPast)
+	past     bool                 // etcd had the activation of this attempt then
+	active   *record.ReportActive // what the look of I4 found, without the activation (looked)
+	sends    bool                 // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
 	told     string                     // the step of the last wait that Progress heard of, empty after any other word
@@ -542,7 +579,10 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 		a.tell(Stand{Attempt: a.id, Step: now.Step})
 	}
 	a.detail = ""
-	st, err := a.steps.Step(ctx)
+	st := a.steps.Status()
+	if err = a.looksPast(ctx); err == nil {
+		st, err = a.steps.Step(ctx)
+	}
 	s = Stand{Attempt: a.id}
 	if st.Transition != nil {
 		s.Step = st.Transition.Step
@@ -563,8 +603,16 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	if s, err := a.stand(); err != nil || s.Over {
 		return s, true, err
 	}
-	// The step rule itself ended it, for example evidence that is not there any more.
-	action, why := participant.AskNeedsOperator, st.WaitReason
+	if a.steps.Result() == transition.Finished {
+		a.over = &Stand{Attempt: a.id, Step: "V1", Finished: true, Over: true}
+		return *a.over, true, nil
+	}
+	return a.ruled(ctx, s, st.WaitReason)
+}
+
+// ruled: the step rule itself ended it, for example evidence that is not there any more.
+func (a *Attempt) ruled(ctx context.Context, s Stand, why string) (Stand, bool, error) {
+	action := participant.AskNeedsOperator
 	if rest, ok := strings.CutPrefix(why, "quarantined:"); ok {
 		action, why = participant.AskQuarantined, rest
 	} else if a.steps.Result() == transition.Superseded {
@@ -606,15 +654,48 @@ func (a *Attempt) ready(ctx context.Context) error {
 func (a *Attempt) end(ctx context.Context, action participant.AskAction, problem string) error {
 	problem = reasonText(problem)
 	_, ok, err := a.c.asked(a.id)
-	if err == nil && ok {
+	open, unread := a.committing(ctx)
+	if open = open && action != participant.AskSuperseded; unread != nil {
+		return unread
+	}
+	if err == nil && ok && !open {
 		err = a.c.cfg.Asks.End(ctx, a.id, action, problem)
 	}
 	if err != nil {
 		return err
 	}
 	s := standOf(a.id, participant.AskEnd{Action: action, Problem: problem})
+	if open {
+		s.Step = a.behind()
+	}
 	a.over = &s
 	return nil
+}
+
+// behind is the step from I4 on that the attempt is at. The step rule can be at work, so only the log is asked.
+func (a *Attempt) behind() string {
+	step := "I4"
+	if a.log == nil {
+		return step
+	}
+	for _, r := range a.log.Records() {
+		if r.Type == transition.TypeIntent && r.Step > codeI4 {
+			if st, ok := transition.StepByCode(r.Step); ok {
+				step = st.ID
+			}
+		}
+	}
+	return step
+}
+
+// committing: the attempt began I4, so etcd may have its activation, whatever ends it now. Such an end is kept in this process alone:
+// in the log it would stand before what the next process has to say, which is that nobody knows (finding F4 of the review of T12).
+func (a *Attempt) committing(ctx context.Context) (bool, error) {
+	began, _, err := a.c.cfg.Attempts.Reached(ctx, a.id, codeI4)
+	if errors.As(err, new(*transition.DamagedLog)) {
+		return false, nil // that is an end of its own
+	}
+	return began, err
 }
 
 // stand is the end of the attempt, if it has one. That both logs do not say the same is no
@@ -653,14 +734,19 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 	}
 	var closes transition.Closer = unbuilt{}
 	var surveys transition.Surveyor = unbuilt{}
+	var selects transition.Selector = unbuilt{}
+	var materializes transition.Materializer = unbuilt{}
+	var installs transition.Installer = unbuilt{}
 	if a.c.cfg.Close != nil {
 		closes = closer{discoverer{a}}
 		if a.c.cfg.Close.Survey != nil {
 			surveys, a.survey = surveyor{discoverer{a}}, surveyed{}
+			selects, materializes, a.choice = chooser{discoverer{a}}, chooser{discoverer{a}}, chosen{}
+			installs, a.asksPast, a.past = installer{discoverer{a}}, true, false
 		}
 	}
-	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: surveys, Selector: unbuilt{},
-		Materializer: unbuilt{}, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
+	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: surveys, Selector: selects,
+		Materializer: materializes, Installer: installs, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
 	return err
 }
 

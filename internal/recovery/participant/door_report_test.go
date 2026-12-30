@@ -77,6 +77,33 @@ func TestWhoGetsAReport(t *testing.T) {
 	}
 }
 
+// The asks of L1 to V1 make nobody work who is not the controller of the attempt, as those before them, and the status shows each by
+// its step.
+func TestWhoGetsAChoice(t *testing.T) {
+	stranger := record.Launch{Node: id(0x77), Incarnation: id(0x66)}
+	for what, step := range map[uint8]uint16{record.ReportSelect: codeL1, record.ReportRecover: codeM2, record.ReportView: codeM4, record.ReportManifest: codeI2, record.ReportStored: codeI3,
+		record.ReportActivated: codeI5, record.ReportServe: codeV1} {
+		for _, who := range []record.Launch{controller, stranger} {
+			_, _, door := behindDoor(t, noEmergency)
+			s, _ := sessionsOf(t, door)
+			worked := 0
+			s.Reports(func(context.Context, ReportRequest) record.ReportPart { worked++; return aPart() })
+			c := dialled(t, s, who)
+			m := c.report(what)
+			q := m.Payload.(record.ReportAsk)
+			q.Bytes, q.Total, q.Digest = []byte("x"), 1, record.Hash{7}
+			m.Payload = q
+			a := c.part(t, m)
+			if who == controller && (a.State != record.ReportTold || worked != 1) || who == stranger && (a.State != record.ReportRefused || worked != 0) {
+				t.Errorf("ask %d of %v: %+v, %d", what, who, a, worked)
+			}
+		}
+		if got := stepOf(record.ReportAsk{What: what}); got != step {
+			t.Errorf("ask %d is shown as step %d", what, got)
+		}
+	}
+}
+
 // A report that takes longer than an ask goes on without its asker. Until it is done no step and no second report runs
 // beside it, and the end of the daemon waits for it.
 func TestAReportOutlivesItsAsk(t *testing.T) {

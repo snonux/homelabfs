@@ -406,7 +406,7 @@ func (m *Materialize) view(ctx context.Context, r Request) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	ev := []Evidence{{Class: ClassAcknowledge, Digest: d, Locator: launchBytes(to)}}
+	ev := ViewEvidence(to, d)
 	if !m.viewsAgree(p, to, d) {
 		return Outcome{Hold: Quarantined, Reason: reasonView}, nil
 	}
@@ -448,6 +448,17 @@ func memberLaunch(p Pair, instance *record.UUID) (record.Launch, bool) {
 		return p.B, true
 	}
 	return record.Launch{}, false
+}
+
+// PairEvidence is that of M1 for a controller that has the pair since D1.
+func PairEvidence(p Pair) []Evidence { return pairEvidence(p) }
+
+// ReceiptEvidence is that of M2 and M3.
+func ReceiptEvidence(rc Receipt) []Evidence { return receiptEvidence(rc) }
+
+// ViewEvidence is that of M4 at one member.
+func ViewEvidence(at record.Launch, view record.Hash) []Evidence {
+	return []Evidence{{Class: ClassAcknowledge, Digest: view, Locator: launchBytes(at)}}
 }
 
 // pairEvidence encodes M1's choice as two acknowledgements, one per member:

@@ -131,14 +131,17 @@ func (e *Excluder) order(ctx context.Context, c takeover.Case, g guest, guests [
 	if err != nil {
 		return err
 	}
-	run, err := e.cfg.Orders.Run(ctx, c.Attempt)
+	run, err := e.run(ctx, c, g)
 	if err != nil {
-		return waitClose(g.node(), "exclusion: no approved run: %w", err)
+		return err
 	}
 	o := Order{Attempt: c.Attempt, Run: run, Target: g.Target, Predecessors: c.Predecessors, Successors: c.Successors, Generations: g.generations, Views: g.views}
 	plan, authorization, err := e.cfg.Orders.Stop(ctx, o, slices.Clone(earlier))
 	if err == nil && slices.ContainsFunc(earlier, func(a record.Artifact) bool { return a.ID == authorization.ID || a.SHA256 == authorization.SHA256 }) {
 		err = errors.New("the authorization was for the stop before")
+	}
+	if takeover.WaitReason(err) != "" {
+		return err
 	}
 	if err != nil {
 		return waitClose(g.node(), "exclusion: nobody approved a stop of the guest of node %v: %w", g.node(), err)
@@ -157,6 +160,14 @@ func (e *Excluder) order(ctx context.Context, c takeover.Case, g guest, guests [
 		return err
 	}
 	return waitClose(g.node(), "exclusion: the request for the stop is stored and will be sent")
+}
+
+func (e *Excluder) run(ctx context.Context, c takeover.Case, g guest) (record.UUID, error) {
+	run, err := e.cfg.Orders.Run(ctx, c.Attempt, g.Target)
+	if err != nil && takeover.WaitReason(err) == "" {
+		err = waitClose(g.node(), "exclusion: no approved run: %w", err)
+	}
+	return run, err
 }
 
 // alone: every other launch of the guest that has to have ended is proven. Only one of two can still run. The other one ended,
@@ -197,9 +208,7 @@ func (e *Excluder) authorizations(attempt, vm record.UUID) (out []record.Artifac
 
 // submit sends the stored bytes, the first time or again. Only the broker's own UNKNOWN ends the operation for this node.
 func (e *Excluder) submit(ctx context.Context, c takeover.Case, g guest, x participant.Exchange) error {
-	call, cancel := e.cfg.Clock.WithTimeout(ctx, stopTime)
-	defer cancel()
-	res, err := e.cfg.Broker.Submit(call, bytes.Clone(x.Sent))
+	res, err := e.sends(ctx, x)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -218,15 +227,49 @@ func (e *Excluder) submit(ctx context.Context, c takeover.Case, g guest, x parti
 		return err
 	}
 	_, made, err := e.check(c.Attempt, x, res.Attestation, func(vm record.UUID, l codec.NodeLaunch, b codec.GuardBinding) error {
+		call, cancel := e.cfg.Clock.WithTimeout(ctx, shortTime)
+		defer cancel()
 		return e.cfg.Broker.Current(call, vm, l, b)
 	})
 	if err != nil {
+		if !errors.Is(err, codec.ErrGuard) {
+			e.drop(x.Nonce) // it can be what the way did to it, so the broker is asked for it again
+		}
 		return waitClose(g.node(), "exclusion: the attestation is no proof: %w", err)
 	}
 	if made != floor && !participant.FloorRises(floor, made) {
 		return waitClose(g.node(), "%w: it is of revision %d of the guard, and revision %d was accepted before", errNotAbove, made.Guard().Revision, floor.Guard().Revision)
 	}
-	return e.accept(ctx, c, g, x.Nonce, res.Attestation)
+	if err = e.accept(ctx, c, g, x.Nonce, res.Attestation); err == nil {
+		e.drop(x.Nonce)
+	}
+	return err
+}
+
+func (e *Excluder) drop(nonce record.Hash) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.taken, nonce)
+}
+
+// sends gives how the operation of x ended. An attestation is kept until it is accepted. Whoever carries the files slowly brings no word
+// about its guard in the time of a call. Then the recorded stop is asked for, and each try comes that far only without a new submit.
+func (e *Excluder) sends(ctx context.Context, x participant.Exchange) (Result, error) {
+	e.mu.Lock()
+	had := e.taken[x.Nonce]
+	e.mu.Unlock()
+	if had != nil {
+		return Result{Attestation: had}, nil
+	}
+	call, cancel := e.cfg.Clock.WithTimeout(ctx, stopTime)
+	defer cancel()
+	res, err := e.cfg.Broker.Submit(call, bytes.Clone(x.Sent))
+	if err == nil && !res.Unknown && len(res.Attestation) > 0 {
+		e.mu.Lock()
+		e.taken[x.Nonce] = bytes.Clone(res.Attestation)
+		e.mu.Unlock()
+	}
+	return res, err
 }
 
 // question asks whether the broker recorded a stop of g. ErrNotStopped comes through as it is.
@@ -238,10 +281,10 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	call, cancel := e.cfg.Clock.WithTimeout(ctx, shortTime)
 	defer cancel()
 	answer, err := e.cfg.Broker.RecordedStop(call, q)
-	if errors.Is(err, ErrNotSent) {
+	if errors.Is(err, ErrNotSent) || errors.Is(err, ErrStillAsked) {
 		e.mu.Lock()
-		e.unsent[q.Nonce] = q
-		delete(e.next, of{c.Attempt, g.Target})
+		e.open[q.Nonce] = q
+		delete(e.next, of{c.Attempt, g.Target, g.again})
 		e.mu.Unlock()
 	}
 	switch {
@@ -252,15 +295,34 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	case err != nil:
 		return waitClose(g.node(), "exclusion: the broker gave no recorded stop: %w", err)
 	}
-	x := participant.Exchange{Question: true, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)}
+	x := participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)}
 	if _, _, err := e.checkAnswer(x, answer); err != nil {
 		return waitClose(g.node(), "exclusion: the answer is no proof: %w", err)
+	}
+	if err := e.unjoined(g, answer); err != nil {
+		return err
 	}
 	return e.accept(ctx, c, g, q.Nonce, answer)
 }
 
-// ask gives the question to send, which is in the log. It is a new one, with a new nonce, unless the last one surely never
-// left this node and the floor is still the same.
+// unjoined refuses a recorded stop that names another launch of the guest which no join record names. Then a record can be stale:
+// it says that a daemon runs in the launch that ended, and it runs in this one. The question of I5 opens nothing anew and does not ask.
+func (e *Excluder) unjoined(g guest, answer []byte) error {
+	s, err := codec.OpenRecordedStop(answer, e.key)
+	if err != nil || g.again {
+		return err
+	}
+	for _, p := range s.Present {
+		if p.Target.VM == g.VM && p.Target != g.Target && !slices.Contains(g.joined, p.Target) {
+			return takeover.WaitFor("discovery", fmt.Errorf("exclusion: the guest of node %v is in launch %v by now, and no join record names that: start its daemon with the launch that the host handed in, or stop the guest by the broker",
+				g.node(), p.Target.Launch.Launch))
+		}
+	}
+	return nil
+}
+
+// ask gives the question to send, which is in the log. It is a new one, with a new nonce, unless the last one still waits for its
+// answer or surely never left this node, and the floor is still the same.
 func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.StopQuestion, err error) {
 	floor, err := e.floor(ctx, c, g)
 	if err != nil {
@@ -273,13 +335,13 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	n := 0
 	var last record.Hash
 	for _, x := range all {
-		if x.Question && x.Target == g.Target {
+		if x.Question && x.Target == g.Target && x.Again == g.again {
 			n, last = n+1, x.Nonce
 		}
 	}
-	run, err := e.cfg.Orders.Run(ctx, c.Attempt)
+	run, err := e.run(ctx, c, g)
 	if err != nil {
-		return q, waitClose(g.node(), "exclusion: no approved run: %w", err)
+		return q, err
 	}
 	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor}
 	if old, ok := e.again(last); ok {
@@ -293,30 +355,30 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	if q.Nonce, err = e.nonce(); err != nil {
 		return q, err
 	}
-	return q, e.cfg.Asks.StoreSent(ctx, c.Attempt, participant.Exchange{Question: true, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
+	return q, e.cfg.Asks.StoreSent(ctx, c.Attempt, participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
 }
 
-// again takes a question that never left this node, once.
+// again takes a question that is to be sent as it is, once.
 func (e *Excluder) again(nonce record.Hash) (codec.StopQuestion, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	q, ok := e.unsent[nonce]
-	delete(e.unsent, nonce)
+	q, ok := e.open[nonce]
+	delete(e.open, nonce)
 	return q, ok
 }
 
 // pause keeps the questions apart, as each one takes room in the log of the attempt. n were asked before.
 func (e *Excluder) pause(attempt record.UUID, g guest, n int) error {
-	if n >= maxQuestions {
+	if n >= maxQuestions && !g.again { // behind I4 the same attempt goes on with every new command, so there is no other one to ask for it
 		return waitCommand(g.node(), "exclusion: the broker was asked %d times about this launch: a person gives a new command when it can answer", n)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.cfg.Clock.Now()
-	if next := e.next[of{attempt, g.Target}]; now.Before(next) {
+	if next := e.next[of{attempt, g.Target, g.again}]; now.Before(next) {
 		return waitClose(g.node(), "exclusion: the broker had no proof, and is asked again in %v", next.Sub(now).Round(time.Second))
 	}
-	e.next[of{attempt, g.Target}] = now.Add(min(time.Duration(n+1)*firstPause, mostPause))
+	e.next[of{attempt, g.Target, g.again}] = now.Add(min(time.Duration(n+1)*firstPause, mostPause))
 	return nil
 }
 
@@ -366,7 +428,7 @@ func (e *Excluder) floor(ctx context.Context, c takeover.Case, g guest) (codec.F
 }
 
 func floorWait(node record.UUID, err error) error {
-	name := "floor-unknown:"
+	name := takeover.FloorUnknown
 	if errors.Is(err, participant.ErrFloorLost) {
 		name = "floor-lost:"
 	} else if errors.Is(err, participant.ErrFloorConflict) {

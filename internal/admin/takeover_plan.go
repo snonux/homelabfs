@@ -78,6 +78,7 @@ type TakeoverFound struct {
 	Sessions        []PlanSession `json:"sessions"`
 	Pair            *PlanPair     `json:"intended_pair,omitempty"`
 	NamelessEnd     bool          `json:"all_origin_nameless_end"`
+	Retirement      bool          `json:"all_origin_retirement"`
 	Etcd            *PlanEtcd     `json:"etcd,omitempty"`
 	Slots           PlanSlots     `json:"slots"`
 }

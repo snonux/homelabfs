@@ -54,10 +54,17 @@ const (
 	BlockTwoWrites    = "GRANT_WITHOUT_ITS_ACTIVATION"
 	BlockEpoch        = "EPOCH_NOT_ABOVE"
 	BlockAttempt      = "ATTEMPT_LIVE"
+	BlockSucceeded    = "SUCCESSOR_ACTIVE"
+
+	// Beside SUCCESSOR_ACTIVE: why nobody here goes on with that successor.
+	BlockSuccessorOver      = "SUCCESSOR_LAUNCH_OVER"
+	BlockSuccessorElsewhere = "SUCCESSOR_OF_ANOTHER_NODE"
 
 	// Of the controller alone.
 	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
 	BlockNoGate           = "NO_ETCD_GATE"
+	BlockOlderBuild       = "OLDER_BUILD"
+	BlockSecond           = "SECOND_TAKEOVER"
 	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
@@ -69,6 +76,7 @@ const (
 	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
 	BlockAskLog           = "NEEDS_OPERATOR(" + reasonAsksDamaged + ")"
 	BlockOnB              = "COMMAND_ON_B"
+	BlockCannotFence      = "CANNOT_FENCE"
 )
 
 // reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.
@@ -211,6 +219,7 @@ type Stand struct {
 	Detail     string // what was read or said behind a wait, for a person only
 	Dir        string // the damaged directory below the control root, if that is the reason
 	Superseded bool
+	Finished   bool // both nodes serve the successor
 	Over       bool // it goes no further, whatever happens
 	// Node was being asked as the attempt ended, zero if nobody was. Reason is what it said, or what
 	// etcd said right before.
@@ -255,6 +264,8 @@ func (s Stand) String() string {
 // Name is the hold and its reason, as a status has them.
 func (s Stand) Name() string {
 	switch {
+	case s.Finished:
+		return "FINISHED"
 	case s.Superseded:
 		return "SUPERSEDED(" + s.Reason + ")"
 	case s.Hold == transition.Running:
@@ -269,6 +280,9 @@ func (s Stand) Needs() string {
 	if s.Reserved && s.Person {
 		out = strings.TrimSuffix(out, ".") + ". " + NeedsReserved
 	}
+	if s.Over && s.Step == "I4" && !strings.Contains(out, BlockSucceeded) && s.Reason != serveNotBuilt {
+		out = strings.TrimSuffix(out, ".") + ". " + NeedsReadEtcd
+	}
 	if s.Unsure {
 		out = strings.TrimSuffix(out, ".") + ". " + NeedsUnsure
 	}
@@ -279,6 +293,9 @@ func (s Stand) Needs() string {
 // stop, the volume does not go on.
 const NeedsReserved = "The volume serves nothing until a later attempt finishes: a reservation in etcd ends the etcd gate of each node for good (etcd_gate.state)"
 
+// NeedsReadEtcd is said of an attempt that ended while its last transaction could still be made, or was.
+const NeedsReadEtcd = "It was at its last transaction, and etcd may have its successor active: takeover-start reads etcd first, and " + BlockSucceeded + " says so"
+
 // NeedsUnsure is said wherever it is not known who was stopped, whatever else a person has to do.
 const NeedsUnsure = "No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
 
@@ -287,12 +304,24 @@ func (s Stand) needs() string {
 	switch {
 	case !s.Over && (strings.HasPrefix(s.Reason, openAfterC3) || strings.HasPrefix(s.Reason, NewCommand)):
 		return "a person: this attempt waits for good, detail says for whom. See to that launch, then give takeover-start again and name this attempt (--supersede). " + RestartCost
+	case !s.Over && strings.HasPrefix(s.Reason, WaitsForApproval):
+		return "a person: write the approval that controller.approval names, below approval/ in the directory of all_origin_takeover_fence_dir at this node. It lets the fence broker stop exactly that launch of that guest, for this attempt, once. The attempt then goes on by itself. To give it up: takeover-end. " + RestartCost
 	case !s.Over:
 		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
+	case s.Finished:
+		return "nothing: B and C serve the successor authority. The lost node stays out until it is brought back (T14)"
 	case s.Dir != "":
 		return NeedsMoved(s.Dir)
 	case s.Reason == closeNotBuilt:
 		return "nothing more can be done: this version stops here, and the nodes that stopped stay so"
+	case s.Reason == serveNotBuilt:
+		return "nothing more can be done: etcd has the successor authority activated, the old one is history for good, and this version stops here. No node serves. " + RestartCost
+	case s.Reason == reasonNotServed || strings.HasPrefix(s.Reason, launchOver):
+		return "nothing more can be done yet: etcd has the successor active, and a launch that it names is over. Only a takeover of the successor replaces that one, and it is not built (T14). The files are on both nodes; remove nothing. " + RestartCost
+	case s.Step == "I5" || s.Step == "V1":
+		return "a person: etcd has the successor of this attempt active, and it is not served at both nodes yet. See to the reason, then give takeover-start again at this node, against the old authority: the same attempt goes on. " + RestartCost
+	case s.Reason == reasonMaybeActivated:
+		return "a person: this attempt was at its last transaction, and its log does not say what became of it. Give takeover-start again and name the attempt (--supersede): it reads etcd first, and " + BlockSucceeded + " says that the successor is active. " + RestartCost
 	case s.Reason == reasonUnknownAttempt:
 		return "a person: an attempt began at this node, and nothing here says any more how far it came. A later takeover-start has to name the attempt that etcd has, if it has one (--supersede). " + RestartCost
 	case s.Reason == reasonRestarted:
@@ -340,7 +369,10 @@ const (
 
 // complete adds what the asks of this node say, over every attempt that counts.
 func (s Stand) complete(asked []participant.AskedAttempt, counts func(participant.AskFound) bool) Stand {
-	s.Stopped, s.Reserved = nil, false
+	if s.Stopped, s.Reserved = nil, false; s.Finished { // what was stopped serves again
+		s.Person = false
+		return s
+	}
 	for _, a := range asked {
 		if counts(a.Found) {
 			s.Stopped = append(s.Stopped, a.Stops...)

@@ -50,6 +50,7 @@ type Sessions struct {
 	tell   Teller // nil: this node says nothing of itself
 
 	reports Reporter // nil: it makes no reports
+	fences  Fencer   // nil: it keeps nothing for C3
 
 	mu   sync.Mutex
 	said map[record.UUID]*nodeSaid // by the node that asked, which the carrier has checked
@@ -82,6 +83,13 @@ type Teller func(ctx context.Context, asker record.Launch) record.TakeoverFacts
 
 // Tell gives the sessions what they answer a TakeoverQuestion with. Call it before Serve.
 func (s *Sessions) Tell(t Teller) { s.tell = t }
+
+// Fencer answers an ask of kind 56, whose sender the carrier has checked, and fills all but Ask and By. Whether the asker may
+// have it is up to him. It returns once its ctx ends.
+type Fencer func(ctx context.Context, h record.ControlHeader, ask record.FenceAsk) record.FenceSaid
+
+// Fences gives the sessions what they answer a FenceAsk with. Call it before Serve.
+func (s *Sessions) Fences(f Fencer) { s.fences = f }
 
 // session is one that is served.
 type session struct {
@@ -160,6 +168,8 @@ func askedUnder(payload any) (record.UUID, bool) {
 		return p.Ask, true
 	case record.ReportAsk:
 		return p.Ask, true
+	case record.FenceAsk:
+		return p.Ask, true
 	}
 	return record.UUID{}, false
 }
@@ -207,6 +217,8 @@ func (v *session) answer(ctx context.Context, m record.NormalControl, at time.Ti
 		reply, err = v.reply(ctx, m.Header, ask, at)
 	case record.ReportAsk:
 		reply = v.report(ctx, m.Header, ask)
+	case record.FenceAsk:
+		reply = v.fence(ctx, m.Header, ask, at)
 	default:
 		reply, err = v.facts(ctx, id, at)
 	}
@@ -235,6 +247,22 @@ func (v *session) facts(ctx context.Context, ask record.UUID, at time.Time) (any
 	told.Ask = ask
 	return told, nil
 }
+
+// fence passes by the door: no right is needed for it, nothing of a step is touched, and a node needs its peers for its join
+// record before anybody asked for a takeover.
+func (v *session) fence(ctx context.Context, h record.ControlHeader, ask record.FenceAsk, at time.Time) any {
+	out := record.FenceSaid{State: record.FenceNotSaid, Detail: NoFence}
+	if v.fences != nil {
+		ctx, end := context.WithDeadline(ctx, at.Add(v.door.limit-v.door.last()))
+		defer end()
+		out = v.fences(ctx, h, ask)
+	}
+	out.Ask, out.By = ask.Ask, v.Self
+	return out
+}
+
+// NoFence is what a node says that runs without what C3 needs.
+const NoFence = "this node runs without the settings of the fence broker"
 
 // reply asks the door. The asker is the sender in the header. Its time counts from at.
 func (v *session) reply(ctx context.Context, h record.ControlHeader, ask record.StepAsk, at time.Time) (any, error) {

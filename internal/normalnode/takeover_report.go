@@ -45,6 +45,7 @@ type nodeReport struct {
 	authority record.NormalAuthority
 	promise   record.TransitionPromise
 	self      record.Launch
+	asker     record.Launch   // the controller that this answers
 	current   record.UUID     // the journal of this launch
 	lifetimes []record.Launch // every start of this node, this one too
 	lostRAM   bool
@@ -60,6 +61,12 @@ type nodeReport struct {
 	mostReports int64
 	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
 	batch       int   // of frames that go at once, zero is frameBatch
+	settings    viewSettings
+	successors  *SuccessorFiles // nil: noSuccessor says why
+	noSuccessor error
+	server      SuccessorServer // nil: this node has nothing that serves a successor
+	handed      **handedOver    // what the launch keeps of what it gave to server
+	again       *handedOver     // the ask is one of the attempt that server has already
 }
 
 // reportFor holds the preconditions of a report against this node, and keeps every other one away until done.
@@ -101,7 +108,8 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	hash := p.PredecessorAuthority
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
-		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports}
+		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
+		settings: settingsOf(c.roles), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
 	starts, err := cluster.Launches(ctx, n.takeover.root)
 	if err != nil {
 		return nil, err

@@ -32,6 +32,18 @@ type broker struct {
 	asked   int
 	class   uint8 // of its evidence, 0 for an acknowledgement
 	onAsk   func()
+	again   int          // answers to the question of I5
+	says    func() error // in place of the next of them
+}
+
+func (b *broker) Again(context.Context, Case) ([]transition.Evidence, error) {
+	if b.says != nil {
+		if err := b.says(); err != nil {
+			return nil, err
+		}
+	}
+	b.again++
+	return []transition.Evidence{{Class: transition.ClassFence, Digest: record.Hash{33}, Locator: make([]byte, 32)}}, nil
 }
 
 func (b *broker) StoredBytes(context.Context, record.UUID, record.UUID) ([]record.Hash, error) {

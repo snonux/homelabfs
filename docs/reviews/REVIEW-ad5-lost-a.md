@@ -78,12 +78,12 @@ The other side is good news: behind `D5` no origin chooses any more, so the marg
 | Barriers | They answer for a published cut; each write in it is on the disk of its origin. A's own client gets none |
 | Locks | The client path refuses every operation that it does not list, and there is no lock among them |
 | Several slots | Each phase slot has fragment and choice at its origin, by the same rule. See F7 |
-| A restart of the origin, `DECLINE` by the next launch | Right. A `COMMIT` beside it is a contradiction; the seal of A decides if a disk has it |
+| A restart of the origin, `DECLINE` by the next launch | Right. A `e2b8204a8` beside it is a contradiction; the seal of A decides if a disk has it |
 | Checkpoint, trim, retirement | A journal that was trimmed gives no cut, and one without frames no report. A result or checkpoint names the selected slot, so the frontier cannot end below it |
 | Is B's memory complete? | Yes. It begins with the install, is kept by authority for the life of the process, and one that is made twice is lost. It is read behind the stop of the right and the drain. `used` is never set back once an acceptance was sent |
 | Several authorities | B's roles are kept by the hash of the authority, so no word is taken for another one |
 | Is the highest grant the last one? | Yes, with F1. A grant in the middle without a choice is named by the next one and is a contradiction, never *no effect*; a missing one is `unknown-frontier` |
-| Item 2: a grant without a choice does not block | Right in all cases that I tried, with F1. Without F1 it is the way in which a lost `COMMIT` becomes *no effect* |
+| Item 2: a grant without a choice does not block | Right in all cases that I tried, with F1. Without F1 it is the way in which a lost `e2b8204a8` becomes *no effect* |
 
 **C1 to C4.** C1: right, the seal is durable before the first frame. C2: right, counted before anything is written, but F4. C3: enough for writes, but F5. C4: the text is right.
 
@@ -137,7 +137,7 @@ Independent review of 2026-12-30 of the last cures (`05f5b4783`, `c708d3c1e`, `e
 
 `stopped` rests on an answer to `D3` or later that is stored and names this authority. That is right for what this node writes. An answer that was not stored, or one that cannot be read, leaves the margin in place, which is the safe side. But A still runs at `D5`, and `CatchUp.ingest` takes its frames also at a stopped node. A volume with exactly 4,096 slots at `D5` can have one more by `S2`. By reading; I did not measure how many grants A can have open. **Cure:** keep a small margin for A's open grants, and correct the comment at `limits`.
 
-**Cured 2026-12-30:** H2, the report sorts the journals of its disk; H1, the plan takes the journals from the disk and not from the round. H3 stays open, due with T11.
+**Cured 2026-12-30:** H2, the report sorts the journals of its disk; H1, the plan takes the journals from the disk and not from the round. H3 with T11: a stopped node leaves 64 slots and 8 MiB of the margin, and so do both together (`record.ReportWorkUnderWay`).
 
 ## The questions
 
@@ -187,3 +187,73 @@ The checkpoint of a second authority keeps the claims of the first (`Range.Autho
 `internal/origintxn` of PR 70 (it came without a conflict); the rest of the branch; FreeBSD (only `go vet`); real daemons and VMs; `TestTakeoverFactsAtThreeDaemons` and the other author's tests, but for those named here. My tests and those of H1 and H2 ran plain and with `-race`; no race was found.
 
 **Cured 2026-12-30:** J1 as above, J3. J2 stays open: it is older than this branch, and only a cluster without retirement has it.
+
+# The look that goes on
+
+Independent review of 2026-12-30 of `46a44b917`, `e69d92353`, `119aa0d90`, `5cb4bdc24`, `2b6b7164e` and `c9ef136d7`: [a look goes on](../spec/Takeover/15-the-status-of-a-takeover.md#a-look-goes-on), and the margin for what A has under way. No product code was changed. Tests: `review_ad5_kept_test.go` in `internal/normalnode`, `internal/journal/segment` and `internal/daemoncli`; the one with `K1` in its name is red until that is cured.
+
+**Verdict: PASS with conditions. Nothing has to be cured before the merge,** as no daemon goes behind `D5`. K1 is due before one does. I found no way in which a remembered fact is false while the files of an open journal are what they were.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| K1 | An open journal or copy that lost its end on the disk counts as whole for up to an hour, also at `D5` | medium (the volume can stay closed) | before `Config.Close` is set in a daemon |
+| K2 | "One slot more than they know, at the very most 64" holds only if the copies of A's stream are up to date. Nothing makes A wait for them | low | text now; the rest before volumes near the limit |
+| K3 | A stopped node leaves no room for a start: one restart between `D5` and `S1` at exactly 2,945 is too many | low | with K1 |
+| K4 | "Some 4 ms for each frame" is wrong for a node that opened nothing: it has half of that | text | any time |
+
+## K1: a disk that is set back under a daemon that runs
+
+An open source keeps its end in RAM. Before, each look read from there, and found the first missing file at once. Now it reads only what is new, and if nothing is new it opens no file of that stream. So the plan and `D5` say that all is there, and `S1` behind `C1` reads everything and is UNKNOWN: both nodes are closed, and a person has to look. `TestReviewKeptK1AnOpenJournalThatLostItsEnd` takes the last two frames of A's copy away: a look that begins anew sees it, the one that goes on does not.
+
+The spec accepts that a frame *rots* behind the read. This is another case: many frames go at once, by one command (`zfs rollback` works on a mounted dataset), and just when somebody repairs things because A is gone. `replica-lost-v3` does not help, as only a start or a receiver writes it. A node that opened nothing is better off: each look lists the directory.
+
+**Cure:** each look reads the last frame of every open stream again (`LastFrame`), whatever is kept. If it is not there, nothing of that stream counts. That is one read for each stream, and a disk that is set back always loses the end. A listing as in `OriginLooks` would find a hole in the middle too; it costs a `stat` for each frame.
+
+**Cured 2026-12-30,** `e2b8204a8`, a little differently: each look reads the highest frame that is *kept*, not the last one of the journal. A source that goes on behind its lost end has a last frame again, so `LastFrame` would pass, and what is kept would hide the hole (`TestALookFindsADiskThatWasSetBack`, red with the cure above). Why one frame is enough for a rollback, and what it does not find: [part 15](../spec/Takeover/15-the-status-of-a-takeover.md#a-disk-that-was-set-back). A journal that nobody opened is listed in each look and needs no read.
+
+## K2: how far A can be ahead
+
+The closure has one slot at a time, so "one slot behind the last certificate" is right for grants. But what B and C *have* of it is another matter. A gives up claims and memory over the copies on **its own** disk (`client_release.go`, `client_retire.go`), and no grant waits for a copy of A's stream. In `TestReviewKeptK2ACanBeFarAheadOfTheCopies` A makes 300 slots while nobody has one frame of its stream, so the 64 claims are no bound. If the copies are behind, as at two nodes that are low on space, the rest comes in between `D5` and `S2`.
+
+What it means in numbers: A's stream has about 11 KiB of work for each small write, so 8 MiB are some 750 slots of delay, and that is a lot. The slots of writes by B and C stand in their own journals, so they are known; only those of A's own clients are not. The largest frame is no danger: with the takeover key a view has 64 KiB for all claims together (`all_origin_nfs_lab_large` is excluded), far below 8 MiB. There is one volume, and A's only is the one stream that still grows. So it takes a volume within 8 MiB of the limit *and* copies that are that far behind.
+
+**Cure:** say so in the comments at `slotsUnderWay` and `ReportWorkUnderWay` and in part 13. Later: a stopped node takes no more copies of A than the report has room for. For the takeover that is the same as a power cut at A a moment earlier.
+
+**Cured 2026-12-30 as text,** `e2b8204a8`: both comments and [part 13](../spec/Takeover/13-building-the-messages.md#how-far-the-copies-of-a-can-be-behind). The margin stays 8 MiB and `D5` does not read the lag, with the numbers there. **Open:** the bound at a stopped node, before the key is set on a volume that can come within 8 MiB of the limit.
+
+## K3: starts
+
+`mostStarts` gives a stopped node all 2,945. Its reason, that the authority may be closed already, is right for a later attempt, not for `D5` of the first one. If C is started again between `D5` and its report, the report has one record too many, and so has every later one. **Cure:** leave a few, as with the slots; 8 are enough.
+
+**Cured 2026-12-30,** `e2b8204a8`: a stopped node leaves 8, so 2,937 at `D5`. One whose own promise closed the authority leaves none, as the reason of `mostStarts` is right there. `TestReviewT8bF4ThePlanTakesMoreStartsThanS2`, `TestAStoppedNodeIsNotClosed`, `TestOwnFactsBehindAPromise`.
+
+## K4: the hour
+
+At a node that opened no journal each frame is read once to verify and once for its facts, and both have to fit in the hour from the first look on. That leaves 2 ms for each at 260,000 frames, not 4. And its hour ends for the whole stream at once, not for the oldest 1,024 frames. It is safe: the attempt waits.
+
+**Cured 2026-12-30 as text,** `e2b8204a8`: at `keptFor` and in part 15. The first question below too: the comment names the trim.
+
+## The questions
+
+- **The same source object with other content.** Only `Reopen` behind a trim changes one in its place: it moves the first frame up, wants the same end, and `within` drops what is below. So the sentence "an open source only ever gets frames at its end" should name the trim. A copy that is set aside, mended or resynced is loaded as a new object. A weak pointer never equals that of a later object at the same address.
+- **A trim during a look.** The frame is gone and the stream is unknown in this look, as before; the next one begins at the new first frame.
+- **The same file identity.** Name, size, device and inode are compared, no time. No product code writes into a frame file or replaces one: all are made with `O_EXCL` or moved. So only a hand or the disk can do it, which is the case of rot. 400 random histories (regrown to the same end with other bytes, valid frames of the same size, cut ends, a missing seal) say the same as a look anew, errors too (`TestReviewLooksBesideAnyChange`).
+- **An install or a round during a look.** The number of installs and the source both change; at a still node the whole look is thrown away. The writes of a takeover step into journals or copies are no round, but they make new files, so the directory is another one.
+- **Two authorities in turn** drop each other's facts. That costs time and gives no false fact.
+- **A look that hung.** No other begins before it returned, so nobody reads the facts beside it. What it learned stays and is true.
+- **The age** goes by the monotonic clock, so a step of the wall clock changes nothing. It counts from the begin of the oldest look, also over joined spans and many short looks. It is checked at the begin of a look, so a fact can be older by the time of that look and by the way to `C1`, some 15 s.
+- **Only a part resumed.** Slots, work and starts that wrote never exceed those of a whole look, never go down, and a part is never "all" (`TestReviewKeptAPartIsNeverAYes`).
+- **Memory.** 2,097,152 frames, eight times what a takeover takes, keep 0.8 MiB, and to take them all in took 1.6 s.
+- **Text.** The reason of a wait has 114 bytes and the number, so 14 digits fit into the 128. `planText` and the message cut the rest.
+- **`MISSING(all_origin_retirement)` behind an attempt that closed nodes.** It cannot hold one back that could end well. The value is of the configuration, not of an install, so a held node has it too. B cannot be started again at all, C does not start with the takeover key and without retirement, and without the ledger `L1` ends as `no-view` anyway.
+- **The lock in `heldNode`.** Right: every change of `auth` while a node runs goes through `change`, and what is left reads.
+
+## all_origin_client_io
+
+**The configuration makes it certain; no block is needed.** `all_origin_takeover` needs `all_origin_retirement`, that needs `all_origin_checkpoints`, and that needs `all_origin_client_io`; `checkW1Keys` refuses every other set before the daemon starts. `TestReviewNoTakeoverWithoutClientIO` tries all 128 sets of seven keys around it. Part 19 should say that in place of *without them the attempt ends with `no-view`*, which sounds as if it could happen. If somebody wants a guard for what else builds a node, as with retirement, it belongs beside that one in `nodeBlocks`, and asks whether the node's baseline is an `AuthorityCommitted`.
+
+**Cured 2026-12-30 as text,** `e2b8204a8`: part 19 says that the configuration makes it certain.
+
+## Not checked
+
+FreeBSD and ZFS, but for `go vet`: that `zfs rollback` leaves a daemon running is from its manual, not from a run. Real daemons; the delay of the copies in a real cluster; the author's tests, but for four that ran with mine; the checkpoint, which each look still verifies from its beginning (since `72683205d` and `e2b8204a8` it goes on too; not reviewed). My tests ran plain and with `-race`: no race, and only K1 is red.

@@ -55,6 +55,7 @@ type planFacts struct {
 	barred    error
 	snapshots bool   // this node has the snapshot barrier's gate
 	nameless  bool   // the key all_origin_nameless_end here
+	retires   bool   // the key all_origin_retirement here, which brings the permanent ledger
 	registry  uint64 // the revision of this node's registry
 	sessions  []admin.PlanSession
 	peers     map[record.UUID]record.Launch // those of sessions
@@ -99,7 +100,7 @@ func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts 
 		f.authority, f.hash, f.known = n.triedAuthority()
 	}
 	if r := n.repl.roles; r != nil {
-		f.nameless = r.cfg.NamelessEnd
+		f.nameless, f.retires = r.cfg.NamelessEnd, r.cfg.Limits.Ledger > 0
 	}
 	f.snapshots = n.repl.snapshot != nil
 	f.sessions, f.peers = n.repl.planSessions()
@@ -168,7 +169,7 @@ func (f planFacts) plan(now time.Time) admin.TakeoverPlan {
 }
 
 func (f planFacts) found() admin.TakeoverFound {
-	out := admin.TakeoverFound{Node: f.self.Node.String(), Launch: f.self.Incarnation.String(), Role: "none", Installed: f.installed, Sessions: f.sessions, NamelessEnd: f.nameless}
+	out := admin.TakeoverFound{Node: f.self.Node.String(), Launch: f.self.Incarnation.String(), Role: "none", Installed: f.installed, Sessions: f.sessions, NamelessEnd: f.nameless, Retirement: f.retires}
 	if out.Sessions == nil {
 		out.Sessions = []admin.PlanSession{}
 	}

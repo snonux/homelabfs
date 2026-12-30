@@ -353,7 +353,7 @@ func TestHeldNodeNamesItsFrames(t *testing.T) {
 			disk := newSyncDisk(t)
 			h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 			if name == "A" {
-				h.auth.Sequencer = record.Launch{Node: id(2), Incarnation: id(30)}
+				h.change(func(a *record.NormalAuthority) { a.Sequencer = record.Launch{Node: id(2), Incarnation: id(30)} })
 				raw, err := record.EncodeNormalAuthority(h.auth)
 				if err != nil {
 					t.Fatal(err)

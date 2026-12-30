@@ -1,8 +1,6 @@
 package selection
 
 import (
-	"slices"
-
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -51,6 +49,7 @@ func (s *state) checkDisks() {
 		s.disks[d.Node] = d
 		s.selected = max(s.selected, d.Selected)
 	}
+	s.endsOfDisks()
 	s.absence = len(s.in.Admitted) > 0
 	for _, n := range s.in.Admitted {
 		d, read := s.disks[n]
@@ -81,6 +80,18 @@ func (s *state) checkDisks() {
 	}
 }
 
+// endsOfDisks finds the end of each journal in the disk of its own node.
+func (s *state) endsOfDisks() {
+	s.ends = map[record.OriginStream]End{}
+	for node, d := range s.disks {
+		for _, e := range d.Ends {
+			if _, twice := s.ends[e.Stream]; !twice && e.Stream.Origin == node {
+				s.ends[e.Stream] = e
+			}
+		}
+	}
+}
+
 // replaced reports whether node has an accepted equivalent and no report.
 func (s *state) replaced(node record.UUID) bool {
 	found := false
@@ -103,10 +114,7 @@ func (s *state) checkStatement(st Statement) {
 	if !read {
 		return
 	}
-	var end End
-	if i := slices.IndexFunc(d.Ends, func(e End) bool { return e.Stream == st.Stream }); i >= 0 {
-		end = d.Ends[i]
-	}
+	end := s.ends[st.Stream]
 	origin := record.Launch{Node: d.Node}
 	if st.Through > end.Through {
 		reason := ReasonContradiction

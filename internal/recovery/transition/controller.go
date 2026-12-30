@@ -272,7 +272,7 @@ func (c *Controller) request(st Step, instance *record.UUID) Request {
 	return r
 }
 
-// participants returns the sorted, distinct, valid instances of a step.
+// participants returns the distinct, valid instances of a step, sorted unless the action has an order for them.
 func (c *Controller) participants(ctx context.Context, st Step) ([]record.UUID, error) {
 	parts, err := c.action(st.Phase()).Participants(ctx, c.request(st, nil))
 	if err != nil {
@@ -281,6 +281,12 @@ func (c *Controller) participants(ctx context.Context, st Step) ([]record.UUID, 
 	out := slices.Clone(parts)
 	slices.SortFunc(out, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 	out = slices.Compact(out)
+	if o, ok := c.action(st.Phase()).(Orderer); ok && o.InOrder(st) {
+		if len(out) != len(parts) {
+			return nil, fmt.Errorf("transition: %s: a participant twice", st.ID)
+		}
+		out = slices.Clone(parts)
+	}
 	if slices.Contains(out, record.UUID{}) {
 		return nil, fmt.Errorf("transition: %s: invalid participant", st.ID)
 	}

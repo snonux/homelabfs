@@ -23,7 +23,7 @@ func staged(t *testing.T) *history {
 
 func decide(t *testing.T, a Attempt, reports []Report) selection.Decision {
 	t.Helper()
-	d, err := Decide(a, reports)
+	d, err := decides(t, a, reports)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -88,7 +88,7 @@ func TestSeveralLaunchesInOneJournal(t *testing.T) {
 		h := newHistory(t, seed)
 		own += h.runWithReturns()
 		h.crash()
-		d, err := Decide(h.attempt(), h.reports())
+		d, err := decides(t, h.attempt(), h.reports())
 		if err != nil || !d.Ready() {
 			t.Fatalf("seed %d: %v %+v", seed, err, d.Blocks)
 		}
@@ -109,7 +109,8 @@ func TestSeveralLaunchesInOneJournal(t *testing.T) {
 		w.accepted = slices.ContainsFunc(h.writes, func(x *write) bool { return x.origin == nA })
 		h.nodes[nA] = node{}
 		h.judge()
-		if d, err = Decide(w.without()); err != nil || !d.Ready() && !w.accepted {
+		a, reports := w.without()
+		if d, err = decides(t, a, reports); err != nil || !d.Ready() && !w.accepted {
 			t.Fatalf("seed %d, without A: %v %+v", seed, err, d.Blocks)
 		}
 		if why := h.lost(d); why != "" {

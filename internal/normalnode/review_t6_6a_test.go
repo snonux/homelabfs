@@ -121,7 +121,7 @@ func TestReviewT66aTwoAnswers(t *testing.T) {
 	reviewDo(t, os.WriteFile(filepath.Join(other, "s00020.hfsntpa"), raw[:len(raw)-1], 0o600))
 	h.cfg.Replication.Takeover = nil
 	h.without(participant.ErrGatesStopped)
-	h.auth.Closure = id(112)
+	h.change(func(a *record.NormalAuthority) { a.Closure = id(112) })
 	next, err := record.EncodeNormalAuthority(h.auth)
 	reviewDo(t, err)
 	reviewDo(t, os.WriteFile(h.cfg.Replication.AuthorityFile, next, 0o600))

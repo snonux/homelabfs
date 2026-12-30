@@ -74,6 +74,10 @@ func (n *Node) beforeInstall(ctx context.Context, a record.NormalAuthority) (don
 			giveUp(by)
 			return nil, err
 		}
+		if err := t.fence.mayHaveRights(by); err != nil {
+			giveUp(by)
+			return nil, err
+		}
 		if n.promises.Closed(a) != nil {
 			giveUp(by)
 			by = record.Hash{}

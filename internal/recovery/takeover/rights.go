@@ -255,3 +255,7 @@ func (r *Rights) GetAttempt(ctx context.Context, attempt record.UUID) (coord.Att
 func (r *Rights) Reserve(ctx context.Context, q coord.ReserveRequest) (coord.AttemptRecord, error) {
 	return with(r, func(c RightsClient) (coord.AttemptRecord, error) { return c.Reserve(ctx, q) })
 }
+
+func (r *Rights) Activate(ctx context.Context, q coord.ActivateRequest) (coord.ActivatedClosure, error) {
+	return with(r, func(c RightsClient) (coord.ActivatedClosure, error) { return c.Activate(ctx, q) })
+}
