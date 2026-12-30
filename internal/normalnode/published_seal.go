@@ -157,7 +157,7 @@ func (c *closure) retainedReport(h *recovery.SerialHistory, r *recovery.Report, 
 		_, before := h.Before[ref]
 		return own || before
 	}
-	if stated, ok := c.stated.last(r.Stream); ok && stated.Sequence <= p.VerifiedThrough {
+	if stated, ok := c.stated.last(r.Stream); ok && stated.Sequence <= p.VerifiedThrough && stated.Sequence > p.Floor.At() {
 		if !held(stated) { // a longer prefix alone is not enough (T2)
 			return false
 		}

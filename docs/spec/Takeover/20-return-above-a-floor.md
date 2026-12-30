@@ -50,8 +50,8 @@ origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back
    - A's own copy of C's stream does not end behind `VerifiedThrough`, and its last frame is one
      that C has. C may have sent a frame to the copy whose `DURABLE` A never saw. Were it
      missing on C's disk, C's next launch would write another one in its place;
-   - what C once called durable (`statedDurable`) is at or above the floor, since the result of
-     `K` was, and so it is compared as before;
+   - what C once called durable (`statedDurable`) is compared as before if it lies above the floor. At or
+     below it `Prefix` covers it: a return can have ended `K` itself, and then no `DURABLE` named its frames;
    - a dropped sync is kept in memory as before. It goes below a floor like any other frame.
 6. **The graph.** The dependency check of part 2 runs over the frames above the floor. A
    reference that is at or below it, in one of the two streams, and whose frame is not at hand ends the graph there. Every rule that needs a
@@ -78,5 +78,8 @@ origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back
      later looks of the same return compare the metadata of the files below the floor and read those above.
    - A step of the return interrupts a retention or checkpoint pass that has A's authority lease. A refusal would be
      final for C, and waiting for the pass can take longer than the step may.
+   - Between A's latch and the end of the return A's receiver writes no checkpoint frame into A's stream: the seal must
+     stay its last frame until it is installed.
+   - A report above the floor can list fragments below it, of an older floor. Their slots are published.
    - A checkpoint may take a slot that the successor staged and declined, if it has A's seal: made by the sequencer of the cut,
      of its authority, in A's stream between grant and selection, with the grant unresolved, for exactly that launch.

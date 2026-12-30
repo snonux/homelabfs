@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -22,12 +23,12 @@ func withLabGoesOn(c *Config) {
 	c.AllOriginRetention = true
 }
 
-// goesOnLab is cutLab with both: C comes back, and A forgets what its checkpoints prove.
+// goesOnLab is fullLab with both: C comes back, and A forgets what its checkpoints prove.
 func goesOnLab(t *testing.T, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
 	t.Helper()
 	checkpoints := labRetireOptions().checkpoints
-	x, m, o, c := cutLabFor(t, func(o *serveOptions) { o.checkpoints = checkpoints }, append([]func(*Config){withLabGoesOn}, more...)...)
-	o.checkpoints = checkpoints
+	x, m, o, c := cutLabFor(t, func(o *serveOptions) { o.checkpoints, o.timeout = checkpoints, defaultServeOptions.timeout }, append([]func(*Config){withLabGoesOn}, more...)...)
+	o.checkpoints, o.timeout, x.limit = checkpoints, defaultServeOptions.timeout, 2*time.Minute
 	return x, m, o, c
 }
 

@@ -248,6 +248,7 @@ func (p *checkpointer) passed(err error, returns int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err != nil && (returns != p.returns || errors.Is(err, errReturning)) {
+		p.pressed = 0                 // a full view asks for the next one at once
 		if p.obs.Err == errPassLate { // of this pass, which has ended
 			p.obs.Err = nil
 		}
@@ -266,7 +267,8 @@ func (p *checkpointer) cameBack() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.returns++
-	if p.obs.Since.IsZero() { // else a pass that hangs may have been reported
+	p.pressed = 0
+	if p.obs.Err != errPassLate || p.obs.Since.IsZero() { // else one hangs, and that goes on
 		p.obs.Err = nil
 	}
 }

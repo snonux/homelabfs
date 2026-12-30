@@ -89,7 +89,13 @@ func (x *labMounts) reviewBackServes(round int, file []byte, want []byte) {
 // of the program, not the 4 s of the other tests.
 func largeLab(t *testing.T) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
 	t.Helper()
-	x, m, o, c := cutLabWith(t, defaultServeOptions.timeout, withLabLarge)
+	return fullLab(t, withLabLarge)
+}
+
+// fullLab is the same for a test that fills the smaller volume before C returns.
+func fullLab(t *testing.T, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
+	t.Helper()
+	x, m, o, c := cutLabWith(t, defaultServeOptions.timeout, more...)
 	x.limit = 2 * time.Minute
 	return x, m, o, c
 }

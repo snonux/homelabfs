@@ -219,6 +219,8 @@ three and on all nodes, or none. The rules are in [Takeover part 20](../spec/Tak
   one minute for the second. That is about 75 µs for each frame on a memory disk (measured 2026-12-30), and a synced change
   has four frames. The most that the volume can take, about 75,000 frames, is then 6 s; a disk that needs over
   0.8 ms for each would be too slow for a journal of that length, and C stays out for good.
+- **The keys** have to be the same on all nodes. `authority-first` checks it once. A C whose keys were changed later
+  refuses A's floor only after its start has counted.
 - **Not** with a takeover, and not after a stop of A or B.
 
 Tests: `TestLabRestartGoesOn*` with real daemons, `TestLabRestartGoesOnThreeVMs` with power cuts in VMs, `TestReturnAboveAFloor` with every message of a write.

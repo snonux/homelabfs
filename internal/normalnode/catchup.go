@@ -130,11 +130,13 @@ type catchUpRound struct {
 	// checkpoints read. For everything else they are among the unknown ones.
 	torn     []delivery.Held
 	receiver *receiver.Receiver // nil on a node outside R(v)
-	delivery *asyncDelivery
-	trims    *retentionGC    // nil without a lease holder, or when refused
-	refused  error           // why this round has no trims
-	replicas []record.Launch // as delivery has them
-	resync   *resyncRun      // the latest one, or nil (resync_run.go)
+	// returning: node A told a returning node its floor, and the return is not complete.
+	returning func() bool
+	delivery  *asyncDelivery
+	trims     *retentionGC    // nil without a lease holder, or when refused
+	refused   error           // why this round has no trims
+	replicas  []record.Launch // as delivery has them
+	resync    *resyncRun      // the latest one, or nil (resync_run.go)
 }
 
 // StartCatchUp starts the service on a node whose roles write to
@@ -397,6 +399,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 // only. The copy goes on from what it has, and gets the frames again when the
 // creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
+	r.returning = func() bool { return c.repl.excluded.Load() != nil }
 	cuts, unread := c.cutsAtOpen(ctx, a)
 	if err := ctx.Err(); err != nil { // a stop is no doubt about the disk
 		return err
@@ -550,6 +553,9 @@ func (r *catchUpRound) flush(ctx context.Context) error {
 		return r.own.Exclusive(ctx, func() error {
 			if err := r.own.Err(); err != nil {
 				return err
+			}
+			if r.returning() {
+				return receiver.ErrNotPermitted // A's seal stays the last frame until it is installed
 			}
 			return turn()
 		})

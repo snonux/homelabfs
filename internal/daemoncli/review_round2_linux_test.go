@@ -84,10 +84,11 @@ func TestReview2AGivesUpWithoutSayingBack(t *testing.T) {
 	x.await("A's word", func() bool { return strings.Contains(x.logs[0].String(), "node C is gone") })
 	looks := 0
 	d := orderedConnection(t, m, coord.Daemon)
-	r := &slowReader{Client: d, delay: 5 * time.Second, when: func() bool { looks++; return looks > 1 }}
+	r := &slowReader{Client: d, delay: 10 * o.timeout, when: func() bool { looks++; return looks > 1 }}
 	o.grants, o.activations, o.restart = d, r, true
 	o.replicaBoot = func() string { return strings.Repeat("0", 31) + "8" }
 	x.startOne(2, o)
+	// The stop waits for that look, longer than A waits for the return. In a real stop C is gone at once.
 	x.await("C between A's answer and its report", r.slept.Load)
 	x.stopOne(2)
 	x.limit = 8 * o.timeout
