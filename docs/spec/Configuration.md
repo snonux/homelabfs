@@ -131,6 +131,7 @@ are further keys allowed only with `all_origin:true` and read only by
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
 - `all_origin_admin_recovery_dir` (absolute path, needs the policy): [the recovery entrance](../Security.md#the-recovery-administrators-entrance).
+- `all_origin_replication_interface` (name): [replication goes by this interface or not at all](../Security.md#the-interface-of-the-replication).
 - `all_origin_security_log` (bool): logs [what the node refused](../Security.md#security-events-em22).
 - `all_origin_placement` (bool): the placement request counters and the
   exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
@@ -224,8 +225,7 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint only an authority that [says the setting](Takeover/19-the-successor.md#the-setting-in-the-authority) notices a change: A is not installed then. Older software refuses the checkpoints (version 4).
 - `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells the digest of this node's own replica ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
-- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume at this node for good: set the key only on a volume that may be lost, and read [its rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover) first.**
-- `all_origin_etcd_gate` (bool, needs `all_origin_takeover` with both controller files; on every node or on none): **the volume serves only while etcd runs** ([what it does](Takeover/13-building-the-messages.md#the-key-all_origin_etcd_gate)).
+- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume at this node for good: set the key only on a volume that may be lost, and read [its rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover) first.** `all_origin_etcd_gate` (bool, needs `all_origin_takeover` with both controller files; on every node or on none): **the volume serves only while etcd runs** ([what it does](Takeover/13-building-the-messages.md#the-key-all_origin_etcd_gate)).
 
 ### What a full disk does
 

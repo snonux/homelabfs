@@ -319,7 +319,9 @@ func loadTLS(config EtcdConfig) (*tls.Config, error) {
 func keyPrefix(cluster fsapi.UUID) string { return "/homelabfs/v1/clusters/" + cluster.String() + "/" }
 
 func etcdError(err error) error {
-	if errors.Is(err, rpctypes.ErrPermissionDenied) || errors.Is(err, rpctypes.ErrAuthFailed) {
+	// A watch that etcd refuses at its beginning has only the text of the denial.
+	denied := errors.Is(err, rpctypes.ErrPermissionDenied) || err.Error() == rpctypes.ErrGRPCPermissionDenied.Error()
+	if denied || errors.Is(err, rpctypes.ErrAuthFailed) {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	}
 	if errors.Is(err, context.Canceled) {

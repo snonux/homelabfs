@@ -165,7 +165,7 @@ func (g Guest) daemonConfig(part string) daemoncli.Config {
 		AllOrigin: true, AllOriginAuthority: g.authority(part), AllOriginCluster: g.conf("cluster.json"), AllOriginPort: g.Port,
 		AllOriginPromises: true, AllOriginPromiseGeneration: g.Recovery, AllOriginEtcdEndpoints: g.etcdEndpoints(),
 		AllOriginEtcdCA: g.conf("ca.crt"), AllOriginEtcdCert: g.conf("daemon.crt"), AllOriginEtcdKey: g.conf("daemon.key"),
-		AllOriginAdmin: true, AllOriginRetention: true, AllOriginSecurityLog: g.SecurityLog}
+		AllOriginAdmin: true, AllOriginRetention: true, AllOriginSecurityLog: g.SecurityLog, AllOriginReplicationInterface: g.Interface}
 }
 
 // certAuthority signs the run's certificates. Its key is never written.

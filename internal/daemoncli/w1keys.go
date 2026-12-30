@@ -53,7 +53,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginAdminRecoveryDir != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginSecurityLog || c.AllOriginTakeover ||
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginReplicationInterface != "" || c.AllOriginSecurityLog || c.AllOriginTakeover ||
 		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate
 }
 
@@ -65,6 +65,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	switch {
 	case c.AllOriginTransition && (!c.AllOriginAdmin || !c.AllOriginReadiness):
 		return fmt.Errorf("all_origin_transition requires all_origin_admin and all_origin_readiness")
+	case !validInterface(c.AllOriginReplicationInterface):
+		return fmt.Errorf("all_origin_replication_interface %q is no name of an interface", c.AllOriginReplicationInterface)
 	case c.AllOriginAcceptLoss && !c.AllOriginAdmin:
 		return fmt.Errorf("all_origin_accept_loss requires all_origin_admin")
 	case c.AllOriginAdminPolicy != "" && !c.AllOriginAdmin:
