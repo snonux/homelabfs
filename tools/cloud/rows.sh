@@ -5,7 +5,7 @@
 #   EtcdAndLinks LostHistory PartnerDies SlowReplica   8 to 15 minutes each
 #   ResyncInterrupted                                  16 minutes, with the mounts of the Rocky VM r0 as well
 #   LaggingSuccessor PausedOwner                       40 to 45 minutes each, with a whole takeover
-#   OldOwnerReturns                                    with two takeovers
+#   OldOwnerReturns                                    70 minutes, with two takeovers
 #   PartnerRestarts AllRestart TakeoverRace            with a whole takeover each, two of them as a cold start
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
