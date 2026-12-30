@@ -74,7 +74,7 @@ func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.
 			reply, err = c.replayTip(ctx, h, s)
 			return err
 		}
-		if mode == sealPublished && (len(s.Reports) != 1 || !c.publishedEvidence(&h, &s.Reports[0], x)) {
+		if mode == sealPublished && (len(s.Reports) != 1 || !c.copiedEvidence(ctx, &h, &s.Reports[0], x)) {
 			reply = wait
 			return nil
 		}
@@ -83,7 +83,7 @@ func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.
 			reply = recovery.Sealed{Hold: decision.Hold, Reason: decision.Reason}
 			return nil
 		}
-		if mode == sealPublished && !onlyPublished(decision, h.Partner, x.unfinished) || !c.retainedHistory(h, s) {
+		if mode == sealPublished && !onlyPublished(decision, h, x.unfinished) || !c.retainedHistory(h, s) {
 			reply = recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-retention"}
 			return nil
 		}
@@ -108,7 +108,12 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, err
 	}
 	next := c.serial.Next()
-	if x.emptyOnly && next != 1 || next == 0 || next > 4097 || len(j.Anchors()) != 0 {
+	base, given := c.floor.given()
+	var own uint64
+	if base != nil {
+		own = base.Own
+	}
+	if x.emptyOnly && next != 1 || !given || next <= own || next-own > 4097 || len(j.Anchors()) != 0 {
 		return empty, ErrNotReady
 	}
 	issued, err := c.issued.Flush(ctx)
@@ -116,7 +121,7 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, err
 	}
 	front := &recovery.SerialFrontiers{Next: next, Issued: issued, Published: c.view.Frontiers().Visible}
-	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, Settled: x.unfinished, Frontiers: front,
+	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, Settled: x.unfinished, Frontiers: front, Base: base, Copies: c.copies != nil,
 		Assertions: slices.Concat(x.assertions, c.stated.assertions())}
 	cursor, err := j.Cursor(ctx, nil)
 	if err != nil {
@@ -128,7 +133,13 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		if err != nil {
 			return empty, err
 		}
-		if ref.Sequence != n || len(raw) > room {
+		if ref.Sequence != n {
+			return empty, ErrNotReady
+		}
+		if n <= own {
+			continue
+		}
+		if len(raw) > room {
 			return empty, ErrNotReady
 		}
 		h.Frames = append(h.Frames, recovery.Frame{Raw: raw, Ref: ref})
@@ -178,6 +189,9 @@ func (c *closure) neverSaved(h recovery.SerialHistory, s recovery.Submission, re
 func (c *closure) retainedHistory(h recovery.SerialHistory, s recovery.Submission) bool {
 	seen := make(map[record.NormalRef]bool)
 	for _, f := range h.Frames {
+		if h.Copies && f.Ref.Kind == record.NormalFrontierKind {
+			continue // of A's receiver, and of no slot
+		}
 		held, ok := c.frames.Frame(f.Ref)
 		if !ok {
 			held, ok = c.returns.seal(f.Ref)
@@ -206,11 +220,17 @@ func (c *closure) retainedHistory(h recovery.SerialHistory, s recovery.Submissio
 		}
 	}
 	for _, ref := range c.frames.Refs() {
-		if !seen[ref] && !c.neverSaved(h, s, ref) {
+		if !seen[ref] && !belowBase(h, ref) && !c.neverSaved(h, s, ref) {
 			return false
 		}
 	}
 	return true
+}
+
+// belowBase reports whether ref lies below the history: the digest of the floor decides there.
+func belowBase(h recovery.SerialHistory, ref record.NormalRef) bool {
+	b := h.Base
+	return b != nil && (ref.Stream == h.Stream && ref.Sequence <= b.Own || ref.Stream == b.Floor.Last.Stream && ref.Sequence <= b.Floor.Through)
 }
 
 func (c *closure) writeFirstSeal(ctx context.Context, j *SharedJournal, h recovery.SerialHistory, d recovery.Reconciliation, at record.Time) (recovery.Sealed, error) {

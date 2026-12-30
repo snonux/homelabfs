@@ -51,7 +51,7 @@ func BuildReports(s Scan, in ReportInput) ([]Report, error) {
 	last := s.Inspection.Last
 	for i, old := range olds {
 		p := record.LifetimeReport{Authority: in.Authority, Old: old, Successor: in.Successor, Attempt: in.Attempt,
-			VerifiedThrough: s.next() - 1 + uint64(i), Last: last, Exclusion: in.Exclusion}
+			VerifiedThrough: s.next() - 1 + uint64(i), Last: last, Exclusion: in.Exclusion, Floor: s.Floor}
 		if i == 0 {
 			p.Torn = s.Inspection.Torn
 		}

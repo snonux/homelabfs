@@ -52,6 +52,12 @@ func (c *closure) publishedEvidence(h *recovery.SerialHistory, r *recovery.Repor
 	return c.retainedReport(h, r, x)
 }
 
+// copiedEvidence is publishedEvidence, and that A's own copy of the stream, if there is one,
+// has nothing that C lacks.
+func (c *closure) copiedEvidence(ctx context.Context, h *recovery.SerialHistory, r *recovery.Report, x serialExclusion) bool {
+	return c.publishedEvidence(h, r, x) && c.copyFits(ctx, h, r)
+}
+
 func (c *closure) partnerFrames(s record.SourceCoverage) []recovery.Frame {
 	if s.Through == 0 || s.Through%3 != 0 || s.Through > 3*(4096/8) || s.Holder.Node != s.Stream.Origin ||
 		s.Last.Kind != record.NormalResultKind || len(s.Dependencies) != 0 {
@@ -87,23 +93,33 @@ func (c *closure) partnerFrames(s record.SourceCoverage) []recovery.Frame {
 // alone, and then they lie behind everything that A knows to be durable. Of the open write
 // there may be nothing at all; then the report ends where A knows C's disk to end.
 // SerialHistory verifies both streams against A's graph and ledger next.
+//
+// With a base all of this is about what lies above it (Takeover part 20).
 func (c *closure) retainedReport(h *recovery.SerialHistory, r *recovery.Report, x serialExclusion) bool {
-	if !c.returns.equal(x.returned) || c.returns.count() != 0 && (!x.unfinished || len(h.Partner) != 0) {
+	base, floor := h.Base, h.Base.At()
+	if base == nil && r.Payload.Floor != nil || base != nil && (!base.Floor.Equal(r.Payload.Floor) || r.Stream != base.Floor.Last.Stream || !x.unfinished || len(h.Partner) != 0) {
 		return false
 	}
-	h.Returns, h.Before = c.returns.reports(), c.before(h.Origin, r.Stream)
+	if !c.returns.told(base).equal(x.returned) || c.returns.count() != 0 && (!x.unfinished || len(h.Partner) != 0) {
+		return false
+	}
+	returned := c.returns.above(base)
+	h.Returns, h.Before = returned.reports(), c.before(h.Origin, r.Stream, returned, floor)
 	earlier := kindsOf(h.Before)
 	left, ok := c.machine.LeftBy(h.Origin)
-	if !ok || c.copies != nil || c.trust != nil || !x.unfinished && (left.Grant != nil || left.Barrier) {
+	if !ok || (c.copies != nil || c.trust != nil) && !c.floor.on || !x.unfinished && (left.Grant != nil || left.Barrier) {
 		return false
 	}
-	front, p, partner := h.Frontiers, r.Payload, uint64(len(h.Partner)/3)
+	// How many frames there must be above the floor. A report of a return may lie below it
+	// while A's seal of that return lies above.
+	above := framesAbove(h, r.Payload.VerifiedThrough)
+	front, p, partner := h.Frontiers, r.Payload, uint64(len(h.Partner)/3)+base.Slots()
 	if front.Published == nil || p.Last == nil || front.Published.Slot.Serial <= partner {
 		return false
 	}
 	n, open := int(front.Published.Slot.Serial-partner), 0
 	if left.Grant != nil {
-		if open = 1; partner != 0 {
+		if open = 1; len(h.Partner) != 0 {
 			return false
 		}
 	}
@@ -111,18 +127,18 @@ func (c *closure) retainedReport(h *recovery.SerialHistory, r *recovery.Report, 
 	choices := len(p.Choices) + earlier[record.NormalChoiceKind]
 	results := len(p.Results) + earlier[record.NormalResultKind]
 	unstaged := open == 1 && !left.Selected && fragments == n
-	if n+open+int(partner) > 4096/8 || front.Issued != uint64(n+open)+partner || fragments != n+open && !unstaged ||
+	if n+open+len(h.Partner)/3 > 4096/8 || front.Issued != uint64(n+open)+partner || fragments != n+open && !unstaged ||
 		choices < n || choices > fragments || results < n || results > choices {
 		return false
 	}
 	covered := c.machine.Coverage()
 	i := slices.IndexFunc(covered, func(s record.SourceCoverage) bool { return s.Stream == r.Stream })
-	if i < 0 || len(covered) > 2 || (len(covered) == 2) != (partner > 0) || covered[i].Holder != h.Origin || len(covered[i].Dependencies) != 0 ||
+	if i < 0 || len(covered) > 2 || (len(covered) == 2) != (len(h.Partner) > 0) || covered[i].Holder != h.Origin || len(covered[i].Dependencies) != 0 ||
 		covered[i].Through > p.VerifiedThrough || (open == 0 && !left.Barrier || unstaged) && covered[i].Last != *p.Last {
 		return false
 	}
-	tail, syncs, ok := c.tailOf(h.Origin, r.Stream, covered[i].Through, left.Barrier, x.tail)
-	if !ok || p.VerifiedThrough != uint64(len(p.Fragments)+len(p.Choices)+len(p.Results)+len(syncs)+len(h.Before)) {
+	tail, syncs, ok := c.tailOf(h.Origin, r.Stream, floor, covered[i].Through, left.Barrier, x.tail)
+	if !ok || above != uint64(len(p.Fragments)+len(p.Choices)+len(p.Results)+len(syncs)+len(h.Before)) {
 		return false
 	}
 	r.Frames = make(map[record.NormalRef][]byte)
@@ -146,14 +162,25 @@ func (c *closure) retainedReport(h *recovery.SerialHistory, r *recovery.Report, 
 			return false
 		}
 	}
-	return held(*p.Last) && held(covered[i].Last) && p.Last.Sequence == p.VerifiedThrough && uint64(len(r.Frames)+len(h.Before)) == p.VerifiedThrough
+	return held(*p.Last) && held(covered[i].Last) && p.Last.Sequence == p.VerifiedThrough && uint64(len(r.Frames)+len(h.Before)) == above
+}
+
+// framesAbove is how many frames of A and of the report make a journal of C that ends at through.
+func framesAbove(h *recovery.SerialHistory, through uint64) uint64 {
+	n := through - h.Base.At()
+	for ref := range h.Before {
+		if ref.Sequence <= h.Base.At() {
+			n++
+		}
+	}
+	return n
 }
 
 // tailOf returns the frames of tail behind through, and all syncs of old in the stream:
 // those that A has and, if one was open, the one in tail.
-func (c *closure) tailOf(old record.Launch, stream record.OriginStream, through uint64, sync bool, raws [][]byte) (map[record.NormalRef][]byte, []record.NormalRef, bool) {
+func (c *closure) tailOf(old record.Launch, stream record.OriginStream, floor, through uint64, sync bool, raws [][]byte) (map[record.NormalRef][]byte, []record.NormalRef, bool) {
 	syncs := slices.DeleteFunc(c.frames.Refs(), func(ref record.NormalRef) bool {
-		return ref.Stream != stream || ref.Kind != record.NormalBarrierKind || ref.Creator != old
+		return ref.Stream != stream || ref.Kind != record.NormalBarrierKind || ref.Creator != old || ref.Sequence <= floor
 	})
 	tail := make(map[record.NormalRef][]byte)
 	for _, raw := range raws {
@@ -177,7 +204,7 @@ func (c *closure) tailOf(old record.Launch, stream record.OriginStream, through 
 	return tail, syncs, true
 }
 
-func onlyPublished(d recovery.Reconciliation, partner []recovery.Frame, unfinished bool) bool {
+func onlyPublished(d recovery.Reconciliation, h recovery.SerialHistory, unfinished bool) bool {
 	open := 0
 	for _, verdict := range d.Verdicts {
 		switch {
@@ -190,6 +217,6 @@ func onlyPublished(d recovery.Reconciliation, partner []recovery.Frame, unfinish
 		}
 	}
 	published := len(d.Verdicts) - open
-	return (d.Seal.State == 2 || d.Earlier > 0) && open <= 1 && uint64(len(d.Verdicts)+len(partner)/3+d.Earlier) == d.Seal.IssuedThrough && len(d.Seal.Unresolved) <= open &&
+	return (d.Seal.State == 2 || d.Earlier > 0) && open <= 1 && h.Base.Slots()+uint64(len(d.Verdicts)+len(h.Partner)/3+d.Earlier) == d.Seal.IssuedThrough && len(d.Seal.Unresolved) <= open &&
 		len(d.Resend) <= 2*open && len(d.Seal.Retained) >= 3*published && len(d.Seal.Retained) <= 3*(published+open)
 }

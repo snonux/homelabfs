@@ -108,6 +108,10 @@ type RoleConfig struct {
 	// holds lets A's memory role release published slots (client_release.go); only
 	// ClientOptions.Retirement sets it. Nil, the role holds everything.
 	holds holdsFunc
+	// copyEnd is the last frame of this node's own copy of a stream, and floors lets a node come
+	// back beside retirement (return_floor.go); ClientOptions.LabRestart with Retirement sets both.
+	copyEnd func(context.Context, record.OriginStream) (*record.NormalRef, error)
+	floors  bool
 	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
 	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
 	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)

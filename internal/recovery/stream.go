@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -23,27 +24,52 @@ type Frame struct {
 
 // Scan is the read-only LOCAL_VERIFY result of one origin stream: the
 // segment inspection (verified prefix and torn evidence) and the decoded
-// frames 1..VerifiedThrough.
+// frames 1..VerifiedThrough. With a Floor, Frames are only those above it, and Below has the
+// SHA-256 of each one up to it.
 type Scan struct {
 	Stream     record.OriginStream
 	Inspection segment.OriginInspection
 	Frames     []Frame
+	Floor      *record.ReportFloor
+	Below      []record.Hash
 }
+
+// ErrBelowFloor says that the frames of a stream up to the sequencer's floor are not those
+// that the sequencer has. Something is lost or changed.
+var ErrBelowFloor = errors.New("recovery: the journal differs from what the sequencer's own copy of it has")
 
 // ScanStream inspects a stream with segment.InspectOriginSource and reads its
 // verified prefix without syncing, renaming or writing anything. The frame
 // files are read by the OriginSource naming (s<seq20>.hfsn in
 // segment.OriginDirectory), and the last one must be the inspection's Last.
 func ScanStream(ctx context.Context, backend segment.Backend, stream record.OriginStream, limits segment.OriginLimits) (Scan, error) {
+	return ScanStreamAbove(ctx, backend, stream, limits, nil)
+}
+
+// ScanStreamAbove is ScanStream for a report that starts at floor (Takeover part 20). It reads
+// every frame, holds those up to the floor to it, and returns those above.
+func ScanStreamAbove(ctx context.Context, backend segment.Backend, stream record.OriginStream, limits segment.OriginLimits, floor *record.ReportFloor) (Scan, error) {
 	in, err := segment.InspectOriginSource(ctx, backend, stream, limits)
 	if err != nil {
 		return Scan{}, err
 	}
-	s := Scan{Stream: stream, Inspection: in}
+	s := Scan{Stream: stream, Inspection: in, Floor: floor}
+	if floor != nil && in.VerifiedThrough <= floor.Through {
+		return Scan{}, fmt.Errorf("%w: it ends at frame %d, and must go on behind %d", ErrBelowFloor, in.VerifiedThrough, floor.Through)
+	}
 	for n := uint64(1); n <= in.VerifiedThrough; n++ {
 		raw, err := readFrame(ctx, backend, stream, n)
 		if err != nil {
 			return Scan{}, err
+		}
+		if n <= floor.At() {
+			s.Below = append(s.Below, sha256.Sum256(raw))
+			if n == floor.Through {
+				if err := s.checkFloor(raw); err != nil {
+					return Scan{}, err
+				}
+			}
+			continue
 		}
 		r, err := record.DecodeNormal(raw)
 		if err != nil {
@@ -62,6 +88,18 @@ func ScanStream(ctx context.Context, backend segment.Backend, stream record.Orig
 		return Scan{}, fmt.Errorf("recovery: verified prefix changed while scanning: %w", segment.ErrCorrupt)
 	}
 	return s, nil
+}
+
+// checkFloor compares what was read up to the floor, whose last frame is raw.
+func (s Scan) checkFloor(raw []byte) error {
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		return err
+	}
+	if ref != s.Floor.Last || PrefixDigest(s.Below) != s.Floor.Prefix {
+		return fmt.Errorf("%w: up to frame %d", ErrBelowFloor, s.Floor.Through)
+	}
+	return nil
 }
 
 func readFrame(ctx context.Context, backend segment.Backend, stream record.OriginStream, n uint64) (_ []byte, retErr error) {

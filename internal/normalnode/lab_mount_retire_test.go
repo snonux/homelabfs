@@ -24,9 +24,19 @@ type retireMount struct {
 
 func newRetireMount(t *testing.T, seed, every uint64) *retireMount {
 	t.Helper()
+	return newRetireMountWith(t, seed, every, false)
+}
+
+// newRetireMountWith is newRetireMount. With back, node C can come back with its data.
+func newRetireMountWith(t *testing.T, seed, every uint64, back bool) *retireMount {
+	t.Helper()
+	var edit []func(*RoleConfig)
+	if back {
+		edit = append(edit, rolls, withRights)
+	}
 	limits := ledgerLimits(2000)
 	limits.MaxSnapshotBytes = 512 << 10
-	c := newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait, ReplyTimeout: gcWait, Barriers: true, LabMount: true, Retirement: true}, limits)
+	c := newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait, ReplyTimeout: gcWait, Barriers: true, LabMount: true, Retirement: true, LabRestart: back}, limits, edit...)
 	copies := copiesFor(c)
 	copies.asInventory()
 	w := &retireMount{&labMountWorld{clientWorld: c}, &retireWorld{claimWorld: &claimWorld{clientWorld: c, disk: newStoreDisk(t, vfs.Config{Seed: seed, DataLoss: vfs.Random, NamespaceLoss: vfs.Random})}, copies: copies, every: every}}
@@ -211,11 +221,13 @@ func TestLabMountWaitsForRoom(t *testing.T) {
 	}
 }
 
-// What excludes what: a node that comes back needs every frame of the run at A.
+// What excludes what. A node that comes back needs every frame of the run at A, or the floor
+// that retirement gives it (return_floor.go).
 func TestLabMountRetirementOptions(t *testing.T) {
 	for name, o := range map[string]ClientOptions{
 		"checkpoints without retirement": {Barriers: true, LabMount: true, ReplyTimeout: time.Second, Checkpoints: &ClientCheckpoints{}},
-		"a restart with data":            {Barriers: true, LabMount: true, LabRestart: true, ReplyTimeout: time.Second, Retirement: true},
+		"a restart without retirement":   {Barriers: true, LabMount: true, LabRestart: true, ReplyTimeout: time.Second, Checkpoints: &ClientCheckpoints{}},
+		"numbered requests":              {Barriers: true, LabMount: true, Numbered: true, ReplyTimeout: time.Second, Retirement: true},
 	} {
 		n := &Node{repl: &Replication{}}
 		if _, err := n.prepareClient(ReplicationConfig{OrderedReplica: true, Roles: &RoleConfig{Limits: simLimits}, Carrier: &CarrierOptions{}, Client: &o}); err == nil {
