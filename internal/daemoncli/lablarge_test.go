@@ -23,7 +23,7 @@ func TestLabLargeLimits(t *testing.T) {
 	if err := largeRoles(r); err != nil {
 		t.Fatal(err)
 	}
-	want.MaxSnapshotBytes, want.Versions, want.Claims, want.Identities = 512<<10, 256, 256, 1024
+	want.MaxSnapshotBytes, want.Versions, want.Claims, want.Identities, want.Dependencies = 512<<10, 256, 256, 1024, 128
 	if large := r.Budget.Limits(); r.Limits != want || large.Global.Bytes <= small.Global.Bytes || large.Global.Operations != small.Global.Operations {
 		t.Fatalf("%+v, %+v", r.Limits, large)
 	}
@@ -38,31 +38,41 @@ func TestLabLargeLimits(t *testing.T) {
 	}
 }
 
+func (x *labMounts) writeAt(m int, file []byte, off int, data []byte) uint32 {
+	x.t.Helper()
+	args := be32(be32(opaque(nil, file), 0), uint32(off))
+	st, _ := x.nfs(m, 7, opaque(be32(be32(args, uint32(len(data))), 2), data))
+	return st
+}
+
+// fill writes file from both ends until the volume has had that many changes, and returns
+// its content. Each write is synced.
+func (x *labMounts) fill(file []byte, changes int) (content []byte) {
+	x.t.Helper()
+	n := 2 // C's own first change and the CREATE
+	for ; n < 26; n++ {
+		data := bytes.Repeat([]byte{byte(n)}, labIOBytes)
+		if st := x.writeAt(n%2*2, file, len(content), data); st != 0 {
+			x.t.Fatalf("WRITE %d: %d", n, st)
+		}
+		content = append(content, data...)
+	}
+	for ; n < changes; n++ {
+		if st := x.writeAt(n%2*2, file, n, []byte{byte(n)}); st != 0 {
+			x.t.Fatalf("WRITE %d: %d", n, st)
+		}
+		content[n] = byte(n)
+	}
+	return content
+}
+
 // Three daemons with the key take 255 changes and more than 64 KiB, and refuse the next change
 // as a full disk. All of it can still be read, and every node, B too, can say what it holds.
 func TestLabLargeThreeDaemons(t *testing.T) {
 	x := startLabMounts(t, withReplicaInspect, withLabLarge)
 	file := x.create(0, "file")
-	content := []byte{}
-	writeAt := func(m, off int, data []byte) uint32 {
-		args := be32(be32(opaque(nil, file), 0), uint32(off))
-		st, _ := x.nfs(m, 7, opaque(be32(be32(args, uint32(len(data))), 2), data))
-		return st
-	}
-	n := 2 // C's own first change and the CREATE
-	for ; n < 26; n++ {
-		data := bytes.Repeat([]byte{byte(n)}, labIOBytes)
-		if st := writeAt(n%2*2, len(content), data); st != 0 {
-			t.Fatalf("WRITE %d: %d", n, st)
-		}
-		content = append(content, data...)
-	}
-	for ; n < 255; n++ {
-		if st := writeAt(n%2*2, n, []byte{byte(n)}); st != 0 {
-			t.Fatalf("WRITE %d: %d", n, st)
-		}
-		content[n] = byte(n)
-	}
+	content := x.fill(file, 255)
+	writeAt := func(m, off int, data []byte) uint32 { return x.writeAt(m, file, off, data) }
 	for _, m := range []int{0, 2} {
 		if st := writeAt(m, 0, []byte("x")); st != 28 {
 			t.Errorf("a change too many at daemon %d: %d", m, st)
