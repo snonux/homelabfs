@@ -98,6 +98,12 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 		// below the attestation. A recorded stop says what is true now, and is held against the same floor.
 	}
 	err = e.question(ctx, c, g)
+	if n, bad := e.behind(c.Attempt, g, err); n != nil || bad != nil {
+		if bad != nil {
+			return bad
+		}
+		return e.proveNext(ctx, c, g, n)
+	}
 	if reason := takeover.WaitReason(err); stale != nil && reason != "" {
 		return takeover.WaitFor(reason, fmt.Errorf("%w; %w", stale, err))
 	}
@@ -300,26 +306,10 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	if _, _, err := e.checkAnswer(x, answer); err != nil {
 		return waitClose(g.node(), "exclusion: the answer is no proof: %w", err)
 	}
-	if err := e.unjoined(g, answer); err != nil {
+	if err := e.unjoined(c.Attempt, g, q.Nonce, answer); err != nil {
 		return err
 	}
 	return e.accept(ctx, c, g, q.Nonce, answer)
-}
-
-// unjoined refuses a recorded stop that names another launch of the guest which no join record names. Then a record can be stale:
-// it says that a daemon runs in the launch that ended, and it runs in this one. The question of I5 opens nothing anew and does not ask.
-func (e *Excluder) unjoined(g guest, answer []byte) error {
-	s, err := codec.OpenRecordedStop(answer, e.key)
-	if err != nil || g.again {
-		return err
-	}
-	for _, p := range s.Present {
-		if p.Target.VM == g.VM && p.Target != g.Target && !slices.Contains(g.joined, p.Target) {
-			return takeover.WaitFor("discovery", fmt.Errorf("exclusion: the guest of node %v is in launch %v by now, and no join record names that: start its daemon with the launch that the host handed in, or stop the guest by the broker",
-				g.node(), p.Target.Launch.Launch))
-		}
-	}
-	return nil
 }
 
 // ask gives the question to send, which is in the log. It is a new one, with a new nonce, unless the last one still waits for its

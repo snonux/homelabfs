@@ -137,6 +137,7 @@ type Excluder struct {
 	open   map[record.Hash]codec.StopQuestion // by their nonce: stored, and to be sent as they are (ErrNotSent, ErrStillAsked)
 	taken  map[record.Hash][]byte             // attestations by the nonce of their request, whose guard nobody was heard about yet
 	next   map[of]time.Time                   // the earliest next question
+	moved  map[of]*nextLaunch                 // where the guest of a launch is by now, by the last answer about that launch
 	joined map[record.Hash][]record.Launch    // the daemon launches that a proof stands for, by its digest
 }
 
@@ -153,7 +154,7 @@ func New(cfg Config) (*Excluder, error) {
 	}
 	cfg.Allowlist = slices.Clone(cfg.Allowlist)
 	return &Excluder{cfg: cfg, digest: sha256.Sum256(cfg.Allowlist), allow: allow, key: slices.Clone(allow.AttestationKey[:]), random: rand.Reader,
-		open: map[record.Hash]codec.StopQuestion{}, taken: map[record.Hash][]byte{}, next: map[of]time.Time{}, joined: map[record.Hash][]record.Launch{}}, nil
+		open: map[record.Hash]codec.StopQuestion{}, taken: map[record.Hash][]byte{}, next: map[of]time.Time{}, moved: map[of]*nextLaunch{}, joined: map[record.Hash][]record.Launch{}}, nil
 }
 
 // Exclusion is the whole of it for takeover.CloseConfig.

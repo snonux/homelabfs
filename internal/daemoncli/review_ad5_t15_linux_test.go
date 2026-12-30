@@ -322,14 +322,15 @@ func TestReviewT15TheAdviceBeforeTheJoinRecord(t *testing.T) {
 	t.Fatal("no command came through")
 }
 
-// A's guest starts again behind the close, as its host does by itself. Its daemon gets no join record any more (JOINS_CLOSED), and C3 wants
-// one, or a stop of that guest. So the stop has to help.
-func TestReviewT15ShowsAIsBack(t *testing.T) {
-	for _, cold := range []bool{true, false} {
-		t.Run(map[bool]string{true: "cold", false: "B"}[cold], func(t *testing.T) {
+// A's guest starts again behind the close, as its host does by itself. Its daemon gets no join record any more (JOINS_CLOSED), and C3 finds
+// the guest in a launch that no record names. The end of that one is what it needs then: a stop that a person approves, or one that the
+// broker recorded already. The review showed here that neither helped (finding 4).
+func TestReviewT15AIsBack(t *testing.T) {
+	for _, x := range []struct{ cold, recorded bool }{{true, false}, {true, true}, {false, false}, {false, true}} {
+		t.Run(fmt.Sprintf("cold=%t,recorded=%t", x.cold, x.recorded), func(t *testing.T) {
 			l := newColdLab(t)
 			l.goesDown(0)
-			if cold {
+			if x.cold {
 				l.goesDown(1)
 				l.goesDown(2)
 				l.rises(1, 41)
@@ -338,7 +339,7 @@ func TestReviewT15ShowsAIsBack(t *testing.T) {
 			}
 			l.p.ends()
 			attempt := ""
-			if cold {
+			if x.cold {
 				attempt = l.cold(2)
 			} else {
 				attempt = l.begins(2)
@@ -346,22 +347,22 @@ func TestReviewT15ShowsAIsBack(t *testing.T) {
 			l.comesTo(2, "C3", func(c *admin.TakeoverController) bool { return c.Approval != nil })
 			l.returns(0)
 			l.theRun(attempt)
-			said := l.comesTo(2, "the wait for that guest", func(c *admin.TakeoverController) bool { return c.State == "WAITING(discovery)" })
-			l.goesDown(0) // "or stop the guest by the broker"
-			for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-				c := l.controller(2)
-				if c.Approval != nil && c.Approval.Stop {
-					l.approves(c.Approval, attempt)
-				}
-				if c.Over || c.Step != said.Step {
-					t.Fatalf("it is cured: turn this test round: %+v", c)
-				}
+			c := l.comesTo(2, "the stop of that guest", func(c *admin.TakeoverController) bool { return c.Approval != nil && c.Approval.Stop })
+			if c.Approval.Launch != l.rig.Guest(l.node(0)).Target.Launch.Launch.String() || !strings.Contains(c.Detail, "which no join record names") {
+				t.Fatalf("%+v %+v", c, c.Approval)
 			}
-			c := l.controller(2)
-			l.mu.Lock()
-			t.Logf("the broker was asked %d times", len(l.rig.Asked))
-			l.mu.Unlock()
-			t.Logf("before the stop: %s\nbehind it: %s %s: %s", said.Detail, c.Step, c.State, c.Detail)
+			l.noneServes(1, 2)
+			if x.recorded {
+				l.goesDown(0)
+			} else {
+				l.nowStops(1)
+				l.approves(c.Approval, attempt)
+			}
+			if c := l.isOver(); c.State != "FINISHED" || c.Attempt != attempt {
+				t.Fatalf("%+v", c)
+			}
+			l.nowStops(2)
+			l.servesAgain()
 		})
 	}
 }

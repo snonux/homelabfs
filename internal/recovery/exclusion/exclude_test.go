@@ -36,7 +36,7 @@ func TestALivingAIsStoppedByTheBroker(t *testing.T) {
 }
 
 // A second attempt gets its proof without a second stop: of the launch that ended, whether A is off or was started again. The
-// later launch has its join record, or it is a wait.
+// later launch has its join record, or it is a wait for the end of that too (next_test.go).
 func TestTheNextAttemptAsksForTheRecordedStop(t *testing.T) {
 	for _, again := range []bool{false, true} {
 		b := newBench(t)
@@ -45,9 +45,10 @@ func TestTheNextAttemptAsksForTheRecordedStop(t *testing.T) {
 		c, asked := b.attempt(10), 2
 		if again {
 			b.rig.Boot(id(nodeA), 40, true)
-			b.waits(c, 1, "discovery", "no join record names that")
+			b.rig.Refuse = errAway
+			b.waits(c, 1, waitA, "which no join record names")
 			b.joins(launch(nodeA, 40), target(b, nodeA))
-			asked++
+			asked += 2 // about both
 		}
 		b.finish(c)
 		b.counts(asked, 1, 1)
