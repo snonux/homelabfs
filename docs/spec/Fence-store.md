@@ -151,7 +151,7 @@ that. It would lose: availability (no stop and no launch while that host or the 
 **Limit.** The answer is as old as the read, and its newest record may not be durable yet. A process that acts on it must keep the broker from writing from before the read until it has acted, as the
 [launch guard](#launch-guard) does.
 
-**Permission.** Only nil from `PermitLaunch` permits a launch; the broker's `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch of that VM's node, records that agree, no
+**Permission.** Only nil from `PermitLaunch` permits a launch, and the guard's `RecordStart` asks it; the broker's `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch of that VM's node, records that agree, no
 open operation, and either no tombstone or the newest confirmed grant for exactly that launch. A readable guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
 **`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a run of `broker-end` would do; [the
@@ -538,7 +538,7 @@ proof is named for the evidence only; nobody has to have it. No time is in it.
 
 It asks no host and no Authorizer, stops nothing and does not know whether the attempt or its
 promise exists: it repeats them only. Whichever method of the broker meets an incident records it,
-once. `hfs-fence launch` only reads and records none. A tombstone write that a kill
+once. `hfs-fence launch` records none. A tombstone write that a kill
 [interrupted](#external-tombstone-copy) before its copy blocks the guest like an incident until somebody finishes it, but is
 recorded as a refusal: nothing relied on it, so L's answers go on afterwards.
 

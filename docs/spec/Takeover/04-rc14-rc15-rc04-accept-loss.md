@@ -316,8 +316,8 @@ lost with the power. **It rests on this, and nothing checks it:**
   time gives no false proof (above), and a floor notices it, or an inventory that names a launch the store does not know;
 - the guest hands its daemon the launch that the host gave for this very start.
 
-**Shown** on FreeBSD 15.1 in a VM: the reader says what `kenv` and `sysctl` say, the same machine and boot after the clock was set two days
-on (`kern.boottime` moved), and another boot of the same machine after a power cut. **Not shown:** a guard and a broker on a host that is cut with real guests. At f3 there is [no store](../Fence-store.md#a-host-with-one-device), so no such proof.
+**Shown** on FreeBSD 15.1 in a VM: the reader says what `kenv` and `sysctl` say, the same machine and boot after the clock was set
+forward (`kern.boottime` moved), and another boot of the same machine after a power cut. **Not shown:** a guard and a broker on a host that is cut with real guests. At f3 there is [no store](../Fence-store.md#a-host-with-one-device), so no such proof.
 
 **Simulation broker.** RC16 and RC17 run against a sim-only broker in
 `simtest` that enrolls **every** sim node, including an outside-R origin W.

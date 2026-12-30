@@ -27,7 +27,7 @@ The steps stay here for a host that has two devices. The guard stays off, and `v
    All three must hold both times. An entry that stays: [A vmm context that stays](#a-vmm-context-that-stays).
 3. Tell everybody that nobody starts it, and look again directly before you rely on it. Nothing on f3 prevents a start.
 4. **It hangs or does not stop: then it is not dead.** Never force it. What surely ends every guest is a restart of f3. That is the owner's to decide, with Rocky stopped in order
-   first; afterwards f3 starts Rocky by itself, and no lab guest as long as `vm_list` names none (`sysctl -n kern.boottime` shows the restart). Then do step 2.
+   first; afterwards a guest that was fenced needs a new grant, f3 starts Rocky by itself, and no lab guest as long as `vm_list` names none (`sysctl -n kern.boottime` shows the restart). Then do step 2.
 5. **f3 does not answer: nothing is known.** Silence, a failed ping or a lapsed lease is no death. Somebody has to stand at the machine.
 
 The [fence exercise](Fence-exercise-sheet.md) can stop a guest too and sees the process end, by its own reviewed run sheet. Its result is no proof either.
