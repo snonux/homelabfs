@@ -117,7 +117,7 @@ func (x *surveying) keeps(q record.ReportInstall, manifest record.Hash, revision
 		if err != nil || says.Kept != want {
 			x.t.Fatalf("daemon %d keeps %+v, %v", n, says, err)
 		}
-		serves := x.p.turned > 0 && n == 1 // since the takeover before, and it would take the ask
+		serves := x.p.turned > 0 // both have a server by then, which would take the ask
 		if serves {
 			x.t.Logf("daemon %d is not asked to serve", n)
 		} else if _, err := x.courier().Active(x.t.Context(), record.ReportServe, x.pair[n], a); takeover.EndName(err) != "NEEDS_OPERATOR(serve-not-built:"+x.pair[n].Node.String()+")" {
