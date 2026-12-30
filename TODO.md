@@ -80,7 +80,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/r15.md)
 
 - State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), the proof with the captured view of any authority, a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1, R1 to R3 and W1 of the key (part 6, item 8) are met. No daemon sets `runs`.
-- Next: A's checkpoint producer refuses a chain with transactions (`errCutRuns`); with runs it should write a 3.5 checkpoint, which B then fetches. Then a recovery in the node that begins at it (`Start`, part 11), and only then a trim below it (part 11, item 6). Who runs a recovery in a daemon still needs `9d5` and `ad5`. The key also waits for the staging budgets of both peers and for something that an older build refuses (D1). The race runs of the last merges are part of the next full suite.
+  A recovery proves a 3.5 checkpoint that A made while it went on, also with A's own view (5f, `CheckpointInside`, off, no caller).
+- Next: A start inside an authority (`Start` skips the whole one today); then the facts of a 3.5 checkpoint from a running A, so that its producer writes one with runs (it refuses today, `errCutRuns`) and B fetches it; and only then a trim below it (part 11, item 6). Who runs a recovery in a daemon still needs `9d5` and `ad5`. The key also waits for the staging budgets of both peers and for something that an older build refuses (D1). The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
