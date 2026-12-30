@@ -46,7 +46,7 @@ func (n *Node) WriteBase(ctx context.Context, w io.Writer) error {
 }
 
 // SaveBase puts the base of the installed authority beside its file again, and names what a node needs that comes back: the file of the
-// authority and this one. It has been there since V1 (saveBase).
+// authority and this one. It has been there since I3 (preparation).
 func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 	hash, ok := n.repl.installedHash()
 	switch {

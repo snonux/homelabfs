@@ -68,6 +68,11 @@ func (c *CatchUp) openedUnder(ctx context.Context, a record.NormalAuthority) (re
 		if s.err != nil || s.src == nil {
 			return record.NormalRef{}, false, errors.Join(fmt.Errorf("normalnode: the own journal %s cannot be read", s.stream.Journal), s.err)
 		}
+		if last, err := s.src.LastFrame(ctx); err != nil {
+			return record.NormalRef{}, false, err
+		} else if last == nil { // its launch ended, or had no room, before the first frame
+			continue
+		}
 		_, err := s.src.EachBackIn(ctx, 1, 1, func(_ []byte, at record.NormalRef) (bool, error) {
 			if !ok && at.Kind == record.NormalOpen {
 				ref, ok = at, true

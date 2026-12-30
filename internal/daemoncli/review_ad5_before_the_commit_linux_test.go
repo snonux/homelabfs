@@ -5,10 +5,8 @@ package daemoncli
 // Attacks on the end of a node between the commit and the first write (docs/reviews/REVIEW-ad5-before-the-commit.md).
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -30,9 +28,8 @@ func (l *coldAgain) leavesEmpty(m int) {
 	}
 }
 
-// Finding 1. B is lost, nobody serves, and no takeover of the successor begins as long as the empty journal is there. The node that has it leads.
-// When it is cured the command is taken: then goesOver and has belong here instead of the wait for the refusal.
-func TestReviewCommitShowsAnEmptyJournal(t *testing.T) {
+// Finding 1. B is lost, nobody serves, and one node of the next pair has an empty journal. It leads, and the takeover comes to its end.
+func TestReviewCommitAnEmptyJournal(t *testing.T) {
 	for _, m := range []int{2, 0} {
 		t.Run(itoa(m), func(t *testing.T) {
 			l := newCommitted(t, "I4")
@@ -55,15 +52,8 @@ func TestReviewCommitShowsAnEmptyJournal(t *testing.T) {
 				l.rises(0, 61)
 				l.settled2(0)
 			}
-			l.leads(m)
-			l.p.await("the refusal for the empty journal", func() bool {
-				r, _, err := l.give(m, "takeover-start", append(l.named2(), "--cold")...)
-				if err == nil {
-					t.Fatal("finding 1 is cured, turn this round")
-				}
-				says := fmt.Sprintf("%+v", r.Refused)
-				return strings.Contains(says, emptyJournal) && !strings.Contains(says, "the journals are not open yet")
-			})
+			l.goesOver(m, "--cold")
+			l.has(0)
 		})
 	}
 }

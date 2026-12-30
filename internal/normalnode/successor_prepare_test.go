@@ -23,11 +23,18 @@ func TestAMissingCopyAtANodeThatNeverServed(t *testing.T) {
 		edit func(*planDisk)
 		left int // of the two streams
 	}{
-		"it never served":            {func(*planDisk) {}, 1},
-		"an earlier launch too":      {func(d *planDisk) { d.streams = append(d.streams, d.streams[0]) }, 2},
-		"the first authority":        {func(d *planDisk) { d.authority.ManifestVersion = 1 }, 2},
-		"a frame of a client":        {func(d *planDisk) { d.streams[0].facts.acted = 2 }, 2},
-		"no frame":                   {func(d *planDisk) { d.streams[0].through = 0 }, 2},
+		"it never served":       {func(*planDisk) {}, 1},
+		"an earlier launch too": {func(d *planDisk) { d.streams = append(d.streams, d.streams[0]) }, 2},
+		"the first authority":   {func(d *planDisk) { d.authority.ManifestVersion = 1 }, 2},
+		"a frame of a client":   {func(d *planDisk) { d.streams[0].facts.acted = 2 }, 2},
+		"an earlier empty one too": {func(d *planDisk) {
+			d.streams = append(d.streams, planStream{stream: d.streams[0].stream, src: &segment.OriginSource{}, first: 1})
+		}, 2},
+		"no frame":                          {func(d *planDisk) { d.streams[0].through, d.streams[0].facts.launches = 0, nil }, 2},
+		"no frame of the launch that has C": {func(d *planDisk) { d.streams[0].facts.launches = []record.UUID{planID(99)} }, 2},
+		"a node that has no role there": {func(d *planDisk) {
+			d.authority.OwnerPartner.Node, d.streams[0].facts.launches = planID(3), []record.UUID{planID(99)}
+		}, 1},
 		"frames that a trim took":    {func(d *planDisk) { d.streams[0].first = 2 }, 2},
 		"a journal with a doubt":     {func(d *planDisk) { d.streams[0].err = errors.New("damaged") }, 2},
 		"a journal without a way":    {func(d *planDisk) { d.streams[0].src = nil }, 2},
@@ -35,9 +42,9 @@ func TestAMissingCopyAtANodeThatNeverServed(t *testing.T) {
 		"journals that nobody knows": {func(d *planDisk) { d.unknown = errors.New("a directory cannot be read") }, 2},
 	} {
 		a := planGood(t).authority
-		a.ManifestVersion = 2
+		a.ManifestVersion, a.OwnerPartner = 2, record.Launch{Node: planID(2), Incarnation: planID(21)}
 		d := planDisk{self: planID(2), authority: a, streams: []planStream{
-			{stream: record.OriginStream{Origin: planID(2)}, src: &segment.OriginSource{}, first: 1, through: 1},
+			{stream: record.OriginStream{Origin: planID(2)}, src: &segment.OriginSource{}, first: 1, through: 1, facts: frameFacts{launches: []record.UUID{planID(21)}}},
 			{stream: record.OriginStream{Origin: planID(1)}, absent: true, err: errors.New("no copy")}}}
 		x.edit(&d)
 		d.passesAbsent()

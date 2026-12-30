@@ -15,7 +15,7 @@ Independent review, 2026-12-30: the four commits behind 858a9545d. Spec: [part 2
 
 Then every `takeover-start` is refused by `WAITING(discovery)`. If it is at C, no other node can lead either, as C's disk is needed. B is lost, so nobody serves. For A's empty journal the command at C should still work (not run). It is refused before anything is stopped, so it fails closed; but it is the end that this change was made to remove. Removing the directory under the running daemon did not help within 30 s; I did not look for the reason.
 
-*Shown by* `TestReviewCommitShowsAnEmptyJournal` (real daemons and etcd; the test makes the directory, I did not cut a daemon there) and `TestReviewCommitShowsWhatAnEmptyJournalDoes`.
+*Shown by* `TestReviewCommitAnEmptyJournal` (real daemons and etcd; the test makes the directory, I did not cut a daemon there) and `TestReviewCommitAnEmptyJournalIsPassedOver`.
 
 *Cure:* both pass over an own journal that was read without an error, begins at 1 and has no whole frame, also with a cut first one. At least one with a frame has to be left. `Earlier` does the same already ("a lifetime that wrote nothing").
 
@@ -25,7 +25,7 @@ Then every `takeover-start` is refused by `WAITING(discovery)`. If it is at C, n
 
 This takes a disk that lost two things that it had synced. But the text says "no rule is weaker for a lost journal", and that is not so here. Since `I3` the named launch always has a frame, so the proof costs nothing.
 
-*Shown by* `TestReviewCommitShowsAPassWithoutTheJournalOfTheNamedLaunch`.
+*Shown by* `TestReviewCommitTheJournalOfTheNamedLaunchIsGone`.
 
 *Cure:* `passesAbsent` also wants a frame by the launch that the authority names for this node (`facts.launches` has it).
 
@@ -52,6 +52,15 @@ This takes a disk that lost two things that it had synced. But the text says "no
 
 ## What ran
 
-`TestReviewCommit*` in `normalnode` (also with the race detector) and in `daemoncli` (plain; `TestReviewCommitCStartsTwice` passes: two starts of C before A is back). `go vet` for FreeBSD on `admin` and `normalnode`, the linter. The three tests with `Shows` in their name pass while the finding is open.
+`TestReviewCommit*` in `normalnode` (also with the race detector) and in `daemoncli` (plain; `TestReviewCommitCStartsTwice` passes: two starts of C before A is back). `go vet` for FreeBSD on `admin` and `normalnode`, the linter. The three tests of findings 1 and 2 passed then because the findings were open.
 
 **Not checked:** a real broker, guest or FreeBSD host; a full disk; two builds; an end of a daemon within `I3` or `S1`; the author's tests, which I did not repeat; whole packages.
+
+## The cures
+
+2026-12-30, by the author.
+
+- **1:** both pass over an own journal without a whole frame, also with a cut first one, if another one has a frame. The tests are turned round: `TestReviewCommitAnEmptyJournalIsPassedOver`, `TestReviewCommitAnEmptyJournal` (C's and A's, each to `FINISHED`).
+- **2:** the launch that the authority names for the node has to have a frame: `TestReviewCommitTheJournalOfTheNamedLaunchIsGone`. A's node has none that is named.
+- **3:** `AsksLast` is one higher.
+- **4:** part 21 and the comment say it. That no early look asks for the room of a base stays open.
