@@ -12,6 +12,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -536,17 +537,48 @@ func TestTheLastRoomIsOfThisAttempt(t *testing.T) {
 	}
 }
 
-// The authority that follows from the log is another one than that of L2: nobody writes a manifest.
+// The authority is made again from the log. If that gives another one than both nodes agreed on at L2, no manifest is written.
 func TestI1HoldsTheAuthorityAgainstL2(t *testing.T) {
 	d := surveyed3(t)
 	s := d.atC()
 	a := s.start(d.command())
-	s.client.before = func(string) {
-		if a.began(codeI1) && a.seen.authority.FenceLineage[0] == (record.Hash{1}) {
-			a.reserved.Attempt.Reserved[0].History.Configuration = id(66)
-		}
+	if got := s.run(a); got != atI4 {
+		t.Fatal(got)
 	}
-	if got := s.stops(a); got == atI4 || a.began(codeI2) {
-		t.Fatal(got, a.detail)
+	r := transition.Request{Attempt: a.ID(), Header: transition.AttemptHeader{Trigger: trigger, Predecessors: []record.Hash{d.hash}}}
+	_, active := d.activated()
+	if hash, err := a.rebuilt(t.Context(), r); err != nil || hash != active {
+		t.Fatal(hash, err)
+	}
+	a.reserved.Attempt.Reserved[0].History.Configuration = id(66)
+	if _, err := a.rebuilt(t.Context(), r); EndName(err) != "NEEDS_OPERATOR(successor-authority)" {
+		t.Fatal(err)
+	}
+}
+
+// etcd has the attempt with something else than it wrote: that is no commit of it, and nobody goes on.
+func TestTheActivationIsAnotherOne(t *testing.T) {
+	for name, bend := range map[string]func(*coord.Observation){
+		"another manifest":              func(o *coord.Observation) { o.Activation.Activation.Manifest = strings.Repeat("0", 64) },
+		"another authority":             func(o *coord.Observation) { o.Activation.Activation.Authority = strings.Repeat("0", 64) },
+		"another lineage":               func(o *coord.Observation) { o.Activation.Activation.Lineage = []string{strings.Repeat("0", 64)} },
+		"the grant of another launch":   func(o *coord.Observation) { o.Grant.Grant.Incarnation = id(91) },
+		"the grant of another epoch":    func(o *coord.Observation) { o.Grant.Grant.History.Epoch++ },
+		"the grant is of another write": func(o *coord.Observation) { o.Grant.Revision++ },
+		"no grant":                      func(o *coord.Observation) { o.Grant = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := surveyed3(t)
+			s := d.atC()
+			a := s.start(d.command())
+			s.client.bend = func(o *coord.Observation, _ *coord.ReservationRecord) {
+				if o.Activation != nil && o.Activation.Activation.Attempt == a.ID() {
+					bend(o)
+				}
+			}
+			if got := s.stops(a); got != "NEEDS_OPERATOR(activated-otherwise)" {
+				t.Fatal(got, a.detail)
+			}
+		})
 	}
 }
