@@ -43,7 +43,9 @@ Init == /\ disk = <<>> /\ tail = <<>> /\ stated = 0 /\ copy = <<>> /\ known = <<
         /\ published = 0 /\ launch = 1 /\ state = "up" /\ faults = 0 /\ truth = <<>> /\ last = "none"
 
 \* C writes the next frame. It goes to A at once; only DURABLE says that it is synced.
+\* The next slot begins once A has published this one.
 Write == /\ state = "up" /\ Len(tail) = 0 /\ Open <= MaxSlot
+         /\ Len(disk) > 0 => ~(disk[Len(disk)].kind = "result" /\ disk[Len(disk)].slot = Open)
          /\ LET opened == Len(disk) > 0 /\ disk[Len(disk)].kind = "open" /\ disk[Len(disk)].slot = Open
                 f == Frame(Open, IF opened THEN "result" ELSE "open")
             IN /\ tail' = <<f>>
@@ -102,17 +104,20 @@ Agrees == \/ Mutation \in {"nodigest", "cfloor"}
           \/ Len(disk) >= given.at /\ Prefix(disk, given.at) = given.digest
 Above == {i \in DOMAIN disk : i > Said.at}
 \* A's check. Every frame behind the floor is one that A knows, and A knows no other one
-\* but the last, which C may never have saved and never called durable. A's copy may have
-\* more than C called durable: it must not have more than C has (the code compares its end;
-\* the frames before the end are ones that A compares anyway).
+\* but the last, which C may never have saved: it never called it durable, and A did not
+\* publish it, nor take it from a return. A's copy may have
+\* more than C called durable: it must not have more than C has. Only its end is compared;
+\* the frames before are ones that A compares anyway, or below the floor.
+CopyEnds == IF Len(copy) = 0 THEN TRUE ELSE Len(copy) <= Len(disk) /\ disk[Len(copy)] = copy[Len(copy)]
 Accepts == /\ Agrees
            /\ (Mutation \in {"thaw", "cfloor"} \/ Said = floor)
            /\ (Mutation = "stated" \/ Len(disk) >= stated)
-           /\ (Mutation = "copyend" \/ IsPrefix(copy, disk))
+           /\ (Mutation = "statedabove" /\ stated > 0 => stated \in Above) \* wrong: a return can end the floor's slot
+           /\ (Mutation = "copyend" \/ CopyEnds)
            /\ \A i \in Above : \/ i \in DOMAIN known /\ known[i] = disk[i]
                                \/ Mutation = "thaw" /\ i \notin DOMAIN known
            /\ \A i \in DOMAIN known : i > Said.at /\ i \notin DOMAIN disk =>
-                                    i = Len(disk) + 1 /\ (i > stated \/ Mutation = "stated")
+                                    i = Len(disk) + 1 /\ (Mutation = "stated" \/ (i > stated /\ known[i].slot > published))
 
 \* The frames that end the open slot: nothing if none was granted a frame.
 Ends == LET n == Len(disk) IN
@@ -121,13 +126,12 @@ Ends == LET n == Len(disk) IN
 Return == /\ state = "asked" /\ Accepts
           /\ LET s == disk \o <<Report>> \o Ends IN
              /\ disk' = s /\ truth' = truth \o [i \in 1..Len(s) - Len(truth) |-> s[Len(truth) + i]]
-             /\ stated' = Len(s)
              /\ known' = [i \in {j \in DOMAIN known : j <= Len(disk)} \cup (Len(disk) + 1)..Len(s) |-> IF i <= Len(disk) THEN known[i] ELSE s[i]]
              /\ published' = IF s[Len(s)].kind = "result" THEN s[Len(s)].slot
                              ELSE IF Len(disk) > 0 /\ disk[Len(disk)].kind = "result" THEN disk[Len(disk)].slot ELSE published
              /\ last' = IF floor.at = 0 THEN "whole" ELSE IF Ends # <<>> THEN "open" ELSE IF launch > 1 THEN "again" ELSE "floor"
           /\ launch' = launch + 1 /\ state' = "up" /\ frozen' = FALSE /\ given' = NoFloor
-          /\ UNCHANGED <<tail, copy, floor, faults>>
+          /\ UNCHANGED <<tail, stated, copy, floor, faults>> \* no DURABLE names what a return wrote
 
 \* A failed return is final.
 Refuse == /\ state = "asked" /\ ~Accepts
@@ -148,7 +152,7 @@ CopyFits == state = "up" => IsPrefix(copy, disk)
 \* No undamaged C is refused: what A knows is enough for every return.
 NoFalseRefusal == state = "out" => faults > 0
 \* The frames of A's newest retired slot stay, so A can check from there on.
-KnownAbove == \A i \in 1..stated : i > floor.at => i \in DOMAIN known /\ known[i] = truth[i]
+KnownAbove == \A i \in 1..Len(truth) : i > floor.at => i \in DOMAIN known /\ known[i] = truth[i]
 Safety == FloorHeld /\ KnownAbove /\ CopyFits /\ NothingLost /\ NoFalseRefusal
 
 NoFloorReturn == last # "floor"

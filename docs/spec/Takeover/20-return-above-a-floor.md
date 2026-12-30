@@ -62,12 +62,12 @@ origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back
    grants and acceptances above it only; `IssuedThrough` counts from 1. The floor gives no
    right to trim a journal: C's frames below it stay on C's disk, and are read at each return.
 8. **The model.** [ReturnFloor.tla](../../../spec/tla/ReturnFloor.tla), one stream with crashes, unsaved frames, a
-   damaged or shortened disk, retirement and up to two returns. An admitted C has every frame it called
+   damaged or shortened disk, retirement and up to four returns. An admitted C has every frame it called
    durable; the floor is a prefix of A's copy; the copy never has more than an admitted C; A's memory reaches from
    the floor on; and an undamaged C is never refused. Leaving out one rule breaks one of
    these: the digest (`NegativeDigest`), A's choice of the floor (`NegativeFloorOfC`), the copy as its source
    (`NegativeNoCopy`), its standing still (`NegativeThaw`), what C called durable (`NegativeStated`), the end of the
-   copy (`NegativeCopyEnd`). The last rule was found by the model. Results: [AllOrigin-results.md](../../../spec/tla/AllOrigin-results.md#return-above-a-floor-2026-12-30-unpinned-tlc-development-evidence).
+   copy (`NegativeCopyEnd`). To ask for the frame that C last called durable also at or below the floor refuses a healthy C (`NegativeStatedAbove`). The last rule was found by the model. Results: [AllOrigin-results.md](../../../spec/tla/AllOrigin-results.md#return-above-a-floor-2026-12-30-unpinned-tlc-development-evidence).
    A model is no evidence about the code. It has no A stream, no syncs and no checkpoint that fails half-way.
 9. **Limits and decisions** (safest default, 2026-12-30):
    - C only sends its stream to A. It takes no copy of others, and B none of C's: with a session between B and C the
