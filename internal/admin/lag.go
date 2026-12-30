@@ -68,7 +68,7 @@ type ReplicationLag struct {
 // (docs/spec/Transactions/06-one-order-joining.md, item 8, W1). PartnerWait is there on the
 // sequencer while a write of its own waits for the owner partner, and with it every write behind.
 // PartnerPin is there on the owner partner while it keeps its copy of the sequencer's journal.
-// Restart is why only a new start of this node ends a wait; then PartnerWait is not there.
+// Restart is why this node waits for what only a new start of it ends; then PartnerWait is not there.
 type Transactions struct {
 	PartnerWait *PartnerWait `json:"partner_wait,omitempty"`
 	PartnerPin  *PartnerPin  `json:"partner_pin,omitempty"`

@@ -3,6 +3,7 @@ package normalnode
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -23,7 +24,7 @@ func largestTransactions(why string) *admin.Transactions {
 		PartnerWait: &admin.PartnerWait{State: "WAITING(owner-partner)", Authority: strings.Repeat("x", 16), Slot: math.MaxUint64, Since: at, Partner: strings.Repeat("x", 36), Why: cutText(why), Needs: partnerWaitNeeds},
 		PartnerPin: &admin.PartnerPin{State: "PIN_FULL", StreamJournal: strings.Repeat("x", 36), From: math.MaxUint64, Bytes: math.MaxInt64, Limit: math.MaxInt64,
 			Why: pinUnknown + ". It ends with a checkpoint of A's closure on this disk that covers frame 18446744073709551615 (it covers frame 18446744073709551615), or with a successor that serves", Needs: partnerPinNeeds},
-		Restart: cutMiddle((&ownWait{why: errors.New(why)}).Error(), adminRestartBytes),
+		Restart: restartText(fmt.Errorf("WAITING(sequencer-gate): the sweep of the stopped A failed: %s", why)),
 	}
 }
 
@@ -181,5 +182,13 @@ func TestCutMiddleKeepsBothEnds(t *testing.T) {
 	t.Parallel()
 	if got := cutMiddle("0123456789", 4); got != "01 ... 89" || cutMiddle("0123", 4) != "0123" {
 		t.Fatal(got)
+	}
+	for _, w := range []error{&restartWait{}, &ownWait{}, &ownWait{why: errInjected}} {
+		if got := restartText(w); got != w.Error() {
+			t.Errorf("a text of ours is cut: %s", got)
+		}
+	}
+	if got := restartText(errors.New("begin" + strings.Repeat("\x01", 4096) + "end")); !strings.HasPrefix(got, "begin") || !strings.HasSuffix(got, "end") {
+		t.Errorf("%q", got)
 	}
 }

@@ -270,7 +270,9 @@ func (c *ReplicationConfig) ownSlotUnwatched() bool {
 }
 
 // lookAtOwnSlot notes on A who holds the slot and since when. It answers and sends nothing, and
-// denies nobody: without the client path nothing is bounded, as before.
+// denies nobody: without the client path nothing is bounded, as before. An A whose right is gone
+// is swept instead, as at its stop: a floor that closes the authority stops nobody by itself, and
+// without a sweep neither PartnerWait nor RestartWait would speak.
 func (r *Replication) lookAtOwnSlot(clock func() time.Time) {
 	r.mu.Lock()
 	s, hash := r.roles, r.hash
@@ -281,6 +283,10 @@ func (r *Replication) lookAtOwnSlot(clock func() time.Time) {
 	c, err := s.closureFor(hash)
 	if err != nil {
 		return // not A
+	}
+	if c.serial.stopped() != nil {
+		c.runs.sweep()
+		return
 	}
 	_ = c.serial.quiet(func() error { // never fails; the clock is read under the lock (checkHolder)
 		now := clock()

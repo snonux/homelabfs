@@ -355,9 +355,10 @@ func (w *partnerWait) Unwrap() error { return fsapi.Unavailable }
 // which slot, since when the looks see it open, and which node B is, whose acceptance ends it.
 // Nil on every other node, without runs, and for a slot that is younger. It is one look old
 // (closure.checkHolder, or lookAtOwnSlot on a node without the client path), and it is no
-// RestartWait: a B that has room again ends it. So it is nil where only a restart ends the wait:
-// at a stopped A, which no look updates, and behind an origin that is gated for good. A full
-// pin of B ends in it (part 9 of the transactions, item 4).
+// RestartWait: a B that has room again ends it, if B is still that launch and A's origin comes
+// back to it (without the client path it does not, once its session ended with the write in doubt).
+// It is nil at a stopped A, which no look updates, and behind an origin that is gated for good:
+// RestartWait speaks there. A full pin of B ends in it (part 9 of the transactions, item 4).
 func (r *Replication) PartnerWait() error {
 	if w := r.partnerWait(); w != nil {
 		return w

@@ -202,9 +202,11 @@ owner's delegation, and the owner may override.
      with runs, with `partner_wait` (A's `PartnerWait`), `partner_pin` (B's pin, with `PIN_FULL`)
      and `restart` (`RestartWait`); without runs the reply is as before. `PartnerWait` had three
      faults: it was silent on an A without the client path (such a node now looks at the slot by
-     the clock, for the status alone, `startOwnSlotWatch`); at a stopped A, or behind an origin
+     the clock, for the status alone, `startOwnSlotWatch`; only tests have such an A with runs,
+     as an install with runs needs the room of the client path); at a stopped A, or behind an origin
      gated for good, it still named B (now only `RestartWait` speaks there); and it compared with
-     a constant (now with `ClientOptions.HolderWait`, where that is set). Not there yet:
+     a constant (now with `ClientOptions.HolderWait`, where that is set). A cannot tell whether its wait ends by itself: not if B is another launch by
+     now, nor if A's origin does not come back to it, and the text says so. Not there yet:
      `WAITING(order-word)` of item 3.
      From the review of 4d-5, before the key sets `MaterializeConfig.OneOrder`:
      *C1, cured (4d-6, first step):* if two eligible launches build the one order, they are the

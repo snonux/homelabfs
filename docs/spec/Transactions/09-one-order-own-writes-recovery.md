@@ -121,8 +121,9 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      look old, and it is no `RestartWait`: a B with room ends it
      (`TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`). The look itself (`checkHolder`) notes
      the open slot's age by default, with runs or without: one small value in RAM per look, which
-     only `PartnerWait` reads, and that answers only with runs. W1 of part 6, item 8, says where it is shown. The operator raises the bound of that
-     B and starts it again, or makes a takeover. Still open: that A asks for B's room before the
+     only `PartnerWait` reads, and that answers only with runs. W1 of part 6, item 8, says where it is shown. The operator makes a
+     takeover. To raise the bound B must be started again, and another launch of B has no roles under
+     this authority (part 8, item 5), so that needs a new authority too. Still open: that A asks for B's room before the
      grant (part 8, item 4), so that the slot does not open at all.
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B
      that is lost for its roles (part 8, item 4), and its disk is then a journal copy of A like that of any
