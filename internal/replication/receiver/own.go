@@ -165,6 +165,11 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 	if err := r.scanOwn(ctx); err != nil {
 		return todo, err
 	}
+	if r.cfg.Opens && r.ownNext == 1 && (r.cfg.OwnRoom == nil || r.cfg.OwnRoom(false)) {
+		if err := r.openOwn(ctx); err != nil {
+			return todo, err
+		}
+	}
 	now, own := r.cfg.Now(), r.ownRoom()
 	for work := 0; len(todo) > 0 && work < turnWork; todo = todo[1:] {
 		c := todo[0]

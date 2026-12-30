@@ -74,6 +74,19 @@ func OpenAudit(ctx context.Context, name string) (*AuditLog, error) {
 	return &AuditLog{file: f}, nil
 }
 
+// Alone keeps every other caller of Alone away from this log until Close. A daemon whose own lock is not in the directory of its socket,
+// but at the volume, takes this one as well before it removes a stale socket: a copy of the volume has another lock.
+func (a *AuditLog) Alone() error {
+	f, ok := a.file.(*os.File)
+	if !ok {
+		return errors.New("audit is no file")
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fmt.Errorf("another process has the audit %s: %w", f.Name(), err)
+	}
+	return nil
+}
+
 // Record durably appends the event before returning success. The first file
 // failure permanently disables this handle; later calls cannot append behind
 // an uncertain partial record. Context/marshal refusals do not touch the file.

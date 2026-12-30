@@ -43,7 +43,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -770,7 +769,8 @@ func (s *supervisor) markKilled() error {
 // refuse the next start (NFS6-F1). Every process that makes this socket holds the
 // volume's lifecycle lock until it has closed it. So with that lock in hand it has no
 // owner; that nothing listens on it is checked too. Anything else stays. Only a copy of
-// the volume with the same control_dir has another lock for the same socket.
+// the volume with the same control_dir has another lock for the same socket. The daemon does the same itself
+// (clearAdminSocket); here it comes before anything is started, so that a socket that stays is the supervisor's own refusal.
 func removeStaleSocket(c Config) (err error) {
 	name := socketPath(c)
 	if _, err := os.Lstat(name); errors.Is(err, os.ErrNotExist) {
@@ -787,24 +787,7 @@ func removeStaleSocket(c Config) (err error) {
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return fmt.Errorf("admin socket preserved: the volume is in use: %w", err)
 	}
-	var st unix.Stat_t
-	if err := unix.Lstat(name, &st); err != nil {
-		return err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Uid != uint32(os.Geteuid()) {
-		return fmt.Errorf("%s preserved: not a socket of the daemon uid", name)
-	}
-	conn, err := net.DialTimeout("unix", name, 2*time.Second)
-	if err == nil {
-		return errors.Join(fmt.Errorf("%s preserved: a process answers there", name), conn.Close())
-	}
-	if !errors.Is(err, unix.ECONNREFUSED) {
-		return fmt.Errorf("%s preserved: %w", name, err)
-	}
-	if err := os.Remove(name); err != nil {
-		return err
-	}
-	return syncDir(c.ControlDir)
+	return admin.RemoveStaleSocket(name)
 }
 
 // firstLine hands the first line written to it to ready, and keeps the start of what comes

@@ -136,8 +136,9 @@ the same target, order of controls and audit log:
   there, `/tmp`-like ones excepted: who can swap the directory could turn the daemon's `chmod` on another
   file. The daemon makes
   `replication-recovery.sock` in it, with that group and mode 0660. Anything else refuses the start,
-  as does a socket that is there already (as for the [admin socket](spec/Administration.md#socket-and-authentication):
-  look, then remove it) and a policy without a Recovery principal.
+  as does a policy without a Recovery principal. A start removes the socket of a dead daemon by itself, as it does with the
+  [admin socket](spec/Administration.md#socket-and-authentication); the lock that shows it to be dead is the empty file
+  `replication-recovery.lock` (mode 0600) beside it, which stays: do not remove it.
 - **The group lets a user knock, and gives no right.** The kernel's UID decides, by the policy: Read and
   Recovery operations as listed, Control never, not even for the daemon's user. Who is not listed is
   refused before a byte is read, with an event and without an audit line. So is a reader who asks for

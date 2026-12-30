@@ -98,10 +98,16 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 		// below the attestation. A recorded stop says what is true now, and is held against the same floor.
 	}
 	err = e.question(ctx, c, g)
+	if n, bad := e.behind(c.Attempt, g, err); n != nil || bad != nil {
+		if bad != nil {
+			return bad
+		}
+		return e.proveNext(ctx, c, g, n)
+	}
 	if reason := takeover.WaitReason(err); stale != nil && reason != "" {
 		return takeover.WaitFor(reason, fmt.Errorf("%w; %w", stale, err))
 	}
-	if !errors.Is(err, ErrNotStopped) || !g.mayStop {
+	if !g.mayStop || !e.notStopped(c.Attempt, g, err) {
 		return err
 	}
 	return e.order(ctx, c, g, all)
@@ -111,6 +117,17 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 // Both can be true, as a stop revokes nothing anew behind one that ended UNKNOWN. Of a store that was put back it is a sign too,
 // and there the recorded stop is refused for the same floor.
 var errNotAbove = errors.New("exclusion: the attestation does not raise the floor")
+
+// errPaused: the broker is asked again later.
+var errPaused = errors.New("the broker had no proof")
+
+// notStopped: err is the broker's word that it knows no stop of g, or that was its last word and it is asked again later. Until then a person is
+// waited for by it, and an approval counts at once.
+func (e *Excluder) notStopped(attempt record.UUID, g guest, err error) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return errors.Is(err, ErrNotStopped) || errors.Is(err, errPaused) && e.unstopped[of{attempt, g.Target, g.again}]
+}
 
 func (e *Excluder) openRequest(attempt record.UUID, t codec.Target) (*participant.Exchange, error) {
 	all, err := e.cfg.Asks.Exchanges(attempt)
@@ -272,7 +289,8 @@ func (e *Excluder) sends(ctx context.Context, x participant.Exchange) (Result, e
 	return res, err
 }
 
-// question asks whether the broker recorded a stop of g. ErrNotStopped comes through as it is.
+// question asks whether the broker recorded a stop of g, or at a cold start whether the host started again since g ran.
+// ErrNotStopped comes through as it is.
 func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error {
 	q, err := e.ask(ctx, c, g)
 	if err != nil {
@@ -287,6 +305,9 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 		delete(e.next, of{c.Attempt, g.Target, g.again})
 		e.mu.Unlock()
 	}
+	e.mu.Lock()
+	e.unstopped[of{c.Attempt, g.Target, g.again}] = errors.Is(err, ErrNotStopped)
+	e.mu.Unlock()
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -299,26 +320,10 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	if _, _, err := e.checkAnswer(x, answer); err != nil {
 		return waitClose(g.node(), "exclusion: the answer is no proof: %w", err)
 	}
-	if err := e.unjoined(g, answer); err != nil {
+	if err := e.unjoined(c.Attempt, g, q.Nonce, answer); err != nil {
 		return err
 	}
 	return e.accept(ctx, c, g, q.Nonce, answer)
-}
-
-// unjoined refuses a recorded stop that names another launch of the guest which no join record names. Then a record can be stale:
-// it says that a daemon runs in the launch that ended, and it runs in this one. The question of I5 opens nothing anew and does not ask.
-func (e *Excluder) unjoined(g guest, answer []byte) error {
-	s, err := codec.OpenRecordedStop(answer, e.key)
-	if err != nil || g.again {
-		return err
-	}
-	for _, p := range s.Present {
-		if p.Target.VM == g.VM && p.Target != g.Target && !slices.Contains(g.joined, p.Target) {
-			return takeover.WaitFor("discovery", fmt.Errorf("exclusion: the guest of node %v is in launch %v by now, and no join record names that: start its daemon with the launch that the host handed in, or stop the guest by the broker",
-				g.node(), p.Target.Launch.Launch))
-		}
-	}
-	return nil
 }
 
 // ask gives the question to send, which is in the log. It is a new one, with a new nonce, unless the last one still waits for its
@@ -343,7 +348,7 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	if err != nil {
 		return q, err
 	}
-	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor}
+	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold}
 	if old, ok := e.again(last); ok {
 		if q.Nonce = last; bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(q)) {
 			return q, nil
@@ -376,7 +381,7 @@ func (e *Excluder) pause(attempt record.UUID, g guest, n int) error {
 	defer e.mu.Unlock()
 	now := e.cfg.Clock.Now()
 	if next := e.next[of{attempt, g.Target, g.again}]; now.Before(next) {
-		return waitClose(g.node(), "exclusion: the broker had no proof, and is asked again in %v", next.Sub(now).Round(time.Second))
+		return waitClose(g.node(), "exclusion: %w, and is asked again in %v", errPaused, next.Sub(now).Round(time.Second))
 	}
 	e.next[of{attempt, g.Target, g.again}] = now.Add(min(time.Duration(n+1)*firstPause, mostPause))
 	return nil

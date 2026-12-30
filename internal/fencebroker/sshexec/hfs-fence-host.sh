@@ -124,13 +124,14 @@ rocky_state() {
 # lines must stand exactly so: vm-bhyve does not read the file as sysrc does.
 closed() {
 	[ "$(grep -c on_restart "$conf")" = 1 ] && grep -Fqx 'on_restart="shutdown"' "$conf" &&
-		[ "$(grep -c bhyve_options "$conf")" = 1 ] && grep -Fqx "bhyve_options=\"-k $ROOT/permit-$name\"" "$conf" &&
+		[ "$(grep -c bhyve_options "$conf")" = 1 ] && grep -Fqx "bhyve_options=\"-k $ROOT/permits/permit-$name\"" "$conf" &&
 		[ "$(grep -c on_fault "$conf")" = 0 ]
 }
 
 # has_permit: the guard's permit file, or anything in its place, exists. With it
-# anyone can start the guest. The guard makes and removes it under this lock.
-has_permit() { [ -e "$ROOT/permit-$name" ] || [ -L "$ROOT/permit-$name" ]; }
+# anyone can start the guest. The guard makes and removes it under this lock, in a
+# file system in memory, so that none outlives a power cut.
+has_permit() { [ -e "$ROOT/permits/permit-$name" ] || [ -L "$ROOT/permits/permit-$name" ]; }
 
 start_of() { ps -ww -p "$1" -o lstart= | awk 'NF { $1 = $1; gsub(/ /, "_"); print }'; }
 
@@ -202,8 +203,18 @@ watch() {
 	sync
 }
 
+# inspect: as in observe, what lets a guest start comes before the processes. The
+# broker relies on it before it calls a launch of an earlier boot over.
 inspect() {
+	if has_permit; then echo 'permit=yes'; else echo 'permit=no'; fi
 	config_facts
+	if closed; then
+		echo 'closed=yes'
+		echo "launch_guard=$GUARD"
+	else
+		echo 'closed=no'
+		echo 'launch_guard=none'
+	fi
 	row=$(vm_row "$name")
 	set -- $row
 	echo "datastore=$1"
@@ -231,13 +242,6 @@ inspect() {
 		inode=$(stat -f '%i' "$f")
 		echo "disk=${f##*/}:$inode"
 	done
-	if closed; then
-		echo 'closed=yes'
-		echo "launch_guard=$GUARD"
-	else
-		echo 'closed=no'
-		echo 'launch_guard=none'
-	fi
 }
 
 arm() {

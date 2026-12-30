@@ -67,7 +67,7 @@ func (a *Attempt) prepare(ctx context.Context, key transition.Key) error {
 		}
 	}
 	defer a.note()
-	return a.c.cfg.Asks.Prepare(ctx, participant.Request{Cluster: a.c.cfg.Ask.Cluster, Key: key, To: to, Trigger: trigger,
+	return a.c.cfg.Asks.Prepare(ctx, participant.Request{Cluster: a.c.cfg.Ask.Cluster, Key: key, To: to, Trigger: a.cmd.trigger(),
 		Closes: closes, Closure: a.seen.authority.Closure})
 }
 

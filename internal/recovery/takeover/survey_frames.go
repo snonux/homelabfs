@@ -86,6 +86,15 @@ func more(s survey.Set, has record.ReportHoldings) error {
 			return conflict(record.NormalRef{Stream: c.Stream, Sequence: c.Through}, fmt.Errorf(why+" (a checkpoint of the other node says it)", through))
 		}
 	}
+	for _, f := range has.Began {
+		through, named := s.Through(f.Stream)
+		if f.Kind == 0 && (!named || f.Stream == s.Stream) {
+			continue // what comes behind the report in its journal, and in one that is newer than it, is of a recovery
+		}
+		if behind(f.Stream, f.Sequence) && !segment.RecoveryKind(f.Kind) {
+			return conflict(record.NormalRef{Stream: f.Stream, Sequence: f.Sequence}, fmt.Errorf(why+" (the other node has the beginning of it)", through))
+		}
+	}
 	return nil
 }
 

@@ -83,9 +83,8 @@ func TestCSIKilledDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	// The admin socket of a killed daemon is preserved until an operator
-	// removes it (docs/spec/Administration.md).
-	if err := os.Remove(socketPath(r.c)); err != nil {
+	// The next daemon removes the admin socket that the killed one left (docs/spec/Administration.md).
+	if _, err := os.Lstat(socketPath(r.c)); err != nil {
 		t.Fatal(err)
 	}
 	_, stop := startNFSServe(t, r.config)

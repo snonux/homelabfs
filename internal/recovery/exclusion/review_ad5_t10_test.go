@@ -309,7 +309,8 @@ func TestReviewAnOpenRequestBesideAProofForbidsNothing(t *testing.T) {
 }
 
 // A stale join record: it says that a daemon of A runs in the launch that ended, and it runs in the next one. C3 has the broker's
-// word that the guest is in another launch by now, which no record names, and waits (finding 4). It was believed before.
+// word that the guest is in another launch by now, which no record names (finding 4). It was believed before. Now that launch has to end
+// too: by a stop that a person approves (finding 4 of the review of T15), as whatever ran there is over then.
 func TestReviewAStaleJoinRecordIsNotBelieved(t *testing.T) {
 	b := newBench(t)
 	b.finish(b.attempt(9))
@@ -318,12 +319,18 @@ func TestReviewAStaleJoinRecordIsNotBelieved(t *testing.T) {
 	b.rig.Boot(id(nodeA), 40, true)
 	b.joins(launch(nodeA, 40), was) // runs in 40
 	c := b.attempt(10, launch(nodeA, 40))
-	b.waits(c, 3, "discovery", "no join record names that")
+	b.rig.Refuse = errAway
+	b.waits(c, 3, waitA, "which no join record names")
 	if all, err := b.asks.Exchanges(c.Attempt); err != nil || slices.ContainsFunc(all, func(x participant.Exchange) bool { return len(x.Proof) > 0 }) {
 		t.Fatal("a proof was kept", err)
 	}
 	if !b.rig.Guest(id(nodeA)).Running {
 		t.Fatal("A is down")
+	}
+	b.rig.Refuse = nil
+	b.finish(c)
+	if b.rig.Guest(id(nodeA)).Running {
+		t.Fatal("a proof, and the daemon runs on")
 	}
 }
 

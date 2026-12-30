@@ -43,11 +43,16 @@ func installed(t *testing.T) *installation {
 		i.replace(d+"/allowlist.bin", testAllowlist(t), 0o400)
 	}
 	i.replace(i.dir+"/key/attest.ed25519", []byte("not a key"), 0o400)
+	permits := i.dir + "/permits"
+	if err := os.Mkdir(permits, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	good := map[string]string{"sync": "standard", "canmount": "on", "readonly": "off"}
 	i.mounts = map[string]Mount{
 		"/":       {"zfs", "zroot/ROOT/default", "/"},
 		i.dir:     {"zfs", "zroot/hfs-fence", i.dir},
 		i.copyDir: {"zfs", "zdata/hfs-fence-copy", i.copyDir},
+		permits:   {"tmpfs", "tmpfs", permits},
 	}
 	i.props = map[string]map[string]string{"zroot/hfs-fence": good, "zdata/hfs-fence-copy": good}
 	return i
@@ -127,16 +132,19 @@ func TestInstallationCheck(t *testing.T) {
 		change func(*installation)
 		want   []string
 	}{
-		"complete":          {func(*installation) {}, nil},
-		"root mode":         {func(i *installation) { chmod(t, i.dir, 0o750) }, []string{"store: root directory", "records: readable"}},
-		"directory mode":    {func(i *installation) { chmod(t, i.dir+"/audit", 0o755) }, []string{"store: directory audit"}},
-		"directory missing": {func(i *installation) { move(t, i.dir+"/attest") }, []string{"store: directory attest", "records: readable"}},
-		"copy directory":    {func(i *installation) { move(t, i.copyDir+"/guard") }, []string{"copy: directory guard", "records: readable"}},
-		"allowlist mode":    {func(i *installation) { chmod(t, i.dir+"/allowlist.bin", 0o600) }, []string{"store: allowlist.bin"}},
-		"allowlist of copy": {func(i *installation) { i.replace(i.copyDir+"/allowlist.bin", []byte("x"), 0o400) }, []string{"records: same allowlist in store and copy"}},
-		"allowlist corrupt": {func(i *installation) { i.replace(i.dir+"/allowlist.bin", []byte("x"), 0o400) }, []string{"records: same allowlist in store and copy", "records: allowlist"}},
-		"key missing":       {func(i *installation) { move(t, i.dir+"/key/attest.ed25519") }, []string{"store: key/attest.ed25519 (not opened)"}},
-		"key mode":          {func(i *installation) { chmod(t, i.dir+"/key/attest.ed25519", 0o440) }, []string{"store: key/attest.ed25519 (not opened)"}},
+		"complete":            {func(*installation) {}, nil},
+		"root mode":           {func(i *installation) { chmod(t, i.dir, 0o750) }, []string{"store: root directory", "records: readable"}},
+		"directory mode":      {func(i *installation) { chmod(t, i.dir+"/audit", 0o755) }, []string{"store: directory audit"}},
+		"directory missing":   {func(i *installation) { move(t, i.dir+"/attest") }, []string{"store: directory attest", "records: readable"}},
+		"copy directory":      {func(i *installation) { move(t, i.copyDir+"/guard") }, []string{"copy: directory guard", "records: readable"}},
+		"allowlist mode":      {func(i *installation) { chmod(t, i.dir+"/allowlist.bin", 0o600) }, []string{"store: allowlist.bin"}},
+		"allowlist of copy":   {func(i *installation) { i.replace(i.copyDir+"/allowlist.bin", []byte("x"), 0o400) }, []string{"records: same allowlist in store and copy"}},
+		"allowlist corrupt":   {func(i *installation) { i.replace(i.dir+"/allowlist.bin", []byte("x"), 0o400) }, []string{"records: same allowlist in store and copy", "records: allowlist"}},
+		"permits on the disk": {func(i *installation) { i.mounts[i.dir+"/permits"] = i.mounts[i.dir] }, []string{"store: permits is emptied by a boot"}},
+		"permits missing":     {func(i *installation) { move(t, i.dir+"/permits") }, []string{"store: permits is emptied by a boot"}},
+		"permits for others":  {func(i *installation) { chmod(t, i.dir+"/permits", 0o755) }, []string{"store: permits is emptied by a boot"}},
+		"key missing":         {func(i *installation) { move(t, i.dir+"/key/attest.ed25519") }, []string{"store: key/attest.ed25519 (not opened)"}},
+		"key mode":            {func(i *installation) { chmod(t, i.dir+"/key/attest.ed25519", 0o440) }, []string{"store: key/attest.ed25519 (not opened)"}},
 		"key linked": {func(i *installation) {
 			if err := os.Link(i.dir+"/key/attest.ed25519", i.dir+"/key/second"); err != nil {
 				t.Fatal(err)

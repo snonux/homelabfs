@@ -113,6 +113,48 @@ func (x *Executor) Observe(ctx context.Context, c fencebroker.Call) (fencebroker
 		Continuous: o.Continuous, HostBoot: boot, Stopped: o.Stopped}, nil
 }
 
+var _ fencebroker.Looker = (*Executor)(nil)
+
+// Look implements fencebroker.Looker with the helper's read-only inspect. The enrolled launch does not count: it is of the boot of the
+// enrolment, and who runs now is the question. A guest whose identities changed since, or that the helper refuses to
+// describe, as beside Rocky, is an error.
+func (x *Executor) Look(ctx context.Context, t codec.EnrolledTarget, deadline time.Time) (s fencebroker.Standing, err error) {
+	i := slices.IndexFunc(x.enrolment.Guests, func(g Guest) bool { return g.Name == t.Name })
+	if i < 0 {
+		return s, fmt.Errorf("%w: %q is not enrolled", ErrTarget, t.Name)
+	}
+	r, err := x.client.call(ctx, x.left(fencebroker.Call{Deadline: deadline}), "inspect", t.Name)
+	if err != nil {
+		return s, err
+	}
+	g, err := inspected(r, t.Name)
+	if err != nil {
+		return s, err
+	}
+	shown, err := g.shown()
+	if err != nil {
+		return s, err
+	}
+	if shown.Node, shown.Cluster = t.Node, t.Cluster; !reflect.DeepEqual(shown, t) { // the host knows neither
+		return s, fmt.Errorf("%w: UUID, configuration, datasets or disks of %s are not the enrolled ones", ErrTarget, t.Name)
+	}
+	permit, err := r.flag("permit")
+	if err != nil {
+		return s, err
+	}
+	closed, err := r.flag("closed")
+	if err != nil {
+		return s, err
+	}
+	inKernel, err := r.flag("context")
+	if err != nil {
+		return s, err
+	}
+	boot, err := hexUUID(g.Boot)
+	return fencebroker.Standing{HostBoot: boot, NoPermit: !permit, Closed: closed && g.LaunchGuard == x.enrolment.Guests[i].LaunchGuard,
+		NoProcess: g.PID == "Stopped" && len(r["process"]) == 0, NoContext: !inKernel}, err
+}
+
 // codec returns the guest's allowlist entry and launch.
 func (g Guest) codec() (codec.EnrolledTarget, codec.NodeLaunch, error) {
 	var l codec.NodeLaunch

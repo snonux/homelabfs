@@ -192,7 +192,7 @@ func guardDigest(t *testing.T) string {
 		_, _ = fmt.Fprintf(h, "%s %d\n%s", name, len(b), b)
 		n++
 	}
-	if n != 5 {
+	if n != 9 {
 		t.Fatalf("%d sources of the guard", n)
 	}
 	b, err := os.ReadFile(filepath.Join(root, "tools/lab/vms.sh"))

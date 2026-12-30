@@ -138,7 +138,7 @@ func TestALeftPermitDeniesTheProof(t *testing.T) {
 	if o, err := h.settled(g); err != nil || !o.positive() {
 		t.Fatalf("without a permit: %+v %v", o, err)
 	}
-	permit := filepath.Join(h.dir, "root/permit-hfs-test0")
+	permit := filepath.Join(h.dir, "root/permits/permit-hfs-test0")
 	for what, leave := range map[string]func() error{
 		"file": func() error { return os.WriteFile(permit, nil, 0o400) },
 		"link": func() error { return os.Symlink("nowhere", permit) },
@@ -149,9 +149,9 @@ func TestALeftPermitDeniesTheProof(t *testing.T) {
 		if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.NoReplacement || o.positive() {
 			t.Errorf("%s: %+v %v", what, o, err)
 		}
-		h.remove("root/permit-hfs-test0")
+		h.remove("root/permits/permit-hfs-test0")
 	}
-	h.put("root/permit-hfs-test1", "")
+	h.put("root/permits/permit-hfs-test1", "")
 	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || !o.positive() {
 		t.Errorf("another guest's permit: %+v %v", o, err)
 	}

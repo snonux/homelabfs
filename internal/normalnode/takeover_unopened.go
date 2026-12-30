@@ -19,6 +19,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -77,10 +78,10 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	seen := map[record.UUID]bool{c.self.Node: true}
 	for _, l := range copies {
 		seen[l.Stream.Origin] = true
-		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true})
+		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true, begun: l.Cut})
 	}
 	if cerr == nil {
-		d.streams = append(d.streams, withoutCopy(a, seen)...)
+		d.streams = append(d.streams, withoutCopy(a, c.self.Node, seen)...)
 	}
 	d.readAll(ctx, hash)
 	c.compareWords(ctx, a, d)
@@ -109,6 +110,7 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 		return nil, err
 	}
 	var out []planStream
+	takes := c.journals.cuts.Load()
 	for _, stream := range streams {
 		s := planStream{stream: stream, own: true}
 		j, err := c.journals.openedWithin(ctx, stream)
@@ -117,9 +119,10 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 		case j != nil:
 			s.src, err = j.OriginSource, j.settled(ctx)
 		default:
-			var end *segment.OwnCutEnd
-			if s.src, end, err = looks.Look(ctx, c.journals.backend, stream, c.journals.limits); err == nil && end != nil {
-				err = errOwnCut
+			if s.src, s.cut, err = looks.Look(ctx, c.journals.backend, stream, c.journals.limits); err == nil && s.cut != nil {
+				if _, _, err = s.cut.Creator(); err == nil && !takes {
+					err = errOwnCut
+				}
 			}
 			s.unread, s.stands = looks.Left(stream), true // it has just listed the files
 		}
@@ -129,14 +132,23 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 	return out, nil
 }
 
-// withoutCopy is a line for each node of a of which no stream was seen.
-func withoutCopy(a record.NormalAuthority, seen map[record.UUID]bool) (out []planStream) {
+// withoutCopy is a line for each node of a of which self should have a stream and none was seen.
+func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUID]bool) (out []planStream) {
+	if onlyCopiesUnder(a, self) {
+		return nil // no word to a client rests on a copy here, and the next pair always has the node that serves them
+	}
 	for _, node := range a.Admitted {
-		if !seen[node] {
+		if !seen[node] && !onlyCopiesUnder(a, node) {
 			out = append(out, planStream{stream: record.OriginStream{Origin: node}, err: errors.New("no copy of a stream of this node is here")})
 		}
 	}
 	return out
+}
+
+// onlyCopiesUnder says that no launch of node has a right under a, so no journal of its own has a change. It is the node that the takeover
+// before a gave up: that one is admitted, and neither the sequencer nor its partner (FollowSuccessor).
+func onlyCopiesUnder(a record.NormalAuthority, node record.UUID) bool {
+	return !takeover.First(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node
 }
 
 // word notes what an own receiver checkpoint confirms, of each stream the highest frame, and each different one of

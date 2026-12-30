@@ -43,7 +43,8 @@ func decodeFloored(body []byte) (any, error) {
 }
 
 func knownMinor(magic string, kind, minor uint16) bool {
-	return minor == normalMinor(magic, kind) || magic == "HFSNREC\x00" && kind == NormalLifetimeReportKind && minor == normalFloorMinor
+	return minor == normalMinor(magic, kind) || magic == "HFSNREC\x00" &&
+		(kind == NormalLifetimeReportKind && minor == normalFloorMinor || kind == NormalCloseKind && minor == normalCutsMinor)
 }
 
 // validateLifetimeReport checks the context-free report rules: one node, two

@@ -29,6 +29,8 @@ type Case struct {
 	Predecessors, Successors []record.Authority
 	// Open are all rights and views of each launch that its own answers do not close as a whole.
 	Open []fence.Domain
+	// Cold: the operator said that all nodes were down (Command.Cold). Only then a restart of the host is proof of an end.
+	Cold bool
 }
 
 // Excluder is the action of C3. A wait is an error of WaitFor.
@@ -47,15 +49,16 @@ type Excluder interface {
 
 // fences: what C3 could never do is said before anybody is stopped. At D1 it is a refusal, and at D5 the attempt waits or ends by it.
 // Two things count only until D2: a launch that needs a recorded stop, and one without a join record. From the reservation on every
-// node is closed for good, the broker or that launch may still help, and an attempt is the only way on.
-func (c *Controller) fences(ctx context.Context, l *lines, own record.UUID, s seen, recorded bool) {
+// node is closed for good, the broker or that launch may still help, and an attempt is the only way on. The first does not count at a cold
+// start either: the volume is as good as closed, and that the broker has each stop is what the operator says and C3 asks.
+func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own record.UUID, s seen) {
 	cfg := c.cfg.Close
 	if cfg == nil || cfg.Exclusion == nil || cfg.Exclusion.Look == nil || !s.pair[0].Node.Valid() {
 		return
 	}
 	asked, _, _ := c.asked(own) // an error comes back with the next one that reads the log
 	err := cfg.Exclusion.Look(ctx, s.authority, s.pair)
-	if recorded && strings.HasPrefix(WaitReason(err), NoRecordedStop) { // the last thing that the look says, so nothing else is hidden by it
+	if (cmd.Cold || cmd.StopsRecorded) && strings.HasPrefix(WaitReason(err), NoRecordedStop) { // the last thing that the look says, so nothing else is hidden by it
 		err = nil
 	}
 	if err == nil && asked.Reserved == nil {
@@ -143,7 +146,7 @@ func (a *Attempt) needs(ctx context.Context) (n need, err error) {
 	if err != nil {
 		return n, err
 	}
-	n.Case = Case{Attempt: a.id, Authority: a.seen.authority, Promise: stored[0].Promise, Pair: a.seen.pair}
+	n.Case = Case{Attempt: a.id, Authority: a.seen.authority, Promise: stored[0].Promise, Pair: a.seen.pair, Cold: a.cmd.Cold}
 	for _, l := range launchesOf(n.inventory) {
 		if _, whole := answersOf(l, n.inventory, n.own); !whole {
 			n.Open = append(n.Open, slices.DeleteFunc(slices.Clone(n.inventory), func(d fence.Domain) bool { return d.Launch != l })...)

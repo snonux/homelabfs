@@ -11,6 +11,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -98,4 +101,29 @@ func openServedJournal(ctx context.Context, dir string) (*os.File, *vfs.OS, erro
 	}
 	journal, err := openJournalRoot(ctx, dir)
 	return lock, journal, err
+}
+
+// clearServeSocket removes the admin socket that a killed replication-serve left. Each one holds the shared lock on normal-journal from before it
+// makes the socket until it has closed it. So under the exclusive lock there is none that lives, and none starts meanwhile. If
+// the lock cannot be had, or there is no such directory, the socket stays and the start is refused.
+//
+// It comes first in a start: the logs of a takeover list the control directory before admin.Listen does.
+func clearServeSocket(c Config) (err error) {
+	path := filepath.Join(c.ControlDir, serveAdminSocket)
+	if !c.AllOriginAdmin && !c.AllOriginTakeover || !present(path) {
+		return nil
+	}
+	node, err := fsapi.ParseUUID(c.NodeID)
+	if err == nil {
+		err = cluster.CheckNode(c.ControlDir, node)
+	}
+	if err != nil {
+		return err
+	}
+	lock, err := lockJournalDir(filepath.Join(c.ControlDir, "normal-journal"), unix.LOCK_EX)
+	if err != nil {
+		return fmt.Errorf("existing admin socket path preserved: %s: a daemon of this node may be running: %w", path, err)
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	return admin.RemoveStaleSocket(path)
 }

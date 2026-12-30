@@ -214,8 +214,8 @@ func TestHelperLockIsWaitedFor(t *testing.T) {
 // one that refuses, removes it, and never the other guest's.
 func TestALeftPermitIsTakenAway(t *testing.T) {
 	w := newWorld(t)
-	w.write("store/permit-hfs-test0", nil)
-	w.write("store/permit-hfs-test1", nil)
+	w.write("store/permits/permit-hfs-test0", nil)
+	w.write("store/permits/permit-hfs-test1", nil)
 	w.stop(identity(0), 1)
 	w.refused("fenced", "hfs-test0", Identity{}, fencebroker.ErrInhibited)
 	w.wantPermit("hfs-test1", true, "the other guest")

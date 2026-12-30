@@ -241,7 +241,7 @@ func TestReviewO15EndWhileARequestRuns(t *testing.T) {
 	}
 	close(stop)
 	flood.Wait()
-	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 || left[0].Name() != recoveryLock {
 		t.Errorf("%v %v", left, err)
 	}
 }

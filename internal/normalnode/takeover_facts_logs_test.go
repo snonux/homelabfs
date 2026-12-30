@@ -85,3 +85,25 @@ func TestTheDoorHidesNothing(t *testing.T) {
 		t.Error("nothing holds it")
 	}
 }
+
+// A block tells one reason. What an earlier attempt did comes first in the status, and it is not what the next command waits for.
+func TestTheBlockTellsWhatDoesNotPass(t *testing.T) {
+	passes := func(reason string) bool { return byAttempt(reason) || reason == HeldClosed }
+	for _, x := range []struct {
+		main string
+		also []string
+		want string
+	}{
+		{HeldClosed, []string{HeldGates, HeldJoin}, HeldJoin}, {HeldClosed, []string{HeldGates, HeldStartupFloor, HeldAsked, HeldEarlierData, HeldJoin}, HeldEarlierData},
+		{HeldAsked, []string{HeldEarlierData}, HeldEarlierData}, {HeldRetired, []string{HeldJoin}, HeldRetired}, {HeldStartupFloor, nil, HeldStartupFloor},
+	} {
+		h := &admin.NotInstalled{Reason: x.main, Error: x.main + " error", Needs: x.main + " needs"}
+		for _, r := range x.also {
+			h.Also = append(h.Also, admin.HeldAlso{Reason: r, Error: r + " error", Needs: r + " needs"})
+		}
+		got := heldMost(h, passes)
+		if got.Reason != x.want || got.Error != x.want+" error" || got.Needs != x.want+" needs" || len(got.Also) != len(x.also) || h.Reason != x.main {
+			t.Errorf("%+v: %+v", x, got)
+		}
+	}
+}

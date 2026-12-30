@@ -54,17 +54,25 @@ type world struct {
 	said             []string
 	slept            int
 	onExclude        func() // just before the store's lock is taken
+	kernel           fencebroker.Kernel
+	noKernel         error
+	onDisk           error // why the place of the permits is not emptied by a boot
+}
+
+// boot is boot n of the machine that the fixture runs on.
+func boot(n byte) fencebroker.Kernel {
+	return fencebroker.Kernel{Host: hashOf(0x80), Boot: uid(0x80 + n)}
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, dir: t.TempDir()}
+	w := &world{t: t, dir: t.TempDir(), kernel: boot(2)}
 	var err error
 	if w.allow, err = codec.EncodeAllowlist(allowlist()); err != nil {
 		t.Fatal(err)
 	}
 	w.store, w.copy = filepath.Join(w.dir, "store"), filepath.Join(w.dir, "copy")
-	for _, d := range []string{"store", "store/ops", "store/guard", "store/attest", "store/audit", "copy", "copy/guard"} {
+	for _, d := range []string{"store", "store/ops", "store/guard", "store/attest", "store/audit", "store/permits", "copy", "copy/guard"} {
 		if err := os.Mkdir(filepath.Join(w.dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +113,9 @@ func (w *world) guard() Guard {
 			}
 			return filestore.ExcludeUnprivileged(dir, copyDir)
 		},
-		sleep: func(time.Duration) { w.slept++ }}
+		sleep:    func(time.Duration) { w.slept++ },
+		kernel:   func() (fencebroker.Kernel, error) { return w.kernel, w.noKernel },
+		volatile: func(string) error { return w.onDisk }}
 }
 
 func (w *world) launch(name string, id Identity) (Started, error) {

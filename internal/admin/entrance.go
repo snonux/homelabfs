@@ -27,6 +27,10 @@ import (
 // RecoverySocket is the entrance's name in its directory.
 const RecoverySocket = "replication-recovery.sock"
 
+// recoveryLock is an empty file beside it, which the daemon that has the entrance keeps locked. The directory is not the daemon's
+// control directory, so the lock of that one says nothing about it; and the group can lock the directory itself, but not open this.
+const recoveryLock = "replication-recovery.lock"
+
 // RecoveryEntrance opens the second listener. Dir is owned by the daemon's user with mode
 // 0750. Policy admits its Read and Recovery principals and nobody else. Refused, which may be
 // nil, hears of everybody else; it must not wait.
@@ -41,6 +45,7 @@ type entrance struct {
 	listener *net.UnixListener
 	path     string
 	socket   os.FileInfo
+	lock     *os.File
 	// Places of its own, so that nobody here takes the daemon owner's; and who only reads
 	// takes none of those who may recover.
 	recoverers, readers chan struct{}
@@ -62,23 +67,30 @@ func openEntrance(c RecoveryEntrance) (_ *entrance, retErr error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(path); err == nil {
-		return nil, fmt.Errorf("existing recovery socket path preserved: %s", path)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect recovery socket path: %w", err)
+	lock, err := lockEntrance(c.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, lock.Close())
+		}
+	}()
+	if err := removeStale("recovery", path, 0o660); err != nil {
+		return nil, err
 	}
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
 	l.SetUnlinkOnClose(false)
-	e := &entrance{RecoveryEntrance: c, listener: l, path: path, recoverers: make(chan struct{}, maxConnections/2), readers: make(chan struct{}, maxConnections/2), done: make(chan struct{})}
+	e := &entrance{RecoveryEntrance: c, listener: l, path: path, lock: lock, recoverers: make(chan struct{}, maxConnections/2), readers: make(chan struct{}, maxConnections/2), done: make(chan struct{})}
 	if e.socket, err = os.Lstat(path); err != nil {
 		return nil, errors.Join(err, l.Close())
 	}
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, l.Close(), e.remove())
+			retErr = errors.Join(retErr, l.Close(), e.removeSocket())
 		}
 	}()
 	// The group first: with the mode first, another group could knock for a moment.
@@ -115,7 +127,32 @@ func entranceDir(path string, owner uint32) (gid uint32, err error) {
 	return st.Gid, nil
 }
 
-func (e *entrance) remove() error {
+// lockEntrance takes the lock that shows that a socket in dir has no living owner. The file stays: whoever removed it could remove
+// one that another daemon has locked.
+func lockEntrance(dir string) (*os.File, error) {
+	name := filepath.Join(dir, recoveryLock)
+	fd, err := unix.Open(name, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("recovery entrance: %s: %w", name, err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err == nil && (st.Mode != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid())) {
+		err = errors.New("not a file of the daemon uid with mode 0600")
+	}
+	if err == nil {
+		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+	}
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("recovery entrance: %s: %w", name, err), f.Close())
+	}
+	return f, nil
+}
+
+// remove lets go of the entrance once nobody listens there.
+func (e *entrance) remove() error { return errors.Join(e.removeSocket(), e.lock.Close()) }
+
+func (e *entrance) removeSocket() error {
 	st, err := os.Lstat(e.path)
 	switch {
 	case err == nil && os.SameFile(st, e.socket):

@@ -241,7 +241,7 @@ func (r *rig) newer(change func([]byte) []byte) {
 	n := uint64(len(r.audit())) + 1
 	w := &writer{}
 	w.u64(n)
-	w.u8(uint8(EventProofGivenUp) + 1)
+	w.u8(uint8(newestEvent) + 1)
 	w.hash(record.Hash{1})
 	w.uuid(uid(0x11))
 	w.u8(0)

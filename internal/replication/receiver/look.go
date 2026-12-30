@@ -4,7 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
+	"os"
+	"path"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -20,6 +25,7 @@ type LookedCopy struct {
 	Source *segment.OriginSource
 	Err    error
 	Left   uint64
+	Cut    *segment.OwnCutEnd // what is behind the last frame of Source, or nil
 }
 
 // maxLooked bounds the copies of one look. More are an error, never left out.
@@ -76,7 +82,7 @@ func LookAtCopies(ctx context.Context, b segment.Backend, a record.NormalAuthori
 }
 
 func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment.OriginLimits, looks *segment.OriginLooks) {
-	if c.Source, _, c.Err = looks.Look(ctx, replicaBackend{b}, c.Stream, limits); c.Err != nil {
+	if c.Source, c.Cut, c.Err = looks.Look(ctx, replicaBackend{b}, c.Stream, limits); c.Err != nil {
 		c.Left = looks.Left(c.Stream)
 		return
 	}
@@ -88,6 +94,65 @@ func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment
 	if c.Err = err; len(kept) > 0 {
 		c.Err = errLookConflict
 	}
+}
+
+// BegunAside gives the frames of which an open of the copies of a's one volume at node self set the beginning aside. A beginning of a seal
+// says nothing of a frame that the copy does not have.
+func BegunAside(ctx context.Context, b segment.Backend, a record.NormalAuthority, self record.UUID) (out []record.BegunFrame, err error) {
+	if len(a.Volumes) != 1 {
+		return nil, fmt.Errorf("receiver: a look at the copies of %d volumes, not one", len(a.Volumes))
+	}
+	v := a.Volumes[0]
+	base := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch}
+	b = replicaBackend{segment.ReadOnly(b)}
+	for _, origin := range a.Admitted {
+		if origin == self {
+			continue
+		}
+		base.Origin = origin
+		journals, err := listNames(ctx, b, path.Dir(segment.TornEvidenceDirectory(base)))
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range journals {
+			s, err := parseStream(base, origin.String(), j)
+			dir := segment.TornEvidenceDirectory(s)
+			if err != nil || path.Base(dir) != j {
+				return nil, fmt.Errorf("receiver: %s is of no journal", path.Join(path.Dir(dir), j))
+			}
+			files, err := listNames(ctx, b, dir)
+			if err != nil {
+				return nil, err
+			}
+			for _, name := range files {
+				at, ok := segment.AsidePlace(name)
+				if !ok || at == math.MaxUint64 || !strings.HasSuffix(name, ".partial") {
+					continue
+				}
+				begins, err := beginning(ctx, b, dir+"/"+name)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, record.Begun(s, at, begins))
+			}
+		}
+	}
+	return out, nil
+}
+
+// beginning is as much of a file as shows of what kind its frame is.
+func beginning(ctx context.Context, b segment.Backend, name string) (_ []byte, retErr error) {
+	f, err := b.Open(ctx, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	out := make([]byte, 16)
+	n, err := f.ReadAt(ctx, out, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return out[:n], nil
 }
 
 // HasCopy reports whether the exact frame ref is in this node's copy of its stream (segment.HasOriginFrame).

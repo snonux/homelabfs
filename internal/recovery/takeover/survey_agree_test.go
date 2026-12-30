@@ -49,6 +49,14 @@ func TestWhatTheTwoDisksShow(t *testing.T) {
 		"a checkpoint at C has more of B's journal": {func(d *desk) {
 			d.papers[c.Node].cuts = []record.SourceCut{{Stream: streamOf(b), Anchor: 1, Through: 9}}
 		}, "QUARANTINED(conflict:" + b.Incarnation.String() + ")", "that disk was set back, keep both", true},
+		"C has the beginning of a frame that B lacks": {func(d *desk) {
+			d.papers[c.Node].began = []record.BegunFrame{{Stream: streamOf(b), Sequence: ends(d, b) + 1, Kind: record.NormalChoiceKind}}
+		}, "QUARANTINED(conflict:" + b.Incarnation.String() + ")", "that disk was set back, keep both", true},
+		"C has the beginning of a frame of a journal that B does not name": {func(d *desk) {
+			gone := streamOf(b)
+			gone.Journal = id(77)
+			d.papers[c.Node].began = []record.BegunFrame{{Stream: gone, Sequence: 1, Kind: record.NormalFragmentKind}}
+		}, "QUARANTINED(conflict:" + id(77).String() + ")", "that disk was set back, keep both", true},
 		"more than a report reads": {func(d *desk) { d.most = 100 }, "NEEDS_OPERATOR(report-too-large:" + b.Incarnation.String() + ")", "both nodes together have", false},
 		"another frame of A in the middle": {func(d *desk) {
 			d.papers[c.Node].frames[streamOf(a)] = d.journal(a, 5)
@@ -90,6 +98,20 @@ func TestAReportInACopyIsNoConflict(t *testing.T) {
 	a := s.start(d.command())
 	if got := s.stops(a); got == atI4 || strings.HasPrefix(got, "QUARANTINED") {
 		t.Fatal(got, a.detail) // the frame differs from B's own one, which S5 finds in this fake
+	}
+}
+
+// So does the beginning of such a frame, one of a frame that is there, one of A's journals, and one without a kind where only a recovery writes.
+func TestABeginningThatIsNoConflict(t *testing.T) {
+	d := surveyed3(t)
+	b := streamOf(launch(nodeB, lifeB))
+	n, newer := uint64(len(d.papers[id(nodeB)].frames[b])), b
+	newer.Journal = id(77)
+	d.papers[id(nodeC)].began = []record.BegunFrame{{Stream: b, Sequence: n + 1, Kind: record.NormalForwardedReportKind}, {Stream: b, Sequence: n, Kind: record.NormalChoiceKind},
+		{Stream: b, Sequence: n + 2}, {Stream: newer, Sequence: 1}, {Stream: streamOf(launch(nodeA, lifeA)), Sequence: 99, Kind: record.NormalChoiceKind}}
+	s := d.atC()
+	if a := s.start(d.command()); s.run(a) != atI4 {
+		t.Fatal(a.detail)
 	}
 }
 

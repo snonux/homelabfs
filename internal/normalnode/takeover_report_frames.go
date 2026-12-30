@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -66,6 +67,10 @@ func (r *nodeReport) lookForSources(ctx context.Context, h *record.ReportHolding
 		m.sources[s.stream] = s.src
 	}
 	if h != nil {
+		var err error
+		if h.Began, err = r.began(ctx, d.streams); err != nil {
+			return fmt.Errorf("%w: what was set aside of the copies: %w", ErrReportDisk, err)
+		}
 		h.Work, h.Most = d.works(), uint64(r.mostWork())
 		for _, s := range d.streams {
 			if s.workEnd != nil && s.stream.Origin != r.self.Node {
@@ -77,6 +82,30 @@ func (r *nodeReport) lookForSources(ctx context.Context, h *record.ReportHolding
 		}
 	}
 	return nil
+}
+
+// began gives, for each copy, the last frame of which only the beginning is here: at its end, or where an open put it. What a recovery
+// wrote is no work, and one that does not show its kind is given beside the last one that does.
+func (r *nodeReport) began(ctx context.Context, streams []planStream) (out []record.BegunFrame, err error) {
+	all, err := receiver.BegunAside(ctx, r.journals.backend, r.authority, r.self.Node)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range streams {
+		if s.begun != nil && !s.begun.Seal {
+			all = append(all, record.Begun(s.stream, s.begun.Sequence, s.begun.Bytes))
+		}
+	}
+	slices.SortFunc(all, func(x, y record.BegunFrame) int {
+		return cmp.Or(compareStreams(x.Stream, y.Stream), cmp.Compare(y.Sequence, x.Sequence))
+	})
+	for _, f := range all {
+		alike := func(o record.BegunFrame) bool { return o.Stream == f.Stream && (o.Kind == 0) == (f.Kind == 0) }
+		if !segment.RecoveryKind(f.Kind) && !slices.ContainsFunc(out, alike) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }
 
 // readFrames gives the frames of stream behind after and up to through, as many as go at once.
@@ -162,7 +191,7 @@ func (r *nodeReport) openCopies(ctx context.Context) (ingester, error) {
 	if err != nil {
 		return nil, err
 	}
-	journals, unknown := r.journals.Earlier(ctx, r.authority, r.self.Node, r.current)
+	journals, unknown := r.journals.earlierSources(ctx, r.authority, r.self.Node, r.current)
 	var earlier []*segment.OriginSource
 	for _, j := range journals {
 		earlier = append(earlier, j.OriginSource)

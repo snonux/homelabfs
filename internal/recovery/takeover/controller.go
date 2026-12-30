@@ -17,9 +17,6 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// trigger is the only one of the first version: A is lost.
-const trigger = transition.TriggerSequencer
-
 // closeNotBuilt is why an attempt ends behind D5, unless Config.Close is there.
 const closeNotBuilt = "close-not-built"
 
@@ -210,7 +207,7 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 	a := &Attempt{c: c, id: id, cmd: cmd, supersedes: s.supersedes, pair: s.pair}
 	// Whoever has the old attempt may not go on with it, whatever becomes of the new one.
 	c.current = a
-	a.log, err = c.cfg.Attempts.Create(ctx, id, c.self(), transition.AttemptHeader{Trigger: trigger, Members: []record.UUID{s.volume()},
+	a.log, err = c.cfg.Attempts.Create(ctx, id, c.self(), transition.AttemptHeader{Trigger: cmd.trigger(), Members: []record.UUID{s.volume()},
 		Predecessors: []record.Hash{cmd.Authority}, Supersedes: s.supersedes}, append(s.pair[:], c.told[cmd.Authority]...)...)
 	if err != nil {
 		a.over = &Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "attempt-not-begun", Over: true}

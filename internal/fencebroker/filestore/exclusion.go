@@ -5,12 +5,14 @@ import (
 	"os"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Exclusion keeps every broker away from a store and its copy until Close: it
 // holds the broker's own exclusive locks, so no broker runs meanwhile and none
-// can start. The kernel drops the locks when the process ends. It has no way
-// to write a record.
+// can start. The kernel drops the locks when the process ends. The start of a
+// guest is the one record that it writes.
 type Exclusion struct {
 	held *Copied
 	read reader
@@ -37,6 +39,14 @@ func exclusion(c *Copied, err error, r reader) (*Exclusion, error) {
 		return nil, err
 	}
 	return &Exclusion{held: c, read: r}, nil
+}
+
+// RecordStart is fencebroker.RecordStart under the exclusion. Only nil permits the start.
+func (e *Exclusion) RecordStart(vm record.UUID, l codec.NodeLaunch, k fencebroker.Kernel) error {
+	if err := e.current(); err != nil {
+		return err
+	}
+	return fencebroker.RecordStart(e.held, vm, l, k)
 }
 
 // Read is filestore.Read under the exclusion: its answer stays the newest one

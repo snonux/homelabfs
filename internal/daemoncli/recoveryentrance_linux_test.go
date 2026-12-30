@@ -143,7 +143,7 @@ func TestRecoveryCommand(t *testing.T) {
 	if said := s.logs[0].String(); !strings.Contains(said, "reason=admin-peer-refused") || !strings.Contains(said, "uid=40003") {
 		t.Errorf("log: %s", said)
 	}
-	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 || left[0].Name() != "replication-recovery.lock" {
 		t.Errorf("left: %v %v", left, err)
 	}
 }

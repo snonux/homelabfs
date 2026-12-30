@@ -303,7 +303,7 @@ NO_EFFECT because time passed. The status names the reason and the node.
 
 `COLD` too needs one of the
 [routes](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot) for each old
-launch, and no code records the host boot for them yet. That a recorded `CLOSED(P)` might
+launch; the launch guard records the host boot for them. That a recorded `CLOSED(P)` might
 count for a later attempt is a proposal of the review, not decided: it does not.
 
 *Before:* [part 5](05-rc04-generations-rc02-entry.md#entry-into-the-transition)

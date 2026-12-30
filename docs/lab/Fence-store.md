@@ -27,7 +27,7 @@ The steps stay here for a host that has two devices. The guard stays off, and `v
    All three must hold both times. An entry that stays: [A vmm context that stays](#a-vmm-context-that-stays).
 3. Tell everybody that nobody starts it, and look again directly before you rely on it. Nothing on f3 prevents a start.
 4. **It hangs or does not stop: then it is not dead.** Never force it. What surely ends every guest is a restart of f3. That is the owner's to decide, with Rocky stopped in order
-   first; afterwards f3 starts Rocky by itself, and no lab guest as long as `vm_list` names none (`sysctl -n kern.boottime` shows the restart). Then do step 2.
+   first; afterwards a guest that was fenced needs a new grant, f3 starts Rocky by itself, and no lab guest as long as `vm_list` names none (`sysctl -n kern.boottime` shows the restart). Then do step 2.
 5. **f3 does not answer: nothing is known.** Silence, a failed ping or a lapsed lease is no death. Somebody has to stand at the machine.
 
 The [fence exercise](Fence-exercise-sheet.md) can stop a guest too and sees the process end, by its own reviewed run sheet. Its result is no proof either.
@@ -134,7 +134,16 @@ helper is uninstalled: both use `/var/db/homelabfs-fence`.
    to another host: it holds the attestation key. `store-check` cannot see this.
    Change no job for it; choose another parent dataset instead.
 4. Create the directories, root-owned with mode 0700: both roots; `ops`,
-   `guard`, `attest`, `audit` and `key` in the store; `guard` in the copy.
+   `guard`, `attest`, `audit`, `key` and `permits` in the store; `guard` in the copy. Over `permits` comes a file system in
+   memory, so that a power cut leaves no permit; and this machine draws its ID, once, on its own disk and not in the store.
+   Never copy that file to another machine. If it is lost, make a new one: the restart of the host then proves nothing about the launches before.
+
+   ```sh
+   echo 'tmpfs /var/db/homelabfs-fence/permits tmpfs rw,mode=0700,size=1m,late 0 0' >>/etc/fstab
+   mount /var/db/homelabfs-fence/permits
+   [ -e /etc/homelabfs-fence-machine ] || (umask 022; uuidgen -r >/etc/homelabfs-fence-machine)
+   mount -p | grep fence; cat /etc/homelabfs-fence-machine
+   ```
 5. Create the key on f3 and print only its public half. This one command stops
    before it writes if a key is there already. If it prints `a key exists`,
    **stop**: the enrolled key must not be replaced.
@@ -247,8 +256,13 @@ and waits for good. If Rocky runs already, leave both and stop Rocky cleanly fir
    unavailable for the policy until then.
 
 After a `kill -9` the guest's permit file can be left. It lets anyone start the
-guest, so look (`ls /var/db/homelabfs-fence/permit-*`) and, with no guard running,
-remove it with `rm`. The next `hfs-fence launch` of that guest removes it too.
+guest, so look (`ls /var/db/homelabfs-fence/permits/permit-*`) and, with no guard running,
+remove it with `rm`. The next `hfs-fence launch` of that guest removes it too. A restart of f3 removes it as well, if `mount -p` shows a tmpfs at
+`permits`; the guard starts nothing without one. **After a power cut look at both before anybody starts a guest.**
+
+**`the host does not show that the guest is gone`** (`ErrStanding`), from a broker that is asked whether a launch of an earlier boot is over: the reason
+names a permit, an open configuration, a guest that is there and that the guard did not start in this boot, or no answer.
+Take the permit away as above, or put the enrolled configuration back. Shut such a guest down from inside, never by force. Then ask again.
 
 **A refusal because a process names the guest** is most often an open
 `vm console NAME`, or an `ssh` or `doas` command with the name in it. Close it and
@@ -267,7 +281,7 @@ root on f3, for one of hfs-test0 to hfs-test2 and never for another VM:
 
 ```sh
 g=hfs-test0
-vm list; ls -l /dev/vmm; ls /var/db/homelabfs-fence/permit-*
+vm list; ls -l /dev/vmm; ls /var/db/homelabfs-fence/permits/permit-*
 ps -ax -ww -o pid,ppid,lstart,args
 fstat /dev/vmm/$g
 tail -n 30 /zroot/bhyve/homelabfs-lab/$g/vm-bhyve.log
@@ -334,7 +348,7 @@ starts by the scripts.** An enrolment or allowlist from before no longer matches
        cp -p $c $c.new
        mv $c.new $c.before-guard
      fi
-     sysrc -f $c on_restart="shutdown" bhyve_options="-k /var/db/homelabfs-fence/permit-$g"
+     sysrc -f $c on_restart="shutdown" bhyve_options="-k /var/db/homelabfs-fence/permits/permit-$g"
    done
    grep -E 'on_restart|on_fault|bhyve_options' hfs-test?/hfs-test?.conf)
    ```
@@ -343,7 +357,7 @@ starts by the scripts.** An enrolment or allowlist from before no longer matches
    `vm start` returns before bhyve ends. Only `vm list` and the guest's ssh count.
 
 4. **Show that a typed start ends without a guest.** `ls
-   /var/db/homelabfs-fence/permit-*` finds nothing. Then:
+   /var/db/homelabfs-fence/permits/permit-*` finds nothing. Then:
 
    ```sh
    vm start hfs-test0
@@ -357,7 +371,7 @@ starts by the scripts.** An enrolment or allowlist from before no longer matches
    never do it again later:
 
    ```sh
-   touch /var/db/homelabfs-fence/permit-hfs-test0 /var/db/homelabfs-fence/permit-hfs-test1 /var/db/homelabfs-fence/permit-hfs-test2
+   touch /var/db/homelabfs-fence/permits/permit-hfs-test0 /var/db/homelabfs-fence/permits/permit-hfs-test1 /var/db/homelabfs-fence/permits/permit-hfs-test2
    ```
 
    Run `vms.sh --approved-action start-lab` from the workstation and wait until `vm
@@ -366,8 +380,8 @@ starts by the scripts.** An enrolment or allowlist from before no longer matches
    break off here, and look: `ls` must find none.
 
    ```sh
-   rm -f /var/db/homelabfs-fence/permit-hfs-test0 /var/db/homelabfs-fence/permit-hfs-test1 /var/db/homelabfs-fence/permit-hfs-test2
-   ls /var/db/homelabfs-fence/permit-*
+   rm -f /var/db/homelabfs-fence/permits/permit-hfs-test0 /var/db/homelabfs-fence/permits/permit-hfs-test1 /var/db/homelabfs-fence/permits/permit-hfs-test2
+   ls /var/db/homelabfs-fence/permits/permit-*
    ```
 
    If not all three run: shut down from inside those that do, look for
@@ -467,8 +481,8 @@ build from before that rule granted M, and somebody asked about L again.
 
 **There is no way to a proof about L any more**: no new request and no recorded stop brings one. The grant of M
 stands. A takeover that needs L's end waits. What is left is a restart of f3 and `COLD` with
-[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only
-the simulator has today; until then the owner decides about the volume.
+[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which is
+built and off; at f3 the owner decides about the volume.
 
 **Do not** stop M to ask about L once more. That brings a signed proof too, but it is refused in the same
 way, because M may have run before. If M itself has to be closed, ask for a stop of M: that

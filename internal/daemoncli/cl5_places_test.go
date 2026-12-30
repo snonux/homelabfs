@@ -79,7 +79,7 @@ func cl5PlacesInCode(t *testing.T) map[string][]string {
 // taken for one of this.
 func TestCl5ThePlacesFinderFinds(t *testing.T) {
 	code := cl5PlacesInCode(t)
-	for _, want := range []string{"receiver.Receiver.NoteDoubt", "normalnode.CatchUp.begin", "daemoncli.giveBirth", "tornwitness.scan.birth", "normalnode.SharedJournals.Damaged"} {
+	for _, want := range []string{"receiver.Receiver.NoteDoubt", "normalnode.CatchUp.openEarlier", "daemoncli.giveBirth", "tornwitness.scan.birth", "normalnode.SharedJournals.Damaged"} {
 		if _, ok := code[want]; !ok {
 			t.Errorf("%s is not found", want)
 		}

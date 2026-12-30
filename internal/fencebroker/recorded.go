@@ -14,10 +14,11 @@ import (
 )
 
 // RecordedStop signs that the guest's launch in q ended and that its revocation still
-// stands (docs/spec/Fence-store.md, "Recorded stop"). It asks no host and does not know
+// stands (docs/spec/Fence-store.md, "Recorded stop"). For a recorded stop it asks no host. It does not know
 // whether the attempt or its promise exists. It reads the present inventory for the views, but
 // asks no Authorizer: nothing is stopped. It writes at most the record of an incident that
-// it met. An error is no statement about the launch.
+// it met. An error is no statement about the launch. To a question with HostBoot it can also sign that the host started
+// again since the launch (endBy), and then the host is asked last, after all that takes time.
 func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -32,20 +33,14 @@ func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte
 	if op, ok := v.open(vm); ok {
 		return nil, fmt.Errorf("%w: VM %v has open operation %x", ErrConflict, vm, op.digest[:8])
 	}
-	if !v.exists || !v.guard.revokes(q.Target.Launch) {
-		return nil, fmt.Errorf("%w: launch %v on VM %v is not revoked", ErrNotFound, q.Target.Launch.Launch, vm)
-	}
-	op, err := b.completedStop(v, q.Target)
+	s := codec.RecordedStop{Question: q, AllowlistSHA256: b.allowDigest}
+	looked, err := b.endBy(ctx, v, &s)
 	if err != nil {
-		return nil, b.met(vm, err)
-	}
-	if a, ok := v.incidentAfter(op); ok {
-		return nil, fmt.Errorf("%w: audit %d records one after the stop of launch %v: %s", ErrIncident, a.Sequence, q.Target.Launch.Launch, a.Detail)
+		return nil, err
 	}
 	if err := b.holds(v, vm, q.Floor); err != nil {
 		return nil, b.met(vm, err)
 	}
-	s := codec.RecordedStop{Question: q, AllowlistSHA256: b.allowDigest, Guard: v.binding(), Proof: op.state.Attestation, Requested: op.req.Views}
 	if s.History, err = v.history(uint64(len(v.audits))); err != nil {
 		return nil, err
 	}
@@ -56,10 +51,25 @@ func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte
 	if err := s.CheckViews(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCollateral, err)
 	}
-	if err := v.checkLookedAt(op, s.Present); err != nil {
+	if err := looked(s.Present); err != nil {
 		return nil, err
 	}
 	return codec.SignRecordedStop(s, b.cfg.Key)
+}
+
+// recordedEnd returns the completed stop of t, with no incident of its guest after it.
+func (b *Broker) recordedEnd(v vmRecords, t codec.Target) (stored, error) {
+	if !v.exists || !v.guard.revokes(t.Launch) {
+		return stored{}, fmt.Errorf("%w: launch %v on VM %v is not revoked", ErrNotFound, t.Launch.Launch, t.VM)
+	}
+	op, err := b.completedStop(v, t)
+	if err != nil {
+		return stored{}, b.met(t.VM, err)
+	}
+	if a, ok := v.incidentAfter(op); ok {
+		return stored{}, fmt.Errorf("%w: audit %d records one after the stop of launch %v: %s", ErrIncident, a.Sequence, t.Launch.Launch, a.Detail)
+	}
+	return op, nil
 }
 
 // mayAsk requires a whole question about an enrolled guest of an approved run, and a
@@ -267,7 +277,7 @@ func (b *Broker) holds(v vmRecords, vm record.UUID, f codec.Floor) error {
 	}
 	guard, history := f.Guard(), f.History()
 	lost := fmt.Errorf("%w: the store does not hold what the node accepted at guard revision %d, audit %d", ErrHistory, guard.Revision, history.Length)
-	if guard.Guard != v.guard.Guard || guard.Revision > v.guard.Revision || guard.Revision == v.guard.Revision && guard != v.binding() {
+	if guard != (codec.GuardBinding{}) && (guard.Guard != v.guard.Guard || guard.Revision > v.guard.Revision || guard.Revision == v.guard.Revision && guard != v.binding()) {
 		return lost
 	}
 	if history != (codec.History{}) {

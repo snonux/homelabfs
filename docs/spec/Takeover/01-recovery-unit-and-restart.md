@@ -127,7 +127,9 @@ Resolve grants in predecessor order, before admitting a successor grant:
      set aside, a stream that did not open, a copy or book that is LOST or in doubt. The
      report carries that mark, and a repair does not take it away. A torn tail that was
      released under a durable seal which names it is no such mark
-     ([part 2](02-r17-streams-reconciliation.md#stage-then-decline)).
+     ([part 2](02-r17-streams-reconciliation.md#stage-then-decline)). Neither is one
+     that the report names and that no statement on either disk denies
+     ([part 13](13-building-the-messages.md#an-end-that-was-never-written)).
 
   If the seal ends below such a statement or has another frame there, asserted bytes are
   missing: `QUARANTINED`, as in
