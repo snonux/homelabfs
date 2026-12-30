@@ -271,6 +271,13 @@ func TestTheBaselineBindsTheWholeHistory(t *testing.T) {
 	}
 	seen := map[record.Hash]string{c.digest(in.Baseline): "unchanged"}
 	last := len(c.cut) - 1
+	for n := range c.cut { // the digest at a slot is enough to go on behind it
+		below := *c
+		below.cut = c.cut[:n]
+		if digestSlots(below.digest(in.Baseline), c.cut[n:]) != c.digest(in.Baseline) {
+			t.Fatalf("another digest when it goes on behind slot %d", n)
+		}
+	}
 	for name, edit := range map[string]func(*lineage, *record.Hash){
 		"another baseline":  func(_ *lineage, b *record.Hash) { b[0]++ },
 		"another authority": func(l *lineage, _ *record.Hash) { l.hash[0]++ },
