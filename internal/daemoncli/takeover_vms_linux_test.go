@@ -46,8 +46,9 @@ type takeoverVMs struct {
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
 	// at is the node whose controller works and which has the client afterwards, lost the one that is replaced, and next the third one.
 	at, lost, next int
-	runs           byte    // of the broker, so far
-	again          [3]bool // the daemon was started again
+	runs           byte      // of the broker, so far
+	again          [3]bool   // the daemon was started again
+	earlier        [3]string // what the launches of the daemon before the present one said: the writes of their clients count for good
 }
 
 // withVMTakeover are the keys of a node that can be taken over, without an export: none goes with them.
@@ -269,7 +270,7 @@ func (x *takeoverVMs) writes(m int, word string) []int {
 
 func (x *takeoverVMs) writesOf(name int, word string) (numbers []int) {
 	m := (name - 'a') % 3
-	for line := range strings.Lines(x.logs[m].String()) {
+	for line := range strings.Lines(x.earlier[m] + x.logs[m].String()) {
 		var client string
 		var n int
 		if _, err := fmt.Sscanf(line, word+" %s %d", &client, &n); err == nil && client == string(rune(name)) {
@@ -330,8 +331,11 @@ func (x *takeoverVMs) holdsAll() {
 	if err := json.Unmarshal(x.on(x.at, nil, "for i in $(jot 120); do test -s "+dir+"/tree && exec cat "+dir+"/tree; sleep 1; done; exit 1"), &tree); err != nil {
 		x.t.Fatal(err)
 	}
-	if len(names) < 2*vmFiles {
-		x.t.Errorf("only %d files were written", len(names))
+	// The first clients of B and C, whose daemons may have been started again since, and the one that goes on here.
+	for _, client := range []string{"b", "c", filepath.Base(dir)} {
+		if n := len(slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name[:1] != client })); n != vmFiles {
+			x.t.Errorf("client %s has %d of its %d files in the comparison", client, n, vmFiles)
+		}
 	}
 	for _, name := range names {
 		good := func(n int) bool {
@@ -448,6 +452,7 @@ func (x *takeoverVMs) brokerStops(m int) {
 func (x *takeoverVMs) relaunches(m int) {
 	x.t.Helper()
 	x.flags = "" // the first launch alone forms
+	x.earlier[m] += x.logs[m].String() + "\n"
 	x.again[m] = true
 	x.on(m, nil, "mkdir -m 700 "+x.client(m))
 	x.launches(m, true)
