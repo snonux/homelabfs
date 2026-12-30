@@ -196,3 +196,100 @@ func withoutInventory(s RecordedStop) RecordedStop {
 	s.Present = nil
 	return s
 }
+
+// fixtureRestart is an answer about the same launch by a restart of the host. Its guest was never fenced.
+func fixtureRestart(t testing.TB) RecordedStop {
+	s := fixtureStop(t)
+	s.Question.HostBoot, s.Question.Floor = true, Floor{history: s.Question.Floor.history}
+	s.Guard, s.Proof, s.Requested = GuardBinding{}, record.Hash{}, nil
+	s.Succession = Succession{Host: hashOf(0xe0), Ran: uid(0xe1), Now: uid(0xe2), Started: 1}
+	return s
+}
+
+func TestVerifyAnEndByARestart(t *testing.T) {
+	t.Parallel()
+	fenced := fixtureStop(t).Guard
+	for name, c := range map[string]struct {
+		change func(*RecordedStop)
+		want   error
+	}{
+		"right":                              {func(*RecordedStop) {}, nil},
+		"no floor":                           {func(s *RecordedStop) { s.Question.Floor = Floor{} }, nil},
+		"at the floor":                       {func(s *RecordedStop) { s.Question.Floor = s.Floor() }, nil},
+		"fenced since the floor":             {func(s *RecordedStop) { s.Guard = fenced }, nil},
+		"a recorded stop":                    {func(s *RecordedStop) { *s = fixtureStop(t); s.Question.HostBoot = true }, nil},
+		"the guard of the floor is gone":     {func(s *RecordedStop) { s.Question.Floor.guard = fenced }, ErrGuard},
+		"the guard of another guest":         {func(s *RecordedStop) { s.Guard = fenced; s.Guard.Guard = uid(1) }, ErrGuard},
+		"another history of the same length": {func(s *RecordedStop) { s.Question.Floor.history = History{Length: s.History.Length, SHA256: hashOf(1)} }, ErrGuard},
+		"a longer history":                   {func(s *RecordedStop) { s.Question.Floor.history = s.History.Next(nil) }, ErrGuard},
+		"a view in a later launch": {func(s *RecordedStop) {
+			for i := range s.Present {
+				s.Present[i].Target.Launch.Launch, s.Present[i].Views = uid(0xc0+byte(i)), s.Question.Views
+			}
+		}, ErrViews},
+	} {
+		a := newAsked(t)
+		s := fixtureRestart(t)
+		s.Present = slices.Clone(s.Present)
+		c.change(&s)
+		a.pins.Question, a.answer = s.Question, mustRecorded(t, s)
+		got, err := VerifyRecordedStop(a.pins, a.answer)
+		if !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || err == nil && !reflect.DeepEqual(got, s) {
+			t.Errorf("%s: %v, want %v, or not what was signed", name, err, c.want)
+		}
+		a.pins.Question.HostBoot = false
+		if _, err := VerifyRecordedStop(a.pins, a.answer); c.want == nil && !errors.Is(err, ErrBinding) {
+			t.Errorf("%s: a node that did not ask for it takes it: %v", name, err)
+		}
+	}
+}
+
+// Whatever lacks a part, or says that the launch ran in the present boot, is not signed. And no byte of an answer can be changed.
+func TestAnEndByARestartIsWhole(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*RecordedStop){
+		"the present boot":    func(s *RecordedStop) { s.Succession.Now = s.Succession.Ran },
+		"no boot then":        func(s *RecordedStop) { s.Succession.Ran = record.UUID{} },
+		"no boot now":         func(s *RecordedStop) { s.Succession.Now = record.UUID{} },
+		"no machine":          func(s *RecordedStop) { s.Succession.Host = record.Hash{} },
+		"no record":           func(s *RecordedStop) { s.Succession.Started = 0 },
+		"a record to come":    func(s *RecordedStop) { s.Succession.Started = s.History.Length + 1 },
+		"nobody asked":        func(s *RecordedStop) { s.Question.HostBoot = false },
+		"a proof beside it":   func(s *RecordedStop) { s.Proof = hashOf(1) },
+		"a request beside it": func(s *RecordedStop) { s.Requested = s.Question.Views },
+		"half a guard":        func(s *RecordedStop) { s.Guard.Revision = 1 },
+		"no end at all":       func(s *RecordedStop) { s.Succession = Succession{} },
+		"a stop, no guard":    func(s *RecordedStop) { s.Succession, s.Proof = Succession{}, hashOf(1) },
+	} {
+		s := fixtureRestart(t)
+		change(&s)
+		if _, err := SignRecordedStop(s, brokerKey); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	whole := mustRecorded(t, fixtureRestart(t))
+	for i := range whole {
+		b := slices.Clone(whole)
+		b[i] ^= 1
+		if _, err := OpenRecordedStop(b, brokerKey.Public().(ed25519.PublicKey)); err == nil {
+			t.Errorf("byte %d changed", i)
+		}
+	}
+}
+
+// The question goes to the broker with what it takes, and a broker from before that does not know its form.
+func TestTheQuestionSaysWhatItTakes(t *testing.T) {
+	t.Parallel()
+	for _, s := range []RecordedStop{fixtureStop(t), fixtureRestart(t)} {
+		raw, err := EncodeStopQuestion(s.Question)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q, err := DecodeStopQuestion(raw); err != nil || !reflect.DeepEqual(q, s.Question) {
+			t.Error(q, err)
+		}
+		if old := string(raw[:len(magicQuestion)]) == magicQuestion; old == s.Question.HostBoot {
+			t.Error("the form is", string(raw[:8]))
+		}
+	}
+}
