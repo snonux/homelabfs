@@ -152,9 +152,12 @@ func (b *builder) atCheckpoint(ctx context.Context, c logicalview.Config) (*logi
 
 // adopted wants the seal of A in the survey for each claim that another launch of the origin's node vouches for. The view takes
 // any launch of that node and leaves the proof to its verifier (logicalview.Store). Here the disks have it, so nobody is asked
-// to have looked at them.
+// to have looked at them. A claim of an earlier authority stays as the checkpoint has it: the survey is of the one that ends.
 func (b *builder) adopted(c logicalview.Claim) error {
 	g := c.Stage
+	if g.Slot.Authority != b.hash {
+		return nil
+	}
 	if c.Evidence == nil {
 		return fmt.Errorf("%w: slot %d has no evidence", fsapi.Unavailable, g.Slot.Serial)
 	}

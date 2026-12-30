@@ -11,8 +11,8 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// The setting of all_origin_nameless_end that authority-first writes is the nodes' own: the plain way refuses every node that
-// can have the key, and --ordered takes one with all_origin_takeover only, whose file has it. (Finding 1, turned round.)
+// The setting of all_origin_nameless_end that authority-first writes is the nodes' own: the plain way takes one
+// beside the kernel mount only, and --ordered one with all_origin_takeover only; the files of both have it. (Finding 1, turned round.)
 func TestReviewP10OnlyOneBuilderTakesNamelessEnd(t *testing.T) {
 	for name, x := range map[string]struct {
 		set     func(*Config)

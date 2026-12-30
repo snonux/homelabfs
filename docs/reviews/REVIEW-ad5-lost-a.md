@@ -185,3 +185,5 @@ The checkpoint of a second authority keeps the claims of the first (`Range.Autho
 ## Not checked
 
 `internal/origintxn` of PR 70 (it came without a conflict); the rest of the branch; FreeBSD (only `go vet`); real daemons and VMs; `TestTakeoverFactsAtThreeDaemons` and the other author's tests, but for those named here. My tests and those of H1 and H2 ran plain and with `-race`; no race was found.
+
+**Cured 2026-12-30:** J1 as above, J3. J2 stays open: it is older than this branch, and only a cluster without retirement has it.
