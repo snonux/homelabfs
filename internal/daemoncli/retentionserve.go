@@ -41,7 +41,13 @@ func (s *replicationServe) startCatchUp(c Config) (*normalnode.CatchUp, error) {
 	if !c.AllOriginRetention || s.opts.orderLaunches && s.opts.restart && !s.returnsAbove() {
 		return nil, nil
 	}
-	o := normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space, Returns: s.returnsAbove()}
+	dial := s.dialBulk
+	if bulk := s.opts.bulk; bulk != nil {
+		dial = func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error) {
+			return bulk(ctx, peer, s.dialBulk)
+		}
+	}
+	o := normalnode.CatchUpOptions{Dial: dial, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space, Returns: s.returnsAbove()}
 	if s.opts.restart {
 		s.returned = make(chan struct{})
 		o.After = s.returned

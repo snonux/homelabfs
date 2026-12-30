@@ -132,12 +132,17 @@ func (r *Receiver) Flush(ctx context.Context) error {
 // turnWork. exclusive runs each turn while every other append to r's own stream
 // waits; between two turns those appends and Ingest go on. An error of exclusive
 // or of a turn ends the pass, and what is left stays pending. So does
-// ErrNotPermitted.
+// ErrNotPermitted, and an install, which is no error (lockInstall).
 func (r *Receiver) FlushIn(ctx context.Context, exclusive func(turn func() error) error) error {
 	var left []*copyState
 	begun := false
 	for !begun || len(left) > 0 {
 		err := exclusive(func() (err error) {
+			if !r.turns.TryRLock() {
+				left, begun = nil, true
+				return nil
+			}
+			defer r.turns.RUnlock()
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if !begun {

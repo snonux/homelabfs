@@ -429,7 +429,7 @@ func (s *Store) Claims() []Claim {
 
 // Close releases a local arena only after all protocol claims, handles and
 // observations are resolved. Uncertain state stays retained for inspection. The
-// claims of a view of ReplayGenesis are copies, so they hold nothing back.
+// claims of a view of ReplayGenesis, or one ToLookAt, are copies, so they hold nothing back.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

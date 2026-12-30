@@ -252,7 +252,7 @@ func TestTheDaemonBesideAnInstalledCheckpoint(t *testing.T) {
 	w.until("frames behind the cut", func() bool { return w.ofC().CheckpointThrough >= end })
 	b := w.svc[roleB]
 	ctx, a, stream := t.Context(), w.w.authority, w.own(roleC).Stream()
-	if _, err := b.InspectReplica(ctx, a.Volumes[0].Volume, 1); err == nil || !strings.Contains(err.Error(), "has a checkpoint") {
+	if _, err := b.InspectReplica(ctx, a.Volumes[0].Volume, 1); err == nil || !strings.Contains(err.Error(), "below the cut") {
 		t.Errorf("replica-inspect: %v", err)
 	}
 	if n, err := b.CopyExtent(ctx, stream); !errors.Is(err, ErrCopyUnknown) {

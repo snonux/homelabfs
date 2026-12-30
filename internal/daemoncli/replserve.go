@@ -96,6 +96,8 @@ type serveOptions struct {
 	snapshotCheckpoints func(*normalnode.CheckpointOptions)
 	// wrapJournals puts something between the roles and their journals. Only tests set it.
 	wrapJournals func(normalnode.Journals) normalnode.Journals
+	// bulk takes the place of dial, which opens a bulk connection to peer. Only tests set it.
+	bulk func(ctx context.Context, peer fsapi.UUID, dial normalnode.BulkDialer) (*transport.Conn, error)
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
 	// unfinishedTakeover lets takeover-start begin an attempt, which this version cannot finish. No configuration, flag or

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -148,7 +149,9 @@ func (r *Receiver) checkSuffix(p record.ReplicaPolicy, m record.ClosureCheckpoin
 // names D; the suffix is then ingested through Ingest. A blocked stage
 // returns PhaseStagingBlocked with ErrStagingBlocked.
 func (r *Receiver) AdvanceResync(ctx context.Context, rs Resync) (Phase, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return r.failedPhase(err)
+	}
 	defer r.resyncMu.Unlock()
 	p, err := r.plan(ctx, rs, true)
 	if err != nil {
@@ -629,7 +632,9 @@ func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, 
 // not read back if that was done less than limit ago (InstalledReadback) and no adoption is
 // outstanding.
 func (r *Receiver) InstalledWithin(ctx context.Context, limit time.Duration) (record.Hash, bool, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return record.Hash{}, false, err
+	}
 	defer r.resyncMu.Unlock()
 	root, err := r.adoptPublished(ctx, limit)
 	if err != nil || root == nil {
@@ -645,7 +650,7 @@ func (r *Receiver) InstalledWithin(ctx context.Context, limit time.Duration) (re
 // short: a changed copy takes no frame until the pointer is there. Before that, and in the
 // readback behind it, ctx ends the install. The readback takes as long as the disk needs for
 // the whole checkpoint. The pointer is durable then, and the next call or Open goes on from it.
-func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
+func (r *Receiver) install(ctx context.Context, p *stagePlan) (retErr error) {
 	if err := r.installRoot(ctx, p); err != nil {
 		return err
 	}
@@ -655,11 +660,15 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.keepPointer(ctx, p); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	if err := r.mayInstall(ctx); err != nil {
 		return err
 	}
+	defer func() {
+		if retErr != nil {
+			r.reopenClosed(ctx, p.m.Sources)
+		}
+	}()
 	if err := r.installCopies(ctx, p); err != nil {
 		return err
 	}
@@ -676,6 +685,33 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 		return fmt.Errorf("receiver: ROOT changed during install: %w", ErrStagingBlocked)
 	}
 	return r.finishInstall(ctx, root)
+}
+
+// lockInstall takes r.mu for as long as the disk needs for a whole checkpoint or for whole copies.
+// A turn of FlushIn holds r's own stream while it waits for r.mu, and with it every write of
+// this node. So none waits for an install: a pass ends when it finds one (turns).
+//
+// The trims still wait for r.mu with the own stream held (normalnode: releaseRoom and runCopy in
+// retention_streams.go, compact in retention_cleanup.go). Cure that before trims are turned on.
+func (r *Receiver) lockInstall() (unlock func()) {
+	r.turns.Lock()
+	r.mu.Lock()
+	return func() { r.mu.Unlock(); r.turns.Unlock() }
+}
+
+// reopenClosed opens the copies that an install closed and did not open again, since it failed.
+// Whoever came next would open them whole under r.mu alone (lockInstall). One that does not open now
+// stays closed, as before: the fault may be the one that ended the install, and may pass.
+func (r *Receiver) reopenClosed(ctx context.Context, cuts []record.SourceCut) {
+	for _, sc := range cuts {
+		c := r.streams[sc.Stream]
+		if c == nil || c.src != nil || c.err != nil {
+			continue
+		}
+		if _, err := r.loadUntil(ctx, sc.Stream); err != nil {
+			c.reset()
+		}
+	}
 }
 
 // mayInstall is asked before the first copy changes: the round of the caller may have ended, a
@@ -916,7 +952,9 @@ func (r *Receiver) ResyncPhase(ctx context.Context, rs Resync, owed map[record.O
 			return PhaseBehind, nil
 		}
 	}
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return r.failedPhase(err)
+	}
 	defer r.resyncMu.Unlock()
 	p, err := r.plan(ctx, rs, false)
 	if errors.Is(err, errMissing) {

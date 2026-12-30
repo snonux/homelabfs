@@ -2,10 +2,11 @@ package normalnode
 
 // The committed view of the volume at one slot, rebuilt from the disk of this
 // node alone, so that an inspection can say what this replica has
-// (docs/design/Lab-mount.md, "The view of a replica at one slot"). It starts from the empty volume that every node can make
-// for itself and repeats every write from slot 1 on. So it needs all journals
-// from their first frame: no checkpoint, no trim, no resync. For a node that
-// has a checkpoint there is rebuildReplica.
+// (docs/design/Lab-mount.md, "The view of a replica at one slot"). It starts from the
+// checkpoint that this node installed, or at A from the one that it published, and repeats
+// every write behind that (replica_start.go). Without one it starts from the empty volume that
+// every node can make for itself, and repeats every write from slot 1 on. What lies behind the
+// start must all be here: no trim. rebuildReplica is for runs, and only tests call it.
 //
 // Only one fact is not from this disk: that A published the slot. A copied
 // journal shows what A selected, and only A's word says what it published.
@@ -15,10 +16,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/admission"
-	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -27,16 +28,15 @@ import (
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
-	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // errViewBehind: A, asked just now, does not show the slot yet.
 var errViewBehind = errors.New("normalnode: A has not published this slot as far as it told this node")
 
-// errViewStart: the history that this node holds does not begin with the empty
-// volume, or is of a kind that replicaView does not repeat.
-var errViewStart = fmt.Errorf("normalnode: no rebuild from the empty volume: %w", fsapi.Unsupported)
+// errViewStart: the history that this node holds does not begin where the view
+// could, or is of a kind that replicaView does not repeat.
+var errViewStart = fmt.Errorf("normalnode: no rebuild of the view: %w", fsapi.Unsupported)
 
 // viewRuns lets one rebuild run at a time, with a budget for one view. The
 // budget is that of the store too: while a store that replicaView returned is
@@ -109,12 +109,21 @@ func (viewTrust) Check(ctx context.Context, c logicalview.Check) error {
 // waits for the first one, as long as ctx. A new authority ends it with
 // ErrNotReady. A slot that A did not publish yet is errViewBehind. A frame
 // that is not here, or not yet, is fsapi.Unavailable.
+//
+// At a node with an installed checkpoint an install waits for the rebuild, and the
+// rebuild for a resync that runs (receiver.RestoreInstalled).
 func (c *CatchUp) replicaView(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, error) {
+	s, cut, _, err := c.replicaViewFrom(ctx, slot)
+	return s, cut, err
+}
+
+// replicaViewFrom is replicaView, and tells where the view began.
+func (c *CatchUp) replicaViewFrom(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, *viewStart, error) {
 	if slot == 0 {
-		return nil, record.SelectedRef{}, fmt.Errorf("normalnode: slots begin with 1: %w", fsapi.Invalid)
+		return nil, record.SelectedRef{}, nil, fmt.Errorf("normalnode: slots begin with 1: %w", fsapi.Invalid)
 	}
 	if err := ctxlock.Lock(ctx, &c.views.turn); err != nil {
-		return nil, record.SelectedRef{}, err
+		return nil, record.SelectedRef{}, nil, err
 	}
 	defer c.views.turn.Unlock()
 	run, end := c.views.begin(ctx)
@@ -123,13 +132,17 @@ func (c *CatchUp) replicaView(ctx context.Context, slot uint64) (*logicalview.St
 	r, err := c.newViewRun(run)
 	var s *logicalview.Store
 	var cut record.SelectedRef
+	var from *viewStart
 	if err == nil {
-		s, cut, err = r.rebuild(run, slot)
+		if s, cut, err = r.rebuild(run, slot); errors.Is(err, errViewMoved) && run.Err() == nil {
+			s, cut, err = r.rebuild(run, slot)
+		}
+		from = r.from
 	}
 	if err != nil && ctx.Err() == nil && run.Err() != nil {
 		err = fmt.Errorf("%w: the authority or this service ended during the rebuild: %w", ErrNotReady, err)
 	}
-	return s, cut, err
+	return s, cut, from, err
 }
 
 // viewRun is one rebuild under one install.
@@ -139,6 +152,7 @@ type viewRun struct {
 	cfg   *RoleConfig
 	a     record.NormalAuthority
 	hash  record.Hash
+	from  *viewStart // where the view begins (rebuild)
 }
 
 func (c *CatchUp) newViewRun(ctx context.Context) (*viewRun, error) {
@@ -161,33 +175,27 @@ func (c *CatchUp) newViewRun(ctx context.Context) (*viewRun, error) {
 	return r, r.fitDisk(ctx)
 }
 
-// holds says that the install of the rebuild is still the present one, and that
-// the disk is still fit for it.
+// holds says that the install of the rebuild is still the present one, that
+// the disk is still fit for it, and that no other checkpoint was installed.
 func (r *viewRun) holds(ctx context.Context) error {
 	_, hash, generation, ok := r.c.repl.installedAt()
 	if !ok || hash != r.hash || generation != r.round.generation || r.c.current() != r.round {
 		return fmt.Errorf("%w: another authority was installed during the rebuild", ErrNotReady)
 	}
+	now, err := r.startFor(ctx, 0)
+	if err != nil {
+		return err
+	}
+	if !r.from.same(now) {
+		return fmt.Errorf("%w: another checkpoint was installed during the rebuild", ErrNotReady)
+	}
 	return r.fitDisk(ctx)
 }
 
-// fitDisk refuses a node whose history begins with a checkpoint: one that it
-// installed, or on A the one that CURRENT names. It also refuses a disk that
-// once lost frames which this node confirmed, as RestoreInstalled does.
+// fitDisk refuses a disk that once lost frames which this node confirmed, as
+// RestoreInstalled does.
 func (r *viewRun) fitDisk(ctx context.Context) error {
-	b := r.c.journals.backend
-	_, _, installed, err := receiver.InstalledManifest(ctx, b, r.a)
-	if err != nil {
-		return err
-	}
-	_, current, err := closurestore.ReadCurrentManifest(ctx, b, r.a.Cluster, r.a.Closure)
-	if err != nil {
-		return err
-	}
-	if installed || current {
-		return fmt.Errorf("%w: this node has a checkpoint", errViewStart)
-	}
-	if _, err := b.Stat(ctx, receiver.LostRoot); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := r.c.journals.backend.Stat(ctx, receiver.LostRoot); !errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(fmt.Errorf("normalnode: this disk lost frames once, or cannot say: %w", fsapi.Unavailable), err)
 	}
 	return nil
@@ -195,10 +203,20 @@ func (r *viewRun) fitDisk(ctx context.Context) error {
 
 func (r *viewRun) rebuild(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, error) {
 	var none record.SelectedRef
-	baseline, hash, err := r.baseline(ctx)
+	from, err := r.startFor(ctx, slot)
 	if err != nil {
 		return nil, none, err
 	}
+	r.from = from
+	s, cut, err := r.fromStart(ctx, slot)
+	if err != nil {
+		return nil, none, r.c.unlessReplaced(ctx, r.round, from, err)
+	}
+	return s, cut, nil
+}
+
+func (r *viewRun) fromStart(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, error) {
+	var none record.SelectedRef
 	told, err := r.told(ctx, slot)
 	if err != nil {
 		return nil, none, err
@@ -215,11 +233,29 @@ func (r *viewRun) rebuild(ctx context.Context, slot uint64) (*logicalview.Store,
 	if err != nil {
 		return nil, none, errors.Join(err, history.failed)
 	}
-	s, err := r.replay(ctx, cut, baseline, hash, history)
+	var s *logicalview.Store
+	if r.from == nil {
+		s, err = r.fromEmpty(ctx, cut, history)
+	} else {
+		s, err = r.behind(ctx, cut, history)
+	}
+	if errors.Is(err, logicalview.ErrFull) {
+		err = r.tooFar(slot, err)
+	}
 	if err != nil {
 		return nil, none, errors.Join(err, history.failed)
 	}
 	return s, cut, nil
+}
+
+// tooFar says in words that a view of this node takes fewer writes than lie before slot.
+func (r *viewRun) tooFar(slot uint64, err error) error {
+	limits, start, first := r.cfg.Limits.WithDefaults(), "the empty volume", uint64(0)
+	if r.from != nil {
+		start, first = "the checkpoint at slot "+strconv.FormatUint(r.from.slot(), 10), r.from.slot()
+	}
+	return fmt.Errorf("normalnode: slot %d is %d writes behind the start of the view, %s, and a view of this node takes %d; a newer checkpoint brings the start closer: %w",
+		slot, slot-first, start, min(limits.Claims, limits.Versions-1), err)
 }
 
 // baseline is the empty volume that A's view of this authority began from, and
@@ -287,13 +323,14 @@ func (r *viewRun) heard(ctx context.Context, slot uint64) (record.SelectedRef, e
 	return *told, nil
 }
 
-// wholeCopy is the copy of a stream from its first frame on.
+// wholeCopy is the copy of a stream from its first frame on, or from the end of the installed
+// checkpoint that the view begins at.
 func (r *viewRun) wholeCopy(s record.OriginStream) (*segment.OriginSource, error) {
 	src, err := r.round.receiver.Copy(s)
 	if err != nil {
 		return nil, err
 	}
-	return src, wholeJournal(src)
+	return src, r.from.begins(s, src)
 }
 
 // wholeJournal refuses a journal that a trim or a resync gave another start.
@@ -302,6 +339,15 @@ func wholeJournal(src *segment.OriginSource) error {
 		return fmt.Errorf("%w: a journal does not begin with its first frame", errViewStart)
 	}
 	return nil
+}
+
+// fromEmpty brings the empty volume through cut.
+func (r *viewRun) fromEmpty(ctx context.Context, cut record.SelectedRef, history fsservice.ReplicaHistory) (*logicalview.Store, error) {
+	baseline, hash, err := r.baseline(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r.replay(ctx, cut, baseline, hash, history)
 }
 
 func (r *viewRun) replay(ctx context.Context, cut record.SelectedRef, baseline storage.Snapshot, hash record.Hash, history fsservice.ReplicaHistory) (*logicalview.Store, error) {
@@ -314,19 +360,13 @@ func (r *viewRun) replay(ctx context.Context, cut record.SelectedRef, baseline s
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := verify.New(verify.Config{Authority: r.a, Frames: history, Delegate: viewTrust{}, Journals: history})
+	config, err := r.config(limits, history, viewTrust{}, nil)
 	if err != nil {
 		return nil, err
 	}
-	if r.c.views.budget == nil {
-		if r.c.views.budget, err = viewBudgetFor(limits); err != nil {
-			return nil, err
-		}
-	}
-	generation, err := newCorrelation()
-	if err != nil {
+	if config.Generation, err = newCorrelation(); err != nil {
 		return nil, err
 	}
-	return logicalview.ReplayGenesis(ctx, logicalview.Config{Authority: r.a, Generation: generation, Baseline: []storage.Snapshot{baseline},
-		Budget: r.c.views.budget, Verifier: verifier, Limits: limits, NamelessEnd: r.cfg.NamelessEnd}, logicalview.GenesisReplay{Suffix: suffix, Check: check, Confirm: r.holds})
+	config.Baseline = []storage.Snapshot{baseline}
+	return logicalview.ReplayGenesis(ctx, config, logicalview.GenesisReplay{Suffix: suffix, Check: check, Confirm: r.holds})
 }
