@@ -188,6 +188,10 @@ func (v view) placementOrTransaction(payload any) error {
 		return v.partners(v.receiver, v.sender)
 	case record.OrderCertificates:
 		return v.partners(v.sender, v.receiver)
+	case record.OrderStart:
+		return v.starts(v.sender)
+	case record.OrderStartProven:
+		return v.starts(v.receiver)
 	}
 	return fmt.Errorf("unknown control body")
 }
@@ -226,6 +230,20 @@ func (v view) partners(a, b record.Launch) error {
 		return fmt.Errorf("session not READY")
 	case a != v.auth.authority.Sequencer || b != v.auth.authority.OwnerPartner:
 		return fmt.Errorf("not between the installed sequencer and its owner partner")
+	}
+	return nil
+}
+
+// starts (r15 6d) admits what A and any other node tell each other about the starts of a recovery. The
+// sessions are only between nodes of the authority.
+func (v view) starts(a record.Launch) error {
+	switch {
+	case !v.session.order:
+		return fmt.Errorf("the one order is not negotiated on this session")
+	case !v.session.ready:
+		return fmt.Errorf("session not READY")
+	case a != v.auth.authority.Sequencer:
+		return fmt.Errorf("not to or from the installed sequencer")
 	}
 	return nil
 }

@@ -75,10 +75,20 @@ func (c *CatchUp) runResync(ctx context.Context, r *catchUpRound, work func(cont
 	}()
 }
 
-// stopResync ends r's run and waits for it. The caller holds no lock of the catch-up.
-func (r *catchUpRound) stopResync() {
-	if r != nil && r.resync != nil {
-		r.resync.cancel()
-		<-r.resync.done
+// stopRuns ends what runs for r beside the steps, a resync or a start, and waits for it. The caller holds no
+// lock of the catch-up.
+func (r *catchUpRound) stopRuns() {
+	if r == nil {
+		return
+	}
+	runs := []*resyncRun{r.resync}
+	if r.starts != nil {
+		runs = append(runs, r.starts.run)
+	}
+	for _, run := range runs {
+		if run != nil {
+			run.cancel()
+			<-run.done
+		}
 	}
 }

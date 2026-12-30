@@ -79,11 +79,12 @@ type CatchUp struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
-	late      time.Duration // when a release that still runs is reported (release)
-	resync    resyncMemory  // of the replica resync, from one step to the next
-	follow    resyncFollow  // of RoleConfig.Resync (resync_follow.go)
-	asking    sync.Mutex    // held by RequestResync
-	views     viewRuns      // rebuilds of the view at one slot (replica_view.go)
+	late      time.Duration              // when a release that still runs is reported (release)
+	resync    resyncMemory               // of the replica resync, from one step to the next
+	follow    resyncFollow               // of RoleConfig.Resync (resync_follow.go)
+	asking    sync.Mutex                 // held by RequestResync
+	views     viewRuns                   // rebuilds of the view at one slot (replica_view.go)
+	starts    atomic.Pointer[startRound] // that of round, for the carrier (run_starts.go)
 
 	// mu guards round, lost, wasUnknown, begun and beginning. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
@@ -137,6 +138,7 @@ type catchUpRound struct {
 	refused   error           // why this round has no trims
 	replicas  []record.Launch // as delivery has them
 	resync    *resyncRun      // the latest one, or nil (resync_run.go)
+	starts    *startRound     // run_starts.go
 }
 
 // StartCatchUp starts the service on a node whose roles write to
@@ -198,6 +200,8 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	c.transport.catchUp = c
+	heard := takeStart(c.heardStart)
+	carrier.starts.Store(&heard)
 	if !o.Returns {
 		repl.joinMesh()
 	}
@@ -301,7 +305,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	// Outside S, or once a promise closed the authority, this node appends
 	// nothing, and installs nothing.
 	if !ok || c.repl.auth.Permitted(c.self) == 0 {
-		c.current().stopResync()
+		c.current().stopRuns()
 		return
 	}
 	if c.current() == nil {
@@ -317,6 +321,9 @@ func (c *CatchUp) step(ctx context.Context) {
 		c.driveResync(ctx, r, a)
 	} else if c.roles.Resync {
 		c.followResync(ctx, r, a, hash)
+	}
+	if cfg := c.roles.runs; cfg != nil && cfg.starts != nil && r.receiver != nil {
+		c.driveStarts(ctx, r, a, hash)
 	}
 	c.releaseRoles()
 	if now := c.receivers(a, r.volume); !slices.Equal(now, r.replicas) {
@@ -352,8 +359,11 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 		return fmt.Errorf("normalnode: catch-up of %d volumes, not one", len(a.Volumes))
 	}
 	defer c.begins()()
-	r := &catchUpRound{generation: generation, volume: a.Volumes[0]}
-	var err error
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	r := &catchUpRound{generation: generation, volume: a.Volumes[0], starts: &startRound{hash: hash}}
 	if r.own, err = c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal)); err != nil {
 		return err
 	}
@@ -391,6 +401,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.round = r
+	c.starts.Store(r.starts)
 	return nil
 }
 
@@ -480,15 +491,16 @@ func (c *CatchUp) reportCuts(rcv *receiver.Receiver) {
 	}
 }
 
-// end stops the round; afterwards nobody uses its receiver. The resync ends first and
-// without a lock: it may wait for the receiver, which a trim or a frame has.
+// end stops the round; afterwards nobody uses its receiver. The resync and the work for a start end first and
+// without a lock: they may wait for the receiver, which a trim or a frame has.
 func (c *CatchUp) end() error {
-	c.current().stopResync()
+	c.current().stopRuns()
 	c.trimming.Lock()
 	defer c.trimming.Unlock()
 	c.mu.Lock()
 	r := c.round
 	c.round = nil
+	c.starts.Store(nil)
 	c.mu.Unlock()
 	c.views.stop() // it reads the copies; a later one finds no round
 	if r == nil {

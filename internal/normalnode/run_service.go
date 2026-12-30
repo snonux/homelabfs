@@ -44,6 +44,8 @@ type runsConfig struct {
 	// cuts is what the current checkpoint of the installed closure on this node's disk covers
 	// of each stream, for the ends of the pin; nil: it is read from the disk (closureCuts).
 	cuts func(context.Context) ([]record.SourceCut, error)
+	// starts makes and proves the starts of a recovery while A runs (run_starts.go). Nil: none.
+	starts *startsConfig
 }
 
 // runDomain is one cache domain of A's view: its word before a transaction, its half of the

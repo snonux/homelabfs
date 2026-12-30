@@ -70,7 +70,7 @@ func keptOf(start origintxn.Start) (keptStart, error) {
 	if d, err := record.MixedClosureCheckpointDigest(start.Checkpoint); err != nil || d != start.Digest {
 		return keptStart{}, fmt.Errorf("%w: the start has another digest", origintxn.ErrContradiction)
 	}
-	k := keptStart{cluster: m.Cluster, closure: m.Closure, serial: m.Cut.Slot.Serial, digest: start.Digest, predecessor: m.Predecessor}
+	k := keptStart{cluster: m.Cluster, closure: m.Closure, serial: m.Cut.Slot.Serial, digest: start.Digest, predecessor: m.Predecessor, sources: m.Sources}
 	k.highest = map[record.Hash]uint64{}
 	for _, x := range c.Highest {
 		k.highest[x.Authority] = x.Serial

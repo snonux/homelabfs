@@ -233,6 +233,11 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		return s.repl.snapshotControl(ctx, s, l, c)
 	case record.OrderKnown, record.OrderCertificates:
 		return s.orderControl(ctx, l, c.Payload)
+	case record.OrderStart, record.OrderStartProven:
+		if take := s.starts.Load(); take != nil {
+			(*take)(l.launch.Node, c.Header.Authority, c.Payload)
+		}
+		return nil
 	case record.PlacementSummary, record.PlacementAck:
 		if s.placement != nil {
 			s.placement(c, raw)
