@@ -383,3 +383,33 @@ func TestAWholeInParts(t *testing.T) {
 		t.Fatal("the parts are not the whole")
 	}
 }
+
+// A node that was started as often as a report may have frames is reported and kept, in many parts. With one start more it
+// is too large, by name and before anything is kept.
+func TestAReportAtItsLimit(t *testing.T) {
+	for _, more := range []int{0, 1} {
+		nodes, _ := servedClosure(t, 47)
+		b, c := nodes[roleB], nodes[roleC]
+		for len(b.starts) < maxKeptFrames-1+more { // and the launch that reports
+			b.starts = append(b.starts, record.Launch{Node: b.starts[0].Node, Incarnation: sim.UUID(9, string(rune(len(b.starts))))})
+		}
+		p := pairOfNodes(t, b, c)
+		asks := map[uint8]int{}
+		p.before = func(q *record.ReportAsk) error { asks[q.What]++; return nil }
+		before := len(c.frames())
+		sets, err := p.exchange(b, c)
+		if more == 0 {
+			if err != nil || len(sets[0].Records) != maxKeptFrames || asks[record.ReportSeal] < 4 || asks[record.ReportKeep] < 4 {
+				t.Fatalf("%d records in %v asks: %v", len(sets[0].Records), asks, err)
+			}
+			if n := len(c.frames()) - before - len(sets[1].Records); n != maxKeptFrames {
+				t.Fatalf("%d frames are kept", n)
+			}
+			continue
+		}
+		// B's own report is made, and C has nothing but its own one, of its two launches
+		if err == nil || !strings.Contains(err.Error(), "does not fit") || len(c.frames()) != before+2 {
+			t.Fatalf("one more: %v, %d frames", err, len(c.frames())-before)
+		}
+	}
+}

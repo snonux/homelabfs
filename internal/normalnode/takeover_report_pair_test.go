@@ -5,6 +5,7 @@ package normalnode
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -163,5 +164,49 @@ func TestNoPairBeforeS2(t *testing.T) {
 	disks, _, err := atB.pair(t.Context(), survey.Said{})
 	if err != nil || len(disks) != 2 {
 		t.Fatal(len(disks), err)
+	}
+}
+
+// The power of one node goes at every second sync of the whole exchange in turn. Its next launch goes on, and both nodes have the
+// same survey. (That launch would be of the next attempt; what the disk has is the same.)
+func TestThePairAfterACut(t *testing.T) {
+	for victim := range 2 {
+		for at := 1 + victim; ; at += 2 {
+			nodes, _ := servedClosure(t, 46)
+			pair := []*reported{nodes[roleB], nodes[roleC]}
+			p := pairOfNodes(t, pair...)
+			p.copiesOf(nodes[roleA], pair[0], 5)
+			gone := &power{at: at}
+			p.nodes[pair[victim].starts[0].Node] = pair[victim].launch(func(d *vfs.Simulator) segment.Backend {
+				if d == pair[victim].control {
+					return d
+				}
+				gone.Simulator = d
+				return gone
+			})
+			_, first := p.exchange(pair[0], pair[1])
+			if first == nil {
+				if at < 6 {
+					t.Fatalf("only %d syncs", at-1)
+				}
+				break
+			}
+			pair[victim].crash()
+			next := pairOfNodes(t, pair...)
+			if _, err := next.exchange(pair[0], pair[1]); err != nil {
+				t.Fatalf("node %d, sync %d (%v), and then: %v", victim, at, first, err)
+			}
+			var disks [2][]survey.Disk
+			for i, n := range pair {
+				n.crash()
+				var err error
+				if disks[i], _, err = n.launch(nil).pair(t.Context(), survey.Said{}); err != nil {
+					t.Fatalf("node %d, sync %d: %v", victim, at, err)
+				}
+			}
+			if !reflect.DeepEqual(disks[0], disks[1]) {
+				t.Fatalf("node %d, sync %d: the nodes have two surveys", victim, at)
+			}
+		}
 	}
 }
