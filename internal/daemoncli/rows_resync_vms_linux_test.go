@@ -97,6 +97,7 @@ func (v *labVMs) stage() string {
 // the end B has the same files as A.
 func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 	v := newLabVMs(t, func(c *Config, listen string) { withLabMount(c, listen); withLabResync(c); withLabLarge(c) })
+	v.tags = "slowvm"
 	v.startsAll()
 	v.on(3, nil, "command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils")
 	v.start()
@@ -115,7 +116,7 @@ func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 		}
 		t.Logf("%s", out)
 	}
-	saves(5) // few, since B builds its view up to the first slot that it lacks within 30 s
+	saves(5) // few, as an inspection at B reads all of them
 	v.on(1, nil, "kenv net.inet.ip.fw.default_to_accept=1 && kldload ipfw dummynet && ipfw -q pipe 1 config bw "+rowPipe+" queue 100")
 	cut := func() {
 		t.Helper()

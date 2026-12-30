@@ -39,6 +39,7 @@ type labVMs struct {
 	user      string                                 // of the daemons and their commands; "" is root
 	prepared  func(m int)                            // called when VM m has its folder and node identity, or nil
 	keys      func(m int, c *Config, e *etcdMembers) // changes a configuration before it is written, or nil
+	tags      string                                 // of the build
 	daemon    string                                 // another program than homelabfs replication-serve, or ""
 }
 
@@ -172,7 +173,7 @@ func (v *labVMs) build() {
 	v.t.Helper()
 	v.bin = v.t.TempDir()
 	for command, system := range map[string]string{"homelabfs": "freebsd", "hfs-m1-client": "linux"} {
-		c := exec.CommandContext(v.t.Context(), "go", "build", "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
+		c := exec.CommandContext(v.t.Context(), "go", "build", "-tags="+v.tags, "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
 		c.Dir, c.Env = "../..", append(os.Environ(), "GOOS="+system, "GOARCH=amd64", "CGO_ENABLED=0")
 		if out, err := c.CombinedOutput(); err != nil {
 			v.t.Fatalf("build %s: %v\n%s", command, err, out)

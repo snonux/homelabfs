@@ -1,4 +1,4 @@
-//go:build !race
+//go:build !race && !slowvm
 
 package admin
 
