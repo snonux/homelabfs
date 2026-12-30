@@ -134,14 +134,20 @@ func TestOnlyTheSequencersCertificateCounts(t *testing.T) {
 	w.c.certificates = nil
 	foreign := w.certRef
 	foreign.Creator = w.o
-	e.certificate(foreign, w.cert(1).selection)
+	if err := e.certificate(foreign, w.cert(1).selection); err != nil {
+		t.Fatal(err)
+	}
 	other := w.cert(1).selection
 	other.Slot.Authority = record.Hash{1}
-	e.certificate(w.certRef, other)
+	if err := e.certificate(w.certRef, other); err != nil {
+		t.Fatal(err)
+	}
 	if len(w.c.certificates) != 0 {
 		t.Fatalf("counted %+v", w.c.certificates)
 	}
-	e.certificate(w.certRef, w.cert(1).selection)
+	if err := e.certificate(w.certRef, w.cert(1).selection); err != nil {
+		t.Fatal(err)
+	}
 	if len(w.c.certificates[w.g.ref]) != 1 {
 		t.Fatalf("A's own certificate is not counted: %+v", w.c.certificates)
 	}

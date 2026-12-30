@@ -44,11 +44,11 @@ func (w *crashWorld) startInside(running origintxn.RecoverInput, p origintxn.Pre
 	if c, err = record.DecodeMixedClosureCheckpoint(raw); err != nil {
 		w.t.Fatal(err)
 	}
-	d, err := record.MixedClosureCheckpointDigest(c)
+	s, err := r.StartInside(c)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return &origintxn.Start{Checkpoint: c, Digest: d}, r, nil
+	return s, r, nil
 }
 
 // trimmedTo is in with the start s inside predecessor at, and with nothing of what lies below:
@@ -343,7 +343,7 @@ func TestRefusedStartsInsideAnAuthority(t *testing.T) {
 			"a grant once more behind the cut": {origintxn.ErrContradiction, "other side of the start's source cut", func(in *origintxn.RecoverInput) {
 				again(in, func(p any) bool { _, ok := p.(record.NormalGrant); return ok })
 			}},
-			"a certificate once more behind the cut": {nil, "", func(in *origintxn.RecoverInput) {
+			"a certificate once more behind the cut": {origintxn.ErrContradiction, "a second certificate", func(in *origintxn.RecoverInput) {
 				again(in, func(p any) bool { _, ok := p.(record.SlotSelection); return ok })
 			}},
 			"a disk that ends below the cut": {origintxn.ErrWaiting, "older state", func(in *origintxn.RecoverInput) {
@@ -389,7 +389,7 @@ func TestRefusedStartsInsideAnAuthority(t *testing.T) {
 				c.Mixed.Version, c.Mixed.Inside = 2, nil
 				in.Checkpoint = &c
 			}},
-			"its own checkpoint to prove": {origintxn.ErrUnsupported, "no recovery base", func(in *origintxn.RecoverInput) { in.Checkpoint = &start.Checkpoint }},
+			"its own checkpoint to prove": {origintxn.ErrUnsupported, "by the prefix that it is made from", func(in *origintxn.RecoverInput) { in.Checkpoint = &start.Checkpoint }},
 		} {
 			in := good
 			in.Journals = slices.Clone(good.Journals)
@@ -406,7 +406,7 @@ func TestRefusedStartsInsideAnAuthority(t *testing.T) {
 		running := runningEvidence(t, in, 0)
 		running.Start = start
 		q, _ := review6aPlace(t, in, 0, k+1)
-		if _, err := origintxn.RecoverPrefix(running, q); !errors.Is(err, origintxn.ErrContradiction) {
+		if _, err := origintxn.RecoverPrefix(running, q); !errors.Is(err, origintxn.ErrUnsupported) {
 			t.Errorf("a prefix of the authority that the start is inside of: %v", err)
 		}
 	})
@@ -541,5 +541,97 @@ func TestAStartInsideAnAuthorityWithCopies(t *testing.T) {
 			t.Fatal("no start")
 		}
 		t.Logf("%d starts", starts)
+	})
+}
+
+// A start inside an authority is only what the prefix found: the checkpoint's place, sources and
+// facts are held against it, and only then there is a digest to write down.
+func TestStartInsideHoldsTheCheckpointAgainstThePrefix(t *testing.T) {
+	insideWorld(t, func(w *crashWorld, in origintxn.RecoverInput, full *origintxn.Recovered) {
+		p, start := w.middle(in, 0)
+		r, err := origintxn.RecoverPrefix(runningEvidence(t, in, 0), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, err := r.StartInside(start.Checkpoint); err != nil || s.Digest != start.Digest {
+			t.Fatalf("the honest one: %v", err)
+		}
+		if _, err := full.StartInside(start.Checkpoint); !errors.Is(err, origintxn.ErrUnsupported) {
+			t.Errorf("without a prefix: %v", err)
+		}
+		facts, err := r.StartFacts(p.Cut, startImages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, _ := review6aPlace(t, in, 0, p.Cut.Slot.Serial+1)
+		if _, err := closure.CaptureMixed(w.view(in.Predecessors[0], q.Cut), mixedMeta(), facts); err == nil {
+			t.Error("a capture at another slot than the facts are of")
+		}
+		for name, edit := range map[string]func(*record.MixedClosureCheckpoint){
+			"a version without a place": func(c *record.MixedClosureCheckpoint) { c.Mixed.Version, c.Mixed.Inside = 2, nil },
+			"another cut":               func(c *record.MixedClosureCheckpoint) { c.Mixed.Place, c.Manifest.Cut = q.Cut, q.Cut },
+			"another source": func(c *record.MixedClosureCheckpoint) {
+				c.Manifest.Sources = slices.Clone(c.Manifest.Sources)
+				for i, s := range c.Manifest.Sources {
+					if last := prefixFrame(t, in, s.Stream, s.Through+1); last != nil {
+						c.Manifest.Sources[i].Through, c.Manifest.Sources[i].Last = s.Through+1, last
+						return
+					}
+				}
+				t.Fatal("no stream goes on")
+			},
+			"a source less":               func(c *record.MixedClosureCheckpoint) { c.Manifest.Sources = c.Manifest.Sources[1:] },
+			"a later slot in the sources": func(c *record.MixedClosureCheckpoint) { c.Manifest.IssuedThrough++ },
+			"another history":             func(c *record.MixedClosureCheckpoint) { c.Mixed.History[0] ^= 1 },
+			"another generation": func(c *record.MixedClosureCheckpoint) {
+				s := *c.Mixed.Start
+				s.Generation++
+				c.Mixed.Start = &s
+			},
+		} {
+			c := start.Checkpoint
+			edit(&c)
+			if _, err := r.StartInside(c); err == nil {
+				t.Errorf("%s: taken", name)
+			}
+		}
+	})
+}
+
+// A disk of another node than A that lost its end below the cut, with a grant behind it that this
+// node may have chosen: only A's certificates stand for its journal, so nothing is taken for absent.
+func TestAShortDiskSaysNothingOfWhatLiesBehind(t *testing.T) {
+	w := review5fWorld(t, review5fFirst)
+	w.write(w.nodes[inO2])
+	w.settle()
+	w.write(w.nodes[inO2])
+	if e, err := w.machine.Step(t.Context()); err != nil || e.Kind != sequencer.Granted {
+		t.Fatalf("%+v %v", e, err)
+	}
+	w.review5fEnds(inC, func(in origintxn.RecoverInput, _ *origintxn.Recovered) {
+		a, o := in.Predecessors[0], w.nodes[inO2].launch.Node
+		in.Gone, in.Equivalents = append(slices.Clone(in.Gone), a.Sequencer, a.OwnerPartner), nil
+		var p origintxn.Prefix
+		for k := uint64(1); ; k++ {
+			q, ok := review6aPlace(t, in, 0, k)
+			if !ok {
+				break
+			}
+			p = q
+		}
+		s, _, err := w.startInside(runningEvidence(t, in, 0), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Start = s
+		if _, err := origintxn.Recover(in); err != nil {
+			t.Fatalf("with the whole disk the grant has no choice: %v", err)
+		}
+		disks := review6bRead(in)
+		disks.copies = nil
+		disks.own[o] = disks.own[o][:len(disks.own[o])-1] // the result below the cut
+		if _, err := origintxn.Recover(disks.sealed(t, in)); !errors.Is(err, origintxn.ErrWaiting) {
+			t.Errorf("with a short disk: %v", err)
+		}
 	})
 }

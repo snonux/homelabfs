@@ -26,8 +26,8 @@ import (
 // proof is that of fsservice.RecoverTransactions with the images offered, not Recover alone
 // and so not the VerifyMixed of a transfer.
 //
-// A start inside an authority (version 3) is not proven by a Recover. Its Digest is what the
-// StartFacts of a RecoverPrefix over the caller's own durable journals gave.
+// A start inside an authority (version 3) is not proven by a Recover. It comes from
+// Recovered.StartInside, after a RecoverPrefix over the caller's own durable journals.
 type Start struct {
 	Checkpoint record.MixedClosureCheckpoint
 	Digest     record.Hash
@@ -86,6 +86,9 @@ func (c *lineage) traces() record.MixedAlive {
 // start inside the authority that still runs (version 3), which a recovery reads behind the place.
 // Its Alive has of that authority only the nodes that the prefix shows.
 func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedImage) (record.MixedChain, error) {
+	if r.prefix && place != r.place.Cut {
+		return record.MixedChain{}, fmt.Errorf("%w: a start at slot %d from a prefix up to slot %d", ErrContradiction, place.Slot.Serial, r.place.Cut.Slot.Serial)
+	}
 	if len(r.unledgered) > 0 {
 		return record.MixedChain{}, fmt.Errorf("%w: a start over an authority of which nobody has the ledger", ErrUnsupported)
 	}
@@ -190,6 +193,9 @@ func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	if d, err := record.MixedClosureCheckpointDigest(cp); err != nil || d != in.Start.Digest {
 		return in, fmt.Errorf("%w: the start is not the checkpoint that was proven", ErrContradiction)
 	}
+	if m.Inside != nil && (cp.Manifest.IssuedThrough != cp.Manifest.Cut.Slot.Serial || len(cp.Manifest.Unresolved) > 0) {
+		return in, fmt.Errorf("%w: a start inside an authority whose sources take in a slot behind it", ErrContradiction)
+	}
 	at, err := r.upTo(in)
 	if err != nil {
 		return in, err
@@ -245,6 +251,9 @@ func (r *Recovered) upTo(in RecoverInput) (at int, err error) {
 			at = i
 			break
 		}
+	}
+	if hash, err := record.NormalAuthorityHash(in.Successor); at < 0 && err == nil && hash == cp.Manifest.Authority {
+		return 0, fmt.Errorf("%w: a prefix of the authority that its start is inside of", ErrUnsupported)
 	}
 	if at < 0 {
 		return 0, fmt.Errorf("%w: a start at an authority that was never installed before", ErrContradiction)
@@ -321,7 +330,8 @@ func (r *Recovered) behind(in RecoverInput, at int) (RecoverInput, error) {
 		}
 		if in.inside != nil {
 			var err error
-			if in.inside.dropped[j.Node], kept.Frames, err = in.inside.split(kept.Frames); err != nil {
+			in.inside.journals[j.Node] = kept.Frames
+			if kept.Frames, err = in.inside.split(kept.Frames); err != nil {
 				return in, err
 			}
 		}
@@ -335,11 +345,12 @@ func (r *Recovered) behind(in RecoverInput, at int) (RecoverInput, error) {
 	}
 	in.Equivalents = slices.DeleteFunc(slices.Clone(in.Equivalents), func(x Equivalent) bool { return skipped(x.Authority) })
 	for i, x := range in.Equivalents {
-		if in.inside == nil || x.Authority != in.Start.Checkpoint.Manifest.Authority {
+		if in.inside == nil || x.EndsAt != nil || x.Authority != in.Start.Checkpoint.Manifest.Authority {
 			continue
 		}
 		var err error
-		if in.Equivalents[i].below, in.Equivalents[i].Frames, err = in.inside.split(x.Frames); err != nil {
+		in.Equivalents[i].came = x.Frames
+		if in.Equivalents[i].Frames, err = in.inside.split(x.Frames); err != nil {
 			return in, err
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -16,16 +17,16 @@ import (
 // inside is what a start says of the authority that it is inside of.
 type inside struct {
 	record.MixedInside
-	cut     record.SelectedRef
-	history record.Hash // the digest at cut
-	sources map[record.OriginStream]record.SourceCut
-	highest uint64
-	alive   []record.UUID
-	dropped map[record.UUID][][]byte // the frames up to the cuts that are there still, by node
+	cut      record.SelectedRef
+	history  record.Hash // the digest at cut
+	sources  map[record.OriginStream]record.SourceCut
+	highest  uint64
+	alive    []record.UUID
+	journals map[record.UUID][][]byte // what is there of each node, also up to the cuts
 }
 
 func insideOf(cp record.MixedClosureCheckpoint) *inside {
-	b := &inside{MixedInside: *cp.Mixed.Inside, cut: cp.Manifest.Cut, history: cp.Mixed.History, sources: map[record.OriginStream]record.SourceCut{}, dropped: map[record.UUID][][]byte{}}
+	b := &inside{MixedInside: *cp.Mixed.Inside, cut: cp.Manifest.Cut, history: cp.Mixed.History, sources: map[record.OriginStream]record.SourceCut{}, journals: map[record.UUID][][]byte{}}
 	for _, s := range cp.Manifest.Sources {
 		b.sources[s.Stream] = s
 	}
@@ -66,44 +67,54 @@ func (c *lineage) begins(b *inside) {
 	}
 }
 
-// split parts the frames of one node at the source cuts.
-func (b *inside) split(frames [][]byte) (below, behind [][]byte, err error) {
+// split returns the frames of one node that lie behind the source cuts.
+func (b *inside) split(frames [][]byte) (behind [][]byte, err error) {
 	for _, raw := range frames {
 		ref, err := record.NormalReference(raw)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrContradiction, err)
+			return nil, fmt.Errorf("%w: %v", ErrContradiction, err)
 		}
 		s := b.sources[ref.Stream]
 		if ref.Sequence > s.Through {
 			behind = append(behind, raw)
-			continue
+		} else if ref.Sequence == s.Through && ref != *s.Last {
+			return nil, fmt.Errorf("%w: journal %v has another frame %d than the start", ErrContradiction, ref.Stream, ref.Sequence)
 		}
-		if ref.Sequence == s.Through && ref != *s.Last {
-			return nil, nil, fmt.Errorf("%w: journal %v has another frame %d than the start", ErrContradiction, ref.Stream, ref.Sequence)
-		}
-		below = append(below, raw)
 	}
-	return below, behind, nil
+	return behind, nil
 }
 
-// whole puts together what there still is of node under the authority: the copy's frames below
-// the source cuts, those of the journal that the copy lacks, and frames, all behind the cuts.
-func (b *inside) whole(node record.UUID, copied, frames [][]byte) [][]byte {
-	out, has := slices.Clone(copied), map[record.Hash]bool{}
-	for _, raw := range copied {
+// handOn is the copy that is handed on for node: as it came, and then what it lacks and node's
+// journal has, also below the source cuts. It is what a recovery without the start hands on, so
+// who keeps it finds the same bytes again.
+func (c *lineage) handOn(node record.UUID, came [][]byte) [][]byte {
+	out, has := slices.Clone(came), map[record.Hash]bool{}
+	for _, raw := range came {
 		has[sha256.Sum256(raw)] = true
 	}
-	for _, raw := range b.dropped[node] {
-		if !has[sha256.Sum256(raw)] {
+	for _, raw := range c.from.journals[node] {
+		ref, err := record.NormalReference(raw)
+		if err != nil || !c.has(ref.Stream) || has[sha256.Sum256(raw)] {
+			continue // each was read before
+		}
+		switch ref.Kind {
+		case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
 			out = append(out, raw)
 		}
 	}
-	return append(out, frames...)
+	return out
+}
+
+// short is a disk whose own journal ends below the source cut of the start.
+type short struct {
+	node record.UUID
+	err  error
 }
 
 // disk is d without what it says of frames up to the source cuts: they may be trimmed. Its own
-// journals must reach the cuts, or it came back in an older state than the start was made in.
-func (b *inside) disk(d selection.Disk) (selection.Disk, error) {
+// journals must reach the cuts, or it came back in an older state than the start was made in:
+// then lost says so, and lineage.shorter decides.
+func (b *inside) disk(d selection.Disk) (out selection.Disk, lost *short, err error) {
 	d.Ends, d.Statements = slices.Clone(d.Ends), slices.Clone(d.Statements)
 	for _, s := range b.sources {
 		if s.Stream.Origin != d.Node || s.Last == nil {
@@ -111,11 +122,12 @@ func (b *inside) disk(d selection.Disk) (selection.Disk, error) {
 		}
 		i := slices.IndexFunc(d.Ends, func(e selection.End) bool { return e.Stream == s.Stream })
 		if i < 0 || d.Ends[i].Through < s.Through {
-			return d, fmt.Errorf("%w: the disk of node %x has journal %v not up to frame %d, where the start cuts it: it is in an older state", ErrWaiting, d.Node[:4], s.Stream, s.Through)
+			lost = &short{d.Node, fmt.Errorf("%w: the disk of node %x has journal %v not up to frame %d, where the start cuts it: it is in an older state", ErrWaiting, d.Node[:4], s.Stream, s.Through)}
+			continue
 		}
 		e := &d.Ends[i]
 		if ref, ok := e.Frames[s.Through]; ok && ref != *s.Last {
-			return d, fmt.Errorf("%w: the disk of node %x has another frame %d in journal %v than the start", ErrContradiction, d.Node[:4], s.Through, s.Stream)
+			return d, nil, fmt.Errorf("%w: the disk of node %x has another frame %d in journal %v than the start", ErrContradiction, d.Node[:4], s.Through, s.Stream)
 		}
 		if e.Frames = maps.Clone(e.Frames); e.Frames == nil {
 			e.Frames = map[uint64]record.NormalRef{}
@@ -127,7 +139,51 @@ func (b *inside) disk(d selection.Disk) (selection.Disk, error) {
 			d.Statements[i].Frame = nil
 		}
 	}
-	return d, nil
+	return d, lost, nil
+}
+
+// shorter refuses a disk whose own journal ends below the source cut. What it lost below the
+// cut the start has. What it lost behind the cut only its memory holder's copy or A's
+// certificates have, so one of these must stand for the journal, as in a recovery without a
+// start (lineage.complete, lineage.certify). For A's own disk nothing does: its grants and
+// certificates are in no copy.
+func (c *lineage) shorter(in RecoverInput) error {
+	for _, s := range c.shorts {
+		if s.node == c.authority.Sequencer.Node || !c.copied(in, s.node) && !c.certifiable(in, s.node) {
+			return s.err
+		}
+	}
+	return nil
+}
+
+// StartInside is the start that the checkpoint cp makes, if cp is what a RecoverPrefix found and
+// nothing else: its place, its source cuts and its facts. Whoever may lead a recovery calls it
+// with its own prefix and writes the digest down durably. The images are not checked here.
+func (r *Recovered) StartInside(cp record.MixedClosureCheckpoint) (*Start, error) {
+	if !r.prefix || cp.Mixed.Version != 3 || cp.Mixed.Start == nil {
+		return nil, fmt.Errorf("%w: no start inside an authority, or no prefix that proves it", ErrUnsupported)
+	}
+	m := cp.Manifest
+	same := len(m.Sources) == len(r.place.Sources) && m.IssuedThrough == m.Cut.Slot.Serial && len(m.Unresolved) == 0
+	for _, s := range m.Sources {
+		same = same && slices.ContainsFunc(r.place.Sources, func(x record.SourceCut) bool { return reflect.DeepEqual(s, x) })
+	}
+	if !same {
+		return nil, fmt.Errorf("%w: the checkpoint has other sources than the prefix that its facts are from", ErrContradiction)
+	}
+	facts, err := r.StartFacts(m.Cut, cp.Mixed.Start.Images)
+	if err != nil {
+		return nil, err
+	}
+	digest, err := record.MixedClosureCheckpointDigest(cp)
+	if err != nil {
+		return nil, err
+	}
+	want, err := record.MixedClosureCheckpointDigest(record.MixedClosureCheckpoint{Manifest: m, Mixed: facts})
+	if err != nil || digest != want {
+		return nil, fmt.Errorf("%w: the start has other facts than the prefix", ErrContradiction)
+	}
+	return &Start{Checkpoint: cp, Digest: digest}, nil
 }
 
 // rests refuses a slot right behind the start that does not rest on the start's own slot.

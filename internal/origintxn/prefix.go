@@ -72,7 +72,7 @@ func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 		return nil, err
 	}
 	r.ownWrites(c)
-	r.inside = record.MixedInside{Baseline: r.baseline, Opened: c.opened}
+	r.place, r.inside = p, record.MixedInside{Baseline: r.baseline, Opened: c.opened}
 	r.pass(c)
 	for _, t := range r.transactions {
 		if t.Outcome == nil {

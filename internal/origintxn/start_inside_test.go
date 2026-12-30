@@ -1,7 +1,6 @@
 package origintxn
 
 import (
-	"reflect"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -41,15 +40,5 @@ func TestAStartInsideAnAuthorityCoversWhatLiesBelow(t *testing.T) {
 	c.begins(&inside{sources: map[record.OriginStream]record.SourceCut{stream: {Stream: stream, Through: 7, Last: &last}, {}: {}}})
 	if len(c.through) != 1 || c.through[stream] != last || len(c.ends) != 1 || c.ends[0].Through != 7 {
 		t.Fatalf("covered %v, ends %v", c.through, c.ends)
-	}
-}
-
-// A copy that is handed on has each frame that is there once: its own, those of the journal that
-// it lacks, and those behind the cuts.
-func TestAStartInsideAnAuthorityHandsOnWhatIsThere(t *testing.T) {
-	node := record.UUID{1}
-	b := &inside{dropped: map[record.UUID][][]byte{node: {{1}, {2}}, {2}: {{9}}}}
-	if got := b.whole(node, [][]byte{{2}, {3}}, [][]byte{{4}}); !reflect.DeepEqual(got, [][]byte{{2}, {3}, {1}, {4}}) {
-		t.Fatalf("%v", got)
 	}
 }

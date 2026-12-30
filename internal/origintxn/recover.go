@@ -83,7 +83,7 @@ type Equivalent struct {
 	// See lineage.keeps.
 	EndsAt *uint64
 
-	below [][]byte // the frames up to the source cuts of a start inside Authority
+	came [][]byte // Frames as they came, if a start inside Authority took those below its cuts out
 }
 
 // RecoverInput is the evidence for one closure. Predecessors are all
@@ -146,7 +146,7 @@ type RecoverInput struct {
 	// and every frame above the prefix through that end. No trim authority.
 	ReplayArchive bool
 	// Start, if set, lets the recovery begin behind an authority that an earlier recovery
-	// proved, see Start. Baseline is not used then: the start has the history's hash.
+	// proved, or behind a slot inside one, see Start. Baseline is not used then: the start has the history's hash.
 	Start *Start
 
 	skipped []record.NormalAuthority // the predecessors up to Start
@@ -216,6 +216,7 @@ func (s recoveredSession) floor() uint64 {
 // is evidence for exactly one successor.
 type Recovered struct {
 	inside            record.MixedInside // of the authority that a prefix ends in
+	place             Prefix             // that a prefix ends at
 	prefix            bool               // from RecoverPrefix
 	started           atomic.Bool        // by NewSuccessor
 	successor         record.Hash
@@ -373,6 +374,7 @@ type lineage struct {
 	// not, decided or lost: what a source cut inside the authority may not take in.
 	frames map[record.NormalRef]uint64
 	from   *inside                   // what a start inside c says of it, nil without one
+	shorts []short                   // the disks that end below from's source cuts
 	opened []record.MixedOpened      // the sessions that c opened, also below from
 	behind map[record.NormalRef]bool // the frames of slots above the cut, only in what upTo returns
 }
@@ -450,6 +452,9 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 		return err
 	}
 	if err := c.covered(in); err != nil {
+		return err
+	}
+	if err := c.shorter(in); err != nil {
 		return err
 	}
 	if err := c.certify(in); err != nil {

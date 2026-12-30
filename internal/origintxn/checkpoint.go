@@ -62,6 +62,9 @@ func (c *lineage) highest() (serial uint64) {
 }
 
 func proveCheckpoint(c record.MixedClosureCheckpoint) error {
+	if c.Mixed.Version == 3 {
+		return fmt.Errorf("%w: a start inside an authority is proven by the prefix that it is made from", ErrUnsupported)
+	}
 	if c.Mixed.Version != 1 && c.Mixed.Version != 2 {
 		return fmt.Errorf("%w: a checkpoint of a build before 5c is no recovery base", ErrUnsupported)
 	}

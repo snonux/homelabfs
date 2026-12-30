@@ -34,9 +34,12 @@ func (e *evidence) witnesses(in RecoverInput) error {
 			return fmt.Errorf("%w: a sealed disk for an authority that was never installed before", ErrContradiction)
 		}
 		if c.from != nil {
-			var err error
-			if w.Disk, err = c.from.disk(w.Disk); err != nil {
+			disk, lost, err := c.from.disk(w.Disk)
+			if err != nil {
 				return err
+			}
+			if w.Disk = disk; lost != nil {
+				c.shorts = append(c.shorts, *lost)
 			}
 		}
 		c.disks = append(c.disks, w.Disk)

@@ -119,6 +119,9 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 	if facts.History == (record.Hash{}) {
 		return record.MixedClosureCheckpoint{}, refuse(RuleDigest, "a mixed checkpoint needs the history digest at its place")
 	}
+	if facts.Version == 3 && facts.Place != m.Cut { // no recovery proves this one later
+		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a start inside an authority at another slot than its facts are of")
+	}
 	facts.Place = m.Cut
 	facts.Highest = withEarlier(highestSerials(v), facts.Highest)
 	return record.MixedClosureCheckpoint{Manifest: m, Mixed: facts}, nil

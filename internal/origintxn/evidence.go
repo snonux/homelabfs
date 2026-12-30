@@ -114,9 +114,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			}
 		}
 		if c := e.chains[x.Authority]; c.from != nil && x.EndsAt == nil {
-			x.Frames = c.from.whole(x.Missing, x.below, x.Frames)
+			x.Frames = c.handOn(x.Missing, x.came)
 		}
-		x.below = nil
+		x.came = nil
 		copies = append(copies, x)
 	}
 	return order, copies, nil
@@ -231,7 +231,9 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			e.journals[p] = append(e.journals[p], raw)
 		}
 		if p, ok := d.rec.Payload.(record.SlotSelection); ok && only == nil {
-			e.certificate(d.ref, p)
+			if err := e.certificate(d.ref, p); err != nil {
+				return nil, err
+			}
 		}
 		if known, err := e.place(d.ref); err != nil {
 			return nil, err
