@@ -23,15 +23,19 @@ import (
 // (replica inspection, a restart or takeover, all behind all_origin_readiness), nor with what
 // nobody has shown to be harmless beside it. Some of these exclude all_origin_checkpoints
 // themselves; they are here too, so that a change there opens nothing here.
+//
+// It goes with the lab mount, also the larger one, on a volume that goes on (docs/design/Lab-mount.md).
+// With all_origin_nfs_lab_restart node C keeps no copies and B none of C's, so there is nothing
+// to give up for a checkpoint.
 func checkReplicaResync(c Config) error {
 	switch {
 	case !c.AllOriginReplicaResync:
 		return nil
 	case !c.AllOriginRetirement || !c.AllOriginAdmin: // it brings the checkpoints and the copies
 		return errors.New("all_origin_replica_resync requires all_origin_retirement and all_origin_admin")
-	case c.AllOriginReplicaInspect || hasLabNFSKey(c) || c.Trim || c.AllOriginReadiness || c.AllOriginTransition || c.AllOriginTakeover ||
+	case c.AllOriginReplicaInspect || hasLabNFSKey(c) && (!c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart) || c.Trim || c.AllOriginReadiness || c.AllOriginTransition || c.AllOriginTakeover ||
 		c.AllOriginEmergency || c.AllOriginAcceptLoss || c.AllOriginSnapshotHolder != "" || c.AllOriginNamelessEnd:
-		return errors.New("all_origin_replica_resync excludes all_origin_replica_inspect, the all_origin_nfs_lab keys, all_origin_readiness, _transition, _takeover, _emergency, _accept_loss, _snapshot_holder, _nameless_end and trim: nobody has shown yet that they go with a replica that gave up its older frames")
+		return errors.New("all_origin_replica_resync excludes all_origin_replica_inspect, all_origin_nfs_lab without _mount, all_origin_nfs_lab_restart, all_origin_readiness, _transition, _takeover, _emergency, _accept_loss, _snapshot_holder, _nameless_end and trim: nobody has shown yet that they go with a replica that gave up its older frames")
 	}
 	return nil
 }

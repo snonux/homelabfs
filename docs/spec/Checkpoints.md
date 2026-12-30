@@ -79,7 +79,10 @@ Set it on every node or on none: a node without it does not follow an order. It 
 - `all_origin_emergency` and `all_origin_accept_loss`, for the same reason;
 - `all_origin_snapshot_holder`, whose snapshots can need the older frames;
 - `all_origin_nameless_end`: its checkpoints have another format, and no test has sent one to a replica;
-- the `all_origin_nfs_lab` keys and `trim`, which do not go with checkpoints or with `all_origin` anyway.
+- `all_origin_nfs_lab_restart`: there node C keeps no copies and B none of C's, so a resync has no use yet;
+- `all_origin_nfs_lab` without `_mount`, and `trim`, which do not go with checkpoints or with `all_origin` anyway.
+
+It goes with the lab mount, also the larger one, [on a volume that goes on](../design/Lab-mount.md#a-volume-that-goes-on).
 
 **On the wire**, to the [replication-serve socket](Administration.md#replication-serve-socket-155), in one line each:
 

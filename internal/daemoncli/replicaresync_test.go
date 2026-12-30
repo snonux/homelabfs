@@ -40,6 +40,8 @@ func TestReplicaResyncKey(t *testing.T) {
 		"the etcd watch":  func(c *Config) { withEtcd(c); c.AllOriginEtcdWatch = true },
 		"placement":       func(c *Config) { c.AllOriginPlacement = true },
 		"an admin policy": func(c *Config) { c.AllOriginAdminPolicy = "/policy.json" },
+		"the lab mount":   func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
+		"the larger one":  func(c *Config) { withLabMount(c, "127.0.0.1:20490"); withLabLarge(c) },
 	} {
 		if err := resyncConfigured(t, set); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -51,7 +53,7 @@ func TestReplicaResyncKey(t *testing.T) {
 		"no admin socket": func(c *Config) { c.AllOriginAdmin = false },
 		"inspection":      withReplicaInspect,
 		"the lab export":  func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
-		"the lab mount":   func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
+		"the lab restart": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabRestart = true },
 		"trim":            func(c *Config) { c.Trim = true },
 		"readiness":       func(c *Config) { c.AllOriginReadiness = true },
 		"transition":      func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },

@@ -49,6 +49,14 @@ func startLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 func startLabMountsWith(t *testing.T, opts serveOptions, more ...func(*Config)) *labMounts {
 	t.Helper()
 	x := newLabMounts(t, more...)
+	x.mounted(opts)
+	return x
+}
+
+// mounted starts the daemons and mounts the volume at A and at C.
+func (x *labMounts) mounted(opts serveOptions) {
+	t := x.t
+	t.Helper()
 	x.run(opts)
 	for _, m := range []int{0, 2} {
 		x.await("an export", func() bool { return strings.Contains(x.logs[m].String(), labReady) })
@@ -60,7 +68,6 @@ func startLabMountsWith(t *testing.T, opts serveOptions, more ...func(*Config)) 
 		x.root = root
 	}
 	x.await("B's word", func() bool { return strings.Contains(x.logs[1].String(), labIsB) })
-	return x
 }
 
 // nfs calls proc at daemon m and returns the status and what follows it.

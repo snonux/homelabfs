@@ -33,8 +33,7 @@ func (r *Receiver) adoptPublished(ctx context.Context, limit time.Duration) (*in
 	if !pending && r.broken == nil {
 		return root, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	if !pending {
 		r.reads(ctx, root)
 	} else if err := r.finishInstall(ctx, root); err != nil {
