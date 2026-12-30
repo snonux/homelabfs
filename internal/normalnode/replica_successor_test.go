@@ -39,6 +39,7 @@ type finishedSlot struct {
 	outcome     uint8
 	resultValue *record.GrantResult // instead of the grant's
 	published   bool
+	ledger      func(*recovery.Ledger)        // changes A's word on what it knows, or nil
 	later       map[uint64]record.NormalGrant // of the slots behind it, as A gave them to old
 }
 
@@ -236,6 +237,9 @@ func (h *finishedSlot) proves(next record.Launch) (recovery.Report, record.Lifet
 	}
 	if h.cut.Certificate != (record.NormalRef{}) {
 		l.Grants[len(l.Grants)-1].Selected = recovery.Yes
+	}
+	if h.ledger != nil {
+		h.ledger(&l)
 	}
 	out := recovery.Reconcile(l, recovery.Submission{Old: h.old, Successor: next, Attempt: reports[0].Payload.Attempt, Exclusion: exclusion, Attestation: raw, Reports: reports})
 	if out.Hold != recovery.Running {
