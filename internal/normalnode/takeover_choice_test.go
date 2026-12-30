@@ -4,10 +4,13 @@ package normalnode
 // from its own disk. The controller here is takeover.Courier; internal/recovery/takeover has the steps.
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -403,4 +406,72 @@ func flipInJournal(t *testing.T, disk *vfs.Simulator, dir string) {
 	if err = errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A sync that fails while the node lives on: the frame can be read back from memory, and no answer may call it kept. A new start
+// ends the attempt.
+func TestARecoveryWithoutItsSyncIsNoReceipt(t *testing.T) {
+	disk := &unsynced{}
+	x := aWorld(t, 950, func(x *choosing) {
+		n := x.nodes[0]
+		disk.Simulator = n.disk
+		x.pairOf.nodes[n.starts[0].Node] = n.launch(func(d *vfs.Simulator) segment.Backend {
+			if d == n.disk {
+				return disk
+			}
+			return d
+		})
+	})
+	if err := x.selects(); err != nil {
+		t.Fatal(err)
+	}
+	disk.once.Store(true)
+	for try := range 3 {
+		if _, err := x.says(record.ReportRecover, 0); takeover.WaitReason(err) == "" {
+			t.Fatalf("try %d: %v", try, err)
+		}
+	}
+	if disk.once.Load() || len(x.recoveries(0)[x.q.Successor.Volumes[0].Epoch]) != 1 {
+		t.Fatal("no sync failed behind a whole frame")
+	}
+	if _, err := x.says(record.ReportView, 0); err == nil {
+		t.Fatal("a view behind a recovery that no sync covers")
+	}
+}
+
+// unsynced is a disk whose next sync of a file fails once.
+type unsynced struct {
+	*vfs.Simulator
+	once atomic.Bool
+}
+
+func (d *unsynced) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
+	f, err := d.Simulator.Open(ctx, name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return unsyncedFile{f, d}, nil
+}
+
+type unsyncedFile struct {
+	vfs.File
+	d *unsynced
+}
+
+func (f unsyncedFile) Stat(ctx context.Context) (vfs.Info, error) {
+	return f.File.(vfs.Statter).Stat(ctx)
+}
+
+func (f unsyncedFile) Sync(ctx context.Context) error {
+	if f.d.once.CompareAndSwap(true, false) {
+		return errors.New("this sync fails")
+	}
+	return f.File.Sync(ctx)
+}
+
+func (f unsyncedFile) DataSync(ctx context.Context) error {
+	if f.d.once.CompareAndSwap(true, false) {
+		return errors.New("this sync fails")
+	}
+	return f.File.DataSync(ctx)
 }

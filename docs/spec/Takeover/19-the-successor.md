@@ -1,8 +1,8 @@
 # Ownership, fencing and takeover, part 19: what a successor begins with
 
-> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it. A library; no daemon calls it.
+> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, and `L1` to `M4`, in which both nodes choose from it. A library; no daemon calls it.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey, with one digest at `S5`; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
@@ -11,7 +11,7 @@
 - **`S1`, each node of the pair:** its report, over the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2). **`S2`, each:** it keeps the report of the other one, and has every frame that the other has: the journals of that node up to its report, and each copy of anybody else's. So both have the longest copy of A's journal. The evidence is the frames themselves. Before a frame is brought it looks for two things: a copy or a checkpoint that has **more** of a journal than its own node reports is a conflict, since that node confirmed the frame once and its disk was set back; and what both nodes have together, of each journal the longer copy, has to fit a report, or no later attempt could report.
 - **`S3`:** every launch that a report tells of is closed by `C4`. A fence stands for no report.
 - **`S4`:** each old launch without a report needs an equivalent, which an interface proves. For a lost A the rule is [below](#without-the-disk-of-a) (`takeover.WithoutSequencer`). It has to be handed in; without it the attempt waits. The evidence is each launch that was given up, with the class of the word about its own clients.
-- **`S5`:** `S4` once more, both reports are where `S2` put them, and **both nodes make the same survey**: each makes it from its own disk and answers with [one digest](#one-digest-at-s5). Behind it the attempt ends: `WAITING(selection-not-built)`.
+- **`S5`:** `S4` once more, both reports are where `S2` put them, and **both nodes make the same survey**: each makes it from its own disk and answers with [one digest](#one-digest-at-s5). Then comes [the choice](#the-choice-at-both-nodes).
 - **An origin that came back** goes on in the journal of the launch before it ([Again](../../design/Lab-mount.md)). So one journal can have the work of several launches, each behind its report about the one right before it. The survey, the cut, both reports and T7 take that, also without A. A journal in which another launch goes on without that report, or an earlier one comes back, has two writers: no report is made of it and none with it, and the error names the journal and both launches. A person has to look.
 - **Repeat and crash:** every step can be done again and writes nothing twice. A failed write of the controller goes on with the same attempt. A controller or a node that is started again ends it, and the next attempt seals both disks anew.
 
@@ -34,11 +34,52 @@
 - **What it names** (`survey.Digest`): the authority; the launch, the lifetimes and the RAM of each node; the frames of both reports; what each node says beside its report: its checkpoint (the slot, and how far it covers which journal), and where its copies of the other one's journals end; what `S4` proved, which is the launches that are given up and the word about A's own clients; and of each journal in the survey every frame in its order. One that is kept by its name alone counts as if it were whole.
 - **Ask 6** of the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2) brings a node what the other one says beside its report, asked again behind `S2`, and what `S4` proved (`record.ReportSaid`). The node holds the second against the reports. Then it makes the survey, writes that word beside its seals (`<attempt>/<launch>.said`), and then answers with the digest. So a later launch comes to the same one. Another word for the same attempt is refused. Each ask has a new name (`Look`), so no node answers with what it had made for an earlier one.
 - **The controller goes on only if both digests are there and equal.** It keeps the digest once, for both, in the evidence of `S5` (class `ACKNOWLEDGE`, with the first launch of the pair).
-- **`Node.SurveyedPair` gives nothing without that digest,** and compares first (`ErrOtherSurvey`). `T11` hands it to both nodes. So a frame that comes in behind `S5` stops the node that got it, and the two never choose from two surveys.
+- **`Node.SurveyedPair` gives nothing without that digest,** and compares first (`ErrOtherSurvey`), and so does each ask of [the choice](#the-choice-at-both-nodes). So a frame that comes in behind `S5` stops the node that got it, and the two never choose from two surveys.
 - **Nobody decides by a word of his own:** `SurveyedPair` gives the basis of `S4` with the disks, and `survey.Both.Attempt` is what T7 and `T11` decide by. So one node cannot have a view while the other waits.
 - **What it does not show:** that the survey is right. A frame that both nodes lack is in neither digest.
 
-**Open, before `T11`:** `SurveyedPair` asks no door who wants it. `T11` puts it behind one; a test lists who calls it, which is nobody.
+**`SurveyedPair` goes through the door of the node** (T11), for a caller in the same process: only the controller of the reserved attempt gets it, it takes the place of a report, and the end of the daemon waits for it. A test lists who calls it, which is nobody but tests.
+
+## The choice at both nodes
+
+`L1` to `M4` of the controller, **built** 2026-12-30 (T11: `internal/recovery/takeover/choice.go`, `normalnode/takeover_choice.go`, `internal/recovery/resolved`), behind the same option `CloseConfig.Survey`. Nothing here serves, gives a right or writes to etcd. *Decided under the owner's delegation; the owner may override.*
+
+**No frame travels.** Both nodes have every frame since `S2`, so each one chooses from its own disk and answers with digests, and the controller only compares them. It has three [asks](13-building-the-messages.md#the-messages-of-s1-and-s2), 7 to 9. For each one the node reads its whole disk again, holds it against the digest of `S5` (`ErrOtherSurvey`), decides by `survey.Both.Attempt`, and makes the recovery and the view from slot 1.
+
+| Step | What happens | Evidence |
+| --- | --- | --- |
+| `L1`, `L2` | Ask 7 at both, which writes nothing: the last slot, the digest of the cut, of the `NormalRecovery`, of the files and of the ledger. All five have to be equal | one digest each of what both said, bound to the survey (class `ACKNOWLEDGE`, first launch of the pair) |
+| `M1` | The look at both nodes that comes before every step here: the launches of `D1` live, and nothing else changed. It writes nothing | both launches |
+| `M2`, `M3` | Ask 8, first at the next sequencer, then at the next partner, with what both agreed on. The node makes it once more, and only if it is the same it writes the `NormalRecovery` (kind 10) behind its report into its own journal, syncs it and reads it back | the exact frame, from the exact launch |
+| `M4` | Ask 9 at both: the recovery is still there, and the view is built again | the digest of the view |
+
+- **What both get:** the digest of `S5`, the base, and the authority of the successor (`resolved.Successor`: the pair of `D1`, the epoch and term of the promise, the configuration that `D2` reserved, the fences of `C3`). A node checks that authority against its promise. **The launches given up and the word about A's own clients are not sent again:** each node has them beside its seals since `S5`, and the digest of `S5` names them. So no second word can come.
+- **What the recovery says:** the successor and its predecessor, the last slot that was issued, the highest certificate on the disks, for each journal how far it is read, the grants without a choice, the result of the last slot (it binds those before it), and one equivalent for each launch given up. Its payload is byte for byte the same at both nodes. It names at most 4,096 frames and has at most 1 MiB. **Each frame that it names was on that disk with the right bytes when it was written** (N5): another byte in a copy changes the digest of the survey or is damage, and the node ends the attempt by name. The graph is not closed: B's acceptances were only in its RAM. So `VerifyNormalGraph` does not hold for it, and T12 may not ask for that.
+- **The base is always slot 1,** also if a node has a checkpoint: each journal has to be there from its first frame anyway. So both views have the same IDs, and nobody has to bring a checkpoint to the other node. Another base is refused.
+- **The certificate that the promise names** has to be in the survey. Whoever fills `CloseConfig.Selected` takes it from a copy of A's journal at B or C, or the attempt ends with `recovery-lacks-frames`.
+- **What a node needs for a view:** `all_origin_client_io` (else only A knew the root of the empty volume) and `all_origin_retirement` (a permanent ledger). Without them the attempt ends with `no-view` before anything is written.
+- **Repeat and crash:** a repeat finds the recovery of its attempt by the epoch, which was reserved for that attempt alone, and writes nothing. A frame that no sync covers is no receipt. A node that is started again ends the attempt. The next one passes over what is left: recovery frames behind a report are no work, change no survey, and count only for the names that a report keeps in memory.
+- **Behind `M4` the attempt ends:** `WAITING(install-not-built)`. The view is not kept; `I1` to `V1` (T12) build it again.
+
+| End or wait | Why |
+| --- | --- |
+| `NEEDS_OPERATOR(frontier)` | a slot below the last one is on no disk. No wait: this attempt has only the survey of `S5`, and the next one brings a frame that came late |
+| `NEEDS_OPERATOR(not-selected:<reason>)` | another reason of the selection against a cut |
+| `NEEDS_OPERATOR(survey-changed:<node>)` | behind `S5` a journal there got or lost a frame. Give the command again |
+| `NEEDS_OPERATOR(disk-damaged:<node>)` | a frame there cannot be read, or has another byte. Keep that disk, a person has to look |
+| `NEEDS_OPERATOR(no-view:<node>)` | a key is missing (above), or the view cannot be built |
+| `NEEDS_OPERATOR(recovery-lacks-frames:<node>)`, `(recovery-invalid:<node>)`, `(recovery-too-large)` | the recovery would name a frame that is not there, is refused by its own rules, or is above its limit |
+| `NEEDS_OPERATOR(cuts-differ)`, `(recoveries-differ)`, `(ledgers-differ)` | the two nodes made something else of one survey: two builds or two settings. Nothing was written |
+| `NEEDS_OPERATOR(choice-changed:<node>)`, `(recovery-differs:<node>)`, `(no-recovery:<node>)` | behind `L2` the node makes something else, or the recovery of this attempt is another one, or is gone |
+| `NEEDS_OPERATOR(base)`, `(successor-authority)`, `(choice-invalid:<node>)` | a fault of the controller or of the node: what it said is refused |
+| `QUARANTINED(contradiction:<slot>)` | two frames say different things of one slot |
+| `QUARANTINED(view-mismatch)` | one cut, and different files at the two nodes |
+| `WAITING(choice:<node>)`, no answer | the node is busy or cannot say it now. Goes on by itself |
+| `WAITING(install-not-built)` | the end behind `M4` |
+
+`other-launch`, `refused-by` and `report-too-large` are as in [the survey](#the-survey).
+
+**Open:** the union of two ledgers is not built, so `ledgers-differ` is an end. It cannot come of two honest nodes with one base. Each ask reads the whole disk and has all frames in memory, as the [reports](13-building-the-messages.md#what-a-report-takes) do.
 
 ## Without the disk of A
 
@@ -80,7 +121,7 @@ To lose A for good is the main case of a takeover. **Built** 2026-12-30 as a lib
 - B, or C, has fragment and choice **synced** before A answers. Then A is an origin like the others, and rule 3 goes. It costs one sync of another node for each own write;
 - the authority itself says that A has no clients, and A holds itself to it.
 
-**Whoever sets `NoOwnWrites`** (`T11`) may do it only as long as no build of A under that authority served a client. From the day that A's client path opens it has to come from the authority or from B's note.
+**Whoever sets `NoOwnWrites`** (nobody does yet; `S4` hands it to both nodes) may do it only as long as no build of A under that authority served a client. From the day that A's client path opens it has to come from the authority or from B's note.
 
 **Shown by** a seeded model with A's disk gone behind each step of a write through each node, with and without a restart of B, against the list of what clients were told (`survey/lost_test.go`): with rule 3 no history loses an answered write, and none waits that the table does not name. A wrong word in rule 3 loses a write. The same over real frames and over real daemons without clients at A.
 
@@ -95,8 +136,8 @@ A library that no daemon calls (`internal/recovery/nextview`, `logicalview.Fold`
 - **Out:** the files, all IDs (every one retired) and objects, the receipt floor at the last slot, and the answer of each earlier call. The floor goes up with each repeated slot. One version is in memory, whatever the number of slots.
 - **The digest** has two parts. One names the old authority, the last slot with its grant (which binds all before it) and outcome, the setting and the files: the same from slot 1 and from a checkpoint. The other names the ledger. If only that differs (A's checkpoint also has the IDs of writes that A dropped before it granted them), both nodes take the union, which is always safe; an object with two makers is refused.
 - **The next view** begins at slot 1 of its authority, in a later epoch. The sequence of the files goes on. Its verifier is asked about the whole of it; that of the daemon refuses this until T12.
-- **It needs a permanent ledger,** so `all_origin_retirement` at B and C. A plan does not name that yet: due before T11.
-- **Not in it:** a third authority from the view of the second (T14); a client that asks for an earlier answer, and whether it is the same request, which only the grant's bytes show (T12); bringing a base to both nodes (T11).
+- **It needs a permanent ledger,** so `all_origin_retirement` at B and C. A plan does not name that yet: due before a daemon has the choice.
+- **Not in it:** a third authority from the view of the second (T14); a client that asks for an earlier answer, and whether it is the same request, which only the grant's bytes show (T12); a base that only one node has: [both begin at slot 1](#the-choice-at-both-nodes).
 
 ### The setting in the authority
 

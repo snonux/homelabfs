@@ -323,8 +323,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		},
 		// S1 and S2 of a takeover. reportFor lets nobody come here before the promise closed the authority and each right of this
 		// launch is drained, and endWork ended the writers above for the life of this launch. The frames are OriginCloseReports, and for
-		// S2, by forward, the ForwardedReports that keep those of the other node. Nobody reads either as work.
-		"after every right has ended: the reports of a takeover, and nothing else": {
+		// S2, by forward, the ForwardedReports that keep those of the other node. M2 and M3 write a NormalRecovery behind them. Nobody
+		// reads any of these as work.
+		"after every right has ended: the reports of a takeover and its recovery, and nothing else": {
 			"takeover_report.go nodeReport.write: j.Exclusive",
 		},
 		"A's own origin, under OriginChoice": {
@@ -358,6 +359,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
+		},
+		"the controller of a takeover, as digests: the view of the next authority, made of this disk": {
+			"takeover_choice.go nodeReport.makes: r.view",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",
