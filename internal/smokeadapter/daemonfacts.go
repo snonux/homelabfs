@@ -32,7 +32,7 @@ const (
 
 // unknownToDaemon goes into the evidence of every comparison: a pass says nothing of these.
 var unknownToDaemon = []string{"other services of the host", "health of the pool and its disks", "memory and load of the host beside this daemon",
-	"who used or freed the space", "anything from before the daemon's first start", "what happened and passed between the two answers"}
+	"who used or freed the space", "on three nodes, whether node B still follows the others", "anything from before the daemon's first start", "what happened and passed between the two answers"}
 
 var errSameLook = errors.New("the daemon has not looked at its file system again since create")
 

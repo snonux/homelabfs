@@ -18,9 +18,9 @@
 The [Stage 2 runner](Live-smoke-runner.md) implements local planning, a pinned
 deployment-adapter protocol, bounded Rocky probes, evidence validation and
 failure preservation. Deployed management/inspection APIs and their adapter
-remain required inputs; no live execution is implied. A whole run cannot pass today: `create` can make a
-[volume on three nodes](#a-volume-on-three-nodes), but the steps that write
-cannot read its journal, and nothing proves the readiness of the replicas in L01 ([what is missing](#what-a6-still-needs)).
+remain required inputs; no live execution is implied. Every step can pass for a
+[volume on three nodes](#a-volume-on-three-nodes), in VMs and with all its keys on. No run
+on a real host has been made ([what one needs](#what-a-real-run-needs)).
 
 ## Entry conditions
 
@@ -129,10 +129,10 @@ volume at the checkpoint of L07, and compares it with the digest that the contro
 expects. This section specifies the form of that digest, where both sides get the values,
 and what an equal digest does not prove.
 
-**State (2026-12-29):** both sides can compute the digest, in tests: the controller from its
+**State (2026-12-30):** both sides can compute the digest, in tests: the controller from its
 records (`internal/smokeadapter/expected.go`), an inspection from a committed view
 (`internal/viewdigest`). A daemon answers the [request for it](design/Lab-mount.md#inspect-a-replica), and the adapter
-[sends it](#how-the-adapter-asks) in L07 and L08, off by default. [What is missing](#what-a6-still-needs)
+[sends it](#how-the-adapter-asks) in L07 and L08, off by default. [What a real run needs](#what-a-real-run-needs)
 is listed at the end.
 
 ### Form of the digest
@@ -294,8 +294,28 @@ the other two are A and B in the plan's order. After a look at all three nodes: 
 node IDs (`nodes`), and PID and configuration of the other daemons (`peers`). The control directories are in `/var/db/hfs-smoke`,
 not in `/var/run`, because the journals are in them and must survive a boot.
 
-**The end.** Nothing removes a volume on three nodes. A clean L10 unmounts, fails, and keeps it with its daemons.
-L10 with `preserve_failed_data` then stops all three, the owner first, at most 40 s each, and looks on each node that the
+**The steps that write.** L02 to L06 replay the owner's own journal, as on [one node](Live-smoke-runner.md#probes-that-write-slice-a4): for each slot
+between the positions of before and after the probe it must have the change, the choice of it and its result, bound to each other and to the slot
+before (`internal/smokeadapter/ownerlog`). A slot that is not complete yet is asked again; anything unknown fails the step.
+
+**`replicas-ready` (L01) and `bounded-lag` (L09).** Every node must have the newest slot that the owner's daemon names, with the expected
+tree: the empty root in L01, and in L09 what the records of L02 to L06 and L09 give. In L09 all of them must have it within two minutes after the probe.
+
+**The end after a clean run**, with [`daemon_facts`](#what-the-daemon-says-daemon_facts); without it L10 unmounts, fails, and keeps the volume with its daemons.
+If every other check of L10 is proven, it stops C, B and A in this order, copies the three logs, and looks on each node with
+[the look of one node](Live-smoke-runner.md#create-and-l10-slice-a3). Only if all three looks find exactly what `create` and the daemon made, the removal
+goes to A, to B, and last to C, and then all four machines are looked at for residue. What to know of it:
+
+- One doubt keeps all three copies only until the first removal begins. Each removal looks again, so a later node that changed meanwhile
+  keeps its copy, although another one's is gone. A later L10 says which removals were sent, and sends none again.
+- Daemon A never ends without an error today: it says `A's released closure still retains published claims`, because its peers are gone. L10 wants
+  exactly this as its last line. B and C must have noted the ends of their journals (`journal-ends-v1`), which a daemon that crashed at its stop has not.
+- The daemon's lock is in the control directory, which goes first. From then on it keeps nobody out: a daemon that a person starts by hand in these seconds would not be noticed.
+- A foreign plain file in `normal-journal/` or `incarnations/` goes too: nobody but the daemon knows which files belong there.
+- A person who ends a cut-off removal by hand takes the script of that node (`remove-a`, `remove-b`, or `remove` for C) with `config_sha256` and the log's digest of that node.
+- The etcd has nothing of the volume, since the daemons only read there. The operator's etcd files stay.
+
+**The end after a failed run.** L10 with `preserve_failed_data` stops all three, the owner first, at most 40 s each, and looks on each node that the
 recorded one is at rest with its authority and journals. It deletes nothing. A person removes the directories.
 
 - A daemon that ended by itself is no normal stop: `normal-unpublish` stays open in every later L10, and the data counts as kept.
@@ -304,18 +324,21 @@ recorded one is at rest with its authority and journals. It deletes nothing. A p
   a daemon that does not serve, so the mount and all three daemons stay.
 
 **Tried in VMs** (2026-12-29, `tools/cloud/three-nodes.sh`, `TestLabSmokeThreeVMs`), with 512 KiB and an empty etcd without a policy: `create` as a
-whole step in about 70 s; L01 with only `replicas-ready` open; the probe's L02 to L06 and then L07 and L08 as [above](#how-the-adapter-asks), at slot 102; a clean
-L10, which keeps the volume; and the preservation, after which no daemon runs. There the steps between L01 and L10 are not whole ones, for the reasons below.
+whole step in about 70 s; L01; the probe's L02 to L06 and then L07 and L08 as [above](#how-the-adapter-asks), at slot 102; a clean
+L10, which keeps the volume; and the preservation, after which no daemon runs. There the steps between L01 and L10 are not whole ones.
 
-### What A6 still needs
+@@WHOLE@@
 
-- **Not missing any more: room for L06**, with `max_bytes` 524288. On a kernel mount L02 to L05 make 26 changes and L06 makes 75 (SQLite 3.34.1); space of removed
-  files stays taken, such as SQLite's two `-shm` files of 32 KiB. With 65536 there are 63 changes, so L06 fails, and L07, which demands its record, never runs.
-  L09, which comes later, makes some 25.
-- **A replay of the replicated volume's journal** for L02 to L06: today's reads only a volume without replicas, so these steps fail
-  on a volume of three nodes, although their probes pass.
-- `replicas-ready` in L01 and `bounded-lag` in L09.
-- An operation that removes a volume of three nodes, before a clean L10 can pass. The used bytes and host facts of its daemons are there [with `daemon_facts`](#what-the-daemon-says-daemon_facts), not yet tried in VMs.
+### What a real run needs
+
+Nothing in the adapter keeps a run on three nodes from passing. What a real one needs is outside of it:
+
+- **A passed Stage 1** for the candidate, and an etcd that serves the hosts.
+- **Room:** `max_bytes` 524288. On a kernel mount L02 to L05 make 26 changes, L06 makes 75 (SQLite 3.34.1) and L09 some 20; space of removed
+  files stays taken, such as SQLite's two `-shm` files of 32 KiB. With 65536 there are 63 changes, and L06 fails.
+- **Disk:** `disk_bytes` must also cover the journals. After L09 each node had used about 6 MiB, so 1 MiB failed `health-after` and `bounded-resources`; the trial has 32 MiB.
+- **Time:** each question to a node replays all changes. On emulated machines L07 to L09 and `collect` need several minutes each.
+- **Hosts:** what [f3 lacks](design/Canary-plan.md), and a jail for the daemon. No run on a real host is planned here.
 
 **The mount options are decided:** a smoke volume has one mount, in one guest. So it takes the deployed
 profile (`actimeo=1`, `lookupcache=positive`), as the mount check demands. `noac` and `lookupcache=none` are for two
@@ -333,7 +356,8 @@ pass, and then it removes the volume.** A plan that sets it without `failed_run`
 | `retained-inventory` | The used bytes, asked after the last client is gone and before the stop, of a daemon that serves. A later L10 cannot ask |
 
 **The daemon does not know**, and the evidence says so under `not_known`: other services of the host, the health of the pool, the
-rest of the memory, who used the space, anything before its first start or between the two answers. Before `create` there is no daemon to ask: [`health-before`](Live-smoke-runner.md#preflight-and-l01-slice-a2) asks the host itself, for its boot and its pool.
+rest of the memory, who used the space, anything before its first start or between the two answers. Of three nodes it says that B runs and is the
+right one, not that B still follows: that is `bounded-lag` and `replication-positions`. The boot that preflight noted is only evidence; the comparison begins with `create`. Before `create` there is no daemon to ask: [`health-before`](Live-smoke-runner.md#preflight-and-l01-slice-a2) asks the host itself, for its boot and its pool.
 
 ## The last look (`collect`)
 

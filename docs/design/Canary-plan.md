@@ -90,11 +90,11 @@ as today's tools do. "The way back" can be repeated and works from a half-done s
 | Stops it | Any failed workload: no watching begins. A workload over its time: the watchdog ends the volume (SIGUSR1), I/O gets an error and Rocky can unmount |
 | Way back | Unmount, stop the daemon, keep the volume, cleanup of the rest, a new run name |
 
-Why not the adapter of `internal/smokeadapter`: it cannot finish a run today, by its own rules. `preflight` can pass since 2026-12-30
-(`health-before` asks the host for its boot and its pool), but L01 fails (`replicas-ready`), L02 to L09 are
-off, and a real L10 keeps the volume. Its `create` also starts the daemon on the host itself, with no
+Why not the adapter of `internal/smokeadapter`: since 2026-12-30 it can finish a run, but by its own rules only on a volume of three nodes
+([what a real run needs](../Live-smoke-tests.md#what-a-real-run-needs)), and only VMs have seen one. The canary has one node: there L01
+fails (`replicas-ready`), and L07 to L09 too. Its `create` also starts the daemon on the host itself, with no
 jail. On f3 that daemon cannot be reached over the host-only switch, because f3's pf drops traffic to an address of
-f3 there. These are gaps of `cw3` (A4 to A6), and of its use on f3; this plan does not repeat them.
+f3 there. These are gaps of its use on f3; this plan does not repeat them.
 
 ### 3. Watching (24 hours)
 

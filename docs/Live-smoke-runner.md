@@ -9,11 +9,11 @@
 
 > The guest path is [local NFS](NFS-guest-path.md). Since the first slice of `cw3`
 > (2026-12-24) the protocol is `hfs-live-v2`; plans, requests and receipts of the
-> 9p version are refused. **The deployment adapter is built in part**
-> (`preflight`, `create`, L01, `collect`, the probes that write and the [questions to the replicas](Live-smoke-tests.md#how-the-adapter-asks) if the plan switches them on, and L10 after a clean run; `preflight`, `create` and L02-L06 can pass),
-> and no smoke run is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
-> **The baseline as a whole cannot pass today**: `replicas-ready` in L01 is mandatory and nothing
-> proves it, and L02 to L06 cannot read the journal of a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes).
+> 9p version are refused. **The deployment adapter is built**
+> (all slices, most of them off unless the plan switches them on: see [the slices](#remaining-slices-of-the-adapter-cw3)).
+> **The baseline as a whole can pass only for a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes)**
+> with all keys of `live` on, and did so only [in VMs](Live-smoke-tests.md#a-volume-on-three-nodes), behind a made-up Stage 1;
+> [what a real run needs](Live-smoke-tests.md#what-a-real-run-needs).
 > A volume that `create` makes without `formation` has no replicas at all, so [`collect`](Live-smoke-tests.md#the-last-look-collect) fails for it.
 
 `cmd/hfs-lab` supports `stage: "stage2"`, `profile: "live-smoke"` using the
@@ -252,11 +252,11 @@ The digest for `packages` is made in the guest with:
 rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort | sha256sum
 ```
 
-Not proven today is `replicas-ready`, so L01 fails: nothing asks the replicas there yet (A6).
+`replicas-ready` needs a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes); without one L01 fails.
 
 ### Create and L10 (slice A3)
 
-Tried only with fake machines and, on Linux, the real daemon; never on a real host. The
+For one node. Three nodes go [another way](Live-smoke-tests.md#a-volume-on-three-nodes). Never used on a real host. The
 login users must be the owner of the host directories (the daemon runs as this user) and
 root in the guest. All that is made is recorded: on the owner in `HOST_DIR/run.json` (run,
 plan hash, volume, and the volume's UUID, which follows from the last two), on the
@@ -393,8 +393,8 @@ volume; disappearance alone does not prove cleanup.
 
 L02-L06 and L09 are **off**: without `"guest_writes": true` in the plan's `live` object the
 adapter refuses them before anything is sent. The key is part of the approved hash; left
-out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and after a failed step cleanup is
-[slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off too. With it, each step:
+out, it changes no hash. L09 can pass only on a
+[volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes); after a failed step cleanup is [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off too. With it, each step:
 
 1. reads the record of `create` and the ledger: an unknown end stops it;
 2. reads again both systems, the binary, `status`, `nfs-status`, `inspect` and the guest's mount table. Volume,
@@ -418,7 +418,7 @@ out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and
    must be in the root that is mounted. L06's files must have the size and SHA-256 that the probe read back after SQLite's last close. A `.nfs*` name gets two more tries.
 
 L09 proves only `bounded-mix`, and `bounded-resources` and `health-after` with
-[`live.daemon_facts`](Live-smoke-tests.md#what-the-daemon-says-daemon_facts). `bounded-lag` has no replicas; the receipt names what is open.
+[`live.daemon_facts`](Live-smoke-tests.md#what-the-daemon-says-daemon_facts). `bounded-lag` needs a volume on three nodes; the receipt names what is open.
 
 ### The NFS mount check
 
@@ -575,10 +575,9 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. `health-unchanged` needs `live.daemon_facts`; without it a real L10 keeps the volume |
 | A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | `bounded-resources` and the used bytes of the retained inventory need `live.daemon_facts` |
 | A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. A successful receipt for an existing volume still requires an observed mount. Without a usable mount record, L10 reports [command outcomes](#create-and-l10-slice-a3) and leaves the volume alone |
-| A6 Replicas: `create` on three nodes, L07 and L08 (built, off; tried in VMs); `replicas-ready` | [How the adapter asks](Live-smoke-tests.md#how-the-adapter-asks): the checkpoint, the positions of every replica, and its digest compared with the one from the external record | A replay of its journal, and an operation that removes it. [What is missing](Live-smoke-tests.md#what-a6-still-needs) |
+| A6 Replicas: `create` on three nodes, L07 and L08, `replicas-ready`, `bounded-lag`, the removal (built, off; tried in VMs) | [How the adapter asks](Live-smoke-tests.md#how-the-adapter-asks): the checkpoint, the positions of every replica, and its digest compared with the one from the external record | Nothing for a run in VMs. [What a real run needs](Live-smoke-tests.md#what-a-real-run-needs) |
 
-Order: A1, A2, A3, A4, A5; the rest of A6 waits for the distributed core behind NFS. Until then the
-baseline cannot pass, because L07 and L08 are mandatory. Defaults recorded here
+Order: A1 to A6. L07 and L08 are mandatory, so a volume of one node never passes the baseline. Defaults recorded here
 (standing rule, safest and smallest):
 
 - No single-node profile that leaves out L07 and L08. If one is wanted before A6 it
