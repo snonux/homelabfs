@@ -139,6 +139,15 @@ type Recipient struct {
 	transferred map[record.NormalRef]record.Launch
 	handedOff   *record.OrderedSlot // unresolved slot transferred away; stays reserved
 	barriers    map[record.NormalRef]*barrierHolding
+	adopted     *record.Adoption // the slot that a restarted origin's next launch ends, or nil
+}
+
+// Adopt lets the successor of a restarted origin end the slot that a names. The caller
+// has A's seal for it on disk.
+func (r *Recipient) Adopt(a *record.Adoption) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.adopted = a
 }
 
 // New validates the installed authority and M's role in it.

@@ -107,6 +107,9 @@ func coordinatedBy(t *testing.T, requests bool, register func(*testing.T, *serve
 	return coordinatedAs(t, requests, func(*Config) {}, register)
 }
 
+// testOrderedOptions changes the options of a node's first start.
+var testOrderedOptions func(m int, o *serveOptions)
+
 func coordinatedAs(t *testing.T, requests bool, edit func(*Config), register func(*testing.T, *serveCluster, *coord.Memory) record.NormalAuthority) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
 	t.Helper()
 	s := newServeCluster(t)
@@ -128,6 +131,10 @@ func coordinatedAs(t *testing.T, requests bool, edit func(*Config), register fun
 		writeAllOrigin(t, configName(c), c)
 		d := orderedConnection(t, m, coord.Daemon)
 		o.grants, o.activations, o.formationDir = d, d, freshFormationDir(t)
+		o := o
+		if testOrderedOptions != nil {
+			testOrderedOptions(i, &o)
+		}
 		s.startOne(i, o)
 	}
 	a := register(t, s, m)

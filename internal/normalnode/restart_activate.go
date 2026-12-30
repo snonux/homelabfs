@@ -21,6 +21,11 @@ type RestartSeal struct {
 	attestation, raw []byte
 	exclusion        *serialExclusion
 	proposal         []byte
+	// Of an open write (restart_finish.go): the certificate that its result needs, A's
+	// closure, and the successor's last frame before that result.
+	certificate []byte
+	adopted     *closure
+	last        record.NormalRef
 }
 
 // SealReplica handles only an empty first report. The witness set is empty
@@ -102,11 +107,20 @@ func (t *RestartSeal) Bytes() []byte { return bytes.Clone(t.raw) }
 // delivered the seal. Seed coverage and install both incarnation expectations
 // before allowing an ordinary connection. A partial failure keeps the latch.
 func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
+	return t.ActivateOpen(ctx, report, nil)
+}
+
+// ActivateOpen is Activate with the successor's DECLINE for a write that the seal has as
+// unresolved, or nil. If Certificate is not nil afterwards, only Finish admits the successor.
+func (t *RestartSeal) ActivateOpen(ctx context.Context, report record.Hash, decline []byte) error {
 	if t.report.SHA256 != report {
 		return ErrNotReady
 	}
 	if t.exclusion != nil {
-		return t.applyPublished(ctx, *t.exclusion, t.proposal, true)
+		return t.applyPublished(ctx, *t.exclusion, t.proposal, decline, true)
+	}
+	if decline != nil {
+		return ErrNotReady
 	}
 	n := t.sessions.Node
 	r := n.repl

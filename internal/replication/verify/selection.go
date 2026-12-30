@@ -23,13 +23,14 @@ type facts struct {
 	grant     record.NormalGrant
 	selection record.SlotSelection
 	choice    record.OriginChoice
+	adopted   *record.Adoption
 }
 
 // selection verifies `valid grant + O durable COMMIT/fragment + M retained
 // COMMIT_ACCEPT`, or NO_EFFECT from a durable DECLINE, for the exact stage.
 // The caller has already checked that the predecessor is the trusted cut.
 func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*facts, error) {
-	f := &facts{lookup: v.lookup(g, e), loaded: map[record.NormalRef]record.NormalRecord{}}
+	f := &facts{lookup: v.lookup(g, e), loaded: map[record.NormalRef]record.NormalRecord{}, adopted: v.adopted.Load()}
 	if e.Selected.Slot != g.Slot || e.Selected.Certificate.Creator != v.authority.Sequencer {
 		return f, reject(fsapi.Invalid, "selected certificate not issued for this slot by the sequencer")
 	}
@@ -87,13 +88,13 @@ func checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
 		return err
 	}
 	choice := f.choice
-	if s.Choice.Creator != g.OriginLaunch || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
+	if !f.adopted.Chooses(g.Slot, g.OriginLaunch, s.Choice.Creator, choice.Choice) || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
 		return reject(fsapi.Invalid, "choice not made by the origin for this grant")
 	}
 	if e.NoEffect != (s.Outcome == outcomeNoEffect) {
 		return reject(fsapi.Invalid, "NO_EFFECT requires a selected DECLINE and COMMIT forbids it")
 	}
-	if !originDurable(g, e.Sources, s.Choice.Sequence) {
+	if !originDurable(f.adopted, g, e.Sources, s.Choice.Sequence) {
 		return reject(fsapi.Unavailable, "origin choice is not durable on the origin")
 	}
 	return nil
@@ -136,10 +137,10 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 	if err := f.decode(ref, &result); err != nil {
 		return err
 	}
-	if ref.Creator != g.OriginLaunch || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
+	if !f.adopted.Ends(g.Slot, g.OriginLaunch, ref.Creator) || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
 		return reject(fsapi.Invalid, "result not protected by the origin for this selection")
 	}
-	if !originDurable(g, e.Sources, ref.Sequence) {
+	if !originDurable(f.adopted, g, e.Sources, ref.Sequence) {
 		return reject(fsapi.Unavailable, "result is not durable on the origin")
 	}
 	for _, accepted := range e.Acceptances {
@@ -152,9 +153,9 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 }
 
 // originDurable requires coverage held by O itself through sequence.
-func originDurable(g logicalview.Stage, sources []record.SourceCoverage, sequence uint64) bool {
+func originDurable(a *record.Adoption, g logicalview.Stage, sources []record.SourceCoverage, sequence uint64) bool {
 	for _, s := range sources {
-		if s.Stream == g.Origin && s.Holder == g.OriginLaunch && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= sequence {
+		if s.Stream == g.Origin && a.Holds(g.Slot, g.OriginLaunch, s.Holder) && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= sequence {
 			return true
 		}
 	}

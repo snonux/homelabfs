@@ -333,6 +333,40 @@ func soleOriginSync(p record.NormalBarrier, ref, result record.NormalRef, cut re
 		src.Through >= result.Sequence && src.Through < ref.Sequence && len(src.Dependencies) == 0
 }
 
+// OpenTail counts the frames at the end of a stream that belong to a write without a
+// result: its fragment, and perhaps its choice. frames is the whole stream in order.
+func OpenTail(frames []Frame) int {
+	n := len(frames)
+	if n > 0 {
+		if _, ok := frames[n-1].Record.Payload.(record.OriginFragment); ok {
+			return 1
+		}
+	}
+	if n > 1 {
+		_, chosen := frames[n-1].Record.Payload.(record.OriginChoice)
+		if _, ok := frames[n-2].Record.Payload.(record.OriginFragment); ok && chosen {
+			return 2
+		}
+	}
+	return 0
+}
+
+// LastFrames are the bytes that A may lack of the stream: the frames of its last write,
+// and its last frame if that is a sync. Any other sync was complete, so A has it.
+func LastFrames(frames []Frame) (out [][]byte) {
+	for i := len(frames) - 1; i >= 0; i-- {
+		_, sync := frames[i].Record.Payload.(record.NormalBarrier)
+		if !sync || i == len(frames)-1 {
+			out = append(out, frames[i].Raw)
+		}
+		if _, ok := frames[i].Record.Payload.(record.OriginFragment); ok {
+			break
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
 // OnlySyncsBeside reports whether frames, the whole stream of old in order, hold
 // three frames for each of the writes and beside them only syncs. A report names
 // the frames of the writes alone, so only its sender can look at the others.
