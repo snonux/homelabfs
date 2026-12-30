@@ -225,7 +225,8 @@ each other, so a node that offers 7 has **no session** with one that offers 3.
 Before a key may offer it, every node must run a version that knows the bit, and
 all nodes then change together, as with any normal wire change.
 
-Feature bit 3 (r15 slice 4d-2, 2026-12-24) adds the two kinds of the one order, 47 and 48
+Feature bit 3 (r15 slice 4d-2, 2026-12-24) adds the two kinds of the one order, 47 and 48,
+since 2026-12-30 also 58 and 59 for the starts of a recovery
 ([Normal-format](Normal-format/02-control-async-release-transition.md#the-one-order-of-a-and-b-r15)),
 and phase grants (records 40 to 53) as live DATA. It needs bit 2, so the descriptor has
 `features` = 15, and all that is said here of 7 holds for it too: no key offers it, and it
@@ -346,6 +347,8 @@ The future Authorizer checks each control kind against the roles that
   session;
 - `OrderKnown` goes only from the installed owner partner to its sequencer and
   `OrderCertificates` only back, on a session that negotiated feature bit 3;
+- `OrderStart` goes only from the installed sequencer, to any node of the authority, and
+  `OrderStartProven` only back, on such a session too;
 - a phase grant (records 40 to 53, live DATA) needs bit 3 too. It goes from the installed
   SEQUENCER to the ORIGIN that it names, or, if that is the sequencer itself, to the owner
   partner as its MEMORY, and it names the right memory;
