@@ -183,6 +183,34 @@ func TestFormVolumeAndKeepIt(t *testing.T) {
 	}
 }
 
+// The plan's size decides about one key, the same on all three nodes, and the daemon must say
+// that size.
+func TestFormLargeVolume(t *testing.T) {
+	const key = "all_origin_nfs_lab_large"
+	for name, c := range map[string]struct {
+		size int64
+		key  bool
+	}{"small": {labrunner.SmokeFormedBytes, false}, "large": {labrunner.SmokeFormedLarge, true}, "neither": {labrunner.SmokeFormedLarge + 1, false}} {
+		t.Run(name, func(t *testing.T) {
+			m := threeNodes(t)
+			v := &m.req.Plan.Live.Volumes[0]
+			v.MaxBytes = c.size
+			m.authorize(t)
+			raw, err := formedConfig(m.req.PlanHash, *v, formed{}, "/control")
+			if must(t, err); strings.Contains(string(raw), `"`+key+`":true`) != c.key || strings.Contains(string(raw), key) != c.key {
+				t.Errorf("configuration: %s", raw)
+			}
+			if name != "neither" {
+				m.mustCreate(t)
+				return
+			}
+			if r, err := m.step(t, "create"); err != nil || r.Success || !strings.Contains(r.Message, "the plan names 524289") {
+				t.Errorf("another size than the plan's: %+v, %v", r, err)
+			}
+		})
+	}
+}
+
 // What is missing at one node stops create, and before anything is made if that can be known.
 func TestFormVolumeStops(t *testing.T) {
 	t.Parallel()

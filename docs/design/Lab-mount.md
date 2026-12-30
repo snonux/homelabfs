@@ -9,7 +9,7 @@ only the project's own test client.
 
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
-> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, node C comes back, what a node says of its export, what a client sees,
+> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, node C comes back, what a node says of its export, what a client sees,
 > limits; the view of a replica at one slot; inspect a replica.
 
 ## Switch it on
@@ -23,7 +23,7 @@ one client address, a node that ran before does not start again. The log says
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none
 ```
 
-`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabRestartThreeVMs`, and
+`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
 `TestSnapshotThreeVMs` with snapshots).
 
 ## How a call travels
@@ -55,6 +55,29 @@ JUKEBOX, because a hard mount would hang on that. Nothing is sent twice.
 With `all_origin_nfs_lab_restart` a lost session ends only C's export, and the run goes
 on when C comes back. The call that was under way gets `NFS3ERR_IO` all the same.
 
+## A larger volume
+
+The key `all_origin_nfs_lab_large`, off by default, on all three nodes or on none, gives the
+volume 512 KiB instead of 64 and room for 255 changes instead of 63. It needs
+`all_origin_nfs_lab_mount` and excludes the restart of C, the snapshot checkpoints and the
+takeover. The restart was never tested with it, and it does not fit: the messages of C's return list every write in at most 64 KiB,
+which holds little more than 64. The bounds of the other two nobody has compared with it. `authority-first` refuses nodes of which only some have it; so
+the file of `authority-first-identity` has a field for it, and all three files must come from
+one version of the program. Nobody compares the key again later, for instance in `authority-install`. If the nodes then differ, the
+smaller limit of A and C ends the writes with `NFS3ERR_NOSPC`, and a node without the key refuses to inspect
+a slot beyond its own limit. The smoke check L06 needs this room.
+
+- **What sets the limit.** Constants of the daemon (`serveViewLimits`, `largeViewLimits`), and
+  no missing part. A keeps a version and a claim of every change until the run ends, because
+  [retirement](Core-client-retirement.md) is excluded beside the barriers of the mount. The
+  bounds on versions (`logicalview.Limits`, at most 256) and on barriers follow.
+- **What it costs.** A's view reserves 172 MiB of its budget, and 649 MiB for its recovery; a node that
+  inspects its replica reserves the same once more, in a budget of its own. That is accounting: three daemons in one process with 255 changes and 385 KiB had 300 MiB
+  of heap together. A change took no longer at the end than at the start; `replica-inspect` of slot 255 takes
+  some seconds.
+- **No way to a volume for use.** Every change stays in A's memory until the run ends. A volume without an
+  end needs retirement beside the mount.
+
 ## Node C comes back
 
 The key `all_origin_nfs_lab_restart`, off by default, on all three nodes or on none. C
@@ -82,17 +105,21 @@ C serves again, on the same connection:
 
 | C's disk has of the change | Then |
 | --- | --- |
-| its content only | It never happened. C's new launch writes that down behind its report, a DECLINE |
+| nothing | It never happened. A sends its grant with the seal. C's new launch writes that down behind its report, and a DECLINE ([stage-then-DECLINE](../spec/Takeover/02-r17-streams-reconciliation.md#stage-then-decline)) |
+| its content only | It never happened. C's new launch writes a DECLINE behind its report |
 | also C's decision for it | It happened. A selects it, if it had not, and C's new launch writes the result |
 | also the result | It happened. A publishes it, if it had not |
 
 A gets the last frames of C's journal with the report, as it may lack them, and takes them
 only if they are the ones that the report names. C's new launch never decides for a change.
+A last frame that is on the disk only in part, or an empty file, as after a power cut, counts
+as never written: C sets it aside once A's seal names it, unless A knows that it was durable.
 A sync that was open is dropped, since nobody was told that it ended. The client sends its
 call again, as after the restart of any NFS server. If one of these steps fails, C stays out.
 
 On the wire status tag 3 replaces the ordered restart's tag 1 and also carries these last
-frames. If a change is open, tag 4 replaces tag 2: C may add its DECLINE, and A answers with
+frames. The answer is the seal, and A's grant if C's disk has nothing of the open change. If a
+change is open, tag 4 replaces tag 2: C may add what it wrote for it, and A answers with
 the digest of its seal and its certificate for the decision. C sends the durable result with
 tag 5, and only then A admits it.
 
@@ -117,9 +144,8 @@ again for 60 s.
 - A start that passes these checks and then fails for another reason, such as a full disk,
   a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
-- C stays out if it stopped before its disk had the first frame of a change that A had
-  granted, or while it wrote any frame: one that is there only in part or empty. A power cut
-  can do either. C's log says that the restart driver stopped, and
+- C stays out if its disk lacks or damaged a frame that it had once told A to be durable, as
+  after a disk that lies about a sync, or if its last frame has the full length and wrong bytes. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops
@@ -139,7 +165,7 @@ is as before.
 
 | Command | A and C | B |
 |---|---|---|
-| `nfs-status` | The address, the one client, the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536 | `enabled` false |
+| `nfs-status` | The address, the one client, the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536, or 524288 [with the key](#a-larger-volume) | `enabled` false |
 | `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | The command fails: `admin status target mismatch` |
 | `inspect` | Node, volume, generation and configuration, from the installed authority on the disk; it needs no daemon | The same |
 
@@ -168,8 +194,8 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 
 | What | Limit |
 | --- | --- |
-| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers |
-| Volume | 64 KiB; [removed files keep their space](Core-client-io.md#defaults-taken) |
+| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers |
+| Volume | 64 KiB, or 512 KiB [with the key](#a-larger-volume); [removed files keep their space](Core-client-io.md#defaults-taken) |
 | One READ or WRITE | 16 KiB |
 | Clients | one address |
 | Locks | none (`nolock`) |
@@ -249,7 +275,7 @@ On a node that restarted, the rebuild does not use its own earlier journals. If 
 - One rebuild runs at a time on a node. A second one waits as long as its context.
 - It has a budget of its own for one view with the limits of the node's roles. With those of the lab (64 writes,
   64 KiB) that is 14 MiB, and 50 MiB for the recovery that every view reserves. It takes nothing from the view
-  that serves. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
+  that serves. The [larger volume](#a-larger-volume) takes 172 and 649 MiB. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
 - The view takes no further write. Its claims are copies, so they do not hold back `Close`
   (`logicalview.ReplayGenesis`).
 - It holds no lock of the receiver or of a journal while it reads, so frames keep arriving. An install does not

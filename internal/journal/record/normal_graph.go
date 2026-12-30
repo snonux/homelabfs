@@ -96,6 +96,8 @@ func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord) er
 func verifyNormalLinks(ref NormalRef, r NormalRecord, graph map[NormalRef]NormalRecord) error {
 	var grantRef NormalRef
 	switch p := r.Payload.(type) {
+	case OriginFragment:
+		return verifyFragmentOrigin(ref, r, p, graph)
 	case OriginChoice:
 		grantRef = p.Grant
 	case MemoryAcceptance:

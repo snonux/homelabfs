@@ -108,7 +108,7 @@ func checkFragment(f *facts) error {
 			return err
 		}
 		original, err := record.NormalReference(part.GrantBytes)
-		found = found || err == nil && original == f.selection.Grant && ref.Stream == f.grant.Origin && ref.Sequence < f.selection.Choice.Sequence
+		found = found || err == nil && original == f.selection.Grant && f.adopted.Stages(f.grant.Slot, f.grant.OriginLaunch, ref.Creator) && ref.Stream == f.grant.Origin && ref.Sequence < f.selection.Choice.Sequence
 	}
 	if !found {
 		return reject(fsapi.Invalid, "choice without a complete origin-local grant fragment")

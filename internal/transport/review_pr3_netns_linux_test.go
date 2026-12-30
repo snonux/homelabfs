@@ -37,10 +37,10 @@ func pr3Self(part string) *exec.Cmd {
 // TestReviewPR3Part is one of the two machines.
 func TestReviewPR3Part(t *testing.T) {
 	part := os.Getenv(pr3Part)
-	switch {
-	case part == "":
+	switch part {
+	case "":
 		t.Skip("only as a helper")
-	case part == "peer":
+	case "peer":
 		pr3Peer(t)
 	default:
 		pr3Node(t, part)

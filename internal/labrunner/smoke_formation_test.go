@@ -33,6 +33,11 @@ func TestSmokeFormationKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := mustHash(p)
+	p.Live.Volumes[0].MaxBytes, p.Resources[0].MaxBytes = SmokeFormedLarge, SmokeFormedLarge
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("the larger volume: %v", err)
+	}
+	p, before = formedPlan(t), mustHash(formedPlan(t))
 	p.Live.Volumes[0].Formation.Port++
 	if err := p.Validate(); err != nil || mustHash(p) == before {
 		t.Fatalf("another port: %v", err)
@@ -48,7 +53,7 @@ func TestSmokeFormationKey(t *testing.T) {
 			v.Replicas, v.ReplicaSSH, v.Formation.Addresses = v.Replicas[:2], v.ReplicaSSH[:2], v.Formation.Addresses[:2]
 		}, "three replicas"},
 		"no address":           {func(_ *Plan, v *SmokeVolume) { v.Formation.Addresses = v.Formation.Addresses[:2] }, "an address each"},
-		"the size of one node": {func(p *Plan, v *SmokeVolume) { v.MaxBytes, p.Resources[0].MaxBytes = 16<<20, 16<<20 }, "has 65536 bytes"},
+		"the size of one node": {func(p *Plan, v *SmokeVolume) { v.MaxBytes, p.Resources[0].MaxBytes = 16<<20, 16<<20 }, "has 65536 or 524288 bytes"},
 		"a later epoch":        {func(_ *Plan, v *SmokeVolume) { v.Epoch = 2 }, "has epoch 1"},
 		"the NFS port":         {func(_ *Plan, v *SmokeVolume) { v.Formation.Port = v.NFSPort }, "not the NFS port"},
 		"a public address":     {func(_ *Plan, v *SmokeVolume) { v.Formation.Addresses[1] = "192.0.2.21" }, "plain private IPv4"},

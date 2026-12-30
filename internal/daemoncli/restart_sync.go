@@ -64,7 +64,7 @@ func syncReportSpool(ctx context.Context, b segment.Backend) error {
 
 func (b *restartBudget) syncInspected(ctx context.Context, name string) (err error) {
 	entry := b.listed[name]
-	if entry == nil || !entry.read {
+	if entry == nil || !entry.read && entry.info.Size != 0 { // an empty file is never read
 		return errRestartInventory
 	}
 	f, err := b.Open(ctx, name, os.O_RDWR, 0)
@@ -74,6 +74,9 @@ func (b *restartBudget) syncInspected(ctx context.Context, name string) (err err
 	defer func() { err = errors.Join(err, f.Close()) }()
 	// restartFile compares the entire read with the original digest.
 	data := make([]byte, entry.info.Size)
+	if len(data) == 0 {
+		return f.Sync(ctx)
+	}
 	if n, err := f.ReadAt(ctx, data, 0); err != nil || n != len(data) {
 		return errors.Join(err, errRestartInventory)
 	}
