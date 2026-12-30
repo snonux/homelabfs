@@ -2,31 +2,40 @@
 
 > **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it. A library; no daemon calls it.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey, with one digest at `S5`; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
 `S1` to `S5` of the controller, **built** 2026-12-30 (T8b: `internal/recovery/takeover/survey*.go`, `report_ask.go`) behind the option `CloseConfig.Survey`, which no daemon sets: without it an attempt ends behind `C4` as before. *Decided under the owner's delegation; the owner may override.*
 
-- **`S1`, each node of the pair:** its report, over the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2). **`S2`, each:** it keeps the report of the other one, and has every frame that the other has: the journals of that node up to its report, and each copy of anybody else's. So both have the longest copy of A's journal. The evidence is the frames themselves.
+- **`S1`, each node of the pair:** its report, over the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2). **`S2`, each:** it keeps the report of the other one, and has every frame that the other has: the journals of that node up to its report, and each copy of anybody else's. So both have the longest copy of A's journal. The evidence is the frames themselves. Before a frame is brought it looks for two things: a copy or a checkpoint that has **more** of a journal than its own node reports is a conflict, since that node confirmed the frame once and its disk was set back; and what both nodes have together, of each journal the longer copy, has to fit a report, or no later attempt could report.
 - **`S3`:** every launch that a report tells of is closed by `C4`. A fence stands for no report.
 - **`S4`:** each old launch without a report needs an equivalent, which an interface proves. For a lost A the rule is [below](#without-the-disk-of-a) (`takeover.WithoutSequencer`). It has to be handed in; without it the attempt waits.
-- **`S5`:** `S4` once more, and both reports are where `S2` put them. Behind it the attempt ends: `WAITING(selection-not-built)`.
+- **`S5`:** `S4` once more, both reports are where `S2` put them, and **both nodes make the same survey**: each makes it from its own disk and answers with [one digest](#one-digest-at-s5). Behind it the attempt ends: `WAITING(selection-not-built)`.
 - **Repeat and crash:** every step can be done again and writes nothing twice. A failed write of the controller goes on with the same attempt. A controller or a node that is started again ends it, and the next attempt seals both disks anew.
 
 | End or wait | Why |
 | --- | --- |
 | `NEEDS_OPERATOR(other-launch:<node>)` | the node was started again: a new attempt |
 | `NEEDS_OPERATOR(report-unknown:<node>)` | its disk has a mark, so it can have lost a write |
-| `NEEDS_OPERATOR(report-too-large:<launch>)`, `(report-invalid:<node>)`, `(refused-by:<node>)` | what the node said |
-| `QUARANTINED(conflict:<journal>)` | the two nodes have different last frames of one journal; a difference found while frames move is `refused-by` |
+| `NEEDS_OPERATOR(report-too-large:<launch>)`, `(report-invalid:<node>)`, `(refused-by:<node>)` | what the node said; the first also if both nodes together have too much, and then nothing was brought |
+| `NEEDS_OPERATOR(surveys-differ)` | the two disks do not make the same survey. Give the command again: the next attempt brings a frame of A that came late to one node. If it ends so again, a journal has two histories in the middle: keep both disks, a person has to look |
+| `QUARANTINED(conflict:<journal>)` | the two nodes have different last frames of one journal, or one has more of it than its own node: that disk was set back, and a write that a client was told of can be missing there. Keep both disks. A difference found while frames move is `refused-by` |
 | `WAITING(report:<launch>)` | no report and no equivalent, or the node cannot say it now |
 | `WAITING(own-writes:<launch>)` | A is lost, and its own clients can have been told of a write that only its disk has |
 | `WAITING(frames:<node>)`, `(exclusion:<launch>)`, `(discovery)`, no answer | goes on by itself once that is there |
 
-**What each node has then:** `survey.Pair` makes the disks of both nodes out of the disk of either. It seals both reports again, so a copy that is not what the other node reported is an error and never a shorter history. T7 begins with it.
+**What each node has then:** `survey.Pair` makes the disks of both nodes out of the disk of either. It seals both reports again, so for the journals of B and C a copy that is not what the other node reported is an error and never a shorter history. T7 begins with it. **For A's journals that shows nothing:** no report has their ends, and none has a frame in the middle of any journal. For these there is the digest.
 
-**Open, before `T11`:** what a checkpoint says at the other node reaches the controller (ask 3) but is not kept at this one. `survey.Pair` wants it handed in. It can only show that a disk was set back.
+### One digest at `S5`
+
+- **What it names** (`survey.Digest`): the authority; the launch, the lifetimes and the RAM of each node; the frames of both reports; what the checkpoint of each node says (its slot, and how far it covers which journal); and of each journal in the survey every frame in its order. One that is kept by its name alone counts as if it were whole.
+- **Ask 6** of the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2) brings a node what the other one's checkpoint says, which no report has. The node makes the survey, writes that word beside its seals (`<attempt>/<launch>.said`), and then answers with the digest. So a later launch comes to the same one. Another word for the same attempt is refused. Each ask has a new name (`Look`), so no node answers with what it had made for an earlier one.
+- **The controller goes on only if both digests are there and equal.** It keeps the digest once, for both, in the evidence of `S5` (class `ACKNOWLEDGE`, with the first launch of the pair).
+- **`Node.SurveyedPair` gives nothing without that digest,** and compares first (`ErrOtherSurvey`). `T11` hands it to both nodes. So a frame that comes in behind `S5` stops the node that got it, and the two never choose from two surveys.
+- **What it does not show:** that the survey is right. A frame that both nodes lack is in neither digest.
+
+**Open, before `T11`:** `SurveyedPair` asks no door who wants it. `T11` puts it behind one; a test lists who calls it, which is nobody.
 
 ## Without the disk of A
 

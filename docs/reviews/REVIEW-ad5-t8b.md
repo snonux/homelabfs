@@ -1,7 +1,7 @@
 # Review of ad5, T8b: the survey of a takeover
 
 Independent safety review of slice T8b (`4f7777a49` to `0df446691`: kinds 54 and 55, `S1` to `S5` of the controller, `survey.Pair`), made on 2026-12-30 in `ad5-t8br`. No product code was changed. Rules: [part 13](../spec/Takeover/13-building-the-messages.md#the-messages-of-s1-and-s2) and [part 19](../spec/Takeover/19-the-successor.md#the-survey).
-Tests: `internal/normalnode/review_ad5_t8b_test.go`. Those with `F` and a number in their name **fail until that finding is cured**.
+Tests: `internal/normalnode/review_ad5_t8b_test.go`. Those with `F` and a number in their name failed until that finding was [cured](#cures-author-2026-12-30).
 
 **Verdict: PASS with conditions.** The slice may stay on `main`: no daemon has the controller, and what a daemon with the key answers is only for the controller of an attempt that it promised. F1 to F4 are due before `T11`, F4 at the latest before any controller of a daemon goes behind `C1`.
 
@@ -78,6 +78,18 @@ Several at once do not add up at a node: there is one place at the door and one 
 - **A serving node** without the promise does nothing for kind 54 but one read of etcd, one at a time for each asker, and a look at its floor.
 - **Without the key** nothing listens, and the kinds pass on no other session.
 - **Restarts.** A node that starts again answers under another launch, and the attempt ends by name. What it wrote is taken again and not written twice.
+
+## Cures (author, 2026-12-30)
+
+| | Cured how | Commit | Test |
+|---|---|---|---|
+| F1 | as proposed: at the controller `QUARANTINED(conflict:<journal>)`, also for a checkpoint that knows more; and by the digest of F2 | `59696f749` | `TestReviewT8bF1*`, `TestWhatTheTwoDisksShow` |
+| F2 | as proposed, with the frames in the middle: [one digest at `S5`](../spec/Takeover/19-the-successor.md#one-digest-at-s5), `NEEDS_OPERATOR(surveys-differ)`; a node gives its pair only for that digest. It keeps what the other checkpoint says | `59696f749` | `TestReviewT8bF2*`, `TestTheDigestOfASurvey`, `TestTheCheckpointOfTheOtherNodeIsKept` |
+| F3 | the controller counts the union before a frame is stored, and `D1` does it too. My merge base had made the test green without a cure; it reaches `S2` again | `59696f749` | `TestReviewT8bF3*`, `TestTheTwoNodesTogetherHaveTooMuch` |
+| F4 | one number, `MaxReportStarts` (2,945), in the plan, `D1`, `S1` and `S2` | `59696f749` | `TestReviewT8bF4*`, `TestTooManyStartsForAReport` |
+| F5 | 64 MiB for a report; about 209 starts that wrote, not 350, as one report may take a third. A frame of work counts 1 KiB more than its bytes. The controller lets the frames go | `8ec9cec26` | `TestTheControllerLetsTheFramesGo`, `takeover_report_seals_test.go` |
+| F6 | as proposed | `2bbc4326c` | `TestAStoppedNodeWithoutARoundTakesFrames` |
+| F7 | all four. `SurveyedPair` stays exported until T11 puts it behind the door; it needs the digest, and the list of the door watches it | `59696f749`, `2bbc4326c` | `TestAReportIsNoticed`, `TestABatchCountsTheLengths`, `TestNobodyGoesRoundTheDoor` |
 
 ## The open points of part 19
 

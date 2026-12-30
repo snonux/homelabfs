@@ -2,7 +2,7 @@
 
 > **What:** part 13 of [Ownership, fencing and takeover](../Takeover.md), split from [part 12](12-participant-messages.md) on 2026-12-25 (task `ad5`): the steps in which T6 is built,
 > the slices of its step 6 with what falls due in each, and what is open. The rules of the messages are in part 12, the slices of T9 and T19 (the controller) in [part 18](18-building-the-controller.md). **When:** before building or reviewing a step or slice of T6.
-> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; The report of a node; Open. This summary is not normative; the text below decides.
+> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; The report of a node, with what it takes; The messages of S1 and S2, with the question of `S5`; The key `all_origin_etcd_gate`; Open. This summary is not normative; the text below decides.
 
 ## The steps of T6
 
@@ -92,12 +92,28 @@ Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `no
 - **Order.** The journals take no more work. The disk is read whole and synced. The seal, which is the exact frames, is synced in `takeover-report-v1/` of the control directory. Then the frames go into the journal of this launch, each synced.
 - **A cut within the report** leaves the beginning of a frame at the end of that journal. The seal has the place, so it is no lost work and no mark. The seals of **all** attempts against this authority count, each under its own promise: a journal takes no work behind the first seal in it, whoever asked. So a cut report marks no later attempt, and neither does its end once `journal-repair-tail` set it aside: the place is in its name. The command reads the seals: what they name counts, but the frame that a seal was made for is no word that somebody has it. A damaged seal is refused, of whatever attempt: put that file back from a copy, and never take it away. A cut frame whose known bytes are wrong is damage by the rule of `hb5`: no report, a person looks.
 - **A mark** makes the report UNKNOWN: a cut end of work, an own end that was set aside or a suffix that was moved, the note of a loss, and **a disk that has less than a seal here says**: every end that a seal names must still be there with the same frame, or the disk was set back. It stays after a repair ([part 1](01-recovery-unit-and-restart.md#t2-short-seal)). So a node that lost its power within a write of work waits for a person. **Not seen:** a journal that is gone as a whole, with others left and no seal that names it.
-- **What is only not known** is no report but an error, and another try or a new start can end it: a read error, a journal that does not open, a checkpoint that cannot be used. A node that lives beside a cut journal of an earlier launch needs a new start first, which costs B its RAM. More than 256 MiB of work is an error too, and only a trim ends that, which no closed authority allows; reports do not count, so none keeps its own repeat away. So is a node without any journal of its own: an empty report would say that there was nothing.
-- **What a report takes:** 256 MiB of frames of work on the disk of the node, copies included; 4,096 starts and as many own journals; 85 MiB for the report, which grows with the starts that wrote times the journals. A node keeps three in memory: its own in the journal and as the seal, and the other one. All reports and seals together have 256 MiB there, and what would go above is refused before it is written; of an earlier attempt only the names of the frames count, and what they say. The plan and `D1` count first (`REPORT_TOO_LARGE`, `TOO_MANY_SLOTS`), with a margin for what the old authority still takes up to `C1`: a report reads 32 MiB more than they let through, and they leave 512 of the 4,096 slots. A frontier is the word for every frame of a journal up to its end, so `Retained` is empty: with the three frames of each write in it a launch could report no more than 1,365 writes, with a checkpoint too. **Open, before `T11`:** 256 MiB is little for a volume with large writes, and no trim makes it less.
+- **What is only not known** is no report but an error, and another try or a new start can end it: a read error, a journal that does not open, a checkpoint that cannot be used. A node that lives beside a cut journal of an earlier launch needs a new start first, which costs B its RAM. More [work than the limit](#what-a-report-takes) is an error too, and only a trim ends that, which no closed authority allows; reports do not count, so none keeps its own repeat away. So is a node without any journal of its own: an empty report would say that there was nothing.
+- **What a report takes** is in [the limits](#what-a-report-takes). The plan and `D1` count first, as far as they can.
 - **Forwarding** wants the node's own report first. A whole report of another node goes in as kind 17, frame by frame. What is there already is not written again. Another report of the same node for the attempt is refused (`ErrOtherReport`). The answer names the ends of the reporter's journals that no copy here has. A launch syncs what earlier ones left once, and forwards by the look of its own report: its journals take nothing but reports then.
 - **A lost A is not needed** for the reports of B and C. What A issued is then for `S4` to prove ([part 19](19-the-successor.md#without-the-disk-of-a)). For that the launch of B that the authority names says that it kept its RAM if it never accepted a write of A's own, whatever starts B had before.
 
 **Open, before `T11`:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+
+### What a report takes
+
+One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
+
+| Limit | Why | Ends as |
+| --- | --- | --- |
+| **2,945 starts** of a node, also those that failed: a report has a record for each | where the other node keeps them has to fit one answer | `REPORT_TOO_LARGE`, `report-too-large` |
+| **256 MiB of work** in the journals and copies of a node, **with what `S2` brings:** of each journal the longer copy of the two nodes. Each frame counts its bytes and 1 KiB | all of it is in memory at once | the same. The plan knows one node alone; `D1` adds up both |
+| **64 MiB** for one report as it travels, and for all reports and seals that a node keeps in memory; so **21 MiB** for one report, as a node has three of them: its own in the journal and as the seal, and the other one. It grows with the starts that wrote times the journals: about 209 starts that wrote | memory | the same |
+| 4,096 own journals, 4,096 slots behind a checkpoint | the lists of the format | `REPORT_TOO_LARGE`, `TOO_MANY_SLOTS` |
+
+- **Margin:** the old authority serves up to `C1`. So a report reads 32 MiB more than the plan and `D1` let through, and they leave 512 of the slots. For the starts there is no margin: a node that starts again and again behind `C1` can come above the number, and then stays closed.
+- **It fits a node with 2 GiB.** Measured 2026-12-30 with a survey of both nodes at 288 MiB of work: a heap of 0.4 GiB with frames of 270 bytes, 0.9 GiB with real fragments of 3 KB. Without the 1 KiB for each frame the small ones came to 1.6 GiB. A report of 214 MiB, which was allowed before, took 1.5 GiB more. Not measured: a whole daemon at both limits, and FreeBSD.
+- **What that means for a large volume:** each write of the volume is on each node once, as its own or as a copy, and nothing is trimmed beside `all_origin_retirement`. So a volume that took more than about 256 MiB of writes under one authority **cannot be taken over**, with a checkpoint too. The plan says so, and nobody closes it. More needs a survey that does not have every frame in memory. **Open, before `T11` is offered for real volumes.**
+- All reports and seals above their limit are refused before they are written; of an earlier attempt only the names of the frames count, and what they say. A frontier is the word for every frame of a journal up to its end, so `Retained` is empty: with the three frames of each write in it a launch could report no more than 1,365 writes.
 
 ## The messages of S1 and S2
 
@@ -107,16 +123,18 @@ Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.R
 | --- | --- | --- |
 | 1 its report (`S1`) | seals, or reads what it sealed | the frames |
 | 2 keep this report (`S2`) | writes it into its own journal | where each frame is kept |
-| 3 what it has of others | reads its copies and checkpoint | their last frames |
+| 3 what it has of others | reads its journals, copies and checkpoint | their last frames, how much there is of each journal, and how much it reads |
 | 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
-| 5 store these frames | puts them into its copy | nothing |
+| 5 store these frames | puts them into its copy, up to the reserve of its disk | nothing |
+| 6 the survey of both nodes (`S5`) | keeps what the other one's checkpoint says, and makes the survey from its disk | [one digest](19-the-successor.md#one-digest-at-s5) |
 
 - **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
-- **Parts:** 512 KiB in one message, 256 MiB in one whole. Each part names the whole by digest and length, and the receiver checks the digest before it uses a byte. A node holds one whole that comes and one that goes; another ask takes their place, and the controller begins again. An ask that comes twice does nothing twice.
+- **Parts:** 512 KiB in one message, 64 MiB in one whole. Each part names the whole by digest and length, and the receiver checks the digest before it uses a byte. A node holds one whole that comes and one that goes; another ask takes their place, and the controller begins again. An ask that comes twice does nothing twice.
+- **What a node shows of it:** a refused ask is in its log with its asker, as a refused step is, and a report that runs is among the attempts of the status.
 - **States:** told, more, BUSY (ask again), REFUSED, not said (with the reason), too large, a person. The work goes on if the session ends, up to the end of the daemon, which waits for it.
-- **What is brought is not trusted.** A report has to be one, whole and under this promise. A frame goes through the checks of catch-up: the journal has to be of this authority and of another node, the frames follow each other, and one that differs from what the copy has is a conflict that a person ends. **What no check shows:** a journal has no chain of digests, and a report names only the last frame. So the frames before it are the word of the admitted node that sent them.
-- **Limits:** 2,945 frames of a report, so 2,945 starts of a node. A copy cannot begin in the middle: if a trim released the first frames at one node and the other has none, `S2` waits.
+- **What is brought is not trusted.** A report has to be one, whole and under this promise. A frame goes through the checks of catch-up: the journal has to be of this authority and of another node, the frames follow each other, and one that differs from what the copy has is a conflict that a person ends. **What no check shows:** a journal has no chain of digests, and a report names only the last frame. So the frames before it are the word of the admitted node that sent them, until `S5` holds the two disks against each other.
+- **Limits:** [above](#what-a-report-takes). A copy cannot begin in the middle: if a trim released the first frames at one node and the other has none, `S2` waits.
 
 ## The key `all_origin_etcd_gate`
 
