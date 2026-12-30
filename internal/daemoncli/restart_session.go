@@ -50,7 +50,7 @@ func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 		return err
 	}
 	e, err := transport.New(transport.Config{
-		Identity: id, Registry: s.registry, Local: local, Network: transport.TCP{}, Normal: true,
+		Identity: id, Registry: s.registry, Local: local, Network: s.network, Normal: true,
 		Authorizer: normalnode.RestartSessions{Node: s.node}, Timeout: min(s.returnLimit(), max(s.opts.timeout, time.Minute)), MaxConnections: 8,
 		Limits: transport.Limits{Message: 1 << 20, Queue: 4, Bytes: 2 << 20, Operations: 4},
 	})

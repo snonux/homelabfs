@@ -16,6 +16,9 @@
 #   family RUN 6|4            the daemons' addresses in the tunnel
 #   listen RUN PART           fact: where the daemon's port is open
 #   watch RUN LABEL           tcpdump on both cards outside of the tunnel; unwatch RUN PART LABEL: facts
+#   since RUN PART LABEL ACTION ARGS  a tunnel or detour of above, and the fact when it happened
+#   leaks RUN PART LABEL      ends a watch too; facts: what this VM sent in clear before and after 2 s from that change
+#   refused RUN PART LABEL    fact: what a refused start said, and what it left of the daemon's state
 #   crypt RUN STEP PART       SEC09: make, lock, look, unlock, send, wrong, restore (see there)
 #   snap|rollback RUN         of the daemons' state
 #   jail RUN COMMAND ARGS     hfs-native inside the outsider's jail
@@ -184,13 +187,16 @@ watch() {
 	done
 	sleep 2
 }
-# unwatch: "clear" is every packet of the replication outside of the tunnel, "data" those that carry something.
-unwatch() {
+watched() {
 	sleep 2
 	for c in vtnet0 vtnet1; do
 		kill -INT "$(cat "$ROOT/run/$c.pid")"
 	done
 	sleep 2
+}
+# unwatch: "clear" is every packet of the replication outside of the tunnel, "data" those that carry something.
+unwatch() {
+	watched
 	all=0 data=0 text=
 	for c in vtnet0 vtnet1; do
 		tcpdump -n -t -r "$ROOT/run/$2-$c.pcap" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
@@ -200,6 +206,57 @@ unwatch() {
 	text="$text first: $(cat "$ROOT/run/$2-vtnet0.txt" "$ROOT/run/$2-vtnet1.txt" | head -n 1 | cut -c 1-160)"
 	fact "$1" "clear-$2" $all "$text"
 	fact "$1" "data-$2" $data ''
+}
+
+# --- all_origin_replication_interface -------------------------------------------------------
+since() {
+	part=$1 label=$2
+	shift 2
+	case $1 in tunnel | detour) ;; *) refuse "since $1" ;; esac
+	date +%s.%N >"$ROOT/run/$label.from"
+	"$@"
+	date +%s.%N >"$ROOT/run/$label.to"
+	fact "$part" "changed-$label" 0 "$(paste -d ' ' "$ROOT/run/$label.from" "$ROOT/run/$label.to")"
+}
+# leaks: a packet from another node's address is that node's to tell. "early" had data and left between the
+# beginning of the change and 2 s after its end, "late" had data and left at any other time, "seen" had none,
+# on the card with fewer of them. "reset" are those of early and late that end a connection.
+leaks() {
+	watched
+	from=0 to=-9 not=
+	if [ -e "$ROOT/run/$2.from" ]; then from=$(cat "$ROOT/run/$2.from") to=$(cat "$ROOT/run/$2.to"); fi
+	for n in 0 1 2; do
+		[ "$n" = "$N" ] || not="$not and not src host $TUN.$((n + 1)) and not src host $TUN6$((n + 1))"
+	done
+	for c in vtnet0 vtnet1; do
+		tcpdump -n -tt -r "$ROOT/run/$2-$c.pcap" "${not# and }" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
+	done
+	awk -v from="$from" -v to="$to" '
+		!/Flags.*length [1-9]/ { none[FILENAME ~ /vtnet0/ ? 0 : 1]++; next }
+		/Flags \[R/ { reset++ }
+		$1 + 0 >= from + 0 && $1 + 0 <= to + 2 { early++; last = $1 - from; sub(/.*length /, ""); bytes += $1; next }
+		{ late++; if (late == 1) first = substr($0, 1, 160) }
+		END {
+			print early + 0
+			print ": " bytes + 0 " bytes" (early ? sprintf(", the last %.2f s after it began", last) : "")
+			print late + 0
+			print (late ? "with data in clear, first: " first : "packets with data in clear at any other time")
+			print (none[0] < none[1] ? none[0] : none[1]) + 0
+			print "or more without data on each card (vtnet0 " none[0] + 0 ", vtnet1 " none[1] + 0 "), the probes with them"
+			print reset + 0
+			print "resets with data in clear"
+		}' "$ROOT/run/$2-vtnet0.txt" "$ROOT/run/$2-vtnet1.txt" >"$ROOT/run/$2.leaks"
+	for name in early late seen reset; do
+		read -r number && read -r text || refuse 'no count of the packets'
+		fact "$1" "$name-$2" "$number" "$text"
+	done <"$ROOT/run/$2.leaks"
+}
+# refused: prepare had made these three, and nothing else is to be there. The log goes on over several starts.
+refused() {
+	at=$ROOT/state/$1
+	find "$at" -mindepth 1 ! -path "$at/config.json" ! -path "$at/control" ! -path "$at/control/node.json" >"$ROOT/run/left.txt"
+	fact "$1" "left-$2" "$(wc -l <"$ROOT/run/left.txt")" "$(sed "s|^$at/||" "$ROOT/run/left.txt" | paste -sd ' ' - | cut -c 1-300)"
+	fact "$1" "said-$2" 0 "$(tail -n 1 "$ROOT/parts/$1/keyless.log" | cut -c 1-400)"
 }
 
 # --- SEC09: the state on an encrypted dataset ------------------------------------------------
@@ -302,7 +359,7 @@ done
 SET=$POOL/sec-${run#security-suite-} ROOT=/sec-${run#security-suite-}
 shift 2
 case $action in
-setup | enable | mesh | outsider | via | nat | guard | tunnel | detour | strong | family | listen | watch | unwatch | crypt | snap | rollback | keep | undo) "$action" "$@" ;;
+setup | enable | mesh | outsider | via | nat | guard | tunnel | detour | strong | family | listen | watch | unwatch | since | leaks | refused | crypt | snap | rollback | keep | undo) "$action" "$@" ;;
 tool) tool "$@" ;;
 jail)
 	command=$1
