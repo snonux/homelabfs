@@ -117,16 +117,22 @@ func (w *labWriter) until(what string, done func() bool) {
 }
 
 // A replica that gets no frames falls behind, and then takes the newest checkpoint, while clients
-// write through both mounts, at C more than the view has room for. No call fails, and both mounts
-// have every byte. Each replica, asked for one slot, has the same files.
+// write through both mounts, more than the view has room for. No call fails, and both mounts have
+// every byte. The replica, asked for one slot, has the same files as A.
 //
-// The third node has no checkpoint, so its view begins with the empty volume. All three can answer
-// only within the first 255 slots of the larger volume.
+// C has the larger volume. There the third node is asked too. It has no checkpoint, so its view
+// begins with the empty volume and has room for the first 255 slots. B has the small volume, with
+// room for 63 slots behind its checkpoint.
 func TestLabMountResync(t *testing.T) {
-	for m, name := range map[int]string{1: "B", 2: "C"} {
-		t.Run(name, func(t *testing.T) {
-			x, cut, end := resyncMounts(t, m, withLabLarge)
-			w := &labWriter{x: x, file: x.create(0, "file"), content: make([]byte, 4096), limit: 230}
+	for m, v := range map[int]struct {
+		name  string
+		more  []func(*Config)
+		limit int
+		asked []int
+	}{1: {"B", nil, 0, []int{0, 1}}, 2: {"C", []func(*Config){withLabLarge}, 230, []int{0, 1, 2}}} {
+		t.Run(v.name, func(t *testing.T) {
+			x, cut, end := resyncMounts(t, m, v.more...)
+			w := &labWriter{x: x, file: x.create(0, "file"), content: make([]byte, 4096), limit: v.limit}
 			const before = 3 // C's own first change, the CREATE and the first WRITE
 			if st := x.write(0, w.file, string(w.content)); st != 0 {
 				t.Fatal(st)
@@ -136,17 +142,21 @@ func TestLabMountResync(t *testing.T) {
 			if has, end := x.copied(0, m), x.endOfA(); has+100 > end {
 				t.Fatalf("daemon %d is not behind: it has %d of A's %d frames", m, has, end)
 			}
+			if m == 1 { // with the last 5 writes of until and the 10 below at most 59 slots
+				w.limit = int(x.checkpoints(0).ProvenCut) - before + 45
+			}
 			x.orderedWhile(m, w, cut, end)
-			x.inspectedAt(m, uint64(before+w.n), 2)
+			x.inspectedBy(v.asked, m, uint64(before+w.n), 2)
 			for range 10 {
 				w.write()
 			}
-			x.inspectedAt(m, uint64(before+w.n), 2)
+			x.inspectedBy(v.asked, m, uint64(before+w.n), 2)
 			w.limit = 0
 			inspected := uint64(before + w.n)
+			full := max(260, w.n+70) // more than either view takes
 			w.until("checkpoint behind the order", func() bool {
 				o := x.checkpoints(0)
-				return (m == 1 || w.n > 260) && o.ProvenCut > inspected && o.Kept == nil && o.Err == nil
+				return w.n > full && o.ProvenCut > inspected && o.Kept == nil && o.Err == nil
 			})
 			for _, at := range []int{0, 2} {
 				if st, got := x.read(at, w.file); st != 0 || got != string(w.content) {

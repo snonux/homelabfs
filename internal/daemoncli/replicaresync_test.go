@@ -415,14 +415,20 @@ func (s *catchUpCluster) inspectedAll(m int) {
 	}
 }
 
-// inspectedAt wants one digest of the slot newest, with so many objects at least, from all three
-// daemons. Daemon m begins its view at the checkpoint that it installed, and says so.
+// inspectedAt is inspectedBy all three daemons.
 func (s *catchUpCluster) inspectedAt(m int, newest uint64, objects int) admin.CheckpointOfView {
+	s.t.Helper()
+	return s.inspectedBy([]int{0, m, 3 - m}, m, newest, objects)
+}
+
+// inspectedBy wants one digest of the slot newest, with so many objects at least, from A and the
+// other daemons in who. Daemon m begins its view at the checkpoint that it installed, and says so.
+func (s *catchUpCluster) inspectedBy(who []int, m int, newest uint64, objects int) admin.CheckpointOfView {
 	s.t.Helper()
 	var answers [3]admin.ReplicaInspection
 	var errs [3]error
 	var asked sync.WaitGroup
-	for n := range answers {
+	for _, n := range who {
 		asked.Go(func() { // a replica may not have the newest frames yet
 			for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 				if answers[n], errs[n] = s.inspectOnce(n, newest); errs[n] == nil || time.Now().After(end) {
@@ -432,8 +438,8 @@ func (s *catchUpCluster) inspectedAt(m int, newest uint64, objects int) admin.Ch
 		})
 	}
 	asked.Wait()
-	for n, got := range answers {
-		if errs[n] != nil || got.Digest != answers[0].Digest || got.Objects < objects {
+	for _, n := range who {
+		if got := answers[n]; errs[n] != nil || got.Digest != answers[0].Digest || got.Objects < objects {
 			s.t.Fatalf("daemon %d at slot %d: %+v, %v; A: %+v", n, newest, got, errs[n], answers[0])
 		}
 	}

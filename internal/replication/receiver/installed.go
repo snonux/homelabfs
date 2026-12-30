@@ -63,10 +63,10 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 
 // ReopenCopy returns the copy of a journal of origin when none is open for readers. An install
 // closes every copy that it looks at, also one that it does not change, and opens them again
-// behind the root pointer. If it failed before that, nobody else does until a frame comes. Nil
-// if r has no copy of origin's; one that is not usable now is an error. One that rests on an
-// installed checkpoint that does not read is returned: its frames are whole, and one of them may
-// name the checkpoint that replaces the damaged one.
+// behind the root pointer, or when it fails. One that did not open then stays closed until a frame
+// comes. Nil if r has no copy of origin's; one that is not usable now is an error. One that rests
+// on an installed checkpoint that does not read is returned: its frames are whole, and one of them
+// may name the checkpoint that replaces the damaged one.
 func (r *Receiver) ReopenCopy(ctx context.Context, origin record.UUID) (*segment.OriginSource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

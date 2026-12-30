@@ -51,7 +51,9 @@ the way is in the replica's log as `replica resync`. The replica needs room on i
 
 **A replica with a bad disk.** A checkpoint that went bad on the replica is written again from what
 the replica still has of it, or replaced by the next one that you order. Until then the replica
-confirms nothing that rests on it. A damaged copy of another node's journal is replaced too. The
+confirms nothing that rests on it. A damaged copy of another node's journal is replaced
+too, but only after a restart: the replica looks for that damage only when it starts. On the
+[lab mount](../design/Lab-mount.md#a-volume-that-goes-on) B and C cannot restart, so a resync there cures only a lag. The
 damaged files stay on the disk, in `replica-gated-v3/.../damaged-*` and `replica-v3/divergent-evidence/`, and
 the disk keeps the note of a loss (`replica-lost-v3`). If the damaged copy is that of A's journal, the
 replica does not see the order. If the replica cannot repair the checkpoint, A may refuse a new
