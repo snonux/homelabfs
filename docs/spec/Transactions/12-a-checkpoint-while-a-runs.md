@@ -493,16 +493,19 @@ The rest is a plan.
     - *From whom.* From any node that has it whole. Its digest vouches for it and for its images.
     - *What may be missing.* Everything below the frame at the cut in the journals of the start's
       authority; all journals of the authorities before that one. A journal that begins above the cut, or
-      that is trimmed without a start, refuses the recovery with `WAITING(start)`. It is no sign of a loss, and is not
-      reported as one. A disk that ends below the cut makes it wait, as in item 8.
+      that is trimmed without a start, refuses the recovery with `WAITING(start)`, and the refusal asks for the stores.
+      It is no sign of a loss, and is not reported as one. A disk that ends below the cut makes it wait, as in item 8.
     - *Copies.* In a copy the frames below a release anchor are left out: a power cut within the trim leaves some
-      of them, in no order. An anchor of a resync is not one of these.
+      of them, in no order. That is so without a start too: a copy only adds to what the own journals say. An anchor
+      of a resync is not one of these, so a copy with older frames below it has a gap, and the recovery waits. A
+      damaged frame in a copy blocks it too, also in one of an authority before the start.
     - *Serials.* The successor counts on from the highest serial of each authority. What the journals do not say
       any more, the start does (`Highest`).
     - *A second try* takes the start that the kept takeover names (item 11), though the nodes agreed on a later one since.
     - *For the trim (6e2):* a recovery hands on, for the memory holders, what a journal has below the cut too. Two tries
-      with a trim in between would hand on other bytes, and a store refuses those. So a node
-      trims nothing between its seal and the end of the takeover.
+      with a trim in between would hand on other bytes: the store of takeovers refuses those, and `keepstore.Store`
+      keeps them as a second record. So a node trims nothing between its seal and the end of the takeover. A
+      start that a kept takeover names has to stay as long as that takeover can be tried again.
 
     Checked over real nodes by `TestARecoveryBeginsAtTheAgreedStart` (two takeovers in a row, each trimmed, also with the
     power cut within the trim, against the full replay), `TestATakeoverGoesOnFromTheStartItBeganAt` and

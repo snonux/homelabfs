@@ -194,6 +194,8 @@ func recoveryRefused(earlier, why error) error {
 	switch {
 	case errors.Is(why, errUnproved):
 		do = "Hand in the evidence and install again: every earlier authority from the control root, the sealed disk of every admitted node, and what B sealed of its RAM. Only a test can hand it in yet, so until then the volume stays refused"
+	case errors.Is(why, errNoStart):
+		do = "Hand in the stores of the starts of every admitted node with their disks and install again. What the journals or an earlier try miss is in a start on which the nodes agreed, and nothing was lost by that"
 	case errors.Is(why, fsapi.Unsupported):
 		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
 	case errors.Is(why, fsapi.Stale):
@@ -508,8 +510,8 @@ func (l *diskLook) ownStreams(ctx context.Context, limits segment.OriginLimits, 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		if errors.Is(err, errNoStart) && !l.skips(hash) {
-			return "", err // it is no loss, which is what a disk without these frames would say
+		if errors.Is(err, errCutBelow) && !l.skips(hash) {
+			return "", fmt.Errorf("%w: %v", errNoStart, err) // it is no loss, which is what a disk without these frames would say
 		}
 		if err != nil && disk.Unread == "" {
 			disk.Unread = err.Error()
@@ -638,10 +640,10 @@ func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, inf
 			l.streams[hash] = append(l.streams[hash], stream)
 		}
 	case "replica-v3":
-		if base := path.Base(name); strings.HasSuffix(base, ".anchor") && l.start != nil {
+		if base := path.Base(name); strings.HasSuffix(base, ".anchor") {
 			return l.anchor(ctx, scan, name, info.Size)
 		} else if !strings.HasPrefix(base, "s") {
-			return nil // a seal, or an anchor
+			return nil // a seal
 		}
 		if l.bytes += info.Size; !info.Mode.IsRegular() || info.Size < 1 || info.Size > record.MaxFrame || l.bytes > maxHistory {
 			l.doubt(name, segment.ErrLimit)
@@ -735,7 +737,7 @@ func (l *diskLook) frames(ctx context.Context, stream record.OriginStream, limit
 		}
 		if err == nil && next == 0 {
 			if next = ref.Sequence; !startsBefore(l.start, stream, next) {
-				err = fmt.Errorf("%w: journal %s was trimmed below frame %d: %w", errNoStart, stream.Journal, next, fsapi.Unsupported)
+				err = fmt.Errorf("%w, journal %s below frame %d", errCutBelow, stream.Journal, next)
 			}
 		} else if err == nil && ref.Sequence != next {
 			err = fmt.Errorf("journal %s: frame %d is not there: %w", stream.Journal, next, segment.ErrCorrupt)

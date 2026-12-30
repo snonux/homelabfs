@@ -16,8 +16,12 @@ import (
 // Where a recovery begins (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 16): at the last start
 // on which all nodes of its authority agreed, of all the disks that are read. What lies below it may be trimmed.
 
-// errNoStart refuses a recovery over a journal that was trimmed where no start that was handed in covers it.
-var errNoStart = fmt.Errorf("WAITING(start): no start that all nodes agreed on covers what was trimmed: %w", fsapi.Unavailable)
+// errCutBelow is a journal without its beginning, which is no beginning of a history.
+var errCutBelow = fmt.Errorf("a journal was trimmed: %w", fsapi.Unsupported)
+
+// errNoStart refuses a recovery that needs a start which no store that was handed in gives: to begin at, or to cover a
+// journal that was trimmed.
+var errNoStart = fmt.Errorf("WAITING(start): no store of starts that was handed in has the agreed start that the recovery needs: %w", fsapi.Unavailable)
 
 // keptStarts are the starts that one node keeps, as keepstore.Starts has them.
 type keptStarts interface {
@@ -44,7 +48,7 @@ func (e runEvidence) beginAt(ctx context.Context, digest record.Hash) (*origintx
 	} else {
 		bad = errors.New(". None has it")
 	}
-	return nil, nil, fmt.Errorf("WAITING(start): the recovery begins at start %x, and no disk that was handed in gives it: %w%w", digest[:4], fsapi.Unavailable, bad)
+	return nil, nil, fmt.Errorf("%w. The recovery begins at start %x%w", errNoStart, digest[:4], bad)
 }
 
 // agreedStart is the last start on which the nodes agreed, of all that were handed in, and nil for none. One node

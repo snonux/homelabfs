@@ -198,7 +198,11 @@ func (b *inside) disk(d selection.Disk) (out selection.Disk, lost *short, err er
 		}
 		i := slices.IndexFunc(d.Ends, func(e selection.End) bool { return e.Stream == s.Stream })
 		if i < 0 || d.Ends[i].Through < s.Through {
-			lost = &short{d.Node, fmt.Errorf("%w: the disk of node %x has journal %v not up to frame %d, where the start cuts it: it is in an older state", ErrWaiting, d.Node[:4], s.Stream, s.Through)}
+			why := "it is in an older state"
+			if d.Unread != "" {
+				why = "it was not read whole: " + d.Unread
+			}
+			lost = &short{d.Node, fmt.Errorf("%w: the disk of node %x has journal %v not up to frame %d, where the start cuts it: %s", ErrWaiting, d.Node[:4], s.Stream, s.Through, why)}
 			continue
 		}
 		e := &d.Ends[i]
