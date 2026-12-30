@@ -1,16 +1,64 @@
 # All-origin bounded model verification (`dz3`)
 
-> **What:** The recorded runs of the all-origin TLA+ model (dz3) and its RC06
-> rerun. **When:** When citing or rerunning the all-origin model checks.
-> **Sections:** RC06 rerun (kz4, 2026-12-12): unpinned TLC, development
-> evidence; dz3 record (31 October 2026). This summary is not normative; the
-> text below decides.
+> **What:** The recorded runs of the all-origin TLA+ model (dz3), its RC06
+> rerun and the X restart with an unstaged grant. **When:** When citing or
+> rerunning the all-origin model checks. **Sections:** X restart with an unstaged
+> grant (2026-12-29) and RC06 rerun (kz4, 2026-12-12), both unpinned TLC,
+> development evidence; dz3 record (31 October 2026). This summary is not
+> normative; the text below decides.
 
 This file records the finite scopes in
 [the model README](README.md#successor-all-origin-commitment-model-dz3), including
 its atomic complete-fragment/cache/dependency assumptions and explicitly seeded
 recovery component graphs. It does not prove full ordinary-to-recovery
 composition, runtime refinement, arbitrary bounds or distributed readiness.
+
+## X restart with an unstaged grant (2026-12-29): unpinned TLC, development evidence
+
+[Scope, mutations and limits](models/06-transport-and-all-origin.md#x-restart-with-an-unstaged-grant-2026-12-29).
+**Verdict: the stage-then-DECLINE route, with one return of X, is safe in this finite
+scope.** The upstream `v1.8.0` asset is a rolling build and not the pinned jar: `TLC2
+Version 2026.12.27.014309`, rev `52a6ba2`, SHA-256
+`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`. Every receipt says
+`pinned: false`. One worker and a 1 GiB heap per check, at most two checks at a time,
+no state or depth cutoffs. The runs ended on 2026-12-30.
+
+Module SHA-256: `c6d8771cd77725da0f66dd903b0aeb375927bf0b7d35a65b052eced3d7a03bc0`.
+Evidence sets (cloud container, not retained in git): `AllOrigin-arxhumlf`, `AllOrigin-dtxfdr5x`, `AllOrigin-e9cdsjgw`, `AllOrigin-n65af07h`.
+
+Completed graphs (exit 0, empty queue; `Safety` and `RouteStrict`):
+
+| Profile | Generated | Distinct | Depth | Seconds | Wall cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AllOriginUnstaged | 37,264,349 | 4,874,824 | 51 | 905.888 | 2400 |
+| AllOriginUnstagedSetBack | 3,306,477 | 514,496 | 35 | 94.125 | 2400 |
+
+Expected counterexamples (exit 12):
+
+| Profile | Expected invariant | Generated | Distinct | Queued at counterexample | Depth |
+| --- | --- | ---: | ---: | ---: | ---: |
+| AllOriginNegativeUnstagedCommit | Safety | 49,447 | 10,430 | 3,662 | 13 |
+| AllOriginNegativeUnstagedExclusion | Safety | 109,674 | 23,692 | 8,726 | 14 |
+| AllOriginNegativeUnstagedHidden | Safety | 94,465 | 18,851 | 5,817 | 15 |
+| AllOriginNegativeUnstagedLate | Safety | 327,366 | 66,419 | 22,064 | 17 |
+| AllOriginNegativeUnstagedRestage | RouteStrict | 11,321 | 2,617 | 1,008 | 10 |
+| AllOriginNegativeUnstagedShortSeal | Safety | 312,277 | 65,349 | 22,139 | 17 |
+| AllOriginWitnessUnstaged | WitnessAbsent | 5,222,892 | 874,594 | 219,293 | 32 |
+| AllOriginWitnessUnstagedAccepted | WitnessAbsent | 840,758 | 144,121 | 28,071 | 22 |
+| AllOriginWitnessUnstagedLost | WitnessAbsent | 30,917 | 6,809 | 2,533 | 12 |
+| AllOriginWitnessUnstagedShort | WitnessAbsent | 47,695 | 11,030 | 4,374 | 13 |
+
+The negative traces were read by hand. In `Exclusion`, `Hidden`, `ShortSeal` and `Late`
+the last step is the successor's DECLINE of a grant with a durable COMMIT in its
+history. `Commit` only writes the forbidden state. `Restage` breaks `RouteStrict` at the
+second fragment; with `Safety` as the only invariant its whole graph (235,200 distinct
+states) completes without a violation, so the strict invariant adds something.
+
+**Regression on the same module.** Restart, Reboot, OwnerLoss and PartnerReplace gave
+exactly the generated and distinct counts of the RC06 rerun again, and all 17 older
+negatives found their counterexample. The other older profiles were not rerun on this
+module; on its first version (commit `c8bd14d3f`), whose non-route actions are the same,
+19 more of them gave the RC06 counts.
 
 ## RC06 rerun (`kz4`, 2026-12-12): unpinned TLC, development evidence
 

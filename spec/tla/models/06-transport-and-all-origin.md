@@ -426,6 +426,87 @@ controller crash between `L0`–`L7` steps, and the return path starts from A's
 recovery-only reporter launch because the model's grant frontier comes only
 from A's report. B' is fixed to C in the partner profile.
 
+### X restart with an unstaged grant (2026-12-29)
+
+`Transition = "unstaged"` models the
+[stage-then-DECLINE route](../../../docs/spec/Takeover/02-r17-streams-reconciliation.md#stage-then-decline)
+under a continuous A. X returns **once**, as the rule says; so there is one earlier
+launch and one report. `Next` takes `RouteNext` only then. Every other profile keeps
+its actions unchanged, and the new variable `rt` stays constant there. No existing
+configuration changed.
+
+The dz3 `RestartOrigin` and `ReconcileOrigin` do not tell launches apart and refuse a
+grant that is not on X's disk. The route profiles replace X's own steps:
+
+- **Launches.** Each grant, message, fragment and choice carries X's launch (0 or 1).
+  A launch COMMITs only grants of its own lifetime.
+- **Before the crash.** `XCandidate` sends the fragment before it is synced, so A can
+  hold a fragment and a PREPARED acceptance for a grant that is not on X's disk.
+- **Exclusion.** After `LoseRAM` or `XLoseAgain` the lost launch may still stage,
+  COMMIT or DECLINE until `FenceOrigin`. From then on A refuses its messages (`Revoked`).
+- **`XReport`, `XSeal`, `XInstall`** split the reconciliation. The successor then works
+  from its report and never looks at the real disk again. `XSeal` compares the report
+  with A's CHOICE and RESULT acceptances; if the report is lower there is no step
+  (`QUARANTINED`). It lists every grant without a choice in `unres`. `XInstall` voids
+  X's acceptances.
+- **A's fragment** (`held`). A takes no second fragment beside the one it holds.
+  `XInstall` makes it forget the old launch's, if the grant is in `unres`, the report
+  has no fragment and A holds no choice; the PREPARED receipt stays.
+- **`XRestage`, then `XOldDecline`**, only installed and only for a grant in `unres`.
+- **`XLoseAgain`** loses the successor at any of its steps. X does not come back then,
+  and what it left open keeps its slot.
+- **`SetBack`** (`DiskNode = "X"`) puts X's disk back to any lower level once, unnoticed.
+  It happens after the old launch is excluded, because it shows when the stream is
+  opened again.
+- **Seed `granted`**: slot 1 as in `staged`, slot 2 granted to X and nothing sent.
+
+`RouteSafety` (part of `Safety`): no DECLINE overrides a durable COMMIT; every choice
+that A ever retained is the one in X's history; only a grant's own launch COMMITs it.
+In the set-back profile a DECLINE may replace a COMMIT that the disk lost, if A never
+retained a trace of it.
+
+`RouteStrict` is a second invariant, stronger than what `Safety` needs. The successor
+makes a fragment only at level 0: neither the disk nor any report of the attempt has a
+frame for the grant. It DECLINEs only at level 1, behind exactly one fragment: its own
+if the report had none, else the reported one. And the fragment that A holds is the
+one that a retained choice names.
+
+| Profile | Fixture | Checks |
+| --- | --- | --- |
+| `AllOriginUnstaged` | fresh, B/X | the whole pipeline before and after the route, both grant orders, the successor lost at any step |
+| `AllOriginUnstagedSetBack` | granted seed, one set-back | a report that ends too early |
+
+Witnesses: `AllOriginWitnessUnstaged` (launch 1 staged and declined a grant of launch
+0, answered, and the other origin's COMMIT was published too), `…UnstagedAccepted` (the
+same while A held a fragment and a PREPARED acceptance of launch 0), `…UnstagedLost`
+(launch 1 lost between fragment and DECLINE: the slot stays taken), `…UnstagedShort`
+(the empty report contradicts A's COMMIT acceptance; no seal).
+
+Mutations. The DECLINE and COMMIT mutations let the successor choose only for a grant
+that it staged itself (`Restaged`), so they fail on the new route and not on the staged
+one. `check_all_origin.py` expects a mutation to break the last invariant that its
+configuration lists:
+
+| Profile | Broken rule | Breaks | Counterexample |
+| --- | --- | --- | --- |
+| `AllOriginNegativeUnstagedExclusion` | restart without exclusion | `Safety` | the old launch, with its old acceptance, COMMITs after the seal; the successor DECLINEs |
+| `AllOriginNegativeUnstagedHidden` | the report shows no choice although one is durable | `Safety` | the DECLINE overrides a durable COMMIT that A never saw |
+| `AllOriginNegativeUnstagedShortSeal` | A does not compare the report with its ledger | `Safety` | A holds the COMMIT, the disk was set back, the successor DECLINEs |
+| `AllOriginNegativeUnstagedLate` | A accepts a late message of the old launch | `Safety` | the COMMIT arrives after the seal; the successor DECLINEs |
+| `AllOriginNegativeUnstagedRestage` | the successor stages although the report has a fragment | `RouteStrict` | two fragments for one grant; `Safety` alone does not see it |
+| `AllOriginNegativeUnstagedCommit` | the successor COMMITs | `Safety` | smoke test: it writes the state that the invariant forbids |
+
+Limits: one X grant (`MaxOps = 2`), A never fails, one return, one set-back. The
+set-back is checked with the seed only. Statements about X on a node other than A are
+not modelled, except the async copy to C, which needs A's selection first; the rule
+allows no copies at all. Append and sync of the report are one step with `XInstall`.
+Torn tails, frame refs, stream numbers, the seal's bytes and the graph rules are not in
+the model. Neither is a loss of A during the route. No liveness is claimed. Two returns
+were explored on 2026-12-29 with an earlier version of this module (commit
+`c8bd14d3f`); its rule was found incomplete in review, so that is no evidence for a
+wider rule. Results:
+[2026-12-29](../AllOrigin-results.md#x-restart-with-an-unstaged-grant-2026-12-29-unpinned-tlc-development-evidence).
+
 The [RC06 rerun](../AllOrigin-results.md#rc06-rerun-kz4-2026-12-12-unpinned-tlc-development-evidence)
 covers all 68 profiles on one source with an unpinned TLC build: 25 completed
 safety graphs, 17 expected `Safety` violations, 24 expected `WitnessAbsent`
