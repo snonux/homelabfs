@@ -5,6 +5,7 @@
 #   EtcdAndLinks LostHistory PartnerDies SlowReplica   10 to 20 minutes each
 #   ResyncInterrupted                                  with the mounts of the Rocky VM r0 as well
 #   LaggingSuccessor PausedOwner                       25 minutes each, with a whole takeover
+#   OldOwnerReturns                                    two takeovers
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
@@ -14,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }
