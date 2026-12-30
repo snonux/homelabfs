@@ -1,8 +1,8 @@
 # Ownership, fencing and takeover, part 19: what a successor begins with
 
-> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, `I1` to `I4`, which store and activate the authority, and `I5` and `V1`, which have both nodes keep the activation and serve. A library; no daemon calls it.
+> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, `I1` to `I4`, which store and activate the authority, `I5` and `V1`, which have both nodes keep the activation and serve, and how a node serves it. A library; no daemon calls it.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; `I5` and `V1`; The kept activation; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; `I5` and `V1`; The kept activation; What serves behind the activation; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
@@ -121,7 +121,7 @@
 
 ## `I5` and `V1`
 
-**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which no daemon has. So an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
+**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which [is built](#what-serves-behind-the-activation) and no daemon has. So an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
 
 | Step | What happens | Evidence |
 | --- | --- | --- |
@@ -144,7 +144,7 @@
 | --- | --- |
 | `NEEDS_OPERATOR(successor-launch-over:<node>)` | the same, seen by an attempt that runs |
 | `NEEDS_OPERATOR(successor-not-served)` | the process ended behind `I4`: the command says which of the two it is |
-| `NEEDS_OPERATOR(activation-other:<node>)`, `(activation-file:<node>)` | the node keeps [another activation](#the-kept-activation), or cannot read what it keeps |
+| `NEEDS_OPERATOR(activation-other:<node>)`, `(activation-file:<node>)`, `(successor-other:<node>)` | the node keeps [another activation](#the-kept-activation), or reads another one in etcd before it serves; it cannot read what it keeps; or it serves another successor already |
 | `NEEDS_OPERATOR(serve-differs:<node>)`, `(serve-invalid:<node>)` | it serves something else than it was asked for; what it said is refused |
 | `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. `discovery` also if a launch of A came up behind `C4` that nobody closed |
 | `WAITING(serve-not-built)` | the end of this build |
@@ -160,6 +160,30 @@ Etcd can come back from a copy that was made before `I4`. The old authority look
 - **Who reads it:** the facts of a node, so the looks of `D1` and `D5` at both nodes; and [the choice at a start](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18).
 - **The rule at the look:** an activation that a node keeps, or that the attempt log of the controller has as made at `I4`, and that etcd lacks or has otherwise, is `NEEDS_OPERATOR(etcd-restored)`. No attempt begins. An activation of a later takeover, with the kept one in its lineage, is right.
 - **The gap:** between `I4` and `I5` only the log of the controller knows. Nobody serves then, so a second successor would lose no write.
+
+## What serves behind the activation
+
+The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/successor_serve.go` and `successor_roles.go`). `Node.SuccessorServer` gives it, and only tests call that: a list test holds every daemon to it. *Decided under the owner's delegation; the owner may override.*
+
+**One ask, `ServeSuccessor`,** first at C and then at B, in the process that stopped for the attempt. It names the attempt, the authority, the activation, the recovery and manifest of that node, the survey and the view. The node takes nothing of it on trust, in this order:
+
+1. The parts belong together, this very launch is the sequencer or the partner, it ran under the predecessor, and its last promise is of this attempt.
+2. **etcd,** read with a quorum, has exactly this activation at this revision, and the stored successor is the one that it names.
+3. Its rights are stopped, and what they began is over. Its disk still makes the survey of `S5`. The recovery and the manifest are where the ask says, and both the recovery and the view, made once more, are the agreed ones.
+4. Then the install: etcd is read again, and the grant after it. A grant of a later attempt ends it. The sessions and roles of the old authority go, and the node has those of the new one: B grants slot 1 of the new epoch over the view, C is its partner, both in new journals. The node reports SERVING under the new hash.
+
+- **Only this way is open.** An authority over a disk with earlier data is refused as before ([duty 6a](../../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). The exception is bound to this one hash, and holds because the disk was read whole and all of it is in the view. So the node says that it looked, and B grants nothing before C said the same.
+- **C serves** once it has the successor and says SERVING; its session with B is `READY` only after B. Clients get answers behind [the etcd gate](08-rc01-close-and-notes.md) alone, which opens by its own look for the new hash and never again for the old one.
+- **An ask that stands in the way of its own work** gets a wait (`ErrServeWaits`): the ask of the controller has the door, and the install needs it. The work goes on, and the next ask gets the result. The same ask of a node that serves gets the same answer; another one is refused.
+- **Nobody waits for A.** A write needs the disks of B and C. One place waited for all three: the first write waits for the word of each admitted node about its disk. The nodes that `S4` gave up are left out there, only under this successor. The checkpoints still want a journal of every admitted node, so **until T14 there are none**, and the journals and the view only grow.
+- **Nothing is done twice.** B's ledger has every ID and object that the old authority gave out, so a request with one is `STALE`. `Node.EarlierAnswer` gives what the call with an ID was told, or that no slot had it. No client asks it yet: whether it is the same request, only the bytes of the grant show. A call that was open at C when it stopped ended in doubt (`EIO`); if its `COMMIT` was durable, its effect is in the view.
+- **No old read.** The newest cut that a client saw counts for its authority only, and sessions end at the install. A read that got its data before the stop began before any write of the new authority.
+- **Reads begin with the first write.** A reply has to name a certificate, and a new authority has none (`ErrNoPublishedCut`), as the first one of a volume. So behind `V1` a client that only reads gets `UNAVAILABLE` until somebody writes. *Open:* C makes one write without effect, or a reply may name the last certificate of the predecessor.
+- **B takes no calls of clients,** as every sequencer today (`9d5`): they go to C.
+- **A start behind the activation serves nothing.** The authority names launches, so a new launch of B or C is not in it (`ErrSuccessorLaunch`), and the floor keeps the old authority out. It is a clear wait until another takeover (T14), and the same for a crash between `I4` and `V1`. *Instead of:* a view from the disk for the new launch, which would need an authority that names it.
+- **Transactions are not taken over.** `SuccessorServer` refuses a node that has them. `origintxn` wants a higher registry revision of a successor, and a takeover may keep it, as the registry did not change. That rule stays: it guards the recovery of transactions, which nobody runs here, and to weaken it would help nobody. For the same reason no `origintxn.Takeover` is written: its check goes through that rule, only the recovery of transactions reads it, and what this one rests on is on both disks already (the frames, the seals, and the word of `S4`).
+
+**Shown by** `TestProofServe`: three daemons and a real etcd; clients of B and C write, A is stopped, `S1` to `I4`; then C and B serve, C writes, and has every write that a client was told of.
 
 ## Without the disk of A
 
@@ -215,7 +239,7 @@ A library that no daemon calls (`internal/recovery/nextview`, `logicalview.Fold`
 - **A `DECLINE` by the next launch of an origin that came back** counts if A's `LifetimeSeal` leaves that grant to it and its report is before it ([R02](02-r17-streams-reconciliation.md)). Else it is a contradiction.
 - **Out:** the files, all IDs (every one retired) and objects, the receipt floor at the last slot, and the answer of each earlier call. The floor goes up with each repeated slot. One version is in memory, whatever the number of slots.
 - **The digest** has two parts. One names the old authority, the last slot with its grant (which binds all before it) and outcome, the setting and the files: the same from slot 1 and from a checkpoint. The other names the ledger. If only that differs (A's checkpoint also has the IDs of writes that A dropped before it granted them), both nodes take the union, which is always safe; an object with two makers is refused.
-- **The next view** begins at slot 1 of its authority, in a later epoch. The sequence of the files goes on. Its verifier is asked about the whole of it; that of the daemon refuses this until T12.
+- **The next view** begins at slot 1 of its authority, in a later epoch. The sequence of the files goes on. Its verifier is asked about the whole of it; that of the daemon refuses this, but for what a node [made itself](#what-serves-behind-the-activation).
 - **It needs a permanent ledger,** so `all_origin_retirement` at B and C. A node without it says so in its plan and in its facts for `D1` and `D5`: `MISSING(all_origin_retirement)`, before anything is closed.
 - **Not in it:** a third authority from the view of the second (T14); a client that asks for an earlier answer, and whether it is the same request, which only the grant's bytes show (T12); a base that only one node has: [both begin at slot 1](#the-choice-at-both-nodes).
 

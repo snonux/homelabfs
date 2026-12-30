@@ -363,6 +363,20 @@ func TestWhoShowsACut(t *testing.T) {
 		"the controller of a takeover, as digests: the view of the next authority, made of this disk": {
 			"takeover_choice.go nodeReport.makesOf: r.view",
 		},
+		"the roles of a successor at V1, which begin with what the old authority left: no reply, and reads of it pass the gates of the new authority": {
+			"successor_roles.go inheritedTrust.same: view.Digest",
+			"successor_roles.go inheritedTrust.same: view.Parts",
+			"successor_roles.go roleState.rootOf: view.Inherited",
+			"successor_roles.go succession.begins: view.Inherited",
+			"successor_roles.go succession.opens: view.Digest",
+			"successor_roles.go succession.opens: view.Succeed",
+			"successor_serve.go nodeReport.inherits: r.view",
+			"successor_serve.go nodeReport.inherits: view.Digest",
+			"successor_serve.go nodeReport.inherits: view.Through",
+		},
+		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
+			"successor_roles.go Node.EarlierAnswer: view.Answer",
+		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",
 		},

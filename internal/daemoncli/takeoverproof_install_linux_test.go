@@ -56,11 +56,10 @@ func (x *surveying) manifest(sets [3]survey.Set, next record.NormalAuthority, sa
 	return m
 }
 
-// installs is I2 and I3, while each ask fails in turn, and then I4, twice.
-func (x *surveying) installs(sets [3]survey.Set, next record.NormalAuthority, says [3]record.ReportChosen) {
+// installs is I2 and I3, while each ask fails in turn, and then I4, twice. It gives where each node has the manifest.
+func (x *surveying) installs(sets [3]survey.Set, next record.NormalAuthority, says [3]record.ReportChosen) (first [3]record.NormalRef) {
 	x.t.Helper()
 	q := record.ReportInstall{Survey: x.agreed, Recovery: says[1].Recovery, Manifest: x.manifest(sets, next, says), Writes: true}
-	var first [3]record.NormalRef
 	for n := range 6 {
 		if n > 0 {
 			x.sent = 0
@@ -80,7 +79,7 @@ func (x *surveying) installs(sets [3]survey.Set, next record.NormalAuthority, sa
 		x.t.Fatal(err)
 	}
 	r := coord.ActivateRequest{Attempt: x.attempt.Attempt, Authority: hexHash(q.Manifest.Successor), Manifest: hex.EncodeToString(digest[:]), Sequencer: coord.Launch(next.Sequencer), Partner: coord.Launch(next.OwnerPartner),
-		Activations: []coord.MemberRevision{{Volume: uuidN(7)}}}
+		Activations: []coord.MemberRevision{{Volume: uuidN(7), Revision: x.p.granted}}}
 	x.chosen(false, record.Hash{})
 	active, err := x.p.ctl.Activate(x.t.Context(), r)
 	if err != nil {
@@ -95,6 +94,7 @@ func (x *surveying) installs(sets [3]survey.Set, next record.NormalAuthority, sa
 		x.t.Errorf("against a takeover of the old authority stands only %v", l)
 	}
 	x.keeps(q, digest, uint64(active.Revision))
+	return first
 }
 
 // keeps is I5 and V1 over the real door: both daemons keep the activation, and none of them has anything that serves it.
@@ -142,8 +142,8 @@ func (x *surveying) toI3(q record.ReportInstall) (at [3]record.NormalRef, err er
 	return at, nil
 }
 
-// chosen is what a start of each node would take: nothing as long as etcd names nothing, then B and C the successor. A has never heard of
-// it, and takes nothing. The authority that a node runs under stays that of its file.
+// chosen is what a start of each node would take: nothing as long as etcd names nothing, or the old authority where etcd has that, then B and
+// C the successor. A has never heard of it, and takes nothing. The authority that a node runs under stays that of its file.
 func (x *surveying) chosen(active bool, next record.Hash) {
 	x.t.Helper()
 	for m := range 3 {
@@ -153,7 +153,11 @@ func (x *surveying) chosen(active bool, next record.Hash) {
 			x.t.Fatal(err)
 		}
 		c, err := files.Choose(x.t.Context(), x.p.ctl)
-		if want := active && m > 0; (err == nil) != want || want && (!c.Successor || c.Hash != next) || active && m == 0 && !errors.Is(err, normalnode.ErrSuccessorAbsent) {
+		if registered := !active && x.p.granted != 0; registered {
+			if err != nil || c.Successor || c.Hash != x.hash {
+				x.t.Errorf("a start of daemon %d would not take what etcd has: %x, %v", m, c.Hash[:4], err)
+			}
+		} else if want := active && m > 0; (err == nil) != want || want && (!c.Successor || c.Hash != next) || active && m == 0 && !errors.Is(err, normalnode.ErrSuccessorAbsent) {
 			x.t.Errorf("a start of daemon %d would take %x: %v", m, c.Hash[:4], err)
 		}
 		if old, ok, err := normalnode.LoadAuthorityFile(name); err != nil || !ok || hashOfAuthority(x.t, old) != x.hash {

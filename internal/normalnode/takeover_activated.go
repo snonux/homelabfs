@@ -61,6 +61,14 @@ func (r *nodeReport) active(ctx context.Context, what uint8, q record.ReportActi
 	if errors.Is(err, ErrServeNotBuilt) {
 		return out, endsHere("serve-not-built", err)
 	}
+	for _, end := range []struct {
+		is   error
+		name string
+	}{{ErrSuccessorLaunch, "successor-launch-over"}, {ErrNotActivated, "activation-other"}, {ErrNotSuccessor, "successor-other"}} {
+		if errors.Is(err, end.is) {
+			return out, endsHere(end.name, err)
+		}
+	}
 	if err != nil {
 		return out, err
 	}
@@ -120,6 +128,6 @@ func (n *Node) reportAgain(ctx context.Context, q participant.ReportRequest) (ou
 	if err := n.barred(); err != nil {
 		return reportFailure(err), true
 	}
-	r := &nodeReport{authority: h.is.Authority, promise: h.promise, self: self, asker: q.From, remembers: &n.takeover.reports, server: n.takeover.server, handed: &n.takeover.handed, again: h}
+	r := &nodeReport{authority: h.is.Authority, promise: h.promise, self: self, asker: q.From, remembers: &n.takeover.reports, server: n.takeover.serving(), handed: &n.takeover.handed, again: h}
 	return r.answer(ctx, q.Ask), true
 }
