@@ -29,7 +29,14 @@ Begins the takeover of the role of A, which is lost, at the daemon of this node.
 node that is neither A nor B: if its daemon ends, a later command can still go on there. An
 attempt that began at B ends for good with the daemon of B, so there it needs --on-b.
 
-THIS VERSION REFUSES IT (TAKEOVER_NOT_BUILT): no attempt can be finished yet.
+WITHOUT ` + fenceDirField + ` AND ` + guestField + ` IT IS REFUSED
+(TAKEOVER_NOT_BUILT): such a daemon cannot finish an attempt. Each node needs both from its first start on.
+With them the attempt goes on by itself until B and C serve, but for one stop: the fence broker has to
+end the guest of A, and a person approves that. replication-lag then names the file to write
+(takeover.controller.approval): approval/ATTEMPT-NUMBER below the first directory, strict JSON with
+version 1, attempt, number, run and plan_sha256 of the plan that the broker has, and target with vm,
+node, incarnation and launch as shown. It counts once, and only for that launch.
+A volume that a takeover has already replaced the authority of has no second one yet.
 Look at takeover-plan first, on both nodes.
 Every try leaves lines in the audit of the daemon, also a refused one. See below for an older build.
 
@@ -52,7 +59,9 @@ const takeoverWarning = `takeover-start: before it begins, know this:
   - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node
     serves under the old authority again, also after takeover-end. The volume is closed until a
     takeover finishes.
-  - This version can finish no attempt: it stops behind D5, and the nodes stay stopped.
+  - Without a fence broker, its approval and the keys of both nothing finishes it, and the nodes stay stopped.
+  - B and C read all their journals into memory for it. If one of them ends for lack of it, the volume
+    stays closed.
   - The end of this command does not end the attempt. replication-lag shows it (takeover.controller).
 `
 

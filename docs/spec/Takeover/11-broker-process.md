@@ -2,7 +2,7 @@
 
 > **What:** part 11 of [Ownership, fencing and takeover](../Takeover.md), moved on 2026-12-24 from
 > [Takeover in the real daemon](../../design/Takeover-in-the-daemon.md): the process that runs the fence broker, before it is built, and its first two commands (`mb5` step 8);
-> and what a node does with the broker's answers (`C3`, task `ad5` T10), a library that no daemon calls.
+> and what a node does with the broker's answers (`C3`, task `ad5` T10), which a daemon asks only with [two keys](19-the-successor.md#the-keys-of-a-whole-takeover).
 > **When:** before building, reviewing or running either. **Sections:** The broker process, before it is built; C3 at the node. This summary is not normative; the text below decides.
 
 ## The broker process, before it is built
@@ -79,12 +79,12 @@ without a time source on f3 a guest with an open operation stays down.
 
 ## C3 at the node
 
-T10 of `ad5`, built 2026-12-30 as a library that no daemon calls: `internal/recovery/exclusion`, with a stored place in
+T10 of `ad5`, built 2026-12-30, off without [two keys](19-the-successor.md#the-keys-of-a-whole-takeover): `internal/recovery/exclusion`, with a stored place in
 `participant` (`ask_broker.go`, `floor_store.go`) and its side of the controller in `takeover/exclude.go`. It enforces the
 [duties 1 to 6](../../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers) of the node.
 *Decided under the owner's delegation, the safest default each time; the owner may override.*
 
-1. **Only what the broker signed closes a launch that did not answer.** There is no way round it: no force, no word of a person that a guest is off, no timeout. A broker that is away, silent or refuses is `WAITING(close:<node>)`.
+1. **Only what the broker signed closes a launch that did not answer.** There is no way round it: no force, no word of a person that a guest is off, no timeout. A broker that is away, silent or refuses is `WAITING(close:<node>)`, and a stop that nobody approved `WAITING(approval:<node>)`.
 2. **The recorded stop is asked for first,** for every guest launch, in the first attempt too: it stops nothing. A stop is ordered only if the broker itself says that it recorded none of this launch. Silence never says that.
 3. **Bytes first.** A question and a request are each a record in the log of the asks before they leave, and what the broker signed is one before it counts. A nonce that any attempt in that log used is refused. A question gets one answer, and only the last one about a launch can get it. A question is sent once; if its answer is lost, another one is asked, more and more slowly (30 s to 1 h, 1024 for a launch in one attempt). A request is sent again as it is until the broker says how it ended.
 4. **A further INTENT for each request.** Whether a stop is needed is known only after the question, so the first INTENT of `C3` may name no bytes. A request is stored in one call of the step, the INTENT that names it and all before it is synced, and only a later call sends it. A question is in no INTENT: it has no effect.
@@ -104,7 +104,7 @@ T10 of `ad5`, built 2026-12-30 as a library that no daemon calls: `internal/reco
 
 Shown, with the broker's state machine and signatures over a host that only pretends to run guests: a living A, the next attempt, `UNKNOWN`, lost, late and doubled replies, each wrong field and key, stores that were put back, and a write that fails or a power cut at each write from the question to the records of the closes. **Not shown:** a real broker process, guest, join record or way between the nodes.
 
-**Open before a daemon can use it.** The [join record](08-rc01-close-and-notes.md#t2-launch-join), its format and its way into the guest, and what reads it at all nodes (`Config.Runs`); the reader of the creators (`Config.Creators`); messages that read and write the floor of the other node (`Config.Floors`); the client of the broker (`mb5` step 7); who approves a stop, and how (`Config.Orders`); the barrier close of a view at a node that lives, which `C3` does not do: such a view waits.
+**Open before a daemon can use it.** The [join record](08-rc01-close-and-notes.md#t2-launch-join), its format and its way into the guest, and what reads it at all nodes (`Config.Runs`); the reader of the creators (`Config.Creators`); messages that read and write the floor of the other node (`Config.Floors`); the barrier close of a view at a node that lives, which `C3` does not do: such a view waits.
 
 **Open after [the review of T10](../../reviews/REVIEW-ad5-t10.md),** by its numbers. 1, 5, 7 and 9 are cured, and `K1`, `K4` and `K5` of [the review of the cures](../../reviews/REVIEW-ad5-t10.md#the-cures).
 
@@ -115,6 +115,6 @@ Shown, with the broker's state machine and signatures over a host that only pret
 | 4 | Join records outlive their node, and are there before the launch gets a right. An answer that names another launch of the guest, which no record has, is a wait for `discovery` | with the join record |
 | 6 | A person settles a lost floor from one node and names the other one as gone; an order for a new key of the broker | before a real use |
 | 8 | What stands in the join record of a launch without a serving generation, so that it can be stopped | with the join record |
-| 10 | An approval is bound to its attempt and nonce, or remembered | with the first `Orders` and `Authorizer` |
+| 10 | At the node [cured](19-the-successor.md#the-keys-of-a-whole-takeover): a file for one attempt, launch and number. The broker's `Authorizer` has to check the same bytes | with the `Authorizer` |
 | K2 | `C4` keeps each launch that `Domains` gave, like one that a node told of (`StoreTold`). One that is missing later is `discovery`, and does not let `C4` pass | with the join record |
 | K3 | `C3` asks for the recorded stop also behind an error of `Submit`. Until then a request that the broker refuses for good, as a person had the launch stopped meanwhile, needs a new command | before a real use |

@@ -32,6 +32,8 @@ func TestTheFenceKeysNeeds(t *testing.T) {
 		"and all_origin_etcd_gate":           func(c *Config) { c.AllOriginEtcdGate = false },
 		"excludes the all_origin_nfs_lab":    func(c *Config) { c.AllOriginNFSLab = true },
 		fenceDirField + " must be clean":     func(c *Config) { c.AllOriginTakeoverFenceDir = "fence" },
+		"outside of control_dir":             func(c *Config) { c.AllOriginTakeoverFenceDir = filepath.Join(c.ControlDir, "fence") },
+		"old guest launch":                   func(c *Config) { c.AllOriginTakeoverGuestLaunch = filepath.Join(c.ControlDir, "guest") },
 		guestField + " must be clean":        func(c *Config) { c.AllOriginTakeoverGuestLaunch = "/c/../guest" },
 	} {
 		if err := checkFenceWith(t, whole, set); err == nil || !strings.Contains(err.Error(), why) {

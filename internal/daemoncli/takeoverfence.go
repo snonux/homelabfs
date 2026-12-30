@@ -50,8 +50,14 @@ func checkTakeoverFence(c Config) error {
 		return fmt.Errorf("%s requires all_origin_takeover and all_origin_etcd_gate", fenceDirField)
 	case hasLabNFSKey(c):
 		return fmt.Errorf("%s excludes the all_origin_nfs_lab keys: a node with that mount serves no successor", fenceDirField)
+	case inControlDir(c, c.AllOriginTakeoverFenceDir) || inControlDir(c, c.AllOriginTakeoverGuestLaunch):
+		return fmt.Errorf("%s and %s have to be outside of control_dir: who puts that back from a copy would bring old approvals and an old guest launch", fenceDirField, guestField)
 	}
 	return errors.Join(checkKeyPath(c, fenceDirField, c.AllOriginTakeoverFenceDir), checkKeyPath(c, guestField, c.AllOriginTakeoverGuestLaunch))
+}
+
+func inControlDir(c Config, path string) bool {
+	return containsPath(c.ControlDir, path) || containsPath(path, c.ControlDir)
 }
 
 // takeoverFence is what the keys name. A nil one is a daemon without them.

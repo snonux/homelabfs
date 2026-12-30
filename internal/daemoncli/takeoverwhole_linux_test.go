@@ -248,6 +248,37 @@ func TestOneCommandRunsAWholeTakeover(t *testing.T) {
 	x.kept()
 }
 
+// An approval for another launch is none, and the status says so. With the right one and no broker the attempt waits for the broker by
+// name. Nothing is served and no guest is stopped by either. Then the broker is back, and the attempt goes on without a command.
+func TestAWholeTakeoverWaitsForThePersonAndTheBroker(t *testing.T) {
+	l := newWholeLab(t)
+	l.stopOne(0)
+	attempt := l.begins(2)
+	want := l.waitsForAPerson()
+	other := *want
+	other.Launch = uuidN(99).String()
+	l.approves(&other, attempt)
+	c := l.comesTo(2, "the refusal of an approval", func(c *admin.TakeoverController) bool { return c.Approval != nil && c.Approval.Refused != "" })
+	if a := c.Approval; a.Number != 2 || a.File != "approval/"+attempt+"-2" || !a.Stop || a.Launch != want.Launch || !strings.Contains(a.Refused, other.Launch) || c.State != "WAITING("+takeover.WaitsForApproval+l.configs[0].NodeID+")" {
+		t.Fatalf("%+v, %+v", c, a)
+	}
+	l.nobodyServes()
+	l.isAway(true)
+	l.approves(c.Approval, attempt)
+	c = l.comesTo(2, "the wait for the broker", func(c *admin.TakeoverController) bool { return strings.HasPrefix(c.State, "WAITING(close:") })
+	if c.State != "WAITING(close:"+l.configs[0].NodeID+")" || c.Approval != nil || !c.Runs || c.Over || c.Detail == "" {
+		t.Fatalf("%+v", c)
+	}
+	l.nobodyServes()
+	l.nowStops(0, 0, 0)
+	l.isAway(false)
+	if c := l.comesTo(2, "the end of the takeover", func(c *admin.TakeoverController) bool { return c.Over }); c.State != "FINISHED" {
+		t.Fatalf("%+v", c)
+	}
+	l.p.ends()
+	l.nowStops(1, 0, 0)
+}
+
 func (l *wholeLab) nowStops(want ...int) {
 	l.t.Helper()
 	for m, n := range want {
