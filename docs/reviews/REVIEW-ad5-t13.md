@@ -136,3 +136,5 @@ directory), etcd of several members of which one is of the old cluster. Not judg
 - **C4**, `c3e5923b4`: an open gate refuses before each of the two looks. `TestReviewR3AcceptAtAnOpenGateDoesNotLook`, `TestReviewR3AcceptAtAnOpenGateSkipsNoRecord`, `TestReviewR3AcceptBehindAnOpening`; `TestReviewR3AcceptInAnyOrder` gives the command at an open gate too.
 - **C5**, `c3e5923b4`: `WAITING(other-look)`, one node after the other. `TestANodeThatLooksForSomebodyElse`.
 - **C6**, `c3e5923b4`: a sentence in part 08. Text only.
+
+An independent look at these six found them cured: [REVIEW-ad5-t10.md, The cures](REVIEW-ad5-t10.md#the-cures) (K1 to K5; K5 is about C1).

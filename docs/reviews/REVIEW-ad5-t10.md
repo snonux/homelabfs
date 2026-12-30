@@ -126,3 +126,37 @@ One line per finding. The tests of 1, 5 and 7 were turned round and lost the wor
 ## What ran, what did not
 
 My tests, plain and with `-race` (60 seeds); `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests, whole packages, a real broker process, guest or ZFS. Not judged: the broker's own state machine, T12's question before `V1`, the message that will carry the floors.
+
+## The cures
+
+Independent review of 2026-12-30 of 579008846, 340199cae, 7bb218c0a and c3e5923b4: findings 1, 5, 7 and 9 above, C1 to C6 of [the review of T13](REVIEW-ad5-t13.md#the-cures), and the
+new entries of the list tests. Tests and report only. My tests: `review_ad5_cures_test.go` in `exclusion` and `etcdgate`, `review_ad5_c4_test.go` in `takeover`. *Shows* in a name means as above.
+
+**Verdict: PASS with conditions.** The merge needs none. All ten are cured in the code. No old or foreign stop counts while A runs, and no cure lets `C4` pass or a gate open where it did not before.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| K1 | Medium, asleep | **The status tells nobody to act.** `C4` waits for good, and `detail` says that a person gives a new command. `needs`, the field for what a person does, says beside it *nothing while it runs: it tries again by itself* (`Stand.needs`: every attempt that is not over). The same for the waits of `C3` that only a new command ends (K3, 1,024 questions). The table *Who ends such a wait* in part 08 does not have the new name. `TestReviewCuresShowsNobodyIsToldToGiveTheNewCommand` | before a daemon has an `Excluder` | `needs` by the name of the wait: `takeover-start` with `--supersede`; a row in part 08 |
+| K2 | Medium, asleep | **`C4` forgets the launch that it named.** It waits for a later launch of A. If the next reading of the join records lacks that one, without an error, `C4` completes while that guest runs. What nodes tell is kept in the log (rule 4 of T19), what join records said is not. It was so before; but the wait now lasts for hours, and the reason not to end the attempt is that a record may be put right meanwhile. It needs a reader that breaks the rule of `Config.Runs`. `TestReviewCuresShowsC4ForgetsTheLaunchThatItNamed` | with the join record (4) | keep each launch that `Domains` gave like one that was told (`StoreTold`); one that is missing later is `discovery` |
+| K3 | Low | **A refused request hides a recorded stop.** The request is stored and does not arrive; a person has the same launch stopped. The broker then refuses the request for good (*launch already stopped by*), and `C3` asks for the recorded stop only behind an attestation. Part 11 names the limit, and a new command helps. `TestReviewCuresShowsARefusedRequestHidesARecordedStop` | before a real use | ask also behind an error of `Submit`; a question stops nothing |
+| K4 | Low, text | **Two reasons of the lists are not whole.** (a) `nodeReport.write`: *`S1`*, *close reports alone*. `ForwardReport` (`S2`, `takeover_forward.go`) calls it too and writes `ForwardedReport` frames. That is safe: the same `reportFor`, and `EndWork` holds for the life of the launch. (b) `nodeReport.read` and the two beside it: a cut end behind a seal gives a whole report without a mark, and in a launch that installed nothing no `begin` comes before the frames of the report. No trace is missed, as what does not read gives no report | any time | both texts: `gate_paths_test.go` and part 14; the row in Checkpoints-W3-noted-disks.md |
+| K5 | Trivial (by reading) | `authority-first` reads the first config or identity again for its `warning` after the file is written. If that fails, the command ends with an error and without the hash, and the file is there | any time | make the note before `InstallAuthorityFile` |
+
+### Each cure
+
+- **1, the recorded stop behind an attestation.** The answer is about exactly this guest launch, needs a stop that was seen to its end, and is held against the same floor by the broker and by the node. So a stop by another attempt or by a person is a
+  true proof, and one of another launch is none. A store that was put back stays a wait: the next stop comes to the revision of the floor, and the recorded stop is refused for it (`TestReviewCuresAForgottenStopIsNoWayRoundTheFloor`). While the request is open no second one is made.
+- **5, `open-after-C3`.** It does wait for good, by design, and says so but for K1. A stop of the later guest by a person does not end it; a new command does and stops nobody again (`TestReviewCuresOnlyANewCommandEndsTheWaitOfC4`). Passed while the guest runs: only by K2 or a stale record (4).
+- **7, the open request beside a proof.** It is never sent again, as the proof is looked for first, also after a restart. The broker signs a recorded stop only if no operation on the guest is open. A late copy behind the next launch costs that one no proof.
+- **9.** The text is right.
+- **C1, C2.** Both are compared on one host and over files, and a file without the fields is refused. An identity file is of its moment: a formation that ends after it was written is not seen. The three without the key get a file and a warning.
+- **C3.** Right: no reservation is asked for before the find is synced. A log that is gone is `Unsure`, as before.
+- **C4.** The state and the gate change under the turn that the command needs too, so the question *is it open* cannot be behind. All 243 orders of five calls (81 of four stay in the tree) with each write refused, once or for good: never accepted at an open gate, no opening without its records, and open at the end.
+- **C5, C6.** *Busy* comes over the wire as its own state, so the new name is shown for another node too. The text of C6 is right.
+- **The other reasons of the lists** are true: `refuseGated` denies a new request alone, inside `sequence`; `stageFrame` takes only a grant that the seal has as unresolved, and A's seal has one at most, so its DECLINE is next; `streamPromises`, `reportSeals` and `factsOfDisk` read only, or refuse.
+
+### What ran, what did not
+
+Two storms over that of the first review, 80 seeds each (30 stay): requests that arrive again much later, stops by a person, stores put back. The new way was taken 44 times, and nothing that `C4` would close ran. With the look at an
+open gate put back, or the comparison with the floor taken out, my tests fail. All mine plain and with `-race`; `go vet` for Linux and FreeBSD; the linter; of the author's the tests of 1, 5, 7, C1 to C5 and the lists, once. Not run: whole packages, three hosts,
+a real broker, guest, etcd or join record. Not judged: findings 2, 3, 4, 6, 8 and 10, which are open with their dates in part 11.
