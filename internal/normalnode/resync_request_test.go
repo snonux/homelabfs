@@ -120,10 +120,7 @@ func TestARestartBehindAResync(t *testing.T) {
 	w.until("the resync", func() bool { return len(w.chain()) == 2 })
 	for _, m := range []int{roleB, roleA} {
 		w.restart(m)
-		w.until("B's copies", func() bool {
-			r := w.svc[roleB].current()
-			return r != nil && r.resync != nil && r.resync.over() && w.svc[roleB].follow.retired && w.ofC().CheckpointThrough == w.cut(0).Through
-		})
+		w.until("B's copies", func() bool { return w.retired(roleB) && w.ofC().CheckpointThrough == w.cut(0).Through })
 	}
 	for range 50 {
 		w.tick()
