@@ -198,8 +198,8 @@ func (b *memoryBackend) read(ctx context.Context, local bool, keys ...string) ([
 	for i, key := range keys {
 		if v, ok := m.values[key]; ok {
 			out[i] = copyValue(v)
-			out[i].observed = m.revision
 		}
+		out[i].observed = m.revision
 	}
 	return out, nil
 }

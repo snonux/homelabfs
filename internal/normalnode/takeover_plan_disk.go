@@ -16,16 +16,24 @@ import (
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 const (
 	// planSlots is the most that one NormalRecovery lists as results (wire max=4096).
-	planSlots       = 4096
+	planSlots = 4096
+	// planSlotsLeft are kept free for the slots that the old authority still takes between the plan and C1.
+	planSlotsLeft = 512
+	// planStartsLeft are for the starts of this node between the plan and its report. Each needs a place in that.
+	planStartsLeft  = 64
 	planStreamLines = 24
+	// maxReportJournals is the most that one OriginCloseReport lists (wire max=4096).
+	maxReportJournals = 4096
 )
 
 // errPlanTime: the frame, or what follows from it, was not reached in planReads.
@@ -45,16 +53,21 @@ type planStream struct {
 	slot           uint64
 	seen           uint64 // the lowest frame read, as they come from the end; 0 for none
 	err            error
-	own            bool // of this node; only a look at journals that nobody opened says it
+	own            bool              // of this node; only a look at journals that nobody opened says it
+	work           uint64            // what a report counts of its frames (record.WorkOf), as far as they were read
+	workEnd        *record.NormalRef // the last frame of them
 }
 
 // planDisk is what was read. unknown is why there may be more streams than these.
 type planDisk struct {
-	hangs         error // nothing was read, as the disk does not return
-	busy          bool  // or as another look still runs: this one did not begin
-	room          error // why there is no room for a successor; only a look for facts asks
+	self          record.UUID // the node of this disk
+	hangs         error       // nothing was read, as the disk does not return
+	stopped       bool        // a step stopped this node before the look: no write here comes behind it
+	busy          bool        // or as another look still runs: this one did not begin
+	room          error       // why there is no room for a successor; only a look for facts asks
 	unknown       error
 	lost          bool            // the trace of a loss is on this disk (receiver.LostRoot)
+	aside         string          // the own journal of which an end was set aside, as far as it is a mark for the report
 	launches      []record.Launch // of the attempts that began here against the authority; only a look for facts asks
 	launchesErr   error
 	streams       []planStream
@@ -62,8 +75,12 @@ type planDisk struct {
 	selected      uint64 // the highest of which a certificate is known here
 	transaction   string // the first frame of one, or empty
 	dependencies  []transition.Dependency
-	checkpoint    *planCheckpoint // the current one, if it can be used
-	checkpointErr error           // why the one that is there cannot be
+	work          int64                // the same of all that a report of this disk reads
+	wrote         map[record.UUID]bool // the launches of this node that have a frame here
+	begun         int                  // the starts of this node, as a report has one record for each
+	starts        error                // why they cannot be listed
+	checkpoint    *planCheckpoint      // the current one, if it can be used
+	checkpointErr error                // why the one that is there cannot be
 
 	// words is what the own streams confirm of each other one. Only lookUnopened asks: an open receiver knows it.
 	words map[record.OriginStream][]record.NormalRef
@@ -77,6 +94,9 @@ type planCheckpoint struct {
 
 // planMemory is what the RAM alone knows.
 func (n *Node) planMemory(hash record.Hash) (d planDisk) {
+	if n.repl != nil {
+		d.self = n.repl.local.Node
+	}
 	if n.client != nil {
 		if cut := n.client.newest(hash); cut != nil {
 			d.slot, d.selected = cut.Slot.Serial, cut.Slot.Serial
@@ -85,12 +105,45 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 	return d
 }
 
+// stoppedUnder is whether a step that this node answered stopped its rights under authority. They stay so, whatever becomes of
+// the attempt.
+func (n *Node) stoppedUnder(authority record.Hash) bool {
+	return n.takeover != nil && n.takeover.answers != nil && slices.ContainsFunc(n.takeover.answers.Traces(), func(t participant.Trace) bool {
+		return t.Unread == nil && slices.Contains(t.Predecessors, authority)
+	})
+}
+
+// limits are how many slots and how much work a takeover takes of this disk. The margins are for what is written up to C1, and
+// a node that is stopped writes nothing: else a volume that used them since D1 would be refused at D5, though all of it fits.
+func (d planDisk) limits() (slots uint64, work int64) {
+	if d.stopped {
+		return planSlots, record.MaxReportWork + record.ReportWorkMargin
+	}
+	return planSlots - planSlotsLeft, record.MaxReportWork
+}
+
+// mostStarts is the same for the starts. A stopped node can be started again too, but its authority may be closed already, and
+// then the margin has done its work.
+func (d planDisk) mostStarts() int {
+	if d.stopped {
+		return record.MaxReportStarts
+	}
+	return record.MaxReportStarts - planStartsLeft
+}
+
 func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
 	d, c := n.planMemory(hash), n.catchUp.Load()
+	d.stopped = n.stoppedUnder(hash)
 	if c == nil {
 		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
 		d.unknown = errors.New("this node keeps no journals and copies that a plan can read")
 		return d
+	}
+	if n.takeover != nil && n.takeover.root != nil {
+		starts, err := cluster.Launches(ctx, n.takeover.root)
+		if d.begun = len(starts); err != nil && !onlyTheEnd(err) {
+			d.starts = err
+		}
 	}
 	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
 	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
@@ -101,6 +154,7 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 		d.streams, d.unknown = c.planStreams(ctx, a)
 		d.readAll(ctx, hash)
 	}
+	d.readAside(ctx, c.journals.backend, a)
 	var err error
 	if d.lost = lost; !lost {
 		d.lost, err = c.lostFrames(ctx) // a round can have noted one meanwhile
@@ -113,6 +167,29 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 		d.unknown = err
 	}
 	return d
+}
+
+// readAside looks for what makes the report of this node UNKNOWN for good, though its journals can be read again
+// (nodeReport.aside). A node that a step stopped may have a report, behind which a cut end is no work. Its authority is
+// closed or about to be, and there the report itself says it. The journals are those of the disk: a round leaves out one
+// without a frame, also if its only one was set aside.
+func (d *planDisk) readAside(ctx context.Context, disk segment.Backend, a record.NormalAuthority) {
+	if d.stopped {
+		return
+	}
+	own, err := EarlierStreams(ctx, segment.ReadOnly(disk), a, d.self, record.UUID{})
+	for _, stream := range own {
+		for _, dir := range evidenceOf(stream) {
+			names, unread := namesIn(ctx, disk, dir)
+			if err = errors.Join(err, unread); len(names) > 0 {
+				d.aside = stream.Journal.String()
+				return
+			}
+		}
+	}
+	if err != nil {
+		d.unknown = errors.Join(d.unknown, fmt.Errorf("whether an end of a journal was set aside cannot be read: %w", late(err)))
+	}
 }
 
 // lostFrames is whether the trace of a loss is on this disk, whatever lies in its place. What is known of the journals says
@@ -198,6 +275,9 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 	}
 	first, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		s.through, s.seen = max(s.through, ref.Sequence), ref.Sequence
+		if !slotOnly {
+			d.weigh(s, raw, ref)
+		}
 		named, err := d.frame(s, raw, ref, hash)
 		return !slotOnly || !named, err
 	})
@@ -209,6 +289,66 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 	default:
 		s.err, s.src = errors.Join(s.err, fmt.Errorf("a frame cannot be read: %w", err)), nil
 	}
+}
+
+// weigh counts one frame for the bounds of a report.
+func (d *planDisk) weigh(s *planStream, raw []byte, ref record.NormalRef) {
+	if !segment.RecoveryKind(ref.Kind) {
+		d.work += record.WorkOf(raw)
+		s.work += uint64(record.WorkOf(raw))
+		if s.workEnd == nil { // they come from the end
+			s.workEnd = &ref
+		}
+	}
+	if ref.Stream.Origin == d.self {
+		if d.wrote == nil {
+			d.wrote = map[record.UUID]bool{}
+		}
+		d.wrote[ref.Creator.Incarnation] = true
+	}
+}
+
+const (
+	// frontierRoom is more than one journal takes in one record of a report.
+	frontierRoom = 512
+	// recordRoom is more than such a record takes without them. Each start has one, also one that wrote nothing.
+	recordRoom = 2 << 10
+)
+
+// reports is why this node could not make its report (S1), as far as what was read shows. It is asked before C1, as behind
+// that the old authority is closed for good.
+func (d planDisk) reports() error {
+	own := 0
+	for _, s := range d.streams {
+		if s.stream.Origin == d.self && s.stream.Journal.Valid() {
+			own++
+		}
+	}
+	_, most := d.limits()
+	switch size := int64(d.begun)*recordRoom + int64(len(d.wrote))*int64(own)*frontierRoom; {
+	case d.starts != nil:
+		return d.starts
+	case d.begun > d.mostStarts():
+		return fmt.Errorf("this node was started %d times under its control directory; a report has room for %d, and here %d of them are left for later starts", d.begun, record.MaxReportStarts, record.MaxReportStarts-d.mostStarts())
+	case d.work > most:
+		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", most>>20)
+	case own > maxReportJournals:
+		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
+	case size > maxReport:
+		return fmt.Errorf("this node was started %d times and %d of its launches wrote %d journals, and a report of that has up to %d MiB of %d", d.begun, len(d.wrote), own, size>>20, maxReport>>20)
+	}
+	return nil
+}
+
+// works is what each journal and copy here has, for whoever adds up what two nodes have together (S2 brings each what it
+// lacks).
+func (d planDisk) works() (out []record.JournalWork) {
+	for _, s := range d.streams {
+		if s.work > 0 {
+			out = append(out, record.JournalWork{Stream: s.stream, Bytes: s.work})
+		}
+	}
+	return out
 }
 
 // onlyTheEnd reports whether err is the end of a context and nothing else. A disk that fails takes its

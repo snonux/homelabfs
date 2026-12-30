@@ -56,8 +56,18 @@ func TestOwnFactsBeforeAndAfterTheSteps(t *testing.T) {
 	if f.By != n.repl.local || f.Authority.Closure != h.auth.Closure || !f.Room || f.Registry != 1 || len(f.Answered) != 0 || len(f.Members) != 0 || !slices.Equal(factNames(f), noJournals) {
 		t.Fatalf("%+v", f)
 	}
+	margin := func() bool {
+		a, hash, _, _ := n.repl.installedAt()
+		return !n.planDisk(t.Context(), a, hash).stopped
+	}
+	if !margin() {
+		t.Fatal("no margin at a node that serves")
+	}
 	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 		t.Fatal(err)
+	}
+	if margin() {
+		t.Fatal("D5 has the margin of D1 at a node that is stopped")
 	}
 	if f = h.facts(n); !slices.Equal(f.Answered, []record.UUID{id(92)}) || !slices.Equal(factNames(f), noJournals) {
 		t.Fatalf("after D3: %v %v", f.Answered, factNames(f))

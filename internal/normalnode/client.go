@@ -363,7 +363,7 @@ func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err
 	}
-	read, err := c.admits(command)
+	read, err := c.gated(command)
 	if err != nil {
 		return err
 	}
@@ -395,7 +395,7 @@ func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 	}
 	c.done.Go(func() {
 		defer func() { <-c.reads }()
-		finish(call.request, c.read(call))
+		c.finishGated(call, c.read(call), true)
 	})
 	return nil
 }
@@ -458,7 +458,7 @@ func (c *Client) run() {
 			c.until = job.until
 			result := c.executeJob(job)
 			c.forget()
-			finish(call.request, result)
+			c.finishGated(call, result, false)
 		case <-c.halted.Done():
 		}
 	}

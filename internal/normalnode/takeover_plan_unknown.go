@@ -36,7 +36,7 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	l.add(UnknownDiskOfA, "look at the disk of A; without its report a takeover waits as WAITING(report:A), for good", "whether A's disk is there and can be read")
 	l.add(UnknownLifeOfA, "see to A by its host; only a proof of its stop counts", "%s", f.lifeOfA())
 	l.add(UnknownBroker, "none yet: no command runs the broker, so no takeover can be finished today", "the fence broker, the guard of A's guest, and whether a proof would verify: no daemon can ask them yet")
-	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_nameless_end too), its stopped steps, its journals")
+	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_nameless_end too; without all_origin_etcd_gate at both nodes takeover-start is refused, NO_ETCD_GATE), its stopped steps, its journals")
 	l.add(UnknownFrontEnds, "look at every node", "whether another node serves a FUSE or NFS front end or holds a snapshot of the volume")
 	l.add(UnknownController, "none yet: takeover-start asks etcd for them first, but until an attempt can be finished it is refused (TAKEOVER_NOT_BUILT)", "whether the etcd certificate for a reservation is there and has its rights: this plan uses the rights of the daemon, which can only read")
 	if !f.known {

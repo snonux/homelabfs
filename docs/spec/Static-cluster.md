@@ -4,7 +4,7 @@
 > durable node lifetimes in internal/cluster. **When:** Before changing
 > cluster configuration or node identity. **Sections:** Configuration version
 > 1; Configuration version 2 (EM20 addendum); Exclusive durable local
-> lifetime, including first formation on one host and across three and the first authority in etcd, and Local verification and remaining gates. This summary is not
+> lifetime, including first formation on one host, across three and ordered, and the first authority in etcd, and Local verification and remaining gates. This summary is not
 > normative; the text below decides.
 
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
@@ -242,6 +242,47 @@ that is A, nobody gets ready; if it is B, A grants no write. If it is C, the
 three form: the authority names no launch of C, and C's new launch looks at
 its disk for earlier data before it installs. With `all_origin_nfs_lab` no node starts twice.
 
+### The first authority of an ordered formation
+
+The daemons of an [ordered first launch](Replication-protocol-W1-config.md#ordered-first-launch) need
+`all_origin_readiness`, which both commands above refuse. **`--ordered`** makes them build for such a formation
+(`ad5`), and for no other. Start the three with `--ordered-formation-dir`, and with `--ordered-restart-port` unless they have
+`all_origin_takeover` ([below](#daemons-that-can-be-taken-over)), then:
+
+1. On each host: `homelabfs authority-first-identity --disposable-validation --ordered --config CONFIG --output FILE`.
+2. On one host: `homelabfs authority-first --disposable-validation --ordered --from-identities --a FILE_A --b FILE_B --c FILE_C --output FILE`.
+   If all three daemons are on one host, leave out step 1 and `--from-identities` and name the configs.
+3. `authority-register` once ([below](#the-first-authority-in-etcd)), **before** any install. The output of step 2 says so (`next`).
+4. `authority-install` on each host, then the attestations and receipts of the ordered first launch.
+   Beside an ordered launch with the etcd keys, `authority-install` asks etcd first, with the daemon's certificate. It installs nothing
+   if etcd does not answer or has no authority of the volume, or another one. So the wrong order costs nothing: run step 3, then this again.
+
+`status` of each daemon says whether it has formed, and else what it waits for (`ordered_formation`).
+
+Instead of the keys for a client path the flag requires readiness, promises, the etcd keys, no trim, and what a
+daemon requires of its keys to start in this way. It also requires the record that this one launch is an ordered one, and that
+its status names a formation that still waits, the same one on every node: a daemon without the directory, with one of another
+name or whose formation ended never serves, and the file then costs the cluster ID. All else is refused as without the flag: a populated volume, an
+installed authority, a journal that is more than a fresh birth record, or the birth of another node or launch, a second launch, a daemon that does
+not run, a registry with other nodes or volumes.
+
+An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Both say
+`all_origin_retirement` and `all_origin_nameless_end`, format 2 also `all_origin_takeover`, `all_origin_etcd_gate` and the ID of the
+formation. All three nodes need the same of each, and the authority says whether a file ends with its last name
+([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file without one of its fields, of a build that was
+never released, says nothing of the setting and is refused: write it again.
+
+#### Daemons that can be taken over
+
+With `all_origin_takeover` a daemon takes `--ordered-formation-dir` alone. `--ordered-restart-port` stays refused: it is for the
+[return of C](Replication-protocol-W1-config.md#restart-driver-355), which replaces a launch beside the steps of a takeover. So such
+a cluster forms once, and a node that starts again is no member any more. Client I/O, checkpoints and retention may be on. Each step
+of the formation also looks for an attempt that has reserved the volume and for a promise of this node. With either no node
+goes on, and it says why. **`all_origin_etcd_gate` has to be there from the first start,** on every node: without it no takeover
+begins (`NO_ETCD_GATE`), and no later start brings it. `authority-first` refuses three nodes that differ in it. If none has it the
+file is built, and the output says so (`warning`), while only the launches are lost. With the key turn on etcd's access control
+before clients write: the gate stays closed without it.
+
 ### The first authority in etcd
 
 A takeover needs the first authority in etcd (`ad5`, T17). Run once for each formation, on one node, **after
@@ -259,13 +300,13 @@ is there: bring it for this command and take it away afterwards.
 
 - **Before the installs,** as each node takes the grant into its promise floor when it installs. The other way
   round an ordered formation never begins: it is for a first launch, no floor gets the grant while the daemons run,
-  and after another start A is not the A of the file. Without an ordered formation the daemons serve as before, and a
+  and after another start A is not the A of the file. `authority-install` refuses that order now; whoever finds the file installed
+  first all the same does not register it, as that only spends the cluster ID too. Without an ordered formation the daemons serve as before, and a
   node takes the grant at its next start.
 - **One cluster ID takes one file, for good.** If the formation fails after this command, or the file is lost, a file
   that is built again is refused, and so is a second volume. The way out is a new formation with a new cluster ID
   and new control directories. Nothing raises a stored policy yet.
-- **No tool builds a file for an ordered formation yet.** `authority-first` refuses readiness, which that formation
-  and `all_origin_takeover` need. It is due before T9 is used outside a test.
+- **For an ordered formation** build the file with [`--ordered`](#the-first-authority-of-an-ordered-formation).
 - **The same file again is no error** and changes nothing, so repeat the command after a lost answer. Give it
   `all_origin_authority` itself if the source is gone.
 - **Refused before etcd is asked:** another cluster, node or volume; an authority that is not the first (manifest

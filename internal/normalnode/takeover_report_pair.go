@@ -1,0 +1,180 @@
+package normalnode
+
+// What the next authority is chosen from, at one node of the pair (S5, task ad5, T8b;
+// docs/spec/Takeover/19-the-successor.md, "The survey"). Each node makes the survey of both from its own disk, and tells
+// the controller the digest of it. A library beyond that: nothing uses the survey before the selection is built (T11).
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+var (
+	// ErrOtherSurvey: since S5 a journal here got a frame or lost one, or something beside the journals changed. The other
+	// node would choose from something else.
+	ErrOtherSurvey = errors.New("normalnode: this disk does not make the survey any more that both nodes had at S5")
+	errSaidDamaged = errors.New("normalnode: what this node keeps from beside the other one's report is damaged")
+)
+
+// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone, with what
+// S4 proved, and only if that is what S5 found at both nodes. Whoever decides from it (T7, T11) decides by Both.Attempt, and by
+// no word of his own. agreed is the digest in the evidence of S5. It asks no door who wants
+// it: T11 calls it behind one.
+func (n *Node) SurveyedPair(ctx context.Context, p record.TransitionPromise, agreed record.Hash) (survey.Both, error) {
+	r, done, err := n.reportFor(ctx, p)
+	if err != nil {
+		return survey.Both{}, err
+	}
+	defer done()
+	return r.pair(ctx, agreed)
+}
+
+func (r *nodeReport) pair(ctx context.Context, agreed record.Hash) (survey.Both, error) {
+	b, err := r.both(ctx, func(other record.Launch) (record.ReportSaid, error) { return r.seals.said(ctx, other.Incarnation) })
+	if err == nil && b.digest != agreed {
+		err = fmt.Errorf("%w: it is %x, and it was %x", ErrOtherSurvey, b.digest[:8], agreed[:8])
+	}
+	if err != nil {
+		return survey.Both{}, err
+	}
+	return b.Both, nil
+}
+
+// surveyOf is S5 at this node: the digest of the survey that its disk makes. said is what the other node says beside its report,
+// and what S4 proved. That is kept before anybody hears of the digest, as a later launch has to come to the same one.
+func (r *nodeReport) surveyOf(ctx context.Context, said record.ReportSaid) (none record.Hash, err error) {
+	b, err := r.both(ctx, func(record.Launch) (record.ReportSaid, error) { return said, nil })
+	if err == nil {
+		err = r.seals.keepSaid(ctx, b.other.Incarnation, said)
+	}
+	if err != nil {
+		return none, err
+	}
+	return b.digest, nil
+}
+
+// bothDisks is the survey of the two nodes. other is the launch whose report this node keeps.
+type bothDisks struct {
+	survey.Both
+	digest record.Hash
+	other  record.Launch
+}
+
+func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (record.ReportSaid, error)) (out bothDisks, err error) {
+	d, own, err := r.standing(ctx)
+	if err != nil {
+		return out, err
+	}
+	other, err := r.keptSet(d.disk)
+	if err != nil {
+		return out, err
+	}
+	out.other = other.Reporter()
+	says, err := said(out.other)
+	if err != nil {
+		return out, err
+	}
+	if out.Disks, out.Reports, err = survey.Pair(r.authority, d.disk, own.Set, other, survey.SaidOf(says)); err != nil {
+		return out, err
+	}
+	out.Basis = survey.Basis{GivenUp: says.GivenUp, Own: selection.OwnWrites(says.Own)}
+	if err = out.Check(r.authority, r.promise); err != nil {
+		return out, err
+	}
+	out.digest, err = survey.Digest(r.authority, out.Both, own.Set, other)
+	return out, err
+}
+
+// saidSuffix is of the file beside the seals of an attempt that keeps a record.ReportSaid: no report has what is in it.
+const saidSuffix = ".said"
+
+// keepSaid makes said durable. There is one word for each attempt: no node installs a checkpoint once it has stopped.
+func (s reportSeals) keepSaid(ctx context.Context, of record.UUID, said record.ReportSaid) error {
+	said.Look = s.attempt // in the file it names whose it is
+	raw, err := record.EncodeReportSaid(said)
+	if err != nil {
+		return err
+	}
+	name := s.dir() + "/" + of.String()
+	switch had, err := s.read(ctx, name+saidSuffix, maxFrameBatch); {
+	case errors.Is(err, fs.ErrNotExist): // else it is written again, as a seal is: the sync behind the rename can have failed
+	case err != nil:
+		return err
+	case !bytes.Equal(had, raw):
+		return fmt.Errorf("%w: launch %s says something else beside its report than before", ErrOtherReport, of)
+	}
+	if err := s.durable(ctx); err != nil {
+		return err
+	}
+	return vfs.PublishFile(ctx, s.root, name+saidSuffix+".tmp", name+saidSuffix, raw, nil)
+}
+
+func (s reportSeals) said(ctx context.Context, of record.UUID) (out record.ReportSaid, err error) {
+	raw, err := s.read(ctx, s.dir()+"/"+of.String()+saidSuffix, maxFrameBatch)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, fmt.Errorf("%w: it was not asked for its survey (S5)", ErrReportEarly)
+	}
+	if err != nil {
+		return out, err
+	}
+	return checkSaid(s.attempt, raw)
+}
+
+func checkSaid(attempt record.UUID, raw []byte) (record.ReportSaid, error) {
+	out, err := record.DecodeReportSaid(raw)
+	if err == nil && out.Look != attempt {
+		err = errors.New("it is of another attempt")
+	}
+	if err != nil {
+		return out, fmt.Errorf("%w: %w", errSaidDamaged, err)
+	}
+	return out, nil
+}
+
+// keptSet is the report of the other node, out of the frames in which this one keeps it. ReadSet finds a part of one,
+// and frames of two nodes.
+func (r *nodeReport) keptSet(d survey.Disk) (none survey.Set, err error) {
+	var kept []record.ForwardedReport
+	for _, j := range d.Journals {
+		if j.Stream.Origin != r.self.Node {
+			continue
+		}
+		for _, raw := range j.Frames {
+			ref, err := record.NormalReference(raw)
+			if err != nil {
+				return none, err
+			}
+			if ref.Kind != record.NormalForwardedReportKind {
+				continue
+			}
+			f, err := record.DecodeNormal(raw)
+			if err != nil {
+				return none, err
+			}
+			if p, ok := f.Payload.(record.ForwardedReport); ok && p.Transition == r.promise.Transition {
+				kept = append(kept, p)
+			}
+		}
+	}
+	if len(kept) == 0 {
+		return none, fmt.Errorf("%w: this node keeps no report of another one", ErrReportEarly)
+	}
+	slices.SortFunc(kept, func(x, y record.ForwardedReport) int { return cmp.Compare(x.Original.Sequence, y.Original.Sequence) })
+	var frames [][]byte
+	for i, k := range kept {
+		if i == 0 || k.Original != kept[i-1].Original { // a launch that was cut off kept some, and the next one all
+			frames = append(frames, k.Frame)
+		}
+	}
+	return survey.ReadSet(r.authority, r.promise, frames)
+}

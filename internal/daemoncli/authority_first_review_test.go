@@ -132,14 +132,14 @@ func TestReviewM1BootPopulatedVolume(t *testing.T) {
 	if err := os.Mkdir(c.VolumeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkFirstConfig(c, c, nil, dst); err != nil {
+	if err := checkFirstConfig(c, c, nil, dst, false); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(c.VolumeDir, ".history")
 	if err := os.WriteFile(file, []byte("earlier"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkFirstConfig(c, c, nil, dst); err == nil || !strings.Contains(err.Error(), "populated local volume") {
+	if err := checkFirstConfig(c, c, nil, dst, false); err == nil || !strings.Contains(err.Error(), "populated local volume") {
 		t.Fatalf("accepted existing volume: %v", err)
 	}
 	if got, err := os.ReadFile(file); err != nil || string(got) != "earlier" {

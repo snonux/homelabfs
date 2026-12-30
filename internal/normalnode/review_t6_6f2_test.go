@@ -471,9 +471,9 @@ func TestReviewT66f2TheStatusOfAServiceThatFailedFirst(t *testing.T) {
 
 // Finding 59: the old A was stopped with a transaction in its view and lives. Part 14 says that another
 // node can be A at once. The recovery refuses that: the old A is the memory of the grants of B and C, so
-// it asks for a seal of that RAM, or for the end of the launch. Nothing in the code seals it, for a seal
-// is made of B's kept roles alone; the refusal says "do not stop it", and the status of the old A
-// "Start the node again". With an empty seal, at the caller's word, the recovery goes on.
+// it asks for the end of the launch. Nothing in the code seals it, for a seal is made of B's kept roles
+// alone. Turned round with C61: the refusal said "do not stop it", and the status of the old A "Start the
+// node again"; now both say the latter. With an empty seal, at the caller's word, the recovery goes on.
 func TestReviewT66f2ShowsARecoveryThatWaitsForTheOldA(t *testing.T) {
 	w := newStopWorld(t, 9895)
 	a, b := w.nodes[roleA].r, w.nodes[roleB].r
@@ -490,8 +490,8 @@ func TestReviewT66f2ShowsARecoveryThatWaitsForTheOldA(t *testing.T) {
 	if _, err := a.roles.partners.Seal(a.hash); !errors.Is(err, origintxn.ErrLost) {
 		t.Fatalf("A has a seal: %v; turn this test round", err)
 	}
-	if _, err := w.successor(sealed, false); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "seal it, do not stop it") {
-		t.Fatalf("%v; turn this test round", err)
+	if _, err := w.successor(sealed, false); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "start that node again") || strings.Contains(err.Error(), "do not stop it") {
+		t.Fatal(err)
 	}
 	if names, _ := w.fates(sealed); !strings.Contains(names, "two") {
 		t.Fatal(names)

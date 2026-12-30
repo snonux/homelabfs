@@ -199,6 +199,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"inbound.go closure.data: recipient.Prepare",
 			"inbound.go closure.submit: machine.Submit",
 			"inbound.go closure.submit: published.Reply",
+			"etcd_gate.go Replication.refuseGated: machine.InUse", // inside enqueue's c.sequence: it only denies, and what A has already goes on
 			"published.go PublishedLog.Grant: next.Grant",
 			"published.go PublishedLog.Published: next.Published",
 			"published.go PublishedLog.Reply: next.Reply",
@@ -319,6 +320,12 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"retention_streams.go CatchUp.reserve: own.Exclusive",
 			"retention_streams.go CatchUp.startTrims: own.Exclusive",
 			"retention_streams.go gcTrim.runCopy: o.Exclusive", // the trim of a copy, whose release is in the own stream
+		},
+		// S1 and S2 of a takeover. reportFor lets nobody come here before the promise closed the authority and each right of this
+		// launch is drained, and endWork ended the writers above for the life of this launch. The frames are OriginCloseReports, and for
+		// S2, by forward, the ForwardedReports that keep those of the other node. Nobody reads either as work.
+		"after every right has ended: the reports of a takeover, and nothing else": {
+			"takeover_report.go nodeReport.write: j.Exclusive",
 		},
 		"A's own origin, under OriginChoice": {
 			"serving_gate.go ownerStream.Place: alloc.Place",

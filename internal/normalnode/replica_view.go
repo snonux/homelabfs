@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -85,18 +86,7 @@ func (v *viewRuns) stop() {
 // the limits of the lab, 64 writes and 64 KiB, that is 14 MiB for the view and
 // 50 MiB for its recovery, which every view reserves. Nothing of a view that
 // serves is in it.
-func viewBudgetFor(l logicalview.Limits) (*admission.Budget, error) {
-	view, recovery, err := l.Room()
-	if err != nil {
-		return nil, err
-	}
-	var c admission.Config
-	for class, bytes := range map[admission.Class]uint64{admission.Memory: view, admission.Recovery: recovery} {
-		r := admission.Resources{Bytes: bytes, OwnerRAM: bytes, Operations: 1}
-		c.Pools[class] = admission.Limits{Global: r, PerPeer: r, PerVolume: r}
-	}
-	return admission.New(c)
-}
+func viewBudgetFor(l logicalview.Limits) (*admission.Budget, error) { return l.PrivateBudget() }
 
 // viewTrust is the trust delegate of a rebuilt view: it may begin and be read.
 // The evidence of each write is for verify and never comes here. That the
@@ -163,6 +153,9 @@ func (c *CatchUp) newViewRun(ctx context.Context) (*viewRun, error) {
 		return nil, fmt.Errorf("%w: %d volumes", errViewStart, len(a.Volumes))
 	case c.repl.roles == nil || c.repl.roles.cfg.runs != nil:
 		return nil, fmt.Errorf("%w: transactions and phase slots may be among the writes", errViewStart)
+	}
+	if err := nextview.CheckStated(a, c.repl.roles.cfg.NamelessEnd); err != nil {
+		return nil, fmt.Errorf("%w: %w", errViewStart, err)
 	}
 	r := &viewRun{c: c, round: round, cfg: &c.repl.roles.cfg, a: a, hash: hash}
 	return r, r.fitDisk(ctx)

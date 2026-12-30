@@ -49,6 +49,7 @@ type world struct {
 	ids       byte
 	rights    func(*seat) EtcdClient // nil: the seat has its client all the time
 	close     *CloseConfig           // of every seat that is taken after it was set
+	excludes  func(*seat) *Exclusion // of each seat, in place of the one in close; nil for none
 }
 
 type asked struct {
@@ -105,7 +106,7 @@ func newWorld(t *testing.T) *world {
 	}
 	for _, by := range []record.Launch{launch(nodeB, lifeB), launch(nodeC, lifeC)} {
 		w.nodes[by.Node] = &node{keeps: map[transition.Key]answerOfNode{}, seen: map[transition.Key]record.Launch{},
-			facts: Facts{By: by, Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Registry: 1, Epoch: 1, Term: 1}}
+			facts: Facts{By: by, Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Etcd: 7, Registry: 1, Epoch: 1, Term: 1}}
 	}
 	return w
 }
@@ -413,7 +414,7 @@ func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut,
 	if w.rights != nil {
 		etcd = w.rights(s)
 	}
-	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
+	s.Controller, err = New(Config{Close: s.closes(), Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
 		Forgot: func(a record.UUID) { s.forgot = append(s.forgot, a) },
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
@@ -446,6 +447,13 @@ func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut,
 				return participant.Response{By: by, Answer: out.([]byte)}, nil
 			}}})
 	return s, err
+}
+
+func (s *seat) closes() *CloseConfig {
+	if s.w.excludes == nil {
+		return s.w.close
+	}
+	return &CloseConfig{Selected: s.w.close.Selected, Exclusion: s.w.excludes(s)}
 }
 
 func (w *world) atB() *seat { return w.sit(launch(nodeB, lifeB), newDisk(w.t, 1, vfs.Lose, vfs.Lose)) }

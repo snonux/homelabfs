@@ -74,6 +74,7 @@ type Controller struct {
 	// (beside). unsure: not even that is known of each attempt.
 	moved  []participant.AskedAttempt
 	unsure bool
+	told   map[record.Hash][]record.Launch // Facts.Launches of every look so far, by the authority (tells)
 }
 
 // New starts nothing and reads nothing.
@@ -202,11 +203,11 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Attempt{c: c, id: id, cmd: cmd, supersedes: s.supersedes, pair: s.pair, launches: s.told}
+	a := &Attempt{c: c, id: id, cmd: cmd, supersedes: s.supersedes, pair: s.pair}
 	// Whoever has the old attempt may not go on with it, whatever becomes of the new one.
 	c.current = a
 	a.log, err = c.cfg.Attempts.Create(ctx, id, c.self(), transition.AttemptHeader{Trigger: trigger, Members: []record.UUID{s.volume()},
-		Predecessors: []record.Hash{cmd.Authority}, Supersedes: s.supersedes}, s.pair[:]...)
+		Predecessors: []record.Hash{cmd.Authority}, Supersedes: s.supersedes}, append(s.pair[:], c.told[cmd.Authority]...)...)
 	if err != nil {
 		a.over = &Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: "attempt-not-begun", Over: true}
 		return nil, fmt.Errorf("takeover: attempt %v may have begun: %w", id, err)
@@ -233,7 +234,8 @@ func (c *Controller) closeOld(ctx context.Context, a *Attempt) error {
 }
 
 // Last is where the attempt stands that has the volume in the log of this node, and false without
-// one. After a restart it is the only thing that is left of an attempt, and it goes no further.
+// one. After a restart it is the only thing that is left of an attempt, and it goes no further. If an attempt is known here
+// only by its name, or not even that can be read, the stand is without an attempt, and Unsure.
 func (c *Controller) Last(ctx context.Context, volume record.UUID) (Stand, bool, error) {
 	if !c.mu.TryLock() {
 		return Stand{}, false, ErrRuns
@@ -262,10 +264,23 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 			return Stand{}, false, err
 		}
 		old = h.Predecessors[0]
-	} else if i := lastReserved(all, volume); i >= 0 {
-		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
 	} else {
-		return Stand{}, false, nil
+		i := lastReserved(all, volume)
+		done := i < 0
+		if !done { // one that finished left the volume to its successor authority, and nothing stopped is left of it
+			done, err = c.cfg.Attempts.Finished(ctx, all[i].Attempt)
+		}
+		if damage := new(transition.DamagedLog); errors.As(err, &damage) {
+			return c.unreadable(volume, damage.Dir)
+		}
+		switch {
+		case err != nil || done && !c.unsure:
+			return Stand{}, false, err
+		case done: // both logs of an attempt can be gone, also of one after that which finished, and whom it stopped stays stopped
+			s := Stand{Hold: transition.NeedsOperator, Reason: reasonUnknownAttempt, Over: true}
+			return c.complete(s, all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
+		}
+		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
 	}
 	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
 	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
@@ -411,8 +426,8 @@ type Attempt struct {
 	steps    *transition.Controller // nil: the log has to be read again first
 	seen     *seen                  // of D1
 	reserved *coord.AttemptRecord   // of D2, read back
-	sends    bool                   // its log has a promise, and an INTENT may name it
-	launches []record.Launch        // seen.told of every look so far: a session that is over still told of a launch
+	survey   surveyed
+	sends    bool // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
 	told     string                     // the step of the last wait that Progress heard of, empty after any other word
@@ -637,10 +652,14 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 		}
 	}
 	var closes transition.Closer = unbuilt{}
+	var surveys transition.Surveyor = unbuilt{}
 	if a.c.cfg.Close != nil {
 		closes = closer{discoverer{a}}
+		if a.c.cfg.Close.Survey != nil {
+			surveys, a.survey = surveyor{discoverer{a}}, surveyed{}
+		}
 	}
-	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: unbuilt{}, Selector: unbuilt{},
+	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: surveys, Selector: unbuilt{},
 		Materializer: unbuilt{}, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
 	return err
 }

@@ -32,9 +32,13 @@ type CloseConfig struct {
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
+	// Survey is S1 to S5, and needs Exclusion. Nil ends the attempt behind C4.
+	Survey *SurveyConfig
 }
 
-func (c *CloseConfig) whole() bool { return c == nil || c.Selected != nil && c.Exclusion.whole() }
+func (c *CloseConfig) whole() bool {
+	return c == nil || c.Selected != nil && c.Exclusion.whole() && c.Survey.whole() && (c.Survey == nil || c.Exclusion != nil)
+}
 
 // selected: without a selected slot there is no promise, and so no takeover. That is refused before
 // anything is reserved or stopped.
@@ -59,7 +63,7 @@ const codeC3 uint16 = 35
 
 func (c closer) Participants(ctx context.Context, r transition.Request) ([]record.UUID, error) {
 	if r.Step.Code == codeC3 {
-		return c.a.c.cfg.Close.Exclusion.Step.Participants(ctx, r)
+		return c.a.excludedNodes(ctx)
 	}
 	return c.discoverer.Participants(ctx, r)
 }
@@ -77,7 +81,7 @@ func (c closer) Perform(ctx context.Context, r transition.Request) (transition.O
 func (c closer) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
 	switch r.Step.Code {
 	case codeC3:
-		return c.a.c.cfg.Close.Exclusion.Step.Verify(ctx, r, ev)
+		return c.a.c.cfg.Close.Exclusion.Step.Verify(ctx, c.a.id, *r.Instance, ev)
 	case codeC4:
 		return c.a.closeStands(ctx)
 	}
@@ -99,8 +103,8 @@ func sendsPromise(code uint16) bool {
 func (c closer) StoredBytes(ctx context.Context, r transition.Request) ([]record.Hash, error) {
 	a := c.a
 	if !sendsPromise(r.Step.Code) {
-		if s, ok := c.a.c.cfg.Close.Exclusion.step().(transition.ByteSender); ok && r.Step.Code == codeC3 {
-			return s.StoredBytes(ctx, r)
+		if r.Step.Code == codeC3 {
+			return a.c.cfg.Close.Exclusion.Step.StoredBytes(ctx, a.id, *r.Instance)
 		}
 		return nil, nil
 	}
@@ -221,8 +225,10 @@ func (a *Attempt) notBuilt() (step, reason string) {
 		return "D5", closeNotBuilt
 	case a.c.cfg.Close != nil && a.c.cfg.Close.Exclusion == nil && done(participant.StepRights) == len(seen{}.pair):
 		return "C2", exclusionNotBuilt
-	case done(codeC4) > 0:
+	case done(codeC4) > 0 && a.c.cfg.Close.Survey == nil:
 		return "C4", surveyNotBuilt
+	case done(codeS5) > 0:
+		return "S5", selectionNotBuilt
 	}
 	return "", ""
 }

@@ -86,3 +86,8 @@ func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment
 		c.Err = errLookConflict
 	}
 }
+
+// HasCopy reports whether the exact frame ref is in this node's copy of its stream (segment.HasOriginFrame).
+func HasCopy(ctx context.Context, b segment.Backend, ref record.NormalRef) (bool, error) {
+	return segment.HasOriginFrame(ctx, replicaBackend{b}, ref)
+}

@@ -120,7 +120,10 @@ func (e *attemptsOver) GetAttempt(_ context.Context, attempt fsapi.UUID) (coord.
 }
 
 func (e *attemptsOver) GetReservation(ctx context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
-	attempt, _ := ctx.Value(askedAttempt{}).(record.UUID)
+	attempt, asks := ctx.Value(askedAttempt{}).(record.UUID)
+	if !asks {
+		return coord.ReservationRecord{}, coord.ErrNotFound
+	}
 	return coord.ReservationRecord{Reservation: coord.Reservation{Volume: v, Attempt: attempt}}, nil
 }
 

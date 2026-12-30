@@ -58,7 +58,7 @@ func TestTakeoverPointsAreAll(t *testing.T) {
 			t.Parallel()
 			s := newSeat(t, seatPlan{m: m, point: nowhere})
 			s.stopOne(0)
-			if r, _, err := s.start(m); err != nil {
+			if r, err := s.begins(m); err != nil {
 				t.Fatal(r, err)
 			}
 			s.comesTo(m, "D5", func(c *admin.TakeoverController) bool { return c.Over && !c.Runs })
@@ -96,7 +96,7 @@ func TestTakeoverControllerKilled(t *testing.T) {
 func killedSeat(t *testing.T, m, first int, point string) {
 	s := newSeat(t, seatPlan{m: m, point: point, first: first})
 	s.stopOne(0)
-	r, _, err := s.start(m)
+	r, err := s.begins(m)
 	s.dies(point)
 	points := attemptPoints(m, first)
 	behind := func(p string) bool { return slices.Index(points, point) >= slices.Index(points, p) }
@@ -141,13 +141,13 @@ func TestTakeoverNextCommandKilled(t *testing.T) {
 			t.Parallel()
 			s := newSeat(t, seatPlan{m: 2, point: point})
 			s.stopOne(0)
-			r, _, err := s.start(2)
+			r, err := s.begins(2)
 			if err != nil {
 				t.Fatal(r, err)
 			}
 			first := r.Attempt
 			s.atD5(first)
-			if r, _, err := s.start(2, "--supersede", first); !errors.Is(err, admin.ErrTakeoverUnknown) {
+			if r, err := s.begins(2, "--supersede", first); !errors.Is(err, admin.ErrTakeoverUnknown) {
 				t.Fatal(r, err)
 			}
 			s.dies(point)

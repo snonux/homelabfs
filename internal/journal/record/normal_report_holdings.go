@@ -1,0 +1,59 @@
+package record
+
+// JournalWork is how much one disk has of a journal, counted as for MaxReportWork, without what a recovery wrote.
+type JournalWork struct {
+	Stream OriginStream
+	Bytes  uint64
+}
+
+// WorkOf is what frame counts for in MaxReportWork.
+func WorkOf(frame []byte) int64 { return int64(len(frame)) + ReportFrameRoom }
+
+// ReportHoldings are what a node has of the journals of others, for S2 of a takeover (ReportHolds). It is no evidence
+// and is stored nowhere: with it a controller finds which frames the other node of the pair lacks.
+type ReportHoldings struct {
+	Copies     []NormalRef `wire:"max=4096"` // the last frame of each copy that has one
+	Selected   uint64      // the slot of the closure checkpoint, 0 for none
+	Checkpoint []SourceCut `wire:"max=4096"` // and what that covers
+	// Work is of each journal here that has any, the node's own ones too. Most is how much a report of this node reads.
+	Work []JournalWork `wire:"max=8192"`
+	Most uint64
+	// WorkEnds is the last frame of work of each copy. A report of an earlier attempt can stand behind it.
+	WorkEnds []NormalRef `wire:"max=4096"`
+}
+
+// EncodeReportHoldings gives the canonical bytes of h.
+func EncodeReportHoldings(h ReportHoldings) ([]byte, error) { return marshal(h) }
+
+// DecodeReportHoldings takes exactly one.
+func DecodeReportHoldings(data []byte) (h ReportHoldings, err error) {
+	if err = unmarshal(data, &h, false); err != nil {
+		return ReportHoldings{}, err
+	}
+	return h, nil
+}
+
+// ReportSaid is what one node of the pair keeps for the survey beside the two reports (ReportSurvey): what the other one says
+// outside of its report, and what S4 proved. Look is new for each time that the controller wants the survey, so that no node
+// answers with what its disk made earlier.
+type ReportSaid struct {
+	Look       UUID
+	Selected   uint64
+	Checkpoint []SourceCut `wire:"max=4096"`
+	Copies     []NormalRef `wire:"max=4096"` // the ends of the other node's copies of the journals of the one that keeps this
+	// GivenUp are the launches that have no report and never will, and Own what is proven of the own clients of such a sequencer
+	// (selection.OwnWrites). Both nodes get the same.
+	GivenUp []Launch `wire:"max=4096"`
+	Own     uint8    `wire:"enum=0:2"`
+}
+
+// EncodeReportSaid gives the canonical bytes of s.
+func EncodeReportSaid(s ReportSaid) ([]byte, error) { return marshal(s) }
+
+// DecodeReportSaid takes exactly one.
+func DecodeReportSaid(data []byte) (s ReportSaid, err error) {
+	if err = unmarshal(data, &s, false); err != nil {
+		return ReportSaid{}, err
+	}
+	return s, nil
+}

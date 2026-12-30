@@ -34,6 +34,7 @@ import (
 type firstArgs struct {
 	nodes      [3]string // a, b and c: configs, or identity files
 	identities bool
+	ordered    bool // authority_ordered.go
 	dst        string
 }
 
@@ -42,6 +43,7 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	f.SetOutput(stderr)
 	lab := f.Bool("disposable-validation", false, "three fresh live daemons and one empty disposable volume")
 	identities := f.Bool("from-identities", false, "a, b and c are files of authority-first-identity, for daemons on three hosts; whether they still run is not checked")
+	ordered := f.Bool("ordered", false, orderedUsage)
 	var names [4]string
 	for i, key := range []string{"a", "b", "c", "output"} {
 		f.Func(key, "private daemon config (or identity file) for a, b, c or new authority source for output", onceFlag(&names[i], key))
@@ -52,7 +54,7 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	if !*lab || f.NArg() != 0 || slices.Contains(names[:], "") {
 		return firstArgs{}, errors.New("authority-first requires --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE, or --from-identities with three identity files instead of the configs")
 	}
-	return firstArgs{nodes: [3]string(names[:3]), identities: *identities, dst: names[3]}, firstOutput(names[3])
+	return firstArgs{nodes: [3]string(names[:3]), identities: *identities, ordered: *ordered, dst: names[3]}, firstOutput(names[3])
 }
 
 // onceFlag takes one nonempty value: a repeated flag would silently drop a node.
@@ -81,9 +83,9 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	}
 	var a record.NormalAuthority
 	if o.identities {
-		a, err = identifiedAuthority(o.nodes)
+		a, err = identifiedAuthority(o.nodes, o.ordered)
 	} else {
-		a, err = firstAuthority(ctx, o.nodes, o.dst)
+		a, err = firstAuthority(ctx, o.nodes, o.dst, o.ordered)
 	}
 	if err != nil {
 		return err
@@ -95,6 +97,12 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var warning string // before the file is there, as it reads one more file
+	if o.ordered {
+		if warning, err = gateNote(ctx, o); err != nil {
+			return err
+		}
+	}
 	if err := normalnode.InstallAuthorityFile(o.dst, a); err != nil {
 		return err
 	}
@@ -102,12 +110,19 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	if o.identities {
 		report["note"] = identitiesNote
 	}
+	if o.ordered {
+		report["next"] = orderedNext
+		if warning != "" {
+			report["warning"] = warning
+		}
+	}
 	return json.NewEncoder(output).Encode(report)
 }
 
-func firstAuthority(ctx context.Context, names [3]string, dst string) (record.NormalAuthority, error) {
+func firstAuthority(ctx context.Context, names [3]string, dst string, ordered bool) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
 	var launches [3]record.Launch
+	var formations [3]string
 	var configs [3]Config
 	var members cluster.Config
 	for i, name := range names {
@@ -116,7 +131,7 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 			return zero, err
 		}
 		configs[i] = c
-		if err := checkFirstConfig(c, configs[0], configs[:i], dst); err != nil {
+		if err := checkFirstConfig(c, configs[0], configs[:i], dst, ordered); err != nil {
 			return zero, err
 		}
 		m, err := firstRegistry(ctx, c)
@@ -129,7 +144,10 @@ func firstAuthority(ctx context.Context, names [3]string, dst string) (record.No
 		if !reflect.DeepEqual(m, members) {
 			return zero, errFirstRegistry
 		}
-		launches[i], err = firstLaunch(ctx, c, m)
+		launches[i], formations[i], err = firstLaunch(ctx, c, m, ordered)
+		if err == nil {
+			err = oneFormation(formations[i], formations[0])
+		}
 		if err != nil {
 			return zero, fmt.Errorf("authority-first node %s: %w", c.NodeID, err)
 		}
@@ -148,8 +166,8 @@ func firstRegistry(ctx context.Context, c Config) (cluster.Config, error) {
 }
 
 // checkFirstConfig is one config beside the others of the same host.
-func checkFirstConfig(c, first Config, prior []Config, dst string) error {
-	if err := checkFirstKeys(c); err != nil {
+func checkFirstConfig(c, first Config, prior []Config, dst string, ordered bool) error {
+	if err := checkFirstMode(c, ordered); err != nil {
 		return err
 	}
 	if err := firstTermsOf(c).agree(firstTermsOf(first)); err != nil {
@@ -176,11 +194,13 @@ type firstTerms struct {
 	volume, promise string
 	port            uint64
 	nfsLab, large   bool
-	retires, ends   bool // all_origin_retirement, all_origin_nameless_end
+	retires         bool
+	namelessEnd     bool // the authority says it for all three (record.SettingsManifest)
+	takeover, gate  bool
 }
 
 func firstTermsOf(c Config) firstTerms {
-	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, retires: c.AllOriginRetirement, ends: c.AllOriginNamelessEnd} //nolint:gosec // checkAllOrigin bounds the port
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, retires: c.AllOriginRetirement, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate} //nolint:gosec // checkAllOrigin bounds the port
 }
 
 func (t firstTerms) agree(first firstTerms) error {
@@ -190,8 +210,14 @@ func (t firstTerms) agree(first firstTerms) error {
 	if t.large != first.large {
 		return errors.New("authority-first needs all_origin_nfs_lab_large on every node or on none")
 	}
-	if t.retires != first.retires || t.ends != first.ends {
+	if t.retires != first.retires || t.namelessEnd != first.namelessEnd {
 		return errors.New("authority-first needs all_origin_retirement and all_origin_nameless_end each on every node or on none")
+	}
+	if t.takeover != first.takeover {
+		return errors.New("authority-first needs all_origin_takeover on every node or on none")
+	}
+	if t.gate != first.gate {
+		return errors.New("authority-first needs all_origin_etcd_gate on every node or on none")
 	}
 	if t != first {
 		return errors.New("authority-first needs a common volume, promise generation and replication port")
@@ -223,33 +249,33 @@ func checkFirstPaths(c Config, dst string) error {
 }
 
 // Status identifies the live node. Its single launch must agree with the
-// static registry, the on-disk manifest and the journal birth record.
-func firstLaunch(ctx context.Context, c Config, m cluster.Config) (record.Launch, error) {
+// static registry, the on-disk manifest and the journal birth record. formation is the ordered one that it waits for.
+func firstLaunch(ctx context.Context, c Config, m cluster.Config, ordered bool) (_ record.Launch, formation string, _ error) {
 	var zero record.Launch
 	node, _ := fsapi.ParseUUID(c.NodeID) // loadStatusConfig
 	if !slices.ContainsFunc(m.Nodes, func(n cluster.Node) bool { return n.ID == node && n.Admission == cluster.Admitted }) {
-		return zero, errors.New("node is not admitted")
+		return zero, "", errors.New("node is not admitted")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	r, err := admin.Call(ctx, filepath.Join(c.ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "status"})
 	if err != nil {
-		return zero, err
+		return zero, "", err
 	}
 	if r.Status == nil || r.Status.NodeID != c.NodeID || len(r.Status.Volumes) != 0 {
-		return zero, errors.New("live replication status names a different node")
+		return zero, "", errors.New("live replication status names a different node")
 	}
 	dir := filepath.Join(c.ControlDir, incarnationsName)
 	if err := privateDir(dir); err != nil {
-		return zero, err
+		return zero, "", err
 	}
 	ids, err := incarnations(c.ControlDir)
 	if err != nil || len(ids) != 1 {
-		return zero, errors.Join(err, errors.New("need exactly one launch"))
+		return zero, "", errors.Join(err, errors.New("need exactly one launch"))
 	}
 	raw, err := readRegular(filepath.Join(dir, ids[0]+".json"), 4096)
 	if err != nil {
-		return zero, err
+		return zero, "", err
 	}
 	var manifest struct {
 		Version uint64 `json:"format_version"`
@@ -259,13 +285,15 @@ func firstLaunch(ctx context.Context, c Config, m cluster.Config) (record.Launch
 	}
 	if err := cluster.DecodeStrict(raw, &manifest); err != nil || manifest.Version != 1 || manifest.Cluster != m.Cluster.String() ||
 		manifest.Node != c.NodeID || manifest.ID != ids[0] {
-		return zero, errors.New("invalid or mismatched first incarnation")
+		return zero, "", errors.New("invalid or mismatched first incarnation")
 	}
 	if err := firstBirth(ctx, c.ControlDir, m.Cluster, node, ids); err != nil {
-		return zero, err
+		return zero, "", err
 	}
 	id, _ := fsapi.ParseUUID(ids[0]) // incarnations
-	return record.Launch{Node: node, Incarnation: id}, nil
+	l := record.Launch{Node: node, Incarnation: id}
+	formation, err = checkFirstOrder(ctx, c, m, l, r.Status.Formation, ordered)
+	return l, formation, err
 }
 
 // Before installation there must be exactly the three files of a fresh
@@ -330,7 +358,7 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 		seen[l.Incarnation] = true
 		seed = fmt.Appendf(seed, " %s %s", l.Node, l.Incarnation)
 	}
-	a := record.NormalAuthority{Cluster: m.Cluster, RegistryRevision: m.Revision, RecoveryGeneration: recovery, ManifestVersion: 1,
+	a := record.NormalAuthority{Cluster: m.Cluster, RegistryRevision: m.Revision, RecoveryGeneration: recovery, ManifestVersion: 1, ManifestSHA256: record.SettingsManifest(c.AllOriginNamelessEnd),
 		Admitted: ids, Sequencer: launches[0], OwnerPartner: launches[1], FenceLineage: []record.Hash{sha256.Sum256(seed)},
 		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: ids}}}
 	for _, dst := range []*fsapi.UUID{&a.Registry, &a.Closure, &a.Volumes[0].Generation, &a.Volumes[0].Configuration} {

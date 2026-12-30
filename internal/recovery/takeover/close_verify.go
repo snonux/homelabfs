@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"slices"
 
-	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -21,44 +20,35 @@ import (
 
 const codeC4 uint16 = 36
 
-// surveyNotBuilt is why an attempt ends behind C4.
+// surveyNotBuilt is why an attempt ends behind C4, unless CloseConfig.Survey is there.
 const surveyNotBuilt = "survey-not-built"
 
-// Exclusion is C3 and what it proves. T10 builds it. Without one no attempt comes past C2, since nothing
+// openAfterC3 is the wait of C4 for a node. That of C3 is "close:", and a broker that answers ends it.
+const openAfterC3 = "open-after-C3:"
+
+// NewCommand is a wait of C3 for a node that no answer of a broker ends either: this attempt asks nobody any more.
+const NewCommand = "new-command:"
+
+// Exclusion is C3 and what it proves (internal/recovery/exclusion). Without one no attempt comes past C2, since nothing
 // else shows that A is over.
 type Exclusion struct {
 	// Step is the action of C3. It is asked only right after everything was looked at again, as at D5.
-	Step transition.Action
+	Step Excluder
 	// Domains are the rights and views of every launch that ran under the authority, as the nodes and what
 	// starts them tell. The logs know only who took part in a takeover: a C that was started again before the
-	// first command is in none of them, and so is a later launch of A. What it cannot tell is an error, and C4 waits. It
-	// waits too if a launch that this node knows is not among them, since then others can be missing.
+	// first command is in none of them, and so is a later launch of A. What it cannot tell is an error, and C3 and C4 wait. They
+	// wait too if a launch that this node knows is not among them, since then others can be missing.
 	Domains func(context.Context, record.NormalAuthority) ([]fence.Domain, error)
-	// Proofs are what C3 got for the attempt, each for a request whose bytes this attempt stored: the
+	// Proofs are what C3 got for the attempt of the case, each for a request whose bytes this attempt stored: the
 	// answers of views, and attestations. A reply closes a view and nothing else: a right is closed by the C2 of
 	// its launch or by an attestation, so C4 drops a reply that says a right is closed.
-	Proofs func(ctx context.Context, attempt record.UUID) ([]fence.Reply, []fence.Attestation, error)
+	Proofs func(context.Context, Case) ([]fence.Reply, []fence.Attestation, error)
 	// Verifier looks at each attestation again. C4 takes none that it refuses.
 	Verifier fence.Verifier
 }
 
-func (e *Exclusion) step() transition.Action {
-	if e == nil {
-		return nil
-	}
-	return e.Step
-}
-
 func (e *Exclusion) whole() bool {
 	return e == nil || e.Step != nil && e.Domains != nil && e.Proofs != nil && e.Verifier != nil
-}
-
-// excludes is C3. No guest is stopped for an attempt that can go no further, as after a restart of B or C.
-func (a *Attempt) excludes(ctx context.Context, r transition.Request) (transition.Outcome, error) {
-	if out, err := a.recheck(ctx); err != nil || out.Hold != transition.Running || out.Superseded {
-		return out, err
-	}
-	return a.c.cfg.Close.Exclusion.Step.Perform(ctx, r)
 }
 
 // verifyClose is C4. It looks at everything again first, so that a node that was started again since
@@ -68,57 +58,48 @@ func (a *Attempt) verifyClose(ctx context.Context) (transition.Outcome, error) {
 		return out, err
 	}
 	st, err := a.closed(ctx, durable{a})
+	if out, ended, err := a.endsFor(ctx, err); ended {
+		return out, err
+	}
 	switch {
-	case errors.Is(err, coord.ErrNotFound):
-		return a.stop(ctx, participant.AskNeedsOperator, reasonRestored)
 	case errors.Is(err, fence.ErrRediscover):
 		return a.stop(ctx, participant.AskSuperseded, "refused-at-C3")
 	case errors.Is(err, fence.ErrQuarantine):
 		return a.stop(ctx, participant.AskQuarantined, "conflict-at-C3")
 	}
-	if damage := new(transition.DamagedLog); errors.As(err, &damage) {
-		return a.stop(ctx, participant.AskNeedsOperator, reasonDamaged)
-	}
 	if err != nil {
 		return transition.Outcome{}, err
 	}
 	if !st.Complete {
-		return transition.Outcome{Hold: transition.Waiting, Reason: "close:" + st.Waiting[0].Launch.Node.String()}, nil
+		l := st.Waiting[0].Launch // C3 is over for each node, so nobody asks for a proof of this one any more
+		return transition.Outcome{}, WaitFor(openAfterC3+l.Node.String(), fmt.Errorf("takeover: launch %s of node %s is open, and this attempt asks for no other proof: "+
+			"it can have begun after C3, or opened a view. A person gives a new command", l.Incarnation, l.Node))
 	}
 	return transition.Outcome{}, nil
 }
 
 // closed holds the inventory against the answers of C2 and what C3 brought.
 func (a *Attempt) closed(ctx context.Context, log fence.CompletionLog) (fence.Status, error) {
-	promises, err := a.decoded()
-	if err != nil {
-		return fence.Status{}, err
-	}
-	inventory, err := a.inventory(ctx)
+	n, err := a.needs(ctx)
 	if err != nil {
 		return fence.Status{}, err
 	}
 	x := a.c.cfg.Close.Exclusion
-	replies, proofs, err := x.Proofs(ctx, a.id)
+	replies, proofs, err := x.Proofs(ctx, n.Case)
 	if err != nil {
 		return fence.Status{}, &passing{"discovery", err}
-	}
-	own, err := a.answers(ctx)
-	if err != nil {
-		return fence.Status{}, err
 	}
 	replies = slices.DeleteFunc(slices.Clone(replies), func(r fence.Reply) bool {
 		return r.Answer == fence.AnswerClosed && r.Domain.Kind != fence.View
 	})
-	replies, err = promised(append(own, replies...), promises)
+	if replies, err = promised(replies, n.promises); err != nil {
+		return fence.Status{}, err
+	}
+	c, err := fence.NewCloser(fence.CloserConfig{Promises: n.promises, Inventory: n.inventory, Log: log, Verifier: x.Verifier})
 	if err != nil {
 		return fence.Status{}, err
 	}
-	c, err := fence.NewCloser(fence.CloserConfig{Promises: promises, Inventory: inventory, Log: log, Verifier: x.Verifier})
-	if err != nil {
-		return fence.Status{}, err
-	}
-	if err := feed(ctx, c, inventory, replies, proofs); err != nil {
+	if err := feed(ctx, c, n.inventory, append(n.own, replies...), proofs); err != nil {
 		return fence.Status{}, err
 	}
 	return c.Status(), nil
@@ -151,19 +132,9 @@ func feed(ctx context.Context, c *fence.Closer, inventory []fence.Domain, replie
 		}
 	}
 	for _, l := range launchesOf(inventory) {
-		var answered []fence.Reply
-		has := 0
-		for _, d := range inventory {
-			if d.Launch != l {
-				continue
-			}
-			has++
-			if i := slices.IndexFunc(replies, func(r fence.Reply) bool { return r.Domain == d.Key && r.Answer == fence.AnswerClosed }); i >= 0 && !d.Mounted {
-				answered = append(answered, replies[i])
-			}
-		}
+		answered, whole := answersOf(l, inventory, replies)
 		var err error
-		if len(answered) == has {
+		if whole {
 			err = reply(ctx, c, answered)
 		} else {
 			err = exclude(ctx, c, inventory, l, proofs)
@@ -173,6 +144,23 @@ func feed(ctx context.Context, c *fence.Closer, inventory []fence.Domain, replie
 		}
 	}
 	return nil
+}
+
+// answersOf are the answers that close something of l, and whether they close all that it has.
+func answersOf(l record.Launch, inventory []fence.Domain, replies []fence.Reply) (answered []fence.Reply, whole bool) {
+	whole = true
+	for _, d := range inventory {
+		if d.Launch != l {
+			continue
+		}
+		i := slices.IndexFunc(replies, func(r fence.Reply) bool { return r.Domain == d.Key && r.Answer == fence.AnswerClosed })
+		if i < 0 || d.Mounted {
+			whole = false
+			continue
+		}
+		answered = append(answered, replies[i])
+	}
+	return answered, whole
 }
 
 func reply(ctx context.Context, c *fence.Closer, answered []fence.Reply) error {
@@ -272,21 +260,12 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 	return out, nil
 }
 
-// oldLaunches are A, B, everybody whom a look at the two nodes told of, and everybody whom this node or etcd knows
-// from an attempt to end the authority: the pair of each, and its controller. A C that was started again had an earlier launch, which can have rights
+// oldLaunches are A, B, and everybody whom this node or etcd knows from an attempt to end the authority: the pair of each,
+// its controller, and whom the nodes told it of, as recheck keeps that before C4 comes here. A C that was started again had an earlier launch, which can have rights
 // that no answer of the later one closes.
 func (a *Attempt) oldLaunches(ctx context.Context) ([]record.Launch, error) {
-	out := append([]record.Launch{a.seen.authority.Sequencer, a.seen.authority.OwnerPartner}, a.launches...)
-	all, err := a.c.cfg.Asks.Attempts()
-	if err != nil {
-		return nil, err
-	}
-	for _, x := range all {
-		if under(a.cmd.Authority)(x.Found) {
-			out = append(out, x.Found.Controller, x.Found.Pair[0], x.Found.Pair[1])
-		}
-	}
-	began, err := a.c.cfg.Attempts.Launches(ctx, a.seen.volume(), a.cmd.Authority)
+	out := []record.Launch{a.seen.authority.Sequencer, a.seen.authority.OwnerPartner}
+	began, err := a.c.begun(ctx, a.seen.volume(), a.cmd.Authority)
 	if err != nil {
 		return nil, err
 	}
