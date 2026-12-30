@@ -124,7 +124,9 @@ func TestTakeoverFactsOfAKeptActivation(t *testing.T) {
 		"no asks":       func(f *TakeoverFacts) { f.Asks = 0 },
 		"no revision":   func(f *TakeoverFacts) { f.Activated.Revision = 0 },
 		"its own child": func(f *TakeoverFacts) { f.Activated.Lineage = []Hash{f.Activated.Authority} },
-		"of a busy one": func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Activated: f.Activated} },
+		"of a busy one": func(f *TakeoverFacts) {
+			*f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Activated: f.Activated}
+		},
 	} {
 		bad, x := f, *f.Activated
 		bad.Activated = &x

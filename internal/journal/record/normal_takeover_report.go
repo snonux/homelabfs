@@ -31,19 +31,19 @@ const (
 
 // What a ReportAsk wants. ReportSeal, ReportHolds and ReportRead get bytes from the node, the others bring it some.
 const (
-	ReportSeal     uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
-	ReportKeep                      // S2: keep this report of another node; the answer has where it is kept
-	ReportHolds                     // what the node has of the journals of others
-	ReportRead                      // the frames of Stream behind After, through sequence Through
-	ReportStore                     // put these frames of Stream into the copy
-	ReportSurvey                    // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
-	ReportSelect                    // L1, L2: say what follows from this ReportChoice (ReportChosen). Nothing is written
-	ReportRecover                   // M2, M3: the same, and the recovery is made durable first
-	ReportView                      // M4: the same, and the recovery has to be there
-	ReportManifest                  // I2: put this manifest (ReportInstall) behind the recovery that it names, or say whether it is there
-	ReportStored                    // I3: store the authority of that recovery beside the installed one, or say whether it is there
-	ReportActivated                 // I5: keep this activation (ReportActive), for good
-	ReportServe                     // V1: serve that authority, and say what is served (ReportServing)
+	ReportSeal      uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
+	ReportKeep                       // S2: keep this report of another node; the answer has where it is kept
+	ReportHolds                      // what the node has of the journals of others
+	ReportRead                       // the frames of Stream behind After, through sequence Through
+	ReportStore                      // put these frames of Stream into the copy
+	ReportSurvey                     // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
+	ReportSelect                     // L1, L2: say what follows from this ReportChoice (ReportChosen). Nothing is written
+	ReportRecover                    // M2, M3: the same, and the recovery is made durable first
+	ReportView                       // M4: the same, and the recovery has to be there
+	ReportManifest                   // I2: put this manifest (ReportInstall) behind the recovery that it names, or say whether it is there
+	ReportStored                     // I3: store the authority of that recovery beside the installed one, or say whether it is there
+	ReportActivated                  // I5: keep this activation (ReportActive), for good
+	ReportServe                      // V1: serve that authority, and say what is served (ReportServing)
 )
 
 // ReportLast is the highest of them. Each node says it before anything is closed (TakeoverFacts.Asks).

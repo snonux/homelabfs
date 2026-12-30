@@ -142,11 +142,16 @@ func (r *nodeReport) stores(next record.NormalAuthority, hash record.Hash, write
 		err = r.successors.Store(next, []record.Hash{r.promise.PredecessorAuthority})
 	} else {
 		var ok bool
-		if ok, err = r.successors.Stored(hash); err == nil && !ok {
+		if ok, err = r.successors.Stored(hash, r.promise.PredecessorAuthority); err == nil && !ok {
 			return endsHere("no-successor", errors.New("the successor authority that this node stored is not on its disk any more"))
 		}
 	}
-	for name, is := range map[string]error{"successor-room": ErrSuccessorRoom, "successor-file": ErrSuccessorFile, "successor-refused": ErrNotSuccessor, "successor-unsynced": ErrSuccessorUnsynced} {
+	return storeEnd(err)
+}
+
+// storeEnd gives the names of what only a person or a new start ends.
+func storeEnd(err error) error {
+	for name, is := range map[string]error{"authority-file": ErrInstalledFile, "activation-file": ErrActivationFile, "activation-other": ErrOtherActivation, "successor-room": ErrSuccessorRoom, "successor-file": ErrSuccessorFile, "successor-refused": ErrNotSuccessor, "successor-unsynced": ErrSuccessorUnsynced} {
 		if errors.Is(err, is) {
 			return endsHere(name, err)
 		}
