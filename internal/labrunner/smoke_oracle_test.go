@@ -30,7 +30,7 @@ func TestSmokeOracleRechecksSavedReceipt(t *testing.T) {
 			if edit != nil {
 				edit(&prior)
 			}
-			if err := WriteJSON(smokeOraclePath(p, prior.Volume), prior); err != nil {
+			if err := WriteJSON(SmokeOraclePath(p, prior.Volume), prior); err != nil {
 				t.Fatal(err)
 			}
 			adapter := &fakeSmokeAdapter{receipt: liveReceipt(t, p, "L08-0")}

@@ -55,6 +55,8 @@ const (
 type peer struct {
 	ConfigSHA256 string `json:"config_sha256"`
 	DaemonPID    int    `json:"daemon_pid"`
+	// Before is there only under live.daemon_facts, and if the daemon answered.
+	Before *hostBefore `json:"before,omitempty"`
 }
 
 // formed is one node of a volume that is being formed.
@@ -362,9 +364,9 @@ func (m made) peersOf(v labrunner.SmokeVolume) error {
 	return nil
 }
 
-// keepFormed is keep for a volume on three nodes. unknown says why the used bytes are not known:
-// these daemons do not say them.
-func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, unknown error, f findings, r *labrunner.SmokeReceipt) error {
+// keepFormed is keep for a volume on three nodes. used is what node A said before any daemon was
+// told to stop, and unknown says why that is not known.
+func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, used *uint64, unknown error, f findings, r *labrunner.SmokeReceipt) error {
 	if unknown != nil {
 		f.lacks("retained-inventory", unknown.Error())
 	}
@@ -374,24 +376,28 @@ func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m m
 	r.PreservedFailedData = true
 	_ = f.note("clients-stopped", v.Owner, map[string]string{"daemon": "ended"}, nil)
 	r.ClientsStopped = true
-	return f.note("retained-inventory", v.Owner, keptOnDisk{HostDir: v.HostDir, VolumeID: m.VolumeID, MaxBytes: v.MaxBytes, RetainUntil: retainUntil(t.req.Plan)}, nil)
+	k := keptOnDisk{HostDir: v.HostDir, VolumeID: m.VolumeID, MaxBytes: v.MaxBytes, UsedBytes: used, RetainUntil: retainUntil(t.req.Plan)}
+	if used != nil {
+		r.RetainedVolumes = []labrunner.RetainedSmokeVolume{k.retained(v)}
+	}
+	return f.note("retained-inventory", v.Owner, k, nil)
 }
 
-// keepNodes stops every daemon that no earlier L10 told to stop, the owner's first, so that
-// nobody serves any more. Then it looks at what each node keeps, and reports whether all is
-// there and at rest. A daemon whose stop failed before gets no second signal. That look shows
-// that it ended, but not how, so its normal end stays unproven: it may have died alone.
-func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, f findings) (kept bool, err error) {
+// recorded is the daemon of n in the record of create.
+func (m made) recorded(n formed) peer {
+	if n.on == Host {
+		return peer{ConfigSHA256: m.ConfigSHA256, DaemonPID: m.DaemonPID}
+	}
+	return m.Peers[n.name]
+}
+
+// stopNodes stops every daemon that no earlier L10 told to stop, the owner's first, so that
+// nobody serves any more, and notes each under check. A daemon whose stop failed before gets no
+// second signal; it is in failed.
+func (t *Transport) stopNodes(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, check string, f findings) (failed []formed, err error) {
 	control, config := v.ControlDir(t.req.Plan.RunID), v.HostDir+"/config.json"
 	nodes := formedNodes(v)
 	slices.Reverse(nodes)
-	recorded := func(n formed) peer {
-		if n.on == Host {
-			return peer{m.ConfigSHA256, m.DaemonPID}
-		}
-		return m.Peers[n.name]
-	}
-	var failed []formed
 	for _, n := range nodes {
 		name := n.command("stop")
 		if commands.any(name, did) {
@@ -401,7 +407,7 @@ func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m ma
 			failed = append(failed, n)
 			continue
 		}
-		pid := recorded(n).DaemonPID
+		pid := m.recorded(n).DaemonPID
 		left, err := remoteSeconds(ctx)
 		if err == nil && left < stopSeconds {
 			err = refused("it was not told to stop: %d s are left of the step, and it may take %d", left, stopSeconds)
@@ -409,16 +415,25 @@ func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m ma
 		if err == nil {
 			_, err = t.script(ctx, n.on, script{name: name, body: formedStop, args: []string{config, pidFile(control), strconv.Itoa(pid)}, effects: true})
 		}
-		if err := f.note("normal-unpublish", n.name+" stop", map[string]int{"daemon_pid": pid}, err); err != nil {
-			return false, err
+		if err := f.note(check, n.name+" stop", map[string]int{"daemon_pid": pid}, err); err != nil {
+			return failed, err
 		}
 	}
-	if f.open("normal-unpublish") {
-		return false, nil
+	return failed, nil
+}
+
+// keepNodes stops the daemons. Then it looks at what each node keeps, and reports whether all is
+// there and at rest. That look shows of a daemon whose stop failed that it ended, but not how,
+// so its normal end stays unproven: it may have died alone.
+func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, f findings) (kept bool, err error) {
+	failed, err := t.stopNodes(ctx, v, m, commands, "normal-unpublish", f)
+	if err != nil || f.open("normal-unpublish") {
+		return false, err
 	}
-	for _, n := range nodes {
+	control := v.ControlDir(t.req.Plan.RunID)
+	for _, n := range slices.Backward(formedNodes(v)) {
 		k := keptNode{ControlDir: control, NodeID: m.Nodes[n.name]}
-		out, err := t.script(ctx, n.on, script{name: "kept", body: formedKept, args: []string{v.HostDir, pidFile(control), m.MarkSHA256, recorded(n).ConfigSHA256, control}})
+		out, err := t.script(ctx, n.on, script{name: "kept", body: formedKept, args: []string{v.HostDir, pidFile(control), m.MarkSHA256, m.recorded(n).ConfigSHA256, control}})
 		if err == nil {
 			if c, serr := fmt.Sscanf(out, "%d %d\n", &k.Files, &k.DiskKiB); c != 2 || k.Files == 0 {
 				err = refused("the count of the files of %s is %.100q, %v", n.name, out, serr)
@@ -432,7 +447,7 @@ func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m ma
 		}
 	}
 	for _, n := range failed {
-		_ = f.note("normal-unpublish", n.name+" stop", map[string]int{"daemon_pid": recorded(n).DaemonPID},
+		_ = f.note("normal-unpublish", n.name+" stop", map[string]int{"daemon_pid": m.recorded(n).DaemonPID},
 			refused("an earlier L10 could not stop this daemon normally, so nobody knows how it ended"))
 	}
 	return !f.open("failed-data-preserved"), nil

@@ -180,6 +180,7 @@ type version struct {
 	images        map[fsapi.UUID]storage.Snapshot
 	pins          int
 	recoveredPins int
+	bytes         int64 // of all images, as project compares them with MaxSnapshotBytes
 }
 type pending struct {
 	claim Claim
@@ -211,6 +212,7 @@ type Store struct {
 	pinCount          int
 	frontiers         Frontiers
 	shown             atomic.Pointer[record.SelectedRef] // frontiers.Visible, for Shown
+	used              atomic.Int64                       // visible.bytes and 1, for UsedBytes; 0 is unknown
 	closed            bool
 	replayed          bool // by ReplayGenesis: takes no write
 }

@@ -69,6 +69,14 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 	}
 	defer func() { _ = t.Close() }()
 	identify(r, v)
+	if v.Formation != nil {
+		if err := m.peersOf(v); err != nil {
+			return f.note("volume-deleted", "records", nil, err)
+		}
+		if err := a.othersReady(ctx, t, v, f); err != nil || f.open("connection", "versions") {
+			return err
+		}
+	}
 	if err := a.unmountable(ctx, t, v, m, f, r); err != nil || f.open("versions", "normal-unpublish") {
 		return err
 	}
@@ -84,15 +92,16 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 	if err := a.hostHealth(ctx, t, v, f); err != nil {
 		return err
 	}
-	if v.Formation != nil {
-		f.lacks("volume-deleted", "kept with its daemons: nothing removes a volume of three nodes")
-		return nil
-	}
 	if !f.provenBut(req, "volume-deleted", "no-residue") {
 		f.lacks("volume-deleted", "kept with its daemon, because another check is not proven")
 		return nil
 	}
-	if err := t.removeVolume(ctx, v, m, f, r); err != nil || f.open("volume-deleted") {
+	if v.Formation != nil {
+		err = t.removeFormed(ctx, v, m, commands, f, r)
+	} else {
+		err = t.removeVolume(ctx, v, m, f, r)
+	}
+	if err != nil || f.open("volume-deleted") {
 		return err
 	}
 	return t.residue(ctx, v, f, r)
@@ -226,11 +235,20 @@ func (t *Transport) residue(ctx context.Context, v labrunner.SmokeVolume, f find
 		return f.note("no-residue", v.Guest, nil, err)
 	}
 	control := v.ControlDir(t.req.Plan.RunID)
-	for _, q := range []struct {
+	type place struct {
 		m     Machine
 		name  string
 		paths []string
-	}{{Guest, v.Guest, []string{v.GuestMount}}, {Host, v.Owner, []string{v.HostDir, control, pidFile(control)}}} {
+	}
+	host := []string{v.HostDir, control, pidFile(control)}
+	places := []place{{Guest, v.Guest, []string{v.GuestMount}}, {Host, v.Owner, host}}
+	if v.Formation != nil {
+		for name := range otherReplicas(v) {
+			f.needs("no-residue", name)
+			places = append(places, place{replicaOn(name), name, host})
+		}
+	}
+	for _, q := range places {
 		left, err := t.script(ctx, q.m, script{name: "residue", body: residueBody, args: q.paths})
 		if err == nil && left != "" {
 			err = refused("still there: %.300q", left)

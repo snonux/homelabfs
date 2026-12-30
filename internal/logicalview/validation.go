@@ -157,6 +157,7 @@ func (s *Store) project(ctx context.Context, operations []storage.Operation) (*v
 		}
 		size += n
 	}
+	next.bytes = size
 	for volume, before := range images {
 		// Unchanged images are immutable and safely shared between retained versions.
 		image := before

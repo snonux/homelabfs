@@ -80,6 +80,8 @@ type Transport struct {
 	req      labrunner.SmokeRequest
 	probe    []byte
 	checked  map[Machine]bool // CheckSystem passed
+	// candidate are the machines whose installed daemon was looked at and is the approved one.
+	candidate map[Machine]bool
 }
 
 // Open prepares the transport for a request that ReadSmokeRequest accepted. It

@@ -30,9 +30,11 @@ type vmTrial struct {
 	// Nodes and SSH are by the names of the VMs, the guest's too in SSH.
 	Nodes map[string]string `json:"nodes"`
 	SSH   map[string]int    `json:"ssh"`
-	// Addresses of all VMs among each other and Etcd are only for TestFormationThreeVMs.
+	// Addresses of all VMs among each other and Etcd are only for formedVMs.
 	Addresses map[string]string   `json:"addresses,omitempty"`
 	Etcd      labrunner.SmokeEtcd `json:"etcd,omitzero"`
+	// Candidate is the daemon installed on the VMs, as a file here.
+	Candidate string `json:"candidate,omitempty"`
 }
 
 // vmAccess are the ways to the VMs' ports on the loopback, by name, with an agent that has

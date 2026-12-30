@@ -12,10 +12,15 @@ import (
 
 // inventory is L01: it compares the guest's mount and the owner's daemon with the plan.
 // Then the guest probe opens the mount and compares its root with the inode number that
-// the daemon gives. L01 still fails: nothing proves replicas-ready yet, not for a volume on three nodes either.
+// the daemon gives. Of a volume on three nodes it asks every node last; for another one
+// nothing proves replicas-ready, so there L01 fails.
 func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
-	f.lacks("replicas-ready", noReplicas)
 	v, target := volumeOf(req)
+	if v.Formation == nil {
+		f.lacks("replicas-ready", noReplicas)
+	} else {
+		f.needs("replicas-ready", v.Replicas...)
+	}
 	f.needs("live-mount-chain", v.Guest, v.Owner, v.Guest+" mounted root")
 	f.needs("versions", v.Guest, v.Owner, v.Owner+" running daemon")
 	f.needs("owner-ready", v.Owner)
@@ -48,7 +53,10 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 	if err == nil {
 		r.NFS = &report.NFS
 	}
-	return f.note("live-mount-chain", v.Guest+" mounted root", report.NFS, err)
+	if err := f.note("live-mount-chain", v.Guest+" mounted root", report.NFS, err); err != nil || v.Formation == nil {
+		return err
+	}
+	return a.replicasReady(ctx, t, v, daemon, f)
 }
 
 // inventoryDaemon asks the running daemon what it serves and which program it runs.

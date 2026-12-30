@@ -220,8 +220,15 @@ func (a adapter) askAll(ctx context.Context, t *Transport, v labrunner.SmokeVolu
 		more = a.again(ctx, open)
 	}
 	var points []labrunner.ReplicaPoint
+	// The frame with which A selected the slot is the same one for all, or they have two histories.
+	first := ""
 	for _, name := range v.Replicas {
 		got, ok := answers[name]
+		if ok && first == "" {
+			first = name
+		} else if ok && got.Certificate != answers[first].Certificate {
+			f.lacks(check, fmt.Sprintf("%s: slot %d has another certificate than on %s", name, slot, first))
+		}
 		if !ok {
 			_ = f.note(check, name, nil, why[name]) // not uncertain
 			continue

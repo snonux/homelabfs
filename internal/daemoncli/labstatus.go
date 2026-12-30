@@ -39,7 +39,9 @@ const labClosed = "the lab export is closed"
 type labFacts struct {
 	state  atomic.Int32
 	binary ownBinary
-	end    func() // of the reading of the binary; of the loop alone
+	relay  atomic.Pointer[normalnode.LabRelay] // at A, once its export has started
+	self   *selfReport                         // what the disk and the kernel say, or nil
+	end    func()                              // of the reading of the binary; of the loop alone
 }
 
 func (f *labFacts) saw(s labState) { f.state.Store(int32(s)) }
@@ -49,6 +51,24 @@ func (f *labFacts) saw(s labState) { f.state.Store(int32(s)) }
 func (f *labFacts) serves(ctx context.Context, log *slog.Logger) {
 	f.saw(labServes)
 	f.end = f.binary.start(ctx, takeOwnBinary, log)
+}
+
+// used is what counts against logical_bytes. Only A knows it: its view decides about room.
+func (f *labFacts) used() (uint64, bool) {
+	if r := f.relay.Load(); r != nil {
+		return r.UsedBytes()
+	}
+	return 0, false
+}
+
+// report starts what nfs-status says of this node's disk and host, if this is the daemon of a
+// lab mount. The caller closes it.
+func (l *labNFS) report(c Config) *selfReport {
+	if l == nil || !hasLabStatus(c) {
+		return nil
+	}
+	l.facts.self = runSelfReport(l.facts.used, l.space, labLook(c))
+	return l.facts.self
 }
 
 func (f *labFacts) stop() {
@@ -77,7 +97,7 @@ func addLabStatus(config *admin.Config, c Config, node *normalnode.Node, l *labN
 }
 
 // observation is the answer to nfs-status. On B, and until the export has started, only the
-// configured addresses are known.
+// configured addresses and what every node says of its own disk and host are known.
 func (l *labNFS) observation(ctx context.Context) (admin.NFS, error) {
 	if err := ctx.Err(); err != nil {
 		return admin.NFS{}, err
@@ -85,7 +105,8 @@ func (l *labNFS) observation(ctx context.Context) (admin.NFS, error) {
 	state := labState(l.facts.state.Load())
 	epoch, granted := l.auth.Serving()
 	n := admin.NFS{Enabled: state != labNoPart, Listen: l.listen.String(), Client: l.client.String(), LogicalBytes: l.bytes,
-		Epoch: epoch, Serving: granted && state == labServes, DomainClosed: l.auth.Quiesced(), BinarySHA256: l.facts.binary.SHA256()}
+		Epoch: epoch, Serving: granted && state == labServes, DomainClosed: l.auth.Quiesced(), BinarySHA256: l.facts.binary.SHA256(),
+		Usage: l.facts.self.usage(), Host: l.facts.self.host()}
 	l.mu.Lock()
 	server := l.server
 	l.mu.Unlock()
