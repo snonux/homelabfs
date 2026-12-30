@@ -27,6 +27,9 @@ type Command struct {
 	NodesGone []record.UUID
 	// OnB: the operator wants the controller at the node of B, though C is the better place.
 	OnB bool
+	// StopsRecorded: the operator says that the fence broker recorded the stop of each earlier launch of a guest. The look cannot see
+	// that, and C3 asks the broker, whose word alone counts. If it has none, the attempt waits there with the volume closed.
+	StopsRecorded bool
 }
 
 // Facts is what one node says of itself, of one look. What it does not know it has to name as a
@@ -126,7 +129,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if err := c.lookAtBegun(ctx, &l, s.volume(), cmd.Authority); err != nil {
 		return s, l, err
 	}
-	c.fences(ctx, &l, own, s) // with all launches that are known by now
+	c.fences(ctx, &l, own, s, cmd.StopsRecorded) // with all launches that are known by now
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())

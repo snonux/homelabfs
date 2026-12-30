@@ -397,7 +397,7 @@ func startCommand(r admin.TakeoverRequest) (cmd takeover.Command, err error) {
 		return cmd, errors.New("the authority is no hash of 64 hexadecimal digits")
 	}
 	copy(cmd.Authority[:], raw)
-	cmd.OnB = r.OnB
+	cmd.OnB, cmd.StopsRecorded = r.OnB, r.Recorded
 	for _, l := range []struct {
 		from []string
 		to   *[]record.UUID

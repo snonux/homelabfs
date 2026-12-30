@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 
 // The base comes behind the authority, and A takes it without a new start. Its daemon is started once more in the same guest, and B is lost.
 // The command is refused before anybody stops, as no broker can stop that guest while A is in it. So the broker stops it, and it starts again.
+// The operator has to say that the broker recorded that.
 // As the second takeover then waits for a person, the guest of A starts once more: that attempt is over, and the next one ends.
 func TestTheNodeThatCameBackStartsAgain(t *testing.T) {
 	l := newWholeLab(t)
@@ -72,10 +74,14 @@ func TestTheNodeThatCameBackStartsAgain(t *testing.T) {
 	}
 	l.again(10)
 	p.await("A under the successor, in a new guest", func() bool { return l.follows(second) })
-	begins()
+	p.await("the refusal without a word about the stop of its guest before", func() bool {
+		r, _, _ = l.give(0, "takeover-start", named...)
+		return len(r.Refused) == 1 && r.Refused[0].Name == takeover.BlockCannotFence && strings.Contains(r.Refused[0].Reason, takeover.NoRecordedStop)
+	})
+	begins("--stops-recorded")
 	p.await("the ask for a person", func() bool { return l.controller(0).Approval != nil }) // for a guest that A had before, or for that of B
 	l.again(11)
-	begins("--supersede", r.Attempt)
+	begins("--stops-recorded", "--supersede", r.Attempt)
 	l.approvesEach(r.Attempt)
 	if c := l.isOver(); c.State != "FINISHED" {
 		t.Fatalf("%+v", c)

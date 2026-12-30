@@ -31,15 +31,17 @@ func TestProofViewOfTheSecondAuthority(t *testing.T) {
 	x.serves(2)
 	x.serves(1)
 	x.awaitsPair()
+	p.await("the first write", func() bool { return p.serves[1].node.Replication().FirstWriteWait() == nil })
 
 	idle := x.secondView(before)
-	if through, cut := idle.Through(); through != 0 || cut != nil || idle.Digest() == before.Digest() {
-		t.Errorf("nothing written: through %d, cut %+v", through, cut)
+	first, cut := idle.Through() // the write that C makes by itself; it drops that one if a client was before it
+	if first > 1 || (cut == nil) != (first == 0) || idle.Digest() == before.Digest() {
+		t.Errorf("no client wrote: through %d, cut %+v", first, cut)
 	}
 	x.goesOn()
 	v := x.secondView(before)
-	if through, _ := v.Through(); through != 21 {
-		t.Errorf("the second authority had %d slots, and C made 21 writes", through)
+	if through, _ := v.Through(); through != first+21 && through != 22 { // that write can come to the disks behind the look
+		t.Errorf("the second authority had %d slots, and clients of C made 21 writes behind %d", through, first)
 	}
 	files := map[string]string{}
 	data := map[fsapi.ObjectID]string{}

@@ -106,12 +106,15 @@ func (n *Node) takesBase(hash record.Hash) error {
 
 // TakeLateBase is for a node that follows a successor whose base came later than its authority.
 func (n *Node) TakeLateBase() error {
-	hash, ok := n.repl.installedHash()
-	if !ok || !n.repl.onlyCopies(hash) || n.takeover == nil || n.takeover.successors == nil {
+	if n.takeover == nil || n.takeover.successors == nil {
 		return nil
 	}
-	n.installMu.Lock()
+	n.installMu.Lock() // before the look, as this node can enter the authority after this one meanwhile
 	defer n.installMu.Unlock()
+	hash, ok := n.repl.installedHash()
+	if !ok || !n.repl.onlyCopies(hash) {
+		return nil
+	}
 	return n.takesBase(hash)
 }
 

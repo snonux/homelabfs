@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"golang.org/x/sys/unix"
 )
 
@@ -75,5 +77,43 @@ func TestAPromiseOfAThirdAuthorityRefusesTheCheckpoint(t *testing.T) {
 	n.repl.roles.inherited.Store(&succession{hash: ptHash(t, a)})
 	if _, err := n.unpromised(t.Context(), a); !errors.Is(err, errPromised) {
 		t.Errorf("%v", err)
+	}
+}
+
+// The daemon looks for a late base at each tick. V1 of the next takeover (successorServer.enters) gets installMu right behind the look at the
+// installed authority. What the node then begins with has to stay that of the new authority.
+func TestALateBaseBesideTheNextInstall(t *testing.T) {
+	x := newInheriting(t, 975)
+	var file bytes.Buffer
+	if err := x.k.view.WriteBase(&file, x.k.hash); err != nil {
+		t.Fatal(err)
+	}
+	files, err := NewSuccessorFiles(filepath.Join(t.TempDir(), "authority"), id(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.BasePath(x.k.hash), file.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, third := x.k.hash, record.Hash{3}
+	n := &Node{repl: &Replication{roles: &roleState{}, authority: &record.NormalAuthority{}, hash: second}, takeover: &takeoverStart{successors: files}}
+	n.repl.copies.Store(&second)
+	if err := n.TakeLateBase(); err != nil || n.repl.roles.succeeds(second) == nil {
+		t.Fatalf("the base is not taken: %v", err)
+	}
+	n.installMu.Lock() // enters
+	done := make(chan error, 1)
+	go func() { done <- n.TakeLateBase() }()
+	time.Sleep(200 * time.Millisecond)
+	n.repl.roles.inherited.Store(&succession{hash: third, view: x.k.view})
+	n.repl.mu.Lock()
+	n.repl.hash = third
+	n.repl.mu.Unlock()
+	n.installMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n.repl.roles.succeeds(third) == nil {
+		t.Error("the node serves the third authority and has lost what that began with")
 	}
 }
