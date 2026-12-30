@@ -33,6 +33,9 @@ type SerialHistory struct {
 	// by A, in position order. Only fully published B and C histories
 	// can use it. Nil preserves the single-origin restriction.
 	Partner []Frame
+	// FirstReturn is Ledger.FirstReturn. With a Partner it stays unused: the grant to
+	// stage must be the only open one, and Origin the only origin.
+	FirstReturn bool
 }
 
 // Reconcile derives grant decisions from the bytes A would have to
@@ -57,7 +60,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	if err != nil || att.Old != h.Origin {
 		return stop(Quarantined, "ledger-exclusion")
 	}
-	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Assertions: slices.Clone(h.Assertions),
+	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, FirstReturn: h.FirstReturn && h.Partner == nil, Assertions: slices.Clone(h.Assertions),
 		RetainedFrames: make(map[record.NormalRef][]byte)}
 	b := serialBuilder{l: &l, partner: h.Partner, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {

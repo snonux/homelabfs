@@ -143,9 +143,10 @@ func TestReviewOpenWriteTornFrame(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind  uint16
 		empty bool
-		want  string // "": C stays out
+		want  string
 	}{
-		"fragment":     {record.NormalFragmentKind, false, ""},
+		"fragment":     {record.NormalFragmentKind, false, "before"},
+		"no fragment":  {record.NormalFragmentKind, true, "before"},
 		"choice":       {record.NormalChoiceKind, false, "before"},
 		"empty choice": {record.NormalChoiceKind, true, "before"},
 		"result":       {record.NormalResultKind, false, "during"},
@@ -163,10 +164,6 @@ func TestReviewOpenWriteTornFrame(t *testing.T) {
 			x.endAt(c, 0, 7, x.writeArgs(file, "during"))
 			reviewTear(t, x, map[bool]int64{false: 9}[tc.empty])
 			x.back(m, o, 8)
-			if tc.want == "" {
-				x.staysOut(file)
-				return
-			}
 			x.goesOn(file, tc.want)
 			aside, err := filepath.Glob(filepath.Join(x.configs[2].ControlDir, "normal-journal", "origin-v3", "torn-evidence", "*", "*", "*", "*", "*", "*", "*", "*.partial"))
 			if err != nil || len(aside) != 1 {

@@ -84,7 +84,8 @@ func (c *closure) partnerFrames(s record.SourceCoverage) []recovery.Frame {
 // choice and result per published grant, and beside them only the syncs that A itself
 // completed: no list of the report names those, so the count shows one that A does not
 // know. A has the bytes of all that. Those of the open write or sync may be in x.tail
-// alone, and then they lie behind everything that A knows to be durable.
+// alone, and then they lie behind everything that A knows to be durable. Of the open write
+// there may be nothing at all; then the report ends where A knows C's disk to end.
 // SerialHistory verifies both streams against A's graph and ledger next.
 func (c *closure) retainedReport(h recovery.SerialHistory, r *recovery.Report, x serialExclusion) bool {
 	left, ok := c.machine.LeftBy(h.Origin)
@@ -101,14 +102,15 @@ func (c *closure) retainedReport(h recovery.SerialHistory, r *recovery.Report, x
 			return false
 		}
 	}
-	if n+open+int(partner) > 4096/8 || front.Issued != uint64(n+open)+partner || len(p.Fragments) != n+open ||
-		len(p.Choices) < n || len(p.Choices) > n+open || len(p.Results) < n || len(p.Results) > len(p.Choices) {
+	unstaged := open == 1 && !left.Selected && len(p.Fragments) == n
+	if n+open+int(partner) > 4096/8 || front.Issued != uint64(n+open)+partner || len(p.Fragments) != n+open && !unstaged ||
+		len(p.Choices) < n || len(p.Choices) > len(p.Fragments) || len(p.Results) < n || len(p.Results) > len(p.Choices) {
 		return false
 	}
 	covered := c.machine.Coverage()
 	i := slices.IndexFunc(covered, func(s record.SourceCoverage) bool { return s.Stream == r.Stream })
 	if i < 0 || len(covered) > 2 || (len(covered) == 2) != (partner > 0) || covered[i].Holder != h.Origin || len(covered[i].Dependencies) != 0 ||
-		covered[i].Through > p.VerifiedThrough || open == 0 && !left.Barrier && covered[i].Last != *p.Last {
+		covered[i].Through > p.VerifiedThrough || (open == 0 && !left.Barrier || unstaged) && covered[i].Last != *p.Last {
 		return false
 	}
 	tail, syncs, ok := c.tailOf(h.Origin, r.Stream, covered[i].Through, left.Barrier, x.tail)
@@ -161,7 +163,7 @@ func onlyPublished(d recovery.Reconciliation, partner []recovery.Frame, unfinish
 	for _, verdict := range d.Verdicts {
 		switch {
 		case verdict.Class == recovery.ClassPublished && verdict.Treatment == recovery.TreatKeep:
-		case unfinished && (verdict.Treatment == recovery.TreatDecline || verdict.Treatment == recovery.TreatNoEffect ||
+		case unfinished && (verdict.Treatment == recovery.TreatDecline || verdict.Treatment == recovery.TreatStage || verdict.Treatment == recovery.TreatNoEffect ||
 			verdict.Treatment == recovery.TreatReaccept || verdict.Treatment == recovery.TreatPublish):
 			open++
 		default:

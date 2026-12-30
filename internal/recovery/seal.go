@@ -37,6 +37,11 @@ type Ledger struct {
 	// A count of durable frames cannot replace the target's identity.
 	RetainedFrames map[record.NormalRef][]byte
 	Assertions     []segment.DurableAssertion
+	// FirstReturn: Old is the only earlier launch of its node, no other node can hold a
+	// frame of it, and every grant is of kind 3 and durable at A. Only then may the
+	// successor stage and DECLINE a grant that O's disk never had (Takeover part 2,
+	// stage-then-DECLINE). Otherwise such a grant waits.
+	FirstReturn bool
 }
 
 // Submission is the successor's reports for one old launch, one per stream,
@@ -139,14 +144,14 @@ func seal(l Ledger, s Submission, hash record.Hash, o observed) Reconciliation {
 		if g.Choice != nil && (o.choices[g.Ref] != *g.Choice) {
 			return stop(Quarantined, "choice-differs")
 		}
-		v := Classify(evidence(g, o))
+		v := Classify(evidence(l, g, o))
 		if v.Hold != Running {
 			return stop(v.Hold, v.Reason)
 		}
 		out.Verdicts[g.Ref] = v
 		p.Grants = append(p.Grants, g.Ref)
 		switch v.Treatment {
-		case TreatDecline:
+		case TreatDecline, TreatStage:
 			p.Unresolved = append(p.Unresolved, g.Ref)
 		case TreatReaccept:
 			out.Resend = append(out.Resend, o.staged[g.Ref], o.choices[g.Ref])
@@ -163,8 +168,8 @@ func seal(l Ledger, s Submission, hash record.Hash, o observed) Reconciliation {
 // evidence builds the slot evidence of one ledger grant. Staged and the
 // choice are No only when the grant's origin stream was reported: the report
 // covers its complete verified prefix. Otherwise they stay Unknown.
-func evidence(g LedgerGrant, o observed) SlotEvidence {
-	e := SlotEvidence{Sequencer: Yes, Selected: g.Selected, ResultProtected: g.ResultProtected, Published: g.Published}
+func evidence(l Ledger, g LedgerGrant, o observed) SlotEvidence {
+	e := SlotEvidence{Sequencer: Yes, FirstReturn: l.FirstReturn, Selected: g.Selected, ResultProtected: g.ResultProtected, Published: g.Published}
 	if !o.streams[g.Origin] {
 		return e
 	}

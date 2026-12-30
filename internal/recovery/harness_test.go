@@ -152,7 +152,7 @@ func (w *world) finish(c *claim, m *recovery.Machine) error {
 		return errors.New("no verdict for the claim")
 	}
 	switch v.Treatment {
-	case recovery.TreatDecline:
+	case recovery.TreatDecline, recovery.TreatStage:
 		if err := w.adoptDecline(c); err != nil {
 			return err
 		}
@@ -248,12 +248,24 @@ func (w *world) harness(hints recovery.Hints) *harness {
 	m, err := recovery.New(recovery.Config{Cluster: w.authority.Cluster, Closure: w.authority.Closure, Previous: w.previous(), Successor: w.current(),
 		Attempt: uid(byte(0xd0 + len(w.launches))), Streams: []record.OriginStream{w.stream}, Admitted: w.authority.Admitted, Hints: hints,
 		Observed: func() record.Time { return record.Time{Seconds: 3} }, Excluder: h.excl, Discovery: h.disc, Disk: h.disk,
-		Sequencer: h.seq, Frontend: frontend{w}, Store: store{w}})
+		Sequencer: h.seq, Frontend: frontend{w}, Store: store{w}, PriorOrder: w.priorOrder()})
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	h.machine = m
 	return h
+}
+
+// priorOrder is the order of the earlier launches in a world with stage-then-DECLINE.
+func (w *world) priorOrder() map[record.Launch]int {
+	if !w.firstReturn {
+		return nil
+	}
+	out := map[record.Launch]int{}
+	for i, l := range w.launches[:len(w.launches)-1] {
+		out[l] = i + 1
+	}
+	return out
 }
 
 // pointer is the etcd hint naming the installed authority and its A and B.
@@ -351,6 +363,7 @@ func (d *diskPort) Append(ctx context.Context, s record.OriginStream, frame []by
 type seqPort struct {
 	w      *world
 	tamper func(*record.LifetimeSeal)
+	reply  func(*recovery.Sealed)
 }
 
 func (p *seqPort) Reconcile(_ context.Context, s recovery.Submission) (recovery.Sealed, error) {
@@ -383,7 +396,16 @@ func (p *seqPort) Reconcile(_ context.Context, s recovery.Submission) (recovery.
 	for g, v := range rec.Verdicts {
 		w.verdicts[g] = v
 	}
-	return recovery.Sealed{Seal: w.aFrames[ref], Durable: true, Resend: rec.Resend}, nil
+	out := recovery.Sealed{Seal: w.aFrames[ref], Durable: true, Resend: rec.Resend}
+	for g, v := range rec.Verdicts {
+		if v.Treatment == recovery.TreatStage {
+			out.Grant = w.aFrames[g]
+		}
+	}
+	if p.reply != nil {
+		p.reply(&out)
+	}
+	return out, nil
 }
 
 type frontend struct{ w *world }

@@ -559,6 +559,43 @@ func declineGraph(t *testing.T, sealAuthority Hash, otherStream bool) error {
 	return f.verify()
 }
 
+// stageGraph is a graph in which launch0 never had the grant: launch1 writes its report,
+// then the fragment by stager and its DECLINE. sealed false leaves the grant resolved.
+func stageGraph(t *testing.T, stager func(f *lifetimeFixture) Launch, sealed bool) error {
+	f := newLifetimeFixture(t)
+	g := f.g
+	grant := f.add(t, normalRecord(g, false, 1, g))
+	reportRef := f.add(t, f.origin(1, f.launch1, f.report(f.launch0, f.launch1, fixtureUUID(0xe1), 0, nil, nil)))
+	unresolved := []NormalRef{}
+	if sealed {
+		unresolved = append(unresolved, grant)
+	}
+	f.add(t, normalRecord(g, false, 2, f.seal(f.launch0, f.launch1, fixtureUUID(0xe1), 2, []NormalRef{grant}, unresolved, []NormalRef{reportRef})))
+	fragment := f.add(t, f.origin(2, stager(f), OriginFragment{f.frames[grant]}))
+	if sealed {
+		f.add(t, f.origin(3, f.launch1, OriginChoice{Grant: grant, Slot: g.Slot, Choice: 2, Fragment: []NormalRef{fragment}}))
+	}
+	return f.verify()
+}
+
+// A successor stages a grant of the earlier launch only under the seal that has it as
+// unresolved, and no launch of another node ever does.
+func TestLifetimeStageNeedsTheSeal(t *testing.T) {
+	const errStage = "normal fragment origin binding"
+	launch1 := func(f *lifetimeFixture) Launch { return f.launch1 }
+	if err := stageGraph(t, launch1, true); err != nil {
+		t.Fatalf("control: %v", err)
+	}
+	requireMessage(t, stageGraph(t, launch1, false), errStage)
+	requireMessage(t, stageGraph(t, func(f *lifetimeFixture) Launch { return f.launch2 }, true), errStage)
+	f := newLifetimeFixture(t)
+	grant := f.add(t, normalRecord(f.g, false, 1, f.g))
+	r := f.origin(1, Launch{fixtureUUID(0x99), f.launch1.Incarnation}, OriginFragment{f.frames[grant]})
+	if _, err := EncodeNormal(r); err == nil {
+		t.Fatal("a fragment of another node encodes")
+	}
+}
+
 // TestLifetimeDeclineBindsSealAuthorityAndStream: the DECLINE exception needs
 // a seal under the grant's own authority and a report in the choice's stream,
 // even when another installed authority has the same Sequencer.

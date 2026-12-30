@@ -66,6 +66,6 @@ func (s RestartSessions) sealPublished(ctx context.Context, peer record.Launch, 
 	if !out.Durable || out.Hold != recovery.Running || !open && len(out.Resend) != 0 {
 		return nil, ErrNotReady
 	}
-	t.raw = out.Seal
+	t.raw, t.unstaged = out.Seal, out.Grant
 	return t, nil
 }

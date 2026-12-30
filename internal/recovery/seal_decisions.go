@@ -51,11 +51,18 @@ type stagedGrant struct {
 	result   bool
 }
 
-func (m *Machine) checkDecisions(seal *sealed, resend []record.NormalRef) string {
+func (m *Machine) checkDecisions(seal *sealed, resend []record.NormalRef, grant []byte) string {
 	p := seal.payload
 	staged, ok := m.stagedGrants(p)
 	if !ok {
 		return "seal-grants"
+	}
+	if grant != nil {
+		ref, g, ok := m.unstagedGrant(p, grant)
+		if !ok || staged[ref] != nil {
+			return "seal-unstaged"
+		}
+		seal.unstaged, staged[ref] = slices.Clone(grant), &stagedGrant{grant: g}
 	}
 	seal.unresolved = map[record.NormalRef]Frame{}
 	for _, ref := range p.Unresolved {
@@ -93,8 +100,51 @@ func (m *Machine) checkDecisions(seal *sealed, resend []record.NormalRef) string
 	return m.queueCommits(staged, resend)
 }
 
-// Every grant in a successful origin-only seal must be durably staged.
-// An unstaged grant would have held A at origin-grant-not-durable.
+// unstagedGrant checks the grant that A sent because this disk never had it. Only the
+// first return may stage it, and nothing that was scanned may name it. The caller checks
+// that the seal has it as unresolved.
+func (m *Machine) unstagedGrant(p record.LifetimeSeal, raw []byte) (record.NormalRef, record.NormalGrant, bool) {
+	ref, err := record.NormalReference(raw)
+	if err != nil || len(m.cfg.PriorOrder) != 1 || p.Old != m.cfg.Previous || !slices.Contains(p.Unresolved, ref) || len(m.scans) != 1 {
+		return ref, record.NormalGrant{}, false
+	}
+	g, ok := m.issuedGrant(p, raw)
+	if !ok || g.Origin != m.scans[0].Stream {
+		return ref, g, false
+	}
+	for _, f := range m.scans[0].Frames {
+		var of record.NormalRef
+		switch c := f.Record.Payload.(type) {
+		case record.OriginFragment:
+			of, err = record.NormalReference(c.GrantBytes)
+		case record.OriginChoice:
+			of = c.Grant
+		case record.NormalResult:
+			of = c.Grant
+		}
+		if err != nil || of == ref {
+			return ref, g, false
+		}
+	}
+	return ref, g, true
+}
+
+// issuedGrant decodes an ordinary grant that A issued to Old under the seal's authority.
+func (m *Machine) issuedGrant(p record.LifetimeSeal, raw []byte) (record.NormalGrant, bool) {
+	issuer, err := record.DecodeNormal(raw)
+	g, ok := issuer.Payload.(record.NormalGrant)
+	if err != nil || !ok {
+		return g, false
+	}
+	hash, err := record.NormalAuthorityHash(g.Authority)
+	return g, err == nil && hash == p.Authority && g.OriginLaunch == p.Old && g.Slot.Authority == p.Authority &&
+		g.Slot.Sequencer == m.authority.Sequencer && g.Slot.Serial <= p.IssuedThrough &&
+		issuer.Creator == m.authority.Sequencer && issuer.Operation == g.Operation
+}
+
+// Every grant in a successful origin-only seal must be durably staged, but for the one
+// whose bytes A sent (unstagedGrant). Any other would have held A at
+// origin-grant-not-durable.
 func (m *Machine) stagedGrants(p record.LifetimeSeal) (map[record.NormalRef]*stagedGrant, bool) {
 	staged := make(map[record.NormalRef]*stagedGrant, len(p.Grants))
 	for _, r := range m.reports[p.Old] {
@@ -108,12 +158,8 @@ func (m *Machine) stagedGrants(p record.LifetimeSeal) (map[record.NormalRef]*sta
 			if err != nil || staged[key] != nil || !slices.Contains(p.Grants, key) {
 				return nil, false
 			}
-			issuer, err := record.DecodeNormal(part.GrantBytes)
-			g, ok := issuer.Payload.(record.NormalGrant)
-			hash, hashErr := record.NormalAuthorityHash(g.Authority)
-			if err != nil || !ok || hashErr != nil || hash != p.Authority || g.Origin != r.Stream || g.OriginLaunch != p.Old || g.Slot.Authority != p.Authority ||
-				g.Slot.Sequencer != m.authority.Sequencer || g.Slot.Serial > p.IssuedThrough ||
-				issuer.Creator != m.authority.Sequencer || issuer.Operation != g.Operation || frame.Operation != g.Operation {
+			g, ok := m.issuedGrant(p, part.GrantBytes)
+			if !ok || g.Origin != r.Stream || frame.Operation != g.Operation {
 				return nil, false
 			}
 			staged[key] = &stagedGrant{grant: g, fragment: Frame{Ref: ref, Raw: r.Frames[ref], Record: frame}}

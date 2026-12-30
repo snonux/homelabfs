@@ -25,15 +25,16 @@ func (x *serialExclusion) allowOpen(tail [][]byte) {
 }
 
 // finishLeft drops the sync and carries the write as far as the frames of old and the
-// successor's DECLINE go. It returns A's certificate if the successor still has to write
+// successor's go: its DECLINE, before that its fragment if the disk of old had nothing of
+// the write (Takeover part 2, stage-then-DECLINE). It returns A's certificate if the successor still has to write
 // the result. The caller is inside Sequence, and has installed seal.
-func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r recovery.Report, decline []byte) ([]byte, error) {
+func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r recovery.Report, added [][]byte) ([]byte, error) {
 	c.machine.EndRevokedBarriers(seal.Old)
 	if c.syncRoute != nil {
 		c.syncRoute.clear()
 	}
 	left, ok := c.machine.LeftBy(seal.Old)
-	if !ok || left.Barrier || left.Grant == nil && (len(seal.Unresolved) != 0 || decline != nil) {
+	if !ok || left.Barrier || left.Grant == nil && (len(seal.Unresolved) != 0 || len(added) != 0) {
 		return nil, ErrNotReady
 	}
 	if left.Grant == nil {
@@ -44,7 +45,7 @@ func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r re
 		return nil, err
 	}
 	a, ok := record.AdoptionOf(seal, left.Grant)
-	if !ok || a.Declines() != (decline != nil) {
+	if !ok || a.Declines() != (len(added) != 0) {
 		return nil, ErrNotReady
 	}
 	var frames [][]byte
@@ -55,12 +56,32 @@ func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r re
 			}
 		}
 	}
+	behind, unstaged := r.Ref, len(frames) == 0
+	if unstaged {
+		if a, ok = a.Unstaged(); !ok || len(added) != 2 {
+			return nil, ErrNotReady
+		}
+		if behind, err = record.NormalReference(added[0]); err != nil {
+			return nil, err
+		}
+		if behind.Creator != seal.Successor || behind.Stream != r.Ref.Stream || behind.Sequence != r.Ref.Sequence+1 {
+			return nil, ErrNotReady
+		}
+		frames, added = added[:1], added[1:]
+	}
+	var decline []byte
+	if len(added) == 1 {
+		decline = added[0]
+	}
 	w, ok := record.OpenWriteOf(frames)
-	if !ok || w.GrantRef != grant || decline != nil && (w.Choice != nil || !isDecline(w, decline, r.Ref, seal.Successor)) {
+	if !ok || len(added) > 1 || w.GrantRef != grant || decline != nil && (w.Choice != nil || !isDecline(w, decline, behind, seal.Successor)) {
 		return nil, ErrNotReady
 	}
 	if err := c.machine.Adopt(seal.Old, a); err != nil {
 		return nil, err
+	}
+	if unstaged {
+		c.forgetUnsaved(grant, seal.Old)
 	}
 	c.recipient.Adopt(a)
 	c.verifier.Adopt(a)
@@ -69,6 +90,16 @@ func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r re
 		return nil, err
 	}
 	return c.machine.Adopted()
+}
+
+// forgetUnsaved drops the fragment that old sent for grant and never saved. The caller has
+// installed the seal, which says so, and the memory role takes the successor's instead.
+func (c *closure) forgetUnsaved(grant record.NormalRef, old record.Launch) {
+	for _, ref := range c.frames.Refs() {
+		if raw, ok := c.frames.Frame(ref); ok && ref.Kind == record.NormalFragmentKind && ref.Creator == old && ofGrant(raw, grant) {
+			c.frames.Forget(ref)
+		}
+	}
 }
 
 // ofGrant reports whether raw, a frame of an origin, belongs to grant.
@@ -90,8 +121,8 @@ func ofGrant(raw []byte, grant record.NormalRef) bool {
 }
 
 // isDecline reports whether raw is the DECLINE that successor wrote for w right behind
-// its report. The memory role checks the rest.
-func isDecline(w record.OpenWrite, raw []byte, report record.NormalRef, successor record.Launch) bool {
+// its report, or behind its own fragment. The memory role checks the rest.
+func isDecline(w record.OpenWrite, raw []byte, behind record.NormalRef, successor record.Launch) bool {
 	ref, err := record.NormalReference(raw)
 	if err != nil {
 		return false
@@ -100,7 +131,7 @@ func isDecline(w record.OpenWrite, raw []byte, report record.NormalRef, successo
 	p, ok := f.Payload.(record.OriginChoice)
 	fragment, ferr := record.NormalReference(w.Fragment)
 	return err == nil && ok && ferr == nil && p.Choice == 2 && len(p.Fragment) == 1 && p.Fragment[0] == fragment &&
-		ref.Creator == successor && ref.Stream == report.Stream && ref.Sequence == report.Sequence+1
+		ref.Creator == successor && ref.Stream == behind.Stream && ref.Sequence == behind.Sequence+1
 }
 
 // endWrite feeds A's memory role and its Machine as the origin's messages would have.
