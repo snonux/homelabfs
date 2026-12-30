@@ -195,7 +195,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.barrierLimit = maxClientBarriers
 	if c.Client.LabMount {
 		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
-		k.barrierLimit = maxMountBarriers
+		k.barrierLimit = maxMountBarriers(l)
 		if k.restarts = c.Client.LabRestart; k.restarts && n.lifetime != nil {
 			_, k.returned = n.lifetime.Previous()
 		}

@@ -201,7 +201,7 @@ func TestLabMountBarriers(t *testing.T) {
 			t.Fatalf("change %d: %v, sync %v", n+1, r.Code, s.Code)
 		}
 	}
-	if n < 60 || n > maxMountBarriers || w.published() != n || w.mount.Failed() {
+	if n < 60 || n > uint64(w.mount.client.barrierLimit) || w.published() != n || w.mount.Failed() {
 		t.Fatalf("%d changes, %d published, failed %v", n, w.published(), w.mount.Failed())
 	}
 	if r := w.ok(fsapi.Command{Operation: fsapi.Read, Object: f, Size: 9}); !bytes.Equal(r.Data, []byte{byte(n - 1)}) {

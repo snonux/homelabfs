@@ -180,16 +180,19 @@ func checkFirstKeys(c Config) error {
 type firstTerms struct {
 	volume, promise string
 	port            uint64
-	nfsLab          bool
+	nfsLab, large   bool
 }
 
 func firstTermsOf(c Config) firstTerms {
-	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab} //nolint:gosec // checkAllOrigin bounds the port
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge} //nolint:gosec // checkAllOrigin bounds the port
 }
 
 func (t firstTerms) agree(first firstTerms) error {
 	if t.nfsLab != first.nfsLab {
 		return errors.New("authority-first needs all_origin_nfs_lab on every node or on none")
+	}
+	if t.large != first.large {
+		return errors.New("authority-first needs all_origin_nfs_lab_large on every node or on none")
 	}
 	if t != first {
 		return errors.New("authority-first needs a common volume, promise generation and replication port")

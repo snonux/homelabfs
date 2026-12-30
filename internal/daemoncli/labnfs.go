@@ -37,10 +37,11 @@ type labNFSSettings struct {
 	client netip.Addr
 	mount  bool // for a kernel client (labmount.go)
 	again  bool // C may come back with its data (labrestart.go)
+	bytes  int64
 }
 
 func hasLabNFSKey(c Config) bool {
-	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
+	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
 }
 
 // labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
@@ -54,6 +55,9 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	}
 	if err := checkLabRestart(c); err != nil {
 		return nil, err
+	}
+	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginSnapshotCheckpoints || c.AllOriginTakeover) {
+		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_nfs_lab_restart, _snapshot_checkpoints and _takeover")
 	}
 	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
 		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _checkpoints, _emergency, _accept_loss and trim")
@@ -78,7 +82,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if client.Is4() != listen.Addr().Is4() || client.IsLoopback() != listen.Addr().IsLoopback() {
 		return nil, errors.New("all_origin_nfs_lab_client must be of the family and the kind (loopback or private) of the listen address")
 	}
-	return &labNFSSettings{listen, client, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart}, nil
+	return &labNFSSettings{listen, client, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, labLogicalBytes(c)}, nil
 }
 
 // labAddress admits loopback, for three processes on one host, and the private

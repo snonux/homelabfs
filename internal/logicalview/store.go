@@ -480,7 +480,7 @@ func configure(c *Config) error {
 	if c.Verifier == nil || c.Budget == nil || !c.Generation.Valid() || len(c.Baseline) == 0 || len(c.Baseline) > 64 || len(c.Sources) > l.Dependencies || len(c.Domains) > l.Dependencies {
 		return fsapi.Invalid
 	}
-	if l.MaxSnapshotBytes < 1 || l.MaxSnapshotBytes > 1<<30 || l.MaxClaimBytes < 1 || l.MaxClaimBytes > 8<<20 || l.Versions < 2 || l.Versions > 64 || l.Claims < 1 || l.Claims > 4096 || l.Handles < 1 || l.Handles > 1<<20 || l.Readers < 1 || l.Readers > 1024 || l.Dependencies < 1 || l.Dependencies > 4096 || l.Identities < 1 || l.Identities > 1<<20 || l.Ledger < 0 || l.Ledger > 1<<20 {
+	if l.MaxSnapshotBytes < 1 || l.MaxSnapshotBytes > 1<<30 || l.MaxClaimBytes < 1 || l.MaxClaimBytes > 8<<20 || l.Versions < 2 || l.Versions > 256 || l.Claims < 1 || l.Claims > 4096 || l.Handles < 1 || l.Handles > 1<<20 || l.Readers < 1 || l.Readers > 1024 || l.Dependencies < 1 || l.Dependencies > 4096 || l.Identities < 1 || l.Identities > 1<<20 || l.Ledger < 0 || l.Ledger > 1<<20 {
 		return fsapi.Invalid
 	}
 	if len(c.Authority.Volumes) < 1 || len(c.Authority.Volumes) > 64 || len(c.Authority.Admitted) > 4096 || len(c.Authority.FenceLineage) > 4096 {
