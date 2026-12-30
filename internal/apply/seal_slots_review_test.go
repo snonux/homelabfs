@@ -31,7 +31,10 @@ func TestReviewDuplicateBetweenSealAndMark(t *testing.T) {
 	dup := f.journaled[start:]
 	mark := f.selection.Through.Position.Sequence
 	data, journal, progress := fresh(t, "os", vfs.Config{}), fresh(t, "os", vfs.Config{}), fresh(t, "os", vfs.Config{})
-	r, err := f.replay(data, journal, progress, f.config)
+	// Only CloseClean commits here. A commit on the way that had noted the SEAL would keep its own slots, one less.
+	first := f.config
+	first.Storage.IntervalBytes = 1 << 30
+	r, err := f.replay(data, journal, progress, first)
 	if err != nil {
 		t.Fatal(err)
 	}
