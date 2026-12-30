@@ -47,6 +47,8 @@ type successorServer struct {
 	stop context.CancelFunc
 	work func(context.Context, *serveRun) (Served, error) // serves, but in a test
 
+	writer sync.WaitGroup // writesFirst, which begins before the done of its try and ends with ctx
+
 	mu   sync.Mutex
 	last *serveRun
 	over bool
@@ -190,6 +192,7 @@ func (t *takeoverStart) endServing(then time.Time) error {
 	defer timer.Stop()
 	select {
 	case <-r.done:
+		v.writer.Wait()
 		return nil
 	case <-timer.C:
 	}
@@ -216,6 +219,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	for {
 		err := v.enters(ctx, s, k)
 		if !errors.Is(err, participant.ErrAsked) && !errors.Is(err, participant.ErrOtherInstall) {
+			if err == nil && v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
+				v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
+			}
 			return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, err
 		}
 		r.waitsNow()
