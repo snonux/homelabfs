@@ -2,9 +2,9 @@
 # rows.sh [NAME...]: failure rows of docs/Integration-tests.md on the three FreeBSD VMs n0 (A), n1
 # (B) and n2 (C) of three-nodes.sh, with clients that write meanwhile (task 205; docs/lab/Native-suite.md,
 # "Rows in VMs"): TestLabRow<NAME>ThreeVMs of internal/daemoncli, all without a NAME:
-#   EtcdAndLinks LostHistory PartnerDies SlowReplica   10 to 20 minutes each
+#   EtcdAndLinks LostHistory PartnerDies SlowReplica   8 to 15 minutes each
 #   ResyncInterrupted                                  with the mounts of the Rocky VM r0 as well
-#   LaggingSuccessor PausedOwner                       25 minutes each, with a whole takeover
+#   LaggingSuccessor PausedOwner                       25 to 40 minutes each, with a whole takeover
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
