@@ -31,6 +31,13 @@ type orderedFirst struct {
 
 func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions)) *orderedFirst {
 	t.Helper()
+	x := unstartedFirst(t)
+	x.startAll(edit)
+	return x
+}
+
+func unstartedFirst(t *testing.T) *orderedFirst {
+	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
 	x := &orderedFirst{serveCluster: newServeCluster(t), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions}
@@ -43,6 +50,12 @@ func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions))
 	}
 	x.dst = filepath.Join(dir, "source")
 	t.Cleanup(x.stop)
+	return x
+}
+
+func (x *orderedFirst) startAll(edit func(m int, c *Config, o *serveOptions)) {
+	t := x.t
+	t.Helper()
 	for m := range x.configs {
 		c, o := &x.configs[m], x.opts
 		o.formationDir = freshFormationDir(t)
@@ -53,9 +66,8 @@ func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions))
 		edit(m, c, &o)
 		writeAllOrigin(t, configName(*c), *c)
 		x.startOne(m, o)
-		x.files[m] = filepath.Join(dir, "node"+itoa(m))
+		x.files[m] = filepath.Join(filepath.Dir(x.dst), "node"+itoa(m))
 	}
-	return x
 }
 
 func plainFirst(int, *Config, *serveOptions) {}

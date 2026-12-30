@@ -35,7 +35,7 @@ func (r *Replication) formationScopeLocked() error {
 	case len(a.Admitted) != 3 || len(a.Volumes) != 1 || !slices.Equal(a.Admitted, a.Volumes[0].Replicas):
 		return notInScope("the authority has to be over one volume with a copy at each of three nodes")
 	case r.auth.Permitted(r.local) == 0:
-		return notInScope("the authority gives this launch no right")
+		return notInScope("the authority gives this launch no right: it names another one, or this node promised to end it")
 	}
 	return nil
 }
