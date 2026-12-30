@@ -638,6 +638,7 @@ end_try() {
 	# A new look right before the signal; with no answer, what the last one saw.
 	was="$ALIVE|$PID|$LIFE"
 	look_daemon
+	read_now=$ALIVE
 	[ "$ALIVE" != null ] || { ALIVE=${was%%|*} LIFE=${was##*|} PID=${was#*|}; PID=${PID%|*}; }
 	identity
 	life=$(cat "$VOL/current" 2>/dev/null) || life=''
@@ -645,11 +646,12 @@ end_try() {
 		note "the dead-man has failed the volume already: no signal"
 	elif [ "$ALIVE" = no ]; then
 		note "no daemon of the run is alive: nothing to end"
-	elif [ "$ALIVE" = yes ] && case $(field LIFETIME) in *" MODE refuse-all") ;; *) false ;; esac then
-		# The dead-man was first: this server stands where the daemon was and
-		# refuses everything. Neither the tool nor own_signal ever signals it, so
-		# twelve looks would end in "not ended", later than stop waits.
-		note "$LIFE is a refuse-all server: the volume has ended already, no signal"
+	elif [ "$read_now" = yes ] && case $(field LIFETIME) in *" MODE refuse-all") ;; *) false ;; esac then
+		# Most often the dead-man was first. Neither the tool nor own_signal ever
+		# signals such a server, so twelve looks would end in "not ended", later
+		# than stop waits. Only if this very look read both: never the mode of a
+		# cut-off answer with what the last look saw alive.
+		note "$LIFE is a refuse-all server in the daemon's place: no daemon to end, no signal"
 	elif [ "$SAME" != yes ]; then
 		said="no signal: PID ${PID:-?} is not proven to be the process seen first in ${LIFE:-this lifetime} ($SAME)"
 		[ "$said" = "${SAID-}" ] || note "$said"

@@ -835,7 +835,8 @@ class Limits(Played):
 
     def test_a_refuse_all_server_is_the_end_already(self):
         """The dead-man found no daemon and put a refuse-all server in its place while the watcher came to its own end:
-        nothing is left to signal, at the first look. Any other word for the mode, or none, is no such answer."""
+        nothing is left to signal, at the first look. Any other word for the mode, or none, is no such answer; nor is
+        one that did not read whether the server lives (the look before saw the daemon)."""
         for mode, over in (('refuse-all', True), ('refuse-all x', False), ('unknown', False), ('', False)):
             with self.subTest(mode=mode):
                 self.setUp()
@@ -845,7 +846,18 @@ class Limits(Played):
                 p = self.watch(400)
                 self.assertIn('no heartbeat for', self.ended())
                 self.assertEqual((p.returncode, self.kills(), (self.w / 'not-ended').exists()), (0 if over else 1, [], not over), self.log())
-                self.assertEqual((len(self.fails()), 'life-2 is a refuse-all server' in self.log()), (0, True) if over else (12, False))
+                self.assertEqual((len(self.fails()), 'is a refuse-all server' in self.log()), (0, True) if over else (12, False))
+        for cut in ('ALIVE unknown (no reading)', ''):
+            with self.subTest(cut=cut):
+                self.setUp()
+                self.status(rss=600 * 1024)
+                (self.fake / 'next').write_text(self.status_text(life='life-2', mode='refuse-all').replace('ALIVE yes PID %d' % PID, cut))
+                tool = self.rundir / 'bin/nfs7-serve.sh'
+                text = tool.read_text()
+                self.assertIn('/bin/cat "$FAKE/status" ;;', text)
+                tool.write_text(text.replace('/bin/cat "$FAKE/status" ;;', '/bin/cat "$FAKE/status"; [ ! -e "$FAKE/next" ] || /bin/mv "$FAKE/next" "$FAKE/status" ;;'))
+                self.watch(300)
+                self.assertNotIn('is a refuse-all server', self.log())
 
 
 class Identity(Played):
