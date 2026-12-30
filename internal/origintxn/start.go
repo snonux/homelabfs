@@ -76,8 +76,12 @@ func (c *lineage) traces() record.MixedAlive {
 // StartFacts is CheckpointFacts for a checkpoint that a later recovery can start at. images
 // are the digests of the images that it then starts from, one for each volume. It is
 // refused where a start would lose something: an open transaction, whose plan no
-// checkpoint carries, and an authority of which nobody had the ledger.
+// checkpoint carries, and an authority of which nobody had the ledger. After RecoverPrefix it is
+// refused too: a start skips the whole authority, and the slots behind the place would be lost.
 func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedImage) (record.MixedChain, error) {
+	if r.prefix {
+		return record.MixedChain{}, fmt.Errorf("%w: a start inside an authority that still runs", ErrUnsupported)
+	}
 	if len(r.unledgered) > 0 {
 		return record.MixedChain{}, fmt.Errorf("%w: a start over an authority of which nobody has the ledger", ErrUnsupported)
 	}

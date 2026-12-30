@@ -198,6 +198,12 @@ func TestAStartReadsTheHistoryOfTheFullReplay(t *testing.T) {
 						if err != nil || again.Digest != next.Digest {
 							t.Fatalf("%s: the next checkpoint is not that of the full replay: %v", name, err)
 						}
+						m := last.checkpoint.Manifest // and that of its authority while it ran, read from the same start
+						ran, err := origintxn.RecoverPrefix(runningEvidence(t, bare, last.at), origintxn.Prefix{Cut: m.Cut, Sources: m.Sources})
+						if err != nil {
+							t.Fatalf("%s: the prefix: %v", name, err)
+						}
+						sameHistory(t, name+", the prefix", e.start, ran, full)
 						chained++
 					}
 				}
