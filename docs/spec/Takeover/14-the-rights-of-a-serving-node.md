@@ -58,7 +58,7 @@ A refused message ends its session, as at every gated origin. The next session i
 | `Own`, `Newest` (r15 4d-4g part 2: A's own origin beside A's Machine) | no: `Own` gives the bytes of frames that the origin synced before, as evidence for A's closure, and `Newest` the newest slot that was published to it. Neither writes, and neither is an answer; the Machine that they feed asks its own right |
 | `Away`, `Return`, `Revoke`, `Forget`, `ForgetAnswered` | no: they write and tell nothing. `Return` lifts no stop |
 | the origin of the transaction service (`origintxn.Origin`) | yes, for each step of the service, [below](#transactions-at-a). Its refusal of a grant that is not its own is a DECLINE, and has the right too |
-| the successor's DECLINE for an old grant (`recovery.Machine`) | none: it acts under the successor. No daemon runs it |
+| the successor's DECLINE for an old grant (`recovery.Machine`), and before it the fragment of a grant that never reached this disk (`stageFrame`), only for one that the seal has as unresolved | none: it acts under the successor. No daemon runs it |
 | the client path (`Client.settle`), the only one that turns an outcome into an answer to a client | none of its own: it asks `Outcome` and `Status` |
 | UNLINK, RMDIR and RENAME, which can end [with the answer of a read](#who-answers-a-client) | none of the origin's: the read hangs on `SequencerGate` |
 | `allorigin.Adapter.Submit`, `LocalGate.Submit`: they hand on a `Status`, which has the result of a write that is done | yes, in `Submit`. Nobody calls them for a write |
@@ -110,7 +110,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `RestartSeal.applyPublished` verifies the published seal | A after C reads its report back, test caller only | Authority lease and `Sequence` through repeat verification, coverage and authorizer update. Only the in-process session path then updates the endpoint and lifts the latch under that lease |
 | `closure.finishLeft`, `endWrite`, `endResult` and `step`, and `RestartSeal.Finish`: they adopt the write that the lab mount's C left open, accept its frames and those of C's new launch, select and publish | A, on the connection of the restart, before C's new launch is admitted | `Sequence`, the first four inside that of `applyPublished`, `Finish` in one of its own that checks the latch and the closure again. After a stop nothing of it happens, and C stays out |
 | `RestartSeal.install` verifies the tip and seeds coverage of C | continuous A with the empty first seal and C’s synced report | `Sequence` holds the same gate through readback, `SeedCoverage` and the authorizer update. The transport pin and latch release follow outside the stream lock |
-| `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none |
+| `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none. Behind a closed etcd gate (`refuseGated`) a new request is only denied, inside the same step |
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
 | `closure.answerAgain`: PUBLISHED and RESULT_ACCEPT of a published slot | DURABLE, again | yes, to the end of the send |
 | `Replication.Quiesce`, `closure.quiesced`: it stops [new grants alone](17-moving-a-replica.md#what-i6-stops), denies what waits, and reads the frontier and the open slot | `I6` of a move; nobody calls it yet | yes. After a stop of the right there is no answer |
@@ -128,6 +128,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `streamLock`: the transaction service | each of its calls | yes, and `OriginChoice` too: [transactions at A](#transactions-at-a) |
 | `SharedJournal.Exclusive`: the receiver's checkpoints (`catchUpRound.flush`) and the reserve of releases (`CatchUp.reserve`), in the stream of each node | the catch-up | **none** (C50) |
 | `SharedJournal.Exclusive`: the releases, the trim and its cleaning (`gcTrim`) | the trim | **none** (C50) |
+| `SharedJournal.Exclusive`: the report of this node (`nodeReport.write`) | `S1` of a takeover | none, for all have ended: it comes after the promise, the drain of every right and the end of the writers above. It writes close reports and no work |
 | `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
 | `closure.checkSyncHolder` | the sweep while a barrier is queued or issued, denying waiting writes if overdue | yes, through `checkHolder` |
 | `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |
