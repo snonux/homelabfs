@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -64,7 +65,7 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.repl.local != a.Sequencer {
+	if c.repl.local != a.Sequencer || c.survives && !record.FirstAuthority(a) { // behind a takeover only the partner takes clients
 		return nil, fsapi.Unsupported
 	}
 	l := c.relay

@@ -95,7 +95,7 @@ func (n *Node) lacksForServing(etcd ActivationReader) error {
 		return fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
 	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
 		return fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
-	case n.client.reserved():
+	case n.client.reserved() && !n.client.survives:
 		return fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
 	case n.takeover.successors == nil:
 		return fmt.Errorf("%w: %w", ErrServeNotBuilt, n.takeover.noSuccessor)

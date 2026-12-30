@@ -83,3 +83,7 @@ func labLogicalBytes(c Config) int64 {
 	}
 	return serveViewLimits.MaxSnapshotBytes
 }
+
+// frontEndStays says whether the daemon of c has a front end that a takeover could not close. The export of a mount over a takeover is
+// a part of the daemon and keeps nothing for its clients, so it ends with the launch that the join record names.
+func frontEndStays(c Config) bool { return hasLabNFSKey(c) && !c.AllOriginNFSLabTakeover }

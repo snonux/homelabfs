@@ -78,7 +78,7 @@ func TestReviewT13AStopTellsNoHeldSuccess(t *testing.T) {
 	again := fsapi.NewRequest(fsapi.Cred{})
 	c.until("the write to be published", func() bool { return c.published() == 1 })
 	// It was taken before the gate closed: gated comes ahead of the queue.
-	k.queue <- clientJob{clientCall: clientCall{again, q.Clone()}, id: id}
+	k.queue <- clientJob{clientCall: clientCall{request: again, command: q.Clone()}, id: id}
 	c.waits(first)
 	c.waits(again)
 	_ = k.Close()

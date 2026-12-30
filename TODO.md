@@ -74,8 +74,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
 
 - State: Built and reviewed, off by default: with `all_origin_takeover_fence_dir` and `all_origin_takeover_guest_launch` one `takeover-start` at C, and an approval for each stop, goes from a dead A to B and C serving the successor (T3 to T13, T18, T19). Shown with three real daemons, a real etcd and the broker's state machine over a host that only pretends to run guests. Without the two keys it stays `TAKEOVER_NOT_BUILT`.
-- Also: A comes back and keeps copies, and a second takeover follows (T14, 2026-12-30). A takeover ran to its end in three FreeBSD VMs with a real broker (`tools/cloud/takeover.sh`).
-- Next: T15 (cold start), and a mounted volume over a takeover. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
+- Also: A comes back and keeps copies, and a second takeover follows (T14, 2026-12-30). A takeover ran to its end in three FreeBSD VMs with a real broker (`tools/cloud/takeover.sh`). A mounted volume goes on over a takeover with `all_origin_nfs_lab_takeover` (off by default; in one process so far).
+- Next: T15 (cold start), and the mount over a takeover in VMs. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 

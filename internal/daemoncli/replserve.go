@@ -98,6 +98,8 @@ type serveOptions struct {
 	wrapJournals func(normalnode.Journals) normalnode.Journals
 	// bulk takes the place of dial, which opens a bulk connection to peer. Only tests set it.
 	bulk func(ctx context.Context, peer fsapi.UUID, dial normalnode.BulkDialer) (*transport.Conn, error)
+	// network is put around the network of the replication. Only tests set it.
+	network func(c Config, below transport.Network) transport.Network
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
 	// unfinishedTakeover lets takeover-start begin an attempt, which this version cannot finish. No configuration, flag or
@@ -216,6 +218,9 @@ const endsAsItIs = "takeover: something is most likely at a disk that does not r
 
 func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replicationServe {
 	s := &replicationServe{port: uint16(c.AllOriginPort), network: replicationNetwork(c, log), log: log, opts: opts}
+	if opts.network != nil {
+		s.network = opts.network(c, s.network)
+	}
 	s.faults = newFaultLog(time.Now, s.logFault)
 	if s.takeovers = c.AllOriginTakeover; s.takeovers || c.AllOriginSecurityLog {
 		s.security = newSecurityLog(log)
