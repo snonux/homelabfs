@@ -50,7 +50,8 @@ type planStream struct {
 	slot           uint64
 	seen           uint64 // the lowest frame read, as they come from the end; 0 for none
 	err            error
-	own            bool // of this node; only a look at journals that nobody opened says it
+	own            bool   // of this node; only a look at journals that nobody opened says it
+	work           uint64 // bytes of its frames that a report counts, as far as they were read
 }
 
 // planDisk is what was read. unknown is why there may be more streams than these.
@@ -70,7 +71,8 @@ type planDisk struct {
 	dependencies  []transition.Dependency
 	work          int64                // bytes of the frames that a report of this disk reads, as far as they were read
 	wrote         map[record.UUID]bool // the launches of this node that have a frame here
-	starts        error                // why the starts of this node cannot be listed, as a report has one record for each
+	begun         int                  // the starts of this node, as a report has one record for each
+	starts        error                // why they cannot be listed
 	checkpoint    *planCheckpoint      // the current one, if it can be used
 	checkpointErr error                // why the one that is there cannot be
 
@@ -105,7 +107,8 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 		return d
 	}
 	if n.takeover != nil && n.takeover.root != nil {
-		if _, err := cluster.Launches(ctx, n.takeover.root); err != nil && !onlyTheEnd(err) {
+		starts, err := cluster.Launches(ctx, n.takeover.root)
+		if d.begun = len(starts); err != nil && !onlyTheEnd(err) {
 			d.starts = err
 		}
 	}
@@ -216,7 +219,7 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 	first, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		s.through, s.seen = max(s.through, ref.Sequence), ref.Sequence
 		if !slotOnly {
-			d.weigh(raw, ref)
+			d.weigh(s, raw, ref)
 		}
 		named, err := d.frame(s, raw, ref, hash)
 		return !slotOnly || !named, err
@@ -232,9 +235,10 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 }
 
 // weigh counts one frame for the bounds of a report.
-func (d *planDisk) weigh(raw []byte, ref record.NormalRef) {
+func (d *planDisk) weigh(s *planStream, raw []byte, ref record.NormalRef) {
 	if !segment.RecoveryKind(ref.Kind) {
 		d.work += int64(len(raw))
+		s.work += uint64(len(raw))
 	}
 	if ref.Stream.Origin == d.self {
 		if d.wrote == nil {
@@ -259,14 +263,27 @@ func (d planDisk) reports() error {
 	switch size := int64(len(d.wrote)) * int64(own) * frontierRoom; {
 	case d.starts != nil:
 		return d.starts
-	case d.work > maxHistory:
-		return fmt.Errorf("the journals and copies here have more than %d MiB of frames", maxHistory>>20)
+	case d.begun > record.MaxReportStarts:
+		return fmt.Errorf("this node was started %d times under its control directory, and a report has room for %d", d.begun, record.MaxReportStarts)
+	case d.work > record.MaxReportWork:
+		return fmt.Errorf("the journals and copies here have more than %d MiB of frames", record.MaxReportWork>>20)
 	case own > maxReportJournals:
 		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
 	case size > maxReport:
 		return fmt.Errorf("%d launches of this node wrote %d journals, and a report of that has up to %d MiB of %d", len(d.wrote), own, size>>20, maxReport>>20)
 	}
 	return nil
+}
+
+// works is what each journal and copy here has, for whoever adds up what two nodes have together (S2 brings each what it
+// lacks).
+func (d planDisk) works() (out []record.JournalWork) {
+	for _, s := range d.streams {
+		if s.work > 0 {
+			out = append(out, record.JournalWork{Stream: s.stream, Bytes: s.work})
+		}
+	}
+	return out
 }
 
 // onlyTheEnd reports whether err is the end of a context and nothing else. A disk that fails takes its

@@ -21,6 +21,25 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
+// sealReport and forwardReport are the work of S1 and S2 without the door, which a controller has to pass (AskReport).
+func (n *Node) sealReport(ctx context.Context, p record.TransitionPromise) (SealedReport, error) {
+	r, done, err := n.reportFor(ctx, p)
+	if err != nil {
+		return SealedReport{}, err
+	}
+	defer done()
+	return r.seal(ctx)
+}
+
+func (n *Node) forwardReport(ctx context.Context, p record.TransitionPromise, frames [][]byte) (Forwarded, error) {
+	r, done, err := n.reportFor(ctx, p)
+	if err != nil {
+		return Forwarded{}, err
+	}
+	defer done()
+	return r.forward(ctx, frames)
+}
+
 func (h *heldNode) promiseBody(raw []byte) record.TransitionPromise {
 	h.t.Helper()
 	p, err := record.DecodeTransitionPromise(raw)
@@ -75,7 +94,7 @@ func TestANodeReportsForTheAttemptThatItPromised(t *testing.T) {
 	p := u.promiseBody(u.promise(5))
 	early := func(when string, p record.TransitionPromise) {
 		t.Helper()
-		if _, err := u.n.SealReport(t.Context(), p); !errors.Is(err, ErrReportEarly) {
+		if _, err := u.n.sealReport(t.Context(), p); !errors.Is(err, ErrReportEarly) {
 			t.Fatalf("%s: %v", when, err)
 		}
 		if w := u.wrote(); len(w) != 0 {
@@ -87,7 +106,7 @@ func TestANodeReportsForTheAttemptThatItPromised(t *testing.T) {
 	u.promises(p)
 	early("another attempt", u.promiseBody(u.promiseOf(id(95), 5, u.auth.RegistryRevision)))
 	early("a later one", u.promiseBody(u.promise(6)))
-	out, err := u.n.SealReport(t.Context(), p)
+	out, err := u.n.sealReport(t.Context(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +122,7 @@ func TestANodeReportsForTheAttemptThatItPromised(t *testing.T) {
 	}
 	u.again(66)
 	u.wrote()
-	next, err := u.n.SealReport(t.Context(), p)
+	next, err := u.n.sealReport(t.Context(), p)
 	if err != nil || !slices.Equal(next.Set.Refs, out.Set.Refs) {
 		t.Fatal("a later launch reports anew: ", err)
 	}
@@ -116,7 +135,7 @@ func TestANodeReportsForTheAttemptThatItPromised(t *testing.T) {
 
 func TestNoReportWithoutTheKeyOrInAnEmergency(t *testing.T) {
 	h := newHeldNode(t, nil)
-	if _, err := h.start().SealReport(t.Context(), h.promiseBody(h.promise(5))); !errors.Is(err, ErrNoTakeover) {
+	if _, err := h.start().sealReport(t.Context(), h.promiseBody(h.promise(5))); !errors.Is(err, ErrNoTakeover) {
 		t.Fatal(err)
 	}
 	u := newUnopened(t)
@@ -124,10 +143,10 @@ func TestNoReportWithoutTheKeyOrInAnEmergency(t *testing.T) {
 	p := u.promiseBody(u.promise(5))
 	u.promises(p)
 	u.n.emergencyBarred = func() error { return ErrEmergencyActive }
-	if _, err := u.n.SealReport(t.Context(), p); !errors.Is(err, ErrEmergencyActive) {
+	if _, err := u.n.sealReport(t.Context(), p); !errors.Is(err, ErrEmergencyActive) {
 		t.Fatal(err)
 	}
-	if _, err := u.n.ForwardReport(t.Context(), p, nil); !errors.Is(err, ErrEmergencyActive) {
+	if _, err := u.n.forwardReport(t.Context(), p, nil); !errors.Is(err, ErrEmergencyActive) {
 		t.Fatal(err)
 	}
 }
@@ -139,7 +158,7 @@ func TestALostCopyMarksTheReportOfANode(t *testing.T) {
 	p := u.promiseBody(u.promise(5))
 	u.promises(p)
 	u.write(filepath.Join(u.dir, receiver.LostRoot, "note"), []byte("x"))
-	out, err := u.n.SealReport(t.Context(), p)
+	out, err := u.n.sealReport(t.Context(), p)
 	if err != nil || !out.Set.Unknown() {
 		t.Fatal(err)
 	}
@@ -156,7 +175,7 @@ func TestAControlDirectoryThatWasPutBack(t *testing.T) {
 			u.must(os.CopyFS(before, os.DirFS(u.cfg.ControlDir)))
 			p := u.promiseBody(u.promise(5))
 			u.promises(p)
-			if _, err := u.n.SealReport(t.Context(), p); err != nil {
+			if _, err := u.n.sealReport(t.Context(), p); err != nil {
 				t.Fatal(err)
 			}
 			u.must(u.n.Close())
@@ -184,7 +203,7 @@ func TestAControlDirectoryThatWasPutBack(t *testing.T) {
 			if err := u.n.promises.Shut(u.auth); !errors.Is(err, promise.ErrQuarantined) {
 				t.Fatalf("the floor: %v", err)
 			}
-			if _, err := u.n.SealReport(t.Context(), p); !errors.Is(err, promise.ErrQuarantined) && !errors.Is(err, errNoLedger) {
+			if _, err := u.n.sealReport(t.Context(), p); !errors.Is(err, promise.ErrQuarantined) && !errors.Is(err, errNoLedger) {
 				t.Fatal(err)
 			}
 		})
@@ -306,7 +325,7 @@ func TestAPromiseBesideAnUnreadableJournal(t *testing.T) {
 	u.must(os.CopyFS(before, os.DirFS(u.cfg.ControlDir)))
 	p := u.promiseBody(u.promise(5))
 	u.promises(p)
-	if _, err := u.n.SealReport(t.Context(), p); err != nil {
+	if _, err := u.n.sealReport(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
 	u.must(u.n.Close())
@@ -344,11 +363,11 @@ func TestAStoppedNodeThatLivesReports(t *testing.T) {
 		}
 		work := j.Next() - 1
 		p := h.promiseBody(h.promise(5))
-		if _, err := n.SealReport(t.Context(), p); !errors.Is(err, ErrReportEarly) {
+		if _, err := n.sealReport(t.Context(), p); !errors.Is(err, ErrReportEarly) {
 			t.Fatalf("role %d, while it serves: %v", role, err)
 		}
 		h.closes(n, 0)
-		out, err := n.SealReport(t.Context(), p)
+		out, err := n.sealReport(t.Context(), p)
 		if err != nil {
 			t.Fatalf("role %d: %v", role, err)
 		}
@@ -359,7 +378,7 @@ func TestAStoppedNodeThatLivesReports(t *testing.T) {
 		if _, err := j.Append(t.Context(), ownFrameOf(t, own, j.Next(), n.repl.local)); !errors.Is(err, segment.ErrWorkEnded) {
 			t.Fatalf("role %d: work behind the report: %v", role, err)
 		}
-		if again, err := n.SealReport(t.Context(), p); err != nil || !slices.Equal(again.Set.Refs, out.Set.Refs) {
+		if again, err := n.sealReport(t.Context(), p); err != nil || !slices.Equal(again.Set.Refs, out.Set.Refs) {
 			t.Fatalf("role %d: %v", role, err)
 		}
 	}
@@ -391,7 +410,7 @@ func TestThePartnerThatLivesKeptItsRAM(t *testing.T) {
 		}
 		p := h.promiseBody(h.promise(5))
 		h.closes(n, 0)
-		out, err := n.SealReport(t.Context(), p)
+		out, err := n.sealReport(t.Context(), p)
 		if err != nil || len(out.Set.Records) != 2 {
 			t.Fatalf("role %d: %v, %d records", role, err, len(out.Set.Records))
 		}
@@ -423,7 +442,7 @@ func TestAReportWaitsForWhatRuns(t *testing.T) {
 	if r, err := n.Promises().Promise(t.Context(), h.auth, p, h.grants); err != nil || r.Outcome != promise.Accepted {
 		t.Fatal(r, err)
 	}
-	if _, err := n.SealReport(t.Context(), p); !errors.Is(err, ErrReportEarly) {
+	if _, err := n.sealReport(t.Context(), p); !errors.Is(err, ErrReportEarly) {
 		t.Fatal(err)
 	}
 	for _, r := range rights {
@@ -431,11 +450,11 @@ func TestAReportWaitsForWhatRuns(t *testing.T) {
 	}
 	short, end := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer end()
-	if _, err := n.SealReport(short, p); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := n.sealReport(short, p); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("beside work that runs: %v", err)
 	}
 	done()
-	if _, err := n.SealReport(t.Context(), p); err != nil {
+	if _, err := n.sealReport(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
 }

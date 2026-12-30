@@ -40,6 +40,9 @@ type reportDisk struct {
 // by then than the plan counted.
 const reportMargin = 32 << 20
 
+// mostWork is how many bytes of frames of work this node reads for a report.
+func (r *nodeReport) mostWork() int64 { return cmp.Or(r.most, record.MaxReportWork+reportMargin) }
+
 // errReportRoom: the reports on this disk are more than this node takes into its memory. That is not its work, and no
 // other limit counts them.
 var errReportRoom = fmt.Errorf("%w: more than %d MiB of reports and their seals", survey.ErrTooLarge, maxSealed>>20)
@@ -64,7 +67,7 @@ func (r *nodeReport) read(ctx context.Context) (*reportDisk, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReportDisk, err)
 	}
-	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: cmp.Or(r.most, maxHistory+reportMargin), room: cmp.Or(r.mostReports, 3*r.most, maxSealed)}
+	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: r.mostWork(), room: cmp.Or(r.mostReports, 3*r.most, maxSealed)}
 	if err := r.readTorn(ctx, d, out); err != nil {
 		return nil, err
 	}
@@ -152,7 +155,7 @@ func (r *nodeReport) framesOf(ctx context.Context, s planStream, out *reportDisk
 	_, err = s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		if !segment.RecoveryKind(ref.Kind) { // a report must not keep its own repeat away, nor another one that is kept
 			if out.left -= int64(len(raw)); out.left < 0 {
-				return false, fmt.Errorf("%w: more than %d bytes of work", survey.ErrTooLarge, cmp.Or(r.most, maxHistory+reportMargin))
+				return false, fmt.Errorf("%w: more than %d bytes of work", survey.ErrTooLarge, r.mostWork())
 			}
 			j.Frames = append(j.Frames, raw)
 			return true, nil

@@ -29,7 +29,7 @@ const (
 	sealSuffix    = ".seal"
 	// maxSealed is the most that the seals of one attempt have together: each launch of the node makes one at most. It is
 	// also the most that one look keeps in memory of reports and seals.
-	maxSealed = maxHistory
+	maxSealed = record.MaxReportWhole
 	// maxReport is the most that one report has: a node keeps its own twice, as the seal and in its journal, and that of
 	// the other node.
 	maxReport = maxSealed / 3
@@ -142,16 +142,26 @@ func checkSeal(attempt, launch record.UUID, frames [][]byte) (p record.Transitio
 }
 
 // ReadReportSeal gives the frames of one file below ReportSealDirectory, for a reader without the authority. ok is false for a temporary
-// file: it was never a seal, and nothing was written behind it.
+// file: it was never a seal, and nothing was written behind it. It is false too for what this node keeps of the other one's
+// checkpoint, which is no frame.
 func ReadReportSeal(attempt, file string, raw []byte) (frames [][]byte, ok bool, err error) {
-	name, ok := strings.CutSuffix(file, sealSuffix)
-	if !ok && strings.HasSuffix(file, ".tmp") {
-		name = strings.TrimSuffix(file, ".tmp")
+	name, kind := file, ""
+	for _, suffix := range []string{sealSuffix, saidSuffix, saidSuffix + ".tmp", ".tmp"} {
+		if of, ok := strings.CutSuffix(file, suffix); ok {
+			name, kind = of, suffix
+			break
+		}
 	}
 	a, err := fsapi.ParseUUID(attempt)
 	l, bad := fsapi.ParseUUID(name)
-	if err = errors.Join(err, bad); err != nil || !ok {
+	switch err = errors.Join(err, bad); {
+	case err != nil:
 		return nil, false, err
+	case kind == saidSuffix:
+		_, err = checkSaid(a, raw)
+		return nil, false, err
+	case kind != sealSuffix:
+		return nil, false, nil
 	}
 	if frames, err = splitSeal(raw); err == nil {
 		_, err = checkSeal(a, l, frames)

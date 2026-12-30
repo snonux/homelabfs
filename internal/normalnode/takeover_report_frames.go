@@ -25,7 +25,7 @@ var (
 // ingester puts a frame into the copy of its stream (receiver.Receiver.Ingest).
 type ingester func(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error)
 
-// holdings are the ends of the copies here, and what the closure checkpoint covers.
+// holdings are the ends of the copies here, what the closure checkpoint covers, and how much there is of each journal.
 func (r *nodeReport) holdings(ctx context.Context) (h record.ReportHoldings, err error) {
 	if err := r.lookForSources(ctx, &h); err != nil {
 		return h, err
@@ -46,7 +46,7 @@ func (r *nodeReport) holdings(ctx context.Context) (h record.ReportHoldings, err
 }
 
 // lookForSources reads the disk again and notes each journal and copy that can be read whole. One that cannot is an
-// error: whoever compares would take it for one that this node lacks. h, if there is one, gets the checkpoint.
+// error: whoever compares would take it for one that this node lacks. h, if there is one, gets the checkpoint and the sizes.
 func (r *nodeReport) lookForSources(ctx context.Context, h *record.ReportHoldings) error {
 	d := r.look(ctx)
 	if err := errors.Join(d.hangs, d.unknown, d.checkpointErr); err != nil || d.busy {
@@ -64,8 +64,11 @@ func (r *nodeReport) lookForSources(ctx context.Context, h *record.ReportHolding
 		}
 		m.sources[s.stream] = s.src
 	}
-	if h != nil && d.checkpoint != nil {
-		h.Selected, h.Checkpoint = d.checkpoint.slot, d.checkpoint.sources
+	if h != nil {
+		h.Work, h.Most = d.works(), uint64(r.mostWork())
+		if d.checkpoint != nil {
+			h.Selected, h.Checkpoint = d.checkpoint.slot, d.checkpoint.sources
+		}
 	}
 	return nil
 }
@@ -99,7 +102,7 @@ func (r *nodeReport) readFrames(ctx context.Context, stream record.OriginStream,
 		if after == nil && len(out) == 0 && ref.Sequence > 1 {
 			return nil, errFirstReleased
 		}
-		out, size = append(out, raw), size+len(raw)
+		out, size = append(out, raw), size+4+len(raw) // each goes with its length before it
 	}
 	return out, nil
 }
@@ -163,7 +166,7 @@ func (r *nodeReport) openCopies(ctx context.Context) (ingester, error) {
 		Covered: func(ctx context.Context, s record.OriginStream) (*record.NormalRef, error) {
 			return coveredBy(ctx, r.journals.backend, r.authority, s)
 		},
-		Readback: &r.journals.installed, Permitted: func() bool { return false }})
+		Readback: &r.journals.installed, Room: r.room, Permitted: func() bool { return false }})
 	if err != nil {
 		return nil, err
 	}

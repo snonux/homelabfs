@@ -27,6 +27,7 @@ type pairOf struct {
 	nodes   map[record.UUID]*nodeReport
 	promise record.TransitionPromise
 	sent    int
+	says    [2]record.ReportSaid // of the checkpoints of the two nodes, from S2
 	// before may change or lose an ask, and after an answer. Nil changes nothing.
 	before func(*record.ReportAsk) error
 	after  func(record.ReportAsk, *record.ReportPart) error
@@ -89,6 +90,17 @@ func (p *pairOf) travels(m record.NormalControl) record.NormalControl {
 
 func (p *pairOf) self(n *reported) record.Launch { return p.nodes[n.starts[0].Node].self }
 
+// agrees is S5: both nodes make the survey of their disks, and the controller holds the two against each other.
+func (p *pairOf) agrees(b, c *reported) (record.Hash, error) {
+	return p.courier().Agree(p.t.Context(), [2]record.Launch{p.self(b), p.self(c)}, p.says)
+}
+
+// made is the survey that the disk of a node makes now, before anybody agreed on it.
+func made(ctx context.Context, r *nodeReport) ([]survey.Disk, []survey.Report, error) {
+	b, err := r.both(ctx, func(record.Launch) (record.ReportSaid, error) { return record.ReportSaid{}, nil })
+	return b.disks, b.reports, err
+}
+
 // exchange is S1 at both nodes and S2 at both.
 func (p *pairOf) exchange(b, c *reported) (sets [2]survey.Set, err error) {
 	way := p.courier()
@@ -100,7 +112,7 @@ func (p *pairOf) exchange(b, c *reported) (sets [2]survey.Set, err error) {
 	for i, n := range []*reported{b, c} {
 		other := []*reported{b, c}[1-i]
 		if _, err = way.Keep(p.t.Context(), sets[1-i], p.self(n)); err == nil {
-			err = way.Bring(p.t.Context(), sets[1-i], p.self(other), p.self(n))
+			p.says[1-i], err = way.Bring(p.t.Context(), sets[1-i], p.self(other), p.self(n))
 		}
 		if err != nil {
 			return sets, err
@@ -390,7 +402,7 @@ func TestAReportAtItsLimit(t *testing.T) {
 	for _, more := range []int{0, 1} {
 		nodes, _ := servedClosure(t, 47)
 		b, c := nodes[roleB], nodes[roleC]
-		for len(b.starts) < maxKeptFrames-1+more { // and the launch that reports
+		for len(b.starts) < record.MaxReportStarts-1+more { // and the launch that reports
 			b.starts = append(b.starts, record.Launch{Node: b.starts[0].Node, Incarnation: sim.UUID(9, string(rune(len(b.starts))))})
 		}
 		p := pairOfNodes(t, b, c)
@@ -399,10 +411,10 @@ func TestAReportAtItsLimit(t *testing.T) {
 		before := len(c.frames())
 		sets, err := p.exchange(b, c)
 		if more == 0 {
-			if err != nil || len(sets[0].Records) != maxKeptFrames || asks[record.ReportSeal] < 4 || asks[record.ReportKeep] < 4 {
+			if err != nil || len(sets[0].Records) != record.MaxReportStarts || asks[record.ReportSeal] < 4 || asks[record.ReportKeep] < 4 {
 				t.Fatalf("%d records in %v asks: %v", len(sets[0].Records), asks, err)
 			}
-			if n := len(c.frames()) - before - len(sets[1].Records); n != maxKeptFrames {
+			if n := len(c.frames()) - before - len(sets[1].Records); n != record.MaxReportStarts {
 				t.Fatalf("%d frames are kept", n)
 			}
 			continue

@@ -53,6 +53,7 @@ type Survey struct {
 type surveyed struct {
 	sets map[record.UUID]survey.Set
 	kept map[record.UUID][]record.NormalRef // where a node keeps the report of the other one
+	says map[record.UUID]record.ReportSaid  // of the checkpoint of a node, once the other one has all its frames
 }
 
 // surveyor is the action of S1 to S5.
@@ -177,6 +178,7 @@ func asks(node record.UUID, launch record.Launch, err error) error {
 func (s *surveyed) forget(node record.UUID) {
 	delete(s.sets, node)
 	clear(s.kept)
+	clear(s.says)
 }
 
 // courier is the way to the nodes under the promise of the attempt.
@@ -221,7 +223,7 @@ func (a *Attempt) setOf(ctx context.Context, node record.UUID) (s survey.Set, er
 		return s, person("other-launch:"+node.String(), fmt.Errorf("the report is of launch %s", s.Reporter().Incarnation))
 	case s.Unknown():
 		return s, person("report-unknown:"+node.String(), errors.New("the disk of this node has a mark: it can have lost a write that somebody was told of, and only a person can decide"))
-	case len(s.Refs)*record.NormalRefSize > record.MaxReportPart:
+	case len(s.Refs) > record.MaxReportStarts:
 		return s, person("report-too-large:"+it.Incarnation.String(), fmt.Errorf("it has %d frames", len(s.Refs)))
 	}
 	if a.survey.sets == nil {
@@ -260,7 +262,7 @@ func (a *Attempt) keptAt(ctx context.Context, node record.UUID) ([]transition.Ev
 	if _, err := a.setOf(ctx, node); err != nil { // a node keeps no report before its own
 		return nil, err
 	}
-	s, err := a.setOf(ctx, other.Node)
+	s, err := a.whole(ctx, other.Node)
 	if err != nil {
 		return nil, err
 	}
@@ -272,14 +274,41 @@ func (a *Attempt) keptAt(ctx context.Context, node record.UUID) ([]transition.Ev
 	if err != nil {
 		return nil, err
 	}
-	if err := way.Bring(ctx, s, other, it); err != nil {
+	said, err := way.Bring(ctx, s, other, it)
+	if err != nil {
 		return nil, err
 	}
 	if a.survey.kept == nil {
-		a.survey.kept = map[record.UUID][]record.NormalRef{}
+		a.survey.kept, a.survey.says = map[record.UUID][]record.NormalRef{}, map[record.UUID]record.ReportSaid{}
 	}
-	a.survey.kept[node] = refs
+	a.survey.kept[node], a.survey.says[other.Node] = refs, said
+	a.survey.lighten(other.Node)
 	return frameEvidence(refs)
+}
+
+// lighten lets the frames of a report go once the other node keeps it too. A report can be large, and this process is a node
+// of the pair itself.
+func (s *surveyed) lighten(node record.UUID) {
+	set := s.sets[node]
+	set.Frames = nil
+	s.sets[node] = set
+}
+
+// whole is setOf with the frames, which are asked for again if they were let go.
+func (a *Attempt) whole(ctx context.Context, node record.UUID) (survey.Set, error) {
+	had, err := a.setOf(ctx, node)
+	if err != nil || len(had.Frames) > 0 {
+		return had, err
+	}
+	delete(a.survey.sets, node)
+	s, err := a.setOf(ctx, node)
+	if err == nil && !slices.Equal(s.Refs, had.Refs) {
+		err = person("report-invalid:"+node.String(), errors.New("it gives another report than before"))
+	}
+	if err != nil {
+		a.survey.sets[node] = had
+	}
+	return s, err
 }
 
 // excluded is S3: each launch of which the reports speak is closed by C4, beside those that C4 knew. The evidence is
@@ -370,8 +399,9 @@ func (a *Attempt) equivalents(ctx context.Context) error {
 	return nil
 }
 
-// surveyCloses is S5: S4 again, and both reports are where S2 put them. The evidence is the last frame of each report,
-// which ends it.
+// surveyCloses is S5: S4 again, both reports are where S2 put them, and both disks make the same survey. The evidence is the
+// last frame of each report, which ends it, and the digest of the survey, which stands once for both nodes. T11 hands
+// that to each of them, and neither uses another survey.
 func (a *Attempt) surveyCloses(ctx context.Context) ([]transition.Evidence, error) {
 	if err := a.equivalents(ctx); err != nil {
 		return nil, err
@@ -387,5 +417,15 @@ func (a *Attempt) surveyCloses(ctx context.Context) ([]transition.Evidence, erro
 		}
 		ends = append(ends, s.Refs[len(s.Refs)-1])
 	}
-	return frameEvidence(ends)
+	pair := a.seen.pair
+	way, _, err := a.courier()
+	if err != nil {
+		return nil, err
+	}
+	digest, err := way.Agree(ctx, pair, [2]record.ReportSaid{a.survey.says[pair[0].Node], a.survey.says[pair[1].Node]})
+	if err != nil {
+		return nil, err
+	}
+	ev, err := frameEvidence(ends)
+	return append(ev, transition.Evidence{Class: transition.ClassAcknowledge, Digest: digest, Locator: slices.Concat(pair[0].Node[:], pair[0].Incarnation[:])}), err
 }

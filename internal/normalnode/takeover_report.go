@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 var (
@@ -53,21 +54,10 @@ type nodeReport struct {
 	now       func() time.Time
 	remembers *reportMemory
 	copies    func(context.Context) (ingester, error) // what puts the frames of others into the copies here
-	most      int64                                   // bytes of work that it reads, zero is maxHistory and the margin
+	room      func(int, receiver.CopyFrame) bool      // for one more frame in a copy that openCopies opened; nil is always
+	most      int64                                   // bytes of work that it reads, zero is record.MaxReportWork and the margin
 	// mostReports are the bytes of reports and seals that it keeps in memory, zero is three times most, or maxSealed.
 	mostReports int64
-}
-
-// SealReport is step S1 for the attempt of p at this node. A repeat gives the same report and writes nothing, also in
-// a later launch. A report whose state is UNKNOWN is one too: the disk has a mark, and a person decides. An error is
-// no report; the caller may ask again.
-func (n *Node) SealReport(ctx context.Context, p record.TransitionPromise) (SealedReport, error) {
-	r, done, err := n.reportFor(ctx, p)
-	if err != nil {
-		return SealedReport{}, err
-	}
-	defer done()
-	return r.seal(ctx)
 }
 
 // reportFor holds the preconditions of a report against this node, and keeps every other one away until done.
@@ -117,6 +107,9 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	for _, s := range starts {
 		r.lifetimes = append(r.lifetimes, record.Launch{Node: id.Node, Incarnation: s})
 	}
+	if len(starts) > record.MaxReportStarts {
+		return nil, fmt.Errorf("%w: this node was started %d times, and a report has room for %d", survey.ErrTooLarge, len(starts), record.MaxReportStarts)
+	}
 	if !slices.Contains(r.lifetimes, self) {
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
 	}
@@ -124,9 +117,14 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before
 	// it could do (survey.LostSequencer).
 	r.lostRAM = !served || len(r.lifetimes) > 1 && self != a.OwnerPartner
-	r.copies = r.openCopies
-	if served { // its catch-up has the copies open, or will have
-		r.copies = func(context.Context) (ingester, error) { return c.ingest, nil }
+	r.copies = func(ctx context.Context) (ingester, error) {
+		if _, still := c.still(); still { // also at a node that served, if no round of its catch-up has them open: none begins any more
+			return r.openCopies(ctx)
+		}
+		return c.ingest, nil
+	}
+	r.room = func(size int, frame receiver.CopyFrame) bool {
+		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 	}
 	if !r.lostRAM {
 		_, ram, err := n.ledgerFor(a, self).Preserve(ctx)
@@ -190,7 +188,8 @@ func (n *Node) hasEnded(ctx context.Context, a record.NormalAuthority, hash reco
 	return true, nil
 }
 
-// seal gives the report that is on the disk, or makes it. The seal is durable before the first frame is written.
+// seal is S1: it gives the report that is on the disk, or makes it. A repeat writes nothing, also in a later launch. A
+// report whose state is UNKNOWN is one too: the disk has a mark, and a person decides. The seal is durable before the first frame is written.
 func (r *nodeReport) seal(ctx context.Context) (SealedReport, error) {
 	d, out, err := r.standing(ctx)
 	switch {

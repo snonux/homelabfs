@@ -1,39 +1,142 @@
 package normalnode
 
-// What the next authority is chosen from, at one node of the pair (task ad5, T8b; docs/spec/Takeover/19-the-successor.md,
-// "The survey"). A library: nothing calls it before the selection is built.
+// What the next authority is chosen from, at one node of the pair (S5, task ad5, T8b;
+// docs/spec/Takeover/19-the-successor.md, "The survey"). Each node makes the survey of both from its own disk, and tells
+// the controller the digest of it. A library beyond that: nothing uses the survey before the selection is built (T11).
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone. Behind
-// S2 the other node gets the same ones. said is what that node's holdings say beside its journals.
-func (n *Node) SurveyedPair(ctx context.Context, p record.TransitionPromise, said survey.Said) ([]survey.Disk, []survey.Report, error) {
+var (
+	// ErrOtherSurvey: since S5 a journal here got a frame or lost one, or something beside the journals changed. The other
+	// node would choose from something else.
+	ErrOtherSurvey = errors.New("normalnode: this disk does not make the survey any more that both nodes had at S5")
+	errSaidDamaged = errors.New("normalnode: what this node keeps of the other one's checkpoint is damaged")
+)
+
+// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone, and
+// only if they are what S5 found at both nodes. agreed is the digest in the evidence of S5. It asks no door who wants
+// it: T11 calls it behind one.
+func (n *Node) SurveyedPair(ctx context.Context, p record.TransitionPromise, agreed record.Hash) ([]survey.Disk, []survey.Report, error) {
 	r, done, err := n.reportFor(ctx, p)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer done()
-	return r.pair(ctx, said)
+	return r.pair(ctx, agreed)
 }
 
-func (r *nodeReport) pair(ctx context.Context, said survey.Said) ([]survey.Disk, []survey.Report, error) {
-	d, own, err := r.standing(ctx)
+func (r *nodeReport) pair(ctx context.Context, agreed record.Hash) ([]survey.Disk, []survey.Report, error) {
+	b, err := r.both(ctx, func(other record.Launch) (record.ReportSaid, error) { return r.seals.said(ctx, other.Incarnation) })
+	if err == nil && b.digest != agreed {
+		err = fmt.Errorf("%w: it is %x, and it was %x", ErrOtherSurvey, b.digest[:8], agreed[:8])
+	}
 	if err != nil {
 		return nil, nil, err
+	}
+	return b.disks, b.reports, nil
+}
+
+// surveyOf is S5 at this node: the digest of the survey that its disk makes. said is what the checkpoint of the other
+// node says. That is kept before anybody hears of the digest, as a later launch has to come to the same one.
+func (r *nodeReport) surveyOf(ctx context.Context, said record.ReportSaid) (none record.Hash, err error) {
+	b, err := r.both(ctx, func(record.Launch) (record.ReportSaid, error) { return said, nil })
+	if err == nil {
+		err = r.seals.keepSaid(ctx, b.other.Incarnation, said)
+	}
+	if err != nil {
+		return none, err
+	}
+	return b.digest, nil
+}
+
+// bothDisks is the survey of the two nodes. other is the launch whose report this node keeps.
+type bothDisks struct {
+	disks   []survey.Disk
+	reports []survey.Report
+	digest  record.Hash
+	other   record.Launch
+}
+
+func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (record.ReportSaid, error)) (out bothDisks, err error) {
+	d, own, err := r.standing(ctx)
+	if err != nil {
+		return out, err
 	}
 	other, err := r.keptSet(d.disk)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
-	return survey.Pair(r.authority, d.disk, own.Set, other, said)
+	out.other = other.Reporter()
+	says, err := said(out.other)
+	if err != nil {
+		return out, err
+	}
+	if out.disks, out.reports, err = survey.Pair(r.authority, d.disk, own.Set, other, survey.SaidOf(says)); err != nil {
+		return out, err
+	}
+	out.digest, err = survey.Digest(r.authority, out.disks, own.Set, other)
+	return out, err
+}
+
+// saidSuffix is of the file beside the seals of an attempt that keeps what the checkpoint of the other node says. No
+// report has that, as it is in no journal.
+const saidSuffix = ".said"
+
+// keepSaid makes said durable. There is one word for each attempt: no node installs a checkpoint once it has stopped.
+func (s reportSeals) keepSaid(ctx context.Context, of record.UUID, said record.ReportSaid) error {
+	said.Look = s.attempt // in the file it names whose it is
+	raw, err := record.EncodeReportSaid(said)
+	if err != nil {
+		return err
+	}
+	name := s.dir() + "/" + of.String()
+	switch had, err := s.read(ctx, name+saidSuffix, maxFrameBatch); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case !bytes.Equal(had, raw):
+		return fmt.Errorf("%w: launch %s says something else of its checkpoint than before", ErrOtherReport, of)
+	default:
+		return s.durable(ctx) // the sync behind the rename can have failed
+	}
+	if err := s.durable(ctx); err != nil {
+		return err
+	}
+	return vfs.PublishFile(ctx, s.root, name+saidSuffix+".tmp", name+saidSuffix, raw, nil)
+}
+
+func (s reportSeals) said(ctx context.Context, of record.UUID) (out record.ReportSaid, err error) {
+	raw, err := s.read(ctx, s.dir()+"/"+of.String()+saidSuffix, maxFrameBatch)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, fmt.Errorf("%w: it was not asked for its survey (S5)", ErrReportEarly)
+	}
+	if err != nil {
+		return out, err
+	}
+	return checkSaid(s.attempt, raw)
+}
+
+func checkSaid(attempt record.UUID, raw []byte) (record.ReportSaid, error) {
+	out, err := record.DecodeReportSaid(raw)
+	if err == nil && out.Look != attempt {
+		err = errors.New("it is of another attempt")
+	}
+	if err != nil {
+		return out, fmt.Errorf("%w: %w", errSaidDamaged, err)
+	}
+	return out, nil
 }
 
 // keptSet is the report of the other node, out of the frames in which this one keeps it. ReadSet finds a part of one,

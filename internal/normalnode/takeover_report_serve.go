@@ -19,11 +19,10 @@ import (
 )
 
 const (
-	// frameBatch is how much of frames goes at once. A batch has one frame at least, and maxFrameBatch with it.
+	// frameBatch is how much of frames goes at once, with their lengths. The last one of a batch may go over it, so a batch has
+	// one at least, and maxFrameBatch at most.
 	frameBatch    = 4 << 20
 	maxFrameBatch = frameBatch + record.MaxFrame + 4
-	// maxKeptFrames is the most frames that one report can have, so that where they are kept fits one part.
-	maxKeptFrames = record.MaxReportPart / record.NormalRefSize
 )
 
 // errOtherLaunch: the pair of the attempt has a launch of this node that is over.
@@ -77,7 +76,7 @@ func (n *Node) promiseOf(q participant.ReportRequest) (none record.TransitionPro
 }
 
 // whole is something that goes in parts: pieces with their lengths before them. They are not put together, as a
-// report can take 256 MiB.
+// report can take 64 MiB.
 type whole struct {
 	key    string
 	pieces [][]byte
@@ -203,8 +202,8 @@ func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.Repor
 	if in.left != nil {
 		return in.left.part(0)
 	}
-	if q.What == record.ReportStore && q.Total > maxFrameBatch {
-		return reportFailure(fmt.Errorf("%w: %d bytes of frames at once", survey.ErrTooLarge, q.Total))
+	if q.What != record.ReportKeep && q.Total > maxFrameBatch {
+		return reportFailure(fmt.Errorf("%w: %d bytes at once", survey.ErrTooLarge, q.Total))
 	}
 	if q.Offset == uint64(len(in.have)) {
 		in.have = append(in.have, q.Bytes...)
@@ -226,6 +225,14 @@ func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.Repor
 }
 
 func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (left []byte, err error) {
+	if q.What == record.ReportSurvey {
+		said, err := record.DecodeReportSaid(raw)
+		if err != nil {
+			return nil, fmt.Errorf("what came of the other checkpoint cannot be read: %w", err)
+		}
+		digest, err := r.surveyOf(ctx, said)
+		return digest[:], err
+	}
 	frames, err := splitSeal(raw)
 	if err != nil {
 		return nil, errors.New("what came are no frames")
@@ -233,7 +240,7 @@ func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (
 	if q.What == record.ReportStore {
 		return nil, r.storeFrames(ctx, *q.Stream, frames)
 	}
-	if len(frames) > maxKeptFrames {
+	if len(frames) > record.MaxReportStarts {
 		return nil, fmt.Errorf("%w: it has %d frames", survey.ErrTooLarge, len(frames))
 	}
 	got, err := r.forward(ctx, frames)
@@ -257,7 +264,7 @@ func reportFailure(err error) record.ReportPart {
 		out.State = record.ReportTooLarge
 		return out
 	}
-	for _, person := range []error{errSealDamaged, ErrTwoReports, ErrOtherReport, ErrNoOwnJournal, errCopyConflict, survey.ErrBroken, survey.ErrSet} {
+	for _, person := range []error{errSealDamaged, ErrTwoReports, ErrOtherReport, ErrNoOwnJournal, ErrOtherSurvey, errCopyConflict, errSaidDamaged, survey.ErrPair, survey.ErrBroken, survey.ErrSet} {
 		if errors.Is(err, person) {
 			out.State = record.ReportPerson
 		}

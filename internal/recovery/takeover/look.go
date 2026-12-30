@@ -48,6 +48,8 @@ type Facts struct {
 	// Launches are those under the authority that its logs, its answers and its sessions know, of any node. C4 needs a
 	// close of each.
 	Launches []record.Launch
+	// Work is how much it has of each journal, its own ones and its copies.
+	Work []record.JournalWork
 }
 
 // seen is what a look without a line found.
@@ -104,6 +106,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		c.tells(hash, there.Launches)
 	}
 	l.launches(&s, here, there)
+	l.together(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		l.node(cmd, f)
@@ -175,6 +178,15 @@ func (l *lines) launches(s *seen, here, there Facts) {
 		l.add(BlockOwnLaunch, over, "this node runs as launch %s, but the authority names %s as B", here.By.Incarnation, b.Incarnation)
 	default:
 		l.add(BlockOtherLaunch, over, "node %s runs as launch %s, but the authority names %s as B", there.By.Node, there.By.Incarnation, b.Incarnation)
+	}
+}
+
+// together: S2 brings each node what the other has, and then each has to report all of it. Of one node alone its own blocks
+// say it.
+func (l *lines) together(here, there Facts) {
+	if n := together(here.Work, there.Work); n > record.MaxReportWork {
+		l.add(BlockReport, "none: one takeover takes no more, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files",
+			"the two nodes together have %d MiB of frames, and a report behind C1 reads %d: then the volume would stay closed", n>>20, record.MaxReportWork>>20)
 	}
 }
 

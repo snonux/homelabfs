@@ -154,7 +154,7 @@ func TestReviewCuresAForgottenPromise(t *testing.T) {
 		u.must(os.CopyFS(before, os.DirFS(u.cfg.ControlDir)))
 		p := u.promiseBody(u.promise(5))
 		u.promises(p)
-		if _, err := u.n.SealReport(t.Context(), p); err != nil {
+		if _, err := u.n.sealReport(t.Context(), p); err != nil {
 			t.Fatal(err)
 		}
 		u.must(u.n.Close())

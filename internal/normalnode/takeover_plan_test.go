@@ -194,7 +194,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"3585 slots", func(f *planFacts) { f.disk.slot = 4 + 3585 }, []string{BlockSlots}}, // up to C1 there can be more
 		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},
 		{"4097 slots from the first on", func(f *planFacts) { f.disk.slot, f.disk.checkpoint = 4097, nil }, []string{BlockSlots, BlockNamelessEnd}},
-		{"more frames than a report reads", func(f *planFacts) { f.disk.work = maxHistory + 1 }, []string{BlockReport}},
+		{"more frames than a report reads", func(f *planFacts) { f.disk.work = record.MaxReportWork + 1 }, []string{BlockReport}},
 		{"more journals than a report lists", func(f *planFacts) {
 			f.disk.self, f.disk.streams[1].stream.Journal = f.self.Node, planID(50)
 			for range maxReportJournals {
@@ -239,7 +239,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		t.Fatalf("no checkpoint yet, and the authority says the setting: %+v", b)
 	}
 	f = planGood(t)
-	f.disk.slot, f.disk.work = 4+3584, maxHistory
+	f.disk.slot, f.disk.work = 4+3584, record.MaxReportWork
 	if b := f.blocks(); len(b) != 0 {
 		t.Fatalf("3584 slots: %+v", b)
 	}

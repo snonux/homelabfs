@@ -39,10 +39,10 @@ func lostA(a survey.Attempt, reports []survey.Report) (selection.Input, error) {
 	return survey.InputOf(a, reports)
 }
 
-// view is what node r builds from its own disk.
-func (w *lastWorld) view(r *nodeReport, promise record.TransitionPromise) (*nextview.View, nextview.Input) {
+// view is what node r builds from its own disk, which has to be what both had at S5.
+func (w *lastWorld) view(r *nodeReport, promise record.TransitionPromise, agreed record.Hash) (*nextview.View, nextview.Input) {
 	w.t.Helper()
-	disks, reports, err := r.pair(w.t.Context(), survey.Said{})
+	disks, reports, err := r.pair(w.t.Context(), agreed)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -103,10 +103,14 @@ func TestTheSuccessorWithoutTheDiskOfA(t *testing.T) {
 		if _, err := p.exchange(b, c); err != nil {
 			t.Fatal(err)
 		}
+		agreed, err := p.agrees(b, c)
+		if err != nil {
+			t.Fatal(err)
+		}
 		b.crash()
 		c.crash()
-		atB, in := w.view(p.nodes[b.starts[0].Node], p.promise)
-		atC, _ := w.view(c.launchAgain(), p.promise)
+		atB, in := w.view(p.nodes[b.starts[0].Node], p.promise, agreed)
+		atC, _ := w.view(c.launchAgain(), p.promise, agreed)
 		for _, slot := range selection.Select(in.Survey).Cut {
 			if slot.Basis == selection.BasisClosedAbsence {
 				open++
@@ -146,7 +150,7 @@ func TestNoPairBeforeS2(t *testing.T) {
 	b, c := nodes[roleB], nodes[roleC]
 	p := pairOfNodes(t, b, c)
 	atB := p.nodes[b.starts[0].Node]
-	if _, _, err := atB.pair(t.Context(), survey.Said{}); !errors.Is(err, ErrReportEarly) {
+	if _, _, err := made(t.Context(), atB); !errors.Is(err, ErrReportEarly) {
 		t.Fatalf("before S1: %v", err)
 	}
 	way := p.courier()
@@ -157,21 +161,24 @@ func TestNoPairBeforeS2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := atB.pair(t.Context(), survey.Said{}); !errors.Is(err, ErrReportEarly) {
+	if _, _, err := made(t.Context(), atB); !errors.Is(err, ErrReportEarly) {
 		t.Fatalf("before S2: %v", err)
 	}
 	if _, err := way.Keep(t.Context(), ofC, p.self(b)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := atB.pair(t.Context(), survey.Said{}); !errors.Is(err, survey.ErrPair) {
+	if _, _, err := made(t.Context(), atB); !errors.Is(err, survey.ErrPair) {
 		t.Fatalf("with the report and without the frames: %v", err)
 	}
-	if err := way.Bring(t.Context(), ofC, p.self(c), p.self(b)); err != nil {
+	if _, err := way.Bring(t.Context(), ofC, p.self(c), p.self(b)); err != nil {
 		t.Fatal(err)
 	}
-	disks, _, err := atB.pair(t.Context(), survey.Said{})
+	disks, _, err := made(t.Context(), atB)
 	if err != nil || len(disks) != 2 {
 		t.Fatal(len(disks), err)
+	}
+	if _, _, err := atB.pair(t.Context(), record.Hash{1}); !errors.Is(err, ErrReportEarly) {
+		t.Fatalf("before S5: %v", err)
 	}
 }
 
@@ -194,6 +201,9 @@ func TestThePairAfterACut(t *testing.T) {
 			})
 			_, first := p.exchange(pair[0], pair[1])
 			if first == nil {
+				_, first = p.agrees(pair[0], pair[1])
+			}
+			if first == nil {
 				if at < 6 {
 					t.Fatalf("only %d syncs", at-1)
 				}
@@ -204,11 +214,15 @@ func TestThePairAfterACut(t *testing.T) {
 			if _, err := next.exchange(pair[0], pair[1]); err != nil {
 				t.Fatalf("node %d, sync %d (%v), and then: %v", victim, at, first, err)
 			}
+			agreed, err := next.agrees(pair[0], pair[1])
+			if err != nil {
+				t.Fatalf("node %d, sync %d (%v), and then S5: %v", victim, at, first, err)
+			}
 			var disks [2][]survey.Disk
 			for i, n := range pair {
 				n.crash()
 				var err error
-				if disks[i], _, err = n.launch(nil).pair(t.Context(), survey.Said{}); err != nil {
+				if disks[i], _, err = n.launch(nil).pair(t.Context(), agreed); err != nil {
 					t.Fatalf("node %d, sync %d: %v", victim, at, err)
 				}
 			}

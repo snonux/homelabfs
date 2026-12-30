@@ -31,17 +31,8 @@ type Forwarded struct {
 	Lacks []record.NormalRef
 }
 
-// ForwardReport is step S2 for one whole report under p, given as its frames. This node's own report comes first
-// (SealReport): what a node wrote before it is in that. A repeat writes nothing, also in a later launch.
-func (n *Node) ForwardReport(ctx context.Context, p record.TransitionPromise, frames [][]byte) (Forwarded, error) {
-	r, done, err := n.reportFor(ctx, p)
-	if err != nil {
-		return Forwarded{}, err
-	}
-	defer done()
-	return r.forward(ctx, frames)
-}
-
+// forward is step S2 for one whole report, given as its frames. This node's own report comes first (seal): what a node
+// wrote before it is in that. A repeat writes nothing, also in a later launch.
 func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, error) {
 	s, err := survey.ReadSet(r.authority, r.promise, frames)
 	if err != nil {

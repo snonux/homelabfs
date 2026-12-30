@@ -10,17 +10,24 @@ import "unicode"
 // The limits of the two bodies.
 const (
 	MaxReportPart  = 512 << 10 // Bytes of one message
-	MaxReportWhole = 256 << 20 // all parts of one thing: what a node keeps as one report
+	MaxReportWhole = 64 << 20  // all parts of one thing: a report, or a batch of frames
 	MaxReportText  = 128       // ReportPart.Detail
+	// MaxReportStarts is the most frames of one report, which has one for each start of its node: where they are kept has to
+	// fit one part.
+	MaxReportStarts = MaxReportPart / NormalRefSize
+	// MaxReportWork is the most frames of work, in bytes, that the disk of a node may have when a takeover begins, with what S2
+	// brings from the other one.
+	MaxReportWork = 256 << 20
 )
 
-// What a ReportAsk wants. ReportKeep and ReportStore bring bytes to the node, the others get some.
+// What a ReportAsk wants. ReportKeep, ReportStore and ReportSurvey bring bytes to the node, the others get some.
 const (
-	ReportSeal  uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
-	ReportKeep                   // S2: keep this report of another node; the answer has where it is kept
-	ReportHolds                  // what the node has of the journals of others
-	ReportRead                   // the frames of Stream behind After, through sequence Through
-	ReportStore                  // put these frames of Stream into the copy
+	ReportSeal   uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
+	ReportKeep                    // S2: keep this report of another node; the answer has where it is kept
+	ReportHolds                   // what the node has of the journals of others
+	ReportRead                    // the frames of Stream behind After, through sequence Through
+	ReportStore                   // put these frames of Stream into the copy
+	ReportSurvey                  // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
 )
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
@@ -31,7 +38,7 @@ type ReportAsk struct {
 	Attempt UUID
 	Promise Hash
 	To      Launch
-	What    uint8 `wire:"enum=1:5"`
+	What    uint8 `wire:"enum=1:6"`
 	Stream  *OriginStream
 	After   *NormalRef
 	Through uint64
@@ -42,7 +49,9 @@ type ReportAsk struct {
 }
 
 // Gives reports whether the ask brings bytes to the node.
-func (a ReportAsk) Gives() bool { return a.What == ReportKeep || a.What == ReportStore }
+func (a ReportAsk) Gives() bool {
+	return a.What == ReportKeep || a.What == ReportStore || a.What == ReportSurvey
+}
 
 // ReportPart is kind 55, node to controller. By is the launch that answers.
 type ReportPart struct {

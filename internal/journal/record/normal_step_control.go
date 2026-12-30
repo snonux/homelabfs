@@ -244,7 +244,7 @@ func stepControlKind(payload any) uint16 {
 func inStepField(t reflect.Type, field string, err error) error {
 	switch t {
 	case reflect.TypeFor[StepAsk](), reflect.TypeFor[StepClose](), reflect.TypeFor[StepAnswer](), reflect.TypeFor[StepRefusal](),
-		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock](), reflect.TypeFor[ReportAsk](), reflect.TypeFor[ReportPart]():
+		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock](), reflect.TypeFor[JournalWork](), reflect.TypeFor[ReportAsk](), reflect.TypeFor[ReportPart]():
 		if e, ok := err.(*Error); ok {
 			return &Error{e.Kind, t.Name() + "." + field + ": " + e.Detail}
 		}

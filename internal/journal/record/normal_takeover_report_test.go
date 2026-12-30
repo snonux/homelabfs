@@ -46,7 +46,7 @@ func reportPart(state uint8) ReportPart {
 func TestTakeoverReportRoundTrip(t *testing.T) {
 	there, back := stepHeader()
 	var all []NormalControl
-	for what := ReportSeal; what <= ReportStore; what++ {
+	for what := ReportSeal; what <= ReportSurvey; what++ {
 		all = append(all, NormalControl{there, reportAsk(what)})
 	}
 	for state := ReportTold; state <= ReportPerson; state++ {
@@ -84,7 +84,7 @@ func TestTakeoverReportLimits(t *testing.T) {
 		edit  func(*ReportAsk)
 	}{
 		{"What", ReportSeal, func(q *ReportAsk) { q.What = 0 }},
-		{"What", ReportSeal, func(q *ReportAsk) { q.What = 6 }},
+		{"What", ReportSeal, func(q *ReportAsk) { q.What = 7 }},
 		{"Ask", ReportSeal, func(q *ReportAsk) { q.Ask = UUID{} }},
 		{"Attempt", ReportSeal, func(q *ReportAsk) { q.Attempt = UUID{} }},
 		{"Promise", ReportSeal, func(q *ReportAsk) { q.Promise = Hash{} }},
@@ -186,5 +186,31 @@ func TestCheckReport(t *testing.T) {
 	}
 	if _, err := CheckReport(NormalControl{there, reportAsk(ReportSeal)}, NormalControl{back, factsOf(t)}); err == nil {
 		t.Error("facts are no part of a report")
+	}
+}
+
+// What a node keeps of the other one's checkpoint has one form, and what it has of journals comes back as it was.
+func TestReportSaidAndHoldings(t *testing.T) {
+	last := *reportAsk(ReportRead).After
+	cuts := []SourceCut{{Stream: reportStream(), Anchor: 1, Through: 3, Last: &last}}
+	said := ReportSaid{Look: fixtureUUID(1), Selected: 4, Checkpoint: cuts}
+	raw, err := EncodeReportSaid(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeReportSaid(raw); err != nil || !reflect.DeepEqual(got, said) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for n := range raw {
+		if _, err := DecodeReportSaid(raw[:n]); err == nil {
+			t.Fatalf("%d of %d bytes are taken", n, len(raw))
+		}
+	}
+	holds := ReportHoldings{Copies: []NormalRef{last}, Selected: 4, Checkpoint: cuts, Work: []JournalWork{{reportStream(), 7}}, Most: 9}
+	if raw, err = EncodeReportHoldings(holds); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeReportHoldings(raw); err != nil || !reflect.DeepEqual(got, holds) {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }

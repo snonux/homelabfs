@@ -27,12 +27,12 @@ func factsAuthority(t testing.TB, lineage int) []byte {
 func factsOf(t testing.TB) TakeoverFacts {
 	return TakeoverFacts{Ask: fixtureUUID(0xe7), State: FactsTold, By: Launch{fixtureUUID(9), fixtureUUID(10)}, Authority: factsAuthority(t, 1), Members: []UUID{fixtureUUID(2)},
 		Blocks: []FactsBlock{{"TRANSACTION", "frame 3"}, {"DISK_HANGS", ""}}, Room: true, Gate: true, Etcd: 1 << 63, Registry: 1, Epoch: 2, Term: 3, Answered: []UUID{fixtureUUID(6), fixtureUUID(7)},
-		Launches: []Launch{{fixtureUUID(5), fixtureUUID(8)}, {fixtureUUID(5), fixtureUUID(9)}, {fixtureUUID(9), fixtureUUID(8)}}}
+		Launches: []Launch{{fixtureUUID(5), fixtureUUID(8)}, {fixtureUUID(5), fixtureUUID(9)}, {fixtureUUID(9), fixtureUUID(8)}}, Work: []JournalWork{{reportStream(), 9}}}
 }
 
 func largestFacts(t testing.TB) TakeoverFacts {
 	f := factsOf(t)
-	f.Authority, f.Members, f.Blocks, f.Answered, f.Launches = factsAuthority(t, 4096), nil, nil, nil, nil
+	f.Authority, f.Members, f.Blocks, f.Answered, f.Launches, f.Work = factsAuthority(t, 4096), nil, nil, nil, nil, nil
 	id := func(i int) UUID { return UUID{1, byte(i >> 8), byte(i)} }
 	for i := range 64 {
 		f.Members = append(f.Members, id(i))
@@ -42,6 +42,7 @@ func largestFacts(t testing.TB) TakeoverFacts {
 	}
 	for i := range MaxFactsLaunches {
 		f.Launches = append(f.Launches, Launch{fixtureUUID(5), id(i)})
+		f.Work = append(f.Work, JournalWork{reportStream(), uint64(i)})
 	}
 	for range MaxFactsBlocks {
 		f.Blocks = append(f.Blocks, FactsBlock{strings.Repeat("N", 64), strings.Repeat("\x01", MaxFactsText)})
@@ -51,7 +52,7 @@ func largestFacts(t testing.TB) TakeoverFacts {
 
 func TestTakeoverFactsRoundTrip(t *testing.T) {
 	there, back := stepHeader()
-	none := TakeoverFacts{Ask: fixtureUUID(0xe7), By: back.Sender, Authority: []byte{}, Members: []UUID{}, Blocks: []FactsBlock{}, Answered: []UUID{}, Launches: []Launch{}}
+	none := TakeoverFacts{Ask: fixtureUUID(0xe7), By: back.Sender, Authority: []byte{}, Members: []UUID{}, Blocks: []FactsBlock{}, Answered: []UUID{}, Launches: []Launch{}, Work: []JournalWork{}}
 	with := func(edit func(*TakeoverFacts)) TakeoverFacts { f := none; edit(&f); return f }
 	for i, c := range []NormalControl{
 		{there, TakeoverQuestion{fixtureUUID(0xe7)}}, {back, factsOf(t)}, {back, largestFacts(t)},
@@ -109,6 +110,8 @@ func TestTakeoverFactsLimits(t *testing.T) {
 		{"Launches", func(f *TakeoverFacts) { f.Launches[0], f.Launches[1] = f.Launches[1], f.Launches[0] }},
 		{"Launches", func(f *TakeoverFacts) { f.Launches[1] = f.Launches[0] }},
 		{"Launches", func(f *TakeoverFacts) { f.Launches[1].Incarnation = UUID{} }},
+		{"Work", func(f *TakeoverFacts) { f.Work = append(largestFacts(t).Work, f.Work...) }},
+		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Work: f.Work} }},
 		{"State", func(f *TakeoverFacts) {
 			*f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsNotSaid, Launches: f.Launches}
 		}},

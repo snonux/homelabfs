@@ -4,10 +4,12 @@ package takeover
 // same messages over real disks.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -30,6 +32,7 @@ type paper struct {
 	sealed map[record.UUID]survey.Set                         // by attempt
 	keeps  map[record.UUID]map[record.Hash][]record.NormalRef // by attempt and digest of what it keeps
 	frames map[record.OriginStream][][]byte
+	cuts   []record.SourceCut // of its checkpoint
 	writes int
 }
 
@@ -43,6 +46,8 @@ type desk struct {
 	after  func(ReportCall, *record.ReportPart) error
 	asks4  [][]record.Launch // what S4 had to prove
 	proves bool
+	most   uint64        // what a report reads
+	looks  []record.UUID // of S5
 }
 
 func streamOf(l record.Launch) record.OriginStream { return frame(l, 1, 1).Stream }
@@ -161,6 +166,12 @@ func (p *paper) does(d *desk, q record.ReportAsk) ([]byte, error) {
 				h.Copies = append(h.Copies, d.ref(frames[len(frames)-1]))
 			}
 		}
+		h.Checkpoint, h.Most = p.cuts, cmp.Or(d.most, 1<<30)
+		for s, frames := range p.frames {
+			if n := uint64(len(framed(frames))); n > 0 {
+				h.Work = append(h.Work, record.JournalWork{Stream: s, Bytes: n})
+			}
+		}
 		return record.EncodeReportHoldings(h)
 	case record.ReportRead:
 		from := 0
@@ -168,6 +179,9 @@ func (p *paper) does(d *desk, q record.ReportAsk) ([]byte, error) {
 			from = int(q.After.Sequence)
 		}
 		return framed(p.frames[*q.Stream][from : from+1]), nil // one at a time
+	}
+	if q.What == record.ReportSurvey {
+		return p.surveys(d, q)
 	}
 	frames, err := framesOf(q.Bytes)
 	for _, f := range frames {
@@ -225,6 +239,38 @@ func (p *paper) seals(d *desk, q record.ReportAsk) (survey.Set, error) {
 		p.frames[streamOf(p.self)] = append(slices.Clone(p.frames[streamOf(p.self)]), s.Frames...)
 	}
 	return s, err
+}
+
+// surveys is a digest of what this node has for S5: its own report and the one that it keeps, and each frame up to their ends.
+func (p *paper) surveys(d *desk, q record.ReportAsk) ([]byte, error) {
+	said, err := record.DecodeReportSaid(q.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	d.looks = append(d.looks, said.Look)
+	var all []string
+	for s, frames := range p.frames {
+		if s.Origin == p.self.Node {
+			through, _ := p.sealed[q.Attempt].Through(s)
+			frames = frames[:through]
+		}
+		if len(frames) > 0 {
+			all = append(all, fmt.Sprintf("%x %x", s, sha256.Sum256(framed(frames))))
+		}
+	}
+	kept := slices.Collect(maps.Keys(p.keeps[q.Attempt]))
+	if len(kept) != 1 {
+		return nil, errors.New("no report of the other node")
+	}
+	for _, reported := range []record.Hash{kept[0], sha256.Sum256(framed(p.sealed[q.Attempt].Frames))} {
+		all = append(all, fmt.Sprintf("%x", reported))
+	}
+	for _, c := range append(slices.Clone(p.cuts), said.Checkpoint...) {
+		all = append(all, fmt.Sprintf("%x %d", c.Stream, c.Through))
+	}
+	slices.Sort(all)
+	digest := sha256.Sum256(fmt.Append(nil, all))
+	return digest[:], nil
 }
 
 func (p *paper) keep(d *desk, q record.ReportAsk) (raw []byte, err error) {
@@ -320,7 +366,7 @@ func TestToS5AndNoFurther(t *testing.T) {
 		if got := s.run(a); got != atS5 {
 			t.Fatal(got, a.detail)
 		}
-		if got := complete(a); !slices.Equal(got, []string{"49:1", "49:1", "50:1", "50:1", "51:1", "52:0", "53:2"}) {
+		if got := complete(a); !slices.Equal(got, []string{"49:1", "49:1", "50:1", "50:1", "51:1", "52:0", "53:3"}) {
 			t.Fatal(got)
 		}
 		d.whole("at the end", a.ID())

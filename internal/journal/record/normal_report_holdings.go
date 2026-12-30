@@ -1,11 +1,20 @@
 package record
 
+// JournalWork is how many bytes of frames one disk has of a journal, without what a recovery wrote.
+type JournalWork struct {
+	Stream OriginStream
+	Bytes  uint64
+}
+
 // ReportHoldings are what a node has of the journals of others, for S2 of a takeover (ReportHolds). It is no evidence
 // and is stored nowhere: with it a controller finds which frames the other node of the pair lacks.
 type ReportHoldings struct {
 	Copies     []NormalRef `wire:"max=4096"` // the last frame of each copy that has one
 	Selected   uint64      // the slot of the closure checkpoint, 0 for none
 	Checkpoint []SourceCut `wire:"max=4096"` // and what that covers
+	// Work is of each journal here that has any, the node's own ones too. Most is how much a report of this node reads.
+	Work []JournalWork `wire:"max=8192"`
+	Most uint64
 }
 
 // EncodeReportHoldings gives the canonical bytes of h.
@@ -17,4 +26,23 @@ func DecodeReportHoldings(data []byte) (h ReportHoldings, err error) {
 		return ReportHoldings{}, err
 	}
 	return h, nil
+}
+
+// ReportSaid is what the checkpoint of one node of the pair says, as the other one keeps it (ReportSurvey). Look is new for
+// each time that the controller wants the survey, so that no node answers with what its disk made earlier.
+type ReportSaid struct {
+	Look       UUID
+	Selected   uint64
+	Checkpoint []SourceCut `wire:"max=4096"`
+}
+
+// EncodeReportSaid gives the canonical bytes of s.
+func EncodeReportSaid(s ReportSaid) ([]byte, error) { return marshal(s) }
+
+// DecodeReportSaid takes exactly one.
+func DecodeReportSaid(data []byte) (s ReportSaid, err error) {
+	if err = unmarshal(data, &s, false); err != nil {
+		return ReportSaid{}, err
+	}
+	return s, nil
 }

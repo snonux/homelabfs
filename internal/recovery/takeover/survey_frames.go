@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
@@ -17,12 +18,15 @@ import (
 const mostFrames = 4<<20 + record.MaxFrame + 4
 
 // Bring gives the node of to every frame that the one of from has under the authority: those of its own journals up to
-// the ends in its report s, and those of its copies of anybody else's. It returns once that node says that it has them.
-func (c Courier) Bring(ctx context.Context, s survey.Set, from, to record.Launch) error {
+// the ends in its report s, and those of its copies of anybody else's. It returns once that node says that it has them, with
+// what the checkpoint of the one of from says. Nothing is brought if the two disks show that one lost a frame, or if
+// both together are more than a report reads.
+func (c Courier) Bring(ctx context.Context, s survey.Set, from, to record.Launch) (said record.ReportSaid, err error) {
 	there, err := c.holdings(ctx, from)
 	if err != nil {
-		return err
+		return said, err
 	}
+	said.Selected, said.Checkpoint = there.Selected, there.Checkpoint
 	want := endsOf(s)
 	for _, last := range there.Copies {
 		if last.Stream.Origin != to.Node && last.Stream.Origin != from.Node {
@@ -31,22 +35,66 @@ func (c Courier) Bring(ctx context.Context, s survey.Set, from, to record.Launch
 	}
 	for again := false; ; again = true {
 		here, err := c.holdings(ctx, to)
+		if err == nil {
+			err = errors.Join(more(s, here), fits(to, there, here))
+		}
 		if err != nil {
-			return err
+			return said, err
 		}
 		lacks, err := lacking(want, here)
 		if err != nil || len(lacks) == 0 {
-			return err
+			return said, err
 		}
 		if again {
-			return &passing{"frames:" + to.Node.String(), fmt.Errorf("%d journals are still not whole at node %s", len(lacks), to.Node)}
+			return said, &passing{"frames:" + to.Node.String(), fmt.Errorf("%d journals are still not whole at node %s", len(lacks), to.Node)}
 		}
 		for _, l := range lacks {
 			if err := c.carry(ctx, l, from, to); err != nil {
-				return err
+				return said, err
 			}
 		}
 	}
+}
+
+// more finds what a node has of the reporter's own journals behind the ends in its report s. That node confirmed those frames
+// once, so its disk was set back, and other writes can be gone without a trace. What only a recovery wrote is no work.
+func more(s survey.Set, has record.ReportHoldings) error {
+	behind := func(stream record.OriginStream, sequence uint64) bool {
+		through, _ := s.Through(stream)
+		return stream.Origin == s.Reporter().Node && sequence > through
+	}
+	const why = "its own node reports only %d: that disk was set back, keep both. A write that a client was told of can be missing there"
+	for _, last := range has.Copies {
+		if through, _ := s.Through(last.Stream); behind(last.Stream, last.Sequence) && !segment.RecoveryKind(last.Kind) {
+			return conflict(last, fmt.Errorf(why, through))
+		}
+	}
+	for _, c := range has.Checkpoint {
+		if through, _ := s.Through(c.Stream); behind(c.Stream, c.Through) && (c.Last == nil || !segment.RecoveryKind(c.Last.Kind)) {
+			return conflict(record.NormalRef{Stream: c.Stream, Sequence: c.Through}, fmt.Errorf(why+" (a checkpoint of the other node says it)", through))
+		}
+	}
+	return nil
+}
+
+// fits counts what each node has once it has everything of the other one: of each journal the longer one of the two. A disk with more
+// than a report reads could report never again, as nothing is trimmed under a closed authority.
+func fits(to record.Launch, x, y record.ReportHoldings) error {
+	if both, most := together(x.Work, y.Work), min(x.Most, y.Most); both > most {
+		return person("report-too-large:"+to.Incarnation.String(), fmt.Errorf("both nodes together have %d bytes of frames, and a report reads %d. Nothing was brought", both, most))
+	}
+	return nil
+}
+
+func together(x, y []record.JournalWork) (sum uint64) {
+	most := map[record.OriginStream]uint64{}
+	for _, w := range append(slices.Clone(x), y...) {
+		most[w.Stream] = max(most[w.Stream], w.Bytes)
+	}
+	for _, n := range most {
+		sum += n
+	}
+	return sum
 }
 
 func (c Courier) holdings(ctx context.Context, at record.Launch) (h record.ReportHoldings, err error) {
@@ -139,4 +187,39 @@ func moves(node record.UUID, err error) error {
 		return &passing{"frames:" + node.String(), err}
 	}
 	return err
+}
+
+// surveysDiffer is why an attempt ends if the two disks do not make the same survey.
+const surveysDiffer = "surveys-differ"
+
+// Agree is S5 at both nodes: each makes the survey of the two from its own disk, and gives one digest of it. says is what
+// the checkpoint of each says, which the other one keeps. There is a digest only if both gave the same.
+func (c Courier) Agree(ctx context.Context, pair [2]record.Launch, says [2]record.ReportSaid) (record.Hash, error) {
+	var got [2]record.Hash
+	look, err := c.NewID()
+	if err != nil {
+		return record.Hash{}, err
+	}
+	for i, at := range pair {
+		other := says[1-i]
+		other.Look = look
+		raw, err := record.EncodeReportSaid(other)
+		if err != nil {
+			return record.Hash{}, err
+		}
+		left, err := c.push(ctx, at, record.ReportAsk{What: record.ReportSurvey}, raw)
+		if err != nil {
+			return record.Hash{}, asks(at.Node, at, err)
+		}
+		if len(left) != len(got[i]) || record.Hash(left) == (record.Hash{}) {
+			return record.Hash{}, person("report-invalid:"+at.Node.String(), fmt.Errorf("%d bytes are no digest", len(left)))
+		}
+		got[i] = record.Hash(left)
+	}
+	if got[0] != got[1] {
+		// What a person can do comes first, as a status shows only the first 128 bytes.
+		return record.Hash{}, person(surveysDiffer, fmt.Errorf("give the command again, which brings a frame that came late. If it ends so again: keep both disks, one journal has two histories. "+
+			"Node %s made survey %x, node %s %x", pair[0].Node, got[0][:8], pair[1].Node, got[1][:8]))
+	}
+	return got[0], nil
 }
