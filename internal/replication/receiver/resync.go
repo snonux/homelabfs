@@ -660,8 +660,7 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.keepPointer(ctx, p); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	if err := r.mayInstall(ctx); err != nil {
 		return err
 	}
@@ -681,6 +680,15 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 		return fmt.Errorf("receiver: ROOT changed during install: %w", ErrStagingBlocked)
 	}
 	return r.finishInstall(ctx, root)
+}
+
+// lockInstall takes r.mu for as long as the disk needs for a whole checkpoint or for whole copies.
+// A turn of FlushIn holds r's own stream while it waits for r.mu, and with it every write of
+// this node. So none waits for an install: a pass ends when it finds one (turns).
+func (r *Receiver) lockInstall() (unlock func()) {
+	r.turns.Lock()
+	r.mu.Lock()
+	return func() { r.mu.Unlock(); r.turns.Unlock() }
 }
 
 // mayInstall is asked before the first copy changes: the round of the caller may have ended, a

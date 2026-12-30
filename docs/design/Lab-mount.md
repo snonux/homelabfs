@@ -107,6 +107,11 @@ space back; set it on all three nodes or on none.
 - **B may be away,** once A has a copy of its stream. Before that no checkpoint is made.
 - **What it costs.** With the larger volume A reserves 73 MiB more, and 20 MiB more for its recovery. Three daemons in one process went up and down between 80 and 126 MiB of heap
   from the 1,600th of 2,400 changes on.
+- **A node that fell behind** can fetch a checkpoint while clients write: key `all_origin_replica_resync`, [command and rules](../spec/Checkpoints.md#ask-a-replica-to-resync),
+  off by default, not together with C's return or `all_origin_nameless_end`. A write needs A's memory and C's disk, never a copy at B or C. So nobody waits for
+  a node that lags, and its resync holds no lock that a write needs. It shares the disk and the network, though. The checkpoint has every change of the volume, about 10 KB for each (measured 2026-12-30 with small writes). At B or C it takes twice that room, and
+  after a second one four times until the older stage is removed. The order stays in A's journal, which nothing trims here. The volume
+  went on for 4,000 changes behind one. It cures only a lag: a copy that stopped for a disk error stays stopped until its daemon starts again, which B and C do not do here.
 - **Node C can come back** beside this ([how](#on-a-volume-that-goes-on)). **Not with** `all_origin_takeover`, the snapshot keys or trim.
   The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md). `authority-first` refuses
   nodes of which only some have `all_origin_retirement` or `all_origin_nameless_end`.

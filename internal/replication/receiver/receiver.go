@@ -192,6 +192,9 @@ type copyState struct {
 // their durable checkpoints in r's own stream. It is safe for concurrent use.
 type Receiver struct {
 	mu sync.Mutex
+	// turns is held for reading by a turn of FlushIn, and by an install before it takes mu
+	// (lockInstall).
+	turns sync.RWMutex
 	// resyncMu serializes the resync transition (resync.go); install also
 	// takes mu while it changes copies.
 	resyncMu    sync.Mutex

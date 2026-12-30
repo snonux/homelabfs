@@ -51,8 +51,7 @@ func (r *Receiver) readInstalled(ctx context.Context, limit time.Duration) (*ins
 // breaks notes that the installed checkpoint does not read. If the disk is the reason, it changed
 // bytes that were synced, which leaves the trace of a loss (lostnote.go).
 func (r *Receiver) breaks(ctx context.Context, damage error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	r.installed, r.broken = r.named(ctx), damage
 	if !segment.NotTheDisk(damage) {
 		r.doubt = true
@@ -95,8 +94,7 @@ func (r *Receiver) namedLate(ctx context.Context) {
 	if root == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	r.installed = root
 	r.reopenResynced(ctx)
 }
