@@ -263,17 +263,18 @@ reason), and a daemon that answers this host but not the guest.
 ## The stale admin socket
 
 A killed daemon leaves its [admin socket](Administration.md#socket-and-authentication),
-and the next one refuses to start (NFS6-F1). The supervisor removes it before it starts
-the daemon, only if all of this holds:
+which once made the next one refuse to start (NFS6-F1). The supervisor removes it before it starts
+the daemon, as the daemon does itself, only if all of this holds:
 
 1. it has the records' lock and the volume's lifecycle lock (`volume.json`), which every
    process that makes this socket holds until it has closed it;
-2. the path is a socket of the daemon's uid, and a connection to it is refused.
+2. the path is a socket of the daemon's uid with mode 0600, and a connection to it is refused.
 
-Otherwise the socket stays and the supervisor refuses. `nfs-serve` still never removes it.
+Otherwise the socket stays and the supervisor refuses.
 
 A **copy** of the volume with the same volume ID and the same `control_dir` has a
-`volume.json`, and so a lock, of its own: a daemon on the copy could lose its socket if it is
+`volume.json`, and so a lock, of its own. The daemons share the lock of the audit log, but the supervisor does not look at
+that one: a daemon on the copy could lose its socket if it is
 between `bind` and `listen` just then. On FreeBSD a full backlog may refuse a connection
 too. Never run a copy with the original's `control_dir`.
 

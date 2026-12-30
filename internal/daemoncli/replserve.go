@@ -320,6 +320,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bool, error) {
 	var err error
 	opts := s.opts
+	if err := clearServeSocket(c); err != nil {
+		return false, err
+	}
 	if c.AllOriginTakeover {
 		s.reopening, err = openTakeoverGrants(ctx, c, s.registry.Cluster(), opts)
 	} else {

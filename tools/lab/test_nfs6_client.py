@@ -199,7 +199,7 @@ class NotNFS(unittest.TestCase):
 class KillAndRestart(unittest.TestCase):
     """The script's own daemon functions, with the real daemon, no mount."""
 
-    def test_restart_after_kill_needs_the_socket_cleared(self):
+    def test_restart_after_kill(self):
         tmp = tempfile.mkdtemp(prefix='nfs6-', dir='/var/tmp')
         self.addCleanup(shutil.rmtree, tmp)
         subprocess.run(['go', 'build', '-o', f'{tmp}/homelabfs', './cmd/homelabfs'], cwd=HERE.parent.parent, check=True)
@@ -215,16 +215,15 @@ RUN={tmp} BIN={tmp}/homelabfs SERVER=192.168.251.1 CLIENT=192.168.251.2 PORT=234
 new_volume v && start_server && echo STARTED
 clear_socket || echo KEPT-WHILE-ALIVE
 stop_server KILL && echo KILLED
-start_server || echo REFUSED
-stop_server TERM
+start_server && echo RESTARTED-OVER-THE-SOCKET
+stop_server KILL
 clear_socket && start_server && echo RESTARTED
 stop_server TERM && echo CLEAN
 """
         p = subprocess.run(['unshare', '-n', 'bash', '-c', code], capture_output=True, text=True, timeout=60)
         said = [l for l in p.stdout.splitlines() if l.isupper() or l.startswith('the daemon')]
-        self.assertEqual(said, ['STARTED', 'KEPT-WHILE-ALIVE', 'KILLED',
-                                'the daemon is not ready: homelabfs: existing admin socket path preserved',
-                                'REFUSED', 'RESTARTED', 'CLEAN'], p.stdout + p.stderr)
+        self.assertEqual(said, ['STARTED', 'KEPT-WHILE-ALIVE', 'KILLED', 'RESTARTED-OVER-THE-SOCKET',
+                                'RESTARTED', 'CLEAN'], p.stdout + p.stderr)
 
 STUB_DAEMON = """#!/usr/bin/env python3
 import signal, sys, time

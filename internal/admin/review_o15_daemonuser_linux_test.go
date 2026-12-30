@@ -108,8 +108,8 @@ func TestReviewO15NonrootDaemon(t *testing.T) {
 	if !strings.Contains(said, "the group of") {
 		t.Fatalf("not in the group: %s", said)
 	}
-	for _, d := range []string{"own", "e"} {
-		if left, err := os.ReadDir(filepath.Join(top, d)); err != nil || len(left) != 0 {
+	for d, stays := range map[string]int{"own": 0, "e": 1} { // the lock file of the entrance stays, always
+		if left, err := os.ReadDir(filepath.Join(top, d)); err != nil || len(left) != stays || stays == 1 && left[0].Name() != recoveryLock {
 			t.Errorf("%s: %v %v", d, left, err)
 		}
 	}

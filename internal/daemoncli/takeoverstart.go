@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -57,12 +55,6 @@ type reopeningGrants struct {
 // openTakeoverGrants is openGrants with the key. The client is quiet: the reads are repeated
 // without end and the daemon tells their errors itself, and only a quiet one notes refusals.
 func openTakeoverGrants(ctx context.Context, c Config, cluster fsapi.UUID, opts serveOptions) (*reopeningGrants, error) {
-	// A killed daemon leaves its admin socket, and admin.Listen refuses the next start until
-	// a person removes it. The answer store lists the same directory before that and would
-	// refuse too, in words that nobody understands.
-	if _, err := os.Lstat(filepath.Join(c.ControlDir, serveAdminSocket)); err == nil {
-		return nil, fmt.Errorf("existing admin socket path preserved: %s", serveAdminSocket)
-	}
 	config := etcdConfig(c, cluster, opts.etcdTimeout)
 	config.Quiet = true
 	g := &reopeningGrants{open: func() (grantClient, error) { return coord.NewEtcd(ctx, config) }}

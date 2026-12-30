@@ -103,7 +103,7 @@ log says why.
 - **On disk** `control_dir/participant-v1` is new, and with a controller `asks-v1` and `transition-v1`. If the first cannot be read the start fails.
   `blocked_attempts` counts the attempts with a damaged answer; the log names them.
 - **`replication-lag.takeover`**, at every node with the key, also one that serves: [the attempts](Takeover/15-the-status-of-a-takeover.md#attempts) that stopped gates here.
-- As without the key, the admin socket of a killed daemon must be removed before the next start (`existing admin socket path preserved`).
+- As without the key, the next start removes [the admin socket of a killed daemon](Administration.md#socket-and-authentication).
 
 ## Etcd watch (ad5, T1)
 

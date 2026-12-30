@@ -61,6 +61,9 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 			retErr = errors.Join(retErr, a.Close())
 		}
 	}()
+	if err := clearAdminSocket(c, l, a); err != nil {
+		return nil, err
+	}
 	generation := l.service.FrontendInfo().Generation.String()
 	config := admin.Config{SocketPath: socketPath(c), NodeID: c.NodeID, VolumeID: c.VolumeID, Generation: generation, EnableTestHooks: c.EnableTestHooks, ToggleFault: l.faults.toggle, Audit: a.Record, Status: func(ctx context.Context) (admin.Status, error) {
 		if err := ctx.Err(); err != nil {
@@ -84,6 +87,19 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 	}
 	return &adminService{server: s, audit: a, metrics: m, self: l.self}, nil
 }
+
+// clearAdminSocket removes the socket that a killed daemon left. Every process that makes it holds the lifecycle lock of the volume until it
+// has closed it, and the lock of the audit beside the socket, which a copy of the volume with the same control_dir has in common with it.
+func clearAdminSocket(c Config, l *localService, a *admin.AuditLog) error {
+	if err := a.Alone(); err != nil {
+		return err
+	}
+	if l.lock == nil {
+		return nil // whoever has no lock removes nothing, and admin.Listen refuses
+	}
+	return admin.RemoveStaleSocket(socketPath(c))
+}
+
 func (a *adminService) close() error {
 	err := a.server.Close()
 	a.metrics.close()

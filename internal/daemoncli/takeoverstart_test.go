@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -252,29 +253,27 @@ func TestKilledAfterPromiseStartsHeld(t *testing.T) {
 		t.Fatalf("the daemon said %q: %v, %v", line, readErr, killed)
 	}
 
-	// Its socket stays until a person removes it, as ever.
-	loaded, err := loadConfig(t.Context(), configName(c))
-	if err != nil {
+	// Its socket stays, and the next start removes it: that one is refused for the missing key alone.
+	socket := filepath.Join(c.ControlDir, serveAdminSocket)
+	if _, err := os.Lstat(socket); err != nil {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if serve, err := startReplicationServe(t.Context(), loaded, quiet, takeoverOptions()); err == nil || serve != nil || !strings.Contains(err.Error(), "existing admin socket path preserved") {
-		t.Fatalf("over the socket of a killed daemon: %v", err)
-	}
-	if err := os.Remove(filepath.Join(c.ControlDir, serveAdminSocket)); err != nil {
-		t.Fatal(err)
-	}
-
 	off := c
 	off.AllOriginTakeover = false
 	writeAllOrigin(t, configName(c), off)
-	if loaded, err = loadConfig(t.Context(), configName(c)); err != nil {
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if serve, err := startReplicationServe(t.Context(), loaded, quiet, takeoverOptions()); !errors.Is(err, promise.ErrClosed) || serve != nil {
 		t.Fatalf("without the key: %v", err)
 	}
+	if _, err := os.Lstat(socket); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the socket of the killed daemon: %v", err)
+	}
 
+	deadSocket(t, socket) // with the key too
 	opts := takeoverOptions()
 	opts.grants = nil // now the real client, and nobody listens
 	serve, stop := runSolo(t, s, 0, opts, func(*Config) {})

@@ -32,7 +32,8 @@ type Server struct {
 	entrance   *entrance // Config.Recovery, or nil
 }
 
-// Listen creates a new socket exclusively. Existing sockets/resources are preserved.
+// Listen creates a new socket exclusively. Existing sockets/resources are preserved: a caller whose lock shows that a killed process
+// left one calls RemoveStaleSocket before.
 // Caller must Close it before releasing the observed service/backing roots.
 func Listen(ctx context.Context, c Config) (*Server, error) {
 	if err := ctx.Err(); err != nil {

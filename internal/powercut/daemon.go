@@ -215,9 +215,8 @@ func (d *served) wait(ready <-chan string, tail *lastBytes, trim bool, limit tim
 	return nil
 }
 
-// removeStaleSocket does what the operator does after a crash (Administration.md, "Socket
-// and authentication"): a daemon that lost its power leaves its admin socket, no start
-// takes that name again, and none removes it. A socket that something answers stays.
+// removeStaleSocket removes the admin socket that a daemon left when it lost its power. The daemon does that itself now
+// (Administration.md, "Socket and authentication"), but not an older build. A socket that something answers stays.
 func removeStaleSocket(dir string) error {
 	names, err := filepath.Glob(filepath.Join(dir, "control", "admin-*.sock"))
 	for _, name := range names {

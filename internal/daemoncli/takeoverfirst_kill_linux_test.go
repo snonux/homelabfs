@@ -89,7 +89,8 @@ func (x *takeoverFirst) carries(kind string, nodes ...int) {
 	}
 }
 
-// kill ends the daemon in its own process as a crash does. Its socket stays, as ever, until a person removes it.
+// kill ends the daemon in its own process as a crash does. The next start would remove its socket by itself; it goes
+// here, since who starts the next one waits for the socket to appear.
 func (x *takeoverFirst) kill() {
 	x.t.Helper()
 	if err := x.child.Process.Kill(); err != nil {

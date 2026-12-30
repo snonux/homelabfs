@@ -282,7 +282,7 @@ func TestEntranceClientAndEnd(t *testing.T) {
 	}
 	must(t, os.Chmod(dir, 0o750))
 	must(t, s.Close())
-	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 1 || left[0].Name() != recoveryLock {
 		t.Fatalf("%v %v", left, err)
 	}
 	s, err = Listen(t.Context(), c)

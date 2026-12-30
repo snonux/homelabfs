@@ -135,8 +135,8 @@ serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
-`all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. An existing path at the socket name is preserved and
-refuses the start (the node is closed again). No control is admitted but the two of a takeover, with `all_origin_takeover`, and [`replica-resync`](Checkpoints.md#ask-a-replica-to-resync), with `all_origin_replica_resync`:
+`all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. [A dead daemon's socket](#socket-and-authentication) is removed; anything else at its name is preserved and
+refuses the start. No control is admitted but the two of a takeover, with `all_origin_takeover`, and [`replica-resync`](Checkpoints.md#ask-a-replica-to-resync), with `all_origin_replica_resync`:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence
@@ -148,10 +148,12 @@ UID included (`TestServeAcceptLossKey`).
 Each successfully reconstructed local volume has a separate socket at
 `<control_dir>/admin-<volume_id>.sock`. The control directory must be a real,
 private mode 0700 directory owned by the effective daemon UID; the socket is mode
-0600 and owned by that UID. Ancestor symlinks are refused. Existing socket paths
-are preserved and refused, including stale sockets after a crash. Inspect a stale
-path and confirm no daemon owns it before an administrator removes it. The daemon never
-deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. The socket's path, as
+0600 and owned by that UID. Ancestor symlinks are refused. A daemon that was killed or lost its power leaves its
+socket, and the next start removes it by itself, if all of this holds: it has the lock that every daemon with this socket keeps until
+it has closed it (`volume.json` of the volume and the socket's audit log; for `replication-serve` `normal-journal`, exclusively);
+the path is a socket of the daemon's UID with exactly mode 0600, in that private directory; a connection to it is refused. Else it
+stays and the start is refused (`existing admin socket path preserved`, with the reason, or `another process has the audit`): confirm
+that no daemon owns it before you remove it. The socket's path, as
 written, may have at most 103 bytes on FreeBSD and 107 on Linux; a longer one is
 [refused by the commands that use it](Configuration.md#socket-path-limit) (il5).
 
