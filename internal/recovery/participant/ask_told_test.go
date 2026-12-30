@@ -145,7 +145,7 @@ func TestTheVersionOfAnAskRecord(t *testing.T) {
 		binary.BigEndian.PutUint16(b[10:], minor)
 		return binary.BigEndian.AppendUint32(b[:len(b)-4], crc32.Checksum(b[:len(b)-4], castagnoli))
 	}
-	if _, err := decodeAsk(again(2)); !errors.Is(err, ErrNewer) || errors.Is(err, ErrCorrupt) {
+	if _, err := decodeAsk(again(newestMinor(askMagic) + 1)); !errors.Is(err, ErrNewer) || errors.Is(err, ErrCorrupt) {
 		t.Fatal(err)
 	}
 	if _, err := decodeAsk(again(0)); !errors.Is(err, ErrCorrupt) { // no build wrote that

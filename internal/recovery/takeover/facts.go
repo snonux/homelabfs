@@ -34,6 +34,7 @@ const (
 
 	// Of the facts alone.
 	BlockAnswerUnread = "ANSWER_UNREADABLE"
+	BlockKeptUnread   = "KEPT_ACTIVATION_UNREADABLE"
 	BlockAnswers      = "TOO_MANY_ANSWERED"
 	BlockLaunches     = "TOO_MANY_LAUNCHES"
 	BlockMore         = "MORE_BLOCKS"
@@ -46,7 +47,7 @@ var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
-	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
+	BlockAnswerUnread: true, BlockKeptUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }
 
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
@@ -107,7 +108,7 @@ func Distinct(launches []record.Launch) []record.Launch {
 // Message is f as the answer to ask. What does not fit is no answer with a part of it.
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
-	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks}
+	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks, Activated: f.Activated}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -145,7 +146,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	default:
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
-	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks}
+	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks, Activated: m.Activated}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {

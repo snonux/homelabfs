@@ -371,6 +371,9 @@ func (a *Attempt) recheck(ctx context.Context) (transition.Outcome, error) {
 	if err = errors.Join(err, a.keep(ctx, a.seen.authority)); err != nil { // first of all, as what comes next can end the attempt
 		return transition.Outcome{}, err
 	}
+	if x := s.etcd.Activation; a.began(codeI4) && x != nil && x.Activation.Attempt == a.id { // as in unchanged, a few reads later
+		return transition.Outcome{}, WaitFor(BlockEtcdChanged, errors.New("the activation of this attempt came now"))
+	}
 	for _, by := range s.launches { // before the lines, which would only say that B is another one
 		if by != (record.Launch{}) && by != asked.Found.Pair[0] && by != asked.Found.Pair[1] {
 			return a.stop(ctx, participant.AskNeedsOperator, "other-launch:"+by.Node.String())

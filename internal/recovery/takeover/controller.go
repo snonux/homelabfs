@@ -292,6 +292,9 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 		}
 	case i >= 0 && all[i].End != nil:
 		s = standOf(id, *all[i].End)
+		if began, _, err := c.cfg.Attempts.Reached(ctx, id, codeI4); err == nil && began && !s.Superseded {
+			s.Step = "I4" // an end of a build that wrote it there
+		}
 	case i >= 0 && !all[i].Restarted:
 		s.Reason = reasonGivenUp // for a later command of this launch, which did not begin
 	default:
@@ -631,15 +634,32 @@ func (a *Attempt) ready(ctx context.Context) error {
 func (a *Attempt) end(ctx context.Context, action participant.AskAction, problem string) error {
 	problem = reasonText(problem)
 	_, ok, err := a.c.asked(a.id)
-	if err == nil && ok {
+	open, unread := a.committing(ctx)
+	if open = open && action != participant.AskSuperseded; unread != nil {
+		return unread
+	}
+	if err == nil && ok && !open {
 		err = a.c.cfg.Asks.End(ctx, a.id, action, problem)
 	}
 	if err != nil {
 		return err
 	}
 	s := standOf(a.id, participant.AskEnd{Action: action, Problem: problem})
+	if open {
+		s.Step = "I4"
+	}
 	a.over = &s
 	return nil
+}
+
+// committing: the attempt began I4, so etcd may have its activation, whatever ends it now. Such an end is kept in this process alone:
+// in the log it would stand before what the next process has to say, which is that nobody knows (finding F4 of the review of T12).
+func (a *Attempt) committing(ctx context.Context) (bool, error) {
+	began, _, err := a.c.cfg.Attempts.Reached(ctx, a.id, codeI4)
+	if errors.As(err, new(*transition.DamagedLog)) {
+		return false, nil // that is an end of its own
+	}
+	return began, err
 }
 
 // stand is the end of the attempt, if it has one. That both logs do not say the same is no

@@ -50,7 +50,10 @@ type Facts struct {
 	Launches []record.Launch
 	// Work is how much it has of each journal, its own ones and its copies.
 	Work []record.JournalWork
-	Asks uint8 // the highest one of S1 to I3 that it knows (record.ReportAsk), 0 for a build from before that is said
+	Asks uint8 // the highest one of S1 to V1 that it knows (record.ReportAsk), 0 for a build from before that is said
+	// Activated is the activation that it keeps on its disk (normalnode.SuccessorFiles.KeepActivation), nil for none. One that it
+	// cannot read is a block.
+	Activated *record.SeenActivation
 }
 
 // seen is what a look without a line found.
@@ -125,7 +128,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
 	l = append(l, s.etcd.Blocks(s.authority, cmd.Authority, here.Registry)...)
 	if s.etcd.Err == nil {
-		err = errors.Join(c.kept(ctx, &l, s), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
+		err = errors.Join(c.kept(ctx, &l, s), c.committedBefore(ctx, &l, s, here, there), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
 	}
 	return s, l, errors.Join(err, ctx.Err())
 }
@@ -247,14 +250,15 @@ func (c *Controller) kept(ctx context.Context, l *lines, s seen) error {
 	return err
 }
 
+const needsRestored = "a person, and there is no way out yet: etcd was restored from an old copy, so nothing that it gives can be trusted"
+
 // restored finds the traces of an etcd that was set back (F12): counters that somebody has already,
 // and attempts that were reserved once and are not there. Nothing in transitions/ is ever deleted.
 func (c *Controller) restored(ctx context.Context, l *lines, s seen, nodes ...Facts) error {
-	const needs = "a person, and there is no way out yet: etcd was restored from an old copy, so nothing that it gives can be trusted"
 	epoch, term := s.etcd.Next(s.volume())
 	above := func(who string, e, t uint64) {
 		if s.etcd.Policy != nil && (epoch <= e || term <= t) {
-			l.add(BlockRestored, needs, "a reservation would get epoch %d and term %d, and %s has %d and %d", epoch, term, who, e, t)
+			l.add(BlockRestored, needsRestored, "a reservation would get epoch %d and term %d, and %s has %d and %d", epoch, term, who, e, t)
 		}
 	}
 	reserved := map[record.UUID]int64{} // 0 is any revision
@@ -275,12 +279,12 @@ func (c *Controller) restored(ctx context.Context, l *lines, s seen, nodes ...Fa
 		rec, readErr := c.cfg.Etcd.GetAttempt(ctx, id)
 		switch want := reserved[id]; {
 		case errors.Is(readErr, coord.ErrNotFound):
-			l.add(BlockRestored, needs, "attempt %s was reserved, and etcd does not have it", id)
+			l.add(BlockRestored, needsRestored, "attempt %s was reserved, and etcd does not have it", id)
 		case readErr != nil:
 			l.unread(readErr)
 			return err
 		case want != 0 && rec.Revision != want:
-			l.add(BlockRestored, needs, "attempt %s was reserved at revision %d, and etcd has it at %d", id, want, rec.Revision)
+			l.add(BlockRestored, needsRestored, "attempt %s was reserved at revision %d, and etcd has it at %d", id, want, rec.Revision)
 		}
 	}
 	return err

@@ -112,6 +112,7 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 		if err := context.Cause(ctx); err != nil {
 			return takeover.Facts{}, err
 		}
+		out.Activated = f.disk.activated
 		out.Room = f.disk.hangs == nil && f.disk.room == nil
 		if f.disk.hangs == nil && f.disk.all() {
 			out.Members = transition.Discover(f.disk.discovery(f.authority)).Members
@@ -154,11 +155,26 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		if room == nil {
 			room = n.takeover.successors.Room()
 		}
+		kept, keptErr := n.keptActivation()
 		d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
-		d.room = room
+		d.room, d.activated, d.activatedErr = room, kept, keptErr
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
 		return d
 	})
+}
+
+const needsKept = "a person: compare what the other node keeps, the attempt logs and etcd. Never remove that file to go on: it is what tells an old copy of etcd from the present one"
+
+// keptActivation is what this node keeps, nil for none.
+func (n *Node) keptActivation() (*record.SeenActivation, error) {
+	if n.takeover.successors == nil {
+		return nil, nil // and there is no room either, which is a block
+	}
+	x, ok, err := n.takeover.successors.KeptActivation()
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &x, nil
 }
 
 // floorShut is what the promise store alone says against the authority: nil, or why it is closed for good.
@@ -278,6 +294,9 @@ func (f planFacts) factsOfDisk(l *planLines) {
 	f.diskBlocks(l)
 	if err := f.disk.room; err != nil {
 		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
+	}
+	if err := f.disk.activatedErr; err != nil {
+		l.add(takeover.BlockKeptUnread, needsKept, "the activation that this node keeps cannot be used, and it can say that there is a successor: %v", err)
 	}
 	damage, asks := new(transition.DamagedLog), new(participant.Damaged)
 	switch err := f.disk.launchesErr; {

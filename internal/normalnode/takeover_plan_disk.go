@@ -75,13 +75,15 @@ type planStream struct {
 
 // planDisk is what is known of the disk. unknown is why there may be more streams than these.
 type planDisk struct {
-	self          record.UUID // the node of this disk
-	kept          *planKept   // what the looks before learned, and this one; only during the look
-	hangs         error       // nothing was read, as the disk does not return
-	stopped       bool        // a step stopped this node before the look: no write here comes behind it
-	closed        bool        // and a promise of this node closed the authority
-	busy          bool        // or as another look still runs: this one did not begin
-	room          error       // why there is no room for a successor; only a look for facts asks
+	self          record.UUID            // the node of this disk
+	kept          *planKept              // what the looks before learned, and this one; only during the look
+	hangs         error                  // nothing was read, as the disk does not return
+	stopped       bool                   // a step stopped this node before the look: no write here comes behind it
+	closed        bool                   // and a promise of this node closed the authority
+	busy          bool                   // or as another look still runs: this one did not begin
+	room          error                  // why there is no room for a successor; only a look for facts asks
+	activated     *record.SeenActivation // so too
+	activatedErr  error                  // why it cannot be read
 	unknown       error
 	lost          bool            // the trace of a loss is on this disk (receiver.LostRoot)
 	aside         string          // the own journal of which an end was set aside, as far as it is a mark for the report

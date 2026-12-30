@@ -50,6 +50,16 @@ const (
 // record is of a newer one: it would call an unknown kind damage and tell a person to move the log away.
 const askMinorTold = 1
 
+// askMinorAgain is that of a question of I5 (Exchange.Again), for the same reason.
+const askMinorAgain = 2
+
+func (r askRecord) minor() uint16 {
+	if r.Kind == askSent && r.Exchange.Again {
+		return askMinorAgain
+	}
+	return r.Kind.minor()
+}
+
 func (k askKind) minor() uint16 {
 	if k >= askTold {
 		return askMinorTold
@@ -158,7 +168,7 @@ func encodeAsk(r askRecord) ([]byte, error) {
 	case askSent, askProof, askUnknown:
 		b = r.appendExchange(b)
 	}
-	return sealAs(askMagic, r.Kind.minor(), b)
+	return sealAs(askMagic, r.minor(), b)
 }
 
 func (f AskFound) appendBegun(b []byte) []byte {
@@ -181,6 +191,9 @@ func (r askRecord) appendExchange(b []byte) []byte {
 		if x.Question {
 			kind = 2
 		}
+		if x.Again {
+			kind = 3
+		}
 		return appendBytes(append(appendTarget(append(b, kind), x.Target), x.Nonce[:]...), x.Sent)
 	case askProof:
 		return appendBytes(append(b, x.Nonce[:]...), x.Proof)
@@ -192,8 +205,8 @@ func (r *reader) exchange(kind askKind) (x Exchange) {
 	switch kind {
 	case askSent:
 		what := r.u8()
-		r.bad = r.bad || what != 1 && what != 2
-		return Exchange{Question: what == 2, Target: r.target(), Nonce: r.hash(), Sent: r.bytes()}
+		r.bad = r.bad || what < 1 || what > 3
+		return Exchange{Question: what != 1, Again: what == 3, Target: r.target(), Nonce: r.hash(), Sent: r.bytes()}
 	case askProof:
 		return Exchange{Nonce: r.hash(), Proof: r.bytes()}
 	}

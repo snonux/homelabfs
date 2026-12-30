@@ -272,6 +272,9 @@ func (s Stand) Needs() string {
 	if s.Reserved && s.Person {
 		out = strings.TrimSuffix(out, ".") + ". " + NeedsReserved
 	}
+	if s.Over && s.Step == "I4" && !strings.Contains(out, BlockSucceeded) && s.Reason != serveNotBuilt {
+		out = strings.TrimSuffix(out, ".") + ". " + NeedsReadEtcd
+	}
 	if s.Unsure {
 		out = strings.TrimSuffix(out, ".") + ". " + NeedsUnsure
 	}
@@ -281,6 +284,9 @@ func (s Stand) Needs() string {
 // NeedsReserved is said of an attempt that is over and has, or may have, its reservation in etcd: also if no node was asked to
 // stop, the volume does not go on.
 const NeedsReserved = "The volume serves nothing until a later attempt finishes: a reservation in etcd ends the etcd gate of each node for good (etcd_gate.state)"
+
+// NeedsReadEtcd is said of an attempt that ended while its last transaction could still be made, or was.
+const NeedsReadEtcd = "It was at its last transaction, and etcd may have its successor active: takeover-start reads etcd first, and " + BlockSucceeded + " says so"
 
 // NeedsUnsure is said wherever it is not known who was stopped, whatever else a person has to do.
 const NeedsUnsure = "No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
