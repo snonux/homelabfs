@@ -49,6 +49,9 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 	if hash != start.Manifest.Authority || m.Version != 3 || m.Inside == nil || m.Place != start.Manifest.Cut || len(m.Open) > 0 {
 		return nil, failure("normal graph behind a checkpoint that is no start inside an authority")
 	}
+	if !m.HasOperations() {
+		return nil, failure("normal graph behind a start without its table of operations")
+	}
 	b := &txnBelow{cut: m.Place, through: map[OriginStream]uint64{}, opened: map[NormalRef]TxnSession{}, floors: map[fsapi.SessionID][]uint64{},
 		affinity: TxnAffinity{Closure: start.Manifest.Closure, ManifestVersion: 1}, results: map[NormalRef]RequestID{}, used: map[UUID]bool{}}
 	if len(m.Affinity) > 0 { // one operation for each member volume, the start has it whole or not at all

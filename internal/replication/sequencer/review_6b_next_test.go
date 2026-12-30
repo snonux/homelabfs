@@ -509,15 +509,7 @@ func TestReview6bNextAMistakeInAStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		copied := func() record.MixedClosureCheckpoint {
-			raw, err := record.EncodeMixedClosureCheckpoint(start.Checkpoint)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c, err := record.DecodeMixedClosureCheckpoint(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return c
+			return storedStart(t, start.Checkpoint)
 		}
 		// through makes the starts behind s and then the recovery, and says who noticed.
 		through := func(s *origintxn.Start) (string, error) {

@@ -84,12 +84,14 @@ type MixedImage struct {
 // MixedStart lets a recovery start at the checkpoint and not at the first baseline (r15
 // slice 5e). Evidence has one entry for each of Answers. Such a checkpoint has no open
 // transaction, no answer of a retired request, and its Identities in the order of their
-// operations and without those of declined writes, which may be asked for again.
+// operations and without those of declined writes, which may be asked for again. They are not in
+// its frame: Operations names their table.
 type MixedStart struct {
 	Generation uint64
 	Evidence   []MixedEvidence `wire:"max=4096"`
 	Alive      []MixedAlive    `wire:"min=1,max=4096"`
 	Images     []MixedImage    `wire:"min=1,max=64,sort"`
+	Operations MixedOperations
 }
 
 // MixedInside is what a recovery needs of the authority that a start is inside of, to go on
@@ -152,7 +154,10 @@ func DecodeMixedClosureCheckpoint(data []byte) (MixedClosureCheckpoint, error) {
 	if err := validateMixedCheckpoint(m); err != nil {
 		return MixedClosureCheckpoint{}, err
 	}
-	return m, nil
+	if m.Mixed.Start != nil && len(m.Mixed.Identities) > 0 {
+		return MixedClosureCheckpoint{}, failure("mixed checkpoint has operations in its frame beside their table")
+	}
+	return m, m.Mixed.tableOf()
 }
 
 // MixedClosureCheckpointDigest returns D of a 5c checkpoint.
@@ -174,6 +179,12 @@ func MixedCheckpoint(data []byte) bool {
 func mixedPayload(m MixedClosureCheckpoint) ([]byte, error) {
 	if err := validateMixedCheckpoint(m); err != nil {
 		return nil, err
+	}
+	if m.Mixed.Start != nil { // the table is named and not written
+		if err := m.Mixed.tableOf(); err != nil {
+			return nil, err
+		}
+		m.Mixed.Identities = nil
 	}
 	return marshal(m)
 }
