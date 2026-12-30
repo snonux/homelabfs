@@ -6,7 +6,7 @@
 > **Sections:** 1 the floor; 2 when it moves; 3 the report; 4 what C proves; 5 what A checks;
 > 6 the graph; 7 what stays; 8 the model; 9 limits and decisions. The text decides, not this block.
 
-Status: 2026-12-30, model and text; the code follows with task `9d5`, off by default. It adds to
+Status: 2026-12-30, model, text and code (task `9d5`, only the lab restart of node C), off by default. It adds to
 [part 2](02-r17-streams-reconciliation.md#origin-only-and-replica-only-reconciliation), for the one
 origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back)). Without a floor all is as there.
 
@@ -67,11 +67,16 @@ origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back
    the floor on; and an undamaged C is never refused. Leaving out one rule breaks one of
    these: the digest (`NegativeDigest`), A's choice of the floor (`NegativeFloorOfC`), the copy as its source
    (`NegativeNoCopy`), its standing still (`NegativeThaw`), what C called durable (`NegativeStated`), the end of the
-   copy (`NegativeCopyEnd`). The last rule was found by the model. Results: [ReturnFloor-results.md](../../../spec/tla/ReturnFloor-results.md).
+   copy (`NegativeCopyEnd`). The last rule was found by the model. Results: [AllOrigin-results.md](../../../spec/tla/AllOrigin-results.md#return-above-a-floor-2026-12-30-unpinned-tlc-development-evidence).
    A model is no evidence about the code. It has no A stream, no syncs and no checkpoint that fails half-way.
 9. **Limits and decisions** (safest default, 2026-12-30):
    - C only sends its stream to A. It takes no copy of others, and B none of C's: with a session between B and C the
      restart would have to end the old launch at B too. So C's data is on two disks, C's and A's.
    - No writes of B, no takeover, one volume, as in part 2.
    - C reads its journal from the first frame at each return, so a return takes longer as the volume
-     ages. The volume's own end (256 MiB of A's stream or the copy) bounds that.
+     ages. The volume's own end (256 MiB of A's stream or the copy) bounds that. The digest is made in one pass;
+     later looks of the same return compare the metadata of the files below the floor and read those above.
+   - A step of the return interrupts a retention or checkpoint pass that has A's authority lease. A refusal would be
+     final for C, and waiting for the pass can take longer than the step may.
+   - A checkpoint may take a slot that the successor staged and declined, if it has A's seal: made by the sequencer of the cut,
+     of its authority, in A's stream between grant and selection, with the grant unresolved, for exactly that launch.
