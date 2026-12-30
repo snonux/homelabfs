@@ -457,7 +457,7 @@ override.*
    that a journal is missing.
 4. **History binding.** The `Baseline` of a successor's chain is the hash of the
    previous baseline, the previous authority and each of its resolved slots with
-   the outcome. The next recovery computes it again. Evidence that was lost,
+   the outcome, a link for each slot ([part 12](12-a-checkpoint-while-a-runs.md), item 3). The next recovery computes it again. Evidence that was lost,
    rolled back or added since is a contradiction and quarantines the closure.
 5. **Successor authority.** The same closure and members, a later registry
    revision, no lower manifest version, and a higher epoch on every member.

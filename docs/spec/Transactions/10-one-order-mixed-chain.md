@@ -236,7 +236,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      transactions. A 3.0 reader refuses 3.5 as a version. A recovery offered a 3.0
      checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
      from the first baseline. The checkpoint must cover its authority
-     through its last selection with a sealed ledger and the final result.
+     through its last selection with a sealed ledger and the final result (5f lifts the first).
      That authority may be any one before the successor (2026-12-27; until then only the
      first). The proof is made at its end, before a later one is read: the manifest against
      its own sealed journals, and the facts against the history from the first baseline, so
@@ -316,6 +316,36 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      start that was proven before (5e). A trim below the
      checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
      cuts and the client producer stay as they were.
+   - *5f, a checkpoint that A made while it went on:* a producer can make no other, for it
+     cannot know that a slot will be the last one of its authority.
+     Built (2026-12-30, off, `origintxn/checkpoint_inside.go`), as a proof only and with no
+     caller: with `RecoverInput.CheckpointInside` the checkpoint may be at any slot of its
+     authority that was over, with its result. The recovery first resolves the authority over
+     the whole evidence, as ever. Then it folds the history once more up to that slot and
+     compares every fact with that: what came later (an answer, a floor, the end of a session,
+     a serial) is not in it. `CheckpointEffects` are the effects up to that slot, so
+     `fsservice` compares the images there, `Captured` ones too. A slot that A granted behind
+     the last one that anybody chose is a later slot too. What it checks besides:
+     - each source cut lies within the sealed journal, and takes in no grant, choice, fragment,
+       certificate or result of a later slot, chosen or not. A checkpoint counts as covering
+       its cuts whole, so whoever let go of the frames below such a cut would lose that slot;
+     - it lies outside a run that A went on with (item 5). It is refused if A granted a slot
+       behind it and a transaction is open there that A claimed, before that slot or later.
+       The later one is a successor's first run, which repeats sessions and affinities before
+       it takes up what the authority before left open. A transaction may be open only if A
+       never took it up, or if A granted nothing more. Default taken: a place before a later
+       run in which the client repeats such a request is refused too;
+     - it has no start (part 11), and none is below it. A start skips the whole of its
+       authority, so the slots behind the checkpoint would be lost without an error. To begin
+       in the middle of an authority is a step of its own.
+
+     Default taken: without the option such a checkpoint is refused as before. A transfer needs
+     that, since its successor begins at the checkpoint and reads nothing behind it.
+     No recovery proves the `Checkpoint` id, `Baseline`, `Catalog`, `Payload`, `Ledgers`,
+     `Evidence` and the content of `Pins` of a checkpoint, nor the `Journal` id of a stream
+     without a frame, inside an authority or at its end: a later trim must not trust them.
+     Not built: a producer. It gets these facts from a prefix of A's streams
+     ([part 12](12-a-checkpoint-while-a-runs.md)).
    - *5d, the handoff:* item 5 for `ExportTransfer`.
      Built (2026-12-27, off, `sequencer/transfer_mixed.go`), in Go only and with no caller.
      After a run the export is cut at the last slot of the one order, ordinary or phase, and

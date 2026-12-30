@@ -125,6 +125,11 @@ type RecoverInput struct {
 	// from the first baseline and proves that the checkpoint is that history at
 	// its place, the end of any one predecessor (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
+	// CheckpointInside also takes a Checkpoint that A made while it went on: at any slot of its
+	// authority that was over, with its result and outside a run, and not only at the end. Every
+	// later slot is still read from the journals. False: such a checkpoint is refused, as a transfer
+	// needs it, whose successor begins at the checkpoint. It has no Start, and none is below it.
+	CheckpointInside bool
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
 	// Checkpoint. Full history is still required. Nil checks metadata only.
 	Archives map[record.ArtifactRef][]byte
@@ -143,6 +148,7 @@ type RecoverInput struct {
 	Start *Start
 
 	skipped []record.NormalAuthority // the predecessors up to Start
+	prefix  bool                     // of an authority that still runs, see RecoverPrefix
 }
 
 // Witness is what the sealed disk of one admitted node says of every journal of one
@@ -206,6 +212,7 @@ func (s recoveredSession) floor() uint64 {
 // Recovered is the closure's transaction history over all its authorities. It
 // is evidence for exactly one successor.
 type Recovered struct {
+	prefix            bool        // from RecoverPrefix
 	started           atomic.Bool // by NewSuccessor
 	successor         record.Hash
 	predecessors      []record.Hash
@@ -358,6 +365,10 @@ type lineage struct {
 	uncertified  *grant
 	journals     map[record.UUID][][]byte // each node's own frames of this authority's slots
 	endsAt       *uint64                  // the first Equivalent.EndsAt of the copies for this authority
+	// The serial of the slot of each fragment, choice and result that was read, chosen or
+	// not, decided or lost: what a source cut inside the authority may not take in.
+	frames map[record.NormalRef]uint64
+	behind map[record.NormalRef]bool // the frames of slots above the cut, only in what upTo returns
 }
 
 // Recover resolves every slot of every authority from the origins' durable
@@ -414,7 +425,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		if in.Checkpoint != nil && in.Checkpoint.Manifest.Authority == c.hash {
-			if err := r.checkCheckpoint(in, c); err != nil {
+			check := func() error { return r.checkCheckpoint(in, c) }
+			if c.inside(in) {
+				check = func() error { return r.checkInside(in, chains, i) }
+			}
+			if err := check(); err != nil {
 				return nil, err
 			}
 			r.checkpointAt = first + i
@@ -449,11 +464,16 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	}
 	copies, places := c.keeps(in)
 	r.volatile, r.places = append(r.volatile, copies...), append(r.places, places...)
+	r.pass(c)
+	return nil
+}
+
+// pass goes on to the authority after c, whose cut r has folded.
+func (r *Recovered) pass(c *lineage) {
 	r.baseline = c.digest(r.baseline)
 	r.predecessors = append(r.predecessors, c.hash)
 	r.highest = append(r.highest, record.AuthoritySerial{Authority: c.hash, Serial: c.highest()})
 	r.alive = append(r.alive, c.traces())
-	return nil
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
@@ -644,17 +664,21 @@ func blocked(blocks []selection.Block, quarantined bool) error {
 // digest is the Baseline of the next authority's chain: this chain's baseline
 // and every slot with its outcome. A later recovery computes it again, so
 // evidence that was lost, rolled back or added since is found.
+//
+// It is a chain with a link for each slot, so that the digest at a slot is all that one needs
+// to go on behind it (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 3).
 func (c *lineage) digest(baseline record.Hash) record.Hash {
-	h := sha256.New()
-	h.Write([]byte("homelabfs transaction lineage\x00"))
-	h.Write(baseline[:])
-	h.Write(c.hash[:])
-	for _, slot := range c.cut {
-		h.Write(binary.BigEndian.AppendUint64(nil, slot.Serial))
-		h.Write(slot.Grant.SHA256[:])
-		h.Write([]byte{byte(slot.Outcome)})
+	h := record.Hash(sha256.Sum256(slices.Concat([]byte("homelabfs transaction lineage 2\x00"), baseline[:], c.hash[:])))
+	return digestSlots(h, c.cut)
+}
+
+// digestSlots goes on from h, the digest at the slot before the first of cut.
+func digestSlots(h record.Hash, cut []selection.Slot) record.Hash {
+	for _, slot := range cut {
+		link := slices.Concat([]byte("homelabfs transaction slot\x00"), h[:], binary.BigEndian.AppendUint64(nil, slot.Serial), slot.Grant.SHA256[:], []byte{byte(slot.Outcome)})
+		h = sha256.Sum256(link)
 	}
-	return record.Hash(h.Sum(nil))
+	return h
 }
 
 // fold adds one later authority's cut to the history.
