@@ -2,7 +2,7 @@
 
 Independent safety review of 2026-12-30: commits accce6e11 to e74a172ea on 76a1fbfc9. The T14 code below them is not judged. Report and tests only.
 My tests are `internal/daemoncli/review_ad5_t15_linux_test.go`: three daemons, a real etcd, the broker's state machine over a host that only pretends.
-One with `Shows` in its name passes while its finding is there; the cure turns it round. Three others **fail on purpose** (findings 1 and 2).
+One with `Shows` in its name passes while its finding is there; the cure turns it round. Three others failed until findings 1 and 2 were cured.
 
 **Verdict: PASS with conditions.** Findings 1 to 3 are due before the merge. I found no acknowledged write that is lost, no two authorities that
 act, no launch that serves before `V1`, and no missing stop that counts as one. What I found holds a volume closed, two times for good.
@@ -18,6 +18,20 @@ act, no launch that serves before `V1`, and no missing stop that counts as one. 
 | 5 | Medium, limit that is not named | **A stop in the middle of a write leaves an own journal with a cut end, and then there is no cold start.** The command waits with `discovery`. By the text, `journal-repair-tail` sets the end aside, and that is a mark that nothing clears (`end-set-aside`). The rule is older (9c), but here the hard stop of B's and C's guests is the *required* way in. Test: `TestReviewT15ShowsAnOwnEndThatIsCutStopsIt` (the file of the next frame is there, without bytes). Safe, but closed | the text before the merge; a cure before T16 | Name it under *Not covered*. Cure: the release of a torn end under the seal (R17, G-04), which both whole reports and the closed launches allow. Until then: end the daemons cleanly before the broker stops their guests |
 | 6 | Low, limit that is not named | **The set-back of one disk is seen by one witness less.** If C's disk lost synced frames of its own and B's copy lags by the same ones, nothing in the pair shows it. A living B can know it; here only A's disk could, and nobody asks it, even if A runs. Part 19 has this limit for a lost A. It needs a disk that breaks its sync | any time | A sentence in rule 7: *as long as a disk keeps what it synced*. Better: if A's node answers, its journal ends are held against those of the pair, as a reason to stop only |
 | 7 | Low | **B with a build from before T15 is found behind `C1`.** Such a build takes the `COLD` asks, but wants the trigger `SEQUENCER` in the manifest: `manifest-invalid` at `I2`. `AsksLast` was not raised, so `D1` does not see it. The new build and one more cold start help. By reading | before two builds run beside each other | raise `AsksLast`, or refuse `--cold` for a node that does not say it knows it |
+
+## The cures
+
+On branch `ad5-cold`, 2026-12-30, each with the test named above unless it says another.
+
+| # | State | Commit |
+| --- | --- | --- |
+| 1 | **Cured.** `Node.meets`: each of the pair holds the other one to the launch that the authority names, but leaves a session that already has it | `f0e029e1f` |
+| 2 | **Cured.** `heldMost` tells the first reason that does not pass | `e67cc0e73` |
+| 3 | **Text done.** The way on ends at `I4` in both warnings, `NeedsCold` and part 21. Since the last commit it opens again with the first write of the successor (`TestAColdStartOfASuccessor`); between the two it stays closed for good (`TestReviewT15DownBehindEachStep/I4-3`) | `9105ae119`, `0023b6a92` |
+| 4 | **Cured.** `proveNext`: the present launch gets a recorded stop of its own, with an approval. The test is `TestReviewT15AIsBack` now. On the way: an approval counted only at the next question to the broker | `0ad723a89`, `060b0cfc3` |
+| 5 | **Text only.** Rule 3 of T2 takes no end without a seal that names it, and five places have to know that end. **The cure is open, due before T16;** its test still shows it | `f1167f7ec` |
+| 6 | **Text done,** rule 7. The better one, to ask A's node, is not built | `9105ae119` |
+| 7 | **Cured.** `AsksLast` is one higher | `2014af6c7` |
 
 ## The questions
 
