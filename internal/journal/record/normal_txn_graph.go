@@ -57,10 +57,11 @@ type txnIndex struct {
 	selection map[NormalRef]NormalRef
 	result    map[NormalRef]NormalRef
 	accepted  map[NormalRef]bool
+	from      *txnBelow // what lies below a start, nil for a whole graph
 }
 
 func newTxnIndex(graph map[NormalRef]NormalRecord) txnIndex {
-	x := txnIndex{graph, map[NormalRef]NormalRef{}, map[NormalRef]NormalRef{}, map[NormalRef]bool{}}
+	x := txnIndex{graph: graph, selection: map[NormalRef]NormalRef{}, result: map[NormalRef]NormalRef{}, accepted: map[NormalRef]bool{}}
 	for ref, r := range graph {
 		switch p := r.Payload.(type) {
 		case SlotSelection:

@@ -47,7 +47,7 @@ func normalDependencies(payload any) []NormalRef {
 	return refs
 }
 
-func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord) error {
+func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord, from *txnBelow) error {
 	var walk func(reflect.Value) error
 	walk = func(v reflect.Value) error {
 		if v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
@@ -59,6 +59,9 @@ func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord) er
 		switch v.Type() {
 		case reflect.TypeFor[SelectedRef]():
 			ref := v.Interface().(SelectedRef)
+			if from.has(ref.Certificate) {
+				return from.selected(ref)
+			}
 			selected, ok := graph[ref.Certificate].Payload.(SlotSelection)
 			if !ok || selected.Slot != ref.Slot {
 				return failure("normal selected reference differs from certificate slot")

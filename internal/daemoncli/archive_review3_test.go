@@ -84,7 +84,7 @@ func TestReviewNoByteLeft(t *testing.T) {
 				r.Client.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 39}, nil }
 			}
 			s.run(opts)
-			s.must(1, createCommand(s.root(1), "one"))
+			one := s.must(1, createCommand(s.root(1), "one")).Attr.Object
 			s.must(2, createCommand(s.root(2), "two"))
 			ballast(t, dir)
 			other := max(1, 3-full)
@@ -110,16 +110,29 @@ func TestReviewNoByteLeft(t *testing.T) {
 				return
 			}
 			for n := range 3 {
-				if err := write(other, fmt.Sprint("idle", n)); err != nil {
+				if err := s.answered(other, fsapi.Command{Operation: fsapi.Write, Object: one, Data: []byte{byte(n)}}); err != nil {
 					t.Errorf("beside an idle node: %v", err)
 				}
 			}
-			if err := write(full, "own"); !errors.Is(err, fsapi.IO) {
-				t.Errorf("its own write: %v", err)
+			// On a busy machine the session can end for silence before A granted the write. That
+			// is IO too, but no slot is open and the others go on; between two sessions it is
+			// Unavailable. The next one that is granted leaves its slot open.
+			for n, end := 0, time.Now().Add(time.Minute); ; n++ {
+				err := write(full, fmt.Sprint("own", n))
+				if !errors.Is(err, fsapi.IO) && !errors.Is(err, fsapi.Unavailable) {
+					t.Errorf("its own write: %v", err)
+				}
+				_ = write(other, fmt.Sprint("behind it", n)) // waits for an open slot until A names its holder
+				if s.serves[0].node.Replication().SlotWait() != nil || time.Now().After(end) {
+					break
+				}
+				t.Logf("write %d of the full node ended with %v before it had a slot", n, err)
+				time.Sleep(5 * time.Millisecond)
 			}
 			stuck := func(when string) {
 				t.Helper()
-				if w, r := write(other, when), read(); !errors.Is(w, fsapi.Unavailable) || r != nil {
+				w, r := write(other, when), s.answered(other, fsapi.Command{Operation: fsapi.Lookup, Parent: s.root(other), Name: "one", Unreferenced: true})
+				if !errors.Is(w, fsapi.Unavailable) || r != nil {
 					t.Errorf("%s: a write of the other node %v, a read %v", when, w, r)
 				}
 				if s.serves[0].node.Replication().SlotWait() == nil {
