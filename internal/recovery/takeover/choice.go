@@ -28,9 +28,6 @@ const (
 	codeM4 uint16 = 84
 )
 
-// installNotBuilt is why an attempt ends behind M4.
-const installNotBuilt = "install-not-built"
-
 // chosen is what this process knows of the choice. A later one asks again.
 type chosen struct {
 	from   *record.ReportChoice // with what both nodes agreed on
@@ -82,6 +79,9 @@ func (c chooser) Perform(ctx context.Context, r transition.Request) (transition.
 
 // Verify asks the nodes again, unless this process just had it from them. It writes nothing there.
 func (c chooser) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	if c.a.past {
+		return true, nil
+	}
 	now, err := c.a.chooses(ctx, r, record.ReportView)
 	if err != nil {
 		return verifyFails(err)
@@ -113,7 +113,7 @@ func (a *Attempt) chooses(ctx context.Context, r transition.Request, what uint8)
 		if err != nil {
 			return nil, err
 		}
-		return a.choiceEvidence("cut", q.Agreed.Through, next, q.Agreed.Cut, q.Agreed.Recovery, q.Agreed.History, q.Agreed.Ledger)
+		return a.chosenEvidence(next)
 	case codeM2, codeM3:
 		it, _ := a.pairAt(*r.Instance)
 		ref, ok := a.choice.at[it.Node]
@@ -135,6 +135,12 @@ func (a *Attempt) chooses(ctx context.Context, r transition.Request, what uint8)
 		return transition.ViewEvidence(it, nextview.DigestOf(q.Agreed.History, q.Agreed.Ledger)), nil
 	}
 	return nil, errNotBuilt
+}
+
+// chosenEvidence is that of L2, for the successor next.
+func (a *Attempt) chosenEvidence(next record.Hash) ([]transition.Evidence, error) {
+	x := a.choice.from.Agreed
+	return a.choiceEvidence("cut", x.Through, next, x.Cut, x.Recovery, x.History, x.Ledger)
 }
 
 // choiceName begins what the evidence of L1 and L2 is a digest of.
@@ -242,17 +248,6 @@ func (a *Attempt) recoveryAt(ctx context.Context, what uint8, at record.Launch) 
 	return ref, nil
 }
 
-// viewed: M4 is done at both nodes.
-func (a *Attempt) viewed() bool {
-	done := map[record.UUID]bool{}
-	for _, r := range a.log.Records() {
-		if r.Type == transition.TypeComplete && r.Step == codeM4 && r.Instance != nil {
-			done[*r.Instance] = true
-		}
-	}
-	return len(done) == len(a.pair)
-}
-
 // Choice is one of the three asks at one node: ReportSelect, or ReportRecover or ReportView with what both agreed on.
 // Whatever else than that the node says is an end by its name.
 func (c Courier) Choice(ctx context.Context, what uint8, at record.Launch, q record.ReportChoice) (says record.ReportChosen, err error) {
@@ -275,11 +270,7 @@ func (c Courier) Choice(ctx context.Context, what uint8, at record.Launch, q rec
 		return says, invalid(err)
 	}
 	if says.Ends != "" {
-		end := &surveyEnd{participant.AskNeedsOperator, reasonText(says.Ends), errors.New(says.Why)}
-		if says.Damaged {
-			end.action = participant.AskQuarantined
-		}
-		return says, end
+		return says, ends(says.Ends, says.Why, says.Damaged)
 	}
 	if (says.At == nil) != (q.Agreed == nil) || says.At != nil && (says.At.Creator != at || says.At.Stream.Origin != at.Node) {
 		return says, invalid(errors.New("it does not say where this launch has its recovery"))

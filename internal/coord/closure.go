@@ -161,6 +161,11 @@ func ReservationKey(cluster, volume fsapi.UUID) string {
 	return keyPrefix(cluster) + "reservations/" + volume.String()
 }
 
+// ActivationKey is the name under which the evidence of I4 is found again.
+func ActivationKey(cluster, volume fsapi.UUID) string {
+	return keyPrefix(cluster) + "activations/" + volume.String()
+}
+
 func (c *Client) attemptKey(a fsapi.UUID) string { return c.prefix + "transitions/" + a.String() }
 func (c *Client) reservationKey(v fsapi.UUID) string {
 	return c.prefix + "reservations/" + v.String()

@@ -54,6 +54,7 @@ const (
 	BlockTwoWrites    = "GRANT_WITHOUT_ITS_ACTIVATION"
 	BlockEpoch        = "EPOCH_NOT_ABOVE"
 	BlockAttempt      = "ATTEMPT_LIVE"
+	BlockSucceeded    = "SUCCESSOR_ACTIVE"
 
 	// Of the controller alone.
 	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
@@ -293,6 +294,10 @@ func (s Stand) needs() string {
 		return NeedsMoved(s.Dir)
 	case s.Reason == closeNotBuilt:
 		return "nothing more can be done: this version stops here, and the nodes that stopped stay so"
+	case s.Reason == serveNotBuilt:
+		return "nothing more can be done: etcd has the successor authority activated, the old one is history for good, and this version stops here. No node serves. " + RestartCost
+	case s.Reason == reasonMaybeActivated:
+		return "a person: this attempt was at its last transaction, and its log does not say what became of it. Give takeover-start again and name the attempt (--supersede): it reads etcd first, and " + BlockSucceeded + " says that the successor is active. " + RestartCost
 	case s.Reason == reasonUnknownAttempt:
 		return "a person: an attempt began at this node, and nothing here says any more how far it came. A later takeover-start has to name the attempt that etcd has, if it has one (--supersede). " + RestartCost
 	case s.Reason == reasonRestarted:

@@ -189,8 +189,21 @@ func first(a record.NormalAuthority) bool {
 	return a.ManifestVersion == 1 && !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Epoch != 1 })
 }
 
+// succeeded: etcd has an authority activated that a takeover made of the one of this hash. No later attempt can end that again.
+func (e Etcd) succeeded(hash record.Hash) (coord.Activation, bool) {
+	if e.Activation == nil {
+		return coord.Activation{}, false
+	}
+	x, old := e.Activation.Activation, hex.EncodeToString(hash[:])
+	return x, x.Authority != old && slices.Contains(x.Lineage, old)
+}
+
 // records compares grant and activation with the authority. Both come from one write.
 func (l *lines) records(e Etcd, o record.NormalAuthority, hash record.Hash) {
+	if x, ok := e.succeeded(hash); ok {
+		l.add(BlockSucceeded, "go on with that one: no takeover of the old authority can be made any more. "+RestartCost, "attempt %s activated authority %s in place of this one", x.Attempt, x.Authority)
+		return
+	}
 	g, a, v := e.Grant, e.Activation, o.Volumes[0]
 	needs := needsRegister
 	if !first(o) {

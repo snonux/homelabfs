@@ -94,6 +94,9 @@ func (s surveyor) Perform(ctx context.Context, r transition.Request) (out transi
 
 // Verify asks again for what the evidence is of, unless this process just had it from the node.
 func (s surveyor) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	if s.a.past {
+		return true, nil
+	}
 	var now []transition.Evidence
 	var err error
 	switch r.Step.Code {
@@ -332,6 +335,11 @@ func (a *Attempt) excluded(ctx context.Context) (out []transition.Evidence, err 
 			}
 		}
 	}
+	return a.exclusions(), nil
+}
+
+// exclusions are what C3 has in the log.
+func (a *Attempt) exclusions() (out []transition.Evidence) {
 	for _, r := range a.log.Records() {
 		if r.Type != transition.TypeComplete || r.Step != codeC3 {
 			continue
@@ -342,7 +350,7 @@ func (a *Attempt) excluded(ctx context.Context) (out []transition.Evidence, err 
 			}
 		}
 	}
-	return slices.CompactFunc(transition.SortEvidence(out), sameEvidence), nil // C3 can have been done twice
+	return slices.CompactFunc(transition.SortEvidence(out), sameEvidence) // C3 can have been done twice
 }
 
 func sameEvidence(x, y transition.Evidence) bool {

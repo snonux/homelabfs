@@ -32,7 +32,8 @@ type CloseConfig struct {
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
-	// Survey is S1 to S5 with L1 to M4 behind it, and needs Exclusion. Nil ends the attempt behind C4.
+	// Survey is S1 to S5 with L1 to M4 and I1 to I4 behind it, and needs Exclusion. Nil ends the attempt behind C4. No daemon
+	// may set it before I5 and V1 are built: from I4 on there is no way back, and nobody would serve.
 	Survey *SurveyConfig
 }
 
@@ -79,6 +80,9 @@ func (c closer) Perform(ctx context.Context, r transition.Request) (transition.O
 }
 
 func (c closer) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	if c.a.past {
+		return true, nil
+	}
 	switch r.Step.Code {
 	case codeC3:
 		return c.a.c.cfg.Close.Exclusion.Step.Verify(ctx, c.a.id, *r.Instance, ev)
@@ -227,8 +231,8 @@ func (a *Attempt) notBuilt() (step, reason string) {
 		return "C2", exclusionNotBuilt
 	case done(codeC4) > 0 && a.c.cfg.Close.Survey == nil:
 		return "C4", surveyNotBuilt
-	case a.viewed():
-		return "M4", installNotBuilt
+	case done(codeI4) > 0:
+		return "I4", serveNotBuilt
 	}
 	return "", ""
 }
