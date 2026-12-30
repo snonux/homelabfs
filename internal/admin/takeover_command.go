@@ -11,12 +11,14 @@ import (
 )
 
 // takeover-start and takeover-end (task ad5, T9, slice 9e; docs/spec/Takeover/18-building-the-controller.md, "9e"):
-// an operator begins an attempt at this node, or gives it up. Without Config.TakeoverCommand, the default, they are
+// an operator begins an attempt at this node, or gives it up. etcd-accept (docs/spec/Takeover/08-rc01-close-and-notes.md,
+// "The way back after a restored etcd") says to the etcd gate of this node which etcd is the right one. Without Config.TakeoverCommand, the default, they are
 // requests like any unknown one. They are Control-level operations, each with its lines in the audit.
 
 const (
 	OpTakeoverStart = "takeover-start"
 	OpTakeoverEnd   = "takeover-end"
+	OpEtcdAccept    = "etcd-accept"
 )
 
 // TakeoverCommandTime is the longest that a command takes. A start asks two nodes and etcd, and each of them has its
@@ -28,7 +30,7 @@ const (
 )
 
 // TakeoverRequest is what the operator names. Attempt is only for an end; LostNode, Authority, Supersede,
-// NodeGone and OnB are only for a start. ExpectedNode has to be the node that is asked.
+// NodeGone and OnB are only for a start, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept. ExpectedNode has to be the node that is asked.
 type TakeoverRequest struct {
 	Version      int      `json:"version"`
 	Operation    string   `json:"operation"`
@@ -40,6 +42,8 @@ type TakeoverRequest struct {
 	Supersede    []string `json:"supersede,omitempty"`
 	NodeGone     []string `json:"node_gone,omitempty"`
 	OnB          bool     `json:"on_b,omitempty"`
+	Etcd         string   `json:"etcd,omitempty"`
+	Revision     int64    `json:"revision,omitempty"`
 }
 
 // TakeoverReply is what became of a command. With Refused nothing was written and nobody was asked for a step. A start that
@@ -61,6 +65,8 @@ type TakeoverAudit struct {
 	Supersede []string `json:"supersede,omitempty"`
 	NodeGone  []string `json:"node_gone,omitempty"`
 	OnB       bool     `json:"on_b,omitempty"`
+	Etcd      string   `json:"etcd,omitempty"`
+	Revision  int64    `json:"revision,omitempty"`
 }
 
 // TakeoverHook carries a command out. It calls audit with "requested" before it does anything, which it leaves if that
@@ -74,7 +80,7 @@ func (s *Server) serveTakeoverCommand(c *net.UnixConn, peer Peer, raw []byte) bo
 	var head struct {
 		Operation string `json:"operation"`
 	}
-	if s.config.TakeoverCommand == nil || json.Unmarshal(raw, &head) != nil || head.Operation != OpTakeoverStart && head.Operation != OpTakeoverEnd {
+	if s.config.TakeoverCommand == nil || json.Unmarshal(raw, &head) != nil || !slices.Contains([]string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept}, head.Operation) {
 		return false
 	}
 	if c.SetDeadline(time.Now().Add(TakeoverCommandTime)) != nil {
@@ -127,10 +133,16 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 	}
 	exact := []string{"version", "operation", "expected_node", "volume"}
 	need := []string{r.ExpectedNode, r.Volume}
-	if r.Operation == OpTakeoverStart {
+	switch r.Operation {
+	case OpTakeoverStart:
 		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b")
 		need = append(need, r.LostNode, r.Authority)
-	} else {
+	case OpEtcdAccept:
+		exact, need = append(exact, "etcd", "revision"), append(need, r.Etcd)
+		if r.Revision <= 0 {
+			return r, errors.New("etcd-accept without a revision")
+		}
+	default:
 		exact, need = append(exact, "attempt"), append(need, r.Attempt)
 	}
 	other := func(k string) bool { return !slices.Contains(exact, k) }
@@ -144,7 +156,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 
 func (s *Server) auditTakeover(ctx context.Context, p Peer, r TakeoverRequest, outcome string) error {
 	return s.config.Audit(ctx, Event{Time: time.Now().UTC(), Peer: p, NodeID: s.config.NodeID, VolumeID: s.config.VolumeID, Generation: s.config.Generation, Operation: r.Operation, Outcome: outcome, ExpectedNode: r.ExpectedNode,
-		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB}})
+		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Etcd: r.Etcd, Revision: r.Revision}})
 }
 
 // ErrTakeoverUnknown: the command was sent, and no answer came. It may have done all that it was to do.

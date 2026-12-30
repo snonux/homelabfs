@@ -6,13 +6,19 @@ package daemoncli
 // Clients of B and C write all the time.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -361,4 +367,108 @@ func TestEtcdGateReaderTakesTheNextMember(t *testing.T) {
 	if r.at%3 == at {
 		t.Fatal("the same member answers")
 	}
+}
+
+// accepts gives etcd-accept at daemon m, and says by which names it was refused.
+func (l *gateLab) accepts(m int, etcd string, revision int64) (admin.TakeoverReply, []string) {
+	l.t.Helper()
+	var out, warned bytes.Buffer
+	err := Run(l.t.Context(), []string{"etcd-accept", "--config", configName(l.configs[m]), "--volume", l.configs[m].VolumeID, "--etcd", etcd, "--revision", strconv.FormatInt(revision, 10)}, &out, &warned)
+	var r admin.TakeoverReply
+	if e := json.Unmarshal(out.Bytes(), &r); e != nil || (err != nil) != errors.Is(err, errTakeoverRefused) || !strings.Contains(warned.String(), "stopped") {
+		l.t.Fatalf("%v, %v: %s%s", err, e, out.String(), warned.String())
+	}
+	return r, planNamesOf(r.Refused)
+}
+
+// shows is what the status of daemon m says of its gate.
+func (l *gateLab) shows(m int) admin.EtcdGate {
+	l.t.Helper()
+	r, err := l.lagOf(m)
+	if err != nil || r.ReplicationLag == nil || r.ReplicationLag.EtcdGate == nil {
+		l.t.Fatalf("%+v, %v", r, err)
+	}
+	return *r.ReplicationLag.EtcdGate
+}
+
+// The way back from an old copy of etcd: a person names it at each node, by what the status shows. A wrong name, and a node
+// that does not say what it has, refuse it, and nothing changes. Then all gates open and the clients go on.
+func TestEtcdGateAcceptsARestoredEtcd(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	if _, names := l.accepts(1, l.shows(1).Etcd, 1); !slices.Equal(names, []string{etcdgate.NotWaiting}) {
+		t.Fatalf("an open gate: %v", names)
+	}
+	dir := l.e.configs[0].Dir
+	l.e.stop(0)
+	l.all(etcdgate.Closed)
+	old := t.TempDir()
+	if err := os.CopyFS(old, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	l.e.start(0)
+	l.all(etcdgate.Open) // each has a withdrawal in etcd now
+	l.e.stop(0)
+	l.all(etcdgate.Closed)
+	l.e.configs[0].Dir = old
+	l.e.start(0)
+	for m := range l.serves {
+		l.await("why daemon "+itoa(m)+" stays closed", func() bool { return strings.Contains(l.gate(m).Waits, "etcd-accept") })
+	}
+	at := l.shows(2)
+	if _, names := l.accepts(2, strings.Repeat("0", 15)+"1", 1); !slices.Equal(names, []string{etcdgate.OtherEtcd}) {
+		t.Fatalf("another ID: %v", names)
+	}
+	if _, names := l.accepts(2, at.Etcd, at.Revision+1000); !slices.Equal(names, []string{etcdgate.OtherEtcd}) {
+		t.Fatalf("a higher revision: %v", names)
+	}
+	l.proxies[0].freeze() // A does not see this etcd
+	l.await("A sees no etcd", func() bool {
+		return strings.Contains(l.gate(0).Waits, "not read")
+	})
+	l.await("a refusal for A", func() bool {
+		_, names := l.accepts(2, at.Etcd, at.Revision)
+		return slices.Equal(names, []string{etcdgate.OtherEtcd})
+	})
+	l.proxies[0].melt()
+	l.silent(300*time.Millisecond, 1, 2)
+	for m := range l.serves {
+		l.await("daemon "+itoa(m)+" accepts", func() bool { _, names := l.accepts(m, at.Etcd, at.Revision); return len(names) == 0 })
+		raw, err := os.ReadFile(filepath.Join(l.configs[m].ControlDir, serveAdminAudit))
+		if err != nil || !bytes.Contains(raw, []byte(`"operation":"etcd-accept","enabled":false,"outcome":"applied"`)) || !bytes.Contains(raw, []byte(`"etcd":"`+at.Etcd+`","revision":`)) {
+			t.Fatalf("%v: %s", err, raw)
+		}
+	}
+	l.all(etcdgate.Open)
+	l.moves(1)
+	l.moves(2)
+	l.kept()
+}
+
+// A node that is away cannot say whether a takeover that this etcd forgot came to its end there, so no gate goes on.
+func TestEtcdGateAcceptsNothingWithoutEachNode(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	l.e.stop(0)
+	l.all(etcdgate.Closed)
+	old := t.TempDir()
+	if err := os.CopyFS(old, os.DirFS(l.e.configs[0].Dir)); err != nil {
+		t.Fatal(err)
+	}
+	l.e.start(0)
+	l.all(etcdgate.Open)
+	l.e.stop(0)
+	l.all(etcdgate.Closed)
+	l.stopOne(2)
+	l.e.configs[0].Dir = old
+	l.e.start(0)
+	for m := range 2 {
+		l.await("why daemon "+itoa(m)+" stays closed", func() bool { return strings.Contains(l.gate(m).Waits, "etcd-accept") })
+	}
+	at := l.shows(0)
+	r, names := l.accepts(0, at.Etcd, at.Revision)
+	if !slices.Contains(names, blockNodeSilent) || !strings.Contains(r.Refused[slices.Index(names, blockNodeSilent)].Reason, l.configs[2].NodeID) {
+		t.Fatalf("%+v", r.Refused)
+	}
+	l.comes(0, etcdgate.Closed)
 }

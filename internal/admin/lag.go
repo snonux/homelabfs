@@ -190,11 +190,14 @@ type EtcdWatch struct {
 
 // EtcdGate is the gate of a node with all_origin_etcd_gate (docs/spec/Takeover/08-rc01-close-and-notes.md). State is
 // UNCONFIRMED (never open under this authority), OPEN, CLOSED or SUPERSEDED (closed for good, an attempt began). Cause is
-// what closed it last, Waits why it is not open now, Checked the last answer of etcd, Closings a count of this launch.
+// what closed it last, Waits why it is not open now, Checked the last answer of etcd, Closings a count of this launch. Etcd and
+// Revision are the ID of the etcd that answered then, and how far it was: etcd-accept names them.
 type EtcdGate struct {
 	State    string `json:"state"`
 	Since    string `json:"since"`
 	Checked  string `json:"checked,omitempty"`
+	Etcd     string `json:"etcd,omitempty"`
+	Revision int64  `json:"revision,omitempty"`
 	Cause    string `json:"cause,omitempty"`
 	Waits    string `json:"waits,omitempty"`
 	Closings uint64 `json:"closings"`

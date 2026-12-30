@@ -25,7 +25,7 @@ func (k *Keeper) judge(a record.NormalAuthority, hash record.Hash, look coord.Ga
 		return "etcd was not read: " + err.Error(), false
 	}
 	k.mu.Lock()
-	k.status.Checked = time.Now()
+	k.status.Checked, k.status.Etcd = time.Now(), Etcd{look.Store, look.Revision}
 	k.mu.Unlock()
 	if cause := k.seen.follows(look); cause != "" {
 		return cause, false
@@ -69,14 +69,14 @@ func (h *history) follows(look coord.GateLook) string {
 		return h.back
 	}
 	if h.revision != 0 && look.Store != h.store {
-		return fmt.Sprintf("another etcd answers (%x) than before (%x)", look.Store, h.store)
+		return fmt.Sprintf("another etcd answers (%x) than before (%x); if that is the right one now, a person has to say so (etcd-accept)", look.Store, h.store)
 	}
 	back := look.Revision < h.revision
 	for i := range keys {
 		back = back || keys[i] < h.keys[i]
 	}
 	if back {
-		h.back = fmt.Sprintf("etcd went back from revision %d to %d: it was restored from an old copy, and what it forgot is not known; a person has to look", h.revision, look.Revision)
+		h.back = fmt.Sprintf("etcd went back from revision %d to %d: it was restored from an old copy, and what it forgot is not known; a person has to look (etcd-accept)", h.revision, look.Revision)
 		return h.back
 	}
 	h.store, h.revision, h.keys = look.Store, look.Revision, keys

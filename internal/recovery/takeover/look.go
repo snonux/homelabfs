@@ -38,6 +38,8 @@ type Facts struct {
 	// Blocks are what a plan at that node would name. That it is stopped is one only if no attempt of
 	// Answered stopped it.
 	Blocks   []Line
+	Gate     bool   // it closes its gate at the first look at etcd that fails or finds an attempt (all_origin_etcd_gate)
+	Etcd     uint64 // the ID of the etcd that this gate saw at its last look, 0 if that failed. No takeover reads it
 	Room     bool   // for one more successor beside its authority file (normalnode.SuccessorFiles.Room)
 	Registry uint64 // the revision of its registry
 	Epoch    uint64 // the floor of its promises for the closure, with Term (promise.Floor.Effective)

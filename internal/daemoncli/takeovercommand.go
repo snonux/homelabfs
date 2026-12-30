@@ -17,8 +17,8 @@ import (
 
 // olderBuildHelp: validateAuditLine refuses a field that it does not know, and OpenAudit then refuses the start.
 const olderBuildHelp = `
-An older build of the daemon does not start with an audit that has a line of takeover-start or
-takeover-end, also of a refused one. The way back to it: with the daemon stopped, move
+An older build of the daemon does not start with an audit that has a line of takeover-start,
+takeover-end or etcd-accept, also of a refused one. The way back to it: with the daemon stopped, move
 ` + serveAdminAudit + ` out of control_dir and keep it. The daemon begins a new one.
 `
 

@@ -32,6 +32,7 @@ func checkEtcdGate(c Config) error {
 
 // etcdGate is the gate's part of a daemon.
 type etcdGate struct {
+	node     *normalnode.EtcdGate
 	keeper   *etcdgate.Keeper
 	reader   *gateReader
 	root     *vfs.OS
@@ -51,7 +52,7 @@ func (s *replicationServe) openEtcdGate(ctx context.Context, c Config) (_ *etcdG
 	config := etcdConfig(c, cluster, s.opts.etcdTimeout)
 	config.Quiet = true
 	// Not ctx, which is the start's or ends before the last call does.
-	g := &etcdGate{patience: s.opts.timeout / 3, reader: &gateReader{open: func() ([]*coord.Client, error) { return coord.NewEtcdMembers(context.WithoutCancel(ctx), config) }}}
+	g := &etcdGate{node: s.node.EtcdGate(), patience: s.opts.timeout / 3, reader: &gateReader{open: func() ([]*coord.Client, error) { return coord.NewEtcdMembers(context.WithoutCancel(ctx), config) }}}
 	if g.root, err = vfs.NewOS(ctx, c.ControlDir); err != nil {
 		return nil, err
 	}
@@ -61,7 +62,7 @@ func (s *replicationServe) openEtcdGate(ctx context.Context, c Config) (_ *etcdG
 	for _, damage := range g.log.Aside() {
 		s.log.Warn("etcd gate: a record of an earlier launch could not be read and was set aside; it decides nothing, and may be moved out of control_dir", "file", cutError(damage))
 	}
-	g.keeper = etcdgate.New(etcdgate.Config{Node: s.node.EtcdGate(), Reader: g.reader, Recorder: gateRecorder{c, cluster, s.opts.etcdTimeout}, Log: g.log,
+	g.keeper = etcdgate.New(etcdgate.Config{Node: g.node, Reader: g.reader, Recorder: gateRecorder{c, cluster, s.opts.etcdTimeout}, Log: g.log,
 		Pause: s.opts.tick, Changed: func(now etcdgate.Status) { logEtcdGate(s.log, now) }})
 	return g, nil
 }
@@ -190,7 +191,7 @@ func (g *etcdGate) lag(hook func(context.Context) (admin.ReplicationLag, error))
 			s := g.keeper.Status()
 			lag.EtcdGate = &admin.EtcdGate{State: s.State, Since: s.Since.UTC().Format(time.RFC3339), Cause: s.Cause, Waits: s.Waits, Closings: s.Closings}
 			if !s.Checked.IsZero() {
-				lag.EtcdGate.Checked = s.Checked.UTC().Format(time.RFC3339)
+				lag.EtcdGate.Checked, lag.EtcdGate.Etcd, lag.EtcdGate.Revision = s.Checked.UTC().Format(time.RFC3339), etcdName(s.Etcd.Store), s.Etcd.Revision
 			}
 			normalnode.FitLag(&lag)
 		}

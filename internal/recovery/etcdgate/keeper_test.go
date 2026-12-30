@@ -53,6 +53,7 @@ type fakeNode struct {
 	holds       error
 	epoch, term uint64
 	open, ended record.Hash
+	saw         uint64
 	onClose     func()
 	life        byte
 }
@@ -71,6 +72,7 @@ func (n *fakeNode) Raise(_ context.Context, _ record.UUID, g coord.Allocation) e
 	n.epoch, n.term = g.Grant.History.Epoch, g.Grant.History.CoordinatorTerm
 	return nil
 }
+func (n *fakeNode) Saw(store uint64) { n.saw = store }
 func (n *fakeNode) Close() {
 	n.open = record.Hash{}
 	if n.onClose != nil {
@@ -130,7 +132,9 @@ type world struct {
 // GateLook gives the memory store an ID, as etcd has one.
 func (w *world) GateLook(ctx context.Context, volume, node fsapi.UUID) (coord.GateLook, error) {
 	look, err := w.reader.GateLook(ctx, volume, node)
-	look.Store = w.store
+	if err == nil {
+		look.Store = w.store
+	}
 	return look, err
 }
 
@@ -263,6 +267,9 @@ func TestShortOutageEndsOpen(t *testing.T) {
 	w.etcd.SetQuorum(false)
 	w.round()
 	w.is(Closed)
+	if w.node.saw != 0 {
+		t.Fatalf("the node saw etcd %x in a look that failed", w.node.saw)
+	}
 	if records != 0 || !slices.Equal(w.kinds(), oneOutage[:2]) {
 		t.Fatalf("closed after %d records; %v", records, w.kinds())
 	}
@@ -276,6 +283,9 @@ func TestShortOutageEndsOpen(t *testing.T) {
 	look, err := w.reader.GateLook(t.Context(), id(5), id(4))
 	if err != nil || look.Withdrawal == nil || look.Withdrawal.Withdrawal.Request != 2 || look.Withdrawal.Withdrawal.Ordinal != 3 || !slices.Equal(w.kinds(), oneOutage) {
 		t.Fatalf("%+v, %v, %v", look.Withdrawal, err, w.kinds())
+	}
+	if w.node.saw != w.store {
+		t.Fatalf("the node saw etcd %x", w.node.saw)
 	}
 	if s := w.k.Status(); s.Closings != 1 || !strings.Contains(s.Cause, "etcd was not read") || s.Waits != "" {
 		t.Fatalf("%+v", s)

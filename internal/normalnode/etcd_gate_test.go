@@ -170,3 +170,19 @@ func TestEtcdGateCloseIsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// A node says whether it has the gate, and which etcd that saw last.
+func TestFactsSayTheEtcdGate(t *testing.T) {
+	h, n := inRole(t, roleC)
+	if f := h.facts(n); f.Gate || f.Etcd != 0 {
+		t.Fatalf("without the gate: %+v", f)
+	}
+	n.repl.etcdGate = &EtcdGate{node: n, changed: make(chan struct{})}
+	if f := h.facts(n); !f.Gate || f.Etcd != 0 {
+		t.Fatalf("before a look: %+v", f)
+	}
+	n.EtcdGate().Saw(77)
+	if f := h.facts(n); !f.Gate || f.Etcd != 77 {
+		t.Fatalf("%+v", f)
+	}
+}

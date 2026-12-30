@@ -100,6 +100,9 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
 	out := takeover.Facts{By: f.self, Registry: f.registry}
+	if g := n.EtcdGate(); g != nil {
+		out.Gate, out.Etcd = true, g.saw.Load()
+	}
 	var l planLines
 	if f.known {
 		out.Authority = f.authority

@@ -27,6 +27,7 @@ type Node interface {
 	Holds(authority record.Hash) error
 	Floor(volume record.UUID) (epoch, term uint64, err error)
 	Raise(ctx context.Context, volume record.UUID, grant coord.Allocation) error
+	Saw(store uint64) // the etcd of the last look, 0 if that failed
 	Close()
 	End(authority record.Hash)
 	Open(authority record.Hash)
@@ -65,6 +66,7 @@ type Status struct {
 	Cause    string    // what closed the gate last
 	Waits    string    // why it is not open now
 	Closings uint64    // since the start of this node
+	Etcd     Etcd      // that answered last
 }
 
 // Config is all that a Keeper needs.
@@ -77,10 +79,11 @@ type Config struct {
 	Changed  func(Status)  // hears of each change of State, from a goroutine of its own, or nil
 }
 
-// Keeper is used by one goroutine, but for Status.
+// Keeper is used by one goroutine, but for Status and Accept.
 type Keeper struct {
 	cfg       Config
-	hash      record.Hash // the authority that the rest is about
+	turn      chan struct{} // has an element while a Round or a part of Accept is at work, which own all down to seen
+	hash      record.Hash   // the authority that the rest is about
 	gate      *fence.ServingGate
 	confirmed bool   // the gate was open once
 	checked   bool   // etcd takes what this node records
@@ -100,7 +103,7 @@ const mostUntold = 16
 // New returns a Keeper. The gate of its node is closed.
 func New(cfg Config) *Keeper {
 	cfg.Node.Close()
-	return &Keeper{cfg: cfg, status: Status{State: Unconfirmed, Since: time.Now()}}
+	return &Keeper{cfg: cfg, turn: make(chan struct{}, 1), status: Status{State: Unconfirmed, Since: time.Now()}}
 }
 
 // Status may be asked at any time.
@@ -129,6 +132,10 @@ func (k *Keeper) Run(ctx context.Context) {
 // Round looks and does what follows, and looks once more if etcd was asked for something in between: the gate opens
 // only on what a look found after that.
 func (k *Keeper) Round(ctx context.Context) {
+	_ = k.alone(ctx, func() error { k.round(ctx); return nil })
+}
+
+func (k *Keeper) round(ctx context.Context) {
 	if k.look(ctx) {
 		k.look(ctx)
 	}
@@ -151,6 +158,7 @@ func (k *Keeper) look(ctx context.Context) (again bool) {
 	if err != nil && ctx.Err() != nil {
 		return false // this node ends; that says nothing about etcd
 	}
+	k.cfg.Node.Saw(look.Store) // 0 after an error
 	cause, attempt := k.judge(a, hash, look, err)
 	switch {
 	case attempt || k.ended:
