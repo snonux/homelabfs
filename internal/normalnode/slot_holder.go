@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,9 @@ import (
 // slotHolderWait is how long the requests of others wait behind one open slot.
 // A looks ten times in that time, so one waits up to a tenth longer.
 const slotHolderWait = 5 * time.Second
+
+// holderWait is that time on this node: ClientOptions.HolderWait, where it is set.
+func (s *roleState) holderWait() time.Duration { return cmp.Or(s.cfg.holderWait, slotHolderWait) }
 
 // slotHold is what A knows about the age of the open slot. serial and since
 // belong to the stream lock, and since is a time that was read under it.
@@ -237,6 +241,53 @@ func startHolderWatch(r *Replication) *holderWatch {
 	w := &holderWatch{stop: stop}
 	w.done.Go(func() { r.watchHolder(ctx, time.Now, slotHolderWait) })
 	return w
+}
+
+// startOwnSlotWatch looks at A's own slot for the status alone, on a node with runs that has
+// neither the client path nor the snapshot planner: nobody else looks there by the clock, and
+// PartnerWait would stay silent however long a writer waits.
+func startOwnSlotWatch(r *Replication, clock func() time.Time, every time.Duration) *holderWatch {
+	ctx, stop := context.WithCancel(context.Background())
+	w := &holderWatch{stop: stop}
+	w.done.Go(func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				r.lookAtOwnSlot(clock)
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+	return w
+}
+
+// ownSlotUnwatched: nobody but startOwnSlotWatch looks at the slot of an A with runs.
+func (c *ReplicationConfig) ownSlotUnwatched() bool {
+	return c.Roles != nil && c.Roles.runs != nil && c.Client == nil && !c.PlanSnapshotRequests
+}
+
+// lookAtOwnSlot notes on A who holds the slot and since when. It answers and sends nothing, and
+// denies nobody: without the client path nothing is bounded, as before.
+func (r *Replication) lookAtOwnSlot(clock func() time.Time) {
+	r.mu.Lock()
+	s, hash := r.roles, r.hash
+	r.mu.Unlock()
+	if s == nil || s.cfg.runs == nil {
+		return
+	}
+	c, err := s.closureFor(hash)
+	if err != nil {
+		return // not A
+	}
+	_ = c.serial.quiet(func() error { // never fails; the clock is read under the lock (checkHolder)
+		now := clock()
+		h, open := c.noteHolder()
+		c.hold.noteSeen(h, open, now)
+		return nil
+	})
 }
 
 func (w *holderWatch) Close() error {

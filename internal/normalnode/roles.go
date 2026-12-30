@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -102,6 +103,8 @@ type RoleConfig struct {
 	snapshotRequests bool
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
+	// holderWait is ClientOptions.HolderWait for the status (PartnerWait); zero: slotHolderWait.
+	holderWait time.Duration
 	// holds lets A's memory role release published slots (client_release.go); only
 	// ClientOptions.Retirement sets it. Nil, the role holds everything.
 	holds holdsFunc

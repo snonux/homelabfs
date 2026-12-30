@@ -59,6 +59,46 @@ type ReplicationLag struct {
 	MarkedUnread  string          `json:"marked_journals_unread,omitempty"`
 	// Takeover is there with all_origin_takeover, also at a node that serves.
 	Takeover *Takeover `json:"takeover,omitempty"`
+	// Transactions is there on a node that joins transactions and writes in one order, which no
+	// configuration key switches on yet.
+	Transactions *Transactions `json:"transactions,omitempty"`
+}
+
+// Transactions is what holds the one order of transactions and writes at this node
+// (docs/spec/Transactions/06-one-order-joining.md, item 8, W1). PartnerWait is there on the
+// sequencer while a write of its own waits for the owner partner, and with it every write behind.
+// PartnerPin is there on the owner partner while it keeps its copy of the sequencer's journal.
+// Restart is why only a new start of this node ends a wait; then PartnerWait is not there.
+type Transactions struct {
+	PartnerWait *PartnerWait `json:"partner_wait,omitempty"`
+	PartnerPin  *PartnerPin  `json:"partner_pin,omitempty"`
+	Restart     string       `json:"restart,omitempty"`
+}
+
+// PartnerWait names the open slot, since when the sequencer sees it open, and the node of the
+// partner. Why is what holds the sequencer's own origin up, if anything does. Needs says where to look.
+type PartnerWait struct {
+	State     string `json:"state"`
+	Authority string `json:"authority"`
+	Slot      uint64 `json:"slot"`
+	Since     string `json:"since"`
+	Partner   string `json:"partner"`
+	Why       string `json:"why,omitempty"`
+	Needs     string `json:"needs"`
+}
+
+// PartnerPin is what the partner keeps of its copy of StreamJournal: all from frame From on, zero
+// for the whole copy, which is Bytes against the bound Limit. State is PIN, or PIN_FULL: then the
+// partner takes no further frame of that journal, and in the end every write waits. Why says what
+// is kept and what ends it, Needs is there with PIN_FULL.
+type PartnerPin struct {
+	State         string `json:"state"`
+	StreamJournal string `json:"stream_journal"`
+	From          uint64 `json:"from"`
+	Bytes         int64  `json:"bytes"`
+	Limit         int64  `json:"limit"`
+	Why           string `json:"why"`
+	Needs         string `json:"needs,omitempty"`
 }
 
 // MarkedJournal is one journal, own or a copy, whose end journal-repair-tail leaves as it is
