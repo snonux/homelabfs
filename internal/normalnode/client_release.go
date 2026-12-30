@@ -173,5 +173,16 @@ func (c *CatchUp) holds(ctx context.Context, frames []record.NormalRef) error {
 	case c.round.receiver == nil:
 		return errors.New("normalnode: this node keeps no copies of the volume")
 	}
-	return c.round.receiver.Holds(ctx, frames...)
+	err := c.round.receiver.Holds(ctx, frames...)
+	if err == nil {
+		return nil
+	}
+	left := c.beyondStart(c.round, frames)
+	switch len(left) {
+	case 0:
+		return nil
+	case len(frames):
+		return err
+	}
+	return c.round.receiver.Holds(ctx, left...) // the trim took a part of the slot
 }
