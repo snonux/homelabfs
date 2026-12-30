@@ -84,7 +84,7 @@ type MixedImage struct {
 // MixedStart lets a recovery start at the checkpoint and not at the first baseline (r15
 // slice 5e). Evidence has one entry for each of Answers. Such a checkpoint has no open
 // transaction, no answer of a retired request, and its Identities in the order of their
-// operations.
+// operations and without those of declined writes, which may be asked for again.
 type MixedStart struct {
 	Generation uint64
 	Evidence   []MixedEvidence `wire:"max=4096"`

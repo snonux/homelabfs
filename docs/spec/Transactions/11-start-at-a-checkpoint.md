@@ -29,7 +29,9 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
 
    Requests that a floor or the end of their session has retired are not carried. Their claims
    are known by the sessions' floors, and their operations by the table of identities, which is
-   in the order of the operations. So the checkpoint that a recovery makes behind a start is, but
+   in the order of the operations and leaves out those of declined writes: a client may ask for
+   one again under a successor (part 9, slice 3b). So the checkpoint that a recovery makes behind
+   a start is, but
    for its images (item 4), byte for byte the one of a full replay. Version 1 is as it was.
 3. **What the start does.** `Recover` still gets every predecessor, because each must succeed the
    one before. The authorities up to the start must be exactly those that the checkpoint lists.
