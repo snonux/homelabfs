@@ -221,6 +221,7 @@ func (r *TransactionReservation) Publish(ctx context.Context, p TransactionPubli
 	r.next.cut = cloneCut(&p.Cut)
 	s.versions = append(s.versions, r.next)
 	s.selected, s.visible = r.next, r.next
+	s.used.Store(s.visible.bytes + 1)
 	s.frontiers.Selected, s.frontiers.Visible = cloneCut(&p.Cut), cloneCut(&p.Cut)
 	s.shown.Store(cloneCut(&p.Cut))
 	r.ended, r.gated = true, false

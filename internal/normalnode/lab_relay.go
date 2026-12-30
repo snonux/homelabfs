@@ -3,9 +3,11 @@ package normalnode
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -21,6 +23,7 @@ import (
 // that was under way has had its IO.
 type LabRelay struct {
 	client *Client
+	view   atomic.Pointer[logicalview.Store] // A's committed view, for UsedBytes
 
 	mu     sync.Mutex
 	link   *carrierLink
@@ -47,7 +50,7 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 	if c == nil || c.relay == nil {
 		return nil, fsapi.Unsupported
 	}
-	a, _, err := c.repl.clientAuthority()
+	a, hash, err := c.repl.clientAuthority()
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +58,9 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 		return nil, fsapi.Unsupported
 	}
 	l := c.relay
+	if cl, err := c.repl.roles.closureFor(hash); err == nil {
+		l.view.Store(cl.view)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.over() {
