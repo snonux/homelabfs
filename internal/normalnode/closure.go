@@ -50,6 +50,7 @@ type closure struct {
 	trust          *retireTrust // lets the producer retire claims (client_retire.go), or nil
 	carrier        Carrier
 	early          earlyDurable
+	stated         statedDurable
 	clients        bool // the client path: REQUESTs reach the Machine
 	isolateRetries bool
 	syncRoute      *syncRoute // optional, under the stream lock

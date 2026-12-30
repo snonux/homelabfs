@@ -125,7 +125,9 @@ Resolve grants in predecessor order, before admitting a successor grant:
      at that number. The number alone proves nothing; and
   3. O's own disk has no mark that this stream lost or may have lost something: an end
      set aside, a stream that did not open, a copy or book that is LOST or in doubt. The
-     report carries that mark, and a repair does not take it away.
+     report carries that mark, and a repair does not take it away. A torn tail that was
+     released under a durable seal which names it is no such mark
+     ([part 2](02-r17-streams-reconciliation.md#stage-then-decline)).
 
   If the seal ends below such a statement or has another frame there, asserted bytes are
   missing: `QUARANTINED`, as in

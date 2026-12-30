@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,81 @@ func TestLabRestartThreeVMs(t *testing.T) {
 	}
 	mounted = false
 	v.on(3, nil, "umount "+a)
+	v.notOver(0)
+	v.notOver(2)
+	time.Sleep(time.Second)
+	v.term(2)
+	v.term(1)
+	v.term(0)
+}
+
+// Node C loses its power while two programs write, one through A and one through C, each
+// write synced before the next. Both go on once C is back, and no byte is missing or old.
+// HFS_M1_CUTS is the number of rounds, each with three empty nodes and at another moment.
+func TestLabRestartUnderLoadThreeVMs(t *testing.T) {
+	rounds := 1
+	if s := os.Getenv("HFS_M1_CUTS"); s != "" {
+		var err error
+		if rounds, err = strconv.Atoi(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range rounds {
+		t.Run(strconv.Itoa(i), func(t *testing.T) { cutUnderLoad(t, 3+7*i%17) })
+	}
+}
+
+// cutUnderLoad cuts C's power once the program at A has count writes confirmed. The volume
+// takes 63 changes: two files, twice 28 writes and what the mounts need.
+func cutUnderLoad(t *testing.T, count int) {
+	v := startLabVMs(t, withLabRestart)
+	v.formOrdered()
+	v.logged(0, labReady)
+	v.logged(2, labReady)
+	mounts := map[string]string{"a": v.addresses[0], "c": v.addresses[2]}
+	mounted := true
+	defer func() {
+		if mounted { // the test failed: free the VM for the next run
+			_ = v.vm(t.Context(), "ssh", v.names[3], "pkill -f hfs-load; umount -f -l "+v.dir+"/a "+v.dir+"/c").Run()
+		}
+	}()
+	v.on(3, nil, "rm -f /run/hfs-load-* /run/hfs-acked-*")
+	for m, address := range mounts {
+		v.on(3, nil, "set -e; mkdir "+v.dir+"/"+m+"; mount -t nfs -o "+labMountOptions+" "+address+":/ "+v.dir+"/"+m+
+			"; head -c 14336 /dev/urandom >/run/hfs-load-"+m+"; : >"+v.dir+"/"+m+"/"+m+"; : >/run/hfs-acked-"+m)
+	}
+	for m := range mounts {
+		v.on(3, nil, "nohup sh -c 'for i in $(seq 0 27); do dd if=/run/hfs-load-"+m+" of="+v.dir+"/"+m+"/"+m+
+			" bs=512 skip=$i seek=$i count=1 conv=notrunc oflag=dsync status=none || exit 1; echo $i >>/run/hfs-acked-"+m+
+			"; done; echo done >>/run/hfs-acked-"+m+"' </dev/null >/run/hfs-load-"+m+".log 2>&1 &")
+	}
+	v.on(3, nil, "for i in $(seq 600); do test $(wc -l </run/hfs-acked-a) -ge "+strconv.Itoa(count)+" && exit 0; sleep 0.1; done; exit 1")
+	v.host("cut", 2)
+	<-v.exits[2] //nolint:errcheck // the ssh of a VM that is gone
+	v.daemons[2] = nil
+	v.logged(0, "node C is gone")
+	t.Logf("confirmed at the cut: %s", v.on(3, nil, "wc -l /run/hfs-acked-a /run/hfs-acked-c"))
+	v.host("start", 2)
+	v.on(2, nil, "rm "+v.dir+"/control/"+serveAdminSocket) // the operator's part after a power cut
+	v.flags = orderedPortFlag + " --restart"
+	v.launch(2)
+	v.logged(0, "node C is back")
+	v.logged(2, labReady)
+	for _, line := range strings.Split(v.logs[2].String(), "\n") {
+		if strings.Contains(line, "the write that was open") {
+			t.Log(line)
+		}
+	}
+	for m := range mounts {
+		v.on(3, nil, "for i in $(seq 300); do grep -q done /run/hfs-acked-"+m+" && break; sleep 1; done; grep -q done /run/hfs-acked-"+m+" || { cat /run/hfs-acked-"+m+" /run/hfs-load-"+m+".log; exit 1; }")
+	}
+	for at := range mounts {
+		for m := range mounts {
+			v.on(3, nil, "cmp /run/hfs-load-"+m+" "+v.dir+"/"+at+"/"+m)
+		}
+	}
+	mounted = false
+	v.on(3, nil, "umount "+v.dir+"/a "+v.dir+"/c")
 	v.notOver(0)
 	v.notOver(2)
 	time.Sleep(time.Second)

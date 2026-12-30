@@ -107,6 +107,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 	}), map[string][]string{
 		"first seal and reply only: verify the shared lock and gate, then read and install inside Sequence": {
 			"published_seal.go closure.retainedReport: machine.LeftBy",
+			"serial_seal.go closure.neverSaved: machine.LeftBy",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
 			"published_install.go RestartSeal.applyPublished: cl.serial",

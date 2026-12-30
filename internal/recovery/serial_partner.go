@@ -8,11 +8,11 @@ import "git.buetow.org/homelabfs/internal/journal/record"
 func (b *serialBuilder) oldLedger(s Submission) (Ledger, bool) {
 	l := b.l
 	if len(s.Reports) != 1 || s.Reports[0].Payload.Torn != nil || len(b.partner) == 0 ||
-		len(l.Retained) != 3*len(l.Grants) || len(b.partner)%3 != 0 || len(l.Assertions) != 0 {
+		len(l.Retained) != 3*len(l.Grants) || len(b.partner)%3 != 0 {
 		return Ledger{}, false
 	}
 	out := Ledger{Authority: l.Authority, Old: l.Old, Continuous: true, IssuedThrough: l.IssuedThrough,
-		RetainedFrames: make(map[record.NormalRef][]byte)}
+		Assertions: l.Assertions, RetainedFrames: make(map[record.NormalRef][]byte)}
 	r := s.Reports[0]
 	old := make([]Frame, len(r.Frames))
 	for ref, raw := range r.Frames {

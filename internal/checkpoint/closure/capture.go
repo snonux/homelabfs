@@ -265,7 +265,7 @@ func (ix *index) slot(cert record.NormalRef, sel record.SlotSelection) (record.S
 			continue
 		}
 		if r, err := record.DecodeNormal(raw); err == nil {
-			if frag, isFragment := r.Payload.(record.OriginFragment); isFragment && sha256.Sum256(frag.GrantBytes) == sel.Grant.SHA256 {
+			if frag, isFragment := r.Payload.(record.OriginFragment); isFragment && sha256.Sum256(frag.GrantBytes) == sel.Grant.SHA256 && ofGrantedLaunch(f, frag) {
 				s.Fragment = f
 			}
 		}
