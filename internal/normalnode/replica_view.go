@@ -208,6 +208,15 @@ func (r *viewRun) rebuild(ctx context.Context, slot uint64) (*logicalview.Store,
 		return nil, none, err
 	}
 	r.from = from
+	s, cut, err := r.fromStart(ctx, slot)
+	if err != nil {
+		return nil, none, r.c.unlessReplaced(ctx, r.round, from, err)
+	}
+	return s, cut, nil
+}
+
+func (r *viewRun) fromStart(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, error) {
+	var none record.SelectedRef
 	told, err := r.told(ctx, slot)
 	if err != nil {
 		return nil, none, err
@@ -225,7 +234,7 @@ func (r *viewRun) rebuild(ctx context.Context, slot uint64) (*logicalview.Store,
 		return nil, none, errors.Join(err, history.failed)
 	}
 	var s *logicalview.Store
-	if from == nil {
+	if r.from == nil {
 		s, err = r.fromEmpty(ctx, cut, history)
 	} else {
 		s, err = r.behind(ctx, cut, history)

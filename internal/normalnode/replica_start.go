@@ -63,6 +63,31 @@ func (s *viewStart) begins(stream record.OriginStream, src *segment.OriginSource
 	return fmt.Errorf("%w, nor where the installed checkpoint ends", err)
 }
 
+// unlessReplaced is err, or ErrNotReady if another checkpoint was installed since a view began at
+// from. An install cuts copies, so a reader of these fails. That says nothing of the disk, and
+// the next try begins at the new checkpoint.
+func (c *CatchUp) unlessReplaced(ctx context.Context, round *catchUpRound, from *viewStart, err error) error {
+	if errors.Is(err, ErrNotReady) {
+		return err
+	}
+	// An install cuts the copies before it names its checkpoint, all under the lock of the
+	// receiver. This takes that lock, so none is halfway any more.
+	_, _ = round.receiver.Checkpoints()
+	a, _, _, _ := c.repl.installedAt()
+	root, lost := receiver.InstalledRoot(ctx, c.journals.backend, a)
+	if lost != nil {
+		return err
+	}
+	var now *viewStart
+	if root != nil {
+		now = &viewStart{digest: root.Checkpoint, policy: root.Policy}
+	}
+	if from.same(now) {
+		return err
+	}
+	return fmt.Errorf("%w: another checkpoint was installed meanwhile: %v", ErrNotReady, err)
+}
+
 // startFor chooses the start for slot. The slot 0 asks for none in particular.
 func (r *viewRun) startFor(ctx context.Context, slot uint64) (*viewStart, error) {
 	b := r.c.journals.backend

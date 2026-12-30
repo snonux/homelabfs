@@ -151,7 +151,7 @@ func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.Sel
 	}
 	ends, err := c.readJournals(ctx, r, cut, from)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, c.unlessReplaced(ctx, r, from, err)
 	}
 	if _, ok := ends[at.Stream]; !ok {
 		return 0, 0, fmt.Errorf("%w: no copy of journal %s", ErrCopyUnknown, at.Stream.Journal)

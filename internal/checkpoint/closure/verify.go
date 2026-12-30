@@ -61,7 +61,8 @@ type Inputs struct {
 	Predecessor *record.ClosureCheckpoint
 	// Followed says that this manifest, by its digest, was verified beside its predecessor before
 	// (as each one is before its install). A named predecessor may be absent then, and that the
-	// first slot follows its cut is not looked at again.
+	// first slot follows its cut is not looked at again. A new caller must have the same guarantee:
+	// without it a gap between the two would pass. Never set it for a manifest that is only fetched.
 	Followed     bool
 	Promise      *record.NormalRef
 	Transactions *TxnGraph

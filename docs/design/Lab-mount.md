@@ -403,7 +403,7 @@ The node keeps that word for a retry: one that writes hears of each new cut befo
 | A slot of a transaction, a launch that ended, a second journal of one launch | `Stale` |
 | A slot that a later launch of its origin finished, or its own in the same journal, without [A's proof](../spec/Takeover/02-r17-streams-reconciliation.md#a-finished-slot-in-the-replay-of-a-replica) | `Invalid`, or `Unavailable` if a frame of the proof is not here |
 | More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
-| Another install or another installed checkpoint during the rebuild, no session with A | `ErrNotReady` |
+| Another install or another installed checkpoint during the rebuild or the inspection, no session with A | `ErrNotReady` |
 
 On a node that restarted, the rebuild does not use its own earlier journals. If a slot needs one, the rebuild is refused.
 
@@ -415,8 +415,9 @@ On a node that restarted, the rebuild does not use its own earlier journals. If 
   that serves. The [larger volume](#a-larger-volume) takes 172 and 649 MiB. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
 - The view takes no further write. Its claims are copies, so they do not hold back `Close`
   (`logicalview.ReplayGenesis`).
-- The budget holds the view with its baseline. Beside it lies one file of the checkpoint at a time, the baseline or a part of the
-  claims; a file above the bound for a checkpoint of this volume is refused before it is read.
+- The budget holds the view. Beside it a rebuild from a checkpoint holds the decoded baseline until the view is there, and one
+  part of the claims at a time. With a baseline of 32 MiB that was 96 MiB (measured in the review), where the budget
+  reserved 2320 MiB. A file above the bound for a checkpoint of this volume is refused before it is read.
 - It holds no lock of a journal while it reads, so frames keep arriving. An install of the authority does not
   wait for it. The end of the catch-up round cancels it and waits for one frame or one step of the replay.
 - A rebuild from an installed checkpoint and a resync wait for each other, each no longer than its own context. So
