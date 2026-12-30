@@ -352,7 +352,8 @@ func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 		before := x.rowsOpen(1)
 		for range 300 { // the call has just begun, so A dies in the middle of it
 			time.Sleep(5 * time.Millisecond)
-			if open = x.rowsOpen(1); len(open) != 0 && !slices.Equal(open, before) {
+			open = x.rowsOpen(1)
+			if slices.ContainsFunc(open, func(call string) bool { return !slices.Contains(before, call) }) {
 				return nil
 			}
 		}
