@@ -134,7 +134,7 @@ control/cluster.json
 control/incarnations/<fresh-incarnation-uuid>.json
 ```
 
-The immutable version-1 `cluster.json` records `format_version`, `cluster_id`
+The `cluster.json` of version 1 records `format_version`, `cluster_id`
 and `node_id`, binding this control directory to its cluster. It is written under
 `cluster.json.tmp`, synced and renamed, and is durable before `incarnations` is
 made. An existing corrupt, foreign or incorrectly private binding is refused and
@@ -145,7 +145,18 @@ would write, `incarnations` does not exist and every other directory in the
 control root is empty. A missing binding beside `incarnations` is refused: the
 node ran before, and must not join whatever cluster is configured now. Each
 refusal names the file and what to do; `node.json` is never made again. An interrupted
-but complete matching binding is resynced before use. Each version-1 incarnation
+but complete matching binding is resynced before use.
+
+**Version 2** has the same fields and says one thing more: the journals of this
+directory may hold phase slots of transactions (`MarkPhaseSlots`). It replaces
+version 1 in the same way, a power cut leaves one of the two whole, and nothing
+turns it back. A build from before it refuses it with "belongs to another
+cluster/node", although it is the same cluster: start a build that knows the
+version, and never put an older copy of `cluster.json` in its place. Any other
+version is refused by its number. No daemon writes version 2 yet
+([why it is there](Transactions/06-one-order-joining.md)).
+
+Each version-1 incarnation
 file adds `incarnation_id` to those fields. UUIDs come from the OS cryptographic
 random source, files are created with exclusive creation, contents and modified
 parent directories are synced, and no identity is returned before all required

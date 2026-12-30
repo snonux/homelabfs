@@ -6,7 +6,7 @@ import (
 )
 
 // 9d5, 6a: EarlierDataChecked is control kind 14 with one byte after the header.
-// Rules 1 to 3 exist; a reader takes no other for them.
+// Rules 1 to 7 exist; a reader takes no other for them.
 func TestEarlierDataCheckedKind(t *testing.T) {
 	f := newControlFixture(t)
 	raw, err := EncodeControl(NormalControl{f.oa, EarlierDataChecked{Rule: 1}})
@@ -22,7 +22,7 @@ func TestEarlierDataCheckedKind(t *testing.T) {
 	if raw2, err := EncodeControl(NormalControl{f.oa, EarlierDataChecked{Rule: 2}}); err != nil || len(raw2) != len(raw) || raw2[len(raw2)-5] != 2 {
 		t.Fatalf("rule 2: %x %v", raw2, err)
 	}
-	for _, rule := range []uint8{0, 4} {
+	for _, rule := range []uint8{0, 8} {
 		if _, err := EncodeControl(NormalControl{f.oa, EarlierDataChecked{Rule: rule}}); err == nil {
 			t.Fatalf("rule %d encoded", rule)
 		}

@@ -224,7 +224,10 @@ func negativeCases(g simtest.Goldens, id simtest.Identity) []negativeCase {
 		{"CURRENT garbage", allCaps, "data/CURRENT", []byte("garbage"), corrupt},
 		{"CURRENT major 2", allCaps, "data/CURRENT", []byte(`{"magic":"HOMELABFS-CURRENT","major":2}`), unsupported},
 		{"checkpoint-root CURRENT version 2", allCaps, "ckpt/CURRENT", []byte(`{"Version":2}`), unsupported},
-		{"cluster binding version 2", allCaps, "control/cluster.json", []byte(`{"format_version":2,"cluster_id":"x","node_id":"y"}`), unsupported},
+		{"cluster binding version 3", allCaps, "control/cluster.json", []byte(`{"format_version":3,"cluster_id":"x","node_id":"y"}`), unsupported},
+		{"cluster binding version 0", allCaps, "control/cluster.json", []byte(`{"format_version":0,"cluster_id":"x","node_id":"y"}`), unsupported},
+		{"incarnation version 2", allCaps, "control/incarnations/" + id.Node.String() + ".json", []byte(`{"format_version":2,"cluster_id":"x","node_id":"y","incarnation_id":"z"}`), unsupported},
+		{"cluster binding version 2 without v1", 0, "control/cluster.json", []byte(`{"format_version":2,"cluster_id":"x","node_id":"y"}`), unsupported},
 		{"manifest.hfs of another kind", allCaps, "data/checkpoints/x/manifest.hfs", g.E2Objects[1], corrupt},
 		{"manifest.hfs without E2", normal3, "data/checkpoints/x/manifest.hfs", g.E2Objects[0], unsupported},
 	}
@@ -287,5 +290,27 @@ func TestSymlinkIsNotFollowed(t *testing.T) {
 func TestEmptyRootIsNotSupported(t *testing.T) {
 	if rep := walk(t, t.TempDir(), inventory.Reader{Caps: allCaps}); rep.Supported() || len(rep.Findings) != 0 {
 		t.Fatalf("empty root: %v", rep.Findings)
+	}
+}
+
+// Version 2 of the binding (cluster.Lifetime.MarkPhaseSlots) is supported, and its identity is
+// compared as that of version 1.
+func TestMarkedClusterBinding(t *testing.T) {
+	id := simtest.NewIdentity(7)
+	dir := t.TempDir()
+	marked := strings.Replace(string(simtest.ClusterBinding(id)), `"format_version":1`, `"format_version":2`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "cluster.json"), []byte(marked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := id
+	other.Node = id.Volume
+	for name, c := range map[string]struct {
+		id   simtest.Identity
+		want compat.Outcome
+	}{"own": {id, compat.OutcomeSupported}, "another node's": {other, compat.OutcomeForeign}} {
+		rep := walk(t, dir, reader(c.id, normal3))
+		if len(rep.Findings) != 1 || rep.Findings[0].Outcome != c.want || rep.Findings[0].Major != 2 {
+			t.Errorf("%s: %+v", name, rep.Findings)
+		}
 	}
 }
