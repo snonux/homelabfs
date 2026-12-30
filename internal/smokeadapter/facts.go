@@ -136,7 +136,7 @@ func (t *Transport) versionsOn(ctx context.Context, m Machine, want labrunner.Ar
 	return v, nil
 }
 
-// headroom is what the owner has free. Only free pages count. The ARC gives memory
+// headroom is what a storage host has free. Only free pages count. The ARC gives memory
 // back too, but nothing says how much for certain, so a healthy ZFS host may fail.
 type headroom struct {
 	FreeMemoryBytes int64  `json:"free_memory_bytes"`
@@ -145,38 +145,38 @@ type headroom struct {
 }
 
 // floor is what must be left when the run has used all that its budget allows, or 0.
-func (t *Transport) headroom(ctx context.Context, want labrunner.Budget, floor int64) (headroom, error) {
+func (t *Transport) headroom(ctx context.Context, m Machine, want labrunner.Budget, floor int64) (headroom, error) {
 	var h headroom
-	out, err := t.read(ctx, Host, "memory", "sysctl -n hw.pagesize vm.stats.vm.v_free_count")
+	out, err := t.read(ctx, m, "memory", "sysctl -n hw.pagesize vm.stats.vm.v_free_count")
 	if err != nil {
 		return h, err
 	}
 	n, err := numbers(strings.Split(strings.TrimSuffix(out, "\n"), "\n"), 2)
 	if err != nil {
-		return h, refused("memory of the owner: %w", err)
+		return h, refused("memory of the %s: %w", m, err)
 	}
 	h.FreeMemoryBytes = n[0] * n[1]
-	out, err = t.read(ctx, Host, "disk", "df -Pk "+labrunner.SmokeHostRoot)
+	out, err = t.read(ctx, m, "disk", "df -Pk "+labrunner.SmokeHostRoot)
 	if err != nil {
 		return h, err
 	}
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	fields := strings.Fields(lines[len(lines)-1])
 	if len(lines) != 2 || len(fields) != 6 {
-		return h, refused("disk of the owner: %.300q", out)
+		return h, refused("disk of the %s: %.300q", m, out)
 	}
 	if n, err = numbers(fields[3:4], 1); err != nil {
-		return h, refused("disk of the owner: %w", err)
+		return h, refused("disk of the %s: %w", m, err)
 	}
 	h.Filesystem, h.FreeDiskBytes = fields[0], n[0]<<10
 	if h.Filesystem == "tmpfs" || strings.HasPrefix(h.Filesystem, "/dev/md") {
-		return h, refused("%s of the owner is on a memory disk: %s", labrunner.SmokeHostRoot, h.Filesystem)
+		return h, refused("%s of the %s is on a memory disk: %s", labrunner.SmokeHostRoot, m, h.Filesystem)
 	}
 	if h.FreeMemoryBytes < want.HostHeadroomBytes || h.FreeDiskBytes < want.DiskBytes {
-		return h, refused("the owner has %d bytes of memory and %d of disk free, the plan needs %d and %d", h.FreeMemoryBytes, h.FreeDiskBytes, want.HostHeadroomBytes, want.DiskBytes)
+		return h, refused("the %s has %d bytes of memory and %d of disk free, the plan needs %d and %d", m, h.FreeMemoryBytes, h.FreeDiskBytes, want.HostHeadroomBytes, want.DiskBytes)
 	}
 	if h.FreeDiskBytes-want.DiskBytes < floor {
-		return h, refused("the owner has %d bytes of disk free; after the plan's %d it could not keep live.min_free_bytes, %d", h.FreeDiskBytes, want.DiskBytes, floor)
+		return h, refused("the %s has %d bytes of disk free; after the plan's %d it could not keep live.min_free_bytes, %d", m, h.FreeDiskBytes, want.DiskBytes, floor)
 	}
 	return h, nil
 }
