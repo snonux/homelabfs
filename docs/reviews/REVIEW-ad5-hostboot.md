@@ -10,7 +10,7 @@ is due before the merge. **Its cure is due before the guard or a broker with a `
 
 ## Cures
 
-2026-12-30, on `ad5-wire`; not reviewed yet.
+2026-12-30, on `ad5-wire`; reviewed in [part 2](#part-2-the-cures).
 
 - **1:** both parts. The broker asks the host last, before it signs (`fencebroker.Looker`, `ErrStanding`); a host without that word gets no answer. The permits lie in a tmpfs, and the guard starts
   nothing without one. The walk now has a permit that stays and a start past the guard: with the host's word no lie, with a host that says *all clear* it finds this one. The limit of two stores put back is gone with it.
@@ -96,3 +96,44 @@ memory, not looked up). bhyve can with a kernel built for snapshots. The permit 
 ## Not checked
 
 The FreeBSD reader on FreeBSD (the author's run is the only one), a real guard, broker, bhyve or power cut, an old build beside a new one, the three-daemon test of the author, and the T14 and T15 code below these commits.
+
+## Part 2: the cures
+
+Second independent review of 2026-12-30: commit 3138909c9, on `ad5-r2` at 5e605ab37. Report and tests only (`review_ad5_hostboot2_test.go` in `internal/fencebroker` and
+`internal/fencebroker/sshexec`).
+
+**Verdict: PASS with conditions.** Findings 1 to 4 are cured. I found no way in which the look itself says *nothing runs* or *no permit* where it does not know. One rule beside it is too weak: finding 5.
+No broker with a `Kernel` is made outside tests, so nothing of it can act today.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 5 | Low (two authorities, but it needs three things together) | *Unless the guard's last start was in this boot* trusts a record, and a record is no start | text: with the next change of part 4; cure: with the slice that hands the launch to the guest | below |
+
+### 5: a record that no start followed
+
+The guard records first, then makes the permit, then starts. If the newest record is of this boot, `checkGone` lets any process and any context pass (`ours`), as *the guest that is there is the recorded one*. The guard can die
+between the record and the permit. Then nothing was started, and the guest still has its old launch. If somebody now opens the configuration, starts it and closes the file again, the guest runs in the launch of the boot
+before, and the broker calls that one over. The spec's condition does not cover it: the launch is handed over *before the guard makes the permit*, which is after the record. `hfs-fence launch` without
+identities even draws them itself and says them only behind the record, so then nobody can hand them over earlier.
+
+What still stops it: an inventory that says in which launch the guest really is (`ErrCollateral`), and a daemon that finds no launch file, if that file is in memory as the spec wants.
+`TestReviewHostBoot2ShowsARecordThatNoStartFollowed` shows both sides.
+
+**Cure:** the host hands the launch over **before the guard records it**, and a guest of a takeover is started with given identities only. *Or:* the guard records a second word once it saw the bhyve, and
+only that one makes a guest that is there *ours*. **Text:** say *before the record* in place of *before the guard makes the permit*.
+
+### What I attacked
+
+- **Errors that are swallowed.** Each of the 12 programs that the helper calls failed, at each of its calls in turn, with an unrecorded guest there: an error, or the guest is shown. A missing, double or strange line is an error too.
+- **A start within the look.** Permit or open configuration gone again at `vm list`, at `ps` and at `ls /dev/vmm`: seen each time, as `inspect` now has the order of `observe`. That was tested for `observe` only.
+- **Other names and states.** *Locked*, *Suspended*, *Bootloader*, the loop of vm-bhyve, `bhyveload`, a start from a descriptor, only a context: none is clear. A guest that root starts under another name with the same disks is not seen; the spec has it, *root by hand*.
+- **A start behind the look.** With no permit and a closed file only the guard can start, it needs the store that the broker holds, and it refuses the old launch in this boot. So the age of the signature does not matter.
+- **A permit of this boot that is made late, or stays:** it refuses also beside a recorded start. The next guard or a person takes it away.
+- **A tmpfs that is not one.** The guard asks the kernel for the type at each start, a nullfs over one is refused, and so is a place that is missing. A permit on the disk *below* the tmpfs is not seen by the look, and counts before the late mount of the
+  next boot. The guest that it lets up is seen by its process.
+- **The drawn UUID.** Empty, zero, a copy of another one, too long, a link, writable by others: an error, and the guard starts nothing. A lost file stops every start until there is a new one, and then no earlier launch has a proof. The runbook says so.
+- **A healthy host that is refused.** After a power cut with nothing up, and beside a guest that the guard started: signed. The old enrolment is enough, since `Look` takes only its identities. Refused, and right: a console or `ssh` that names the guest, Rocky up,
+  another helper or guard than the enrolled one. `C3` waits and asks again. No refusal is stored.
+- **The changed tests** are not weaker. The two with `Shows` hold the cure now, and the walk still finds the lie if the host is blind.
+
+**Not checked:** all on Linux with stand-ins for the tools of FreeBSD. No real `inspect`, tmpfs, `fstab` line or power cut on FreeBSD; the words about nullfs and the late mount are by reading and from memory. The Go side was vetted for FreeBSD only.
