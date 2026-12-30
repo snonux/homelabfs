@@ -226,35 +226,84 @@ func TestThePinAndTheDriverShareAReadback(t *testing.T) {
 	}
 }
 
-// An install stops when it has closed A's copy and before ROOT is there. The driver opens the
-// copy again, finds the policy in it and goes on: in the same round, and after a restart.
+// An install stops when it has changed a copy and before ROOT is there. It opens A's copy again. If
+// that fails too, the driver does. It finds the policy in it and goes on: in the same round, and
+// after a restart. Until then the changed copy, C's, takes no frame and has no checkpoint.
 func TestTheDriverFinishesAnInstallThatHasNoRoot(t *testing.T) {
-	for name, restart := range map[string]bool{"the same round": false, "a restart": true} {
+	for name, c := range map[string]struct{ restart, closed bool }{
+		"the same round":                {},
+		"a restart":                     {restart: true},
+		"the same round, a closed copy": {closed: true},
+		"a restart, a closed copy":      {restart: true, closed: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			w := newReadbackWorld(t, 7862)
 			w.copyOfA() // C's copy is behind, so the install changes it
-			w.d.rename = func(to string) error {
-				if path.Base(to) == "ROOT" {
-					return errInjected
-				}
-				return nil
-			}
 			for range 2 {
-				if err := w.drive(); !errors.Is(err, errInjected) {
+				if err := w.withoutRoot(c.closed); !errors.Is(err, errInjected) {
 					t.Fatal("not stopped at ROOT:", err)
 				}
+				if _, err := w.c.round.receiver.Copy(w.stream); (err != nil) != c.closed {
+					t.Fatalf("A's copy: %v, want closed %v", err, c.closed)
+				}
 			}
-			if _, err := w.c.round.receiver.Copy(w.stream); err == nil {
-				t.Fatal("A's copy is still open")
-			}
-			w.d.rename = nil
-			if restart {
+			w.takesNoFrameOfC()
+			if c.restart {
 				w.reopens()
+				w.takesNoFrameOfC()
 			}
 			w.mustDrive()
 			w.installed()
 			w.freed()
 		})
+	}
+}
+
+// withoutRoot drives an install that cannot write ROOT, and with closed cannot open a copy
+// from then on.
+func (w *readbackWorld) withoutRoot(closed bool) error {
+	stopped := false
+	w.d.rename = func(to string) error {
+		if path.Base(to) == "ROOT" {
+			stopped = true
+			return errInjected
+		}
+		return nil
+	}
+	w.d.open = func(name string) error {
+		if stopped && closed && strings.HasPrefix(name, "replica-v3/") {
+			return errInjected
+		}
+		return nil
+	}
+	defer func() { w.d.rename, w.d.open = nil, nil }()
+	return w.drive()
+}
+
+// takesNoFrameOfC: the copy of C's journal waits for ROOT.
+func (w *readbackWorld) takesNoFrameOfC() {
+	w.t.Helper()
+	n := w.nodes[roleC]
+	stream := originStream(w.authority, n.launch.Node, n.r.roles.cfg.Journal)
+	src, err := segment.OpenOriginSource(w.t.Context(), w.disks[roleC], stream, segment.Limits{})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	cur, err := src.Cursor(w.t.Context(), nil)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	frame, _, err := cur.Next(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	rcv := w.c.round.receiver
+	if _, err := rcv.Ingest(w.t.Context(), n.launch.Node, frame); !errors.Is(err, receiver.ErrResyncPending) {
+		w.t.Fatal("C's copy takes a frame before ROOT is there:", err)
+	}
+	kept, err := rcv.Checkpoints()
+	if err != nil || slices.ContainsFunc(kept, func(k receiver.Checkpoint) bool { return k.Stream == stream }) {
+		w.t.Fatal("C's copy has a checkpoint before ROOT is there:", kept, err)
 	}
 }
 
