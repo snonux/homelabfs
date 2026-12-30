@@ -154,6 +154,14 @@ func (t *RestartSeal) ActivateOpen(ctx context.Context, report record.Hash, adde
 
 // Both paths retain the authority lease through the endpoint pin.
 func (t *RestartSeal) admitSuccessor(ctx context.Context, next record.Launch) error {
+	if err := t.admit(ctx, next); err != nil {
+		return err
+	}
+	t.sessions.Node.Client().cameBack()
+	return nil
+}
+
+func (t *RestartSeal) admit(ctx context.Context, next record.Launch) error {
 	n := t.sessions.Node
 	r := n.repl
 	r.mu.Lock()
@@ -165,8 +173,14 @@ func (t *RestartSeal) admitSuccessor(ctx context.Context, next record.Launch) er
 	if err := n.Transport().ExpectIncarnation(next.Node, next.Incarnation); err != nil {
 		return err
 	}
-	r.excluded.Store(nil)
+	r.unlatchLocked(t.prior, next.Node)
 	return nil
+}
+
+// unlatchLocked ends the exclusion of a completed return. The launch before it never comes again.
+func (r *Replication) unlatchLocked(prior restartPeer, node record.UUID) {
+	r.left = append(r.left, record.Launch{Node: node, Incarnation: prior.old})
+	r.excluded.Store(nil)
 }
 
 func (t *RestartSeal) install(ctx context.Context, cl *closure, p record.LifetimeSeal) error {

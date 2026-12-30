@@ -144,6 +144,7 @@ type Replication struct {
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
 	excluded  atomic.Pointer[restartLatch] // latched until installation, even on disconnect
+	left      []record.Launch              // of a node that came back: its launches before the one of now
 	checked   record.Hash                  // the authority this node's own disk passed the check for
 	confirmed map[fsapi.UUID]bool          // nodes that said so of theirs, under hash (unconfirmed)
 	// earlier refuses an authority over data on this node's disk, whoever installs it.

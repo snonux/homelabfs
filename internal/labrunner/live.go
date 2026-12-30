@@ -41,7 +41,8 @@ type LivePlan struct {
 	// can pass, and then it removes the volume. It needs FailedRun: a clean L10 that refuses
 	// leaves mount and daemon to the preservation.
 	DaemonFacts bool `json:"daemon_facts,omitempty"`
-	// MinFreeBytes is what the owner's file system must still have free at the end of the run.
+	// MinFreeBytes is what the owner's file system must still have free at the end of the run, and
+	// with a formation that of each node.
 	// With DaemonFacts and without this no health of the host is proven.
 	MinFreeBytes int64 `json:"min_free_bytes,omitempty"`
 	// ReplicaInspect switches on L07 and L08, which ask every replica of a volume what it has

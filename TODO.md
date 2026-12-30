@@ -58,8 +58,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
-  A stock Linux kernel mounts the volume in VMs, and node C comes back once with its data after a power cut under load and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)).
-- Next: A program that activates the first authority in etcd, more than one return, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a6-still-needs)).
+  A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)).
+- Next: A program that activates the first authority in etcd, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a-real-run-needs)).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -161,8 +161,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Checks of saved results done and reviewed. L07 and L08 are built in the adapter, off by default ([how it asks](docs/Live-smoke-tests.md#how-the-adapter-asks)). `create` can form a [volume on three nodes](docs/Live-smoke-tests.md#a-volume-on-three-nodes), off by default, and `replication-serve` answers `nfs-status`. In VMs `create`, L01 and L10 ran as whole steps, and the replicas are equal after L02 to L06, for which `all_origin_nfs_lab_large` gives a volume 512 KiB and 255 changes.
-- Next: A6 for a real run ([list](docs/Live-smoke-tests.md#what-a6-still-needs)): the replay of a replicated volume's journal for L02 to L06, `replicas-ready` in L01, and the removal of a volume of three nodes.
+- State: Every step of a smoke run can pass on a [volume of three nodes](docs/Live-smoke-tests.md#a-volume-on-three-nodes), off by default, up to its removal from all three. In VMs a whole run passes with the real runner; only its Stage 1 is made up.
+- Next: Nothing without a real host. [What a real run needs](docs/Live-smoke-tests.md#what-a-real-run-needs): a passed Stage 1, an etcd, and Paul's word on which hosts.
 
 ### tr3: FreeBSD package with rc script and boot order
 

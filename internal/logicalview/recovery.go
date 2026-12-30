@@ -380,6 +380,7 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	s.versions = versions
 	s.selected = selected
 	s.visible = visible
+	s.used.Store(visible.bytes + 1)
 	s.pending = pendingCandidate
 	s.claims = claims
 	s.ledger = known
@@ -423,6 +424,7 @@ func (s *Store) restoreVersion(ctx context.Context, input RecoveryVersion) (*ver
 		}
 		v.images[image.Image.Volume] = owned
 	}
+	v.bytes = total
 	if err := validateClosure(v.images); err != nil {
 		return nil, err
 	}

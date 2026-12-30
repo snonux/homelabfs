@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 )
 
@@ -10,6 +11,7 @@ func TestRestartOpenBodies(t *testing.T) {
 	hash := bytes.Repeat([]byte{7}, 32)
 	body := func(tag byte, payload []byte) []byte { return append(append(bytes.Clone(hash), tag), payload...) }
 	two := JoinRestart([]byte("proof"), []byte("report"))
+	small := func(n int) [][]byte { return slices.Repeat([][]byte{[]byte("x")}, n) }
 	for what, tc := range map[string]struct {
 		kind Kind
 		body []byte
@@ -17,7 +19,8 @@ func TestRestartOpenBodies(t *testing.T) {
 	}{
 		"proof and report":           {Status, body(RestartOpen, two), true},
 		"with four frames":           {Status, body(RestartOpen, append(bytes.Clone(two), JoinRestart([]byte("a"), []byte("b"), []byte("c"), []byte("d"))...)), true},
-		"with five":                  {Status, body(RestartOpen, append(bytes.Clone(two), JoinRestart([]byte("a"), []byte("b"), []byte("c"), []byte("d"), []byte("e"))...)), false},
+		"with all it may have":       {Status, body(RestartOpen, append(bytes.Clone(two), JoinRestart(small(4+MaxReturns-1)...)...)), true},
+		"with one part more":         {Status, body(RestartOpen, append(bytes.Clone(two), JoinRestart(small(4+MaxReturns)...)...)), false},
 		"a proof alone":              {Status, body(RestartOpen, JoinRestart([]byte("proof"))), false},
 		"an empty part":              {Status, body(RestartOpen, append(bytes.Clone(two), 0, 0, 0, 0)), false},
 		"a part cut short":           {Status, body(RestartOpen, two[:len(two)-1]), false},

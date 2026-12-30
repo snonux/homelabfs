@@ -28,7 +28,7 @@ func TestBuiltAdapterRefusesEveryStep(t *testing.T) {
 		parts := strings.Split(s.Contract, ":")
 		req := SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: s, Operation: parts[1], Volume: parts[2]}
 		want := "is not built"
-		if contains([]string{"preflight", "create", "L01", "L10"}, req.Operation) {
+		if contains([]string{"preflight", "create", "L01", "collect", "L10"}, req.Operation) {
 			want = "not proven" // the fixture has no authorization, and there is no agent
 		} else if contains([]string{"L02", "L03", "L04", "L05", "L06", "L09"}, req.Operation) {
 			want = "is off: the plan does not set live.guest_writes" // built; TestGuestWritesKey has it on

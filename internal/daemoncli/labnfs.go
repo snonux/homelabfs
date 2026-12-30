@@ -107,6 +107,7 @@ type labNFS struct {
 	auth     *nfsfront.Authority
 	launches int      // of this node before this one
 	facts    labFacts // what the admin socket says of it
+	space    askSpace // of the file system that holds the journal
 
 	mu     sync.Mutex
 	closed bool
@@ -159,7 +160,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && r.Away() != away {
 			if away = !away; away {
 				l.facts.saw(labAway)
-				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart; it can come back once")
+				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart")
 			} else if !r.Failed() {
 				l.facts.saw(labServes)
 				s.log.Info("lab NFS: node C is back with its data")
@@ -222,6 +223,9 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 		return err
 	}
 	l.endpoint = endpoint
+	if r, ok := endpoint.(*normalnode.LabRelay); ok {
+		l.facts.relay.Store(r)
+	}
 	l.facts.serves(ctx, s.log)
 	s.log.Info("lab NFS export ready", "listen", l.listen.String(), "client", l.client.String())
 	return nil

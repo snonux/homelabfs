@@ -64,7 +64,15 @@ func (c fakeConfig) replicate(dir, ready string) {
 	if _, err := os.Stat(filepath.Join(dir, "dies")); err == nil {
 		fail(io.ErrUnexpectedEOF)
 	}
-	fail(os.Mkdir(filepath.Join(c.Control, "normal-journal"), 0o700))
+	for _, d := range []string{"incarnations", "normal-journal"} {
+		fail(os.Mkdir(filepath.Join(c.Control, d), 0o700))
+	}
+	fail(os.WriteFile(filepath.Join(c.Control, "incarnations", "i.json"), nil, 0o600))
+	fail(os.WriteFile(filepath.Join(c.Control, "normal-journal", "born"), nil, 0o600))
+	fail(os.WriteFile(filepath.Join(c.Control, "replication-admin.audit.jsonl"), nil, 0o600))
+	lock, err := os.Open(filepath.Join(c.Control, "normal-journal"))
+	fail(err)
+	fail(syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB))
 	end := make(chan os.Signal, 1)
 	signal.Notify(end, syscall.SIGTERM)
 	socket, err := net.Listen("unix", filepath.Join(c.Control, serveSocket))
@@ -75,12 +83,23 @@ func (c fakeConfig) replicate(dir, ready string) {
 		case <-end:
 			_ = os.Remove(ready)
 			fail(socket.Close())
+			if _, err := os.Stat(filepath.Join(dir, "is-a")); err != nil { // A's last calls fail
+				fail(os.WriteFile(filepath.Join(c.Control, endsNote), nil, 0o600))
+				fmt.Println("closed")
+				return
+			}
 			fmt.Println("closed")
+			fmt.Print(endOfA)
 			return
 		case <-time.After(20 * time.Millisecond):
 		}
 		_, never := os.Stat(filepath.Join(dir, "no-export"))
 		if _, err := os.Stat(c.Authority); err == nil && never != nil {
+			if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
+				if _, err := os.Stat(filepath.Join(dir, "mirror")); err != nil {
+					fail(newMirror(dir, c))
+				}
+			}
 			fail(os.WriteFile(ready, nil, 0o600))
 		}
 	}
@@ -109,6 +128,8 @@ func threeNodes(t *testing.T) *machines {
 		must(t, os.Symlink(m.path("bin"), m.path("nodes", name, "bin")))
 		m.file(t, "nodes/"+name+"/node", nodeIDs[name])
 	}
+	m.file(t, "nodes/f1/is-a", "")
+	m.file(t, "nodes/f2/is-b", "")
 	for _, at := range []string{"", "nodes/f1/", "nodes/f2/"} {
 		for _, file := range []string{"ca", "cert", "key"} {
 			m.file(t, at+file, "a file that nobody may read\n")
@@ -242,13 +263,14 @@ func TestFormVolumeStops(t *testing.T) {
 	}
 }
 
-// A clean L10 unmounts and keeps such a volume with its daemons: nothing removes one. The
+// A clean L10 that lacks a proof unmounts and keeps such a volume with its daemons. The
 // preservation that follows stops them.
 func TestCleanL10KeepsAFormedVolume(t *testing.T) {
 	m := threeNodes(t)
+	m.adapter.health = nil
 	m.mustCreate(t)
 	r, err := m.step(t, "L10")
-	if err != nil || r.Success || r.VolumeDeleted || !strings.Contains(r.Message, "nothing removes a volume of three nodes") || !m.exists("serving") || !m.exists("nodes/f1/serving") {
+	if err != nil || r.Success || r.VolumeDeleted || !strings.Contains(r.Message, "another check is not proven") || !m.exists("serving") || !m.exists("nodes/f1/serving") {
 		t.Fatalf("clean: %+v, %v", r, err)
 	}
 	m.req.PreserveFailedData = true

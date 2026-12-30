@@ -38,6 +38,7 @@ const (
 	labStatus = `{"node_id":"n","volumes":[{"volume_id":"v","generation":"at-start","state":"SERVING","wait_reason":"","normal_publication":false,` +
 		`"source_position":{"volume":"v","generation":"g","configuration":"c","epoch":1,"sequence":2},"backing_slots":0,"sync_position":null,"async_position":null}],` +
 		`"enabled_faults":[],"test_hooks_enabled":false}`
+	labBoot   = " 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10\n"
 	otherLine = "22 1 8:1 / / rw - xfs /dev/a rw\n"
 )
 
@@ -123,6 +124,9 @@ func labWithAgent(t *testing.T, operation string) *lab {
 		"host " + daemonBinary + " nfs-status --config " + labConfig: {out: fmt.Sprintf(`{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true,"domain_closed":false,"root_file_id":%d,"binary_sha256":%q}`, acceptedMount(t).RootFileID, digest("the binary")) + "\n"},
 		labProbe: {out: probeReport(t)},
 		"host sysctl -n hw.pagesize vm.stats.vm.v_free_count": {out: "4096\n1048576\n"},
+		"host " + bootQuery:                            {out: labBoot},
+		"host " + placeQuery + labrunner.SmokeHostRoot: {out: "Filesystem Type 1024-blocks Used Avail Capacity Mounted on\nzroot/var zfs 9999999 1 1048576 1% /var\n"},
+		"host " + poolQuery + "zroot":                  {out: "zroot\tONLINE\npool 'zroot' is healthy\n"},
 	}
 	return l
 }
@@ -201,13 +205,17 @@ func wantChecks(t *testing.T, r labrunner.SmokeReceipt, message string, checks .
 	}
 }
 
-func TestPreflightProvesAllButTheHealth(t *testing.T) {
+func TestPreflightPasses(t *testing.T) {
 	l := newLab(t, "preflight")
 	r, err := l.run(t)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !r.Success || !slices.Equal(r.Checks, labrunner.SmokeChecks(l.req)) || r.Message != "" {
+		t.Fatalf("%q, %q, %v", r.Checks, r.Message, err)
 	}
-	wantChecks(t, r, "not proven: health-before ("+noHostHealth+")", "stage1-candidate-pass", "deployment-authorized", "versions", "pinned-ssh", "headroom")
+	for _, want := range []string{`"r0":{"mounts":0}`, `"boot_id":"0102030405060708090a0b0c0d0e0f10"`, `"pools":{"zroot":"ONLINE"}`, `"mounted_on":"/var"`, `"not_known":["other services`} {
+		if !strings.Contains(string(r.Evidence["health-before"]), want) {
+			t.Errorf("no %s in %s", want, r.Evidence["health-before"])
+		}
+	}
 	entries, err := os.ReadDir(l.req.Plan.StateDir)
 	if err != nil || len(entries) != 0 {
 		t.Errorf("a read left a record: %v, %v", entries, err)
@@ -290,6 +298,7 @@ func TestPreflightRefusals(t *testing.T) {
 	const binary, version = "host sha256 -q /usr/local/bin/homelabfs", "host /usr/local/bin/homelabfs -version"
 	const memory, disk = "host sysctl -n hw.pagesize vm.stats.vm.v_free_count", "host df -Pk /var/db/homelabfs-smoke"
 	const mounts = "guest cat /proc/self/mountinfo"
+	const boot, place, pool = "host " + bootQuery, "host " + placeQuery + labrunner.SmokeHostRoot, "host " + poolQuery + "zroot"
 	for name, tc := range map[string]struct {
 		command     string
 		answer      answer
@@ -317,6 +326,17 @@ func TestPreflightRefusals(t *testing.T) {
 		"two disks":         {disk, answer{out: "h\nz 1 1 1048576 1% /\nz 1 1 1048576 1% /\n"}, "headroom", "disk"},
 		"mounted already":   {mounts, answer{out: otherLine + "40 22 0:52 / " + labMount + " rw - nfs x rw\n"}, "health-before", "1 mounts"},
 		"empty mount table": {mounts, answer{}, "health-before", "empty or cut"},
+		"no boot ID":        {boot, answer{}, "health-before", "does not say which boot"},
+		"half a boot ID":    {boot, answer{out: " 01 02 03 04 05 06 07 08\n"}, "health-before", "does not say which boot"},
+		"boot ID of zeros":  {boot, answer{out: strings.Repeat(" 00", 16) + "\n"}, "health-before", "does not say which boot"},
+		"UFS":               {place, answer{out: "h\n/dev/ada0p2 ufs 1 1 1 1% /\n"}, "health-before", "not on a ZFS pool"},
+		"no pool's name":    {place, answer{out: "h\n/var/x zfs 1 1 1 1% /\n"}, "health-before", "not on a ZFS pool"},
+		"no place":          {place, answer{exit: 1}, "health-before", "status 1"},
+		"two places":        {place, answer{out: "h\nz zfs 1 1 1 1% /\nz zfs 1 1 1 1% /\n"}, "health-before", "file system of"},
+		"degraded pool":     {pool, answer{out: "zroot\tDEGRADED\n  pool: zroot\n state: DEGRADED\n"}, "health-before", "f0: pool zroot is not healthy"},
+		"data errors":       {pool, answer{out: "zroot\tONLINE\n  pool: zroot\n state: ONLINE\nerrors: 2 data errors, use '-v' for a list\n"}, "health-before", "2 data errors"},
+		"another pool":      {pool, answer{out: "tank\tONLINE\npool 'tank' is healthy\n"}, "health-before", "pool zroot is not healthy"},
+		"no answer of ZFS":  {pool, answer{exit: 1}, "health-before", "status 1"},
 	} {
 		l := newLab(t, "preflight")
 		if _, ok := l.answers[tc.command]; !ok {
@@ -514,7 +534,7 @@ func TestNoTimeAndNoAgentAreKnownFailures(t *testing.T) {
 }
 
 func TestOtherOperationsAreNotBuilt(t *testing.T) {
-	for _, operation := range []string{"L02", "L03", "L07", "L08", "L09", "collect", "L10"} {
+	for _, operation := range []string{"L02", "L03", "L07", "L08", "L09", "L11", "L10"} {
 		l := newLab(t, operation)
 		l.req.PreserveFailedData = true // only for L10
 		r, err := l.run(t)

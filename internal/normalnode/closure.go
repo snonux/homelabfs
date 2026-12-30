@@ -52,7 +52,8 @@ type closure struct {
 	carrier        Carrier
 	early          earlyDurable
 	stated         statedDurable
-	clients        bool // the client path: REQUESTs reach the Machine
+	returns        returns // completed, under serial.Sequence
+	clients        bool    // the client path: REQUESTs reach the Machine
 	isolateRetries bool
 	syncRoute      *syncRoute // optional, under the stream lock
 	ended          endedSessions

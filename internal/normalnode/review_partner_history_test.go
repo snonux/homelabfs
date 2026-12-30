@@ -106,7 +106,18 @@ func TestReviewPartnerHistoryOrder(t *testing.T) {
 	other := s
 	other.Reports = append(slices.Clone(s.Reports), s.Reports[0])
 	reviewPartnerHeld(t, h, other)
+	// B's word about its own disk says nothing about C's: since 2026-12-30 A keeps both, and
+	// C came back beside a B that writes only if it does not count here. C's own word does.
 	h.Assertions = []segment.DurableAssertion{{Stream: b[0].Ref.Stream, Through: 1}}
+	if out := h.Reconcile(s); out.Hold != recovery.Running {
+		t.Fatalf("B's word keeps C out: %v %q", out.Hold, out.Reason)
+	}
+	r := s.Reports[0]
+	h.Assertions = append(h.Assertions, segment.DurableAssertion{Stream: r.Stream, Through: r.Payload.VerifiedThrough})
+	if out := h.Reconcile(s); out.Hold != recovery.Running {
+		t.Fatalf("C has what it said: %v %q", out.Hold, out.Reason)
+	}
+	h.Assertions[1].Through++
 	reviewPartnerHeld(t, h, s)
 }
 

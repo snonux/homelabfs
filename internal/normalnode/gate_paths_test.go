@@ -127,7 +127,6 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serial_seal.go closure.writeFirstSeal: serial.Ledger",
 		},
 		"the restarted origin of a lab mount: end its open write inside Sequence, before it is admitted": {
-			"restart_finish.go RestartSeal.finish: machine.Quiescent",
 			"restart_finish.go RestartSeal.finish: serial.Sequence",
 			"restart_finish.go closure.endResult: machine.Protect",
 			"restart_finish.go closure.endResult: recipient.Result",
@@ -141,6 +140,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"restart_finish.go closure.finishLeft: recipient.Adopt",
 			"restart_finish.go closure.step: Ledger().Install",
 			"restart_finish.go closure.step: serial.Ledger",
+			"serial_returns.go closure.completed: machine.Quiescent",
 		},
 		"a number, not the stream": {
 			"answers.go answer.acceptance: a.serial",
@@ -415,6 +415,10 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_ledger.go Replication.Ledger: view.Ledger",
 			"client_ledger.go closure.reserveAnswers: view.Ledger",
 			"closure.go roleState.reset: published.wrote",
+			"lab_relay.go Client.LabRelay: cl.view", // for the used bytes in nfs-status, a number without a cut
+			"lab_relay.go Client.LabRelay: view.Store",
+			"lab_status.go LabRelay.UsedBytes: view.Load",
+			"lab_status.go LabRelay.UsedBytes: view.UsedBytes",
 			"slot_holder.go Replication.AnswersFault: published.unfinished",
 		},
 		"refused: clients": {

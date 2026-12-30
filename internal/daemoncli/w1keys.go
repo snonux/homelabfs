@@ -298,13 +298,15 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	if cmd, ok := config.Emergency.(*emergencyCommand); ok {
 		cmd.boot = boot
 	}
+	self := lab.report(c) // before the socket answers
 	m := serveMetrics(c, &config, node, nil)
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
 		m.close()
+		self.close()
 		return nil, err
 	}
-	return &adminService{server: s, audit: a, metrics: m}, nil
+	return &adminService{server: s, audit: a, metrics: m, self: self}, nil
 }
 
 // addServeHooks admits the operations whose keys are set.

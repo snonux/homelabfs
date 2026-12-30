@@ -3,9 +3,11 @@ package normalnode
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -15,21 +17,21 @@ import (
 // answer may have run, so it ends the relay and that session for good, as a
 // change in doubt does at C (LabMount).
 //
-// With ClientOptions.LabRestart the relay then waits for C's next launch, once.
+// With ClientOptions.LabRestart the relay then waits for C's next launch.
 // A admits that one only after it checked that everything the launch before it
 // wrote is published, so nothing of an earlier call can still happen. The call
 // that was under way has had its IO.
 type LabRelay struct {
 	client *Client
+	view   atomic.Pointer[logicalview.Store] // A's committed view, for UsedBytes
 
 	mu     sync.Mutex
 	link   *carrierLink
 	failed bool      // the link has ended
-	again  bool      // this is C's second launch, and there is no third
-	limit  time.Time // C's second launch is there by then, or never; zero until it asked for its return
+	limit  time.Time // C's next launch is there by then, or never; zero until it asked for its return
 }
 
-// ReturnWithin says at A that C's second launch asked for its return, which ends
+// ReturnWithin says at A that C's next launch asked for its return, which ends
 // one way or the other within d. A relay that still waits for it after that has
 // ended. It does nothing without ClientOptions.LabRestart.
 func (c *Client) ReturnWithin(d time.Duration) {
@@ -41,13 +43,24 @@ func (c *Client) ReturnWithin(d time.Duration) {
 	c.relay.limit = time.Now().Add(d)
 }
 
+// cameBack says that the return was completed. That launch may stop before it serves, and
+// then the next one can come, so the relay waits without a limit again.
+func (c *Client) cameBack() {
+	if c == nil || c.relay == nil {
+		return
+	}
+	c.relay.mu.Lock()
+	defer c.relay.mu.Unlock()
+	c.relay.limit = time.Time{}
+}
+
 // LabRelay returns A's relay and binds it on the first call. It fails on B and
 // C, and before the first READY session with C.
 func (c *Client) LabRelay() (*LabRelay, error) {
 	if c == nil || c.relay == nil {
 		return nil, fsapi.Unsupported
 	}
-	a, _, err := c.repl.clientAuthority()
+	a, hash, err := c.repl.clientAuthority()
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +68,9 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 		return nil, fsapi.Unsupported
 	}
 	l := c.relay
+	if cl, err := c.repl.roles.closureFor(hash); err == nil {
+		l.view.Store(cl.view)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.over() {
@@ -65,7 +81,7 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.link, l.again = link, !l.limit.IsZero()
+		l.link = link
 	}
 	return l, nil
 }
@@ -112,7 +128,7 @@ func (l *LabRelay) Lost() {
 
 // over says that no launch of C can serve any more. It needs l.mu, as rebind and end do.
 func (l *LabRelay) over() bool {
-	return l.failed && (l.again || !l.client.restarts || !l.limit.IsZero() && time.Now().After(l.limit))
+	return l.failed && (!l.client.restarts || !l.limit.IsZero() && time.Now().After(l.limit))
 }
 
 // rebind takes the session with C's next launch, if there is one.
@@ -125,7 +141,7 @@ func (l *LabRelay) rebind() bool {
 	if err != nil || l.link == nil || next.header.Receiver == l.link.header.Receiver {
 		return false
 	}
-	l.link, l.failed, l.again = next, false, true
+	l.link, l.failed = next, false
 	return true
 }
 

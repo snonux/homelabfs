@@ -67,8 +67,6 @@ func (p Plan) checkSmokeFormation(v SmokeVolume) error {
 	switch {
 	case !p.Live.ReplicaInspect || !p.Live.FailedRun:
 		return errors.New("a formation needs live.replica_inspect, for replica_ssh, and live.failed_run: only the preservation ends its daemons")
-	case p.Live.DaemonFacts:
-		return errors.New("a formation excludes live.daemon_facts: its daemons say nothing of their use and host, and no clean L10 removes such a volume")
 	case len(v.Replicas) != 3 || len(f.Addresses) != 3:
 		return fmt.Errorf("a formation has three replicas with an address each: %s has %d and %d", v.ID, len(v.Replicas), len(f.Addresses))
 	case v.MaxBytes != SmokeFormedBytes && v.MaxBytes != SmokeFormedLarge:

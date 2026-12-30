@@ -124,6 +124,7 @@ type replicationServe struct {
 	log              *slog.Logger
 	opts             serveOptions
 	roles            *normalnode.RoleConfig // the role state handed to Start
+	unused           fsapi.UUID             // the journal ID that continueJournal replaced, or zero
 	grants           *coord.Client          // all_origin_etcd grant client, or nil
 	reopening        *reopeningGrants       // in its place with all_origin_takeover, or nil
 	formation        *firstFormation
@@ -278,7 +279,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		err = s.beginFormation(ctx, newRoot)
 	}
 	if err == nil {
-		s.lab, err = openLabNFS(c, newRoot, opts.restart, local)
+		if s.lab, err = openLabNFS(c, newRoot, opts.restart, local); s.lab != nil {
+			s.lab.space = s.journal.Space
+		}
 	}
 	if err != nil {
 		return nil, s.closeJournal(err)

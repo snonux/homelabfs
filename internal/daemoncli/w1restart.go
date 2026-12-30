@@ -67,9 +67,9 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 
 func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 	if !s.opts.orderLaunches {
-		return daemonRestart(s.journal, s.roles.Journal)
+		return daemonRestart(s.journal, s.ownJournal())
 	}
-	cfg := orderedRestart(s.journal, s.roles.Journal, s.opts.journals)
+	cfg := orderedRestart(s.journal, s.ownJournal(), s.opts.journals)
 	cfg.Previous = s.node.PreviousLaunch
 	cfg.Excluder = replicaExclusion{node: s.node}
 	if s.recoveryEndpoint != nil {

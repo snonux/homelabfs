@@ -139,7 +139,7 @@ type Config struct {
 	// AllOriginNFSLabMount makes it the export for a kernel NFS client, on all
 	// three nodes (labmount.go).
 	AllOriginNFSLabMount bool `json:"all_origin_nfs_lab_mount,omitempty"`
-	// AllOriginNFSLabRestart lets node C come back once with its data
+	// AllOriginNFSLabRestart lets node C come back with its data
 	// (labrestart.go), on all three nodes; needs AllOriginNFSLabMount.
 	AllOriginNFSLabRestart bool `json:"all_origin_nfs_lab_restart,omitempty"`
 	// AllOriginNFSLabLarge gives the volume of the mount more room (labmount.go), on all

@@ -107,7 +107,7 @@ type world struct {
 	log            []string
 	seals          []record.LifetimeSeal
 	verdicts       map[record.NormalRef]recovery.Verdict
-	firstReturn    bool // Ledger.FirstReturn, and the Machine knows the order of its launches
+	firstReturn    bool // Ledger.Settled, and the Machine knows the order of its launches
 }
 
 func newWorld(t testing.TB) *world { return newWorldLoss(t, vfs.Lose) }
@@ -239,7 +239,7 @@ func (w *world) accept(c *claim, phase uint8, target record.NormalRef, through u
 
 // ledger is A's continuous ledger view of one old O lifetime.
 func (w *world) ledger(old record.Launch) recovery.Ledger {
-	l := recovery.Ledger{Authority: w.authority, Old: old, Continuous: true, FirstReturn: w.firstReturn}
+	l := recovery.Ledger{Authority: w.authority, Old: old, Continuous: true, Settled: w.firstReturn}
 	l.RetainedFrames = make(map[record.NormalRef][]byte)
 	for _, a := range w.accepted {
 		l.Assertions = append(l.Assertions, segment.AcceptanceAssertion(a.payload))
