@@ -92,6 +92,9 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if len(in.Evidence.Predecessors) == 0 {
 		return nil, fmt.Errorf("%w: a recovery needs the authorities before it", fsapi.Invalid)
 	}
+	if s := in.Evidence.Start; s != nil && s.Checkpoint.Mixed.Inside != nil {
+		return nil, fmt.Errorf("%w: a start inside an authority: its images are not built yet", fsapi.Unsupported)
+	}
 	recovered, err := origintxn.Recover(in.Evidence)
 	if err != nil {
 		return nil, recoveryError(err)

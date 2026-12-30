@@ -49,6 +49,9 @@ func (r *Recovered) facts(place record.SelectedRef) record.MixedChain {
 // highest is the highest serial that a grant of the authority has in the evidence, chosen
 // or not: no later generation may be one that such a slot could have shown.
 func (c *lineage) highest() (serial uint64) {
+	if c.from != nil {
+		serial = c.from.highest
+	}
 	for _, g := range c.grants {
 		serial = max(serial, g.header.Slot.Serial)
 	}

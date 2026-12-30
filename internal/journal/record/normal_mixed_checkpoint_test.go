@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"reflect"
 	"testing"
 )
 
@@ -69,7 +70,9 @@ func TestMixedClosureCheckpointWithAStart(t *testing.T) {
 	for name, edit := range map[string]func(*MixedChain){
 		"version 1 with a start":    func(m *MixedChain) { m.Version = 1 },
 		"version 2 without a start": func(m *MixedChain) { m.Start = nil },
-		"version 3":                 func(m *MixedChain) { m.Version = 3 },
+		"version 3 without a place": func(m *MixedChain) { m.Version = 3 },
+		"version 2 with a place":    func(m *MixedChain) { m.Inside = &MixedInside{} },
+		"version 4":                 func(m *MixedChain) { m.Version, m.Inside = 4, &MixedInside{} },
 		"no images":                 func(m *MixedChain) { m.Start.Images = nil },
 		"images out of order":       func(m *MixedChain) { m.Start.Images[0], m.Start.Images[1] = m.Start.Images[1], m.Start.Images[0] },
 		"a volume twice":            func(m *MixedChain) { m.Start.Images[1].Volume = m.Start.Images[0].Volume },
@@ -83,5 +86,30 @@ func TestMixedClosureCheckpointWithAStart(t *testing.T) {
 		if _, err := EncodeMixedClosureCheckpoint(c); err == nil {
 			t.Errorf("%s: encoded", name)
 		}
+	}
+}
+
+// Version 3 adds what a start inside an authority needs; the bytes of version 2 stay as they were.
+func TestMixedClosureCheckpointInsideAnAuthority(t *testing.T) {
+	want := startFixture()
+	before, err := EncodeMixedClosureCheckpoint(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Mixed.Version, want.Mixed.Inside = 3, &MixedInside{Baseline: Hash{9}, Opened: []MixedOpened{{Operation: UUID{3}, Frame: want.Manifest.Cut.Certificate}}}
+	raw, err := EncodeMixedClosureCheckpoint(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeMixedClosureCheckpoint(raw)
+	if err != nil || !reflect.DeepEqual(got.Mixed.Inside, want.Mixed.Inside) {
+		t.Fatalf("round trip: %+v %v", got.Mixed.Inside, err)
+	}
+	if want.Mixed.Version, want.Mixed.Inside = 2, nil; len(raw) <= len(before) {
+		t.Fatal("version 3 is not longer than version 2")
+	}
+	want.Mixed.Version = 3
+	if _, err := EncodeMixedClosureCheckpoint(want); err == nil {
+		t.Fatal("version 3 without what it is for")
 	}
 }

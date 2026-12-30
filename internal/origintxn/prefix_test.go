@@ -41,8 +41,8 @@ func TestAPrefixNeedsNoSeal(t *testing.T) {
 	if len(r.Effects()) != 1 || len(r.Volatile()) != 0 {
 		t.Fatalf("%d effects, %d copies to keep", len(r.Effects()), len(r.Volatile()))
 	}
-	if _, err := r.StartFacts(p.Cut, nil); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("a start inside an authority that still runs: %v", err)
+	if m, err := r.StartFacts(p.Cut, nil); err != nil || m.Version != 3 || m.Inside == nil || m.Inside.Baseline != in.Baseline {
+		t.Fatalf("the start inside the authority: %+v %v", m, err)
 	}
 	if _, err := NewSuccessor(Config{Authority: in.Successor}, r); err == nil {
 		t.Fatal("a prefix started a successor")

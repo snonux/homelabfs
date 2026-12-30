@@ -92,8 +92,24 @@ type MixedStart struct {
 	Images     []MixedImage    `wire:"min=1,max=64,sort"`
 }
 
+// MixedInside is what a recovery needs of the authority that a start is inside of, to go on
+// behind the start (r15 slice 6b). Baseline is the history that the authority began from, which
+// each of its grants names. Opened has the frame of each session that it opened: a later floor
+// names the session by it.
+type MixedInside struct {
+	Baseline Hash
+	Opened   []MixedOpened `wire:"max=4096"`
+}
+
+// MixedOpened is the frame under which an authority opened the session with this operation.
+type MixedOpened struct {
+	Operation UUID
+	Frame     NormalRef
+}
+
 // MixedChain is what a 5c checkpoint carries beside the image of today (K1, K2, S2).
-// Version 2 has Start.
+// Version 2 has Start. Version 3 has Start and Inside: a recovery that starts there still reads
+// the slots of the same authority behind the place.
 type MixedChain struct {
 	Version    uint16 `wire:"min=1"`
 	Place      SelectedRef
@@ -105,6 +121,7 @@ type MixedChain struct {
 	Identities []MixedIdentity   `wire:"max=4096"`
 	Open       []MixedOpen       `wire:"max=4096"`
 	Start      *MixedStart       `wire:"since=2"`
+	Inside     *MixedInside      `wire:"since=3"`
 }
 
 // MixedClosureCheckpoint is a closure checkpoint of a mixed chain.
@@ -165,10 +182,10 @@ func validateMixedCheckpoint(m MixedClosureCheckpoint) error {
 	if err := validateClosureCheckpoint(m.Manifest); err != nil {
 		return err
 	}
-	if m.Mixed.Version != 1 && m.Mixed.Version != 2 {
+	if m.Mixed.Version < 1 || m.Mixed.Version > 3 {
 		return failure("mixed checkpoint version")
 	}
-	if s := m.Mixed.Start; (s != nil) != (m.Mixed.Version == 2) || s != nil && (len(m.Mixed.Open) > 0 || len(s.Evidence) != len(m.Mixed.Answers)) {
+	if s := m.Mixed.Start; (s != nil) != (m.Mixed.Version >= 2) || (m.Mixed.Inside != nil) != (m.Mixed.Version == 3) || s != nil && (len(m.Mixed.Open) > 0 || len(s.Evidence) != len(m.Mixed.Answers)) {
 		return failure("mixed checkpoint start")
 	}
 	if m.Mixed.Place != m.Manifest.Cut {

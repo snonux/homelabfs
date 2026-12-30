@@ -181,6 +181,13 @@ func TestServiceStartsAtACheckpoint(t *testing.T) {
 	if _, err := RecoverTransactions(t.Context(), proof); !errors.Is(err, fsapi.Unsupported) {
 		t.Errorf("a proof without the images: %v", err)
 	}
+	inside := from(in, secondProof, secondStart)
+	s := *inside.Evidence.Start
+	s.Checkpoint.Mixed.Version, s.Checkpoint.Mixed.Inside = 3, &record.MixedInside{}
+	inside.Evidence.Start = &s
+	if _, err := RecoverTransactions(t.Context(), inside); !errors.Is(err, fsapi.Unsupported) {
+		t.Errorf("a start inside an authority: %v", err)
+	}
 	other := *secondProof.Evidence.Checkpoint
 	start := *other.Mixed.Start
 	start.Images = slices.Clone(start.Images)

@@ -2,13 +2,14 @@
 
 > **What:** how a history with transactions gets a checkpoint, and later a trim, while its
 > authority goes on; what the format of today cannot hold; the steps that are left.
-> **When:** before changing `origintxn.RecoverPrefix`, the history digest, the producer of a 3.5
-> checkpoint, or anything that trims a chain with phase slots.
+> **When:** before changing `origintxn.RecoverPrefix`, a start inside an authority (version 3 of
+> `record.MixedChain`), the history digest, the producer of a 3.5 checkpoint, or anything that
+> trims a chain with phase slots.
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
-> hold; 6 the steps; 7 what was looked at and not taken.
+> hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority.
 
-Status: 2026-12-30. Items 2 and 3 are built, off by default, in Go only and with no caller. The
-rest is a plan.
+Status: 2026-12-30. Items 2, 3 and 8 are built, off by default, in Go only and with no caller.
+The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
    ended, and [part 10](10-one-order-mixed-chain.md), item 7, 5f, proves a checkpoint inside an
@@ -36,12 +37,12 @@ rest is a plan.
      checkpoint and the effects, with which `fsservice` can make the images. Checked by
      `TestThePrefixOfARunningAuthorityIsTheHistoryThere`: each history runs twice, once with A
      dead at K and once going on. It may begin at a start itself, and then it gives the history
-     and the effects but no facts: those are version 0, which no capture takes, until 6b.
-   - *What it does not give:* a start. `StartFacts` refuses it, since a start skips the whole of
-     its authority today and the slots behind K would be lost. A prefix also does not know which
-     nodes were alive under the authority (`Alive`): one that wrote nothing but holds copies has
-     left a trace on its own disk alone. A list without it would let an old fence of that node
-     pass (part 11, item 2).
+     and the effects but no `CheckpointFacts`: those are version 0, which no capture takes.
+   - *The start that it gives* (`StartFacts`) is one inside the authority, item 8, and never one
+     of version 2: that would skip the whole authority, and the slots behind K would be lost. A
+     prefix also does not know every node that was alive under the authority (`Alive`): one that
+     wrote nothing but holds copies has left a trace on its own disk alone. So the start says "at
+     least these", and the seal adds the rest.
 
 3. **The history digest is a chain.** The digest that a successor's grants name (`Baseline`) and
    that a checkpoint carries (`History`) was one hash over all slots of an authority. It has now
@@ -92,16 +93,12 @@ rest is a plan.
 
 6. **The steps,** each off by default and with its review:
    - *6a:* the prefix and the digest as a chain. Built.
-   - *6b, a start inside an authority.* `Start` gets the place in it: its serial, the digest that
-     the authority itself began from (its later grants name that one), and each frame below that a
-     later one names: of a session its opening and its last floor, the copies of the affinity (a
-     bind names them), and the results that a floor or a tombstone lists. The source cuts count as
-     coverage for a dependency below them. A recovery then reads only the frames behind the
-     cuts. A grant, fragment, choice or result there of a slot at or below K, such as a
-     second result, is refused by name. An acceptance is not: A may have written it
-     behind the cut.
-     `Alive` of the authority comes from each node's own disk and is marked as not final: a later
-     seal adds to it. The next checkpoint names the start as its predecessor (item 5).
+   - *6b, a start inside an authority.* Built, item 8. Open: its images
+     (`fsservice.RecoverTransactions` refuses such a start), and the next checkpoint of the same
+     authority, which names the start as its predecessor and lists only what comes after it
+     (item 5). The graph of that one must also take references to frames below the start: the
+     copies of the affinity that a bind names, and the results that a floor or a tombstone lists.
+     A recovery reads neither of them.
    - *6b2, handing on what lies before* (item 4), before any producer.
    - *6c, the identities outside the frame* (item 5).
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
@@ -119,3 +116,36 @@ rest is a plan.
      the rest. But each handoff stops all writing for a recovery, and item 5 would ask for one
      every few hundred slots.
    - *Facts from A's running engine,* which B fetches: B could compare them with nothing.
+
+8. **The start inside an authority** (6b). `MixedChain` version 3 is version 2 with `Inside`. A
+   recovery that begins there passes over the authorities before, as part 11 has it, and reads of
+   the authority P that the start is inside of only what lies behind the source cuts. Any
+   evidence of P below them may be gone or there still; of a frame there only the reference is read.
+   - *What the checkpoint adds.* `Inside.Baseline`: the history that P itself began from, which
+     each grant of P names, also behind K. `Inside.Opened`: the frame of each session that P
+     opened, since a later floor names the session by it. All else is in the checkpoint already:
+     the place, the source cuts with the frame at each, the history digest at K, the highest
+     serial and the nodes alive under P, at least those that the prefix shows.
+   - *What the recovery does with it.* The slots go on at K+1, and the digest goes on from the
+     one at K. The slot K+1 must rest on K as the start names it. The source cuts count as
+     read, so a choice that depends on something below them is whole. The sealed disk of each
+     node must reach the cuts of its own streams: one that ends before is in an older state than
+     the start, and the recovery waits. What a disk says of a frame below a cut is taken for "up
+     to there" alone, since the frame may be gone.
+   - *What it refuses behind a cut:* a grant, fragment, choice or result of a slot at or below K,
+     such as a second result; another frame at the cut than the start names; a grant in the
+     ledger that is on the other side of the cut than its slot. An acceptance or a certificate of
+     such a slot is not refused and not counted: A may have written it behind the cut.
+   - *What vouches for it.* `Start.Digest` alone, as in part 11, item 1, but no recovery proves
+     this one: it is what the caller's own prefix gave (item 4). P's grants behind K name P's own
+     baseline and not the history at K. So a wrong history at K is found only by a later
+     authority that granted something. `RecoverInput.Checkpoint` does not take version 3.
+   - *Kept evidence.* A copy for P is handed on with all that there still is of it, also below
+     the cuts: a start releases nothing.
+   - *Refused by name:* a checkpoint of P or before it to prove, and a prefix of P that begins at
+     a start inside P (item 5).
+
+   Checked by `TestAStartInsideAnAuthorityReadsTheHistoryOfTheFullReplay`: at every slot of random
+   histories that a prefix takes, a recovery from there with nothing left below, with all left
+   below, and with the authority dead right there gives what the full replay gives, the next
+   start to the byte. Refusals: `TestRefusedStartsInsideAnAuthority`.

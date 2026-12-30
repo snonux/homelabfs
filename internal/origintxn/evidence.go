@@ -78,6 +78,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			return nil, nil, err
 		}
 		c := &lineage{hash: hash, authority: a, grants: map[record.NormalRef]grant{}, chosen: map[record.NormalRef]record.NormalRef{}, through: map[record.OriginStream]record.NormalRef{}}
+		if len(order) == 0 && in.inside != nil {
+			c.begins(in.inside)
+		}
 		e.chains[hash], order = c, append(order, c)
 	}
 	held, err := e.sources(in)
@@ -110,6 +113,10 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 				return nil, nil, err
 			}
 		}
+		if c := e.chains[x.Authority]; c.from != nil && x.EndsAt == nil {
+			x.Frames = c.from.whole(x.Missing, x.below, x.Frames)
+		}
+		x.below = nil
 		copies = append(copies, x)
 	}
 	return order, copies, nil
@@ -233,7 +240,9 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 		}
 		e.seen[sum] = authority
 		e.chains[authority].end(d.ref)
-		e.chains[authority].note(d, g)
+		if serial := e.chains[authority].note(d, g); serial <= e.chains[authority].base() {
+			return nil, fmt.Errorf("%w: a frame of kind %d of slot %d behind the start, which is at slot %d", ErrContradiction, d.ref.Kind, serial, e.chains[authority].base())
+		}
 		if _, ok := d.rec.Payload.(record.OriginFragment); !ok {
 			e.later = append(e.later, d)
 			continue
@@ -246,8 +255,8 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 }
 
 // note keeps the serial of the slot that the fragment (with its grant g), choice or result d is of.
-func (c *lineage) note(d decoded, g grant) {
-	serial := g.header.Slot.Serial
+func (c *lineage) note(d decoded, g grant) (serial uint64) {
+	serial = g.header.Slot.Serial
 	switch p := d.rec.Payload.(type) {
 	case record.OriginChoice:
 		serial = p.Slot.Serial
@@ -258,6 +267,7 @@ func (c *lineage) note(d decoded, g grant) {
 		c.frames = map[record.NormalRef]uint64{}
 	}
 	c.frames[d.ref] = serial
+	return serial
 }
 
 // slotOf is slotAuthority for a frame of a journal, or of a copy for only: the authority

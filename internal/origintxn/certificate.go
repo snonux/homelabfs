@@ -169,9 +169,9 @@ func (c *lineage) ended(g grant) bool {
 	return c.endsAt != nil && g.header.Slot.Serial > *c.endsAt && c.othersWrite(g)
 }
 
-// last is the serial of the last slot in c's cut, zero for none.
+// last is the serial of the last slot in c's cut, that of a start inside c or zero for none.
 func (c *lineage) last() uint64 {
-	last := uint64(0)
+	last := c.base()
 	for _, slot := range c.cut {
 		last = max(last, slot.Serial)
 	}
@@ -252,6 +252,9 @@ func (c *lineage) keeps(in RecoverInput) (copies, places []Equivalent) {
 		}
 		if !c.copied(in, node) && c.decidedAlone(node) {
 			kept.Frames = slices.Clone(c.journals[node])
+			if c.from != nil {
+				kept.Frames = c.from.whole(node, nil, kept.Frames)
+			}
 			copies = append(copies, kept)
 		}
 	}

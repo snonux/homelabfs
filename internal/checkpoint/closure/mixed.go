@@ -107,7 +107,7 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 	if !phase {
 		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a mixed checkpoint needs a phase slot")
 	}
-	if facts.Version != 1 && facts.Version != 2 {
+	if facts.Version < 1 || facts.Version > 3 {
 		return record.MixedClosureCheckpoint{}, fmt.Errorf("closure capture: a mixed checkpoint needs the recovered history")
 	}
 	if meta.History != (record.Hash{}) && facts.History != (record.Hash{}) && meta.History != facts.History {

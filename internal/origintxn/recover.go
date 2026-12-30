@@ -82,6 +82,8 @@ type Equivalent struct {
 	// empty copy says that its holder held nothing, and this says nothing of the kind.
 	// See lineage.keeps.
 	EndsAt *uint64
+
+	below [][]byte // the frames up to the source cuts of a start inside Authority
 }
 
 // RecoverInput is the evidence for one closure. Predecessors are all
@@ -148,6 +150,7 @@ type RecoverInput struct {
 	Start *Start
 
 	skipped []record.NormalAuthority // the predecessors up to Start
+	inside  *inside                  // of the first of Predecessors, if Start is inside it
 	prefix  bool                     // of an authority that still runs, see RecoverPrefix
 }
 
@@ -212,8 +215,9 @@ func (s recoveredSession) floor() uint64 {
 // Recovered is the closure's transaction history over all its authorities. It
 // is evidence for exactly one successor.
 type Recovered struct {
-	prefix            bool        // from RecoverPrefix
-	started           atomic.Bool // by NewSuccessor
+	inside            record.MixedInside // of the authority that a prefix ends in
+	prefix            bool               // from RecoverPrefix
+	started           atomic.Bool        // by NewSuccessor
 	successor         record.Hash
 	predecessors      []record.Hash
 	baseline          record.Hash
@@ -368,6 +372,8 @@ type lineage struct {
 	// The serial of the slot of each fragment, choice and result that was read, chosen or
 	// not, decided or lost: what a source cut inside the authority may not take in.
 	frames map[record.NormalRef]uint64
+	from   *inside                   // what a start inside c says of it, nil without one
+	opened []record.MixedOpened      // the sessions that c opened, also below from
 	behind map[record.NormalRef]bool // the frames of slots above the cut, only in what upTo returns
 }
 
@@ -449,6 +455,9 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	if err := c.certify(in); err != nil {
 		return err
 	}
+	if err := c.rests(); err != nil {
+		return err
+	}
 	if c.unledgered(in) {
 		r.unledgered = append(r.unledgered, c.hash)
 	}
@@ -521,7 +530,7 @@ func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
 
 // choose is resolve for all grants but without.
 func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *record.NormalRef) error {
-	in := selection.Input{Choices: c.choices, Selections: c.selections, Results: c.results, Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
+	in := selection.Input{Base: c.base(), Choices: c.choices, Selections: c.selections, Results: c.results, Frontier: selection.Frontier{Through: c.base(), Basis: selection.FrontierSurvey}}
 	last := map[record.Launch]uint64{}
 	phases, err := c.granted(evidence, baseline, without, &in, last)
 	if err != nil {
@@ -550,7 +559,7 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 		return err
 	}
 	d.Cut = slices.DeleteFunc(d.Cut, func(s selection.Slot) bool { return s.Basis == selection.BasisClosedAbsence })
-	t := selection.SelectTransactions(selection.TxnInput{Cut: d.Cut, Phases: phases})
+	t := selection.SelectTransactions(selection.TxnInput{Base: c.base(), Cut: d.Cut, Phases: phases})
 	if err := blocked(t.Blocks, t.Quarantined()); err != nil {
 		return err
 	}
@@ -668,6 +677,9 @@ func blocked(blocks []selection.Block, quarantined bool) error {
 // It is a chain with a link for each slot, so that the digest at a slot is all that one needs
 // to go on behind it (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 3).
 func (c *lineage) digest(baseline record.Hash) record.Hash {
+	if c.from != nil {
+		return digestSlots(c.from.history, c.cut)
+	}
 	h := record.Hash(sha256.Sum256(slices.Concat([]byte("homelabfs transaction lineage 2\x00"), baseline[:], c.hash[:])))
 	return digestSlots(h, c.cut)
 }
@@ -694,16 +706,19 @@ func (r *Recovered) fold(c *lineage) error {
 				if err := r.addSession(p, g.rec.Operation); err != nil {
 					return err
 				}
+				if p.State == record.TxnSessionOpen {
+					c.opened = append(c.opened, record.MixedOpened{Operation: g.rec.Operation, Frame: slot.Grant})
+				}
 			}
 		case record.TxnFloor:
 			if slot.Outcome != selection.OutcomeCommit {
 				continue
 			}
-			open, ok := c.grants[p.Session].rec.Payload.(record.TxnSession)
+			open, ok := c.session(p.Session, r)
 			if !ok {
 				return fmt.Errorf("%w: a floor without its session", ErrWaiting)
 			}
-			if err := r.addFloor(sessionID(open), p, g.rec.Operation); err != nil {
+			if err := r.addFloor(open.id, p, g.rec.Operation); err != nil {
 				return err
 			}
 		case record.TxnAffinity:
