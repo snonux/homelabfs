@@ -1000,8 +1000,8 @@ SetBack ==
         readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK, rt>>
     /\ UNCHANGED extVars
 (* X returns again only if its last return was completed: A installed that launch, and
-   every slot of the launches before it is published. Mutation "any-return" skips that. *)
-ReturnsAgain == Bug="any-return" \/ inc["X"]=0 \/ (rt.phase=3 /\ \A i \in XOps: rt.launch[i]<inc["X"] => grant[i]<=visible)
+   every slot of the launches before it is published. *)
+ReturnsAgain == inc["X"]=0 \/ (rt.phase=3 /\ \A i \in XOps: rt.launch[i]<inc["X"] => grant[i]<=visible)
 XRestart ==
     /\ (~up["X"] /\ "X" \in known /\ inc["X"]<LastLaunch /\ ReturnsAgain) = TRUE
     /\ (OldActive /\ OwnerRunning /\ (originFenced \/ Bug="unexcluded")) = TRUE
