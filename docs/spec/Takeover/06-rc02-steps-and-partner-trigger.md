@@ -126,6 +126,7 @@ A name that leaves no room for the successors' (75 bytes more) is refused before
   predecessors of which this disk has none. A predecessor is the installed authority or a
   stored successor, which must be followed too. *Open:* no spec says whether a takeover raises the
   manifest version, so an equal one is accepted.
+- **Beside them** lies `<file>.activation`, [what this node saw activated](19-the-successor.md#the-kept-activation). A start whose etcd has neither that nor one behind it chooses nothing (`ErrActivationLost`). `authority-replace` refuses while that file or a successor of the installed authority is there.
 - **Leftovers.** At most one temporary file is left by a write that was cut; the next one removes it.
 
 **Choosing at a start** depends on the installed file, the stored ones and etcd's activation, read

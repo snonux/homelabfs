@@ -1,8 +1,8 @@
 # Ownership, fencing and takeover, part 19: what a successor begins with
 
-> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, and `I1` to `I4`, which store and activate the authority. A library; no daemon calls it.
+> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, `I1` to `I4`, which store and activate the authority, and `I5` and `V1`, which have both nodes keep the activation and serve. A library; no daemon calls it.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; `I5` and `V1`; The kept activation; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
@@ -87,7 +87,7 @@
 
 `I1` to `I4` of the controller, **built** 2026-12-30 (T12, first part: `internal/recovery/takeover/install.go` and `activate.go`, `normalnode/takeover_install.go`), behind the same option `CloseConfig.Survey`. *Decided under the owner's delegation; the owner may override.*
 
-> **From `I4` on there is no way back.** The old authority is history, and nobody serves the new one yet. So no daemon may set `CloseConfig.Survey` before `I5` and `V1` are built: the volume would stay closed for good.
+> **From `I4` on there is no way back.** The old authority is history, and nobody serves the new one yet. So no daemon may set `CloseConfig.Survey` before a node [can serve it](#i5-and-v1): the volume would stay closed for good.
 
 | Step | What happens | Evidence |
 | --- | --- | --- |
@@ -100,11 +100,11 @@
 - **The manifest has readers:** the activation names the SHA-256 of its payload, and `V1` holds the frames at both nodes against that. It names the two reports by their last frames, as the recovery does. `VerifyTransitionManifest` holds for it.
 - **Only B and C get `I3`.** To lose A for good is the main case, so nothing waits for A's node: it gave no promise, its launch is excluded, and it is neither asked nor waited for, also if it answers again. It stays in the set of the authority. When it comes back, [the choice at its start](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18) reads etcd, finds a successor that its disk lacks (`ErrSuccessorAbsent`), and waits until T14 brings it. *Instead of:* every node of the new S, as the step table once had it.
 - **Before the transaction** `I4` looks at all of it once more: the emergency, both launches, etcd and the promises as at `D5`; every close (`C4`); both recoveries, with each view built again; the manifest and the stored authority at both nodes. What comes between that look and the transaction and is not in etcd (a B that dies) does not stop it; then `V1` has to find it.
-- **Exactly once.** The transaction compares the policy, the reservation of this attempt, the grant that `D1` saw and the activation that `D1` saw. So of two controllers, two attempts, or two tries of one, at most one is ever made, also if one lands late. Before each try and behind it the controller reads grant and activation at one revision, and only that decides, whatever the answer was. An activation of this attempt with another content is `activated-otherwise`.
+- **Exactly once.** The transaction compares the policy, the reservation of this attempt, the grant that `D1` saw and the activation that `D1` saw. So of two controllers, two attempts, or two tries of one, at most one is ever made, also if one lands late. **That holds only while etcd forgets nothing;** against an old copy of it stands [what the nodes keep](#the-kept-activation). A try that lands within the look of the next one is no other attempt: the controller reads once more before it says so. Before each try and behind it the controller reads grant and activation at one revision, and only that decides, whatever the answer was. An activation of this attempt with another content is `activated-otherwise`.
 - **A crash between `I3` and `I4`** leaves a manifest and a stored successor that etcd never names. The attempt is over, as after every restart. The next one leaves its own beside them, up to 16 files. The room that `I3` takes is no reason against its own `I4`.
-- **A crash right behind `I4`.** If the controller lives and only its log failed, it asks etcd first. If the activation is there, nothing before it is checked again, so a node that was started again meanwhile ends nothing. If the process is gone, the log shows `NEEDS_OPERATOR(activation-unknown)` at `I4`. The next command, at B or C and also if the other one does not answer, is refused by `SUCCESSOR_ACTIVE`, which names attempt and authority. Nobody takes the old authority over again, and `V1` goes on from etcd, from any controller. A command against the new authority finds nothing in etcd against it.
-- **An end in between.** If an attempt ends while the answer to its transaction is open (an emergency, `takeover-end`), the transaction can still land. That is safe: the next command either sees it or, by its own `D2`, keeps it out.
-- **Behind `I4` the attempt ends:** `WAITING(serve-not-built)`.
+- **A crash right behind `I4`.** If the controller lives and only its log failed, it asks etcd first. If the activation is there, nothing before it is checked again, so a node that was started again meanwhile ends nothing. If the process is gone, the log shows `NEEDS_OPERATOR(activation-unknown)` at `I4`. The next command, at B or C and also if the other one does not answer, is refused by `SUCCESSOR_ACTIVE`, which names attempt and authority. Nobody takes the old authority over again. What goes on, and what does not, is [below](#i5-and-v1).
+- **An end in between.** If an attempt ends while the answer to its transaction is open (an emergency, `takeover-end`), the transaction can still land. That is safe: the next command either sees it or, by its own `D2`, keeps it out. The status says that it is open, and the log of the asks does not say that the attempt ended. If it landed, the same command goes on with the same attempt.
+- **Behind `I4`** come [`I5` and `V1`](#i5-and-v1).
 
 | End or wait | Why |
 | --- | --- |
@@ -112,14 +112,54 @@
 | `NEEDS_OPERATOR(manifest-differs:<node>)`, `(no-manifest:<node>)`, `(no-successor:<node>)` | what the node wrote for this attempt is another one, or is gone |
 | `NEEDS_OPERATOR(successor-room:<node>)`, `(successor-refused:<node>)`, `(successor-file:<node>)`, `(successor-unsynced:<node>)`, `(no-authority-file:<node>)` | the [store of successors](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18) says so |
 | `NEEDS_OPERATOR(activated-otherwise)` | etcd has this attempt with another authority, manifest or grant |
-| `NEEDS_OPERATOR(etcd-restored)` | etcd took the transaction and does not have it |
+| `NEEDS_OPERATOR(etcd-restored)` | etcd took the transaction and does not have it, or another one than `I4` read |
+| `NEEDS_OPERATOR(authority-file:<node>)` | the installed authority file there cannot be read, or is none that the successor follows |
 | `NEEDS_OPERATOR(activation-unknown)` | the process ended in `I4`: give the command again, it reads etcd |
 | `WAITING(install:<node>)`, `(ETCD_NO_ANSWER)`, no answer | goes on by itself |
-| `WAITING(serve-not-built)` | the end behind `I4` |
 
 `survey-changed`, `recovery-differs`, `no-recovery` and `disk-damaged` are as in [the choice](#the-choice-at-both-nodes).
 
-**Open, for the second part of T12:** `I5` and `V1`; roles from the view; which authority a node starts with; [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) and duty 7.
+## `I5` and `V1`
+
+**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which no daemon has. So an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
+
+| Step | What happens | Evidence |
+| --- | --- | --- |
+| `I5`, at both | Etcd still has the activation that `I4` read. Every old launch's close is verified again from what is recorded, as at `C4`. **The broker is asked once more** about each stop that `C3` used, with a new nonce, against the floor of both nodes (duty 7). Then [ask 12](13-building-the-messages.md#the-messages-of-s1-and-s2): the node keeps the activation | the broker's new answers; the digest of what the node keeps |
+| `V1`, at C and **then** at B | Ask 13: the node serves the successor, C as the next partner first, so that B finds it. It answers with the authority, its own launch, the last slot and the digest of the view | what it serves, bound to the manifest there |
+
+- **The question of `I5` orders nothing.** There is one confirmed answer for each attempt and guest; a repeat takes it from the log. A broker that does not know the stop any more has lost what it signed: `WAITING(close:<node>)`, and nobody serves.
+- **At the node** both asks hold all of it against its own disk, as the look of `I4` does (recovery, manifest, stored authority), and keep the activation before the server is called, whichever ask comes first. The node has the activation from the controller; it does not read etcd here. **Whoever builds the server reads the grant and the activation itself before it serves,** and compares the view that it built with the digest in the ask, which is the controller's word from `M4`.
+- **A lost answer.** Once the server was asked, the node can run under the successor, and its disk goes on. So a repeat of ask 12 or 13 is answered from what this launch was given, only for the same attempt and promise. Any other ask of the attempt is refused.
+- **`ServeSuccessor` is called while the node's place for a report is taken.** So it must not go through the door of the node to install: that would find the place taken.
+- **The end:** `FINISHED`. Nobody has to look, nothing is shown as stopped or reserved, and the volume has no attempt any more.
+- **Who goes on.** The same launch of the controller does: `takeover-start` in it, while etcd has the activation of its attempt, goes on with that attempt at `I5` or `V1`, also after an emergency or `takeover-end`. Not after `serve-not-built`, which only another build cures. Any other command is refused by `SUCCESSOR_ACTIVE`, and one more name says what to do:
+
+| Beside `SUCCESSOR_ACTIVE` | Why |
+| --- | --- |
+| `SUCCESSOR_OF_ANOTHER_NODE` | both launches live, and the controller of the attempt is at the other node. Give the command there: only its log has the evidence of `C3` |
+| `SUCCESSOR_LAUNCH_OVER` | B or C was started again. **The activation and the grant name exactly the launch before,** and nobody may serve under another one. A new attempt over the old authority would be a second successor. So only a takeover *of the successor* helps, and that is T14. Until then the volume stays closed |
+
+| End or wait | Why |
+| --- | --- |
+| `NEEDS_OPERATOR(successor-launch-over:<node>)` | the same, seen by an attempt that runs |
+| `NEEDS_OPERATOR(successor-not-served)` | the process ended behind `I4`: the command says which of the two it is |
+| `NEEDS_OPERATOR(activation-other:<node>)`, `(activation-file:<node>)` | the node keeps [another activation](#the-kept-activation), or cannot read what it keeps |
+| `NEEDS_OPERATOR(serve-differs:<node>)`, `(serve-invalid:<node>)` | it serves something else than it was asked for; what it said is refused |
+| `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. `discovery` also if a launch of A came up behind `C4` that nobody closed |
+| `WAITING(serve-not-built)` | the end of this build |
+
+**Open:** the server and its roles from the view; which authority a node starts with; a launch of the activation that is over, a second takeover (T14); `authority-register` over a successor (T14); [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) that are about the server.
+
+## The kept activation
+
+Etcd can come back from a copy that was made before `I4`. The old authority looks active in it, and a takeover of that would make a second successor, without what the first one served (finding F1 of the [review](../../reviews/REVIEW-ad5-t12.md)). So **both B and C keep the activation that they saw, synced, before anything serves** (`SuccessorFiles.KeepActivation`): attempt, authority, manifest, revision, both launches, and the lineage back to the installed authority.
+
+- **One file** beside the authority file, `<file>.activation`, with a checksum, replaced as a whole. A damaged one is `KEPT_ACTIVATION_UNREADABLE` or `activation-file`, **never "none"**. Nothing removes it.
+- **It is replaced only by one behind it:** a higher revision, and a lineage that has the kept one. The same again changes nothing. Any other is `ErrOtherActivation`. One that is several takeovers ahead is refused too, as etcd's lineage names only the nearest (T14).
+- **Who reads it:** the facts of a node, so the looks of `D1` and `D5` at both nodes; and [the choice at a start](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18).
+- **The rule at the look:** an activation that a node keeps, or that the attempt log of the controller has as made at `I4`, and that etcd lacks or has otherwise, is `NEEDS_OPERATOR(etcd-restored)`. No attempt begins. An activation of a later takeover, with the kept one in its lineage, is right.
+- **The gap:** between `I4` and `I5` only the log of the controller knows. Nobody serves then, so a second successor would lose no write.
 
 ## Without the disk of A
 

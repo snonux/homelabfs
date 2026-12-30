@@ -286,13 +286,20 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 		}
 		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
 	}
-	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
+	s, err := c.standAt(ctx, id, all)
+	if err != nil {
+		return Stand{}, false, err
+	}
+	return c.complete(s, all, under(old)), true, nil
+}
+
+// standAt is where attempt id stands, by this process or by what its logs have.
+func (c *Controller) standAt(ctx context.Context, id record.UUID, all []participant.AskedAttempt) (s Stand, err error) {
+	s = Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
 	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
 	switch {
 	case c.current != nil && c.current.id == id:
-		if s, err = c.current.stand(); err != nil {
-			return Stand{}, false, err
-		}
+		return c.current.stand()
 	case i >= 0 && all[i].End != nil:
 		s = standOf(id, *all[i].End)
 		if began, _, err := c.cfg.Attempts.Reached(ctx, id, codeI4); err == nil && began && !s.Superseded {
@@ -301,11 +308,9 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 	case i >= 0 && !all[i].Restarted:
 		s.Reason = reasonGivenUp // for a later command of this launch, which did not begin
 	default:
-		if s, err = c.committed(ctx, s); err != nil {
-			return Stand{}, false, err
-		}
+		return c.committed(ctx, s)
 	}
-	return c.complete(s, all, under(old)), true, nil
+	return s, nil
 }
 
 // committed is s of an attempt of an earlier launch, unless that began I4: then it is no attempt to give up as any other.
@@ -602,8 +607,12 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 		a.over = &Stand{Attempt: a.id, Step: "V1", Finished: true, Over: true}
 		return *a.over, true, nil
 	}
-	// The step rule itself ended it, for example evidence that is not there any more.
-	action, why := participant.AskNeedsOperator, st.WaitReason
+	return a.ruled(ctx, s, st.WaitReason)
+}
+
+// ruled: the step rule itself ended it, for example evidence that is not there any more.
+func (a *Attempt) ruled(ctx context.Context, s Stand, why string) (Stand, bool, error) {
+	action := participant.AskNeedsOperator
 	if rest, ok := strings.CutPrefix(why, "quarantined:"); ok {
 		action, why = participant.AskQuarantined, rest
 	} else if a.steps.Result() == transition.Superseded {

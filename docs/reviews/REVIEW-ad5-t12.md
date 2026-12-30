@@ -13,7 +13,7 @@
 | F5 | `I4` does not look at the installed authority file | low | with the choice at a start |
 | F6 | `authority-replace` and `authority-register` do not see a takeover everywhere | low | before the first is switched on; with T14 |
 
-**Five tests are red:** one for each of F1, F3, F4, F5, and one for the first half of F6. They have to be green, or be turned round, when these are cured.
+**Five tests are red:** one for each of F1, F3, F4, F5, and one for the first half of F6. They have to be green, or be turned round, when these are cured. *2026-12-30: all five are green, unchanged but for `TestReviewT12ADeadLaunchInTheActivation` and `…TheNextAttemptAtEachCall`, which now expect the names of `I5`. [F1](../spec/Takeover/19-the-successor.md#the-kept-activation), F3, F4 and F5 are cured, F6 for `authority-replace`; `authority-register` is due with T14.*
 
 ## F1: two successors of one authority
 

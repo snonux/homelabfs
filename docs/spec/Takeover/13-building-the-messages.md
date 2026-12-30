@@ -140,7 +140,7 @@ A gives up claims and memory over the copies on its own disk, and no grant waits
 
 ## The messages of S1 and S2
 
-Two control bodies on the takeover session, also for `S5` to `I4`, **built** 2026-12-30 (T8b, asks 7 to 9 T11, 10 and 11 T12: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
+Two control bodies on the takeover session, also for `S5` to `V1`, **built** 2026-12-30 (T8b, asks 7 to 9 T11, 10 to 13 T12: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
 
 | Ask (kind 54) wants | The node | Answer (kind 55) |
 | --- | --- | --- |
@@ -155,6 +155,8 @@ Two control bodies on the takeover session, also for `S5` to `I4`, **built** 202
 | 9 its view (`M4`, `I4`) | the same, and looks for that recovery | the same as 8 |
 | 10 this manifest (`I2`) | holds it against its own recovery, promise and reports, and [writes it once](19-the-successor.md#the-authority-its-manifest-and-the-activation) | where it is, or why not |
 | 11 store the authority (`I3`, `I4`) | the same, and stores that of its own recovery beside the old one; at `I4` it only looks | the same, and the hash of the authority |
+| 12 keep this activation (`I5`) | the same look, and [keeps it](19-the-successor.md#the-kept-activation) | the digest of what it keeps, or why not |
+| 13 serve (`V1`) | the same as 12, and then [its server](19-the-successor.md#i5-and-v1) serves the successor | the same, and what it serves |
 
 - **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
