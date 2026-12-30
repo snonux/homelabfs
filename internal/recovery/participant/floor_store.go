@@ -35,6 +35,9 @@ var (
 	// ErrFloorLost: this node does not know what it accepted last about a guest. That is no zero: zero is only right if no
 	// node ever accepted anything, and then somebody said so (Settle).
 	ErrFloorLost = errors.New("participant: the floor of the guest is lost")
+	// ErrNoFloor is an ErrFloorLost of a node where nothing says that it ever had one. It looks the same if the directory was
+	// taken away, so it is no zero either.
+	ErrNoFloor = fmt.Errorf("%w: this node has none", ErrFloorLost)
 	// ErrFloorConflict: two things that were accepted cannot both be of one history of the broker's store.
 	ErrFloorConflict = errors.New("participant: two floors of the guest contradict each other")
 )
@@ -223,7 +226,7 @@ func (s *FloorStore) guest(ctx context.Context, vm record.UUID) (*guestFloor, er
 	g := s.guests[vm]
 	switch {
 	case g == nil || g.count == 0 && g.err == nil:
-		return nil, fmt.Errorf("%w: guest %v: this node has none", ErrFloorLost, vm)
+		return nil, fmt.Errorf("%w: guest %v", ErrNoFloor, vm)
 	case g.err != nil:
 		return nil, fmt.Errorf("%w: guest %v: %w", ErrFloorLost, vm, g.err)
 	}

@@ -99,7 +99,7 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 // the node; ErrPlanHangs is another look that still runs.
 func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
-	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.ReportLast}
+	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.AsksLast}
 	if g := n.EtcdGate(); g != nil {
 		out.Gate, out.Etcd = true, g.saw.Load()
 	}
@@ -143,12 +143,7 @@ func busyLook(err error) error {
 // factsDisk is planDisk and the room for a successor, in the time that ctx has left: the answer has to leave
 // before its end.
 func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	left := planReads + planGrace
-	if end, ok := ctx.Deadline(); ok {
-		left = time.Until(end)
-	}
-	grace := min(cmp.Or(n.takeover.looks.grace, planGrace), left/4)
-	ctx, stop := context.WithTimeout(ctx, left-grace-left/20)
+	ctx, stop, grace := n.lookTime(ctx)
 	defer stop()
 	return n.diskInTime(ctx, stop, grace, hash, func() planDisk {
 		room := n.takeover.noSuccessor
@@ -161,6 +156,17 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
 		return d
 	})
+}
+
+// lookTime is what a look has of the time that ctx has left, and what it gets behind that.
+func (n *Node) lookTime(ctx context.Context) (_ context.Context, stop context.CancelFunc, grace time.Duration) {
+	left := planReads + planGrace
+	if end, ok := ctx.Deadline(); ok {
+		left = time.Until(end)
+	}
+	grace = min(cmp.Or(n.takeover.looks.grace, planGrace), left/4)
+	ctx, stop = context.WithTimeout(ctx, left-grace-left/20)
+	return ctx, stop, grace
 }
 
 const needsKept = "a person: compare what the other node keeps, the attempt logs and etcd. Never remove that file to go on: it is what tells an old copy of etcd from the present one"

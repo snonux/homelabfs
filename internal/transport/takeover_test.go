@@ -205,6 +205,8 @@ func TestTakeoverSessionDirection(t *testing.T) {
 		"a question by the asked": {theirs, record.TakeoverQuestion{Ask: uid(40)}}, "facts by the asker": {mine, record.TakeoverFacts{Ask: uid(40), State: record.FactsRefused, By: header(mine).Sender}},
 		"an ask for a report by the asked": {theirs, record.ReportAsk{Ask: uid(40), Attempt: uid(41), Promise: record.Hash{2}, To: header(theirs).Receiver, What: record.ReportSeal}},
 		"a part by the asker":              {mine, record.ReportPart{Ask: uid(40), State: record.ReportBusy, By: header(mine).Sender}},
+		"an ask about a join by the asked": {theirs, record.FenceAsk{Ask: uid(40), What: record.FenceJoins}},
+		"what C3 needs by the asker":       {mine, record.FenceSaid{Ask: uid(40), State: record.FenceRefused, By: header(mine).Sender}},
 		"a normal kind":                    {mine, record.SessionReady{Local: record.Hash{1}, Peer: record.Hash{2}}}} {
 		if err := c.s.Send(short(t), record.Hash{1}, uid(20), c.payload); err == nil {
 			t.Errorf("%s was sent", name)

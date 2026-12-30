@@ -233,8 +233,8 @@ func (l *lines) node(cmd Command, f Facts) {
 	if !f.Gate {
 		l.add(BlockNoGate, NeedsGate, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
 	}
-	if f.Asks < record.ReportLast {
-		l.add(BlockOlderBuild, "a person: C can be started with the build of this node, and then the command given again. "+RestartCost, "node %s runs a build that knows the asks of a takeover up to %d, and this one needs %d: behind C1 it could not go on, with the volume closed", at, f.Asks, record.ReportLast)
+	if f.Asks < record.AsksLast {
+		l.add(BlockOlderBuild, "a person: C can be started with the build of this node, and then the command given again. "+RestartCost, "node %s runs a build that knows the asks of a takeover up to %d, and this one needs %d: behind C1 it could not go on, with the volume closed", at, f.Asks, record.AsksLast)
 	}
 	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
 	if !f.Room && !hangs {

@@ -144,7 +144,7 @@ func (c *Conn) checkStep(f Frame, d Direction) error {
 	}
 	ask := false
 	switch control.Payload.(type) {
-	case record.StepAsk, record.TakeoverQuestion, record.ReportAsk:
+	case record.StepAsk, record.TakeoverQuestion, record.ReportAsk, record.FenceAsk:
 		ask = true
 	}
 	if outgoing := d == Outgoing; ask != (c.dialled == outgoing) {

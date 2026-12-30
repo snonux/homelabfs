@@ -524,7 +524,7 @@ func TestTakeoverFactsOfBothNodes(t *testing.T) {
 		dialled = to
 		return participant.Ends{}, nil, away
 	}})
-	if f, err := facts(t.Context(), id(2)); err != nil || f.By != n.repl.local || f.Asks != record.ReportLast || dialled.Valid() {
+	if f, err := facts(t.Context(), id(2)); err != nil || f.By != n.repl.local || f.Asks != record.AsksLast || dialled.Valid() {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := facts(t.Context(), id(4)); !errors.Is(err, away) || dialled != id(4) {

@@ -98,7 +98,7 @@ func everyLine() []against {
 		{"C runs without the etcd gate", fact(nodeC, func(f *Facts) { f.Gate = false }), BlockNoGate, false},
 		{"this node runs without the etcd gate", fact(nodeB, func(f *Facts) { f.Gate = false }), BlockNoGate, false},
 		{"C is of a build from before it told its asks", fact(nodeC, func(f *Facts) { f.Asks = 0 }), BlockOlderBuild, false},
-		{"C knows the asks up to C1 only", fact(nodeC, func(f *Facts) { f.Asks = record.ReportLast - 1 }), BlockOlderBuild, false},
+		{"C knows the asks up to C1 only", fact(nodeC, func(f *Facts) { f.Asks = record.AsksLast - 1 }), BlockOlderBuild, false},
 		{"C has a block", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "TRANSACTION"}} }), "TRANSACTION", false},
 		{"C has no slot", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "NEEDS_OPERATOR(no-selected-slot)"}} }), "NEEDS_OPERATOR(no-selected-slot)", false},
 		{"C has a slow disk", fact(nodeC, func(f *Facts) { f.Blocks, f.Room, f.Members = []Line{{Name: BlockDiskHangs}}, false, nil }), BlockDiskHangs, true},
@@ -213,8 +213,8 @@ func (w *world) reservedByNow() (record.UUID, error) {
 // Only a node of the authority that is not A can give the command, and B only in the launch with the RAM.
 func TestWhereACommandIsRefused(t *testing.T) {
 	w := newWorld(t)
-	w.nodes[id(nodeA)] = &node{facts: Facts{By: launch(nodeA, lifeA), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.ReportLast, Registry: 1}}
-	w.nodes[id(8)] = &node{facts: Facts{By: launch(8, 38), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.ReportLast, Registry: 1}}
+	w.nodes[id(nodeA)] = &node{facts: Facts{By: launch(nodeA, lifeA), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.AsksLast, Registry: 1}}
+	w.nodes[id(8)] = &node{facts: Facts{By: launch(8, 38), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.AsksLast, Registry: 1}}
 	for _, c := range []struct {
 		self record.Launch
 		want string
