@@ -18,7 +18,8 @@ import (
 // olderBuildHelp: validateAuditLine refuses a field that it does not know, and OpenAudit then refuses the start.
 const olderBuildHelp = `
 An older build of the daemon does not start with an audit that has a line of takeover-start,
-takeover-end or etcd-accept, also of a refused one. The way back to it: with the daemon stopped, move
+takeover-end, takeover-floors or etcd-accept, also of a refused one. The way back to it: with the daemon
+stopped, move
 ` + serveAdminAudit + ` out of control_dir and keep it. The daemon begins a new one.
 `
 
@@ -37,7 +38,7 @@ end the guest of A, and a person approves that. replication-lag then names the f
 version 1, attempt, number, run and plan_sha256 of the plan that the broker has, and target with vm,
 node, incarnation and launch as shown. It counts once, and only for that launch.
 A volume that a takeover has already replaced the authority of has no second one yet.
-Look at takeover-plan first, on both nodes.
+Look at takeover-plan first, on both nodes. While all three run, give takeover-floors once on each.
 Every try leaves lines in the audit of the daemon, also a refused one. See below for an older build.
 
 --supersede  an attempt to give up. Every attempt over the volume that etcd or this node still

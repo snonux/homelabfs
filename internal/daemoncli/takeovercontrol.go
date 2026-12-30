@@ -76,6 +76,7 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if err := s.servesSuccessors(); err != nil {
 		return nil, err
 	}
+	s.fence.useNode(s.node, normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})
 	t := &takeoverControl{c: c, log: s.log, fence: s.fence, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate,
 		facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})}
 	if c.AllOriginTakeoverEtcdCert == "" {
@@ -312,6 +313,8 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 	switch r.Operation {
 	case admin.OpEtcdAccept:
 		return t.acceptEtcd(ctx, r)
+	case admin.OpTakeoverFloors:
+		return t.settleFloors(ctx, r)
 	case admin.OpTakeoverEnd:
 		volume, attempt, err := twoIDs(r.Volume, r.Attempt)
 		if err != nil {

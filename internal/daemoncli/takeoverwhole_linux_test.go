@@ -8,12 +8,12 @@ package daemoncli
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,10 +28,8 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/brokerfiles"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
-	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/transport"
-	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // wholeLab is a volume that serves, with the keys of the fence broker at every node.
@@ -79,6 +77,7 @@ func newWholeLab(t *testing.T) *wholeLab {
 	g, a := l.first(l.p.revision)
 	l.p.granted = l.put(map[string]any{grantKey: g, activationKey: a})
 	l.opens()
+	l.floors()
 	l.p.ctl = l.p.attemptsAt("controller", l.e.endpoints[0])
 	l.p.write(1, 2)
 	l.broker()
@@ -98,7 +97,7 @@ func (l *wholeLab) fenced(m int) string {
 	l.t.Helper()
 	dir := filepath.Join(l.t.TempDir(), "fence")
 	guest := filepath.Join(l.t.TempDir(), "guest-launch")
-	raw, err := json.Marshal(approvals.TargetOf(l.rig.Guest(l.node(m)).Target))
+	raw, err := exclusion.EncodeGuest(l.rig.Guest(l.node(m)).Target)
 	if err = errors.Join(err, os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "allowlist"), l.rig.Allowlist, 0o600), os.WriteFile(guest, raw, 0o600)); err != nil {
 		l.t.Fatal(err)
 	}
@@ -109,42 +108,27 @@ func (l *wholeLab) fenced(m int) string {
 // opts is the released daemon with a quicker clock for C3.
 func (l *wholeLab) opts() serveOptions {
 	opts := released()
-	floors := l.floors()
-	opts.takeoverSeams.fence = func(c *exclusion.Config) {
-		c.Clock = quickly{c.Clock}
-		c.Runs = func(context.Context, record.NormalAuthority) (out []exclusion.Run, _ error) {
-			for m := range l.configs {
-				out = append(out, exclusion.Run{Daemon: l.p.launch(m), Guest: l.rig.Guest(l.node(m)).Target, Generations: []record.UUID{uuidN(byte(70 + m))}})
-			}
-			return out, nil
-		}
-		c.Creators = func(context.Context, record.NormalAuthority) ([]record.Launch, error) { return nil, nil }
-		c.Floors = floors
-	}
+	opts.takeoverSeams.fence = func(c *exclusion.Config) { c.Clock = quickly{c.Clock} }
 	return opts
 }
 
-// floors are those of the three nodes, which a person has begun.
-func (l *wholeLab) floors() func(record.UUID) (exclusion.Floors, error) {
-	stores := map[record.UUID]*participant.FloorStore{}
+// floors is the person of a new cluster, at each node once. Until then the plan of the node is blocked by it.
+func (l *wholeLab) floors() {
+	l.t.Helper()
 	for m := range l.configs {
-		root, err := vfs.NewOS(l.t.Context(), l.t.TempDir())
-		if err != nil {
+		if got := planNamesOf(l.plan(m, l.named()...).Blocks); !slices.Contains(got, blockNoFloor) {
+			l.t.Fatalf("the plan of daemon %d says nothing of a floor: %v", m, got)
+		}
+		if _, _, err := l.give(m, "takeover-floors", "--volume", l.configs[m].VolumeID); m == 0 && err == nil {
+			l.t.Fatal("nobody said that the guests are new")
+		}
+		if _, _, err := l.give(m, "takeover-floors", "--volume", l.configs[m].VolumeID, "--new-guests"); err != nil {
 			l.t.Fatal(err)
 		}
-		s, err := participant.OpenFloorStore(l.t.Context(), root, uuidN(1), l.rig.Key.Public().(ed25519.PublicKey))
-		if err != nil {
-			l.t.Fatal(err)
+		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) {
+			l.t.Fatalf("daemon %d: %v", m, got)
 		}
-		l.t.Cleanup(func() { _ = errors.Join(s.Close(), root.Close()) })
-		for _, g := range l.rig.Guests {
-			if err := s.Settle(l.t.Context(), g.Target.VM, [2][]byte{}); err != nil {
-				l.t.Fatal(err)
-			}
-		}
-		stores[l.node(m)] = s
 	}
-	return func(n record.UUID) (exclusion.Floors, error) { return stores[n], nil }
 }
 
 // broker answers at the directory of C until the test ends.

@@ -3,7 +3,6 @@ package daemoncli
 // The two keys of the fence broker (task ad5, T12): what they need, and what they name.
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -12,9 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 func TestTheFenceKeysNeeds(t *testing.T) {
@@ -52,6 +53,10 @@ func TestTheFenceKeysNeeds(t *testing.T) {
 	if f, err := s.openTakeoverFence(t.Context(), c); f != nil || err != nil || f.options() != nil || s.servesSuccessors() != nil {
 		t.Errorf("without the keys: %+v, %v", f, err)
 	}
+	refused := new(takeover.Refused)
+	if _, err := (&takeoverControl{}).settleFloors(t.Context(), admin.TakeoverRequest{}); !errors.As(err, &refused) || refused.Lines[0].Name != takeoverNotBuilt {
+		t.Errorf("takeover-floors without the keys: %v", err)
+	}
 }
 
 func checkFenceWith(t *testing.T, all ...func(*Config)) error {
@@ -77,7 +82,7 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 	place := func() (c Config, allowlist string) {
 		dir := filepath.Join(t.TempDir(), "fence")
 		c = Config{NodeID: node.String(), AllOriginTakeoverFenceDir: dir, AllOriginTakeoverGuestLaunch: filepath.Join(t.TempDir(), "guest")}
-		raw, _ := json.Marshal(approvals.TargetOf(rig.Guest(node).Target))
+		raw, _ := exclusion.EncodeGuest(rig.Guest(node).Target)
 		allowlist = filepath.Join(dir, fenceAllowlist)
 		if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(allowlist, rig.Allowlist, 0o600), os.WriteFile(c.AllOriginTakeoverGuestLaunch, raw, 0o600)); err != nil {
 			t.Fatal(err)
@@ -93,7 +98,7 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 	if got := debug.SetMemoryLimit(-1); got > 1<<50 || got < 256<<20 {
 		t.Errorf("the memory limit is %d", got)
 	}
-	foreign, _ := json.Marshal(approvals.TargetOf(rig.Guest(uuidN(3)).Target))
+	foreign, _ := exclusion.EncodeGuest(rig.Guest(uuidN(3)).Target)
 	for what, x := range map[string]struct {
 		field string
 		spoil func(c Config, allowlist string) error

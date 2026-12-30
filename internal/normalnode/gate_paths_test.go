@@ -370,6 +370,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_roles.go succession.begins: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
+			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply
 			"successor_serve.go nodeReport.inherits: r.view",
 			"successor_serve.go nodeReport.inherits: view.Digest",
 			"successor_serve.go nodeReport.inherits: view.Through",
@@ -521,6 +522,10 @@ func TestWhoAnswersAClient(t *testing.T) {
 		},
 		"no client: this node asks A with a read of its own how far A published": {
 			"replica_frontier.go Replication.askPublished: q.Completion",
+		},
+		"no client: a successor makes its first write itself, by the way of any client's call, and drops the result": {
+			"successor_first_write.go successorServer.writesFirst: c.Dispatch",
+			"successor_first_write.go successorServer.writesFirst: request.Completion",
 		},
 		"no client: takeover-plan reads disks for the operator, and c is no Client": {
 			"takeover_discover.go closureDiscoverer.Perform: c.look",

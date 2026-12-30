@@ -15,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
@@ -30,7 +31,6 @@ const (
 	fenceApprovals  = "approval"  // below the directory, beside ask/ and answer/ of brokerfiles
 	fenceAllowlist  = "allowlist" // the exact bytes of codec.EncodeAllowlist
 	maxAllowlist    = 64 << 10
-	maxGuestLaunch  = 4 << 10
 	guestMemory     = 2 << 30 // of a lab guest, if the system does not say how much it has
 	memoryLimitName = "GOMEMLIMIT"
 )
@@ -65,6 +65,8 @@ type takeoverFence struct {
 	node   normalnode.FenceOptions
 	broker exclusion.Broker
 	orders *approvals.Orders
+	settle func(ctx context.Context, isNew bool) error
+	lacks  func(ctx context.Context) ([]string, error) // the guests without a floor here
 }
 
 // openTakeoverFence comes behind the lock of the journal, as brokerfiles.NewClient removes what an earlier launch asked.
@@ -77,6 +79,10 @@ func (s *replicationServe) openTakeoverFence(ctx context.Context, c Config) (_ *
 	if err := approvals.CheckDirectory(dir); err != nil {
 		return nil, named(fenceDirField, err)
 	}
+	self, err := fsapi.ParseUUID(c.NodeID)
+	if err != nil {
+		return nil, err
+	}
 	f := &takeoverFence{}
 	if f.node.Allowlist, err = approvals.ReadPrivate(filepath.Join(dir, fenceAllowlist), maxAllowlist); err != nil {
 		return nil, named(fenceDirField, err)
@@ -84,11 +90,8 @@ func (s *replicationServe) openTakeoverFence(ctx context.Context, c Config) (_ *
 	if _, err := codec.DecodeAllowlist(f.node.Allowlist); err != nil {
 		return nil, named(fenceDirField, fmt.Errorf("%s: %w", fenceAllowlist, err))
 	}
-	if f.node.Guest, err = readGuest(c.AllOriginTakeoverGuestLaunch); err != nil {
+	if f.node.Guest, err = exclusion.ReadGuest(c.AllOriginTakeoverGuestLaunch, self); err != nil {
 		return nil, named(guestField, err)
-	}
-	if f.node.Guest.Launch.Node.String() != c.NodeID {
-		return nil, named(guestField, fmt.Errorf("it is of the guest of node %s, and this is node %s", f.node.Guest.Launch.Node, c.NodeID))
 	}
 	if f.orders, err = approvals.Open(filepath.Join(dir, fenceApprovals)); err != nil {
 		return nil, named(fenceDirField, err)
@@ -98,19 +101,6 @@ func (s *replicationServe) openTakeoverFence(ctx context.Context, c Config) (_ *
 	}
 	s.limitMemory()
 	return f, nil
-}
-
-// readGuest is the launch of the guest that the host handed in at this boot.
-func readGuest(name string) (codec.Target, error) {
-	raw, err := approvals.ReadPrivate(name, maxGuestLaunch)
-	if err != nil {
-		return codec.Target{}, err
-	}
-	var t approvals.Target
-	if _, err := admin.StrictJSONKeys(raw, maxGuestLaunch, &t); err != nil {
-		return codec.Target{}, err
-	}
-	return t.Codec()
 }
 
 // options are for normalnode.TakeoverOptions.

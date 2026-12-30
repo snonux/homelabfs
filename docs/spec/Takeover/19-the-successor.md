@@ -192,10 +192,11 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 | Key | What it names |
 | --- | --- |
 | `all_origin_takeover_fence_dir` | a directory of the daemon's user alone (0700), outside of `control_dir`: `allowlist`, the exact bytes of `codec.EncodeAllowlist`; `ask/` and `answer/`, the calls to the broker [as files](11-broker-process.md#c3-at-the-node), which its host carries; `approval/` |
-| `all_origin_takeover_guest_launch` | the file with the launch of this guest, which the host makes anew at each boot of the guest, best in a memory file system |
+| `all_origin_takeover_guest_launch` | the file with the [launch of this guest](11-broker-process.md#the-join-record-at-the-nodes), which the host makes anew at each boot of the guest, best in a memory file system |
 
 - **Both or neither, on every node, from its first start on.** Who ran in which guest is written before a launch has a right, so a later start cannot bring it. They need `all_origin_takeover` with both controller files and `all_origin_etcd_gate`, and exclude the lab NFS keys: such a mount would go on under the successor. All is read at the start, and a fault stops it by the name of the key.
 - **What cannot be fenced is refused before a node is stopped.** The look of `D1` and `D5` goes through `C3` up to its first question: `CANNOT_FENCE` for a guest without a record, a lost floor, or an earlier launch in the guest of the pair; `WAITING(discovery)` while a node does not say it. No broker is asked for it, so its absence shows only at `C3`.
+- **`takeover-floors`, once at each node while all three run.** It writes the first [floor](11-broker-process.md#the-join-record-at-the-nodes) of each guest; in a new cluster with `--new-guests`, a person's word that no broker ever stopped one. Both other nodes have to answer, so with A lost it is too late and nothing can be fenced. So each `takeover-plan` of a node without one is blocked by `NO_FLOOR`. It is audited, and changes no floor that is there.
 - **The approval.** When `C3` needs a person, the attempt is `WAITING(approval:<node>)`, and `replication-lag` has `takeover.controller.approval`: the file, the guest launch, whether it is for a stop, and why the last file did not count. A person writes `approval/<attempt>-<number>` under another name and renames it:
   `{"version":1,"attempt":UUID,"number":N,"run":UUID,"plan_sha256":HEX,"target":{"vm":UUID,"node":UUID,"incarnation":UUID,"launch":UUID}}`.
   `run` and `plan_sha256` are of the plan that the broker was started with. It is strict JSON, a regular file of the daemon's user that nobody else can write.
@@ -203,9 +204,9 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 - **Who can write in the directory is trusted** for what the broker does not sign ([duties](../../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers)), and for the approval.
 - **Memory:** the daemon sets Go a soft limit of five eighths of the memory of its system, 1.25 GiB of 2, unless `GOMEMLIMIT` is set.
 
-**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
+**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of. The join records and floors are the real ones; only the clock of `C3` is quicker. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
 
-**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; T14, so a volume has one takeover and no checkpoint behind it.
+**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; [a daemon of A that starts again behind `I4`](11-broker-process.md#the-join-record-at-the-nodes); T14, so a volume has one takeover and no checkpoint behind it.
 
 ## Without the disk of A
 
