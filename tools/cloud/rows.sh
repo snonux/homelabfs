@@ -3,17 +3,18 @@
 # (B) and n2 (C) of three-nodes.sh, with clients that write meanwhile (task 205; docs/lab/Native-suite.md,
 # "Rows in VMs"): TestLabRow<NAME>ThreeVMs of internal/daemoncli, all without a NAME:
 #   EtcdAndLinks LostHistory PartnerDies SlowReplica   10 to 20 minutes each
+#   ResyncInterrupted                                  with the mounts of the Rocky VM r0 as well
 #   LaggingSuccessor PausedOwner                       25 minutes each, with a whole takeover
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
-# Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 7 GB of memory.
+# Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 7 GB of memory, 9 with r0.
 # Exit 0 only if all that were asked for passed; a skip is no pass.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-[ $# -gt 0 ] || set -- EtcdAndLinks LostHistory PartnerDies SlowReplica LaggingSuccessor PausedOwner
+[ $# -gt 0 ] || set -- EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner
 
 # The lock of the other scripts that use these VMs.
 lock=${HFS_VMS:-$HOME/hfs-vms}/native-suite
@@ -21,11 +22,11 @@ mkdir -p "$lock"
 exec 7>"$lock/lock"
 flock -n 7 || { echo "another run uses these VMs"; exit 2; }
 
-for v in "n0 freebsd 2400" "n1 freebsd 2401" "n2 freebsd 2402" "r0 rocky 2404"; do # r0 only has to be there
+for v in "n0 freebsd 2400" "n1 freebsd 2401" "n2 freebsd 2402" "r0 rocky 2404"; do
 	read -r name kind port <<<"$v"
 	$VM address "$name" >/dev/null 2>&1 || $VM make "$kind" "$name" "$port"
 done
-if $VM list | grep '^n[012] .* running$'; then
+if $VM list | grep '^\(n[012]\|r0\) .* running$'; then
 	echo "these VMs run: stop them first ($VM stop NAME)"
 	exit 2
 fi

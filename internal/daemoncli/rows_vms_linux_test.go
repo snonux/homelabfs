@@ -197,19 +197,26 @@ func (x *takeoverVMs) gate(m int, open bool) {
 }
 
 // blocked waits until the plan at x.at names a block, and holds that takeover-start is refused there and begins nothing.
-func (x *takeoverVMs) blocked(block string) {
+func (x *takeoverVMs) blocked(blocks ...string) {
 	x.t.Helper()
-	x.until("a plan with "+block, func() error {
-		blocks, err := x.plan(x.at)
-		if err == nil && !slices.Contains(blocks, block) {
-			err = fmt.Errorf("%v", blocks)
+	block := ""
+	x.until("a plan with "+strings.Join(blocks, " or "), func() error {
+		has, err := x.plan(x.at)
+		if i := slices.IndexFunc(blocks, func(b string) bool { return slices.Contains(has, b) }); err == nil && i < 0 {
+			err = fmt.Errorf("%v", has)
+		} else if err == nil {
+			block = blocks[i]
 		}
 		return err
 	})
+	named := func(text string) bool {
+		return slices.ContainsFunc(blocks, func(b string) bool { return strings.Contains(text, b) })
+	}
 	out, err := x.try(x.at, nil, x.program()+"takeover-start"+x.named())
-	if err == nil || !strings.Contains(err.Error(), block) {
+	if err == nil || !named(err.Error()) {
 		x.t.Errorf("takeover-start at %s says %s, %v", x.names[x.at], out, err)
 	}
+	x.t.Logf("takeover-start at %s: %v", x.names[x.at], err)
 	lag, err := x.lag(x.at)
 	if err != nil || lag.Takeover == nil || lag.Takeover.Controller == nil {
 		x.t.Fatalf("%+v, %v", lag.Takeover, err)
@@ -254,7 +261,7 @@ func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	x.rowsHold(2)
 }
 
-// F02: the guest of A is paused, as is the takeover's word to it. It goes on once while B and C are stopped, and A then has no way back.
+// F02: the guest of A is paused, and so is what it has not said or heard yet. It goes on once while B and C are stopped, and A then has no way back.
 // Then it is paused again. The broker cannot stop it, and elapsed time is no proof, so the volume waits. As the guest goes on, it follows.
 func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
@@ -396,10 +403,11 @@ func TestLabRowLostHistoryThreeVMs(t *testing.T) {
 	}
 	x.saysLaunch(1)
 	x.relaunches(1)
-	x.blocked(normalnode.BlockOtherLaunch)
-	x.quiet("A is lost and B has forgotten", 1, 2)
 	x.at, x.next = 1, 2
 	x.blocked(normalnode.BlockOwnLaunch)
+	x.at, x.next = 2, 1
+	x.blocked(normalnode.BlockOtherLaunch, normalnode.BlockPartner) // the second as long as B has no session with C that is ready
+	x.quiet("A is lost and B has forgotten", 1, 2)
 }
 
 // R10, the partner: B loses its power in the middle of a takeover, as C waits for a person. The attempt ends by name, though A's stop is
