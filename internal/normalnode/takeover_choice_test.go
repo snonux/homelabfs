@@ -50,7 +50,9 @@ func (w *lastWorld) copied() (a *reported, n int, last record.NormalRef) {
 	if len(all) == 0 {
 		return a, 0, last
 	}
-	last = all[len(all)/2]
+	if last = all[len(all)/2]; w.whole {
+		last = all[len(all)-1]
+	}
 	return a, int(last.Sequence), last
 }
 

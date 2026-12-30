@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"slices"
 	"syscall"
 )
 
@@ -105,27 +106,36 @@ func (d *memDir) ReadDir(ctx context.Context, n int) ([]Entry, error) {
 	if n < 1 || n > MaxReadDir {
 		return nil, fs.ErrInvalid
 	}
-	result := make([]Entry, 0, n)
-	// Select one successor at a time instead of sorting/materializing the entire
-	// directory. This trades scan time for O(n) allocation regardless of size.
-	for len(result) < n {
-		next := ""
-		for name := range d.sim.nodes[d.id].entries {
-			if err := ctx.Err(); err != nil {
-				return result, err
-			}
-			if name > d.last && (next == "" || name < next) {
-				next = name
-			}
-		}
-		if next == "" {
-			return result, io.EOF
-		}
-		id := d.sim.nodes[d.id].entries[next]
-		result = append(result, Entry{Name: next, Info: d.sim.info(d.sim.nodes[id])})
-		d.last = next
+	names, err := d.following(ctx, n)
+	result := make([]Entry, 0, len(names))
+	for _, name := range names {
+		result = append(result, Entry{Name: name, Info: d.sim.info(d.sim.nodes[d.sim.nodes[d.id].entries[name]])})
+		d.last = name
 	}
-	return result, nil
+	if err == nil && len(result) < n {
+		err = io.EOF
+	}
+	return result, err
+}
+
+// following is the first n names behind the last one that was read, in order. One pass keeps only the lowest n: O(n) memory
+// for a directory of any size, and no pass for each name, which took minutes for a journal of some 10,000 files.
+func (d *memDir) following(ctx context.Context, n int) ([]string, error) {
+	var names []string
+	for name := range d.sim.nodes[d.id].entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if name <= d.last || len(names) == n && name > names[n-1] {
+			continue
+		}
+		at, _ := slices.BinarySearch(names, name)
+		if len(names) == n {
+			names = names[:n-1]
+		}
+		names = slices.Insert(names, at, name)
+	}
+	return names, nil
 }
 
 func (d *memDir) Close() error {

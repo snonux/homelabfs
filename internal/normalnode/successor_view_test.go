@@ -31,6 +31,7 @@ import (
 // lastWorld is a world with clients at B and C and A's producer, whose disks lose at random
 // what nobody synced.
 type lastWorld struct {
+	whole bool // catch-up had all of A's journal but its last frame (copied)
 	*claimWorld
 	journals [roles]*vfs.Simulator
 	users    [2]*lastUser
