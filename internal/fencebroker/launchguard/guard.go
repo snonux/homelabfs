@@ -35,6 +35,8 @@ var (
 	ErrHost = errors.New("launchguard: host state refused")
 	// ErrPermit: the guest's permit file could not be made or removed.
 	ErrPermit = errors.New("launchguard: permit file")
+	// ErrKernel: the kernel does not say which machine this is, or in which boot.
+	ErrKernel = errors.New("launchguard: machine or boot unknown")
 	// ErrStart: the launch command did not run at all.
 	ErrStart = errors.New("launchguard: launch command did not run")
 )
@@ -86,6 +88,7 @@ type Guard struct {
 	uid     int
 	exclude func(dir, copyDir string) (*filestore.Exclusion, error)
 	sleep   func(time.Duration)
+	kernel  func() (fencebroker.Kernel, error)
 }
 
 // Started is a launch whose bhyve is visible.
@@ -96,8 +99,8 @@ type Started struct {
 
 // Launch starts the enrolled guest name as launch id, or refuses. In this
 // order: it takes the helper's lock and the store's, which keep the helper and
-// any broker out; looks at the host; reads the store; asks
-// fencebroker.PermitLaunch, which alone permits; and starts the guest beside its
+// any broker out; looks at the host; reads the store; has fencebroker.RecordStart
+// permit the launch, as alone may, and record it with the boot of this machine; and starts the guest beside its
 // permit file. When the new bhyve is visible it removes that file and only then
 // lets go of the locks.
 //
@@ -113,7 +116,7 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 		if g.Store != InstalledStore || g.Copy != InstalledCopy {
 			return out, fmt.Errorf("%w: %q and %q", ErrPlace, g.Store, g.Copy)
 		}
-		g.exclude, g.sleep = filestore.Exclude, time.Sleep
+		g.exclude, g.sleep, g.kernel = filestore.Exclude, time.Sleep, ReadKernel
 	}
 	lock, err := lockHelper(filepath.Join(g.Store, "lock"), g.uid, g.sleep)
 	if err != nil {
@@ -160,8 +163,8 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 	}
 }
 
-// permitted returns the launch that may start now. The store is read and
-// PermitLaunch asked last, after the slower look at the host.
+// permitted returns the launch that may start now, and that is recorded. That comes
+// last, after the slower look at the host.
 func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (codec.NodeLaunch, error) {
 	var l codec.NodeLaunch
 	facts, err := g.Host.Look(name)
@@ -193,8 +196,12 @@ func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (c
 	if id == (Identity{}) {
 		id = Identity{Incarnation: randomUUID(), Launch: randomUUID()}
 	}
+	kernel, err := g.kernel()
+	if err != nil {
+		return l, fmt.Errorf("%w: %w", ErrKernel, err)
+	}
 	l = codec.NodeLaunch{Node: target.Node, Incarnation: id.Incarnation, Launch: id.Launch}
-	return l, fencebroker.PermitLaunch(records, target.VM, l)
+	return l, held.RecordStart(target.VM, l, kernel)
 }
 
 // enrolled finds name in the store's allowlist. The VM UUID comes from there,

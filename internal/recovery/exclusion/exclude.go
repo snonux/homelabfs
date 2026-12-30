@@ -272,7 +272,8 @@ func (e *Excluder) sends(ctx context.Context, x participant.Exchange) (Result, e
 	return res, err
 }
 
-// question asks whether the broker recorded a stop of g. ErrNotStopped comes through as it is.
+// question asks whether the broker recorded a stop of g, or at a cold start whether the host started again since g ran.
+// ErrNotStopped comes through as it is.
 func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error {
 	q, err := e.ask(ctx, c, g)
 	if err != nil {
@@ -343,7 +344,7 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	if err != nil {
 		return q, err
 	}
-	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor}
+	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold}
 	if old, ok := e.again(last); ok {
 		if q.Nonce = last; bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(q)) {
 			return q, nil

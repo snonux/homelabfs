@@ -29,6 +29,8 @@ type Case struct {
 	Predecessors, Successors []record.Authority
 	// Open are all rights and views of each launch that its own answers do not close as a whole.
 	Open []fence.Domain
+	// Cold: the operator said that all nodes were down (Command.Cold). Only then a restart of the host is proof of an end.
+	Cold bool
 }
 
 // Excluder is the action of C3. A wait is an error of WaitFor.
@@ -142,7 +144,7 @@ func (a *Attempt) needs(ctx context.Context) (n need, err error) {
 	if err != nil {
 		return n, err
 	}
-	n.Case = Case{Attempt: a.id, Authority: a.seen.authority, Promise: stored[0].Promise, Pair: a.seen.pair}
+	n.Case = Case{Attempt: a.id, Authority: a.seen.authority, Promise: stored[0].Promise, Pair: a.seen.pair, Cold: a.cmd.Cold}
 	for _, l := range launchesOf(n.inventory) {
 		if _, whole := answersOf(l, n.inventory, n.own); !whole {
 			n.Open = append(n.Open, slices.DeleteFunc(slices.Clone(n.inventory), func(d fence.Domain) bool { return d.Launch != l })...)

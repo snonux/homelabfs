@@ -16,6 +16,7 @@ import (
 
 const (
 	recordedForm   uint8 = 0
+	hostBootForm   uint8 = 1   // the answer to a question with HostBoot
 	maxAnswerNames int   = 256 // bytes of RecordedStop.Evidence
 )
 
@@ -53,7 +54,8 @@ func (h History) zeroOrWhole() bool { return (h.Length == 0) == (h.SHA256 == rec
 // Floor is the one last thing that a node accepted about one VM, as a whole: an answer, with
 // its guard and history, or the first check of an attestation, with its guard and no history. Only
 // their Floor methods make one, because the guard of one with the history of the other
-// would hide that the attested stop was lost. It is zero only if no node ever accepted either.
+// would hide that the attested stop was lost. It is zero only if no node ever accepted either. The guard alone is zero after
+// an answer by a restart of the host about a guest that was never fenced: it has no tombstone.
 type Floor struct {
 	guard   GuardBinding
 	history History
@@ -72,7 +74,7 @@ func (f Floor) Guard() GuardBinding { return f.guard }
 func (f Floor) History() History { return f.history }
 
 func (f Floor) valid() bool {
-	return f == Floor{} || f.guard.whole() && f.history.zeroOrWhole()
+	return (f.guard == GuardBinding{} || f.guard.whole()) && f.history.zeroOrWhole()
 }
 
 func (g GuardBinding) whole() bool {
@@ -81,7 +83,8 @@ func (g GuardBinding) whole() bool {
 
 // StopQuestion is what one attempt asks. Promise is SHA-256 of the attempt's promise.
 // Nonce is new and random for each question. Views are all views that the node means to
-// close with this launch, sorted.
+// close with this launch, sorted. HostBoot says that a restart of the host since the launch is taken for its end too, if no stop
+// is recorded: only a cold start may say so.
 type StopQuestion struct {
 	Run, Attempt record.UUID
 	Promise      record.Hash
@@ -89,6 +92,7 @@ type StopQuestion struct {
 	Target       Target
 	Views        []record.UUID
 	Floor        Floor
+	HostBoot     bool
 }
 
 // Valid reports whether no part of the question is missing.
@@ -97,6 +101,14 @@ func (q StopQuestion) Valid() bool {
 	var h record.Hash
 	return q.Run != id && q.Attempt != id && q.Promise != h && q.Nonce != h && q.Target.VM != id &&
 		validLaunch(q.Target.Launch) && sortedUUIDs(q.Views, 0, maxSet) && q.Floor.valid()
+}
+
+// form is that of the answer to q. It holds HostBoot, which write leaves out.
+func (q StopQuestion) form() uint8 {
+	if q.HostBoot {
+		return hostBootForm
+	}
+	return recordedForm
 }
 
 func (q StopQuestion) write(w *writer) {
@@ -120,7 +132,7 @@ func (q StopQuestion) equal(o StopQuestion) bool {
 	a, b := &writer{}, &writer{}
 	q.write(a)
 	o.write(b)
-	return bytes.Equal(a.b, b.b)
+	return q.HostBoot == o.HostBoot && bytes.Equal(a.b, b.b)
 }
 
 func writeGuard(w *writer, g GuardBinding) {
@@ -143,7 +155,7 @@ type GuestViews struct {
 // RecordedStop is the body of the answer. Guard and History are the present ones, Proof
 // names the first attestation, Requested are the views of its request, Present is every
 // enrolled guest of the present inventory in the order of the allowlist, and Evidence
-// names that inventory.
+// names that inventory. With a Succession there was no stop, so Proof and Requested are empty.
 type RecordedStop struct {
 	Question        StopQuestion
 	AllowlistSHA256 record.Hash
@@ -153,11 +165,29 @@ type RecordedStop struct {
 	Requested       []record.UUID
 	Present         []GuestViews
 	Evidence        string
+	Succession      Succession
+}
+
+// Succession is the proof by host-boot-succession: the launch guard recorded, in the audit record Started, that it starts
+// the launch in the boot Ran of the machine Host, and that machine is in the boot Now, so that the launch is over.
+type Succession struct {
+	Host     record.Hash
+	Ran, Now record.UUID
+	Started  uint64
+}
+
+func (s RecordedStop) validEnd() bool {
+	c := s.Succession
+	if c == (Succession{}) {
+		return s.Guard.whole() && s.Proof != record.Hash{}
+	}
+	return s.Question.HostBoot && s.Proof == record.Hash{} && len(s.Requested) == 0 && (s.Guard == GuardBinding{} || s.Guard.whole()) &&
+		c.Host != record.Hash{} && c.Ran.Valid() && c.Now.Valid() && c.Ran != c.Now && c.Started >= 1 && c.Started <= s.History.Length
 }
 
 func (s RecordedStop) valid() bool {
-	if !s.Question.Valid() || s.AllowlistSHA256 == (record.Hash{}) || !s.Guard.whole() || s.History.Length == 0 || !s.History.zeroOrWhole() ||
-		s.Proof == (record.Hash{}) || !sortedUUIDs(s.Requested, 0, maxSet) || len(s.Present) < 1 || len(s.Present) > maxTargets ||
+	if !s.Question.Valid() || s.AllowlistSHA256 == (record.Hash{}) || s.History.Length == 0 || !s.History.zeroOrWhole() || !s.validEnd() ||
+		!sortedUUIDs(s.Requested, 0, maxSet) || len(s.Present) < 1 || len(s.Present) > maxTargets ||
 		s.Evidence == "" || len(s.Evidence) > maxAnswerNames {
 		return false
 	}
@@ -169,14 +199,16 @@ func (s RecordedStop) valid() bool {
 // CheckViews compares the views that the node means to close with those of the stop's
 // request and with the present inventory, and names the first one that differs. A view that
 // is in another guest now, or in a later launch of this one, has not ended. An inventory
-// that still describes the launch has to describe the same views.
+// that still describes the launch has to describe the same views. A restart of the host had no request.
 func (s RecordedStop) CheckViews() error {
 	mine := s.Question.Views
-	if v, ok := missing(mine, s.Requested); ok {
-		return fmt.Errorf("%w: view %v is asked for, but the request of the stop does not name it", ErrViews, v)
-	}
-	if v, ok := missing(s.Requested, mine); ok {
-		return fmt.Errorf("%w: view %v is in the request of the stop, but not asked for", ErrViews, v)
+	if s.Succession == (Succession{}) {
+		if v, ok := missing(mine, s.Requested); ok {
+			return fmt.Errorf("%w: view %v is asked for, but the request of the stop does not name it", ErrViews, v)
+		}
+		if v, ok := missing(s.Requested, mine); ok {
+			return fmt.Errorf("%w: view %v is in the request of the stop, but not asked for", ErrViews, v)
+		}
 	}
 	for _, g := range s.Present {
 		if g.Target == s.Question.Target {
@@ -226,7 +258,14 @@ func SignRecordedStop(s RecordedStop, key ed25519.PrivateKey) ([]byte, error) {
 		w.uuids(g.Views)
 	}
 	w.blob([]byte(s.Evidence))
-	body := appendEnvelope(nil, KindRecordedStop, recordedForm, w.b)
+	form := s.Question.form()
+	if form == hostBootForm {
+		w.hash(s.Succession.Host)
+		w.uuid(s.Succession.Ran)
+		w.uuid(s.Succession.Now)
+		w.u64(s.Succession.Started)
+	}
+	body := appendEnvelope(nil, KindRecordedStop, form, w.b)
 	id := sha256.Sum256(key.Public().(ed25519.PublicKey))
 	sig := ed25519.Sign(key, recordedMessage(body))
 	return append(append(body, id[:]...), sig...), nil
@@ -241,7 +280,11 @@ func OpenRecordedStop(data []byte, pub ed25519.PublicKey) (RecordedStop, error) 
 	if len(pub) != ed25519.PublicKeySize {
 		return RecordedStop{}, ErrWrongKey
 	}
-	payload, n, err := parseEnvelope(data, KindRecordedStop, recordedForm)
+	form := recordedForm
+	if len(data) > 13 && data[13] == hostBootForm {
+		form = hostBootForm
+	}
+	payload, n, err := parseEnvelope(data, KindRecordedStop, form)
 	if err != nil {
 		return RecordedStop{}, err
 	}
@@ -261,6 +304,10 @@ func OpenRecordedStop(data []byte, pub ed25519.PublicKey) (RecordedStop, error) 
 		s.Present = append(s.Present, GuestViews{Target: readTarget(r), Views: r.uuids(maxSet)})
 	}
 	s.Evidence = string(r.blob(maxAnswerNames))
+	if form == hostBootForm {
+		s.Question.HostBoot = true
+		s.Succession = Succession{Host: r.hash(), Ran: r.uuid(), Now: r.uuid(), Started: r.u64()}
+	}
 	if !r.done() || !s.valid() {
 		return RecordedStop{}, fmt.Errorf("%w: recorded stop payload", ErrMalformed)
 	}
@@ -329,7 +376,7 @@ func VerifyRecordedStop(p StopPins, answer []byte) (RecordedStop, error) {
 	if !allow.guests(s.Present) {
 		return fail(ErrTarget, "the present inventory is not of the enrolled guests")
 	}
-	if s.Guard.Guard != GuardID(p.Question.Target.VM) || !s.follows(p.Question.Floor) {
+	if s.Guard != (GuardBinding{}) && s.Guard.Guard != GuardID(p.Question.Target.VM) || !s.follows(p.Question.Floor) {
 		return fail(ErrGuard, "the guard was put back")
 	}
 	if err := s.CheckViews(); err != nil {
@@ -351,6 +398,6 @@ func (s RecordedStop) follows(f Floor) bool {
 	if f == (Floor{}) {
 		return true
 	}
-	guard := s.Guard == f.guard || s.Guard.Guard == f.guard.Guard && s.Guard.Revision > f.guard.Revision
+	guard := s.Guard == f.guard || f.guard == GuardBinding{} || s.Guard.Guard == f.guard.Guard && s.Guard.Revision > f.guard.Revision
 	return guard && (s.History == f.history || s.History.Length > f.history.Length)
 }

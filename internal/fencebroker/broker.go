@@ -29,6 +29,9 @@ type Config struct {
 	HostBoot   record.UUID
 	Boot       record.UUID
 	Plans      []Plan
+	// Kernel reads the machine that this process runs on, anew at each call (launchguard.ReadKernel). Without it no answer rests
+	// on a restart of the host. It has to be the machine that the guests run on.
+	Kernel func() (Kernel, error)
 }
 
 // Broker is the native-vm-stop-v1 broker state machine. Every operation,
@@ -370,19 +373,24 @@ func checkConflicts(ops []stored, req codec.Request, d record.Hash) error {
 }
 
 func (b *Broker) audit(ev AuditEvent, d record.Hash, vm record.UUID, attempts uint8, detail string) error {
-	names, err := auditNames(b.cfg.Store)
-	if err != nil {
-		return err
-	}
 	if len(detail) > maxReason {
 		detail = detail[:maxReason]
 	}
-	seq := uint64(len(names)) + 1
-	a, err := encodeAudit(AuditRecord{Sequence: seq, Event: ev, Request: d, VM: vm, Attempts: attempts, Time: wireTime(b.cfg.Clock.Now()), Detail: detail})
+	return appendAudit(b.cfg.Store, AuditRecord{Event: ev, Request: d, VM: vm, Attempts: attempts, Time: wireTime(b.cfg.Clock.Now()), Detail: detail})
+}
+
+// appendAudit gives a the next number and makes it durable.
+func appendAudit(s Store, a AuditRecord) error {
+	names, err := auditNames(s)
 	if err != nil {
 		return err
 	}
-	return b.cfg.Store.Put(auditPath(seq), a)
+	a.Sequence = uint64(len(names)) + 1
+	raw, err := encodeAudit(a)
+	if err != nil {
+		return err
+	}
+	return s.Put(auditPath(a.Sequence), raw)
 }
 
 // Audit returns every audit record in sequence order.

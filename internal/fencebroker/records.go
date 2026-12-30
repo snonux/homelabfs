@@ -249,9 +249,29 @@ const (
 	EventRecoveryLaunch
 	// EventProofGivenUp: a named person gave up the proof of an UNKNOWN stop.
 	EventProofGivenUp
+	// EventStarted: the launch guard is about to start a guest. Builds before it answer ErrNewer.
+	EventStarted
 )
 
-// AuditRecord is one audit/<sequence> record. Time is diagnostic.
+const newestEvent = EventStarted
+
+// Kernel is what the kernel of a machine says of itself: which machine it is, and in which boot. Both come from the running
+// kernel, neither from a configuration or a clock.
+type Kernel struct {
+	Host record.Hash
+	Boot record.UUID
+}
+
+func (k Kernel) valid() bool { return k.Host != record.Hash{} && k.Boot.Valid() }
+
+// Start is one start of a guest: its launch, and the machine and boot in which it ran if it ran at all.
+type Start struct {
+	Launch codec.NodeLaunch
+	Kernel Kernel
+}
+
+// AuditRecord is one audit/<sequence> record. Time is diagnostic. Start is only in an EventStarted, which has no time: the
+// guard asks nobody whether the clock is right, and a time in the future would keep broker-end from its work for good.
 type AuditRecord struct {
 	Sequence uint64
 	Event    AuditEvent
@@ -260,10 +280,19 @@ type AuditRecord struct {
 	Attempts uint8
 	Time     record.Time
 	Detail   string
+	Start    Start
+}
+
+func (a AuditRecord) validStart() bool {
+	if a.Event != EventStarted {
+		return a.Start == Start{}
+	}
+	return validLaunch(a.Start.Launch) && a.Start.Kernel.valid() && a.VM.Valid() &&
+		a.Request == record.Hash{} && a.Attempts == 0 && a.Time == record.Time{} && a.Detail == ""
 }
 
 func (a AuditRecord) valid() bool {
-	return a.Sequence > 0 && a.Event >= EventAccepted && a.Event <= EventProofGivenUp &&
+	return a.Sequence > 0 && a.Event >= EventAccepted && a.Event <= newestEvent && a.validStart() &&
 		a.Attempts <= Attempts && validTime(a.Time) && len(a.Detail) <= maxReason
 }
 
@@ -279,6 +308,11 @@ func encodeAudit(a AuditRecord) ([]byte, error) {
 	w.u8(a.Attempts)
 	w.time(a.Time)
 	w.blob([]byte(a.Detail))
+	if a.Event == EventStarted {
+		w.launch(a.Start.Launch)
+		w.hash(a.Start.Kernel.Host)
+		w.uuid(a.Start.Kernel.Boot)
+	}
 	return frame(magicAudit, w.b), nil
 }
 
@@ -289,10 +323,13 @@ func decodeAudit(b []byte) (AuditRecord, error) {
 	}
 	r := &reader{b: p}
 	a := AuditRecord{Sequence: r.u64(), Event: AuditEvent(r.u8()), Request: r.hash(), VM: r.uuid(), Attempts: r.u8(), Time: r.time()}
-	if !r.bad && a.Event > EventProofGivenUp { // what follows may have another layout
+	if !r.bad && a.Event > newestEvent { // what follows may have another layout
 		return AuditRecord{}, fmt.Errorf("%w: audit record %d is of kind %d", ErrNewer, a.Sequence, a.Event)
 	}
 	a.Detail = string(r.blob(maxReason))
+	if a.Event == EventStarted {
+		a.Start = Start{Launch: r.launch(), Kernel: Kernel{Host: r.hash(), Boot: r.uuid()}}
+	}
 	if !r.done() || !a.valid() {
 		return AuditRecord{}, fmt.Errorf("%w: audit record", ErrCorrupt)
 	}

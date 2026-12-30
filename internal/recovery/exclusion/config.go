@@ -35,7 +35,7 @@ var (
 type Broker interface {
 	// Submit hands a request in, or asks for the state of its operation: the same bytes are one operation.
 	Submit(ctx context.Context, request []byte) (Result, error)
-	// RecordedStop asks one question.
+	// RecordedStop asks one question. If that has HostBoot, the answer can be that the host started again since.
 	RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte, error)
 	// Current is codec.GuardState at the broker, the guard's part of the first check of an attestation.
 	Current(ctx context.Context, vm record.UUID, launch codec.NodeLaunch, guard codec.GuardBinding) error
