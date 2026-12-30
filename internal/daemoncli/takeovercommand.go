@@ -49,7 +49,8 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
              run. The fence broker has to prove the end of each earlier guest launch: by the record of
              a stop, made before that guest started again, or by a restart of the host since. For one
              without it the attempt waits, with the volume closed. If only the daemon was started
-             again, have the broker stop the guest first.
+             again, have the broker stop the guest first. End a daemon that still answers cleanly before
+             the broker stops its guest: a stop within a write can leave a journal that no takeover reads.
 --stops-recorded  you know from the fence broker that it recorded the stop of each earlier launch
              of a guest that was started again since the authority began. Without it such a guest is refused (CANNOT_FENCE). --cold says it too.
              If it is not true, the attempt waits for that record with the volume closed.
