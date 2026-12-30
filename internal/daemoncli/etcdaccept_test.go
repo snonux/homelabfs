@@ -2,7 +2,9 @@ package daemoncli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -75,6 +77,17 @@ func TestWhatANodeSaysAgainstAnEtcd(t *testing.T) {
 	}
 	if lines := againstEtcd(t.Context(), named, uuidN(2), hash, takeover.Facts{Authority: a, Gate: true, Etcd: 77, Epoch: 1, Term: 1}, coord.GateLook{}, knownAttempts{}); len(lines) != 1 || lines[0].Name != blockPromise {
 		t.Errorf("an etcd without a grant: %+v", lines)
+	}
+}
+
+// A node that looks for somebody else runs, so nobody is sent to start its daemon.
+func TestANodeThatLooksForSomebodyElse(t *testing.T) {
+	for err, want := range map[error]string{fmt.Errorf("x: %w", takeover.ErrLookRuns): takeover.BlockOtherLook, errors.New("no route"): blockNodeSilent} {
+		a := acceptance{facts: func(context.Context, record.UUID) (takeover.Facts, error) { return takeover.Facts{}, err }}
+		lines := a.nodeSays(t.Context(), uuidN(2), record.Hash{}, coord.GateLook{}, nil)
+		if len(lines) != 1 || lines[0].Name != want || strings.Contains(lines[0].Needs, "start the daemon") == (want == takeover.BlockOtherLook) {
+			t.Errorf("%v: %+v", err, lines)
+		}
 	}
 }
 

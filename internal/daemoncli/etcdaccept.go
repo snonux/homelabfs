@@ -192,6 +192,10 @@ func (a acceptance) nodeSays(ctx context.Context, node record.UUID, hash record.
 	ctx, cancel := context.WithTimeout(ctx, factsTime)
 	defer cancel()
 	f, err := a.facts(ctx, node)
+	if errors.Is(err, takeover.ErrLookRuns) {
+		return []takeover.Line{{Name: takeover.BlockOtherLook, Needs: "give the command again, and at one node after the other: a node makes one look at a time, for another etcd-accept, a takeover command or a plan. " +
+			"Only if this stays so for minutes, see to the disk of that node", Reason: fmt.Sprintf("node %s looks for somebody else: %v", node, err)}}
+	}
 	if err != nil {
 		return []takeover.Line{{Name: blockNodeSilent, Needs: "start the daemon of that node, see to the network between the two, and give the command again. " + takeover.RestartCost,
 			Reason: fmt.Sprintf("node %s does not say what it has: %v", node, err)}}
@@ -212,7 +216,7 @@ func againstEtcd(ctx context.Context, named etcdgate.Etcd, node record.UUID, has
 	}
 	switch {
 	case !f.Gate:
-		add(takeover.BlockNoGate, "all_origin_etcd_gate on every node, from their next planned start on. "+takeover.RestartCost, "it runs without the etcd gate")
+		add(takeover.BlockNoGate, takeover.NeedsGate, "it runs without the etcd gate")
 	case f.Etcd != named.Store:
 		add(etcdgate.OtherEtcd, needsRightEtcd, "its last look saw etcd %s (all zeros: none answered)", etcdName(f.Etcd))
 	}

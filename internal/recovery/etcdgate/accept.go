@@ -73,6 +73,8 @@ func (k *Keeper) offered(ctx context.Context, named Etcd) (look coord.GateLook, 
 		return look, &Refused{NoAuthority, "this node has no authority that its gate knows"}
 	case k.ended:
 		return look, &Refused{GateEnded, "an attempt after the installed authority was seen: " + k.Status().Cause}
+	case k.Status().State == Open: // before the look: what that finds is for a round, which closes the gate and writes it down
+		return look, &Refused{NotWaiting, "the gate is open"}
 	}
 	if look, err = k.cfg.Reader.GateLook(ctx, a.Volumes[0].Volume, k.cfg.Node.Local().Node); err != nil {
 		return look, &Refused{NoAnswer, err.Error()}
