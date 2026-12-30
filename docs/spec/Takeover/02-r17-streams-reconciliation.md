@@ -443,17 +443,17 @@ of O's stream, as A's own does: S through the result, also for the frames of `Ol
 O's node there; the verifier has the proof. `verify.Config.Journals` is nil at A's sequencer, which takes none of this.
 
 **Own writes of S** go on in this journal, at each return again (a new one is taken too). A slot granted here to
-another launch than the last writer W, whoever ends it, needs the change proved
-(`verify.CheckHandover`). From the certificate of the journal's last slot (or, if
-not held, A's last frame in the cut) to the grant, A's seals for O must lead from W
-to that launch without a break. Each has `Unresolved` empty and `IssuedThrough`
-below the slot; its report lies behind W's frames, in order, `Last` is of the launch
-that ended, and no write is unpublished. A cut that ends in S's report or lists its
-slot here is A's word for the change. Any other writer within a journal is refused.
+another launch than the last writer W, whoever ends it, needs the change proved (`verify.CheckHandover`). From the
+certificate of the journal's last slot (or, if not held, A's last frame in the cut) to the grant, A's seals for O must
+lead from W to that launch without a break. Each has `Unresolved` empty and `IssuedThrough` below the slot; its report
+lies behind W's frames, in order, `Last` is of the launch that ended, and no write is unpublished. A cut that ends in
+S's report or lists its slot here is A's word for the change. Any other writer within a journal is refused. Behind a
+return the held journal, from its last slot to this one's result, has no write frame but this slot's (`CheckJournal`).
+**Limit:** a node without A's frames between that certificate and the cut's end calls a missing first seal `UNAVAILABLE`. It
+cannot see a seal there for a launch that never came, which a node with them refuses; that launch wrote nothing here.
 
-A journal belongs to the launches that A's grants name in it, not to who wrote
-its last frame. A checkpoint shows that by its slots, and for older slots by
-its claim artifacts.
+A journal belongs to the launches that A's grants name in it, not to who wrote its last frame.
+A checkpoint shows that by its slots, and for older slots by its claim artifacts.
 
 ### 7r3 clause-to-mechanism check
 

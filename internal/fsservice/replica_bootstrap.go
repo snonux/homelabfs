@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -65,10 +66,14 @@ func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, fr
 			}
 			return fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
 		}
+		_, moved := pos.moved[claim.Stage.Origin]
 		if err := checkHandover(v, claim, frames, pos); err != nil {
 			return err
 		}
 		if err := v.Check(ctx, logicalview.Check{Authority: a, Phase: logicalview.Publication, Stage: claim.Stage, Evidence: *claim.Evidence}); err != nil {
+			return err
+		}
+		if err := checkReturned(v, claim, frames, pos, moved); err != nil {
 			return err
 		}
 		return checkPublishedRedo(ctx, before, claim, frames)
@@ -95,6 +100,25 @@ func checkHandover(v *verify.Verifier, c logicalview.Claim, frames verify.Frames
 	}
 	pos.since[origin] = c.Evidence.Selected.Certificate
 	return nil
+}
+
+// checkReturned compares the reports behind the slot of c with the journal that this
+// node holds, if a launch of the origin ended since the slot before: the journal
+// has the frames of c there and those of no other write.
+func checkReturned(v *verify.Verifier, c logicalview.Claim, frames verify.Frames, pos positions, moved bool) error {
+	result, err := record.NormalReference(c.Evidence.Result)
+	if err != nil || !moved && result.Creator == c.Stage.OriginLaunch {
+		return err
+	}
+	_, p, err := heldPayload[record.SlotSelection](frames, c.Evidence.Selected.Certificate)
+	if err != nil {
+		return err
+	}
+	_, choice, err := heldPayload[record.OriginChoice](frames, p.Choice)
+	if err != nil {
+		return err
+	}
+	return v.CheckJournal(pos.prior[c.Stage.Origin], append(slices.Clone(choice.Fragment), p.Choice, result))
 }
 
 // heldFrames remembers the first frame that was asked for and is not held: that

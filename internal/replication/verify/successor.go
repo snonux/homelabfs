@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"errors"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -13,7 +14,7 @@ type Journals interface {
 	Frames
 	// After returns the first frame behind ref in ref's stream that match
 	// accepts. false means that this node holds none now, not that there is
-	// none.
+	// none. A ref at position 0 stands before the first frame that is held.
 	After(ref record.NormalRef, match func(record.NormalRecord) bool) ([]byte, bool)
 }
 
@@ -113,6 +114,8 @@ var (
 	errNoSeal        = reject(fsapi.Invalid, "frames of another launch without a lifetime seal before what A built on them")
 	errSecondSeal    = reject(fsapi.Invalid, "a second lifetime seal of the node in between")
 	errOtherLaunches = reject(fsapi.Invalid, "the lifetime seal names other launches than these frames")
+	errFirstSeal     = reject(fsapi.Invalid, "the lifetime seal names other launches than these frames: none that wrote last")
+	errSealUnseen    = reject(fsapi.Unavailable, "missing frames of A before the cut, where the lifetime seal of a successor may be")
 )
 
 // sealed reads a seal. It must be A's, of this authority.
@@ -170,6 +173,8 @@ type Handover struct {
 	// Since is a frame of A from before Old's end was sealed. If this node does
 	// not hold it any more, the search starts at Later, a frame of A in the cut.
 	Since, Later record.NormalRef
+	// Late says that Old may have ended before Since, too.
+	Late bool
 }
 
 // CheckHandover proves h for the slot of grant, whose first frame in the journal
@@ -177,19 +182,36 @@ type Handover struct {
 // from Old to Next, each from the successor of the one before, and the journal
 // their reports, in the same order, between Last and first. No other seal of the
 // node may be there but those that led to Old.
+//
+// If A's frames before the start of the search are not all known, the first of those
+// seals may be there: then it is Unavailable. A second seal there for the end of Old
+// stays unseen. The reports still show that its launch wrote nothing in this journal.
 func (v *Verifier) CheckHandover(h Handover, serial uint64, grant, first record.NormalRef) error {
 	if h.Old == h.Next || h.Old.Node != h.Next.Node || !v.restartable(h.Next.Node) {
 		return reject(fsapi.Invalid, "another writer within a journal")
 	}
-	since := h.Since
+	since, unseen := h.Since, h.Late
+	var refs []record.NormalRef
 	if _, held := v.frames.Frame(since); !held && h.Later != (record.NormalRef{}) {
-		since = h.Later
+		since, unseen = h.Later, unseen || h.Later.Sequence > h.Since.Sequence+1
+		if since.Kind == record.NormalLifetimeSealKind {
+			l, err := v.sealed(v.frames.Frame, since)
+			if err != nil {
+				return err
+			}
+			if l.s.Old.Node == h.Old.Node {
+				refs = append(refs, since)
+			}
+		}
 	}
-	refs, err := v.sealsBetween(since, grant, h.Old.Node)
+	behind, err := v.sealsBetween(since, grant, h.Old.Node)
 	if err != nil {
 		return err
 	}
-	links, err := v.leads(refs, h.Old, h.Next)
+	links, err := v.leads(append(refs, behind...), h.Old, h.Next)
+	if unseen && (len(refs)+len(behind) == 0 || errors.Is(err, errFirstSeal)) {
+		return errSealUnseen
+	}
 	if err != nil {
 		return err
 	}
@@ -243,8 +265,10 @@ func (v *Verifier) leads(refs []record.NormalRef, old, next record.Launch) ([]*s
 	switch {
 	case len(links) == 0 && (before == nil || before.Successor == old):
 		return nil, errNoSeal
-	case len(links) == 0 || before.Successor != next:
+	case before.Successor != next:
 		return nil, errOtherLaunches
+	case len(links) == 0:
+		return nil, errFirstSeal
 	}
 	return links, nil
 }
@@ -277,6 +301,46 @@ func (v *Verifier) sealsBetween(from, to record.NormalRef, node record.UUID) (se
 			return nil, reject(fsapi.Invalid, "another frame of A in the place of the one that rests on the successor")
 		}
 		seals, at = append(seals, ref), ref
+	}
+}
+
+// CheckJournal proves that an origin's journal has no other frame of a write
+// between last, the last one known to be used, and the end of a slot than own, the
+// frames of that slot in their order. A report could hide one from A and from us.
+// The journal must be held there without a gap.
+func (v *Verifier) CheckJournal(last record.NormalRef, own []record.NormalRef) error {
+	if v.journals == nil || len(own) == 0 {
+		return reject(fsapi.Invalid, "no journal to compare a lifetime report with")
+	}
+	end, at, next := own[len(own)-1], last, last.Sequence
+	if _, held := v.frames.Frame(last); !held {
+		at = record.NormalRef{Stream: last.Stream}
+	}
+	for {
+		gap := false
+		raw, ok := v.journals.After(at, func(r record.NormalRecord) bool {
+			if r.Sequence <= last.Sequence {
+				return false
+			}
+			next++
+			gap = r.Sequence != next
+			switch r.Payload.(type) {
+			case record.OriginFragment, record.OriginChoice, record.NormalResult:
+				return true
+			}
+			return gap || next >= end.Sequence
+		})
+		if !ok || gap {
+			return reject(fsapi.Unavailable, "missing frames of the journal that a lifetime report is about")
+		}
+		ref, err := record.NormalReference(raw)
+		if err != nil || ref.Stream != last.Stream || ref.Sequence != next || !slices.Contains(own, ref) {
+			return reject(fsapi.Invalid, "the journal has a write that no lifetime report and no slot names")
+		}
+		if ref == end {
+			return nil
+		}
+		at = ref
 	}
 }
 

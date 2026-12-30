@@ -367,10 +367,12 @@ func (h trimmedHistory) Frame(ref record.NormalRef) ([]byte, bool) {
 }
 
 func (h trimmedHistory) After(ref record.NormalRef, match func(record.NormalRecord) bool) ([]byte, bool) {
-	if _, ok := h.Frame(ref); !ok {
+	if _, ok := h.Frame(ref); !ok && ref.Sequence != 0 {
 		return nil, false
 	}
-	return h.finishedSlot.After(ref, match)
+	return h.finishedSlot.After(ref, func(r record.NormalRecord) bool {
+		return (r.Stream != h.first.Stream || r.Sequence >= h.first.Sequence) && match(r)
+	})
 }
 
 // Seals that do not lead from the last writer of the journal to the next one.
@@ -407,24 +409,66 @@ func TestReplicaRefusesABrokenChainOfSeals(t *testing.T) {
 }
 
 // Behind a cut the node may have lost A's frames before A's last one there. It then
-// starts at that one, and the reports show whether a seal before it is missing.
+// starts at that one. It must not call a history false for a seal that it cannot see.
 func TestReplicaHandoverBehindATrimmedCut(t *testing.T) {
 	v := successorWorld(t, 7689)
 	next, third := reviewN2Launches(v)
-	for hidden, why := range map[bool]string{false: "", true: "ends in a frame of another launch"} {
+	sealed := func(h *finishedSlot) { // for a launch that never came
+		_, s := h.proves(next)
+		h.seals(s)
+	}
+	more := func(h *finishedSlot) { h.accept(1, h.grant) } // a frame of A that hides what is before it
+	for name, tc := range map[string]struct {
+		before func(h *finishedSlot) // in A's part of the cut
+		by     record.Launch
+		links  func(h *finishedSlot) // behind it
+		want   error
+		why    string
+	}{
+		"nothing before":      {func(*finishedSlot) {}, third, func(h *finishedSlot) { h.reviewN2Links(h.old, third, 92) }, nil, ""},
+		"other frames before": {func(h *finishedSlot) { more(h); more(h) }, third, func(h *finishedSlot) { h.reviewN2Links(h.old, third, 92) }, nil, ""},
+		"a return before": {func(h *finishedSlot) { h.reviewN2Links(h.old, next, 91) }, third, func(h *finishedSlot) { h.reviewN2Links(h.old, third, 92) },
+			fsapi.Invalid, "second lifetime seal"},
+		"a return before, not seen": {func(h *finishedSlot) { h.reviewN2Links(h.old, next, 91); more(h) }, third, func(h *finishedSlot) { h.reviewN2Links(h.old, third, 92) },
+			fsapi.Invalid, "ends in a frame of another launch"},
+		"the only seal, not seen": {func(h *finishedSlot) { h.reviewN2Links(h.old, next, 91); more(h) }, next, func(*finishedSlot) {}, fsapi.Unavailable, "before the cut"},
+		"the first of two, not seen": {func(h *finishedSlot) { h.reviewN2Links(h.old, next, 91); more(h) }, third, func(h *finishedSlot) { h.reviewN2Links(next, third, 92) },
+			fsapi.Unavailable, "before the cut"},
+		// The limit in the spec: a node with all frames refuses this one.
+		"a seal for one that never came, not seen": {func(h *finishedSlot) { sealed(h); more(h) }, third, func(h *finishedSlot) { h.reviewN2Links(h.old, third, 92) }, nil, ""},
+	} {
 		h := publishedSlot(t, v, 1)
 		slot, last := h.mapping(), h.last(h.c)
-		if hidden {
-			h.reviewN2Links(h.old, next, 91)
-		}
+		tc.before(h)
 		m := h.cuts(slot)
 		m.Sources[1].Last, m.Sources[1].Through = &last, last.Sequence
 		h.trimmed = trimmedHistory{h, h.last(h.a)}
-		h.reviewN2Links(h.old, third, 92)
-		h.goesOn(third, h.c.Journal)
+		tc.links(h)
+		h.goesOn(tc.by, h.c.Journal)
+		if err := h.checksBehind(m, nil); !errors.Is(err, tc.want) || err != nil && !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: %v; want %v (%s)", name, err, tc.want, tc.why)
+		}
+	}
+}
+
+// The reports are compared with C's journal as far as this node must have it: behind the
+// cut. One that begins right there is whole, one that begins later is not.
+func TestReplicaHandoverBehindATrimmedJournal(t *testing.T) {
+	v := successorWorld(t, 7690)
+	next, _ := reviewN2Launches(v)
+	for name, lacks := range map[string]bool{"all behind the cut": false, "not the sync": true} {
+		h := publishedSlot(t, v, 1)
+		m := h.cuts(h.mapping())
+		first := h.reviewN2bSync(h.old)
+		h.reviewN2Links(h.old, next, 91)
+		if lacks {
+			first = h.last(h.c)
+		}
+		h.trimmed = trimmedHistory{h, first}
+		h.goesOn(next, h.c.Journal)
 		err := h.checksBehind(m, nil)
-		if hidden != errors.Is(err, fsapi.Invalid) || err != nil && !strings.Contains(err.Error(), why) || !hidden && err != nil {
-			t.Errorf("hidden %v: %v", hidden, err)
+		if !lacks && err != nil || lacks && (!errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "missing frames of the journal")) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
