@@ -280,8 +280,10 @@ func TestTheDaemonBesideAnInstalledCheckpoint(t *testing.T) {
 	if p := b.repl.PartnerPin(); p != nil || b.repl.pinFull(stream, nil, 1) {
 		t.Errorf("a pin without runs: %+v", p)
 	}
-	if raw := w.svc[roleC].transport.table.checkpoint(w.w.nodes[roleB].launch, stream); raw == nil {
-		t.Error("C has no word of B, on which its trims rest")
+	word := func() []byte { return w.svc[roleC].transport.table.checkpoint(w.w.nodes[roleB].launch, stream) }
+	w.until("B's word at C, on which its trims rest", func() bool { return word() != nil })
+	if raw := word(); raw == nil {
+		t.Error("C has no word of B")
 	} else if f, err := frontierOf(raw); err != nil || f.Durable < end {
 		t.Errorf("C's evidence of B: %+v %v", f, err)
 	}

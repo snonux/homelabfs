@@ -291,7 +291,13 @@ func TestLabRestartKey(t *testing.T) {
 	refusedConfigs(t, map[string]func(*Config){
 		"without the mount": func(c *Config) { withLabRestart(c, listen); c.AllOriginNFSLabMount = false },
 		"without readiness": func(c *Config) { withLabRestart(c, listen); c.AllOriginReadiness = false },
-		"with copies":       func(c *Config) { withLabRestart(c, listen); c.AllOriginRetention = true },
+		"with copies alone": func(c *Config) { withLabRestart(c, listen); c.AllOriginRetention = true },
+		"without copies":    func(c *Config) { withLabRestart(c, listen); withLabRetirement(c) },
+		"with a resync": func(c *Config) {
+			withLabRestart(c, listen)
+			withLabGoesOn(c)
+			c.AllOriginReplicaResync = true
+		},
 		"with inspection":   func(c *Config) { withLabRestart(c, listen); c.AllOriginReplicaInspect = true },
 		"with checkpoints":  func(c *Config) { withLabRestart(c, listen); c.AllOriginCheckpoints = true },
 		"readiness, no key": func(c *Config) { withLabMount(c, listen); c.AllOriginReadiness = true },

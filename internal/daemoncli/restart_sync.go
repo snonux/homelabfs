@@ -25,6 +25,10 @@ func (d *restartDisk) syncReports(ctx context.Context, b segment.Backend, expect
 	}
 	files := restartBudget{Backend: b, listed: d.local}
 	for _, name := range slices.Sorted(maps.Keys(d.local)) {
+		// This node called each frame up to the floor durable once, and node A relied on it.
+		if n, frame := segment.FrameNumber(path.Base(name)); frame && n <= d.floor.At() {
+			continue
+		}
 		if err := files.syncInspected(ctx, name); err != nil {
 			return err
 		}
@@ -102,7 +106,7 @@ func syncRestartParents(ctx context.Context, b segment.Backend, expected []recov
 // Do not replace the first pass on a failed retry. Compare every listed
 // descriptor and its contents, including seals and verified replica files.
 func (d *restartDisk) confirmReports(ctx context.Context, expected []recovery.ReportPrefix) error {
-	check := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
+	check := d.again()
 	streams, err := check.list(ctx, d.copies.a, d.copies.previous)
 	if err != nil {
 		return err

@@ -75,16 +75,24 @@ func TestReview2SlowAfterA(t *testing.T)          { reviewSlowReturn(t, true, 1.
 
 var _ normalnode.ActivationReader = (*slowReader)(nil)
 
-// A gives up on C. It must not say that C is back.
+// A gives up on C, which asked for its return and then stopped. It must not say that C is
+// back. A start of C that never asked A leaves A waiting: TestReviewLaunchThatNeverReachedA.
 func TestReview2AGivesUpWithoutSayingBack(t *testing.T) {
 	x, m, o := restartLab(t)
 	x.create(0, "file")
 	x.stopOne(2)
 	x.await("A's word", func() bool { return strings.Contains(x.logs[0].String(), "node C is gone") })
-	x.back(m, o, 8)
-	x.stopOne(2)
+	looks := 0
+	d := orderedConnection(t, m, coord.Daemon)
+	r := &slowReader{Client: d, delay: 10 * o.timeout, when: func() bool { looks++; return looks > 1 }}
+	o.grants, o.activations, o.restart = d, r, true
+	o.replicaBoot = func() string { return strings.Repeat("0", 31) + "8" }
+	x.startOne(2, o)
+	// C is silent for longer than A waits for the return.
+	x.await("C between A's answer and its report", r.slept.Load)
 	x.limit = 8 * o.timeout
 	x.await("the end at A", func() bool { return strings.Contains(x.logs[0].String(), labOver) })
+	x.stopOne(2)
 	if _, said, _ := strings.Cut(x.logs[0].String(), "node C is gone"); strings.Contains(said, "node C is back") {
 		t.Errorf("A says that C is back, and it is not: %s", said)
 	}

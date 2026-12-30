@@ -132,6 +132,7 @@ type replicationServe struct {
 	admin            *adminService       // all_origin_admin socket, or nil
 	snapshot         *snapshotServe      // all_origin_snapshot_holder, or nil; the node closes it
 	catchUp          *normalnode.CatchUp // all_origin_retention, or nil; the node closes it
+	returned         chan struct{}       // of a node C that comes back on a volume that goes on: closed once it is
 	watch            *etcdWatch          // all_origin_etcd_watch, or nil
 	etcdGate         *etcdGate           // all_origin_etcd_gate, or nil
 	lab              *labNFS             // all_origin_nfs_lab, or nil

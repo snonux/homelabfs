@@ -333,8 +333,9 @@ stays behind `RoleConfig.runs`, which no daemon sets.
        behind it and a transaction is open there that A claimed, before that slot or later.
        The later one is a successor's first run, which repeats sessions and affinities before
        it takes up what the authority before left open. A transaction may be open only if A
-       never took it up, or if A granted nothing more. Default taken: a place before a later
-       run in which the client repeats such a request is refused too;
+       never took it up, or if A granted nothing more. A repeated claim that A granted and
+       nobody chose before A ended does not count: no recovery takes it up. Default
+       taken: a place before a later run in which the client repeats such a request is refused too;
      - it has no start (part 11), and none is below it. A start skips the whole of its
        authority, so the slots behind the checkpoint would be lost without an error. To begin
        in the middle of an authority is a step of its own.

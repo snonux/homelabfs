@@ -40,7 +40,7 @@ func TestLabRestartLargeVolume(t *testing.T) {
 		"decided":     {record.NormalChoiceKind, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			x, m, o, c := cutLab(t, withLabLarge)
+			x, m, o, c := largeLab(t)
 			file := x.create(0, "file")
 			content := x.fill(file, 254)
 			c.arm(tc.kind, tc.behind)

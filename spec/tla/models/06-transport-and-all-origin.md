@@ -547,3 +547,17 @@ The model also lets X return if the slot was published after the successor was l
 the code keeps its latch. One journal for all launches, the reports that A compares, and
 syncs are not in the model. Results:
 [2026-12-30](../AllOrigin-results.md#x-restart-twice-2026-12-30-unpinned-tlc-development-evidence).
+
+### Return above a floor (`ReturnFloor.tla`, 2026-12-30)
+
+One stream, that of the only origin C, for [Takeover part 20](../../../docs/spec/Takeover/20-return-above-a-floor.md):
+C writes, saves and says so; A copies, publishes and retires up to a floor; C crashes with an unsaved tail, its
+disk is shortened or a frame of it changed (`MaxFaults`), and it returns above A's floor or stays out. A digest is
+the prefix itself. `ReturnFloorTwice` has four slots and four returns, `ReturnFloorFault` three slots, one return and
+one fault, `ReturnFloorTwiceFault` four slots, two returns and two faults. Each of the seven `Negative` profiles leaves out one
+rule, or has a wrong one (`StatedAbove`), and breaks its last invariant. The witnesses: a return above a floor, a second one, one with an open
+write above a floor, and a refused C.
+
+Not in it: A's own stream, syncs, a checkpoint that fails half-way, B, the two clients. Run it with
+`check_all_origin.py --module ReturnFloor`. Results:
+[2026-12-30](../AllOrigin-results.md#return-above-a-floor-2026-12-30-unpinned-tlc-development-evidence).

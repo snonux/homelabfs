@@ -33,7 +33,6 @@ type labVMs struct {
 	dir       string // this run's folder, on every VM; kept
 	starts    int    // of all daemons
 	flags     string // of replication-serve
-	policy    int64  // its revision in the etcd
 	etcd      *etcdMembers
 	export    func(c *Config, listen string)
 	user      string      // of the daemons and their commands; "" is root
@@ -154,10 +153,11 @@ func (v *labVMs) start() {
 		v.prepare(m)
 	}
 	v.etcd = v.configure()
-	v.policy = livePolicyAt(v.t, v.etcd.client(coord.Operator), v.serveCluster, v.address)
 	v.t.Cleanup(v.clean)
-	if v.configs[0].AllOriginNFSLabRestart {
-		v.flags = v.formationDirs()
+	if v.ordered() {
+		v.flags = v.formationDirs() // authority-register makes the policy
+	} else {
+		livePolicyAt(v.t, v.etcd.client(coord.Operator), v.serveCluster, v.address)
 	}
 	for m := range v.configs {
 		v.launch(m)
@@ -330,18 +330,24 @@ func TestLabNFSThreeVMs(t *testing.T) {
 // node writes its public identity; A's VM makes the source from the three files.
 func (v *labVMs) form() record.NormalAuthority {
 	v.t.Helper()
-	var from string
+	var from, kind string
+	if v.ordered() {
+		kind = "--ordered "
+	}
 	for m, node := range []string{"a", "b", "c"} {
 		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
 		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange"+v.given(v.dir+"/exchange"))
 		file := "exchange/" + node + ".identity"
-		v.homelabfs(m, "authority-first-identity --disposable-validation --config "+v.dir+"/config.json --output "+v.dir+"/"+file)
+		v.homelabfs(m, "authority-first-identity --disposable-validation "+kind+"--config "+v.dir+"/config.json --output "+v.dir+"/"+file)
 		if m != 0 {
 			v.put(0, file, bytes.NewReader(v.on(m, nil, "cat "+v.dir+"/"+file)))
 		}
 		from += " --" + node + " " + v.dir + "/" + file
 	}
-	v.homelabfs(0, "authority-first --disposable-validation --from-identities"+from+" --output "+v.dir+"/exchange/source")
+	v.homelabfs(0, "authority-first --disposable-validation "+kind+"--from-identities"+from+" --output "+v.dir+"/exchange/source")
+	if v.ordered() {
+		v.register()
+	}
 	raw := v.on(0, nil, "cat "+v.dir+"/exchange/source")
 	for m := range v.configs {
 		if m != 0 {

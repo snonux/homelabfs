@@ -42,6 +42,9 @@ type Ledger struct {
 	// successor stage and DECLINE a grant that O's disk never had (Takeover part 2,
 	// stage-then-DECLINE). Otherwise such a grant waits.
 	Settled bool
+	// Floor is where A's knowledge of the launch's stream starts, and where the report must
+	// (Takeover part 20). nil: at its first frame.
+	Floor *record.ReportFloor
 }
 
 // Submission is the successor's reports for one old launch, one per stream,
@@ -229,6 +232,8 @@ func checkReport(l Ledger, s Submission, hash record.Hash, r Report) string {
 		return "report-identity"
 	case r.Stream.Origin != l.Old.Node || rec.Creator != s.Successor || !inventoryVolume(l.Authority, r.Stream):
 		return "report-stream"
+	case !p.Floor.Equal(l.Floor) || !r.Payload.Floor.Equal(l.Floor):
+		return "report-floor"
 	}
 	// observe uses the supplied payload to decide which frames to ask
 	// for and which tail to seal. Require it to encode to this very

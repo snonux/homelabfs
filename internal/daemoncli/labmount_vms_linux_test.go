@@ -3,13 +3,13 @@ package daemoncli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 // labMountOptions are those of a client that trusts no cache for long: every look
-// asks the server (noac), also whether a name exists. Guests use the profile of
-// docs/NFS6-result.md, which is faster and can be about a second old.
+// asks the server (noac), also whether a name exists.
 const labMountOptions = "vers=3,proto=tcp,port=20490,mountport=20490,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none"
 
 // labMountPrograms change the volume through one mount, $1, and look at the
@@ -68,8 +68,20 @@ rmdir "$e"
 echo "ROUND $3 OK"
 `
 
+// labGuestOptions are the profile that guests use (docs/NFS6-result.md): a cached answer may
+// be a second old, and "no such file" is always asked. The control keeps answers for 4 s.
+const (
+	labGuestOptions   = "vers=3,proto=tcp,port=20490,mountport=20490,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive"
+	labControlOptions = "vers=3,proto=tcp,port=20490,mountport=20490,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=4,lookupcache=positive"
+)
+
 // mountBoth forms the volume and mounts it on the client VM at A and at C.
 func (v *labVMs) mountBoth() (a, c string, umount func()) {
+	v.t.Helper()
+	return v.mountWith(labMountOptions)
+}
+
+func (v *labVMs) mountWith(options string) (a, c string, umount func()) {
 	v.t.Helper()
 	v.form()
 	v.logged(0, labReady)
@@ -77,8 +89,8 @@ func (v *labVMs) mountBoth() (a, c string, umount func()) {
 	v.logged(1, labIsB)
 	a, c = v.dir+"/a", v.dir+"/c"
 	v.on(3, nil, "umask 022; mkdir "+a+" "+c+
-		" && mount -t nfs -o "+labMountOptions+" "+v.addresses[0]+":/ "+a+
-		" && mount -t nfs -o "+labMountOptions+" "+v.addresses[2]+":/ "+c)
+		" && mount -t nfs -o "+options+" "+v.addresses[0]+":/ "+a+
+		" && mount -t nfs -o "+options+" "+v.addresses[2]+":/ "+c)
 	mounted := true
 	v.t.Cleanup(func() {
 		if mounted { // the test failed: free the VM for the next run
@@ -114,6 +126,120 @@ for n in range(first, last):
     assert sorted(os.listdir(there)) == ["log", "saved"], n
 print("SAVES %d to %d OK, slowest turn %.1f s" % (first, last, slowest))
 `
+
+// labAges changes a file, a name or a folder through one mount while a thread looks at it all
+// the time through the other, so that its cache is as fresh as it can be. The age of an old
+// answer is the start of that look, counted from the end of the change. Arguments: the mount
+// that changes, the one that looks, the round, the seconds that the mounts keep an answer.
+const labAges = `import json, os, sys, threading, time
+here, there, turn, cache = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+os.mkdir(here + "/" + turn)
+here, there = here + "/" + turn, there + "/" + turn
+def put(name, data, flags=os.O_TRUNC):
+    fd = os.open(here + "/" + name, os.O_WRONLY | os.O_CREAT | flags, 0o644)
+    assert os.write(fd, data) == len(data)
+    os.fsync(fd)
+    os.close(fd)
+def read(name):
+    with open(there + "/" + name, "rb") as f: return f.read()
+def exists(name):
+    try: os.stat(there + "/" + name)
+    except FileNotFoundError: return False
+    return True
+for name in ("reopen", "stat", "held", "removed", "renamed"): put(name, b"old")
+put("other", b"new")
+held = os.open(there + "/held", os.O_RDONLY)
+kinds = { # the look, what it finds after the change, the change, the longest age allowed
+    "reopen": (lambda: read("reopen"), b"new", lambda: put("reopen", b"new"), 0),
+    "missing": (lambda: exists("missing"), True, lambda: put("missing", b"x"), 0),
+    "stat": (lambda: os.stat(there + "/stat").st_size, 5, lambda: put("stat", b"er", os.O_APPEND), cache + 0.5),
+    "held": (lambda: os.pread(held, 9, 0), b"new", lambda: put("held", b"new", 0), cache + 0.5),
+    "removed": (lambda: exists("removed"), False, lambda: os.remove(here + "/removed"), cache + 0.5),
+    "renamed": (lambda: read("renamed"), b"new", lambda: os.rename(here + "/other", here + "/renamed"), cache + 0.5),
+    "list": (lambda: "listed" in os.listdir(there), True, lambda: os.mkdir(here + "/listed"), cache + 0.5),
+}
+ages = {}
+for kind, (look, new, change, limit) in kinds.items():
+    looks, stop = [], threading.Event()
+    def watch():
+        while not stop.is_set():
+            start = time.monotonic()
+            try: seen = look()
+            except OSError as err: seen = repr(err)
+            looks.append((start, seen))
+            time.sleep(0.01)
+    assert look() != new, kind
+    thread = threading.Thread(target=watch)
+    thread.start()
+    time.sleep(0.3)
+    try:
+        change()
+        end = time.monotonic()
+        time.sleep(cache + 2)
+    finally:
+        stop.set()
+        thread.join()
+    after = [(start - end, seen) for start, seen in looks if start >= end]
+    old = [age for age, seen in after if seen != new]
+    ages[kind] = round(max(old, default=0), 2)
+    assert after and after[-1][1] == new, (kind, after[-3:])
+    assert not old or max(old) <= limit, (kind, max(old), [seen for age, seen in after if seen != new][-1])
+os.close(held)
+print("AGES %s OK %s" % (turn, json.dumps(ages)))
+`
+
+// Two clients with the options that guests use, one at A and one at C: a new open and a
+// missing name are never answered from the cache, all else is old for about a second at most.
+// After that time each sees all that the other did, also when B has stopped.
+//
+// A change takes about a second on emulated machines, so an answer from before it has mostly
+// run out when it returns, and the ages are near zero. Only the control, which keeps answers
+// for longer, shows that the test sees an old one.
+func TestLabMountCachedThreeVMs(t *testing.T) {
+	v := startLabVMs(t, func(c *Config, listen string) { withLabMount(c, listen); withLabRetirement(c) })
+	a, c, umount := v.mountWith(labControlOptions)
+	ages := func(from, to, turn string, cache int) (oldest float64) {
+		t.Helper()
+		out := v.on(3, strings.NewReader(labAges), "python3 - "+from+" "+to+" "+turn+" "+itoa(cache))
+		_, found, ok := strings.Cut(string(out), "AGES "+turn+" OK ")
+		var ages map[string]float64
+		if !ok || json.Unmarshal([]byte(found), &ages) != nil || len(ages) != 7 {
+			t.Fatalf("%s: %s", turn, out)
+		}
+		t.Logf("%s", out)
+		for _, age := range ages {
+			oldest = max(oldest, age)
+		}
+		return oldest
+	}
+	kept := func(seconds string) {
+		t.Helper()
+		mounts := v.on(3, nil, "grep "+v.dir+" /proc/mounts")
+		want := "acregmin=" + seconds + ",acregmax=" + seconds + ",acdirmin=" + seconds + ",acdirmax=" + seconds
+		if bytes.Count(mounts, []byte(want)) != 2 || bytes.Count(mounts, []byte("lookupcache=pos")) != 2 {
+			t.Fatalf("other options than asked for:\n%s", mounts)
+		}
+	}
+	kept("4")
+	for turn, way := range map[string][2]string{"control-A": {a, c}, "control-C": {c, a}} {
+		if oldest := ages(way[0], way[1], turn, 4); oldest < 1.5 {
+			t.Fatalf("%s: answers kept for 4 s were %.2f s old at most: the test does not see old ones", turn, oldest)
+		}
+	}
+	v.on(3, nil, "umount "+a+" && umount "+c+" && mount -t nfs -o "+labGuestOptions+" "+v.addresses[0]+":/ "+a+
+		" && mount -t nfs -o "+labGuestOptions+" "+v.addresses[2]+":/ "+c)
+	kept("1")
+	ages(a, c, "at-A", 1)
+	ages(c, a, "at-C", 1)
+	v.term(1)
+	ages(a, c, "at-A-without-B", 1)
+	ages(c, a, "at-C-without-B", 1)
+	umount()
+	v.notOver(0)
+	v.notOver(2)
+	v.term(2)
+	v.term(0)
+}
 
 // A volume with retirement takes more changes than A's view has room for (63), from a stock
 // Linux kernel, through both mounts and also after B has stopped. The authority comes from the

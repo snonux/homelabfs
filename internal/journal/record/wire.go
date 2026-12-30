@@ -217,6 +217,9 @@ func (w *wire) value(v reflect.Value, tag string) {
 			if tag == "tail" && w.leavesOut(v.Field(i)) {
 				continue
 			}
+			if tag == "-" { // not of the walk: who encodes the frame sees to it
+				continue
+			}
 			w.value(v.Field(i), tag)
 			if tag == "tail" && v.Field(i).IsZero() {
 				w.bad("a last field that says nothing")
@@ -356,7 +359,9 @@ func minimum(t reflect.Type) int {
 	case reflect.Struct:
 		n := 0
 		for i := 0; i < t.NumField(); i++ {
-			n += minimum(t.Field(i).Type)
+			if t.Field(i).Tag.Get("wire") != "-" {
+				n += minimum(t.Field(i).Type)
+			}
 		}
 		return n
 	case reflect.Array:

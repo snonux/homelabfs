@@ -24,11 +24,11 @@ open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state
 commit `c3bde9261` (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,298 tests 3,240 passed, 46
 were skipped and 12 failed. Ten failed for short time limits on a busy machine or for races in the
 tests, one (`TestReviewLargeReturnManyLinks`) also for a limit that is not exact to the byte.
-Open: `TestReview2AGivesUpWithoutSayingBack` fails always, since A waits on for a node C that came
-and went; whether the test or A is wrong is not decided (`9d5`). Repaired: two takeover tests by
+`TestReview2AGivesUpWithoutSayingBack` failed always, and the test was wrong: it stopped C before that had
+asked A for its return, and for such a C A waits on purpose. Repaired: two takeover tests by
 PR 72, `TestADamagedCopyIsKeptAndLostUntilItsFramesAreBack` and `TestLabLargeThreeDaemons` by the
-change with this note. With their tasks: `TestReviewT9c2AWordAboutANodeThatLeftIsNoWait` (`ad5`)
-and the seven tests of node C's return (`9d5`). The run before, on `a017c5062`, had 3 red of
+change with this note, the seven tests of node C's return with its floor (`9d5`). With its task:
+`TestReviewT9c2AWordAboutANodeThatLeftIsNoWait` (`ad5`). The run before, on `a017c5062`, had 3 red of
 2,939, repaired by PR 52. The other packages: "Suite runs since the handoff" below.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.

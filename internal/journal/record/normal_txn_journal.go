@@ -27,7 +27,7 @@ func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte)
 
 // verifyJournalTxnGraph is VerifyJournalTxnGraph behind a start, nil for the whole journals.
 func verifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte, from *txnBelow) error {
-	decoded, err := decodeNormalGraph(recovery, frames)
+	decoded, err := decodeNormalGraph(recovery, frames, nil)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func verifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte,
 	if _, err := marshal(recovery); err != nil { // complete, acyclic and in bounds
 		return err
 	}
-	if err := verifyDecodedGraphBehind(recovery, decoded, nil, from); err != nil {
+	if err := verifyDecodedGraphBehind(recovery, decoded, nil, from, nil); err != nil {
 		return err
 	}
 	x := newTxnIndex(decoded)

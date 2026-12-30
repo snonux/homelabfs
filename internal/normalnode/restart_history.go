@@ -61,7 +61,7 @@ func (d orderedLocalDisk) checkAuthors(scan recovery.Scan) error {
 			old := d.order[p.Old]
 			if old == 0 || old >= lastOld || p.Successor != author || p.Torn != nil && (pos == previous || old != pos-1) ||
 				p.Attempt != batch.Attempt || p.Authority != batch.Authority || p.Exclusion != batch.Exclusion ||
-				!reportFits(p, seen[p.Old], scan.Frames[:i]) {
+				!reportFits(p, seen[p.Old], scan, i) {
 				return fmt.Errorf("restart: inconsistent lifetime report at frame %d: %w", i+1, segment.ErrCorrupt)
 			}
 			lastOld = old
@@ -85,12 +85,22 @@ func (d orderedLocalDisk) checkAuthors(scan recovery.Scan) error {
 	return nil
 }
 
-func reportFits(p, seen record.LifetimeReport, prefix []recovery.Frame) bool {
-	if p.VerifiedThrough != uint64(len(prefix)) || (p.Last == nil) != (len(prefix) == 0) {
+// reportFits compares report p, frame i of scan, with the frames before it. Of a scan above a
+// floor (Takeover part 20) it can compare what p lists above that floor, and p may not have
+// been written above a later one: A's floor only rises.
+func reportFits(p, seen record.LifetimeReport, scan recovery.Scan, i int) bool {
+	var last *record.NormalRef // the frame right before
+	if i > 0 {
+		last = &scan.Frames[i-1].Ref
+	} else if scan.Floor != nil {
+		last = &scan.Floor.Last
+	}
+	floor := scan.Floor.At()
+	if p.Floor.At() > floor || p.VerifiedThrough != floor+uint64(i) || (p.Last == nil) != (last == nil) || last != nil && *p.Last != *last {
 		return false
 	}
-	if p.Last != nil && *p.Last != prefix[len(prefix)-1].Ref {
-		return false
+	above := func(refs []record.NormalRef) []record.NormalRef {
+		return slices.DeleteFunc(slices.Clone(refs), func(r record.NormalRef) bool { return r.Sequence <= floor })
 	}
-	return slices.Equal(p.Fragments, seen.Fragments) && slices.Equal(p.Choices, seen.Choices) && slices.Equal(p.Results, seen.Results)
+	return slices.Equal(above(p.Fragments), seen.Fragments) && slices.Equal(above(p.Choices), seen.Choices) && slices.Equal(above(p.Results), seen.Results)
 }

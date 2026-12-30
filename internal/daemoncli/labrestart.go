@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -27,16 +28,17 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// checkLabRestart validates the key. The ordered restart compares C's journal
-// with A's memory and refuses beside the copies of all_origin_retention, so the
-// mount does without them: a write is on C's disk only, until C is back. An
-// inspection rebuilds from the copies and takes no journal of an earlier launch.
+// checkLabRestart validates the key. The ordered restart compares C's journal with A's
+// memory. Without copies a write is on C's disk only, until C is back. With copies A has all
+// of them, and then the volume must also go on (Takeover part 20): the three keys for that
+// come together. An inspection rebuilds from the copies and takes no journal of an earlier
+// launch, and a resync gives a node copies, which C may not have.
 func checkLabRestart(c Config) error {
 	if !c.AllOriginNFSLabRestart {
 		return nil
 	}
-	if !c.AllOriginNFSLabMount || !c.AllOriginReadiness || !c.AllOriginPromises || c.AllOriginRetention || c.AllOriginReplicaInspect {
-		return errors.New("all_origin_nfs_lab_restart needs all_origin_nfs_lab_mount, all_origin_readiness and all_origin_promises, and excludes all_origin_retention and all_origin_replica_inspect")
+	if !c.AllOriginNFSLabMount || !c.AllOriginReadiness || !c.AllOriginPromises || c.AllOriginRetention != c.AllOriginRetirement || c.AllOriginReplicaInspect || c.AllOriginReplicaResync {
+		return errors.New("all_origin_nfs_lab_restart needs all_origin_nfs_lab_mount, all_origin_readiness and all_origin_promises, takes all_origin_retention, all_origin_checkpoints and all_origin_retirement only together, and excludes all_origin_replica_inspect and all_origin_replica_resync")
 	}
 	return nil
 }
@@ -54,12 +56,15 @@ func (s *replicationServe) continueJournal(ctx context.Context, a record.NormalA
 	if len(streams) != 1 {
 		return fmt.Errorf("this node has %d journals, and only one can go on", len(streams))
 	}
-	files := &restartBudget{Backend: s.journal, entries: 4096, bytes: 64 << 20, listed: make(map[string]*restartEntry)}
-	scan, err := recovery.ScanStream(ctx, files, streams[0], segment.OriginLimits{})
+	files := &restartBudget{Backend: s.journal, entries: maxAbove, bytes: 64 << 20, listed: make(map[string]*restartEntry)}
+	if s.returnsAbove() { // node A tells later how much of it lies below its floor
+		files.entries, files.floor = math.MaxInt32, math.MaxUint64
+	}
+	back, err := recovery.CountReturns(ctx, files, streams[0], segment.OriginLimits{})
 	if err != nil {
 		return err
 	}
-	if back := len(recovery.Returned(scan.Frames)); back != s.lab.launches-1 {
+	if back != s.lab.launches-1 {
 		return fmt.Errorf("this node started %d times after its first start and came back %d times, and node A takes no start after one that did not come back", s.lab.launches-1, back)
 	}
 	s.unused, s.roles.Journal = s.roles.Journal, streams[0].Journal
@@ -76,6 +81,10 @@ func (s *replicationServe) ownJournal() fsapi.UUID {
 }
 
 func (s *replicationServe) labRestarts() bool { return s.lab != nil && s.lab.again }
+
+// returnsAbove reports whether C comes back on a volume that goes on: node A then forgets
+// what its checkpoints prove, and tells C where the report must start.
+func (s *replicationServe) returnsAbove() bool { return s.labRestarts() && s.lab.retires }
 
 // checkLabReturn looks, before a launch is recorded, at what would make this
 // node's return fail: A takes no launch after one that failed, so a
