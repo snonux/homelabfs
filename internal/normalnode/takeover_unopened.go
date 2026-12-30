@@ -77,7 +77,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	seen := map[record.UUID]bool{c.self.Node: true}
 	for _, l := range copies {
 		seen[l.Stream.Origin] = true
-		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left})
+		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true})
 	}
 	if cerr == nil {
 		d.streams = append(d.streams, withoutCopy(a, seen)...)
@@ -121,7 +121,7 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 			if s.src, end, err = looks.Look(ctx, c.journals.backend, stream, c.journals.limits); err == nil && end != nil {
 				err = errOwnCut
 			}
-			s.unread = looks.Left(stream)
+			s.unread, s.stands = looks.Left(stream), true // it has just listed the files
 		}
 		s.err = late(err)
 		out = append(out, s)

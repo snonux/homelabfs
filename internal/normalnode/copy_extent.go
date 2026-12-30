@@ -45,6 +45,13 @@ var errOwnWasUnknown = errors.New("normalnode: this node does not know all that 
 // checkpoint covers. A frame that only a release of the memory role rested on can be missing
 // without a doubt here, so no slot may count as never written because of this number alone.
 func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64, error) {
+	return c.copyExtent(ctx, s, closurestore.CheckCurrent)
+}
+
+// checkCurrent is closurestore.CheckCurrent, or closurestore.Checks.Current for a reader that has little time.
+type checkCurrent func(ctx context.Context, b segment.Backend, cluster, closure record.UUID, keep int) (record.ClosureCheckpoint, []byte, error)
+
+func (c *CatchUp) copyExtent(ctx context.Context, s record.OriginStream, check checkCurrent) (uint64, error) {
 	a, _, generation, ok := c.repl.installedAt()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -70,7 +77,7 @@ func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64
 		} else if !open {
 			err = errors.New("no copy of it is open")
 		} else {
-			err = c.holdsCovered(ctx, r, a, s, through)
+			err = c.holdsCovered(ctx, r, a, s, through, check)
 		}
 	}
 	if err != nil {
@@ -82,8 +89,9 @@ func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64
 // holdsCovered wants the copy of s, which goes to through for the caller, to have the last
 // frame that the current closure checkpoint covers. That frame may arrive while this asks, so
 // it must also lie within through: else the caller would give a number below it.
-func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.NormalAuthority, s record.OriginStream, through uint64) error {
-	covered, err := coveredBy(ctx, c.journals.backend, a, s)
+func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.NormalAuthority, s record.OriginStream, through uint64, check checkCurrent) error {
+	cuts, err := closureCutsBy(ctx, c.journals.backend, a, check, nil, 0)
+	covered := coveredIn(cuts, s)
 	if err != nil || covered == nil {
 		return err
 	}
@@ -100,10 +108,14 @@ func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.No
 // nil if it covers none.
 func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthority, s record.OriginStream) (*record.NormalRef, error) {
 	cuts, err := closureCuts(ctx, root, a)
+	return coveredIn(cuts, s), err
+}
+
+func coveredIn(cuts []record.SourceCut, s record.OriginStream) *record.NormalRef {
 	if at := slices.IndexFunc(cuts, func(c record.SourceCut) bool { return c.Stream == s }); at >= 0 {
-		return cuts[at].Last, nil
+		return cuts[at].Last
 	}
-	return nil, err
+	return nil
 }
 
 // closureCuts returns what the current checkpoint of a's closure covers of each stream, as
@@ -118,7 +130,11 @@ func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAutho
 // closureCutsWithin is closureCuts, but reads the artifacts under the gated root only if known
 // has no readback of them that began less than limit ago.
 func closureCutsWithin(ctx context.Context, root segment.Backend, a record.NormalAuthority, known *receiver.InstalledReadback, limit time.Duration) ([]record.SourceCut, error) {
-	m, head, err := closurestore.CheckCurrent(ctx, root, a.Cluster, a.Closure, 1)
+	return closureCutsBy(ctx, root, a, closurestore.CheckCurrent, known, limit)
+}
+
+func closureCutsBy(ctx context.Context, root segment.Backend, a record.NormalAuthority, check checkCurrent, known *receiver.InstalledReadback, limit time.Duration) ([]record.SourceCut, error) {
+	m, head, err := check(ctx, root, a.Cluster, a.Closure, 1)
 	if err != nil {
 		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
 	}

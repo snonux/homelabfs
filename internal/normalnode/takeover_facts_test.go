@@ -156,6 +156,23 @@ func TestOwnFactsBehindAGrantAboveThePromise(t *testing.T) {
 	}
 }
 
+// A node that only stopped has not closed the authority, so it still keeps room for its starts.
+func TestAStoppedNodeIsNotClosed(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	h.grants.say(nil)
+	if err := n.completeFloor(t.Context(), h.auth); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+	if d := n.planDisk(t.Context(), h.auth, h.hash()); !d.stopped || d.closed || d.mostStarts() != record.MaxReportStarts-startsUnderWay {
+		t.Fatalf("stopped %t, closed %t", d.stopped, d.closed)
+	}
+}
+
 // A floor that the promise of an answered attempt closed is no block, at once and for a later launch, and the epoch says it. A
 // promise above it of an attempt that this node never answered is one.
 func TestOwnFactsBehindAPromise(t *testing.T) {
@@ -170,6 +187,9 @@ func TestOwnFactsBehindAPromise(t *testing.T) {
 		}
 		if f := h.facts(n); f.Epoch != 5 || !slices.Equal(f.Answered, []record.UUID{id(90)}) || slices.Contains(factNames(f), BlockStopped) || again && !slices.Equal(factNames(f), noJournals) {
 			t.Fatalf("again %v: %d %v %+v", again, f.Epoch, f.Answered, f.Blocks)
+		}
+		if d := n.planDisk(t.Context(), h.auth, h.hash()); !d.stopped || !d.closed {
+			t.Fatalf("again %v: the disk is not that of a closed authority", again)
 		}
 	}
 	p, err := record.DecodeTransitionPromise(h.promiseOf(laterAttempt, 6, h.auth.RegistryRevision))

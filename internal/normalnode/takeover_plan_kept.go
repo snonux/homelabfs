@@ -7,8 +7,10 @@ package normalnode
 //
 //   - another authority, or another install: slots count for one authority only;
 //   - another source of the same journal, by its identity: every open, cut, repair and resync makes a new one, and an open
-//     source only ever gets frames at its end. A journal that nobody opened has the source of its look (segment.OriginLooks);
+//     source only ever gets frames at its end, or loses the first ones by a trim. A journal that nobody opened has the source of its look (segment.OriginLooks);
 //   - an end that is lower than before, and a first frame that is higher: a release took what was below;
+//   - the highest frame that is kept, if the disk has it no more or has another one there. Each look reads that one again
+//     (stands), as an open source does not hear of it when somebody sets the disk back under it;
 //   - a frame that cannot be read: nothing below it counts, as a look from the end would not have come there;
 //   - their age (keptFor).
 
@@ -20,6 +22,7 @@ import (
 	"time"
 	"weak"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -31,7 +34,8 @@ const (
 	// frame can rot on the disk behind the read, and only a new read finds that; the report behind C1 reads all again, and is
 	// UNKNOWN then. No age excludes it, as a frame can rot between D5 and the report too. An hour gives a disk that needs
 	// some milliseconds for each frame the time for the largest volume that a takeover takes (about 260,000 frames), with a
-	// look of 12 s in each 42 s, as the controller asks at the least.
+	// look of 12 s in each 42 s, as the controller asks at the least: 4 ms for each, or 2 at a node that opened no journal, which
+	// reads each frame twice.
 	keptFor = time.Hour
 	// keptSpan is how many frames have their facts together, so how many are read again if a release or their age takes one.
 	keptSpan = 1024
@@ -45,6 +49,7 @@ type planKept struct {
 	installs  uint64
 	still     stillness           // of the looks at journals that nobody opened
 	looks     segment.OriginLooks // and how far they are verified
+	check     closurestore.Checks // how far the baseline of the checkpoint is
 	streams   map[record.OriginStream]*keptStream
 	now       func() time.Time // nil is time.Now
 	span      uint64           // zero is keptSpan
@@ -74,6 +79,7 @@ type frameFacts struct {
 	launches       []record.UUID
 	work           uint64
 	workEnd        *record.NormalRef
+	sum            record.Hash // of the bytes of the last of them
 }
 
 type factDependency struct {
@@ -143,6 +149,13 @@ func (k *planKept) begins(authority record.Hash, installs uint64) {
 	}
 }
 
+// current is closurestore.CheckCurrent that goes on where the last look stopped. The rules are those for a frame: another
+// baseline or another file is read anew, and so is each after an hour, an install or another authority.
+func (k *planKept) current() checkCurrent {
+	k.check.Age, k.check.Now = keptFor, k.clock
+	return k.check.Current
+}
+
 func (k *planKept) clock() time.Time {
 	if k.now != nil {
 		return k.now()
@@ -181,6 +194,31 @@ func (k *keptStream) within(first, next uint64) {
 	k.spans = slices.DeleteFunc(k.spans, func(f keptFacts) bool { return f.first < first })
 }
 
+// stands reads the highest frame that is kept once more, one time in each look, and drops everything if it is not there or has
+// other bytes: then this look reads as one that begins anew. A disk that is set back loses every frame that is younger than
+// some moment, and the frames of a journal come in their order, so it loses the highest one if it loses any. The last frame of
+// the journal would not do: a source that goes on behind its lost end puts a new one there.
+func (k *keptStream) stands(ctx context.Context, s *planStream) error {
+	if len(k.spans) == 0 {
+		s.stands = true
+	}
+	if s.stands {
+		return nil
+	}
+	top, same := k.spans[0], false
+	_, err := s.src.EachBackIn(ctx, top.last, top.last, func(_ []byte, ref record.NormalRef) (bool, error) {
+		same = ref.SHA256 == top.sum
+		return false, nil
+	})
+	if err != nil && onlyTheEnd(err) {
+		return err
+	}
+	if s.stands = true; err != nil || !same {
+		k.spans = nil
+	}
+	return nil
+}
+
 // read goes from the end of s to its first frame, over those that are kept, with slotOnly as far as the last frame that
 // names a slot. says is what one frame says. It leaves in k all that is known of s.
 func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now time.Time, says func([]byte, record.NormalRef) (frameFacts, error)) error {
@@ -190,6 +228,9 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 	}
 	s.first, s.end = first, next-1
 	k.within(first, next)
+	if err := k.stands(ctx, s); err != nil {
+		return err
+	}
 	for n := next - 1; n >= first; {
 		f, below := k.at(n)
 		if f != nil {
@@ -205,6 +246,7 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 			if err != nil {
 				return false, err
 			}
+			one.sum = ref.SHA256
 			k.add(ref.Sequence, one, now)
 			n, named = ref.Sequence-1, slotOnly && one.slotAt > 0
 			return !named, nil
@@ -283,7 +325,12 @@ func (k *keptStream) tell(s *planStream) {
 		s.through = k.spans[0].last
 	}
 	s.facts, s.slot, s.work, s.workEnd = all, all.slot, all.work, all.workEnd
-	s.unread = s.end + 1 - s.first - known
+	switch s.unread = s.end + 1 - s.first - known; {
+	case s.first == 0:
+		s.unread = 1 // or more: nobody could ask how far it goes
+	case !s.stands:
+		s.unread++ // the one that stands asks for
+	}
 }
 
 // factsOf is what one frame of s says.
