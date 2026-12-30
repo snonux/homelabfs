@@ -56,6 +56,7 @@ type world struct {
 	onExclude        func() // just before the store's lock is taken
 	kernel           fencebroker.Kernel
 	noKernel         error
+	onDisk           error // why the place of the permits is not emptied by a boot
 }
 
 // boot is boot n of the machine that the fixture runs on.
@@ -71,7 +72,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w.store, w.copy = filepath.Join(w.dir, "store"), filepath.Join(w.dir, "copy")
-	for _, d := range []string{"store", "store/ops", "store/guard", "store/attest", "store/audit", "copy", "copy/guard"} {
+	for _, d := range []string{"store", "store/ops", "store/guard", "store/attest", "store/audit", "store/permits", "copy", "copy/guard"} {
 		if err := os.Mkdir(filepath.Join(w.dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -112,8 +113,9 @@ func (w *world) guard() Guard {
 			}
 			return filestore.ExcludeUnprivileged(dir, copyDir)
 		},
-		sleep:  func(time.Duration) { w.slept++ },
-		kernel: func() (fencebroker.Kernel, error) { return w.kernel, w.noKernel }}
+		sleep:    func(time.Duration) { w.slept++ },
+		kernel:   func() (fencebroker.Kernel, error) { return w.kernel, w.noKernel },
+		volatile: func(string) error { return w.onDisk }}
 }
 
 func (w *world) launch(name string, id Identity) (Started, error) {

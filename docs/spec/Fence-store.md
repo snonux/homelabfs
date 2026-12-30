@@ -221,7 +221,7 @@ records. It reads text: a command put together at run time can escape it.
 | `vms.sh`: `start-guest0`, `start-lab` | through the switch |
 | `guest-vm-host.sh`: `start-lab` (hfs-test1) | through the switch |
 | `launch.go` (`hfs-fence launch`) | the guard itself |
-| `vms.sh`: `start-rocky`; `three-nodes.sh`, `suite-vms.sh` | Rocky by its literal name; QEMU VMs of the machine the script runs on (`tools/cloud/vm.sh`). No fence targets |
+| `vms.sh`: `start-rocky`; `three-nodes.sh`, `suite-vms.sh`, `takeover.sh` | Rocky by its literal name; QEMU VMs of the machine the script runs on (`tools/cloud/vm.sh`). No fence targets |
 | `fence-host.sh`, `power-cut-host.sh`; dry-run texts of the two scripts above; `canary_rehearse.py`, which refuses such words for f3 | only text or help |
 | `restart-pair-rocky.py`: `systemctl reboot` in a local Rocky VM; `cl5_cuts.py` and `package-vm.sh`: a start or restart by `tools/cloud/vm.sh` | an NFS client, no fence target, and the script refuses a lab host; a throwaway VM under QEMU, and `vm.sh` reaches no lab host |
 | `Fence-store.md`, the runbook | hfs-test0, typed once by a person to see that it ends without a guest |
@@ -241,7 +241,7 @@ Each of the three guests gets two lines, exactly so and once:
 
 ```sh
 on_restart="shutdown"
-bhyve_options="-k /var/db/homelabfs-fence/permit-hfs-test0"
+bhyve_options="-k /var/db/homelabfs-fence/permits/permit-hfs-test0"
 ```
 
 - **The permit file.** vm-bhyve hands `bhyve_options` to bhyve, whose `-k FILE` reads
@@ -271,12 +271,12 @@ guard, `arm` and `stop` refuse, and `observe` denies `no_replacement`; with a gu
 enrolled it also demands `closed` itself. A change after a proof was given stays
 possible, so the runbook forbids the way back from then on.
 
-**A permit that stays** after SIGKILL of the guard, or a crash of f3 in that moment, opens
-the paths again for that guest, `vm restart` included. `arm` and `stop` then refuse,
-so no guest is stopped in vain, `observe` denies `no_replacement`, and the next guard
-removes the file before anything else.
+**A permit that stays** after SIGKILL of the guard opens the paths again for that guest, `vm restart` included. `arm` and `stop` then
+refuse, so no guest is stopped in vain, `observe` denies `no_replacement`, the broker calls no launch over [by a restart](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built),
+and the next guard removes the file before anything else. **No permit outlives a power cut:** `permits` has to be a tmpfs of its own, as bhyve takes any
+path, and the guard starts nothing without it. A boot empties it.
 
-**The order in `observe`:** permit and configuration first, then the processes, the
+**The order in `observe` and `inspect`:** permit and configuration first, then the processes, the
 contexts and `vm list`. With no permit and a closed file at the first look, no later
 start succeeds, and an earlier one names the guest in the process table. Read
 last, they would miss a start between the two looks whose permit is gone again. A
@@ -327,7 +327,7 @@ demands:
   0400 for `allowlist.bin` and `key/attest.ed25519`; one link each;
 - for store and copy each an own ZFS dataset mounted exactly there, outside the
   container of the running root dataset (`pool/ROOT`), with `sync=standard`,
-  `canmount=on` and `readonly=off`; and two different pools;
+  `canmount=on` and `readonly=off`; and two different pools; in the store a tmpfs of its own at `permits`;
 - a readable store and copy with the same valid allowlist; for each enrolled VM
   records that agree and an equal copy; no tombstone of another VM;
 - the installed helper, if there is one, is the one of the running `hfs-fence`.
@@ -536,7 +536,7 @@ proof is named for the evidence only; nobody has to have it. No time is in it.
   attestation with that guard;
 - the views agree, and the inventory looked at L or at a later launch (next paragraph).
 
-It asks no host and no Authorizer, stops nothing and does not know whether the attempt or its
+For a recorded stop it asks no host. It asks no Authorizer, stops nothing and does not know whether the attempt or its
 promise exists: it repeats them only. Whichever method of the broker meets an incident records it,
 once. `hfs-fence launch` records none. A tombstone write that a kill
 [interrupted](#external-tombstone-copy) before its copy blocks the guest like an incident until somebody finishes it, but is

@@ -85,10 +85,11 @@ type Guard struct {
 	Say         func(format string, args ...any)
 
 	// Tests only.
-	uid     int
-	exclude func(dir, copyDir string) (*filestore.Exclusion, error)
-	sleep   func(time.Duration)
-	kernel  func() (fencebroker.Kernel, error)
+	uid      int
+	exclude  func(dir, copyDir string) (*filestore.Exclusion, error)
+	sleep    func(time.Duration)
+	kernel   func() (fencebroker.Kernel, error)
+	volatile func(dir string) error
 }
 
 // Started is a launch whose bhyve is visible.
@@ -116,7 +117,7 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 		if g.Store != InstalledStore || g.Copy != InstalledCopy {
 			return out, fmt.Errorf("%w: %q and %q", ErrPlace, g.Store, g.Copy)
 		}
-		g.exclude, g.sleep, g.kernel = filestore.Exclude, time.Sleep, ReadKernel
+		g.exclude, g.sleep, g.kernel, g.volatile = filestore.Exclude, time.Sleep, ReadKernel, emptiedByBoot
 	}
 	lock, err := lockHelper(filepath.Join(g.Store, "lock"), g.uid, g.sleep)
 	if err != nil {
@@ -132,6 +133,9 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 	// The exclusion is held, so a permit that is here belongs to a dead guard.
 	if err := g.takePermit(name); err != nil {
 		return out, err
+	}
+	if err := g.volatile(g.permits()); err != nil {
+		return out, fmt.Errorf("%w: %s: %w", ErrPermit, name, err)
 	}
 	if out.Launch, err = g.permitted(held, name, id); err != nil {
 		return out, err

@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fencebroker"
 )
 
 // fenced is a guest whose launch was armed, stopped and proven gone.
@@ -26,7 +29,7 @@ func fenced(t *testing.T) (*host, Guest) {
 // plain command line, and for a guest with loader=bhyveload a vmm context exists
 // already: neither may count as visible.
 func TestABhyveThatMayNotHaveReadThePermitIsNotVisible(t *testing.T) {
-	const bhyve = " 5000 bhyve -s 0,hostbridge -s 4:0,virtio-blk,/zroot/bhyve/homelabfs-lab/hfs-test0/disk0.img -c 2 -m 2G -AHPw -k /var/db/homelabfs-fence/permit-hfs-test0 hfs-test0\n"
+	const bhyve = " 5000 bhyve -s 0,hostbridge -s 4:0,virtio-blk,/zroot/bhyve/homelabfs-lab/hfs-test0/disk0.img -c 2 -m 2G -AHPw -k /var/db/homelabfs-fence/permits/permit-hfs-test0 hfs-test0\n"
 	for name, row := range map[string]string{
 		"vm list says Stopped":    stoppedRow,
 		"vm list says Bootloader": "hfslab bhyveload 2 2G - No Bootloader (5000)",
@@ -107,7 +110,7 @@ func TestAForgottenPermitIsRefusedBeforeTheStop(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
 	g := h.enrol().Guests[0]
-	permit := filepath.Join(h.dir, "root/permit-hfs-test0")
+	permit := filepath.Join(h.dir, "root/permits/permit-hfs-test0")
 	left := map[string]func() error{
 		"file":      func() error { return os.WriteFile(permit, nil, 0) },
 		"link":      func() error { return os.Symlink("nowhere", permit) },
@@ -122,13 +125,13 @@ func TestAForgottenPermitIsRefusedBeforeTheStop(t *testing.T) {
 			if err := call(); err == nil || !strings.Contains(err.Error(), "a permit file of this guest exists") {
 				t.Errorf("%s, %s: %v", when, what, err)
 			}
-			h.remove("root/permit-hfs-test0")
+			h.remove("root/permits/permit-hfs-test0")
 		}
 	}
 	arm := func() error { return h.client.arm(t.Context(), rpc, g) }
 	stop := func() error { return h.client.stop(t.Context(), rpc, g, request, 1) }
 	refused("arm", arm)
-	h.put("root/permit-hfs-test1", "") // another guest's does not matter
+	h.put("root/permits/permit-hfs-test1", "") // another guest's does not matter
 	if err := arm(); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +155,7 @@ func TestAStartWithinTheObservationIsSeen(t *testing.T) {
 		open  func(*host)
 		close string
 	}{
-		"permit":        {func(h *host) { h.put("root/permit-hfs-test0", "") }, `rm -f "$FAKE/root/permit-hfs-test0"`},
+		"permit":        {func(h *host) { h.put("root/permits/permit-hfs-test0", "") }, `rm -f "$FAKE/root/permits/permit-hfs-test0"`},
 		"configuration": {func(h *host) { h.put("closed", h.get(conf)); h.put(conf, "uuid=\""+vmUUID+"\"\n") }, `cp "$FAKE/closed" "$FAKE/` + conf + `"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -187,7 +190,7 @@ fi
 func TestThePermitCountsInEveryForm(t *testing.T) {
 	t.Parallel()
 	h, g := fenced(t)
-	p := filepath.Join(h.dir, "root/permit-hfs-test0")
+	p := filepath.Join(h.dir, "root/permits/permit-hfs-test0")
 	if err := os.Mkdir(p, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -221,5 +224,99 @@ func TestALeftoverContextIsNoGuestAndNoProof(t *testing.T) {
 	h.remove("vmm/hfs-test0")
 	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || !o.positive() {
 		t.Errorf("after it is gone: %+v %v", o, err)
+	}
+}
+
+// Behind a power cut the enrolled launch is gone, and the broker asks how the guest stands: what lets anybody start it, and whether it is there.
+// The enrolment is of the boot before; the answer is of the present one.
+func TestHowAGuestStandsBehindAPowerCut(t *testing.T) {
+	h := newHost(t)
+	h.install(testGuard)
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	x, err := newExecutor(h.client, c, h.enrol())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := x.enrolment.Guests[0].codec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const conf = "lab/hfs-test0/hfs-test0.conf"
+	enrolled := h.get(conf)
+	dark := func() {
+		h.put("exit", "1")
+		h.put("boot", "fedcba9876543210")
+		h.put("vms/hfs-test0", stoppedRow)
+		h.put("processes", "")
+		h.put(conf, enrolled)
+		_ = os.RemoveAll(filepath.Join(h.dir, "vmm/hfs-test0"))
+		_ = os.RemoveAll(filepath.Join(h.dir, "root/permits/permit-hfs-test0"))
+	}
+	gone := fencebroker.Standing{NoPermit: true, Closed: true, NoProcess: true, NoContext: true}
+	copy(gone.HostBoot[:], "fedcba9876543210")
+	is := func(f func(*fencebroker.Standing)) fencebroker.Standing { s := gone; f(&s); return s }
+	for name, c := range map[string]struct {
+		do   func()
+		want fencebroker.Standing
+	}{
+		"nothing":  {func() {}, gone},
+		"a permit": {func() { h.put("root/permits/permit-hfs-test0", "") }, is(func(s *fencebroker.Standing) { s.NoPermit = false })},
+		"a dead link": {func() {
+			if err := os.Symlink("nowhere", filepath.Join(h.dir, "root/permits/permit-hfs-test0")); err != nil {
+				t.Fatal(err)
+			}
+		}, is(func(s *fencebroker.Standing) { s.NoPermit = false })},
+		"another one's permit": {func() { h.put("root/permits/permit-hfs-test1", "") }, gone},
+		"a guest by a permit":  {func() { h.put("processes", " 5000 bhyve: hfs-test0 (bhyve)\n") }, is(func(s *fencebroker.Standing) { s.NoProcess = false })},
+		"in the boot loader":   {func() { h.put("vms/hfs-test0", "hfslab bhyveload 2 2G - No Bootloader (5000)") }, is(func(s *fencebroker.Standing) { s.NoProcess = false })},
+		"a context":            {func() { h.put("vmm/hfs-test0", "") }, is(func(s *fencebroker.Standing) { s.NoContext = false })},
+	} {
+		dark()
+		c.do()
+		if s, err := x.Look(t.Context(), target, x.clock.Now().Add(rpc)); err != nil || s != c.want {
+			t.Errorf("%s: %+v, %v", name, s, err)
+		}
+	}
+	for name, do := range map[string]func(){
+		"opened again":   func() { h.put(conf, strings.Replace(enrolled, h.closing(), "", 1)) },
+		"no vm list":     func() { h.remove("vms/hfs-test0") },
+		"Rocky runs":     func() { h.put("vms/rocky", "default uefi 4 12G - No Running (99)") },
+		"another disk":   func() { h.put("lab/hfs-test0/disk2.img", "") },
+		"no processes":   func() { h.put("ps-fails", "") },
+		"another helper": func() { h.client.helper = HelperSHA256() },
+	} {
+		dark()
+		do()
+		if s, err := x.Look(t.Context(), target, x.clock.Now().Add(rpc)); err == nil || s != (fencebroker.Standing{}) {
+			t.Errorf("%s: %+v, %v", name, s, err)
+		}
+		h.put("vms/rocky", "default uefi 4 12G - No Stopped")
+	}
+	if _, err := x.Look(t.Context(), target, x.clock.Now()); err == nil {
+		t.Error("with no time left")
+	}
+	target.Name = "hfs-test1"
+	if _, err := x.Look(t.Context(), target, x.clock.Now().Add(rpc)); err == nil {
+		t.Error("a guest that is not enrolled")
+	}
+}
+
+// A guest that is open to everybody but has the enrolled bytes, as one that was enrolled open, or under a guard that is not the enrolled one.
+func TestAGuestWithoutItsGuardStandsOpen(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	h.install(testGuard)
+	e := h.enrol()
+	h.install(strings.Repeat("8", 64)) // another guard than the enrolled one
+	x, err := newExecutor(h.client, &clock{now: time.Unix(1_800_000_000, 0)}, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := e.Guests[0].codec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := x.Look(t.Context(), target, x.clock.Now().Add(rpc)); err != nil || s.Closed || !s.NoPermit {
+		t.Errorf("%+v, %v", s, err)
 	}
 }

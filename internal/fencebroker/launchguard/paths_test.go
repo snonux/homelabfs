@@ -44,8 +44,9 @@ var inventory = map[string]kind{
 	`internal/fencebroker/sshexec/launch.go: cmd := exec.Command(h.vm, "start", name)`: theGuard,
 	`tools/lab/vms.sh: if stopped rocky; then vm start rocky; fi`:                      otherVM,
 	// QEMU VMs n0, n1, n2 and r0 of tools/cloud/vm.sh, on the machine the script runs on: not vm-bhyve, not the lab.
-	`tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" 7>&- & pids+=($!); }`:                                          otherVM,
-	`tools/cloud/suite-vms.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:                                otherVM,
+	`tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" 7>&- & pids+=($!); }`:                                     otherVM,
+	`tools/cloud/suite-vms.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:                                   otherVM,
+	`tools/cloud/takeover.sh: MEM=1536 $VM start r0 7>&-`:                                                                                       otherVM,
 	`tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`:                                                                                    onlyText,
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
 	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,

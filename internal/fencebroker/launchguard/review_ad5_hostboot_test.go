@@ -1,12 +1,15 @@
 package launchguard
 
-// Review of host-boot-succession (docs/reviews/REVIEW-ad5-hostboot.md). A test with Shows in its name passes while its finding is there.
+// Review of host-boot-succession (docs/reviews/REVIEW-ad5-hostboot.md). Its findings 1 and 2 are cured, and the tests hold that.
 
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,8 +37,20 @@ func (l looked) Present(_ context.Context, a codec.Allowlist, _ codec.EnrolledTa
 	return out, "inventory", nil
 }
 
+// standing is the host of a broker that looks at the permit as the helper does. The guest is there or not, by its process.
+type standing struct {
+	brokerHost
+	w    *world
+	runs bool
+}
+
+func (h standing) Look(_ context.Context, t codec.EnrolledTarget, _ time.Time) (fencebroker.Standing, error) {
+	_, err := os.Lstat(h.w.guard().permitPath(t.Name))
+	return fencebroker.Standing{HostBoot: h.w.kernel.Boot, NoPermit: errors.Is(err, os.ErrNotExist), Closed: true, NoProcess: !h.runs, NoContext: !h.runs}, nil
+}
+
 // overAt asks a broker of boot n whether launch l is over, and lets the node check the answer.
-func (w *world) overAt(n byte, l codec.NodeLaunch) (codec.RecordedStop, error) {
+func (w *world) overAt(n byte, l codec.NodeLaunch, runs bool) (codec.RecordedStop, error) {
 	w.t.Helper()
 	s, err := filestore.OpenCopiedUnprivileged(w.store, w.copy)
 	if err != nil {
@@ -44,7 +59,7 @@ func (w *world) overAt(n byte, l codec.NodeLaunch) (codec.RecordedStop, error) {
 	defer func() { must(w.t, s.Close()) }()
 	views := []record.UUID{uid(0x75)}
 	k := boot(n)
-	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: brokerHost{}, Collateral: looked{launch: l, views: views},
+	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: standing{w: w, runs: runs}, Collateral: looked{launch: l, views: views},
 		Authorizer: brokerHost{}, Clock: &brokerClock{now: time.Unix(1_800_000_000, 0)}, Key: brokerKey, HostBoot: k.Boot, Boot: uid(0x83), Plans: []fencebroker.Plan{plan},
 		Kernel: func() (fencebroker.Kernel, error) { return k, nil }})
 	if err != nil {
@@ -58,12 +73,13 @@ func (w *world) overAt(n byte, l codec.NodeLaunch) (codec.RecordedStop, error) {
 	return codec.VerifyRecordedStop(codec.StopPins{Question: q, AllowlistSHA256: sha256.Sum256(w.allow), Allowlist: w.allow}, answer)
 }
 
-// Finding 1. The power fails between the permit and the moment in which the guard takes it away. The permit is synced, in the store, so it is
-// there in the next boot, and a plain "vm start" brings the guest up in it: no guard runs and no start is recorded. The broker signs that
-// the launch is over, although the store that it holds has the permit. arm, stop and observe refuse beside one.
-func TestReviewHostBootShowsAPermitThatOutlivesThePowerCut(t *testing.T) {
+// Finding 1. The power fails between the permit and the moment in which the guard takes it away. The boot empties the place of the permits. If
+// one is there all the same, as it was while they lay on the disk, the broker signs nothing: a plain "vm start" brings the guest up with no guard
+// and no record. Nor does it after that start, when somebody took the permit away behind the guest.
+func TestReviewHostBootAPermitThatOutlivesThePowerCut(t *testing.T) {
 	w := newWorld(t)
 	id := identity(1)
+	l := codec.NodeLaunch{Node: uid(0x20), Incarnation: id.Incarnation, Launch: id.Launch}
 	w.host.onStart = runtime.Goexit // the host is gone; the kernel lets go of the locks
 	done := make(chan struct{})
 	go func() {
@@ -72,29 +88,46 @@ func TestReviewHostBootShowsAPermitThatOutlivesThePowerCut(t *testing.T) {
 	}()
 	<-done
 	w.kernel = boot(3)
-	if _, err := os.Lstat(w.guard().permitPath("hfs-test0")); err != nil {
-		t.Fatal("no permit was left:", err)
+	w.wantPermit("hfs-test0", true, "after the cut, if nothing empties its place")
+	if s, err := w.overAt(3, l, false); !errors.Is(err, fencebroker.ErrStanding) || !strings.Contains(err.Error(), "permit") {
+		t.Fatalf("beside a permit: %+v, %v", s.Succession, err)
 	}
-	// Here somebody types "vm start hfs-test0": bhyve finds its permit.
-	s, err := w.overAt(3, codec.NodeLaunch{Node: uid(0x20), Incarnation: id.Incarnation, Launch: id.Launch})
-	if err != nil || s.Succession.Ran != boot(2).Boot || s.Succession.Now != boot(3).Boot {
-		t.Fatalf("finding 1 is cured, turn this round: %+v, %v", s.Succession, err)
+	must(t, os.Remove(w.guard().permitPath("hfs-test0"))) // the boot does this, and later a person or the next guard
+	if s, err := w.overAt(3, l, true); !errors.Is(err, fencebroker.ErrStanding) || !strings.Contains(err.Error(), "went round") {
+		t.Fatalf("while the guest runs: %+v, %v", s.Succession, err)
 	}
-	if _, err := os.Lstat(w.guard().permitPath("hfs-test0")); err != nil {
-		t.Fatal("the permit is gone behind the answer:", err)
+	if s, err := w.overAt(3, l, false); err != nil || s.Succession.Ran != boot(2).Boot || s.Succession.Now != boot(3).Boot {
+		t.Fatalf("with no permit and no guest: %+v, %v", s.Succession, err)
+	}
+}
+
+// The guard starts nothing where a permit would stay over a boot.
+func TestNoPermitWhereABootLeavesIt(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk = errors.New("a file system on the disk")
+	w.refused("on the disk", "hfs-test0", identity(1), ErrPermit)
+	w.onDisk = nil
+	must(t, os.Remove(w.guard().permits()))
+	w.refused("no place", "hfs-test0", identity(1), ErrPermit)
+	must(t, os.Mkdir(w.guard().permits(), 0o700))
+	if _, err := w.launch("hfs-test0", identity(1)); err != nil {
+		t.Error(err)
+	}
+	if got := w.guard().permitPath("hfs-test0"); filepath.Dir(got) != filepath.Join(w.store, "permits") {
+		t.Error(got)
 	}
 }
 
 // Finding 2. rc.d/hostid of FreeBSD makes kern.hostuuid from smbios.system.uuid, unless that is one of 13 patterns that it knows to be shared.
-// So for two boards that share another one the second UUID adds nothing: they are one machine here, without any cloned disk.
-func TestReviewHostBootShowsTwoBoardsWithOneFirmwareUUID(t *testing.T) {
+// So for two boards that share another one the second UUID adds nothing. The one that the installation draws tells them apart.
+func TestReviewHostBootTwoBoardsWithOneFirmwareUUID(t *testing.T) {
 	const shared = "7b1f3c52-0a0b-4c0d-8e0f-101112131415"
 	hostid := func(firmware string) string { return firmware } // hostid_hardware
-	a, err := kernelOf(shared, hostid(shared), []byte("0123456789abcdef"))
+	a, err := kernelOf(shared, hostid(shared), "9b2f6c1e-3d57-4a08-b1c4-7e60d2a95f13", []byte("0123456789abcdef"))
 	must(t, err)
-	b, err := kernelOf(shared, hostid(shared), []byte("fedcba9876543210"))
+	b, err := kernelOf(shared, hostid(shared), "2c8e5a70-6b1f-4d93-a2e7-51f0c94b7d68", []byte("fedcba9876543210"))
 	must(t, err)
-	if a.Host != b.Host || a.Boot == b.Boot {
-		t.Fatal("finding 2 is cured, turn this round")
+	if a.Host == b.Host {
+		t.Fatal("two boards are one machine")
 	}
 }

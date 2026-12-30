@@ -14,11 +14,11 @@ import (
 )
 
 // RecordedStop signs that the guest's launch in q ended and that its revocation still
-// stands (docs/spec/Fence-store.md, "Recorded stop"). It asks no host and does not know
+// stands (docs/spec/Fence-store.md, "Recorded stop"). For a recorded stop it asks no host. It does not know
 // whether the attempt or its promise exists. It reads the present inventory for the views, but
 // asks no Authorizer: nothing is stopped. It writes at most the record of an incident that
 // it met. An error is no statement about the launch. To a question with HostBoot it can also sign that the host started
-// again since the launch (endBy).
+// again since the launch (endBy), and then the host is asked last, after all that takes time.
 func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -34,7 +34,7 @@ func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte
 		return nil, fmt.Errorf("%w: VM %v has open operation %x", ErrConflict, vm, op.digest[:8])
 	}
 	s := codec.RecordedStop{Question: q, AllowlistSHA256: b.allowDigest}
-	looked, err := b.endBy(v, &s)
+	looked, err := b.endBy(ctx, v, &s)
 	if err != nil {
 		return nil, err
 	}

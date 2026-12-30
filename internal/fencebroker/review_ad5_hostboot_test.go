@@ -19,6 +19,7 @@ type reality struct {
 	rnd          *rand.Rand
 	boot, nonce  byte
 	runs         *codec.NodeLaunch
+	permit       bool             // a guard that died left it, and the boot did not empty its place
 	last         codec.NodeLaunch // the guest was in it last, and the inventory says so
 	kept         [2]fencebroker.Store
 	putBacks     int
@@ -34,7 +35,33 @@ func newReality(t *testing.T, seed uint64, putBacks int) *reality {
 	mixed.Launch = r.Fresh(3).Launch // shares an incarnation
 	r.pool = append(r.pool, mixed)
 	r.last = r.Old(0)
+	r.Stands(func(s fencebroker.Standing) (fencebroker.Standing, error) {
+		s.NoPermit = !r.permit
+		return s, nil
+	})
 	return r
+}
+
+// is lets the guest run in l, or not at all.
+func (r *reality) is(l *codec.NodeLaunch) {
+	if r.runs = l; l != nil {
+		r.last = *l
+	}
+	r.Runs(0, l != nil)
+}
+
+// past is "vm start" beside the guard. The guest is in the launch that the host gave it last, before the permit.
+func (r *reality) past() {
+	switch {
+	case !r.permit:
+	case r.runs == nil && r.rnd.IntN(3) > 0:
+		l := r.last
+		r.is(&l)
+		r.note("vm start past the guard")
+	default: // a person, or the next guard, which then finds a guest that runs
+		r.permit = false
+		r.note("the permit is taken away")
+	}
 }
 
 func (r *reality) note(format string, a ...any) { r.did = append(r.did, fmt.Sprintf(format, a...)) }
@@ -42,7 +69,7 @@ func (r *reality) note(format string, a ...any) { r.did = append(r.did, fmt.Spri
 func (r *reality) step() {
 	i := max(0, r.rnd.IntN(2*len(r.pool))-len(r.pool)) // mostly the first one: a lie needs the same launch twice
 	l := r.pool[i]
-	switch r.rnd.IntN(10) {
+	switch r.rnd.IntN(12) {
 	case 0, 1, 2:
 		if r.runs != nil { // the guard's look refuses
 			return
@@ -50,20 +77,23 @@ func (r *reality) step() {
 		if r.b.RecordStart(r.VM(0), l) != nil {
 			return
 		}
+		r.permit = false
 		if r.rnd.IntN(5) == 0 {
-			r.note("start %d fails behind its record", i)
+			r.permit, r.last = r.rnd.IntN(2) == 0, l
+			r.note("start %d fails behind its record, permit %v", i, r.permit)
 			return
 		}
-		r.runs, r.last = &l, l
-		r.note("start %d", i)
+		r.is(&l)
+		r.permit = r.rnd.IntN(8) == 0
+		r.note("start %d, permit %v", i, r.permit)
 	case 3:
 		r.boot++
-		r.runs = nil
+		r.is(nil)
 		r.boots(machine(1, r.boot))
 		r.note("restart")
 	case 4:
 		if r.runs != nil && r.rnd.IntN(2) == 0 {
-			r.runs = nil
+			r.is(nil)
 			r.note("ends unseen")
 		}
 	case 5:
@@ -73,9 +103,11 @@ func (r *reality) step() {
 		r.nonce++
 		r.Host(false, 0)
 		if completed(r.b.Submit(r.t.Context(), r.RequestOn(0, *r.runs, r.nonce))) == nil {
-			r.runs = nil
+			r.is(nil)
 			r.note("stop")
 		}
+	case 10, 11:
+		r.past()
 	case 6:
 		if r.Authorize(l) == nil {
 			r.note("grant %d", i)
@@ -132,9 +164,15 @@ func cloneStore(t *testing.T, s fencebroker.Store) fencebroker.Store {
 	return memStore(t, files)
 }
 
-func walks(t *testing.T, putBacks int) (signed, lied int, how []string) {
+// walks does 500 of them. A blind host says of every guest that it is not there and that nothing opens it.
+func walks(t *testing.T, putBacks int, blind bool) (signed, lied int, how []string) {
 	for seed := range uint64(500) {
 		r := newReality(t, seed, putBacks)
+		if blind {
+			r.Stands(func(s fencebroker.Standing) (fencebroker.Standing, error) {
+				return fencebroker.Standing{HostBoot: s.HostBoot, NoPermit: true, Closed: true, NoProcess: true, NoContext: true}, nil
+			})
+		}
 		for range 16 {
 			r.step()
 			r.asks()
@@ -147,22 +185,25 @@ func walks(t *testing.T, putBacks int) (signed, lied int, how []string) {
 	return signed, lied, how
 }
 
-// Whatever happens, and with one store that is put back, no launch is called over while it runs.
+// Whatever happens, also a start past the guard by a permit that was left, and with a store that is put back twice, no launch is called over
+// while it runs. The second one was a limit until the broker asked the host.
 func TestReviewHostBootNeverALaunchThatRuns(t *testing.T) {
 	t.Parallel()
-	signed, lied, how := walks(t, 1)
-	if signed < 500 || lied != 0 {
-		t.Fatalf("%d signed, %d of them false: %v", signed, lied, how)
+	for _, putBacks := range []int{1, 2} {
+		signed, lied, how := walks(t, putBacks, false)
+		if signed < 500 || lied != 0 {
+			t.Fatalf("%d put back: %d signed, %d of them false: %v", putBacks, signed, lied, how)
+		}
+		t.Log(putBacks, "put back:", signed, "signed, none false")
 	}
-	t.Log(signed, "signed, none false")
 }
 
-// The limit that the spec names: with two it can happen. It shows too that the walk can find a lie.
-func TestReviewHostBootShowsTwoStoresPutBack(t *testing.T) {
+// The word of the host is what holds it, and the walk can find a lie: without that word there are some, with no store put back at all.
+func TestReviewHostBootTheWalkFindsALie(t *testing.T) {
 	t.Parallel()
-	signed, lied, how := walks(t, 2)
+	signed, lied, how := walks(t, 0, true)
 	if lied == 0 {
-		t.Fatalf("%d signed, none false: the limit in the spec is gone, or the walk is blind", signed)
+		t.Fatalf("%d signed, none false: the walk is blind", signed)
 	}
 	t.Log(signed, "signed,", lied, "false:", how)
 }

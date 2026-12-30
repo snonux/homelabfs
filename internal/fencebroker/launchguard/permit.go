@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
 
 // permitPath is the empty file without which the bhyve of the guest does not
@@ -14,13 +16,30 @@ import (
 // permitted start until that start's bhyve is visible, so a "vm start" typed on
 // the host, a reboot from inside the guest and the start of the host itself all
 // end without a guest (docs/spec/Fence-store.md, "Closing the open paths").
-func (g Guard) permitPath(name string) string { return filepath.Join(g.Store, "permit-"+name) }
+//
+// Its directory is a file system in memory of its own. On the disk a permit would outlive a power cut, and in the next boot anybody could
+// start the guest with it, with no start recorded.
+func (g Guard) permitPath(name string) string { return filepath.Join(g.permits(), "permit-"+name) }
 
-// givePermit makes the permit durable or leaves none.
+func (g Guard) permits() string { return filepath.Join(g.Store, "permits") }
+
+// emptiedByBoot refuses a directory whose files are still there after the next boot.
+func emptiedByBoot(dir string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	if !inMemory(&st) {
+		return fmt.Errorf("%s is no file system in memory (tmpfs), so a permit there would outlive a power cut", dir)
+	}
+	return nil
+}
+
+// givePermit makes the permit or leaves none.
 func (g Guard) givePermit(name string) error {
 	f, err := os.OpenFile(g.permitPath(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400)
 	if err == nil {
-		err = errors.Join(f.Sync(), f.Close(), syncDir(g.Store))
+		err = errors.Join(f.Sync(), f.Close(), syncDir(g.permits()))
 		if err == nil {
 			return nil
 		}
@@ -30,12 +49,12 @@ func (g Guard) givePermit(name string) error {
 }
 
 // takePermit removes the permit, also one that a killed guard left. nil means
-// that it is durably gone.
+// that it is gone.
 func (g Guard) takePermit(name string) error {
 	if err := os.Remove(g.permitPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s: %w", ErrPermit, name, err)
 	}
-	if err := syncDir(g.Store); err != nil {
+	if err := syncDir(g.permits()); err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrPermit, name, err)
 	}
 	return nil

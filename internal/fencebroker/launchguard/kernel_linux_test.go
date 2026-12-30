@@ -24,3 +24,20 @@ func TestTheBootComesFromTheKernel(t *testing.T) {
 		t.Errorf("boot %v, want %v", k.Boot, u)
 	}
 }
+
+// The real check of the place of the permits: a file system in memory, and nothing else.
+func TestThePlaceOfThePermitsIsInMemory(t *testing.T) {
+	for dir, magic := range map[string]int64{"/dev/shm": unix.TMPFS_MAGIC, "/proc": unix.PROC_SUPER_MAGIC, "/": 0} {
+		var st unix.Statfs_t
+		if err := unix.Statfs(dir, &st); err != nil || magic != 0 && int64(st.Type) != magic {
+			t.Logf("%s is another thing here: %x %v", dir, st.Type, err)
+			continue
+		}
+		if err := emptiedByBoot(dir); (err == nil) != (int64(st.Type) == unix.TMPFS_MAGIC) {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	if err := emptiedByBoot("/nowhere/at/all"); err == nil {
+		t.Error("a place that is not there")
+	}
+}

@@ -40,3 +40,6 @@ func fromKernel(path string, magic int64) (string, error) {
 	n, err := f.Read(raw)
 	return strings.TrimSpace(string(raw[:n])), err
 }
+
+// inMemory: a boot empties this file system.
+func inMemory(st *unix.Statfs_t) bool { return int64(st.Type) == unix.TMPFS_MAGIC }

@@ -85,6 +85,7 @@ func (i install) check(ctx context.Context) (out []Finding) {
 		}
 	}
 	add("copy: on another pool than the store", otherPool(mounts[0], mounts[1]))
+	add("store: permits is emptied by a boot", i.permits())
 	add("store: directory key", i.stat(filepath.Join(i.dir, "key"), unix.S_IFDIR, 0o700))
 	add("store: key/attest.ed25519 (not opened)", i.stat(filepath.Join(i.dir, "key/attest.ed25519"), unix.S_IFREG, 0o400))
 	return append(out, i.records()...)
@@ -131,6 +132,19 @@ func (i install) dataset(dir string) (Mount, error) {
 		return m, fmt.Errorf("%w: inside the boot environments %s", ErrInstall, path.Dir(root.Dataset))
 	}
 	return m, nil
+}
+
+// permits demands a file system in memory where the launch guard puts its permits: on the disk one would outlive a power cut.
+func (i install) permits() error {
+	dir := filepath.Join(i.dir, "permits")
+	if err := i.stat(dir, unix.S_IFDIR, 0o700); err != nil {
+		return err
+	}
+	m, err := i.host.Mount(dir)
+	if err == nil && (m.Type != "tmpfs" || m.Point != dir) {
+		err = fmt.Errorf("%w: %s is part of %s (%s), want a tmpfs of its own", ErrInstall, dir, m.Point, m.Type)
+	}
+	return err
 }
 
 func (i install) properties(ctx context.Context, dataset string) error {

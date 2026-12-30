@@ -3,10 +3,18 @@
 Independent safety review of 2026-12-30 of `host-boot-succession`: commits 6ff1b4630, 22a519d59, 9ca7e07c6, 731b75589, 8bbcdc1d0, b26459c8a and
 37543745c, on `ad5-r2` at 3a7d94dac. Report and tests only. Spec: [the host boot route as built](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built).
 Tests: `review_ad5_hostboot_test.go` in `internal/fencebroker`, `internal/fencebroker/launchguard` and `internal/recovery/exclusion`. One with `Shows` in
-its name passes while its finding is there; the cure turns it round.
+its name passed while its finding was there; the cures below turned them round.
 
 **Verdict: PASS with conditions.** It may merge: no daemon, guard or host uses it, and no broker is given a `Kernel` outside tests. The text of finding 1
 is due before the merge. **Its cure is due before the guard or a broker with a `Kernel` runs on a real host:** until then the broker can sign that a guest is over that runs.
+
+## Cures
+
+2026-12-30, on `ad5-wire`; not reviewed yet.
+
+- **1:** both parts. The broker asks the host last, before it signs (`fencebroker.Looker`, `ErrStanding`); a host without that word gets no answer. The permits lie in a tmpfs, and the guard starts
+  nothing without one. The walk now has a permit that stays and a start past the guard: with the host's word no lie, with a host that says *all clear* it finds this one. The limit of two stores put back is gone with it.
+- **2:** the random ID, `/etc/homelabfs-fence-machine`. **3:** text in part 11; the refusal of `--cold` is open, with finding 7 of T15. **4:** text.
 
 ## Findings
 

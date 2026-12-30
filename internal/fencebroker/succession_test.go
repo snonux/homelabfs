@@ -198,6 +198,71 @@ func TestNoEndWithoutEachFact(t *testing.T) {
 	}
 }
 
+// The host is asked last before the answer is signed, and each word of it counts. A guest that is there is right only if the guard started one in this
+// boot. A permit or an open configuration is right never, also beside a guest that is.
+func TestTheHostHasToShowThatTheGuestIsGone(t *testing.T) {
+	t.Parallel()
+	errHost := errors.New("no way to the host")
+	type standing = fencebroker.Standing
+	word := func(f func(*standing)) func(standing) (standing, error) {
+		return func(s standing) (standing, error) { f(&s); return s, nil }
+	}
+	for name, c := range map[string]struct {
+		do     func(*rebooter)
+		always bool // also beside a start in this boot
+		says   string
+	}{
+		"nothing at all":       {func(r *rebooter) { r.Stands(word(func(s *standing) { *s = standing{} })) }, true, "boot"},
+		"another boot":         {func(r *rebooter) { r.Stands(word(func(s *standing) { s.HostBoot = machine(1, 1).Boot })) }, true, "is of boot"},
+		"a permit":             {func(r *rebooter) { r.Stands(word(func(s *standing) { s.NoPermit = false })) }, true, "permit"},
+		"an open guest":        {func(r *rebooter) { r.Stands(word(func(s *standing) { s.Closed = false })) }, true, "not closed"},
+		"a process":            {func(r *rebooter) { r.Stands(word(func(s *standing) { s.NoProcess = false })) }, false, "went round"},
+		"a vmm context":        {func(r *rebooter) { r.Stands(word(func(s *standing) { s.NoContext = false })) }, false, "went round"},
+		"a guest":              {func(r *rebooter) { r.Runs(0, true) }, false, "went round"},
+		"no answer":            {func(r *rebooter) { r.Stands(func(standing) (standing, error) { return standing{}, errHost }) }, true, errHost.Error()},
+		"a late answer":        {func(r *rebooter) { r.Slow(fencebroker.RPCBudget + 1) }, true, "after its time"},
+		"a clock set back":     {func(r *rebooter) { r.Slow(-1) }, true, "went back"},
+		"a host with no words": {func(r *rebooter) { r.Mute(); r.start(&lifeline{left: -1}) }, true, "cannot be asked"},
+	} {
+		r := newRebooter(t)
+		old, next := r.Old(0), r.Fresh(1)
+		r.starts(old)
+		r.boots(machine(1, 2))
+		c.do(r)
+		r.denies(name, old, old, fencebroker.ErrStanding, c.says)
+		r.starts(next)
+		if c.always {
+			r.denies(name+", beside a start", old, next, fencebroker.ErrStanding, c.says)
+			continue
+		}
+		r.proves(name+", beside a start", old, next, machine(1, 1), machine(1, 2))
+	}
+}
+
+// Another guest is no reason, and nobody asks a host for a recorded stop or for what is refused anyway.
+func TestTheHostIsAskedOnlyForARestart(t *testing.T) {
+	t.Parallel()
+	r := newRebooter(t)
+	old := r.Old(0)
+	r.starts(old)
+	r.denies("in its own boot", old, old, fencebroker.ErrNotFound, "present boot")
+	r.boots(machine(1, 2))
+	r.denies("an old look", old, r.Fresh(2), fencebroker.ErrCollateral, "started last")
+	if r.Looks() != 0 {
+		t.Fatal("asked", r.Looks())
+	}
+	r.Runs(1, true)
+	r.proves("beside another guest", old, old, machine(1, 1), machine(1, 2))
+	if r.Looks() != 1 {
+		t.Fatal("asked", r.Looks())
+	}
+	r.stop(old, 1)
+	r.Runs(0, true) // a recorded stop rests on what was seen at the stop
+	if s, err := r.ended(old, old); err != nil || s.Proof == (jr.Hash{}) || r.Looks() != 1 {
+		t.Errorf("%+v, %v, asked %d", s, err, r.Looks())
+	}
+}
+
 func (r *rebooter) put(err error) {
 	r.t.Helper()
 	if err != nil {

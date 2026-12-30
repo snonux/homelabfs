@@ -48,6 +48,8 @@ var (
 	// ErrHistory: the records do not hold what the asking node accepted before, or an end
 	// was seen only after a later launch had been granted. It is no incident by itself.
 	ErrHistory = errors.New("fencebroker: history does not support the answer")
+	// ErrStanding: the host does not show that a launch of an earlier boot is gone. A person has to look.
+	ErrStanding = errors.New("fencebroker: the host does not show that the guest is gone")
 	// ErrUnproven: a recovery launch would lose the missing proof about the launch before.
 	ErrUnproven = errors.New("fencebroker: the launch before is not proven to have ended")
 	// ErrNewer: a whole audit record of a kind that only a newer build knows. It may forbid
@@ -151,6 +153,24 @@ type Executor interface {
 	Stop(context.Context, Call) error
 	// Observe queries the launch supervisor under the inhibition lock.
 	Observe(context.Context, Call) (Observation, error)
+}
+
+// Standing is what the host shows of one guest now, whichever launch it is in and whoever started it. Each flag says that something
+// surely is not there, so a host that cannot tell leaves it unset, and the zero value refuses.
+type Standing struct {
+	HostBoot  record.UUID
+	NoPermit  bool // nothing lies where the launch guard puts its permit, not even a link
+	Closed    bool // the configuration is the enrolled one and lets nobody start the guest but the guard
+	NoProcess bool // no process of the host names it
+	NoContext bool // the kernel has no execution context of it
+}
+
+// Looker is an Executor whose host can also say how a guest stands when no launch of it is supervised, as after a restart of the host.
+// It looks at the permit and the configuration first and at the processes after them: in the other order a start between the two
+// looks would be in neither. An Executor that is no Looker proves no end by a restart of the host. It must return by
+// the deadline, as every method of Executor.
+type Looker interface {
+	Look(ctx context.Context, t codec.EnrolledTarget, deadline time.Time) (Standing, error)
 }
 
 // Found is what one look at the inventory showed.

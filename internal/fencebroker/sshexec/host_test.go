@@ -102,7 +102,7 @@ type host struct {
 func newHost(t *testing.T) *host {
 	t.Helper()
 	h := &host{t: t, dir: t.TempDir()}
-	for _, d := range []string{"bin", "vms", "vmm", "root/bin", "root/launch", "lab/hfs-test0", "zroot/bhyve"} {
+	for _, d := range []string{"bin", "vms", "vmm", "root/bin", "root/launch", "root/permits", "lab/hfs-test0", "zroot/bhyve"} {
 		if err := os.MkdirAll(filepath.Join(h.dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func newHost(t *testing.T) *host {
 
 // closing is what the operator adds to a guest's configuration.
 func (h *host) closing() string {
-	return "on_restart=\"shutdown\"\nbhyve_options=\"-k " + h.dir + "/root/permit-hfs-test0\"\n"
+	return "on_restart=\"shutdown\"\nbhyve_options=\"-k " + h.dir + "/root/permits/permit-hfs-test0\"\n"
 }
 
 // processes counts the host's processes that still run, by their environment.
