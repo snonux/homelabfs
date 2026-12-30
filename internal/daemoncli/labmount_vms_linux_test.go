@@ -129,9 +129,12 @@ func TestLabMountGoesOnThreeVMs(t *testing.T) {
 		}
 		t.Logf("%s", out)
 	}
-	saves(0, 60) // each turn is four changes or more
-	v.term(1)
-	saves(60, 100)
+	for n := 0; n < 100; n += 10 { // each turn is four changes or more
+		if n == 60 {
+			v.term(1)
+		}
+		saves(n, n+10) // one ssh command has a time limit
+	}
 	umount()
 	v.notOver(0)
 	v.notOver(2)
