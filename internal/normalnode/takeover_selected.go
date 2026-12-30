@@ -70,7 +70,7 @@ func (c *CatchUp) openedUnder(ctx context.Context, a record.NormalAuthority) (re
 		}
 		if last, err := s.src.LastFrame(ctx); err != nil {
 			return record.NormalRef{}, false, err
-		} else if last == nil { // its launch ended, or had no room, before the first frame
+		} else if last == nil { // its launch ended, or had no room, before the first frame; or a trim took all
 			continue
 		}
 		_, err := s.src.EachBackIn(ctx, 1, 1, func(_ []byte, at record.NormalRef) (bool, error) {
