@@ -125,6 +125,11 @@ type RecoverInput struct {
 	// from the first baseline and proves that the checkpoint is that history at
 	// its place, the end of any one predecessor (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
+	// CheckpointInside also takes a Checkpoint that A made while it went on: at any slot of its
+	// authority that was over, with its result, and not only at the last one. Every later slot
+	// is still read from the journals. False: such a checkpoint is refused, as a transfer
+	// needs it, whose successor begins at the checkpoint. It has no Start, and none is below it.
+	CheckpointInside bool
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
 	// Checkpoint. Full history is still required. Nil checks metadata only.
 	Archives map[record.ArtifactRef][]byte
@@ -356,8 +361,9 @@ type lineage struct {
 	certified    map[record.UUID]bool
 	selections   []selection.Selection
 	uncertified  *grant
-	journals     map[record.UUID][][]byte // each node's own frames of this authority's slots
-	endsAt       *uint64                  // the first Equivalent.EndsAt of the copies for this authority
+	journals     map[record.UUID][][]byte  // each node's own frames of this authority's slots
+	endsAt       *uint64                   // the first Equivalent.EndsAt of the copies for this authority
+	behind       map[record.NormalRef]bool // the grants above the cut, only in what upTo returns
 }
 
 // Recover resolves every slot of every authority from the origins' durable
@@ -414,7 +420,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		if in.Checkpoint != nil && in.Checkpoint.Manifest.Authority == c.hash {
-			if err := r.checkCheckpoint(in, c); err != nil {
+			check := func() error { return r.checkCheckpoint(in, c) }
+			if c.inside(in) {
+				check = func() error { return r.checkInside(in, chains, i) }
+			}
+			if err := check(); err != nil {
 				return nil, err
 			}
 			r.checkpointAt = first + i
@@ -449,11 +459,16 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	}
 	copies, places := c.keeps(in)
 	r.volatile, r.places = append(r.volatile, copies...), append(r.places, places...)
+	r.pass(c)
+	return nil
+}
+
+// pass goes on to the authority after c, whose cut r has folded.
+func (r *Recovered) pass(c *lineage) {
 	r.baseline = c.digest(r.baseline)
 	r.predecessors = append(r.predecessors, c.hash)
 	r.highest = append(r.highest, record.AuthoritySerial{Authority: c.hash, Serial: c.highest()})
 	r.alive = append(r.alive, c.traces())
-	return nil
 }
 
 func (c *lineage) cover(ref record.NormalRef) {

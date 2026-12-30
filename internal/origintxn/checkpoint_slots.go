@@ -99,6 +99,13 @@ func (c *lineage) checkpointSources(m record.ClosureCheckpoint) (sealedEnds, err
 		}
 	}
 	seen := map[record.OriginStream]record.SourceCut{}
+	sealed := ends
+	if c.behind != nil {
+		var err error
+		if ends, err = c.endsInside(m, sealed); err != nil {
+			return nil, err
+		}
+	}
 	for _, s := range m.Sources {
 		e := ends[s.Stream]
 		_, duplicate := seen[s.Stream]
@@ -110,7 +117,7 @@ func (c *lineage) checkpointSources(m record.ClosureCheckpoint) (sealedEnds, err
 			return nil, fmt.Errorf("%w: checkpoint source end differs from sealed frame", ErrContradiction)
 		}
 	}
-	for stream := range ends {
+	for stream := range sealed {
 		if _, ok := seen[stream]; !ok {
 			return nil, fmt.Errorf("%w: checkpoint omits a sealed stream", ErrContradiction)
 		}
