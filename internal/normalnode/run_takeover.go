@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Each node that may lead a recovery proves the checkpoints of the authority that runs for itself.
@@ -28,37 +29,43 @@ type takeovers interface {
 }
 
 // takenOver is the evidence that a recovery for a has kept already. Every later try for a, and B,
-// begins from that and not from what is read now: the copies of the first try are among the
+// begins from that, at the same start, and not from what is read now: the copies of the first try are among the
 // evidence by now, so it would be another set, and no second one may be kept.
-func (s *roleState) takenOver(ctx context.Context, a record.NormalAuthority, e runEvidence, baseline record.Hash) (in origintxn.RecoverInput, highest map[record.Hash]uint64, ok bool, err error) {
+func (s *roleState) takenOver(ctx context.Context, a record.NormalAuthority, e runEvidence, baseline record.Hash) (in origintxn.RecoverInput, begun []storage.Snapshot, highest map[record.Hash]uint64, ok bool, err error) {
 	if e.Takeovers == nil {
-		return in, nil, false, nil
+		return in, nil, nil, false, nil
 	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
-		return in, nil, false, err
+		return in, nil, nil, false, err
 	}
 	t, ok, err := e.Takeovers.Load(ctx, hash)
 	if err != nil || !ok {
-		return in, nil, false, differs(err)
+		return in, nil, nil, false, differs(err)
 	}
 	before, of, err := t.Lineage()
 	if err != nil {
-		return in, nil, false, err
+		return in, nil, nil, false, err
 	}
 	want, _, err := origintxn.Takeover{Predecessors: e.Predecessors, Successor: a}.Lineage()
 	if err != nil {
-		return in, nil, false, err
+		return in, nil, nil, false, err
 	}
 	if of != hash || !slices.Equal(before, want) || t.Start == (record.Hash{}) && t.Baseline != baseline {
-		return in, nil, false, fmt.Errorf("normalnode: the evidence that is kept of this takeover is of other authorities or of another first baseline: %w", fsapi.Stale)
+		return in, nil, nil, false, fmt.Errorf("normalnode: the evidence that is kept of this takeover is of other authorities or of another first baseline: %w", fsapi.Stale)
 	}
-	if in, err = t.Evidence(nil); err != nil { // no recovery here begins at a start yet
-		return in, nil, false, err
+	var start *origintxn.Start
+	if t.Start != (record.Hash{}) { // that one, though the nodes may have agreed on a later one since
+		if start, begun, err = e.beginAt(ctx, t.Start); err != nil {
+			return in, nil, nil, false, err
+		}
+	}
+	if in, err = t.Evidence(start); err != nil {
+		return in, nil, nil, false, err
 	}
 	in.OwnWrites, in.OthersWrites = s.cfg.runs.ownWrites, s.cfg.runs.othersWrites
 	highest, err = serialsOf(in)
-	return in, highest, err == nil, err
+	return in, begun, highest, err == nil, err
 }
 
 // serialsOf is what runInput finds as highest while it reads the disks.
@@ -78,6 +85,7 @@ func serialsOf(in origintxn.RecoverInput) (map[record.Hash]uint64, error) {
 			}
 		}
 	}
+	raiseTo(highest, in.Start)
 	for _, w := range in.Witnesses {
 		highest[w.Authority] = max(highest[w.Authority], w.Disk.Selected)
 	}

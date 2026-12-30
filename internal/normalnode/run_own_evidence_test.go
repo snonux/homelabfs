@@ -30,7 +30,7 @@ func (w *powerWorld) ownEvidence() origintxn.RecoverInput {
 	}
 	a.cfg.runs.ownWrites = true
 	defer func() { a.cfg.runs.ownWrites = false }()
-	in, _, _, err := a.runInput(w.t.Context(), a.cfg.Journals.(*SharedJournals).limits, w.authority, e, baseline)
+	in, _, _, err := a.runInput(w.t.Context(), a.cfg.Journals.(*SharedJournals).limits, w.authority, e, baseline, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}

@@ -136,6 +136,9 @@ func (e *checkpointEvidence) lastWhole(ctx context.Context, lowest uint64, ids [
 			b.damage = errors.Join(b.damage, fmt.Errorf("the one before it: %w", err))
 			break
 		}
+		if at.Manifest.Authority != e.current.Manifest.Authority {
+			break // its slots are others with the same numbers
+		}
 	}
 	return base{damage: b.damage}, ctx.Err()
 }
