@@ -132,9 +132,11 @@ type takeoverStart struct {
 	mu    sync.Mutex // guards held and known; never held over a read
 	held  Held
 	known record.Hash
-	about record.NormalAuthority   // the last one that this node tried to install
-	at    string                   // what installOrHold does now, for the end of the daemon
-	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
+
+	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
+	about   record.NormalAuthority                     // the last one that this node tried to install
+	at      string                                     // what installOrHold does now, for the end of the daemon
+	etcd    map[record.UUID]etcdSays                   // of the attempts that are shown (readAttempts)
 
 	started  time.Time
 	reader   *attemptWatch
@@ -152,6 +154,9 @@ type takeoverStart struct {
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
 	floor error     // what the last one left, nil if complete
+
+	root      sealRoot   // the control directory
+	reporting sync.Mutex // held by the one report that is being made (takeover_report.go)
 }
 
 // startTakeover opens the answer store. One that cannot be read refuses the start, as the
@@ -168,7 +173,7 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	n.services = append(n.services, root)
-	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(),
+	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(), root: root,
 		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd}
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
@@ -378,6 +383,11 @@ var errNoGrants = errors.New("this node has no client for etcd")
 // in this pass, which would wait as long for each volume.
 func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthority) error {
 	t := n.takeover
+	stream, err := n.streamPromises(ctx, authority)
+	if err != nil { // the floor stays incomplete: the control directory may have been put back
+		t.next = time.Now().Add(t.pause)
+		return fmt.Errorf("%w: %w", ErrPromiseStartup, err)
+	}
 	shut := n.promises.Shut(authority) != nil
 	raised, failed := map[fsapi.UUID]bool{}, map[fsapi.UUID]error{}
 	var sent time.Time // of the first read that failed
@@ -392,8 +402,8 @@ func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthori
 		if n.grants == nil {
 			read.err, grants = errNoGrants, nil
 		}
-		st, err := n.promises.TryStartup(ctx, l, nil, grants) // its error is the read's, or stays in the store
-		if errors.Is(err, promise.ErrWriting) {               // a step keeps its promise: the try ends as at the door
+		st, err := n.promises.TryStartup(ctx, l, stream, grants) // its error is the read's, or stays in the store
+		if errors.Is(err, promise.ErrWriting) {                  // a step keeps its promise: the try ends as at the door
 			t.next = time.Time{}
 			return fmt.Errorf("%w: %w", participant.ErrAsked, err)
 		}
@@ -435,7 +445,7 @@ func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthori
 	case floor == FloorRecoveryOnly:
 		t.next = time.Time{} // the floor is written: the next look compares with it
 	}
-	err := fmt.Errorf("%w: volume %v: %s", ErrPromiseStartup, volume, floor)
+	err = fmt.Errorf("%w: volume %v: %s", ErrPromiseStartup, volume, floor)
 	if cause != nil {
 		err = fmt.Errorf("%w: %w", err, cause)
 	}
