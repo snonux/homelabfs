@@ -24,11 +24,12 @@ import (
 //
 //	<authority file>.successor-<SHA-256 of the authority, 64 hex digits>
 //	<authority file>.successor-tmp-<16 hex digits>    a write that did not end
+//	<authority file>.activation                       what etcd activated (successor_activated.go)
 //
 // So an attempt that died between I3 and I4 is never in the way of the next one, nothing has
 // to be replaced, and the hash that etcd gives leads to one file, whatever lies beside it.
 //
-// A library only: no daemon calls it.
+// Only an ask of I3 stores one (takeover_install.go), and no daemon has a controller that sends it. No start chooses yet.
 const (
 	successorInfix     = ".successor-"
 	successorTempInfix = ".successor-tmp-"
@@ -43,6 +44,8 @@ var (
 	// ErrSuccessorFile refuses a stored successor that is damaged, not canonical, not
 	// private, no regular file, or not the authority of its name. It is kept as it is.
 	ErrSuccessorFile = errors.New("normalnode: the stored successor authority cannot be used")
+	// ErrInstalledFile: the installed authority file is gone or cannot be used. No start can choose a successor beside it.
+	ErrInstalledFile = errors.New("normalnode: the installed authority file cannot be used")
 	// ErrNotSuccessor refuses an authority that does not follow the installed one.
 	ErrNotSuccessor = errors.New("normalnode: the authority is no successor of the installed one at this node")
 	// ErrSuccessorRoom refuses one more successor beside maxSuccessorFiles others.
@@ -121,6 +124,27 @@ func (s *SuccessorFiles) Store(next record.NormalAuthority, predecessors []recor
 	return fmt.Errorf("%w: %s is gone after it was written", ErrSuccessorFile, s.path(hash))
 }
 
+// Stored says whether the authority of that hash is in its file, and whether a start could choose it: the installed one that it
+// follows is asked for too (finding F5 of the review of T12). If so all are synced, as by Store. It writes nothing.
+func (s *SuccessorFiles) Stored(hash record.Hash, predecessors ...record.Hash) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, oldHash, err := s.installed()
+	if err != nil {
+		return false, err
+	}
+	next, ok, err := s.load(hash)
+	if err != nil || !ok {
+		return false, err
+	}
+	if len(predecessors) == 0 {
+		err = s.follows(old, next)
+	} else {
+		err = s.descends(old, oldHash, next, predecessors)
+	}
+	return err == nil, err
+}
+
 // encodeSuccessor refuses what the loader would refuse for its size.
 func encodeSuccessor(a record.NormalAuthority) (record.Hash, []byte, error) {
 	raw, err := record.EncodeNormalAuthority(a)
@@ -144,8 +168,11 @@ func (s *SuccessorFiles) installed() (record.NormalAuthority, record.Hash, error
 	if err == nil && !ok {
 		err = fmt.Errorf("installed authority: %s: %w", s.name, os.ErrNotExist)
 	}
-	if err != nil {
+	if errors.Is(err, ErrSuccessorUnsynced) {
 		return a, record.Hash{}, err
+	}
+	if err != nil {
+		return a, record.Hash{}, fmt.Errorf("%w: %w", ErrInstalledFile, err)
 	}
 	hash, err := record.NormalAuthorityHash(a)
 	return a, hash, err
@@ -218,20 +245,7 @@ func (s *SuccessorFiles) synced(err error) error {
 // sweep removes the temporary files of writes that did not end. Nothing was ever answered
 // for them. The removal is synced before the next one is written, so there is never more
 // than one, whatever a power cut brings back.
-func (s *SuccessorFiles) sweep() error {
-	dir, removed := filepath.Dir(s.name), false
-	err := s.each(successorTempInfix, 16, func(e os.DirEntry) error {
-		if !e.Type().IsRegular() {
-			return nil // not of this code
-		}
-		removed = true
-		return os.Remove(filepath.Join(dir, e.Name()))
-	})
-	if err != nil || !removed {
-		return err
-	}
-	return s.syncNames(dir)
-}
+func (s *SuccessorFiles) sweep() error { return s.sweepOf(successorTempInfix) }
 
 // Room says whether one more successor could be stored now. A takeover asks it before it reserves
 // anything: at I3, where the file is written, every right is closed already. It reads the directory only.

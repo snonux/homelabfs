@@ -40,7 +40,7 @@ func twoVolumes(t *testing.T, g promise.GrantReader) *heldNode {
 	h.cfg.Replication.Promises.Grants = g
 	second := h.auth.Volumes[0]
 	second.Volume, second.Generation, second.Configuration = id(23), id(24), id(25)
-	h.auth.Volumes = append(h.auth.Volumes, second)
+	h.change(func(a *record.NormalAuthority) { a.Volumes = append(h.auth.Volumes, second) })
 	raw, err := record.EncodeNormalAuthority(h.auth)
 	if err != nil {
 		t.Fatal(err)

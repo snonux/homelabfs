@@ -134,7 +134,7 @@ type Response struct {
 	ReplicaResync *ReplicaResync `json:"replica_resync,omitempty"`
 	// TakeoverPlan is the reply of a served takeover-plan (ad5, T3).
 	TakeoverPlan *TakeoverPlan `json:"takeover_plan,omitempty"`
-	// TakeoverCommand is the reply of a served takeover-start, takeover-end or etcd-accept (ad5).
+	// TakeoverCommand is the reply of a served takeover-start, takeover-end, etcd-accept or takeover-floors (ad5).
 	TakeoverCommand *TakeoverReply `json:"takeover_command,omitempty"`
 	metrics         []byte         // a served metrics read (metrics.go), sent as it is
 }
@@ -157,7 +157,7 @@ type Event struct {
 	Snapshot *SnapshotAudit `json:"snapshot,omitempty"`
 	// CSIRefused is present only for a served csi-refused-end (fc5).
 	CSIRefused *CSIRefusedAudit `json:"csi_refused,omitempty"`
-	// Takeover is present only for a served takeover-start, takeover-end or etcd-accept (ad5).
+	// Takeover is present only for a served takeover-start, takeover-end, etcd-accept or takeover-floors (ad5).
 	Takeover *TakeoverAudit `json:"takeover,omitempty"`
 	// ReplicaResync is present only for a served replica-resync (hb5).
 	ReplicaResync *ReplicaResyncAudit `json:"replica_resync,omitempty"`
@@ -224,7 +224,7 @@ type Config struct {
 	// Recovery, nil by default, opens the entrance of the recovery administrator (o15,
 	// entrance.go).
 	Recovery *RecoveryEntrance
-	// TakeoverCommand, nil by default, serves takeover-start, takeover-end and etcd-accept (ad5,
+	// TakeoverCommand, nil by default, serves takeover-start, takeover-end, etcd-accept and takeover-floors (ad5,
 	// takeover_command.go); nil keeps the admin1.0 denial.
 	TakeoverCommand TakeoverHook
 }

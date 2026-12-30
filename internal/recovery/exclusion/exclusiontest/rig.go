@@ -176,7 +176,7 @@ func (r *Rig) clone(s *fencebroker.MemStore) *fencebroker.MemStore {
 func (r *Rig) Fence(node record.UUID, predecessor record.Authority) {
 	r.T.Helper()
 	recovery := ID(5, byte(len(r.plans)+1))
-	run, err := r.Run(r.T.Context(), recovery)
+	run, err := r.Run(r.T.Context(), recovery, codec.Target{})
 	if err != nil {
 		r.T.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func artifact(n int) record.Artifact {
 var PlanDigest = record.Hash{0x99}
 
 // Run implements exclusion.Orders: each attempt has a run of its own, and the broker process is started with its plan.
-func (r *Rig) Run(_ context.Context, attempt record.UUID) (record.UUID, error) {
+func (r *Rig) Run(_ context.Context, attempt record.UUID, _ codec.Target) (record.UUID, error) {
 	run := attempt
 	run[1] = 0xee
 	if !slices.ContainsFunc(r.plans, func(p fencebroker.Plan) bool { return p.Run == run }) {

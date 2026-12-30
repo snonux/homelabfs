@@ -18,7 +18,7 @@ import (
 // its last seal is missing. The beginning of the seal is moved unchanged to CutEnd.Path.
 // Anything else is refused with the error of the plain open, and nothing is changed.
 func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed Confirmed, refused error) (*OriginSource, *CutEnd, error) {
-	end, name, err := findCutSeal(ctx, backend, stream, limits, confirmed)
+	end, name, err := findCutSeal(ctx, backend, stream, limits, confirmed, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w; its last %w", refused, err)
 	}
@@ -39,11 +39,12 @@ func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStrea
 // last seal is missing, and returns that end and the seal's file name. No end and no error
 // says that the last seal, if there is one, is not short. An error says why a short one is
 // not surely cut off.
-func findCutSeal(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed Confirmed) (*CutEnd, string, error) {
+func findCutSeal(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed Confirmed, progress *originProgress) (*CutEnd, string, error) {
 	s, err := newOriginSource(backend, stream, limits)
 	if err != nil {
 		return nil, "", nil
 	}
+	s.progress = progress
 	layout, err := s.discover(ctx)
 	if err != nil || len(layout.seals) == 0 {
 		return nil, "", nil

@@ -63,7 +63,7 @@ func (h *history) cutOf(reports []Report) selection.Decision {
 	for n := nB; n <= nC; n++ {
 		a.Excluded = append(a.Excluded, record.Launch{Node: launchOf(n).Node, Incarnation: uid(0x05)})
 	}
-	d, err := Decide(a, reports)
+	d, err := decides(h.t, a, reports)
 	if err != nil {
 		h.t.Fatal(err)
 	}

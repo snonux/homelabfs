@@ -102,6 +102,7 @@ type proof struct {
 	e        *etcdMembers
 	ctl      *coord.Client // with the rights of a controller, at etcd itself
 	revision int64
+	granted  int64 // the revision at which etcd has the grant and the activation of the first authority, zero without them
 	hash     record.Hash
 
 	lives   [3][]record.Launch // of each node, the last one runs or ran last
@@ -311,7 +312,7 @@ func (l *lead) reserves(attempt byte, instead ...record.UUID) error {
 		return err
 	}
 	r, err := l.p.ctl.Reserve(l.t.Context(), coord.ReserveRequest{Attempt: uuidN(attempt), Controller: coord.Launch{Node: l.me.Node, Incarnation: l.me.Incarnation},
-		Trigger: coord.TriggerSequencer, Members: []coord.MemberRevision{{Volume: uuidN(7)}}, Predecessors: []string{hexHash(l.hash)}, Supersedes: instead, PolicyRevision: l.p.revision})
+		Trigger: coord.TriggerSequencer, Members: []coord.MemberRevision{{Volume: uuidN(7), Revision: l.p.granted}}, Predecessors: []string{hexHash(l.hash)}, Supersedes: instead, PolicyRevision: l.p.revision})
 	if err != nil {
 		return err
 	}

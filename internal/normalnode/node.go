@@ -113,6 +113,7 @@ type Node struct {
 	client      *Client                // ReplicationConfig.Client (9d5), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
 	takeover    *takeoverStart         // ReplicationConfig.Takeover (T6), or nil
+	registry    *cluster.Registry      // of the start
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
@@ -172,7 +173,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{lifetime: lifetime, askTime: cfg.Transport.Timeout * 2 / 3}
+	n := &Node{lifetime: lifetime, registry: registry, askTime: cfg.Transport.Timeout * 2 / 3}
 	if cfg.Launched != nil {
 		if err := cfg.Launched(ctx, lifetime.Identity()); err != nil {
 			return nil, errors.Join(err, n.Close())

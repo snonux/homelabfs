@@ -99,7 +99,7 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 // the node; ErrPlanHangs is another look that still runs.
 func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
-	out := takeover.Facts{By: f.self, Registry: f.registry}
+	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.AsksLast}
 	if g := n.EtcdGate(); g != nil {
 		out.Gate, out.Etcd = true, g.saw.Load()
 	}
@@ -112,6 +112,7 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 		if err := context.Cause(ctx); err != nil {
 			return takeover.Facts{}, err
 		}
+		out.Activated = f.disk.activated
 		out.Room = f.disk.hangs == nil && f.disk.room == nil
 		if f.disk.hangs == nil && f.disk.all() {
 			out.Members = transition.Discover(f.disk.discovery(f.authority)).Members
@@ -125,6 +126,9 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	shut := n.factsShut(f)
 	out.Answered = n.factsAnswered(&l)
 	n.factsOfNode(&l, f, shut.unless(out.Answered))
+	if err := n.cannotServe(); err != nil {
+		l.add(takeover.BlockCannotServe, "", "%v", err)
+	}
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}
@@ -142,23 +146,49 @@ func busyLook(err error) error {
 // factsDisk is planDisk and the room for a successor, in the time that ctx has left: the answer has to leave
 // before its end.
 func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	left := planReads + planGrace
-	if end, ok := ctx.Deadline(); ok {
-		left = time.Until(end)
-	}
-	grace := min(cmp.Or(n.takeover.looks.grace, planGrace), left/4)
-	ctx, stop := context.WithTimeout(ctx, left-grace-left/20)
+	ctx, stop, grace := n.lookTime(ctx)
 	defer stop()
 	return n.diskInTime(ctx, stop, grace, hash, func() planDisk {
 		room := n.takeover.noSuccessor
 		if room == nil {
 			room = n.takeover.successors.Room()
 		}
-		d := n.planDisk(ctx, a, hash)
-		d.room = room
+		kept, keptErr := n.keptActivation()
+		d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
+		d.room, d.activated, d.activatedErr = room, kept, keptErr
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
+		if x := n.takeover.fence; x != nil {
+			d.joinsOf = a.Sequencer.Node
+			d.joinsClosed = n.closedToJoins(hash, d.joinsOf)
+			d.joined, _ = x.joins.Joins(ctx, hash) // C3 reads them itself, and has the error
+		}
 		return d
 	})
+}
+
+// lookTime is what a look has of the time that ctx has left, and what it gets behind that.
+func (n *Node) lookTime(ctx context.Context) (_ context.Context, stop context.CancelFunc, grace time.Duration) {
+	left := planReads + planGrace
+	if end, ok := ctx.Deadline(); ok {
+		left = time.Until(end)
+	}
+	grace = min(cmp.Or(n.takeover.looks.grace, planGrace), left/4)
+	ctx, stop = context.WithTimeout(ctx, left-grace-left/20)
+	return ctx, stop, grace
+}
+
+const needsKept = "a person: compare what the other node keeps, the attempt logs and etcd. Never remove that file to go on: it is what tells an old copy of etcd from the present one"
+
+// keptActivation is what this node keeps, nil for none.
+func (n *Node) keptActivation() (*record.SeenActivation, error) {
+	if n.takeover.successors == nil {
+		return nil, nil // and there is no room either, which is a block
+	}
+	x, ok, err := n.takeover.successors.KeptActivation()
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &x, nil
 }
 
 // floorShut is what the promise store alone says against the authority: nil, or why it is closed for good.
@@ -279,6 +309,9 @@ func (f planFacts) factsOfDisk(l *planLines) {
 	if err := f.disk.room; err != nil {
 		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
 	}
+	if err := f.disk.activatedErr; err != nil {
+		l.add(takeover.BlockKeptUnread, needsKept, "the activation that this node keeps cannot be used, and it can say that there is a successor: %v", err)
+	}
 	damage, asks := new(transition.DamagedLog), new(participant.Damaged)
 	switch err := f.disk.launchesErr; {
 	case errors.As(err, &damage): // the reason begins with what a person has to move, as it is cut for a message
@@ -303,7 +336,7 @@ func (n *Node) factsLaunches(f planFacts) []record.Launch {
 		}
 	}
 	for node, l := range f.peers {
-		if slices.Contains(f.authority.Admitted, node) {
+		if slices.Contains(f.authority.Admitted, node) && n.takeover.fence.mayTell(l, f.disk) {
 			out = append(out, l)
 		}
 	}

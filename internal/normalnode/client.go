@@ -330,7 +330,7 @@ func (c *Client) Root() (fsapi.ObjectID, error) {
 	if err != nil {
 		return fsapi.ObjectID{}, fmt.Errorf("%w: %w", fsapi.Unavailable, err)
 	}
-	return fsapi.ObjectID{Home: a.Volumes[0].Volume, Allocation: authorityID(hash, "ROOT")}, nil
+	return c.repl.roles.rootOf(a, hash), nil
 }
 
 // authorityID is an ID that every node derives from the installed authority.
@@ -366,6 +366,11 @@ func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 }
 
 func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command, id record.RequestID) error {
+	return c.admit(ctx, r, command, clientJob{id: id})
+}
+
+// admit queues job for r and command, or begins the read that command is.
+func (c *Client) admit(ctx context.Context, r *fsapi.Request, command fsapi.Command, job clientJob) error {
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err
 	}
@@ -373,18 +378,20 @@ func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 	if err != nil {
 		return err
 	}
-	if id.Valid() && (read || command.Operation == fsapi.Sync || finds(command.Operation)) {
+	if job.id.Valid() && (read || command.Operation == fsapi.Sync || finds(command.Operation)) {
 		return fsapi.Unsupported
 	}
 	call := clientCall{r, command.Clone()}
+	job.clientCall = call
 	c.mu.Lock() // orders the call before Close
 	defer c.mu.Unlock()
 	if c.closed {
 		return fsapi.Unavailable
 	}
 	if !read {
+		job.until = time.Now().Add(c.gateWait)
 		select {
-		case c.queue <- clientJob{call, id, time.Now().Add(c.gateWait)}:
+		case c.queue <- job:
 			return nil
 		default:
 			full := fsapi.Busy

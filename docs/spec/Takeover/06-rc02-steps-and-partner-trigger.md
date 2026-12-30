@@ -50,10 +50,10 @@ follow a broker's `UNKNOWN` with a new request ([rule](08-rc01-close-and-notes.m
 | `S3` | 51 | `survey.exclusion` | | None beyond `C3`: collect the positive close of every old access and choice domain. | For every old launch [one of the two](08-rc01-close-and-notes.md#t2-close-per-launch): its own recorded `CLOSED(P)` answers (6), or an exclusion or fence attestation (3, 4). A fence never stands in for a report. |
 | `S4` | 52 | `survey.equivalents` | | None: build a `ReportEquivalent` for each missing report under the rules above. | Verified equivalents (1); otherwise `WAITING(report:<launch>)`. |
 | `S5` | 53 | `survey.close` | | None. | Every predecessor S member and used ledger has a report or equivalent. |
-| `L1` | 65 | `select.frontier` | | None: verify the complete issued-grant frontier. | Frontier digest; unknown frontier is `WAITING(frontier)`. |
+| `L1` | 65 | `select.frontier` | | [Both nodes of the pair](19-the-successor.md#the-choice-at-both-nodes) in one round with `L2`: verify the complete issued-grant frontier. | Frontier digest; unknown frontier is `NEEDS_OPERATOR(frontier)`, as only a new survey can have more. |
 | `L2` | 66 | `select.resolve` | | None: resolve every slot (RC11). | Digest of the ordered cut with source coverage; a contradiction is `QUARANTINED`. |
 | `M1` | 81 | `materialize.pair` | | None: confirm the pair recorded at `D1`, [never choose another](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b); a read-only status query of each. | Both actual incarnations, the same as at `D1`, RecoveryReady (6). |
-| `M2` | 82 | `materialize.write-a` | P | Prospective A (one instance): write the complete selected graph, payload bases, closed-frontier evidence, claims/results and retention obligations, then the `NormalRecovery` (kind 10), durably. | A's durable receipt of the exact refs from its actual incarnation (1, 6); never an applied maximum. |
+| `M2` | 82 | `materialize.write-a` | P | Prospective A (one instance): with every frame there since `S2`, write [the `NormalRecovery`](19-the-successor.md#the-choice-at-both-nodes) (kind 10), durably. | A's durable receipt of the exact refs from its actual incarnation (1, 6); never an applied maximum. |
 | `M3` | 83 | `materialize.write-b` | P | Prospective B (one instance): the same. | B's durable receipt (1, 6). |
 | `M4` | 84 | `materialize.verify` | P | A and B: verify replayability and build the logical view behind gates. | Matching view digests from A and B (6). |
 | `I6` | 102 | `install.quiesce` | P | `PARTNER`, `PLACEMENT` and `ADMIT` only, instance A: stop grants of all origins ([RC02b](#partner-trigger-step-scoping-rc02b)). | A's acknowledgement with its issued frontier and head slot (6). |
@@ -65,7 +65,7 @@ follow a broker's `UNKNOWN` with a new request ([rule](08-rc01-close-and-notes.m
 | `P2` | 108 | `placement.readiness` | P | `PLACEMENT` move only, instance D: append the kind-29 readiness record through b. | The verified kind-29 ref (1) whose `Through` is V's cut at b. |
 | `I1` | 97 | `install.authority` | | None: build the successor `NormalAuthority` with the epochs and terms reserved in `D2`, which exceed every validated promise. | The authority object (2). |
 | `I2` | 98 | `install.manifest` | P | A and B: append the transition manifest (kind 18). | Durable manifest refs at A and B (1). |
-| `I3` | 99 | `install.participants` | P | Each node in the new S: install the authority object, [stored beside the old one](#the-successor-authority-on-a-nodes-disk-t18) first, matching promise and expected incarnations (`authz.ExpectIncarnation`). | Installation acknowledgement (6). |
+| `I3` | 99 | `install.participants` | P | A and B, [not the node of the lost A](19-the-successor.md#the-authority-its-manifest-and-the-activation): store the authority object [beside the old one](#the-successor-authority-on-a-nodes-disk-t18), under the promise. It is installed only once `I4` was read. | Installation acknowledgement (6). |
 | `I4` | 100 | `install.activate` | | Activation transaction in etcd: successor grants and `activations/<volume>` for every member. | Linearizable read (5). |
 | `I5` | 101 | `install.barriers` | P | Each node hosting a new frontend domain: re-verify old-domain exclusion and guard continuity, then register the fresh frontend generation and cache barriers. | Re-check of [what closed each old launch](08-rc01-close-and-notes.md#t2-close-per-launch): its attestation (3, 4) with the broker's [recorded stop, asked anew](08-rc01-close-and-notes.md#t2-guard-continuity), or its recorded answers (6); and barrier acknowledgements (6). |
 | `V1` | 113 | `serve.open` | P | A and B: open observations and grants for the manifest. | A reports `SERVING` for the exact manifest ref (6). Then FINISHED. |
@@ -105,7 +105,7 @@ action. A hold never skips a step and no wait deadline completes one.
 ### The successor authority on a node's disk (T18)
 
 **Built as a library** on 2026-12-27 (`ad5` T18; `SuccessorFiles` in
-`internal/normalnode`). No daemon calls it: `I3` gets it with T12.
+`internal/normalnode`). `I3` stores by it (T12, 2026-12-30); no start chooses by it yet.
 
 **Storing.** `I3` answers only after the successor is on the node's disk. It gets a file of
 its own beside the installed authority file, `<file>.successor-<SHA-256 of the
@@ -126,6 +126,7 @@ A name that leaves no room for the successors' (75 bytes more) is refused before
   predecessors of which this disk has none. A predecessor is the installed authority or a
   stored successor, which must be followed too. *Open:* no spec says whether a takeover raises the
   manifest version, so an equal one is accepted.
+- **Beside them** lies `<file>.activation`, [what this node saw activated](19-the-successor.md#the-kept-activation). A start whose etcd has neither that nor one behind it chooses nothing (`ErrActivationLost`). `authority-replace` refuses while that file or a successor of the installed authority is there.
 - **Leftovers.** At most one temporary file is left by a write that was cut; the next one removes it.
 
 **Choosing at a start** depends on the installed file, the stored ones and etcd's activation, read
@@ -161,7 +162,7 @@ Repeating `I3` does not help, as nothing is replaced.
 
 **Open:** who removes stored successors, and who puts the chosen one in the place of the installed
 file. Until then the installed file stays the first authority, and each start chooses again. What must be built
-before anything calls this: [the conditions of T9 and T12](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18).
+before a start calls this: [the conditions of T9 and T12](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18).
 
 ### Partner-trigger step scoping (RC02b)
 

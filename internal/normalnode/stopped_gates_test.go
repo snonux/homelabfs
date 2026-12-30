@@ -118,7 +118,7 @@ func TestAnsweredGateHoldsARestartedNode(t *testing.T) {
 	h.without(participant.ErrGatesStopped)
 
 	h.cfg.Replication.Promises = promises
-	h.auth.Closure = id(112) // a successor over the same volume, as far as this look goes
+	h.change(func(a *record.NormalAuthority) { a.Closure = id(112) }) // a successor over the same volume, as far as this look goes
 	raw, err := record.EncodeNormalAuthority(h.auth)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestUnreadableAnswerHoldsARestartedNode(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := afterAnswer(t, participant.StepGate)
 			spoil(t, h.answerFile("s00019.hfsntpa"))
-			h.auth.Closure = id(112) // also one that the answer did not name
+			h.change(func(a *record.NormalAuthority) { a.Closure = id(112) }) // also one that the answer did not name
 			raw, err := record.EncodeNormalAuthority(h.auth)
 			if err != nil {
 				t.Fatal(err)

@@ -21,7 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-const atS5 = "WAITING(selection-not-built)"
+const atI4 = "WAITING(serve-not-built)"
 
 // paper is what a node has for a survey: the frames of each journal from the first one on.
 type paper struct {
@@ -34,9 +34,12 @@ type paper struct {
 	frames map[record.OriginStream][][]byte
 	cuts   []record.SourceCut // of its checkpoint
 	writes int
+	atS5   record.ReportSaid
+	stores map[record.Hash]record.NormalAuthority // beside the authority that it runs under
+	serves *record.Hash                           // the successor that it serves
 }
 
-// desk is a world whose controllers go to S5.
+// desk is a world whose controllers go to I4.
 type desk struct {
 	*world
 	b      *broker
@@ -48,6 +51,14 @@ type desk struct {
 	proves bool
 	most   uint64              // what a report reads
 	said   []record.ReportSaid // to the nodes at S5
+	// chose are the choices that the nodes got, and choice what a node makes of one instead. Nil changes nothing.
+	chose  []record.ReportChoice
+	choice func(at *paper, what uint8, says *record.ReportChosen)
+	// install is what a node makes of what it says to I2 and I3. Nil changes nothing.
+	install func(at *paper, what uint8, says *record.ReportInstalled)
+	serve   bool     // the nodes can serve a successor
+	order   []string // what they kept and served, each once
+	active  func(at *paper, what uint8, q *record.ReportActive, says *record.ReportServing) error
 }
 
 func streamOf(l record.Launch) record.OriginStream { return frame(l, 1, 1).Stream }
@@ -183,6 +194,15 @@ func (p *paper) does(d *desk, q record.ReportAsk) ([]byte, error) {
 	if q.What == record.ReportSurvey {
 		return p.surveys(d, q)
 	}
+	if q.What >= record.ReportActivated {
+		return p.activates(d, q)
+	}
+	if q.What >= record.ReportManifest {
+		return p.installs(d, q)
+	}
+	if q.What >= record.ReportSelect {
+		return p.chooses(d, q)
+	}
 	frames, err := framesOf(q.Bytes)
 	for _, f := range frames {
 		have := p.frames[*q.Stream]
@@ -248,29 +268,34 @@ func (p *paper) surveys(d *desk, q record.ReportAsk) ([]byte, error) {
 		return nil, err
 	}
 	d.said = append(d.said, said)
+	digest, err := p.surveyed(q.Attempt, said)
+	p.atS5 = said
+	return digest[:], err
+}
+
+func (p *paper) surveyed(attempt record.UUID, said record.ReportSaid) (none record.Hash, err error) {
 	var all []string
 	for s, frames := range p.frames {
 		if s.Origin == p.self.Node {
-			through, _ := p.sealed[q.Attempt].Through(s)
+			through, _ := p.sealed[attempt].Through(s)
 			frames = frames[:through]
 		}
 		if len(frames) > 0 {
 			all = append(all, fmt.Sprintf("%x %x", s, sha256.Sum256(framed(frames))))
 		}
 	}
-	kept := slices.Collect(maps.Keys(p.keeps[q.Attempt]))
+	kept := slices.Collect(maps.Keys(p.keeps[attempt]))
 	if len(kept) != 1 {
-		return nil, errors.New("no report of the other node")
+		return none, errors.New("no report of the other node")
 	}
-	for _, reported := range []record.Hash{kept[0], sha256.Sum256(framed(p.sealed[q.Attempt].Frames))} {
+	for _, reported := range []record.Hash{kept[0], sha256.Sum256(framed(p.sealed[attempt].Frames))} {
 		all = append(all, fmt.Sprintf("%x", reported))
 	}
 	for _, c := range append(slices.Clone(p.cuts), said.Checkpoint...) {
 		all = append(all, fmt.Sprintf("%x %d", c.Stream, c.Through))
 	}
 	slices.Sort(all)
-	digest := sha256.Sum256(fmt.Append(nil, all))
-	return digest[:], nil
+	return sha256.Sum256(fmt.Append(nil, all)), nil
 }
 
 func (p *paper) keep(d *desk, q record.ReportAsk) (raw []byte, err error) {
@@ -347,15 +372,18 @@ func complete(a *Attempt) (out []string) {
 	return out
 }
 
-// S1 and S2 at each node, then S3 to S5, wherever the controller is. Then the attempt ends, and nothing of the
-// selection is begun. Each step has its INTENT before the first ask of it.
-func TestToS5AndNoFurther(t *testing.T) {
+// S1 and S2 at each node, then S3 to I5, wherever the controller is. Then the attempt ends, as nothing can
+// serve here. Each step has its INTENT before the first ask of it.
+func TestToI4AndNoFurther(t *testing.T) {
 	for _, self := range []record.Launch{launch(nodeB, lifeB), launch(nodeC, lifeC)} {
 		d := surveyed3(t)
 		s := d.sit(self, newDisk(t, 1, vfs.Lose, vfs.Lose))
 		a := s.start(d.command())
 		d.before = func(q *ReportCall) error {
-			step := map[uint8]uint16{record.ReportSeal: codeS1, record.ReportKeep: codeS2, record.ReportStore: codeS2}[q.Ask.What]
+			step := map[uint8]uint16{record.ReportSeal: codeS1, record.ReportKeep: codeS2, record.ReportStore: codeS2, record.ReportRecover: codeM2, record.ReportManifest: codeI2, record.ReportStored: codeI3}[q.Ask.What]
+			if step == codeM2 && q.Ask.To.Node == id(nodeC) {
+				step = codeM3
+			}
 			if step != 0 && !slices.ContainsFunc(a.log.Records(), func(r transition.Record) bool {
 				return r.Type == transition.TypeIntent && r.Step == step && r.Instance != nil && *r.Instance == q.Ask.To.Node
 			}) {
@@ -363,10 +391,10 @@ func TestToS5AndNoFurther(t *testing.T) {
 			}
 			return nil
 		}
-		if got := s.run(a); got != atS5 {
+		if got := s.run(a); got != atI4 {
 			t.Fatal(got, a.detail)
 		}
-		if got := complete(a); !slices.Equal(got, []string{"49:1", "49:1", "50:1", "50:1", "51:1", "52:0", "53:3"}) {
+		if got := complete(a); !slices.Equal(got, []string{"49:1", "49:1", "50:1", "50:1", "51:1", "52:0", "53:3", "65:1", "66:1", "81:2", "82:2", "83:2", "84:1", "84:1", "97:1", "98:1", "98:1", "99:1", "99:1", "100:1", "101:2", "101:2"}) {
 			t.Fatal(got)
 		}
 		d.whole("at the end", a.ID())
@@ -421,7 +449,7 @@ func TestS4WaitsForTheReportOfA(t *testing.T) {
 	}
 	writes := d.papers[id(nodeB)].writes + d.papers[id(nodeC)].writes
 	d.close.Survey.Equivalents, d.proves = prove, true
-	if got := s.run(a); got != atS5 || d.papers[id(nodeB)].writes+d.papers[id(nodeC)].writes != writes {
+	if got := s.run(a); got != atI4 || d.papers[id(nodeB)].writes+d.papers[id(nodeC)].writes != writes+6 { // of each: the recovery, the manifest and the authority
 		t.Fatal(got)
 	}
 }
@@ -446,7 +474,7 @@ func TestS4WithoutTheSequencer(t *testing.T) {
 			}
 			continue
 		}
-		if got := s.run(a); got != atS5 {
+		if got := s.run(a); got != atI4 {
 			t.Fatal(got)
 		}
 		d.gaveUp(a, selection.OwnUnaccepted)
@@ -570,7 +598,7 @@ func TestS3NeedsTheEndOfEachLaunch(t *testing.T) {
 	}
 }
 
-// Whatever becomes of one message, at any place: the attempt comes to S5, and both nodes have everything.
+// Whatever becomes of one message, at any place: the attempt comes to I4, and both nodes have everything, with one recovery each.
 func TestAMessageOfTheSurveyFails(t *testing.T) {
 	lost := errors.New("lost")
 	for name, set := range map[string]func(d *desk, at int){
@@ -624,7 +652,7 @@ func TestAMessageOfTheSurveyFails(t *testing.T) {
 				set(d, at)
 				s := d.atC()
 				a := s.start(d.command())
-				if got := s.run(a); got != atS5 {
+				if got := s.run(a); got != atI4 {
 					t.Fatalf("message %d: %s (%s)", at, got, a.detail)
 				}
 				if d.sent < at {
@@ -634,16 +662,18 @@ func TestAMessageOfTheSurveyFails(t *testing.T) {
 					return
 				}
 				d.whole(fmt.Sprintf("message %d", at), a.ID())
+				d.recoveredOnce(fmt.Sprintf("message %d", at), a)
 			}
 		})
 	}
 }
 
-// Each write of the controller fails while it lives: the same attempt comes to S5. Then the process ends at each, with
-// the power: the next launch begins a new attempt, which is of new reports and comes to S5 too.
+// Each write of the controller fails while it lives: the same attempt comes to I4. Then the process ends at each, with
+// the power: the next launch begins a new attempt, which is of new reports and comes to I4 too, unless etcd has the activation
+// of the first one: then no command against the old authority is taken any more.
 func TestTheSurveyAtEveryWrite(t *testing.T) {
 	for _, power := range []bool{false, true} {
-		late := 0
+		late, behind := 0, 0
 		for at := 60; ; at++ { // what comes before is in the tests of C4
 			d := surveyed3(t)
 			disk := newDisk(t, uint64(at), vfs.Tear, vfs.Random)
@@ -666,10 +696,11 @@ func TestTheSurveyAtEveryWrite(t *testing.T) {
 				late++
 			}
 			if !power {
-				if got := s.run(a); got != atS5 {
+				if got := s.run(a); got != atI4 {
 					t.Fatalf("write %d: %s (%s)", at, got, a.detail)
 				}
 				d.whole(fmt.Sprintf("write %d", at), a.ID())
+				d.recoveredOnce(fmt.Sprintf("write %d", at), a)
 				continue
 			}
 			_ = s.asks.Close()
@@ -678,21 +709,30 @@ func TestTheSurveyAtEveryWrite(t *testing.T) {
 			next := d.sit(launch(nodeC, 90), disk)
 			cmd := d.command()
 			cmd.Supersedes = []record.UUID{a.ID()}
+			if by, _ := d.activated(); by == a.ID() {
+				behind++
+				d.over(fmt.Sprintf("write %d, the next launch", at), next, a)
+				continue
+			}
 			b := next.start(cmd)
-			if got := next.run(b); got != atS5 || b.ID() == a.ID() {
+			if got := next.run(b); got != atI4 || b.ID() == a.ID() {
 				t.Fatalf("write %d, the next launch: %s (%s)", at, got, b.detail)
 			}
 			d.whole(fmt.Sprintf("write %d, the next launch", at), b.ID())
+			d.recoveredOnce(fmt.Sprintf("write %d, the next launch", at), b)
 			_ = next.asks.Close()
 		}
 		if late < 15 {
 			t.Fatalf("only %d writes behind C4", late)
 		}
+		if power && behind == 0 {
+			t.Fatal("no write behind the activation")
+		}
 	}
 }
 
 // The other node of the pair is started again at each message. The attempt is over, by name. The next one has the new
-// launch in its pair and comes to S5.
+// launch in its pair and comes to I4.
 func TestANodeStartsAgainInTheSurvey(t *testing.T) {
 	ended := 0
 	for at := 1; ; at++ {
@@ -709,7 +749,10 @@ func TestANodeStartsAgainInTheSurvey(t *testing.T) {
 		if d.sent < at {
 			break
 		}
-		if got == atS5 { // nothing was asked of B behind it
+		if by, _ := d.activated(); by == a.ID() { // B is named in the activation: no other launch of it can take that over
+			if got != "NEEDS_OPERATOR("+launchOver+id(nodeB).String()+")" && got != atI4 {
+				t.Fatalf("message %d: %s (%s)", at, got, a.detail)
+			}
 			continue
 		}
 		if ended++; got != "NEEDS_OPERATOR(other-launch:"+id(nodeB).String()+")" && got != "NEEDS_OPERATOR(pair-changed)" {

@@ -23,11 +23,13 @@ var (
 	// ErrNotStopped is the broker's word, for a question, that it has no completed stop of the launch. Only then is a stop
 	// asked for. A client gives it for nothing else, least of all for silence.
 	ErrNotStopped = errors.New("exclusion: the broker recorded no completed stop of this launch")
-	// ErrNotSent: the client knows that nothing left this node, so the nonce is as good as new.
+	// ErrNotSent: the client knows that nothing left this node, by this call or an earlier one, so the nonce is as good as new.
 	ErrNotSent = errors.New("exclusion: nothing was sent to the broker")
+	// ErrStillAsked: the time of the call is over, and what it asked still waits for its answer. A later call with the same bytes gets that.
+	ErrStillAsked = errors.New("exclusion: the broker has not answered yet, and its answer is still waited for")
 )
 
-// Broker is a client of the fence broker. It returns when ctx ends. Every error but the two above says nothing. No answer
+// Broker is a client of the fence broker. It returns when ctx ends. Every error but those above says nothing. No answer
 // is trusted for what it says beside a signature, but two: ErrNotStopped and UNKNOWN can at worst cause a stop that a person
 // has approved.
 type Broker interface {
@@ -63,10 +65,10 @@ type View struct {
 	Mounted bool
 }
 
-// Orders are what a person approved for an attempt.
+// Orders are what a person approved for an attempt. An error of takeover.WaitFor keeps its name, which says for whom the attempt waits.
 type Orders interface {
-	// Run is the run whose plan the broker has for this attempt.
-	Run(ctx context.Context, attempt record.UUID) (record.UUID, error)
+	// Run is the run whose plan the broker has for this attempt. about is the launch that the broker is to be asked about.
+	Run(ctx context.Context, attempt record.UUID, about codec.Target) (record.UUID, error)
 	// Stop gives the digest of that plan and the authorization of one stop. earlier are the authorizations that this
 	// attempt used for the guest. Each stop needs one of its own.
 	Stop(ctx context.Context, o Order, earlier []record.Artifact) (plan record.Hash, authorization record.Artifact, err error)
@@ -94,8 +96,8 @@ type Config struct {
 	// Allowlist are the exact bytes that this node was given. They pin the broker's key and the guests.
 	Allowlist []byte
 	// Runs are all daemon launches that ever had a right or a view under the authority, of every node: also a C that was
-	// started again before anybody took part in a takeover, and a later launch of A. A join record is written before a launch
-	// gets a right, so the records of all nodes are this list. If one of them cannot be read, that is an error.
+	// started again before anybody took part in a takeover, and a later launch of A. A join record is at B or C before a launch
+	// gets a right, so the records of these two are this list. If one of them cannot be read, that is an error.
 	Runs func(context.Context, record.NormalAuthority) ([]Run, error)
 	// Creators are the launches that wrote the frames in the journals and copies of this node under the authority. Each has
 	// to be one of Runs. An error if one cannot be read.
@@ -120,6 +122,7 @@ const (
 type of struct {
 	attempt record.UUID
 	target  codec.Target
+	again   bool // at I5
 }
 
 // Excluder is C3 for the controller of one node.
@@ -131,7 +134,8 @@ type Excluder struct {
 	random io.Reader
 
 	mu     sync.Mutex
-	unsent map[record.Hash]codec.StopQuestion // by their nonce: stored, and they surely never left this node
+	open   map[record.Hash]codec.StopQuestion // by their nonce: stored, and to be sent as they are (ErrNotSent, ErrStillAsked)
+	taken  map[record.Hash][]byte             // attestations by the nonce of their request, whose guard nobody was heard about yet
 	next   map[of]time.Time                   // the earliest next question
 	joined map[record.Hash][]record.Launch    // the daemon launches that a proof stands for, by its digest
 }
@@ -149,12 +153,12 @@ func New(cfg Config) (*Excluder, error) {
 	}
 	cfg.Allowlist = slices.Clone(cfg.Allowlist)
 	return &Excluder{cfg: cfg, digest: sha256.Sum256(cfg.Allowlist), allow: allow, key: slices.Clone(allow.AttestationKey[:]), random: rand.Reader,
-		unsent: map[record.Hash]codec.StopQuestion{}, next: map[of]time.Time{}, joined: map[record.Hash][]record.Launch{}}, nil
+		open: map[record.Hash]codec.StopQuestion{}, taken: map[record.Hash][]byte{}, next: map[of]time.Time{}, joined: map[record.Hash][]record.Launch{}}, nil
 }
 
 // Exclusion is the whole of it for takeover.CloseConfig.
 func (e *Excluder) Exclusion() *takeover.Exclusion {
-	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}}
+	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}, Look: e.Look}
 }
 
 func (e *Excluder) enrolled(t codec.Target) bool {

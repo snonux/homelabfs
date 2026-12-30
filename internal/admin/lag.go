@@ -183,6 +183,21 @@ type TakeoverController struct {
 	Command      string   `json:"command,omitempty"`
 	CommandSince string   `json:"command_since,omitempty"`
 	Needs        string   `json:"needs,omitempty"`
+
+	Approval *TakeoverApproval `json:"approval,omitempty"`
+}
+
+// TakeoverApproval is a file that a person has to write before the attempt goes on, for exactly this launch of this guest. File is
+// below all_origin_takeover_fence_dir. Stop is false as long as the fence broker is only asked what it recorded.
+type TakeoverApproval struct {
+	File        string `json:"file"`
+	Number      int    `json:"number"`
+	VM          string `json:"vm"`
+	Node        string `json:"node"`
+	Incarnation string `json:"incarnation"`
+	Launch      string `json:"launch"`
+	Stop        bool   `json:"stop"`
+	Refused     string `json:"refused,omitempty"` // why the last file that is there does not count
 }
 
 // TakeoverAttempt is one attempt. Answered to Predecessors and Unreadable are from the disk, and

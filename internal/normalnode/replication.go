@@ -504,24 +504,8 @@ func LoadAuthorityFile(name string) (record.NormalAuthority, bool, error) {
 }
 
 func loadAuthorityFile(name string, syncDir func(string) error) (record.NormalAuthority, bool, error) {
-	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return record.NormalAuthority{}, false, nil
-	}
-	if err != nil {
-		return record.NormalAuthority{}, false, fmt.Errorf("installed authority: %w", err)
-	}
-	f := os.NewFile(uintptr(fd), name)
-	defer func() { _ = f.Close() }()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return record.NormalAuthority{}, false, err
-	}
-	if err := checkPrivate(st); err != nil {
-		return record.NormalAuthority{}, false, fmt.Errorf("%w: %s", err, name)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxAuthorityBytes+1))
-	if err != nil {
+	raw, ok, err := readPrivateFile(name)
+	if err != nil || !ok {
 		return record.NormalAuthority{}, false, err
 	}
 	a, err := record.DecodeNormalAuthority(raw)
@@ -535,6 +519,28 @@ func loadAuthorityFile(name string, syncDir func(string) error) (record.NormalAu
 		return record.NormalAuthority{}, false, fmt.Errorf("installed authority is not durable: %w", err)
 	}
 	return a, true, nil
+}
+
+// readPrivateFile is what LoadAuthorityFile says of the file itself. False with no error is only a name that is not there.
+func readPrivateFile(name string) ([]byte, bool, error) {
+	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("installed authority: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer func() { _ = f.Close() }()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, false, err
+	}
+	if err := checkPrivate(st); err != nil {
+		return nil, false, fmt.Errorf("%w: %s", err, name)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxAuthorityBytes+1))
+	return raw, err == nil, err
 }
 
 // checkPrivate is the private-file rule of cluster.openPrivate: S_IFREG with
