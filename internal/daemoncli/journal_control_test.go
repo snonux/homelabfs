@@ -51,6 +51,7 @@ func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
 		"asks-v2":      refuse, "participant-v2": refuse, "transition-v2": refuse,
 		"asks-v1/x": "outside of the directory of an attempt", "participant-v1/x": "outside of the directory of an attempt", "transition-v1/x": "outside of a log",
 		askFile(1): "a00000000000000000001", askFile(1) + ".tmp": find,
+		"takeover-report-v1/x": "UUID", sealFile(".seal"): "put this file back from a copy", sealFile(".tmp"): pass, "takeover-report-v2": refuse,
 	} {
 		for _, m := range []int{0, 1} {
 			file, data := filepath.Join(s.configs[m].ControlDir, name), names

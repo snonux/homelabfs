@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
@@ -56,6 +57,10 @@ func (j *stoppedJournal) controlRecords(ctx context.Context) (out []tornwitness.
 			err = j.attempts(e.Name(), participant.CheckDir, read)
 		case e.Name() == transition.Directory:
 			err = j.attempts(e.Name(), transition.CheckDir, read)
+		case e.Name() == normalnode.ReportSealDirectory:
+			var seals []tornwitness.Extra
+			seals, err = j.reportSeals(ctx)
+			out = append(out, seals...)
 		case isRecordFile(e.Name()) || name == j.c.AllOriginAuthority:
 			err = read(name, e.Name())
 		case !j.isOther(name):
@@ -142,6 +147,35 @@ func (j *stoppedJournal) attempts(dir string, check func(dir string, files map[s
 		}
 	}
 	return err
+}
+
+// reportSeals reads the seals of the reports that this node made for a takeover. Each is the frames that it was about to
+// write, and those name the ends of its journals.
+func (j *stoppedJournal) reportSeals(ctx context.Context) (out []tornwitness.Extra, err error) {
+	root := filepath.Join(j.c.ControlDir, normalnode.ReportSealDirectory)
+	err = filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
+		if err = errors.Join(err, ctx.Err()); err != nil || d.IsDir() {
+			return err
+		}
+		as, err := filepath.Rel(root, name)
+		if err != nil {
+			return err
+		}
+		raw, err := readRegular(name, maxRecordBook)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", tornwitness.ErrUnread, name, err)
+		}
+		attempt, file := filepath.Split(as)
+		frames, _, err := normalnode.ReadReportSeal(filepath.Clean(attempt), file, raw)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", tornwitness.ErrUnread, name, err)
+		}
+		for _, f := range frames {
+			out = append(out, tornwitness.Extra{Name: filepath.Join(normalnode.ReportSealDirectory, as), Data: f, Intended: true})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // starts names how often this node's daemon has started, by the files that each start

@@ -5,10 +5,10 @@ package normalnode
 // more: each own journal is named, all of it is durable, and nothing that is only not known is taken for a loss.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -18,17 +18,20 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
-// ErrReportDisk: the disk cannot be read whole now, so no report is written. Another try, or a new start, can end it.
+// ErrReportDisk: the disk cannot be read whole now, so no report is written. Another try, or a new start, can end it,
+// but not more frames of work than a report reads (survey.ErrTooLarge).
 var ErrReportDisk = errors.New("normalnode: no report is made of this node's disk")
 
 // errAllReleased: only the checkpoint knows what they said, and a report on that base is of T8b.
 var errAllReleased = errors.New("it had frames, and every one was released")
 
-// reportDisk is one look. whole are the reports that are on it, torn the ends of own journals that a cut left.
+// reportDisk is one look. whole are the reports that are on it, torn the ends of own journals that a cut left, and seals
+// those of every attempt.
 type reportDisk struct {
 	disk  survey.Disk
 	whole []survey.Set
 	torn  []*segment.OwnCutEnd
+	seals []keptSeal
 	left  int64 // what may still be read
 }
 
@@ -42,7 +45,7 @@ func (r *nodeReport) read(ctx context.Context) (*reportDisk, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReportDisk, err)
 	}
-	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: maxHistory}
+	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: cmp.Or(r.most, maxHistory)}
 	if err := r.readTorn(ctx, d, out); err != nil {
 		return nil, err
 	}
@@ -101,13 +104,16 @@ func (r *nodeReport) readStream(ctx context.Context, s planStream, out *reportDi
 	if s.src == nil {
 		return errors.New("there is no way to read it")
 	}
-	if err := segment.SyncDirectory(ctx, r.journals.backend, dir); err != nil {
+	if err := r.durable(ctx, dir); err != nil {
 		return err
 	}
 	j := survey.Journal{Stream: s.stream}
-	_, err := s.src.EachBack(ctx, func(raw []byte, _ record.NormalRef) (bool, error) {
-		if out.left -= int64(len(raw)); out.left < 0 {
-			return false, fmt.Errorf("%w: more than %d bytes of frames", survey.ErrTooLarge, int64(maxHistory))
+	_, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
+		if !segment.RecoveryKind(ref.Kind) { // a report must not keep its own repeat away, nor another one that is kept
+			out.left -= int64(len(raw))
+		}
+		if out.left < 0 {
+			return false, fmt.Errorf("%w: more than %d bytes of work", survey.ErrTooLarge, cmp.Or(r.most, maxHistory))
 		}
 		j.Frames = append(j.Frames, raw)
 		return true, nil
@@ -144,73 +150,89 @@ func (r *nodeReport) nameAll(ctx context.Context, own []record.OriginStream, out
 	return nil
 }
 
+// durable syncs the files of a journal once in a launch. What an earlier launch did not sync is synced then, and what
+// this one writes it syncs itself.
+func (r *nodeReport) durable(ctx context.Context, dir string) error {
+	m := r.memory()
+	if m.synced[dir] {
+		return nil
+	}
+	if err := segment.SyncDirectory(ctx, r.journals.backend, dir); err != nil {
+		return err
+	}
+	m.synced[dir] = true
+	return nil
+}
+
 // mark says what makes the report UNKNOWN: the disk may have lost an own frame that somebody was told of. A person
 // clears it, and no repair takes it away (docs/spec/Takeover/01, "A seal can end too early").
-func (r *nodeReport) mark(ctx context.Context, lost bool, own []record.OriginStream, out *reportDisk) error {
+func (r *nodeReport) mark(ctx context.Context, lost bool, own []record.OriginStream, out *reportDisk) (err error) {
+	if out.seals, err = r.sealed(ctx); err != nil {
+		return err
+	}
 	if lost {
 		out.disk.Mark = "this disk lost frames once"
 		return nil
 	}
-	seals, err := r.sealed(ctx)
-	if err != nil {
-		return err
-	}
 	for _, end := range out.torn {
-		if !r.behindTheSeal(end, out.whole, seals) {
+		if !out.noWork(end.Stream, end.Sequence) {
 			out.disk.Mark = fmt.Sprintf("the last write to journal %s was cut off at frame %d", end.Stream.Journal, end.Sequence)
 			return nil
 		}
 	}
+	if out.disk.Mark = out.behindASeal(); out.disk.Mark != "" {
+		return nil
+	}
 	for _, stream := range own {
-		for _, dir := range []string{segment.TornEvidenceDirectory(stream), segment.SuffixEvidenceDirectory(stream)} {
-			kept, err := namesIn(ctx, r.journals.backend, dir)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrReportDisk, err)
-			}
-			if len(kept) > 0 {
-				out.disk.Mark = fmt.Sprintf("an end of journal %s was set aside", stream.Journal)
-				return nil
-			}
+		if out.disk.Mark, err = r.aside(ctx, stream, out); err != nil || out.disk.Mark != "" {
+			return err
 		}
 	}
 	return nil
 }
 
-// behindTheSeal reports whether a cut end is surely no work. Only the launch of a journal writes there. When it made its
-// seal the journal ended before the first frame of that, and took no more work: whatever lies at the place of a frame
-// of the seal is what is left of that frame. The same goes for what comes behind a whole report.
-func (r *nodeReport) behindTheSeal(end *segment.OwnCutEnd, whole []survey.Set, seals map[record.UUID]survey.Set) bool {
-	for _, s := range whole {
-		if s.Stream == end.Stream {
-			return end.Sequence >= s.After()
-		}
-		if _, named := s.Through(end.Stream); !named {
-			return true // of a later launch
+// behindASeal holds each seal of this node against the disk: a report said that these frames are there, and no trim
+// runs under an authority that is closed. A disk that has less was set back.
+func (d *reportDisk) behindASeal() string {
+	for _, s := range d.seals {
+		for _, last := range endsOf(s.set) {
+			if !d.holds(last) {
+				return fmt.Sprintf("a report of attempt %s has journal %s up to frame %d, and this disk has not: it was set back", s.attempt, last.Stream.Journal, last.Sequence)
+			}
 		}
 	}
-	return slices.ContainsFunc(slices.Collect(maps.Values(seals)), func(s survey.Set) bool {
-		return s.Stream == end.Stream && end.Sequence >= s.First && end.Sequence < s.After()
-	})
+	return ""
 }
 
-// sealed are the seals of this attempt at this node. One that is no report of it is damage, and refused.
-func (r *nodeReport) sealed(ctx context.Context) (map[record.UUID]survey.Set, error) {
-	all, err := r.seals.all(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[record.UUID]survey.Set{}
-	for launch, frames := range all {
-		s, err := survey.ReadSet(r.authority, r.promise, frames)
-		if err == nil && s.Reporter() != (record.Launch{Node: r.self.Node, Incarnation: launch}) {
-			err = errors.New("it is of another launch")
-		}
+// aside is the mark of an own journal of which an end was set aside, by the repair or by an emergency tool. The name
+// of a cut frame has its place; that of a cut seal has not, and says enough where only a report can be behind the work.
+func (r *nodeReport) aside(ctx context.Context, stream record.OriginStream, out *reportDisk) (string, error) {
+	for _, dir := range []string{segment.TornEvidenceDirectory(stream), segment.SuffixEvidenceDirectory(stream)} {
+		names, err := namesIn(ctx, r.journals.backend, dir)
 		if err != nil {
-			return nil, fmt.Errorf("%w: launch %s: %w", errSealDamaged, launch, err)
+			return "", fmt.Errorf("%w: %w", ErrReportDisk, err)
 		}
-		out[launch] = s
+		for _, name := range names {
+			place, ok := segment.AsidePlace(name)
+			if !ok || dir != segment.TornEvidenceDirectory(stream) || !out.noWork(stream, place) {
+				return fmt.Sprintf("an end of journal %s was set aside", stream.Journal), nil
+			}
+		}
 	}
-	return out, nil
+	return "", nil
+}
+
+// noWork reports whether what a cut left at this place of an own journal is surely no work. Only the launch of a journal
+// writes there. When it made a seal the journal ended before the first frame of that, and took no more work, whatever
+// attempt it was for: what lies behind is what is left of a report. So is all of a journal that a whole report
+// does not name, as a later launch made it.
+func (d *reportDisk) noWork(stream record.OriginStream, place uint64) bool {
+	for _, s := range d.whole {
+		if _, named := s.Through(stream); s.Stream == stream || !named {
+			return s.Stream != stream || place >= s.First
+		}
+	}
+	return slices.ContainsFunc(d.seals, func(s keptSeal) bool { return s.set.Stream == stream && place >= s.set.First })
 }
 
 // onlyErrors reports whether err is made of nothing but is, or nil. errors.Is would find it beside others.

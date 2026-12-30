@@ -159,6 +159,7 @@ type takeoverStart struct {
 
 	root      sealRoot   // the control directory
 	reporting sync.Mutex // held by the one report that is being made (takeover_report.go)
+	reports   reportMemory
 }
 
 // startTakeover opens the answer store. One that cannot be read refuses the start, as the

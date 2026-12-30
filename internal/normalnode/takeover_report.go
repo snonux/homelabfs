@@ -51,6 +51,8 @@ type nodeReport struct {
 	seals     reportSeals
 	look      func(context.Context) planDisk
 	now       func() time.Time
+	remembers *reportMemory
+	most      int64 // bytes of work that it reads, zero is maxHistory
 }
 
 // SealReport is step S1 for the attempt of p at this node. A repeat gives the same report and writes nothing, also in
@@ -104,7 +106,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	hash := p.PredecessorAuthority
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
-		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now}
+		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports}
 	starts, err := cluster.Launches(ctx, n.takeover.root)
 	if err != nil {
 		return nil, err
@@ -182,13 +184,20 @@ func (n *Node) hasEnded(ctx context.Context, a record.NormalAuthority, hash reco
 // seal gives the report that is on the disk, or makes it. The seal is durable before the first frame is written.
 func (r *nodeReport) seal(ctx context.Context) (SealedReport, error) {
 	d, out, err := r.standing(ctx)
-	if !errors.Is(err, errNoReport) {
+	switch {
+	case err == nil:
+	case !errors.Is(err, errNoReport):
 		return out, err
+	default:
+		if out, err = r.sealAnew(ctx, d); err != nil {
+			return SealedReport{}, err
+		}
+		if err = r.write(ctx, out.Set.Frames); err != nil {
+			return out, err
+		}
 	}
-	if out, err = r.sealAnew(ctx, d); err != nil {
-		return SealedReport{}, err
-	}
-	return out, r.write(ctx, out.Set.Frames)
+	_, err = r.remember(d, out)
+	return out, err
 }
 
 // errNoReport: the disk was read whole, and no whole report is on it.
@@ -234,13 +243,11 @@ func (r *nodeReport) endWork(ctx context.Context) error {
 
 // sealAnew is the seal that this launch made before an append failed, or a new one.
 func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport, error) {
-	seals, err := r.sealed(ctx)
-	if err != nil {
-		return SealedReport{}, err
-	}
-	if s, ok := seals[r.self.Incarnation]; ok {
-		report, err := s.Confirm(r.authority, d.disk)
-		return SealedReport{s, report}, err
+	for _, s := range d.seals {
+		if s.attempt == r.promise.Transition && s.launch == r.self.Incarnation {
+			report, err := s.set.Confirm(r.authority, d.disk)
+			return SealedReport{s.set, report}, err
+		}
 	}
 	report, err := survey.Seal(r.authority, r.promise, d.disk)
 	if err != nil {

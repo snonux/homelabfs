@@ -14,6 +14,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -33,6 +35,98 @@ const (
 type sealRoot interface {
 	vfs.FS
 	vfs.Discovery
+}
+
+// ReportSealDirectory is where a node keeps them, in its control directory.
+const ReportSealDirectory = sealDirectory
+
+// keptSeal is one seal, whichever attempt it was for.
+type keptSeal struct {
+	attempt, launch record.UUID
+	set             survey.Set
+}
+
+// sealed are the seals of every attempt against this authority at this node. An earlier attempt ends, and what its seal
+// says of the disk stays true. One that is no report of its launch and its attempt is damage, and refused.
+func (r *nodeReport) sealed(ctx context.Context) (out []keptSeal, err error) {
+	attempts, err := namesIn(ctx, r.seals.root, sealDirectory)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(attempts)
+	for _, name := range attempts {
+		attempt, err := fsapi.ParseUUID(name)
+		if err != nil {
+			return nil, fmt.Errorf("normalnode: %s/%s is no attempt", sealDirectory, name)
+		}
+		all, err := reportSeals{r.seals.root, attempt}.all(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for launch, frames := range all {
+			p, err := checkSeal(attempt, launch, frames)
+			if err == nil && p.PredecessorAuthority != r.promise.PredecessorAuthority {
+				continue // it names no journal of this authority
+			}
+			var s survey.Set
+			if err == nil {
+				s, err = survey.ReadSet(r.authority, p, frames)
+			}
+			if err == nil && attempt == r.promise.Transition && !reflect.DeepEqual(p, r.promise) {
+				err = errors.New("it is under another promise")
+			}
+			if err != nil {
+				return nil, sealDamage(attempt, launch, err)
+			}
+			out = append(out, keptSeal{attempt, launch, s})
+		}
+	}
+	return out, nil
+}
+
+func sealDamage(attempt, launch record.UUID, err error) error {
+	return fmt.Errorf("%w: %s/%s/%s%s: put this file back from a copy that has it, and never take it away, as it tells a part of a report from work that is lost: %w",
+		errSealDamaged, sealDirectory, attempt, launch, sealSuffix, err)
+}
+
+// checkSeal holds the frames of one seal against its name, and gives the promise that the report is under.
+func checkSeal(attempt, launch record.UUID, frames [][]byte) (p record.TransitionPromise, err error) {
+	for i, raw := range frames {
+		r, err := record.DecodeNormal(raw)
+		if err != nil {
+			return p, err
+		}
+		c, ok := r.Payload.(record.OriginCloseReport)
+		if !ok || c.Promise.Transition != attempt || r.Creator.Incarnation != launch || i > 0 && !reflect.DeepEqual(c.Promise, p) {
+			return p, errors.New("it is of another launch or attempt")
+		}
+		p = c.Promise
+	}
+	if len(frames) == 0 {
+		return p, errors.New("it is empty")
+	}
+	return p, nil
+}
+
+// ReadReportSeal gives the frames of one file below ReportSealDirectory, for a reader without the authority. ok is false for a temporary
+// file: it was never a seal, and nothing was written behind it.
+func ReadReportSeal(attempt, file string, raw []byte) (frames [][]byte, ok bool, err error) {
+	name, ok := strings.CutSuffix(file, sealSuffix)
+	if !ok && strings.HasSuffix(file, ".tmp") {
+		name = strings.TrimSuffix(file, ".tmp")
+	}
+	a, err := fsapi.ParseUUID(attempt)
+	l, bad := fsapi.ParseUUID(name)
+	if err = errors.Join(err, bad); err != nil || !ok {
+		return nil, false, err
+	}
+	if frames, err = splitSeal(raw); err == nil {
+		_, err = checkSeal(a, l, frames)
+	}
+	if err != nil {
+		return nil, false, sealDamage(a, l, err)
+	}
+	return frames, true, nil
 }
 
 // reportSeals are the seals of one attempt at this node.
@@ -86,7 +180,7 @@ func (s reportSeals) all(ctx context.Context) (map[record.UUID][][]byte, error) 
 		}
 		left -= int64(len(raw))
 		if out[id], err = splitSeal(raw); err != nil {
-			return nil, fmt.Errorf("%s/%s: %w", s.dir(), name, err)
+			return nil, sealDamage(s.attempt, id, err)
 		}
 	}
 	return out, nil
