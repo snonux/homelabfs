@@ -31,6 +31,8 @@ const (
 	rowPaused = 3 * time.Minute  // more than the 120 s that the broker gives a stop
 	rowBehind = 20               // frames
 
+	rowUnsynced = 5 // frames of A that B, with its slow disk, did not say to have synced
+
 	rowSlowDisk = 10 // reads and writes in a second
 )
 
@@ -342,17 +344,24 @@ func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	}
 	lacking, confirmed := x.copied(0, 2), x.confirmed(2)
 	var b admin.LagEntry
-	x.until("a B that has more in its memory than on its disk", func() error {
-		if b = x.behind(0, 1); b.Received <= b.Through {
+	var open []string
+	x.until("a new call at B, and frames that B did not say to have on its disk", func() error {
+		if b = x.behind(0, 1); b.FramesBehind < rowUnsynced {
 			return fmt.Errorf("%+v", b)
 		}
-		return nil
+		before := x.rowsOpen(1)
+		for range 300 { // the call has just begun, so A dies in the middle of it
+			time.Sleep(5 * time.Millisecond)
+			if open = x.rowsOpen(1); len(open) != 0 && !slices.Equal(open, before) {
+				return nil
+			}
+		}
+		return errors.New("no new call")
 	})
 	x.gone[0] = true
-	open := x.rowsOpen(1)
 	x.host("cut", 0)
 	open = slices.DeleteFunc(open, func(call string) bool { return !slices.Contains(x.rowsOpen(1), call) }) // answered in the last moment
-	t.Logf("A has lost its power. B had its journal up to frame %d and synced up to %d. Open are %v", b.Received, b.Through, open)
+	t.Logf("A has lost its power. Its last word of B was that B has its journal on the disk up to frame %d, %d frames before the end. Open are %v", b.Through, b.FramesBehind, open)
 	if len(open) == 0 {
 		t.Error("no call at B was open when A died")
 	}
