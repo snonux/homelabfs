@@ -25,8 +25,8 @@ func BootstrapReplica(ctx context.Context, r *receiver.Receiver, in receiver.Res
 		return nil, fsapi.Invalid
 	}
 	authority, frames := in.View.Authority, in.Frames
-	in.CheckPublished = func(m record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
-		return fsservice.CheckReplicaPublications(m, authority, frames)
+	in.CheckPublished = func(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (logicalview.CheckPublication, error) {
+		return fsservice.CheckReplicaPublications(m, retired, authority, frames)
 	}
 	view, _, err := r.RestoreInstalled(ctx, in)
 	return view, err

@@ -29,6 +29,24 @@ needs an operator approval or a configured capacity policy whose digest is in
 the installed policy snapshot; there is none by default, so retention pressure
 throttles admission rather than drops history.
 
+**Approval of a request** (task hb5). Both approvals that `RoleConfig.Resync` writes are
+SHA-256 over these parts in this order, and nothing between them:
+
+| Part | `BASELINE_REQUIRED`, `OPERATOR` | `INCREMENTAL`, `RESYNC_COMPLETE` |
+| --- | --- | --- |
+| text, with a zero byte behind it | `HOMELABFS-RESYNC-OPERATOR-1` | `HOMELABFS-RESYNC-COMPLETE-1` |
+| three IDs, 16 bytes each | cluster, volume, replica | the same |
+| hash, 32 bytes | the installed authority | the same |
+| hash, 32 bytes | D | the SHA-256 of the policy frame that is complete |
+| serial, 8 bytes, big endian | that of this policy | the same |
+
+Every reader computes it again. It refuses the newest
+policy of a replica, and says so, if the approval differs, the authority or the creator is not
+the installed one, the pair of policy and reason is another one, or a policy of the chain that
+it can see does not name the one before it with the next serial. `REASSERT` is refused too, as
+nobody writes it. Then r installs nothing and A writes nothing behind it. The digest binds the
+policy to what it says; it is no signature. A's stream vouches for who wrote it.
+
 **Added replica.** The membership transition that adds r to R(v) runs under
 the MEMBERSHIP exclusion of the lease (E4), so no release can interleave. In it A
 checks, for every stream s of v, whether s's creator has a durable
@@ -167,9 +185,26 @@ make it. A request begins no read after 5 s in the daemon; then the answer is
 `BUSY`. The holder keeps the manifest and the tables of the last two checkpoints
 asked for, and drops them after 5 minutes without a request, or 50 if a table is
 not finished, unless it is that of a baseline that names claim artifacts. A checkpoint takes over what was read of the artifacts that the
-kept ones name too. D must be the checkpoint that
-`CURRENT` or the root pointer names when its transfer begins; later the pointer
-may move on. One request at a time reads the disk.
+kept ones name too. One request at a time reads the disk.
+
+D must be the checkpoint that `CURRENT` or the root pointer names when its
+transfer begins; later the pointer may move on. With a resync on request
+(`RoleConfig.Resync`) A also serves each D that the newest policy of a replica
+of the installed authority asks for, if that policy is a valid
+`BASELINE_REQUIRED`, and the manifest of that D's predecessor, wherever `CURRENT`
+is. That ends with the policy that completes or supersedes it. A keeps these in
+memory beside the last two, at most one for each other replica, so replicas that
+fetch different ones do not displace each other. A notes them when it reads its
+journal for its own work. A request of a peer never reads the journal, and opens
+one manifest for each of them at most. Until A has read the journal under this
+install, or while it appends a policy, a D that it does not know is `BUSY` and not
+`NOT_HELD`.
+
+Nothing deletes a published checkpoint from the closure store today. **Whoever
+adds that must keep the manifest and the artifacts of every D that an
+outstanding policy names, and the manifest of its predecessor**, until a later
+policy completes or supersedes it. A file that is gone is `NOT_HELD`, and that
+request can then only be superseded.
 
 **Install.** In `INSTALLING`, r (1) copies the verified baseline into fresh empty
 private gated roots, as `apply.Resume` does, (2) for each stream s in the
@@ -281,10 +316,79 @@ override**):
 - **Control bodies.** `StageRequest`/`StageChunk` are Go values
   (`receiver.StageSource`, `receiver.StageHolder`). Task 4m5 implements their
   `HFSNCTL` codec and sends them on bulk. r asks for one piece per request.
-- **Retirement** (task ib5): `Receiver.RetireResync`, only when called. The
-  newer stage must be installed, not just `INSTALLING`:
+- **Retirement** (task ib5): `Receiver.RetireResync`, behind an install on request and once
+  after a start. The newer stage must be installed, not just `INSTALLING`:
   [what is removed](../Checkpoints-W3-cleanup.md#superseded-resync-stages).
-- **Policy driver** (`normalnode.driveReplicaResync`, once a second, off by default).
+- **Policy driver, on request** (task hb5; `RoleConfig.Resync`, off by default; not together
+  with the next one). Nothing begins without an operator.
+  - *Request* (`CatchUp.RequestResync`, only at A). A names the checkpoint D that `CURRENT`
+    names, if it is of the installed authority and reads whole. If the newest policy of r
+    already asks for D, that is the answer and nothing is written. If `CURRENT` moves while A
+    reads D, A begins again with the new one, five times at most. A request for another D that
+    is not complete is superseded: a file of that D may be damaged or gone, so to wait for it
+    could last for ever. If the present launch of r confirmed every foreign stream of D up to its
+    cut, the request is refused; if A knows less than that, it is taken. A frame that r
+    confirmed and that A has with other bytes refuses it.
+  - *Append.* A writes under the lock of its own stream, and asks there once more whether the
+    install of the authority still stands and is open. A disk without room refuses.
+  - *Install.* r works beside its steps. After a failure it waits a minute, but
+    2 seconds if it had no connection to A or lost it. While A answers `BUSY` it asks on. First it finishes an
+    install that ended between its first changed copy and the root pointer
+    (`Receiver.FinishResync`): the gated copies take no frame, so no later policy may leave
+    them. It takes the stage that the newest anchor names, under the policy of its `INTENT`,
+    whatever A's newest policy is, checks all its bytes again and fetches nothing. `STAGED`
+    stands for the RC22 check, so the predecessor is not needed again. If that fails, a newer
+    checkpoint can still be installed over it. Then r follows its newest policy.
+  - *Another authority* stops an install before its first changed copy, also without a
+    promise (`receiver.Config.MayInstall`). From the first changed copy to the root pointer
+    nothing stops it, which is short; it then counts as done before the new authority. The last
+    checkpoints of the round are still written.
+  - *A damaged installed checkpoint* (`receiver/mend.go`, only with `RoleConfig.Resync`; any other
+    receiver refuses to open). The root pointer, the manifest or an installed file of D does not
+    read, twice. r notes the trace of a loss and goes on without D.
+    **What a receiver checkpoint may still claim:** nothing for a copy with a RESYNC anchor. All
+    below that anchor was only in D, and `Durable` names a whole prefix, so it cannot leave that part
+    out. r writes no checkpoint for such a copy and shows none, neither in PROGRESS nor in a
+    reply. A new launch of r thus has no word about it that a trim anywhere could rest on. The
+    same copy is refused to readers, trims, releases, inspection and restore. Copies without
+    such an anchor go on as before. The copy still takes frames, since A's stream may name the D
+    that ends this. What r confirmed before it saw the damage cannot be taken back: within a
+    launch `Durable` never goes down. That is as with any file that goes bad after it was
+    confirmed. r looks at each start and while a request is open.
+    It ends in one of two ways. (1) A later D is installed; of the damaged one only the pointer
+    is read. (2) Without that r writes each bad file again from the chunks of the stage,
+    checked, through a synced tmp file and a rename (`MendInstalled`); a bad root pointer is
+    published again from the newest stage that the anchors of the copies name; an older one may be
+    retired. If the pointer reads again meanwhile, r goes by it: what it does not cover is held
+    until its install ends. Then all is read whole, and the
+    checkpoints that waited are written. The damaged bytes stay as `damaged-*` beside the stages. A bad
+    chunk or manifest is not mended, and only a later D helps. A may refuse to order one until r
+    restarts, since the word that this launch of r gave before still stands.
+  - *A damaged copy* (`receiver/badcopy.go`) does not stop an install that covers its stream. The
+    install moves the directory of the copy to `replica-v3/divergent-evidence/`, changed in
+    nothing, and begins an empty copy with a RESYNC anchor at `Through+1`. It does so only if
+    the files do not read twice for a reason of the disk, no cut last write explains it, every own
+    journal of r is read, the note of the loss is durable, and r confirmed no other frame at
+    `Through` than D names. Frames above `Through` that r confirmed are lost with the copy: it is LOST,
+    and nobody may rest on it, until its origin has sent them again. If the origin has let
+    them go, it stays so. In every other case the install fails before it changes a copy.
+  - *Way back.* A writes `INCREMENTAL` once the present launch of r confirmed every stream of the
+    policy's suffix up to `Start-1`, and A's own stream up to the policy. **This is what complete
+    means here.** `CURRENT` also wants every owed tail reached, and A cannot tell that of a
+    moment, since the tails grow with each write. What comes behind the policy is under the
+    ordinary lag rules. The proof is r's receiver checkpoints, whose bytes PROGRESS brings from
+    r's own stream; a trim rests on the same. After a restart A reads the request in its
+    journal and gets the checkpoints with the next session. If this fails for one replica, A
+    tries that one again after a minute; the others go on.
+  - *Limits.* A damaged copy of A's own stream hides the policy, so r cannot follow one. r must be able to take A's stream up to the policy. If frames of A below D's cut
+    are gone from A's journal and r never had them, r does not see the policy. If the root
+    pointer names D already, a request for D installs nothing, also if a copy lost frames
+    since. The first policy frame pins A's own journal from there on (RC22 cannot name a policy
+    yet), so with retention that journal grows until the next authority. The installed files
+    are read whole at each start and while a request is open, not in between. A copy that
+    begins at the anchor cannot show the frame that D covers, so `CopyExtent`, `takeover-plan` and
+    `replica-inspect` say that they do not know.
+- **Policy driver, by capacity** (`normalnode.driveReplicaResync`, once a second, off by default).
   Before A writes the first policy that names D it reads D whole from its store. If
   that or the writing fails, A tries again after a minute, and reads D again first. While every
   replica has its policy for D, a step reads only `CURRENT` and the manifest. Both

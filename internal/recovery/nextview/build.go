@@ -99,9 +99,6 @@ func (b *builder) start(ctx context.Context) error {
 		return err
 	}
 	c := logicalview.Config{Authority: in.Old, Verifier: in.Verifier, Limits: in.Limits, NamelessEnd: in.NamelessEnd}
-	for _, a := range in.Survey.Adoptions {
-		c.Adopted = append(c.Adopted, a.By)
-	}
 	if c.Budget, err = in.Limits.PrivateBudget(); err != nil {
 		return err
 	}

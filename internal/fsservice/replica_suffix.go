@@ -15,13 +15,7 @@ import (
 )
 
 // ReplicaHistory is what a node holds of the journals of one closure.
-type ReplicaHistory interface {
-	verify.Frames
-	// After returns the first frame behind ref in ref's stream that match
-	// accepts. false means that this node holds none now, not that there is
-	// none.
-	After(ref record.NormalRef, match func(record.NormalRecord) bool) ([]byte, bool)
-}
+type ReplicaHistory interface{ verify.Journals }
 
 // ReplicaSuffix rebuilds the publications after cut through the cut through
 // from what a node holds. through must come from A, for a chain of
@@ -158,7 +152,8 @@ func GrantedStage(ctx context.Context, before storage.Image, ref record.NormalRe
 // behind the choice in the origin's journal, and its receipt, behind that of
 // the choice. A copy is fed from the verified prefix of the origin's journal,
 // which the origin synced, so a result held here says as much about the
-// origin's disk as the DURABLE that A saw.
+// origin's disk as the DURABLE that A saw. If a successor wrote it, it holds
+// the frames of the launch before it in that journal too, as A has it.
 func (s publishedSlot) evidence(h ReplicaHistory) (logicalview.Evidence, error) {
 	p := s.selection
 	raw, ok := h.After(p.Choice, func(f record.NormalRecord) bool {

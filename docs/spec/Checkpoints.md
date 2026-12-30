@@ -5,7 +5,7 @@
 > anchors, resync, layout) and what is left of the scoped v1 local
 > implementation. **When:** before touching the packages below
 > internal/checkpoint, internal/retention, resync or source release; load only
-> the part you need. **Parts:** 3, in the table below;
+> the part you need. **Here:** how an operator asks a replica to resync. **Parts:** 3, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -28,7 +28,75 @@ checkpoints with their artifacts is [W3 checkpoint
 producer](Checkpoints-W3-producer.md) (task fb5). Delivery and copies in
 `replication-serve` are [W3 daemon wiring](Checkpoints-W3-daemon-wiring.md)
 (task gb5). Distributed
-publication, bootstrap and resync remain unimplemented.
+publication and bootstrap remain unimplemented. A resync runs only when an operator asks for it:
+
+## Ask a replica to resync
+
+Task hb5, off by default. For a replica that is far behind: it takes A's newest checkpoint instead
+of every frame that it lacks. **Nothing starts this by itself.** A replica that is only a little
+behind catches up alone and needs no request.
+
+```
+homelabfs replica-resync --config FILE --volume UUID --replica NODE
+```
+
+Run it **at A**, the node that orders the writes, with A's configuration. `NODE` is the node UUID
+of the replica. A must have published a checkpoint (`all_origin_checkpoints`).
+
+**What happens.** A checks its newest checkpoint and writes a durable order into its own journal. The
+command returns then. The replica reads the order in its copy of A's journal, fetches the checkpoint
+and installs it. It gives up its older frames for it. When the replica has confirmed the checkpoint,
+A ends the order with a second record, and new frames reach the replica as before. A failure on
+the way is in the replica's log as `replica resync`. The replica needs room on its disk for the checkpoint.
+
+**A replica with a bad disk.** A checkpoint that went bad on the replica is written again from what
+the replica still has of it, or replaced by the next one that you order. Until then the replica
+confirms nothing that rests on it. A damaged copy of another node's journal is replaced too. The
+damaged files stay on the disk, in `replica-gated-v3/.../damaged-*` and `replica-v3/divergent-evidence/`, and
+the disk keeps the note of a loss (`replica-lost-v3`). If the damaged copy is that of A's journal, the
+replica does not see the order. If the replica cannot repair the checkpoint, A may refuse a new
+order with "needs no resync": what the replica confirmed before, in the same run, still counts. Restart
+the replica, then ask again. [E5](Checkpoints/02-rc05-policy-grants-resync-layout.md) has the rules.
+
+**The answer** is one JSON object:
+
+| Field | Meaning |
+|---|---|
+| `replica` | the node that was named |
+| `checkpoint` | the digest of the checkpoint that it shall fetch |
+| `policy_serial` | the number of this order among the orders and ends for this replica |
+| `policy_sequence` | the frame of A's journal that holds it |
+| `already` | `true`: the same order was there before, and A wrote nothing |
+
+With an error it prints nothing and nothing was ordered, unless the text says `outcome unknown`. Then the order may be there. Asking again is safe.
+
+**The key.** `all_origin_replica_resync` (bool) needs `all_origin_retirement` and `all_origin_admin`.
+Set it on every node or on none: a node without it does not follow an order. It excludes:
+
+- `all_origin_replica_inspect`, which reads every journal from its first frame;
+- `all_origin_readiness`, and with it a restart pass, `all_origin_transition` and `all_origin_takeover`:
+  they judge the frames on a replica's disk, and nobody has shown that they judge one right that gave frames up;
+- `all_origin_emergency` and `all_origin_accept_loss`, for the same reason;
+- `all_origin_snapshot_holder`, whose snapshots can need the older frames;
+- `all_origin_nameless_end`: its checkpoints have another format, and no test has sent one to a replica;
+- the `all_origin_nfs_lab` keys and `trim`, which do not go with checkpoints or with `all_origin` anyway.
+
+**On the wire**, to the [replication-serve socket](Administration.md#replication-serve-socket-155), in one line each:
+
+```
+{"version":1,"operation":"replica-resync","volume":"UUID","replica":"UUID"}
+{"version":1,"replica_resync":{"replica":"UUID","checkpoint":"HEX","policy_serial":N,"policy_sequence":N,"already":false}}
+```
+
+- The request has exactly these four fields. Without the key it is refused as on a daemon that does not know it: `invalid request`.
+- It is a Control operation, for the daemon's UID and, with an admin policy, for its `control` list. The volume must be the one of this daemon.
+- The audit log has the request before A writes anything, and then its end: `applied`, `unchanged`,
+  `rejected` or `uncertain`. Each names the replica, and the order if there is one. A refused request is there as `denied`.
+  An older build does not start with an audit log that has such a record: move the log away first.
+- One at a time. A second request gets `busy: ...` at once. The stop of the daemon ends it.
+- **The limit is 2 minutes, and A reads the whole checkpoint first.** So a checkpoint that A's disk does not
+  give within that time cannot be ordered: 1 GiB needs about 9 MiB/s. The answer is then a refusal
+  (`rejected`) and nothing was written; to ask again helps only if the disk was busy.
 
 ## Parts
 

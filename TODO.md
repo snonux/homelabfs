@@ -59,14 +59,14 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
   A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)).
-- Next: A program that activates the first authority in etcd, more than 64 KiB and 63 changes, and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a-real-run-needs)).
+- Next: The command of `ad5` that builds the first authority for an ordered formation, used in the VM test of the restart; a volume without an end (retirement beside the mount); and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a-real-run-needs)).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
 [notes](docs/todo-notes/hb5.md)
 
-- State: Started, most slices on `main`, off by default. A daemon rebuilds its view from the empty volume and its own disk and gives the digest (`all_origin_replica_inspect`).
-- Next: Let a daemon fetch a snapshot, off by default: a key for the transfer apart from `runs`, the way back after it (`RetireResync`), a policy only for a replica that needs one; then going on from the rebuilt view to A's newest cut. The open points are in the last entry of the notes. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
+- State: Started, most slices on `main`, off by default. An operator can have a lagging replica [fetch A's checkpoint](docs/spec/Checkpoints.md#ask-a-replica-to-resync) (`all_origin_replica_resync`), shown with three real daemons. A daemon rebuilds its view from the empty volume and its own disk and gives the digest (`all_origin_replica_inspect`).
+- Next: A daemon that builds a view from the installed checkpoint and goes on to A's newest cut; no daemon reads an installed checkpoint yet. It needs a lab volume with checkpoints that restarts and takeover can live with (`9d5`, `ad5`). Before the first trim: see the notes; their last entries list what is open.
 
 ### ad5: Takeover: another node takes over when the owner fails
 

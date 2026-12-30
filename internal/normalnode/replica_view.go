@@ -311,7 +311,7 @@ func (r *viewRun) replay(ctx context.Context, cut record.SelectedRef, baseline s
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := verify.New(verify.Config{Authority: r.a, Frames: history, Delegate: viewTrust{}})
+	verifier, err := verify.New(verify.Config{Authority: r.a, Frames: history, Delegate: viewTrust{}, Journals: history})
 	if err != nil {
 		return nil, err
 	}

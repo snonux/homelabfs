@@ -56,8 +56,8 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if err := checkLabRestart(c); err != nil {
 		return nil, err
 	}
-	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginSnapshotCheckpoints || c.AllOriginTakeover) {
-		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_nfs_lab_restart, _snapshot_checkpoints and _takeover")
+	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginSnapshotCheckpoints || c.AllOriginTakeover) {
+		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_snapshot_checkpoints and all_origin_takeover")
 	}
 	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
 		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _checkpoints, _emergency, _accept_loss and trim")

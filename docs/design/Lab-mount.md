@@ -59,9 +59,9 @@ on when C comes back. The call that was under way gets `NFS3ERR_IO` all the same
 
 The key `all_origin_nfs_lab_large`, off by default, on all three nodes or on none, gives the
 volume 512 KiB instead of 64 and room for 255 changes instead of 63. It needs
-`all_origin_nfs_lab_mount` and excludes the restart of C, the snapshot checkpoints and the
-takeover. The restart was never tested with it, and it does not fit: the messages of C's return list every write in at most 64 KiB,
-which holds little more than 64. The bounds of the other two nobody has compared with it. `authority-first` refuses nodes of which only some have it; so
+`all_origin_nfs_lab_mount` and excludes the snapshot checkpoints and the
+takeover, whose bounds nobody has compared with it. Since 2026-12-30 it goes with [C's return](#node-c-comes-back):
+the seal and the reports name each change of the run, 255 at most, in one message of up to 1 MiB. `authority-first` refuses nodes of which only some have it; so
 the file of `authority-first-identity` has a field for it, and all three files must come from
 one version of the program. Nobody compares the key again later, for instance in `authority-install`. If the nodes then differ, the
 smaller limit of A and C ends the writes with `NFS3ERR_NOSPC`, and a node without the key refuses to inspect
@@ -154,7 +154,8 @@ After a power cut A can take up to 30 s to notice that the old session is gone, 
 - 64 returns, each after a completed one. If a launch of C reached A and is not admitted within three
   minutes, every call gets `NFS3ERR_IO` from then on.
 - A start that passes these checks and then fails for another reason, such as a full disk,
-  a disk so slow that reading and syncing C's journal takes over a minute,
+  a disk so slow that reading and syncing C's journal takes over a minute (each return reads and
+  syncs the files of the whole run, some 1,100 in the larger volume),
   or an A that stops at that moment, was C's last. So was a start that counted and stopped before it reached A.
 - C stays out if its disk lacks or damaged a frame that it had once told A to be durable, as
   after a disk that lies about a sync, or if its last frame has the full length and wrong bytes. C's log says that the restart driver stopped, and
@@ -278,7 +279,8 @@ The node keeps that word for a retry: one that writes hears of each new cut befo
 | A frame is missing, damaged or not here yet; the disk lost frames before | `Unavailable` or the read's error |
 | Another certificate, another baseline, a frame that does not fit | `Stale` or `Invalid` |
 | A checkpoint, a trimmed journal, a resync anchor, `runs`, a baseline that only A knows | `errViewStart` (`Unsupported`) |
-| A slot of a transaction, a slot that a successor finished, another writer within a journal | `Stale` |
+| A slot of a transaction, a launch that ended, a second journal of one launch | `Stale` |
+| A slot that a later launch of its origin finished, or its own in the same journal, without [A's proof](../spec/Takeover/02-r17-streams-reconciliation.md#a-finished-slot-in-the-replay-of-a-replica) | `Invalid`, or `Unavailable` if a frame of the proof is not here |
 | More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
 | Another install before or during the rebuild, no session with A | `ErrNotReady` |
 

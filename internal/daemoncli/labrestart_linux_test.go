@@ -28,11 +28,16 @@ func withLabRestart(c *Config, listen string) {
 }
 
 // restartLab is startLabMounts with the restart key, and what C's next start needs.
-func restartLab(t *testing.T) (*labMounts, *coord.Memory, serveOptions) {
+func restartLab(t *testing.T, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions) {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	s, m, o, a := coordinatedMembersWith(t, false, func(c *Config) { withLabRestart(c, "127.0.0.1:"+itoa(testport.Reserve(t))) })
+	s, m, o, a := coordinatedMembersWith(t, false, func(c *Config) {
+		withLabRestart(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
+		for _, change := range more {
+			change(c)
+		}
+	})
 	s.published = true
 	x := &labMounts{catchUpCluster: &catchUpCluster{serveCluster: s, auth: a}}
 	for _, m := range []int{0, 2} {

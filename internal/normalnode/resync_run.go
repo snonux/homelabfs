@@ -50,10 +50,15 @@ func (c *CatchUp) driveResync(ctx context.Context, r *catchUpRound, a record.Nor
 	c.o.Report("replica resync", record.UUID{}, driveReplicaResync(ctx, c))
 }
 
-// startResync starts a run for r, whose authority a is, if none runs. Only the goroutine
-// of the steps calls it. A run that was cancelled, or that a promise kept from the install,
-// reports nothing: that is no failure.
+// startResync starts a run for r, whose authority a is, if none runs.
 func (c *CatchUp) startResync(ctx context.Context, r *catchUpRound, a record.NormalAuthority) {
+	c.runResync(ctx, r, func(ctx context.Context) error { return fetchAndInstall(ctx, c, r, a) })
+}
+
+// runResync starts work for r beside the steps, if no run of r is left. Only the goroutine
+// of the steps calls it. A run that was cancelled, or that a promise or another authority kept
+// from the install, reports nothing: that is no failure.
+func (c *CatchUp) runResync(ctx context.Context, r *catchUpRound, work func(context.Context) error) {
 	if r.resync != nil && !r.resync.over() {
 		return
 	}
@@ -63,7 +68,7 @@ func (c *CatchUp) startResync(ctx context.Context, r *catchUpRound, a record.Nor
 	go func() {
 		defer close(run.done)
 		defer cancel()
-		err := fetchAndInstall(ctx, c, r, a)
+		err := work(ctx)
 		if ctx.Err() == nil && !errors.Is(err, receiver.ErrNotPermitted) {
 			c.o.Report("replica resync", record.UUID{}, err)
 		}

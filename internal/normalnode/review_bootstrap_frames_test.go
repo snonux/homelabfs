@@ -146,7 +146,9 @@ func TestReviewBootstrapPredecessorAtEachSlot(t *testing.T) {
 		}
 		return nil
 	}
-	in.CheckPublished = func(record.ClosureCheckpoint) (logicalview.CheckPublication, error) { return check, nil }
+	in.CheckPublished = func(record.ClosureCheckpoint, logicalview.RetiredClaims) (logicalview.CheckPublication, error) {
+		return check, nil
+	}
 	start := in.View.Budget.Usage()
 	s, _, err := r.RestoreInstalled(t.Context(), in)
 	if n != 2 || !errors.Is(err, context.Canceled) || s != nil || start != in.View.Budget.Usage() {

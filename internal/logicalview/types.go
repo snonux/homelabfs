@@ -6,7 +6,6 @@ package logicalview
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -115,10 +114,6 @@ type Config struct {
 	// new, and Restore refuses a state with another setting. It needs Limits.Ledger and
 	// excludes transactions.
 	NamelessEnd bool
-	// Adopted is what seals of the authority's sequencer proved of slots that are over: whose
-	// frames count for a claim that a checkpoint has of them. A view that serves gets the one
-	// that is open by Adopt.
-	Adopted []*record.Adoption
 }
 
 // Stage binds immutable internal claim bytes to one exact ordered candidate.
@@ -220,17 +215,6 @@ type Store struct {
 	used              atomic.Int64                       // visible.bytes and 1, for UsedBytes; 0 is unknown
 	closed            bool
 	replayed          bool // by ReplayGenesis: takes no write
-	adopted           atomic.Pointer[record.Adoption]
-}
-
-// Adopt lets the successor of a restarted origin prove its stream for the slot that a
-// names. The Verifier checks the frames themselves.
-func (s *Store) Adopt(a *record.Adoption) { s.adopted.Store(a) }
-
-// holds reports whether holder speaks for the durable frames of the origin of slot.
-func (s *Store) holds(slot record.OrderedSlot, origin, holder record.Launch) bool {
-	return s.adopted.Load().Holds(slot, origin, holder) ||
-		slices.ContainsFunc(s.config.Adopted, func(a *record.Adoption) bool { return a.Holds(slot, origin, holder) })
 }
 
 // Observation pins one atomic visible closure cut. All planning, metadata,

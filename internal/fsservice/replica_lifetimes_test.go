@@ -6,6 +6,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 // lifetimeRef is frame seq of node's journal, written by its launch.
@@ -62,7 +63,7 @@ func TestReplicaLifetimes(t *testing.T) {
 		"nodes do not disturb each other":    {[]record.NormalRef{c(1, 1, 5)}, []record.NormalRef{lifetimeRef(2, 1, 1, 1, kindResult), c(1, 1, 6), lifetimeRef(2, 2, 2, 1, kindResult), c(1, 1, 7)}, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pos, err := cutPositions(lifetimeCut(tc.cut...))
+			pos, err := cutPositions(lifetimeCut(tc.cut...), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +95,7 @@ func TestReplicaLifetimesOfSlots(t *testing.T) {
 		"earlier":        {lifetimeRef(3, 1, 1, 6, kindResult), false},
 		"second journal": {lifetimeRef(3, 2, 4, 6, kindResult), false},
 	} {
-		pos, err := cutPositions(m)
+		pos, err := cutPositions(m, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +119,7 @@ func TestReplicaLifetimesReceipts(t *testing.T) {
 		"moved since the cut": {[]record.NormalRef{lifetimeRef(2, 1, 1, 4, receipt)}, []record.NormalRef{lifetimeRef(2, 1, 8, 1, receipt)}, 0},
 		"A's, beside A's own": {nil, []record.NormalRef{lifetimeRef(1, 1, 8, 1, receipt)}, 0},
 	} {
-		pos, err := cutPositions(lifetimeCut(tc.cut...))
+		pos, err := cutPositions(lifetimeCut(tc.cut...), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,11 +145,11 @@ func TestReplicaLifetimesSuccessorEndsSlot(t *testing.T) {
 		first.Serial, first.Grant, first.Fragment = 1, lifetimeRef(1, 1, 1, 1, kindGrant), lifetimeRef(3, 1, 1, 1, kindPart)
 		m := lifetimeCut(result)
 		m.Slots = []record.SlotMapping{first, second}
-		if _, err := cutPositions(m); !errors.Is(err, fsapi.Unsupported) {
+		if _, err := cutPositions(m, nil); !errors.Is(err, fsapi.Unsupported) {
 			t.Errorf("%s: %v", name, err)
 		}
 		m.Slots = m.Slots[:1]
-		pos, err := cutPositions(m)
+		pos, err := cutPositions(m, nil)
 		if err != nil || pos.take(lifetimeRef(3, 1, 9, 1, kindResult)) || !pos.take(lifetimeRef(3, 2, 2, 1, kindResult)) {
 			t.Errorf("%s: only the successor goes on, in its own journal: %v", name, err)
 		}
@@ -172,8 +173,34 @@ func TestReplicaLifetimesRefuseCut(t *testing.T) {
 		"two last frames": lifetimeCut(one, two), "slot in another journal": split, "slots return to an earlier lifetime": back,
 		"certificate in another journal": lifetimeCut(lifetimeRef(1, 1, 2, 9, kindGrant)),
 	} {
-		if _, err := cutPositions(m); !errors.Is(err, fsapi.Unsupported) {
+		if _, err := cutPositions(m, nil); !errors.Is(err, fsapi.Unsupported) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The search for A's seal of a journal's last writer starts at the certificate of the
+// journal's last slot, listed or retired, and not at the cut, which may lie behind it.
+func TestReplicaHandoverStartsAtTheLastSlotOfTheJournal(t *testing.T) {
+	cert := func(seq uint64) record.NormalRef { return lifetimeRef(1, 1, 1, seq, record.NormalSelectionKind) }
+	last := lifetimeRef(3, 1, 1, 5, kindResult)
+	listed := lifetimeCut(last)
+	listed.Slots = []record.SlotMapping{{Serial: 1, Selection: cert(3), Grant: lifetimeRef(1, 1, 1, 1, kindGrant), Fragment: lifetimeRef(3, 1, 1, 3, kindPart)}}
+	retired := func(visit func(logicalview.Claim) error) error {
+		return visit(logicalview.Claim{Stage: logicalview.Stage{Origin: last.Stream, OriginLaunch: last.Creator}, Evidence: &logicalview.Evidence{Selected: record.SelectedRef{Certificate: cert(2)}}})
+	}
+	for name, tc := range map[string]struct {
+		m       record.ClosureCheckpoint
+		retired logicalview.RetiredClaims
+		want    uint64
+	}{"listed": {listed, nil, 3}, "retired": {lifetimeCut(last), retired, 2}, "unknown": {lifetimeCut(last), nil, 9}} {
+		pos, err := cutPositions(tc.m, tc.retired)
+		next := record.Launch{Node: last.Creator.Node, Incarnation: record.UUID{3, 2}}
+		if err != nil || !pos.grant(next, last.Stream) {
+			t.Fatal(name, err)
+		}
+		if h := pos.moved[last.Stream]; h.Since.Sequence != tc.want || h.Old != last.Creator || h.Next != next || h.Last != 5 || h.Late != (name == "unknown") {
+			t.Errorf("%s: %+v", name, h)
 		}
 	}
 }

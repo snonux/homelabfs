@@ -338,7 +338,7 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 	}
 	if err == nil && c.AllOriginRetirement {
 		err = retirementRoles(s.roles)
-		s.roles.NamelessEnd = c.AllOriginNamelessEnd
+		s.roles.NamelessEnd, s.roles.Resync = c.AllOriginNamelessEnd, c.AllOriginReplicaResync
 	}
 	if err == nil && (c.AllOriginRetention || opts.restartPort != 0 && c.AllOriginPromises) {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)

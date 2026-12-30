@@ -20,7 +20,7 @@ func (v *Verifier) checkSlot(g logicalview.Stage, e logicalview.Evidence, f *fac
 	if err := v.checkVolumes(g, f.selection); err != nil {
 		return err
 	}
-	if err := checkFragment(f); err != nil {
+	if err := v.checkFragment(f); err != nil {
 		return err
 	}
 	if err := checkPrepared(g, f); err != nil {
@@ -99,8 +99,9 @@ func (v *Verifier) checkVolumes(g logicalview.Stage, s record.SlotSelection) err
 }
 
 // checkFragment requires a complete origin-local copy of the grant written
-// before the choice. Every listed fragment must be present.
-func checkFragment(f *facts) error {
+// before the choice, by the launch of the grant or by the one that made the
+// choice (checkSuccessor). Every listed fragment must be present.
+func (v *Verifier) checkFragment(f *facts) error {
 	found := false
 	for _, ref := range f.choice.Fragment {
 		var part record.OriginFragment
@@ -108,7 +109,7 @@ func checkFragment(f *facts) error {
 			return err
 		}
 		original, err := record.NormalReference(part.GrantBytes)
-		found = found || err == nil && original == f.selection.Grant && f.adopted.Stages(f.grant.Slot, f.grant.OriginLaunch, ref.Creator) && ref.Stream == f.grant.Origin && ref.Sequence < f.selection.Choice.Sequence
+		found = found || err == nil && original == f.selection.Grant && v.mayStage(f, ref.Creator) && ref.Stream == f.grant.Origin && ref.Sequence < f.selection.Choice.Sequence
 	}
 	if !found {
 		return reject(fsapi.Invalid, "choice without a complete origin-local grant fragment")

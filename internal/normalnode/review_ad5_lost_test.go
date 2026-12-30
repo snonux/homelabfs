@@ -90,7 +90,11 @@ func TestReviewLostDiskWhatAReaderSawIsThere(t *testing.T) {
 		if _, err := p.exchange(b, c); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		v, in := w.view(p.nodes[b.starts[0].Node], p.promise)
+		agreed, err := p.agrees(b, c)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		v, in := w.view(p.nodes[b.starts[0].Node], p.promise, agreed)
 		through, _ := v.Through()
 		if through < seen {
 			t.Errorf("seed %d: a reader saw slot %d, and the successor ends at slot %d", seed, seen, through)
