@@ -4,7 +4,7 @@
 # "Rows in VMs"): TestLabRow<NAME>ThreeVMs of internal/daemoncli, all without a NAME:
 #   EtcdAndLinks LostHistory PartnerDies SlowReplica   8 to 15 minutes each
 #   ResyncInterrupted                                  16 minutes, with the mounts of the Rocky VM r0 as well
-#   LaggingSuccessor PausedOwner                       25 to 40 minutes each, with a whole takeover
+#   LaggingSuccessor PausedOwner                       40 to 45 minutes each, with a whole takeover
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
