@@ -43,6 +43,19 @@ before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
 
+**30 December, `7c24ddaf1`** (after PR 86), with the race detector and the same settings as below: the 111 Go packages
+that the changes since `c3bde9261` touch or that depend on them, without `internal/normalnode` and
+`internal/daemoncli` (those: above). 108 are green. The mount tests: all green. No fault of the product was found.
+
+| Red | Cause | State |
+|---|---|---|
+| `internal/smokeadapter` `TestFormVolumeStops/C_never_has_an_export` | its 10 s were over before the nodes were asked who they are, at a load of 25 | such a try is repeated with twice the time, PR 93 |
+| `internal/apply` `TestReviewDuplicateBetweenSealAndMark` | a commit in the background decided whether the test came to the state it tests: red in 102 of 200 repeats | only the stop commits now, 300 of 300 green, PR 93 |
+| `internal/recovery/takeover` `TestReviewT9eCommandsAtOnce` | a data race in the test only: it looked at the list of clients while a client that its command had left was still being opened | repaired, PR 91 |
+
+Two new tests of `internal/replication/sequencer` need 45 minutes each here with the race detector, beside others:
+`TestTheNextStartInsideTheSameAuthority` and `TestAStartInsideAnAuthorityReadsTheHistoryOfTheFullReplay`.
+
 **30 December, `c3bde9261`** (after PR 70), with the race detector, 4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`: of 136
 Go packages without `internal/normalnode` and `internal/daemoncli` (those: above) 135 are green.
 The mount tests: one red. The lab tools' tests (all 123 modules, 3,223 tests): four red. No fault of the product was
