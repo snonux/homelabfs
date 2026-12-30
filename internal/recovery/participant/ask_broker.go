@@ -102,11 +102,16 @@ func (a *askAttempt) allowsSent(x Exchange) error {
 		if y.Target == x.Target && len(y.Proof) != 0 {
 			return bad("about a launch whose end is proven")
 		}
-		if !x.Question && !y.Question && y.Target.VM == x.Target.VM && y.Open() {
+		if !x.Question && !y.Question && y.Target.VM == x.Target.VM && y.Open() && !a.provenEnd(y.Target) {
 			return bad("beside a request that is open")
 		}
 	}
 	return nil
+}
+
+// provenEnd: a recorded stop can prove the end of a launch whose own request never got an answer. Nothing is open about it then.
+func (a *askAttempt) provenEnd(t codec.Target) bool {
+	return slices.ContainsFunc(a.exchanges, func(x Exchange) bool { return x.Target == t && len(x.Proof) != 0 })
 }
 
 // allowsReply: an exchange has one answer, and of the questions about a launch only the last can be answered.

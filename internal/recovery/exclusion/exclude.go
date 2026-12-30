@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -88,20 +89,28 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 	if err != nil {
 		return err
 	}
+	var stale error // why the attestation of the open request is not taken
 	if open != nil {
-		err := e.submit(ctx, c, g, *open)
-		if !errors.Is(err, codec.ErrGuard) {
-			return err
+		if stale = e.submit(ctx, c, g, *open); !errors.Is(stale, codec.ErrGuard) && !errors.Is(stale, errNotAbove) {
+			return stale
 		}
-		// The guest was stopped for this very request, and the guard went on since, as by a recovery launch. The first check
-		// does not take the proof any more; a recorded stop says what is true now.
+		// The guest was stopped for this very request, and the guard went on since, as by a recovery launch, or the floor is not
+		// below the attestation. A recorded stop says what is true now, and is held against the same floor.
 	}
 	err = e.question(ctx, c, g)
-	if !errors.Is(err, ErrNotStopped) || open != nil || !g.mayStop {
+	if reason := takeover.WaitReason(err); stale != nil && reason != "" {
+		return takeover.WaitFor(reason, fmt.Errorf("%w; %w", stale, err))
+	}
+	if !errors.Is(err, ErrNotStopped) || !g.mayStop {
 		return err
 	}
 	return e.order(ctx, c, g, all)
 }
+
+// errNotAbove: an attestation has no history, so at the revision of the floor it says nothing about which of the two came first.
+// Both can be true, as a stop revokes nothing anew behind one that ended UNKNOWN. Of a store that was put back it is a sign too,
+// and there the recorded stop is refused for the same floor.
+var errNotAbove = errors.New("exclusion: the attestation does not raise the floor")
 
 func (e *Excluder) openRequest(attempt record.UUID, t codec.Target) (*participant.Exchange, error) {
 	all, err := e.cfg.Asks.Exchanges(attempt)
@@ -215,7 +224,7 @@ func (e *Excluder) submit(ctx context.Context, c takeover.Case, g guest, x parti
 		return waitClose(g.node(), "exclusion: the attestation is no proof: %w", err)
 	}
 	if made != floor && !participant.FloorRises(floor, made) {
-		return waitClose(g.node(), "exclusion: the attestation is of revision %d of the guard, and revision %d was accepted before", made.Guard().Revision, floor.Guard().Revision)
+		return waitClose(g.node(), "%w: it is of revision %d of the guard, and revision %d was accepted before", errNotAbove, made.Guard().Revision, floor.Guard().Revision)
 	}
 	return e.accept(ctx, c, g, x.Nonce, res.Attestation)
 }

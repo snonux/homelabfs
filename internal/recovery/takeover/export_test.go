@@ -64,9 +64,10 @@ func (s Seat) Begin(before ...record.UUID) (*Attempt, error) {
 	return s.Start(s.w.t.Context(), cmd)
 }
 
-func (s Seat) Run(a *Attempt) string   { s.w.t.Helper(); return s.run(a) }
-func (s Seat) Waits(a *Attempt) string { s.w.t.Helper(); return s.waits(a) }
-func (s Seat) Close()                  { _ = s.asks.Close() }
+func (s Seat) Run(a *Attempt) string    { s.w.t.Helper(); return s.run(a) }
+func (s Seat) Waits(a *Attempt) string  { s.w.t.Helper(); return s.waits(a) }
+func (s Seat) Detail(a *Attempt) string { return a.detail }
+func (s Seat) Close()                   { _ = s.asks.Close() }
 
 // Fenced are the launches with a record for each right and view, by whether an attestation closed them.
 func (s Seat) Fenced(t *testing.T, a *Attempt) map[record.Launch]bool {

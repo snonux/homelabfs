@@ -17,7 +17,7 @@ import (
 
 const atC4 = "WAITING(survey-not-built)"
 
-func waitsFor(node byte) string { return "WAITING(close:" + id(node).String() + ")" }
+func waitsFor(node byte) string { return "WAITING(open-after-C3:" + id(node).String() + ")" }
 
 // broker stands for C3. It has the proofs that a test gives it, and says done for whatever it was asked: what it
 // did not prove is for C4 to find.

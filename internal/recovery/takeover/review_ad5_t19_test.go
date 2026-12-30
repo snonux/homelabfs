@@ -105,7 +105,7 @@ func (s *seat) missed(b *broker, a *Attempt, l record.Launch) {
 		t.Fatalf("C3 does not know the launch: %s, %s", got, a.detail)
 	}
 	b.knows = append(b.knows, l)
-	if got := s.waits(a); got != "WAITING(close:"+l.Node.String()+")" {
+	if got := s.waits(a); got != "WAITING(open-after-C3:"+l.Node.String()+")" {
 		t.Fatalf("nothing closes the launch: %s", got)
 	}
 	b.proofs = append(b.proofs, proof(l, 200))

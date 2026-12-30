@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -186,7 +185,7 @@ func (s *storm) safe(did string) {
 }
 
 func TestReviewStorm(t *testing.T) {
-	again, lies, stops := 0, 0, 0
+	lies, stops := 0, 0
 	for seed := range uint64(60) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			s := newStorm(t, seed)
@@ -197,18 +196,8 @@ func TestReviewStorm(t *testing.T) {
 			s.calm = true
 			s.rig.Guest(id(nodeA)).Hangs = false
 			s.reopen()
-			err := errAway
-			for commands := 0; err != nil; commands++ {
-				if commands == 3 {
-					t.Fatal("three commands do not help: ", err)
-				}
-				if commands > 0 {
-					again++
-					if !strings.Contains(err.Error(), "was accepted before") {
-						t.Fatal(err)
-					}
-				}
-				err = s.command()
+			if err := s.command(); err != nil {
+				t.Fatal("one command does not help: ", err)
 			}
 			s.safe("calm")
 			if len(s.closed(s.c)) != len(s.c.Open) {
@@ -224,7 +213,7 @@ func TestReviewStorm(t *testing.T) {
 			lies, stops = lies+s.lies, stops+s.rig.Stops(id(nodeA))
 		})
 	}
-	t.Logf("%d answers to something else, %d stops, and %d times a new command was needed", lies, stops, again)
+	t.Logf("%d answers to something else, %d stops", lies, stops)
 }
 
 // command is a new attempt with nothing in its way.
@@ -241,8 +230,8 @@ func (s *storm) command() (err error) {
 
 // The stop of A ended UNKNOWN in one attempt, and A had an earlier launch that is recorded. In the next attempt the recorded
 // stop of the earlier one gives a floor of the revision that revoked both, and the attestation of the new stop has the same
-// one. A is stopped, and the attempt refuses the proof for ever. Nothing was lost, slow or a lie.
-func TestReviewShowsAProofRefusedAfterUnknown(t *testing.T) {
+// one. A is stopped, and the recorded stop of it is the proof. Nothing was lost, slow or a lie.
+func TestReviewAProofIsTakenAfterUnknown(t *testing.T) {
 	b := newBench(t)
 	b.finish(b.attempt(9))
 	b.end(9)
@@ -257,12 +246,13 @@ func TestReviewShowsAProofRefusedAfterUnknown(t *testing.T) {
 	b.rig.Guest(id(nodeA)).Hangs = false
 	c = b.attempt(11, later.Daemon)
 	b.waits(c, 1, waitA, "is stored")
-	b.waits(c, 20, waitA, "revision 3 was accepted before")
+	if _, err := b.step(c); err != nil {
+		t.Fatal(err)
+	}
+	b.finish(c)
 	if b.rig.Guest(id(nodeA)).Running {
 		t.Fatal("A runs")
 	}
-	b.end(11)
-	b.finish(b.attempt(12, later.Daemon))
 }
 
 // A opens a view after the request was stored, and the inventory of the broker, which a person wrote, does not know it yet.
@@ -297,8 +287,8 @@ func TestReviewShowsNoGenerationNoStop(t *testing.T) {
 }
 
 // The guest of A was started again while its request was open. The new launch needs a request of its own, and the open one
-// forbids it although the stop that it asked for is proven. The error has no name, and each try asks for an approval.
-func TestReviewShowsAnOpenRequestBesideAProof(t *testing.T) {
+// does not forbid it, as the stop that it asked for is proven.
+func TestReviewAnOpenRequestBesideAProofForbidsNothing(t *testing.T) {
 	b := newBench(t)
 	c := b.attempt(9)
 	b.waits(c, 1, waitA, "is stored")
@@ -309,16 +299,14 @@ func TestReviewShowsAnOpenRequestBesideAProof(t *testing.T) {
 	later := exclusion.Run{Daemon: launch(nodeA, 40), Guest: target(b, nodeA), Generations: []record.UUID{id(70)}}
 	b.runs = append(b.runs, later)
 	c = b.request(9, later.Daemon)
-	for range 4 {
-		if _, err := b.step(c); err == nil || takeover.WaitReason(err) != "" || !strings.Contains(err.Error(), "beside a request that is open") {
-			t.Fatal(err)
-		}
-	}
+	b.waits(c, 1, waitA, "is stored")
 	if b.rig.Stops(id(nodeA)) != 1 {
 		t.Fatal("stops")
 	}
-	b.end(9)
-	b.finish(b.attempt(10, later.Daemon)) // a new command helps
+	b.finish(c)
+	if b.rig.Stops(id(nodeA)) != 2 {
+		t.Fatal("stops")
+	}
 }
 
 // C4 does not go round C3 for a view that the guest had, and a stale join record is believed: C3 has the broker's word that
@@ -411,8 +399,8 @@ func TestReviewShowsAnApprovalOfAnotherAttempt(t *testing.T) {
 }
 
 // An open request, and a recorded stop of the same revision that came in between: the attestation has no history, so it counts
-// as lower than the floor, for as long as the attempt lives.
-func TestReviewShowsAnAttestationBelowAnAnswerOfItsRevision(t *testing.T) {
+// as lower than the floor, and the recorded stop of this launch takes its place.
+func TestReviewAnAttestationBelowAnAnswerOfItsRevision(t *testing.T) {
 	b := newBench(t)
 	b.finish(b.attempt(8))
 	b.end(8)
@@ -427,9 +415,10 @@ func TestReviewShowsAnAttestationBelowAnAnswerOfItsRevision(t *testing.T) {
 	older := exclusion.Run{Daemon: launch(nodeA, 77), Guest: was.Guest, Generations: was.Generations}
 	b.runs = append([]exclusion.Run{older}, b.runs...)
 	c = b.request(9, older.Daemon)
-	b.waits(c, 4, waitA, "was accepted before")
-	b.end(9)
-	b.finish(b.attempt(10, older.Daemon))
+	b.finish(c)
+	if b.rig.Stops(id(nodeA)) != 2 {
+		t.Fatal("stops")
+	}
 }
 
 // slowOrders lets the caller's context end while a person thinks.

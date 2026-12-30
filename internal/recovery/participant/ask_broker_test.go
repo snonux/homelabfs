@@ -177,6 +177,27 @@ func TestExchangesThatAreRefused(t *testing.T) {
 	}
 }
 
+// A request that never got an answer is over once a recorded stop proved the end of its launch: the next launch of that guest
+// can have one of its own, and only one. The log reads the same after a restart.
+func TestAProvenLaunchHasNoOpenRequest(t *testing.T) {
+	a, later := guestOf(nodeA, 0x40), guestOf(nodeA, 0x44)
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openAsks(t, disk, controller)
+	play(t, s, append(brokerLife(t)[:3], sends(stopOf(t, a, 2)), sends(questionAbout(t, a, 3))))
+	if err := sends(stopOf(t, later, 9))(t.Context(), s); !errors.Is(err, ErrInvalid) {
+		t.Fatal("beside a request that is open:", err)
+	}
+	play(t, s, []askCall{proves(3, "signed"), sends(stopOf(t, later, 9))})
+	before := exchangesSay(t, s)
+	_ = s.Close()
+	if s = openAsks(t, disk, controller); exchangesSay(t, s) != before {
+		t.Fatal("the log says something else")
+	}
+	if err := sends(stopOf(t, later, 10))(t.Context(), s); !errors.Is(err, ErrInvalid) {
+		t.Fatal("a second one:", err)
+	}
+}
+
 // A nonce stays used after its attempt is over, and after a restart.
 func TestANonceIsUsedOnceByAllAttempts(t *testing.T) {
 	disk := newDisk(t, 1, vfs.Lose)

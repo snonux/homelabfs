@@ -3,6 +3,7 @@ package takeover_test
 // Attacks of the independent review of T10 (docs/reviews/REVIEW-ad5-t10.md), from the command to C4.
 
 import (
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -10,8 +11,8 @@ import (
 	. "git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
-// The guest of A is started again between the proof and C4, with a daemon that has rights. C4 must not complete. Shows: C3 of
-// this attempt is over, so nobody asks for that launch any more, and only a new command helps.
+// The guest of A is started again between the proof and C4, with a daemon that has rights. C4 must not complete. C3 of
+// this attempt is over, so nobody asks for that launch any more. The attempt says so by a name of its own, and a new command helps.
 func TestReviewAStartsAgainBeforeC4(t *testing.T) {
 	w := newWhole(t)
 	s := w.Sit(LaunchOf(NodeC, LifeC), NewStageDisk(t, 2))
@@ -31,15 +32,18 @@ func TestReviewAStartsAgainBeforeC4(t *testing.T) {
 	}
 	asked := 0
 	for i := range 4 {
-		if got := s.Waits(a); got != "WAITING(close:"+IDOf(NodeA).String()+")" {
+		if got := s.Waits(a); got != "WAITING(open-after-C3:"+IDOf(NodeA).String()+")" {
 			t.Fatal(got)
+		}
+		if said := s.Detail(a); !strings.Contains(said, later.Incarnation.String()) || !strings.Contains(said, "new command") {
+			t.Fatal(said)
 		}
 		if i == 0 {
 			asked = len(w.rig.Asked) + len(w.rig.Sent)
 		}
 	}
 	if !started || len(w.rig.Asked)+len(w.rig.Sent) != asked {
-		t.Fatal("the attempt asked for the new launch: the finding is cured")
+		t.Fatal("the attempt asked for the new launch")
 	}
 	w.stops(1, 0, 0)
 	b, err := s.Begin(a.ID())

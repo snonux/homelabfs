@@ -23,6 +23,9 @@ const codeC4 uint16 = 36
 // surveyNotBuilt is why an attempt ends behind C4, unless CloseConfig.Survey is there.
 const surveyNotBuilt = "survey-not-built"
 
+// openAfterC3 is the wait of C4 for a node. That of C3 is "close:", and a broker that answers ends it.
+const openAfterC3 = "open-after-C3:"
+
 // Exclusion is C3 and what it proves (internal/recovery/exclusion). Without one no attempt comes past C2, since nothing
 // else shows that A is over.
 type Exclusion struct {
@@ -65,7 +68,9 @@ func (a *Attempt) verifyClose(ctx context.Context) (transition.Outcome, error) {
 		return transition.Outcome{}, err
 	}
 	if !st.Complete {
-		return transition.Outcome{Hold: transition.Waiting, Reason: "close:" + st.Waiting[0].Launch.Node.String()}, nil
+		l := st.Waiting[0].Launch // C3 is over for each node, so nobody asks for a proof of this one any more
+		return transition.Outcome{}, WaitFor(openAfterC3+l.Node.String(), fmt.Errorf("takeover: launch %s of node %s is open, and this attempt asks for no other proof: "+
+			"it can have begun after C3, or opened a view. A person gives a new command", l.Incarnation, l.Node))
 	}
 	return transition.Outcome{}, nil
 }
