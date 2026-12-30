@@ -204,8 +204,9 @@ func (s reportSeals) keep(ctx context.Context, launch record.UUID, set survey.Se
 	return vfs.PublishFile(ctx, s.root, name+".tmp", name+sealSuffix, raw, nil)
 }
 
-// durable syncs the names from the control directory down to the seals of the attempt. Their bytes were synced under
-// another name.
+// durable syncs the names from the control directory down to the seals of the attempt, before one is written. If the sync of a
+// new directory failed, and the next one says yes without having written, the power can still take all of it. Then the cut end
+// of a report counts as lost work, and a person has to look.
 func (s reportSeals) durable(ctx context.Context) error {
 	for _, dir := range []string{".", sealDirectory, s.dir()} {
 		if err := s.root.SyncDir(ctx, dir); err != nil {

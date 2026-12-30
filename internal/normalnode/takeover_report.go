@@ -257,8 +257,9 @@ func (r *nodeReport) endWork(ctx context.Context) error {
 func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport, error) {
 	for _, s := range d.seals {
 		if s.attempt == r.promise.Transition && s.launch == r.self.Incarnation {
-			// The sync that ended the writing of it can have failed: then the seal is seen, and a power cut can still take it.
-			if err := r.seals.durable(ctx); err != nil {
+			// The sync that ended the writing of it can have failed: then the seal is seen, and a power cut can still take it. The
+			// same sync once more can say yes without having written, so the seal is written again.
+			if err := r.seals.keep(ctx, s.launch, s.set); err != nil {
 				return SealedReport{}, err
 			}
 			report, err := s.set.Confirm(r.authority, d.disk)

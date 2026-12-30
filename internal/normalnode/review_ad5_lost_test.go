@@ -4,11 +4,16 @@ package normalnode
 // cures C1 to C4. F and a number in the name of a test is the finding that it showed; it is cured.
 
 import (
+	"context"
 	"errors"
 	"math/rand/v2"
+	"path"
+	"slices"
 	"sync"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -59,6 +64,74 @@ func TestReviewLostDiskF4TwoReportsThatEachFit(t *testing.T) {
 	}
 	if _, err := r.forward(t.Context(), other.Frames); err != nil {
 		t.Fatalf("behind a seal that was there: %v", err)
+	}
+}
+
+// liar is a disk whose sync of a directory fails once and then succeeds without having written, as some file systems do. What
+// is renamed into the directory after that goes with the next sync.
+type liar struct {
+	*vfs.Simulator
+	dir   string
+	at    int // the sync of dir that fails
+	syncs int
+	lies  bool
+}
+
+func (l *liar) SyncDir(ctx context.Context, name string) error {
+	if name != l.dir {
+		return l.Simulator.SyncDir(ctx, name)
+	}
+	if l.syncs++; l.syncs == l.at {
+		l.lies = true
+		return errors.New("one sync failed")
+	}
+	if l.lies {
+		return nil
+	}
+	return l.Simulator.SyncDir(ctx, name)
+}
+
+func (l *liar) Rename(ctx context.Context, from, to string) error {
+	l.lies = l.lies && path.Dir(to) != l.dir
+	return l.Simulator.Rename(ctx, from, to)
+}
+
+// F7: the sync of the seal failed, and the next one says that all is well. Then the seal could still go with the power, and a
+// later launch found the report without it. So a repeat writes it under a new name. The same for what S5 keeps.
+func TestReviewLostDiskF7ASyncThatSaysYesAfterItFailed(t *testing.T) {
+	for at := 1; at <= 3; at++ {
+		s := newSmall(t, vfs.Lose, vfs.Lose)
+		l := &liar{Simulator: s.control, dir: reportSeals{attempt: s.promise.Transition}.dir(), at: at}
+		keep := func(do func(reportSeals) error) {
+			t.Helper()
+			if err := do(reportSeals{l, s.promise.Transition}); err != nil {
+				if err = do(reportSeals{l, s.promise.Transition}); err != nil {
+					t.Fatal(at, err)
+				}
+			}
+			s.crash()
+		}
+		r := s.launch(func(d *vfs.Simulator) segment.Backend {
+			if d == s.control {
+				return l
+			}
+			return d
+		})
+		keep(func(reportSeals) error {
+			d, _, err := r.standing(t.Context())
+			if errors.Is(err, errNoReport) {
+				_, err = r.sealAnew(t.Context(), d)
+			}
+			return err
+		})
+		if names, err := namesIn(t.Context(), s.control, l.dir); err != nil || !slices.Contains(names, r.self.Incarnation.String()+sealSuffix) {
+			t.Fatalf("sync %d failed, and the seal is gone: %v, %v", at, names, err)
+		}
+		l.syncs, l.lies = 0, false
+		keep(func(all reportSeals) error { return all.keepSaid(t.Context(), id(4), record.ReportSaid{Selected: 3}) })
+		if said, err := (reportSeals{s.control, s.promise.Transition}).said(t.Context(), id(4)); err != nil || said.Selected != 3 {
+			t.Fatalf("sync %d failed, and what S5 keeps is gone: %+v, %v", at, said, err)
+		}
 	}
 }
 

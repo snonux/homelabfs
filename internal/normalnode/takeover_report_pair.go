@@ -107,13 +107,11 @@ func (s reportSeals) keepSaid(ctx context.Context, of record.UUID, said record.R
 	}
 	name := s.dir() + "/" + of.String()
 	switch had, err := s.read(ctx, name+saidSuffix, maxFrameBatch); {
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist): // else it is written again, as a seal is: the sync behind the rename can have failed
 	case err != nil:
 		return err
 	case !bytes.Equal(had, raw):
 		return fmt.Errorf("%w: launch %s says something else beside its report than before", ErrOtherReport, of)
-	default:
-		return s.durable(ctx) // the sync behind the rename can have failed
 	}
 	if err := s.durable(ctx); err != nil {
 		return err
