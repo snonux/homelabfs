@@ -8,10 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"go.etcd.io/etcd/api/v3/authpb"
-	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
-
-	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 )
 
@@ -40,23 +36,6 @@ func newGateLab3(t *testing.T) (*gateLab, [3][3]*icyProxy) {
 		}
 	})
 	l.open()
-	for k := 1; k < 3; k++ { // withRoles gives the rights at member 0 alone, past the log of etcd
-		for name, capability := range map[string]coord.Capability{"daemon": coord.Daemon, "controller": coord.Controller} {
-			permissions, err := coord.Permissions(uuidN(1), capability)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, p := range permissions {
-				kind := authpb.READ
-				if p.Write {
-					kind = authpb.READWRITE
-				}
-				if _, err := e.servers[k].Server.AuthStore().RoleGrantPermission(&pb.AuthRoleGrantPermissionRequest{Name: name, Perm: &authpb.Permission{PermType: kind, Key: []byte(p.Start), RangeEnd: []byte(p.End)}}); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-	}
 	return l, ways
 }
 
