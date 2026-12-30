@@ -480,10 +480,10 @@ func TestWhoAnswersAClient(t *testing.T) {
 	compareUses(t, uses(t, func(x, name string) bool {
 		return name == "Dispatch" || name == "DispatchNumbered" || name == "Completion" ||
 			x == "c" && slices.Contains([]string{"read", "readUntil", "lookup", "look", "mutateNames", "mutate", "send", "settle",
-				"executeJob", "numbered", "replay", "sendID", "finishStopped", "syncCall", "syncBarrier"}, name)
+				"executeJob", "numbered", "replay", "sendID", "finishStopped", "syncCall", "syncBarrier", "admit", "dispatchFirst"}, name)
 	}), map[string][]string{
 		"a read of A, which hangs on SequencerGate": {
-			"client.go Client.dispatch: c.read",
+			"client.go Client.admit: c.read",
 			"client_sync.go Client.syncCall: c.readUntil",
 			"client_calls.go Client.read: c.readUntil",
 			"client_calls.go Client.readUntil: adapter.Dispatch",
@@ -512,6 +512,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client_names.go Client.lookup: c.readUntil",
 		},
 		"hands on": {
+			"client.go Client.dispatch: c.admit",
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
 			"lab_mount.go LabMount.run: r.Completion",
@@ -524,7 +525,8 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"replica_frontier.go Replication.askPublished: q.Completion",
 		},
 		"no client: a successor makes its first write itself, by the way of any client's call, and drops the result": {
-			"successor_first_write.go successorServer.writesFirst: c.Dispatch",
+			"successor_first_write.go successorServer.writesFirst: c.dispatchFirst",
+			"successor_first_write.go Client.dispatchFirst: c.admit",
 			"successor_first_write.go successorServer.writesFirst: request.Completion",
 		},
 		"no client: takeover-plan reads disks for the operator, and c is no Client": {

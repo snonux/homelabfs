@@ -192,6 +192,8 @@ A related gap stays by design: a broker that is away, or whose key is not that o
 
 The comment names this danger for the mode and takes the access time instead, but it is the same for that. `touch` and `utimensat` on the root of a mount are ordinary calls, and clients that waited out the takeover all come at this moment.
 
+**Cured** 2026-12-30 as proposed: `Client.executeJob` asks `lacksFirst` when the turn of the first write comes, and drops it without sending (`TestTheFirstWriteLooksAgainAtItsTurn`).
+
 **Cure:** look for the slot again where the mutations run one by one, in the worker of C's client (`Client.run`), right before the call is sent. Only C takes calls and the lab mount is excluded, so nothing that was answered can come between.
 
 ## H3: a look without a time
