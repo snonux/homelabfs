@@ -57,6 +57,25 @@ func (g *Stage) Tells(node record.UUID, launches ...record.Launch) {
 	g.nodes[node].facts.Launches = launches
 }
 
+// TellsBehindD1 is Tells once the node is asked to stop, as of a session that began behind the look of D1.
+func (g *Stage) TellsBehindD1(node record.UUID, launches ...record.Launch) {
+	g.nodes[node].onAsk = func(participant.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.Tells(node, launches...)
+	}
+}
+
+// Stopped is how many nodes gave an answer to an attempt, and so serve nothing any more.
+func (g *Stage) Stopped() (n int) {
+	for _, x := range g.nodes {
+		if len(x.facts.Answered) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // Begin gives the command, which takes the place of the attempts before.
 func (s Seat) Begin(before ...record.UUID) (*Attempt, error) {
 	cmd := s.w.command()

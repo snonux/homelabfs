@@ -15,6 +15,9 @@ import (
 // B.
 var ErrNoSuccessor = errors.New("normalnode: the authority is no successor of the installed one with another B")
 
+// ErrSuccessorBeside refuses to replace the authority that a takeover may have ended already.
+var ErrSuccessorBeside = errors.New("normalnode: a takeover left a successor beside the installed authority, and etcd may have activated it; nothing was changed")
+
 // ReplaceAuthorityFile is the operator's way to a new authority with another B
 // (docs/spec/Transactions/06-one-order-joining.md, item 3: no transition makes one by
 // itself). It replaces the installed authority file name by next and returns the name
@@ -28,6 +31,8 @@ var ErrNoSuccessor = errors.New("normalnode: the authority is no successor of th
 //   - The operator names the hash of the authority to replace. Another one in the file,
 //     none, or a file that does not load, is refused.
 //   - next must follow it (successorWithAnotherB).
+//   - No takeover stored a successor beside it, and none was activated: etcd may name that one, and it follows the file that would go
+//     (finding F6 of the review of T12). Only a person who has read etcd can move such a file away.
 //   - The caller holds the node's lifetime lock (cluster.HoldNode), so that no daemon runs
 //     and no other operator replaces the file between the look at it and the rename.
 //   - The predecessor is copied first, to a new private file that is synced; then next is
@@ -54,6 +59,9 @@ func ReplaceAuthorityFile(name string, replaces record.Hash, next record.NormalA
 	if err := successorWithAnotherB(old, next); err != nil {
 		return "", err
 	}
+	if err := noSuccessorBeside(name); err != nil {
+		return "", err
+	}
 	oldRaw, err := record.EncodeNormalAuthority(old)
 	if err != nil {
 		return "", err
@@ -76,6 +84,21 @@ func ReplaceAuthorityFile(name string, replaces record.Hash, next record.NormalA
 		return kept, err
 	}
 	return kept, verifyInstalled(name, raw)
+}
+
+// noSuccessorBeside counts a damaged file too, as nobody knows what it was.
+func noSuccessorBeside(name string) error {
+	stored, err := HasSuccessorFiles(name)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(name + activationSuffix); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: a takeover activated a successor of %s, or that cannot be read: %v", ErrSuccessorBeside, name, err)
+	}
+	if stored {
+		return fmt.Errorf("%w: %s", ErrSuccessorBeside, name)
+	}
+	return nil
 }
 
 // keepReplaced writes the authority that is replaced to a file of its own beside name, and

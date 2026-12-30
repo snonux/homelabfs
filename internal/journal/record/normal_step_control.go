@@ -197,7 +197,7 @@ func StepDetail(err error) string {
 	return out.String()
 }
 
-// StepControl reports whether payload is one of kinds 49 to 55, those of a takeover session.
+// StepControl reports whether payload is one of kinds 49 to 57, those of a takeover session.
 func StepControl(payload any) bool { return stepControlKind(payload) != 0 }
 
 func stepPayload(kind uint16) any {
@@ -216,6 +216,10 @@ func stepPayload(kind uint16) any {
 		return ReportAsk{}
 	case ControlReportPartKind:
 		return ReportPart{}
+	case ControlFenceAskKind:
+		return FenceAsk{}
+	case ControlFenceSaidKind:
+		return FenceSaid{}
 	}
 	return nil
 }
@@ -236,6 +240,10 @@ func stepControlKind(payload any) uint16 {
 		return ControlReportAskKind
 	case ReportPart:
 		return ControlReportPartKind
+	case FenceAsk:
+		return ControlFenceAskKind
+	case FenceSaid:
+		return ControlFenceSaidKind
 	}
 	return 0
 }
@@ -244,7 +252,8 @@ func stepControlKind(payload any) uint16 {
 func inStepField(t reflect.Type, field string, err error) error {
 	switch t {
 	case reflect.TypeFor[StepAsk](), reflect.TypeFor[StepClose](), reflect.TypeFor[StepAnswer](), reflect.TypeFor[StepRefusal](),
-		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock](), reflect.TypeFor[JournalWork](), reflect.TypeFor[ReportAsk](), reflect.TypeFor[ReportPart]():
+		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock](), reflect.TypeFor[JournalWork](), reflect.TypeFor[ReportAsk](), reflect.TypeFor[ReportPart](),
+		reflect.TypeFor[FenceAsk](), reflect.TypeFor[FenceSaid]():
 		if e, ok := err.(*Error); ok {
 			return &Error{e.Kind, t.Name() + "." + field + ": " + e.Detail}
 		}
@@ -284,6 +293,10 @@ func validateStep(value any) (err error, ok bool) {
 		return validateReportAsk(v), true
 	case ReportPart:
 		return validateReportPart(v), true
+	case FenceAsk:
+		return validateFenceAsk(v), true
+	case FenceSaid:
+		return validateFenceSaid(v), true
 	}
 	return nil, false
 }

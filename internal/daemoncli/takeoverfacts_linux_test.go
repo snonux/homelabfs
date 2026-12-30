@@ -38,7 +38,7 @@ func (l *planLab) facts(from, to int) (takeover.Facts, error) {
 }
 
 // B and C each say the same of C, one as itself and one as asked, and so it is with B. Only the setting of the
-// old authority blocks, as neither has a checkpoint of A. Not one file changes, and etcd does not either.
+// old authority blocks, as neither has a checkpoint of A, and that neither has the keys to serve a successor. Not one file changes, and etcd does not either.
 func TestTakeoverFactsAtThreeDaemons(t *testing.T) {
 	l := newPlanLab(t, nil)
 	policy := livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
@@ -74,7 +74,7 @@ func TestTakeoverFactsAtThreeDaemons(t *testing.T) {
 			t.Fatalf("authority %x, %v", hash, err)
 		}
 		if id := l.serves[to].node.Identity(); asked.By != (record.Launch{Node: id.Node, Incarnation: id.Incarnation}) || !asked.Room || asked.Registry == 0 || asked.Epoch > l.auth.Volumes[0].Epoch ||
-			!slices.Equal(asked.Members, []record.UUID{uuidN(7)}) || len(asked.Blocks) != 1 || asked.Blocks[0].Name != nameless || len(asked.Answered) != 0 {
+			!slices.Equal(asked.Members, []record.UUID{uuidN(7)}) || len(asked.Blocks) != 2 || asked.Blocks[0].Name != nameless || asked.Blocks[1].Name != takeover.BlockCannotServe || len(asked.Answered) != 0 {
 			t.Fatalf("daemon %d: %+v", to, asked)
 		}
 		own.Blocks, asked.Blocks = nil, nil // the reason is cut, and what helps is said by the asker

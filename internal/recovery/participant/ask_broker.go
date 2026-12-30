@@ -20,8 +20,11 @@ import (
 // Exchange is one request for the stop of a guest, or one question about a stop that the broker recorded.
 type Exchange struct {
 	Question bool
-	Target   codec.Target
-	Nonce    record.Hash
+	// Again: a question of I5, about a launch whose end this attempt has proven already. Before anything opens the broker says once
+	// more, to a nonce that no copy of its store can have, that the stop stands (docs/spec/Takeover/19-the-successor.md, "I5 and V1").
+	Again  bool
+	Target codec.Target
+	Nonce  record.Hash
 	// Sent are the exact bytes of a request. Of a question they are QuestionBytes.
 	Sent []byte
 	// Unknown is the broker's own word that a request ended UNKNOWN. A lost reply is none.
@@ -65,7 +68,7 @@ func (r *reader) target() codec.Target {
 
 // checkSent: the bytes are of this attempt, guest and nonce.
 func checkSent(attempt record.UUID, x Exchange) error {
-	if x.Nonce == (record.Hash{}) || x.Unknown != "" || len(x.Proof) != 0 {
+	if x.Nonce == (record.Hash{}) || x.Unknown != "" || len(x.Proof) != 0 || x.Again && !x.Question {
 		return corrupt("ask of the broker")
 	}
 	if !x.Question {
@@ -87,7 +90,8 @@ func checkSent(attempt record.UUID, x Exchange) error {
 }
 
 // allowsSent: nothing goes to the broker before the promise is stored, no nonce is used twice, and a guest is not asked to
-// stop while an earlier request about it can still be answered, nor after one that was.
+// stop while an earlier request about it can still be answered, nor after one that was. A question again needs a proof before it, and
+// has one answer.
 func (a *askAttempt) allowsSent(x Exchange) error {
 	bad := func(what string) error { return fmt.Errorf("%w: ask of the broker %s", ErrInvalid, what) }
 	switch {
@@ -97,9 +101,11 @@ func (a *askAttempt) allowsSent(x Exchange) error {
 		return bad("with a nonce that was used")
 	case x.Question && !slices.ContainsFunc(a.promises, func(c Close) bool { h := sha256.Sum256(c.Promise); return bytes.Equal(h[:], x.Sent[32:64]) }):
 		return bad("about another promise")
+	case x.Again && !a.provenEnd(x.Target):
+		return bad("again, about a launch whose end is not proven")
 	}
 	for _, y := range a.exchanges {
-		if y.Target == x.Target && len(y.Proof) != 0 {
+		if y.Target == x.Target && len(y.Proof) != 0 && (!x.Again || y.Again) {
 			return bad("about a launch whose end is proven")
 		}
 		if !x.Question && !y.Question && y.Target.VM == x.Target.VM && y.Open() && !a.provenEnd(y.Target) {
@@ -128,7 +134,7 @@ func (a *askAttempt) allowsReply(r askRecord) error {
 	}
 	x := a.exchanges[i]
 	for j, y := range a.exchanges {
-		if y.Target == x.Target && (len(y.Proof) != 0 || x.Question && y.Question && j > i) {
+		if y.Target == x.Target && (len(y.Proof) != 0 && (!x.Again || y.Again) || x.Question && y.Question && j > i) {
 			return bad("to a question that is over")
 		}
 	}

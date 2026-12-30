@@ -343,8 +343,8 @@ printed and that nothing tells the daemon.
 
 *Code:* `covers` in `fencebroker/codec` compares the two incarnations;
 `fencebroker/launchguard` draws one, `cluster.Start` the other. So a real stop
-closes no daemon launch, unless a person typed the daemon's incarnation. [`C3`](11-broker-process.md#c3-at-the-node) goes by this rule,
-but nothing writes the record: its format and its way into the guest are open, and due before a daemon asks a broker.
+closes no daemon launch, unless a person typed the daemon's incarnation. [`C3`](11-broker-process.md#c3-at-the-node) goes by this rule.
+The nodes [write and read the record](11-broker-process.md#the-join-record-at-the-nodes) (off); how the host hands its launch into the guest is open.
 
 <a id="t2-bytes-first"></a>
 **Bytes first, and one nonce is one operation (`C1`, `I8`, `C3`).**

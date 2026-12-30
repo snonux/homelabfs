@@ -151,7 +151,7 @@ func TestReviewAd5T19ALaunchOnlyTheOtherNodeKnows(t *testing.T) {
 
 // Finding 3. A was started again under the authority: that launch has the choice right of its node. If a node knows it, C4
 // misses it until C3 names it and proves its end, also if only the first look heard of it. If no node knows it, only C3 can:
-// named, it is missed; and if it does not, nothing here can tell (rule 4 of T19b).
+// named, it is missed, also if C3 does not name it any more; and if it never did, nothing here can tell (rule 4 of T19b).
 func TestReviewAd5T19ALaterLaunchOfA(t *testing.T) {
 	later := launch(nodeA, 77)
 	for _, told := range []bool{false, true} {
@@ -174,8 +174,13 @@ func TestReviewAd5T19ALaterLaunchOfA(t *testing.T) {
 			t.Errorf("named: %s", got)
 		}
 		b.domains = nil
-		if got := s.run(a); got != atC4 {
-			t.Errorf("not named: %s", got)
+		if got := s.waits(a); got != BlockDiscovery { // C4 keeps what was named once (K2 of the review of T10)
+			t.Errorf("not named any more: %s", got)
+		}
+		w, _ = fenced(t)
+		s = w.atC()
+		if got := s.run(s.start(w.command())); got != atC4 {
+			t.Errorf("never named: %s", got)
 		}
 	}
 }

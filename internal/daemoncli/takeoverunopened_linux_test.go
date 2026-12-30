@@ -59,7 +59,7 @@ func TestTheFactsOfAKilledC(t *testing.T) {
 	p.ends()
 	good := func(f takeover.Facts) bool {
 		return f.By == p.launch(2) && f.Room && f.Registry == 1 && slices.Equal(f.Members, []record.UUID{uuidN(7)}) && slices.Equal(f.Answered, []record.UUID{uuidN(60)}) &&
-			len(f.Blocks) == 1 && f.Blocks[0].Name == nameless
+			len(f.Blocks) == 2 && f.Blocks[0].Name == nameless && f.Blocks[1].Name == takeover.BlockCannotServe // no keys of the fence broker
 	}
 	var before takeover.Facts
 	p.await("the facts of C before the kill", func() bool { before = p.factsOf(1, 2); return good(before) })

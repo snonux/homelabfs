@@ -66,10 +66,10 @@ func (h *heldNode) take(n *Node, role int) {
 	h.t.Helper()
 	switch role {
 	case roleA:
-		h.auth.Sequencer = n.repl.local
-		h.auth.OwnerPartner = record.Launch{Node: id(4), Incarnation: id(40)}
+		h.change(func(a *record.NormalAuthority) { a.Sequencer = n.repl.local })
+		h.change(func(a *record.NormalAuthority) { a.OwnerPartner = record.Launch{Node: id(4), Incarnation: id(40)} })
 	case roleB:
-		h.auth.OwnerPartner = n.repl.local
+		h.change(func(a *record.NormalAuthority) { a.OwnerPartner = n.repl.local })
 	}
 	raw, err := record.EncodeNormalAuthority(h.auth)
 	if err != nil {
@@ -228,9 +228,9 @@ func TestAnAskAtEachPointOfAnInstall(t *testing.T) {
 		t.Fatal(err, points)
 	}
 	h.refusesAll(n, "about its predecessor", participant.ErrUnknownPredecessor)
-	h.auth = successor
+	h.change(func(a *record.NormalAuthority) { *a = successor })
 	h.refusesAll(n, "about the successor", errAhead)
-	h.auth = old
+	h.change(func(a *record.NormalAuthority) { *a = old })
 }
 
 // The third way, an I3 to a node that serves: it brings the successor's steps, over the rights that its roles
@@ -272,7 +272,7 @@ func TestAnI3BringsItsSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refusesAll(n, "about the predecessor", participant.ErrUnknownPredecessor)
-	h.auth = succ
+	h.change(func(a *record.NormalAuthority) { *a = succ })
 	h.refusesAll(n, "about the successor", errAhead)
 	steps, err := n.stepsUnder(succ, h.hash())
 	if err != nil || !slices.Equal(steps.Closures[0].Rights, n.repl.roles.rights[h.hash()]) {
@@ -385,7 +385,7 @@ func TestANodeThatServedAnotherAuthority(t *testing.T) {
 	}
 	h.refusesAll(n, "it is on the disk", errAhead)
 	served := h.auth
-	h.auth = successorOf(h)
+	h.change(func(a *record.NormalAuthority) { *a = successorOf(h) })
 	if err := n.knowClosure(h.auth); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestTheLookAtTheDiskTakesNoStepsOfAnInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refusesAll(n, "the one on the disk", participant.ErrUnknownPredecessor)
-	h.auth = successor
+	h.change(func(a *record.NormalAuthority) { *a = successor })
 	h.refusesAll(n, "the one that is installed", errAhead)
 }
 
@@ -437,9 +437,9 @@ func TestWithoutAWordOfItsOwnANodeHasNoSteps(t *testing.T) {
 	if err := n.completeFloor(t.Context(), h.auth); err != nil {
 		t.Fatal(err)
 	}
-	h.auth.Admitted = []record.UUID{id(3), id(4), id(5)}
-	h.auth.Volumes = slices.Clone(h.auth.Volumes)
-	h.auth.Volumes[0].Replicas = h.auth.Admitted
+	h.change(func(a *record.NormalAuthority) { a.Admitted = []record.UUID{id(3), id(4), id(5)} })
+	h.change(func(a *record.NormalAuthority) { a.Volumes = slices.Clone(h.auth.Volumes) })
+	h.change(func(a *record.NormalAuthority) { a.Volumes[0].Replicas = h.auth.Admitted })
 	if err := n.repl.Install(h.auth); err != nil {
 		t.Fatal(err)
 	}

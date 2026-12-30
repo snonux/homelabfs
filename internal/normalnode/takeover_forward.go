@@ -91,6 +91,7 @@ type reportMemory struct {
 	look   *reportLook // nil: none, or a write did not end well
 
 	parts    transfers
+	choice   *keptChoice                                   // nil: none
 	sources  map[record.OriginStream]*segment.OriginSource // of the last look for frames
 	receiver *receiver.Receiver                            // of a node whose catch-up has none
 }

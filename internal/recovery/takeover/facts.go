@@ -30,9 +30,12 @@ const (
 	BlockSlots        = "TOO_MANY_SLOTS"
 	BlockReport       = "REPORT_TOO_LARGE"
 	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
+	BlockRetirement   = "MISSING(all_origin_retirement)"
 
 	// Of the facts alone.
 	BlockAnswerUnread = "ANSWER_UNREADABLE"
+	BlockCannotServe  = "CANNOT_SERVE"
+	BlockKeptUnread   = "KEPT_ACTIVATION_UNREADABLE"
 	BlockAnswers      = "TOO_MANY_ANSWERED"
 	BlockLaunches     = "TOO_MANY_LAUNCHES"
 	BlockMore         = "MORE_BLOCKS"
@@ -43,13 +46,16 @@ const (
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
-	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
+	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
-	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
+	BlockAnswerUnread: true, BlockKeptUnread: true, BlockCannotServe: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }
 
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
 const planThere = "make a takeover-plan at that node: it says what helps there. " + RestartCost
+
+// needsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
+const needsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
 
 // bounded has only known names, plain text, and no more than a message takes. What is left out is a block.
 func (f Facts) bounded() Facts {
@@ -86,6 +92,8 @@ func (f Facts) bounded() Facts {
 			blocks[i].Needs = "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
 		} else if b.Needs == "" && b.Name == BlockAskLog {
 			blocks[i].Needs = NeedsAsksMoved("that the reason names")
+		} else if b.Needs == "" && b.Name == BlockCannotServe {
+			blocks[i].Needs = needsServer
 		} else if b.Needs == "" {
 			blocks[i].Needs = planThere
 		}
@@ -106,7 +114,7 @@ func Distinct(launches []record.Launch) []record.Launch {
 // Message is f as the answer to ask. What does not fit is no answer with a part of it.
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
-	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work}
+	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks, Activated: f.Activated}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -144,7 +152,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	default:
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
-	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work}
+	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks, Activated: m.Activated}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {
@@ -157,7 +165,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	return f.bounded(), nil
 }
 
-// Question is one question to another node. Authority and Closure are what the asker runs under.
+// Question is one question to another node, or something that it has to keep. Authority and Closure are what the asker runs under.
 type Question struct {
 	ID        record.UUID // of this question
 	Node      record.UUID
@@ -168,28 +176,66 @@ type Question struct {
 
 // Facts asks once, on a session of its own. Every error is a wait: the node said nothing of itself.
 func (q Question) Facts(ctx context.Context) (Facts, error) {
-	e, c, err := q.Dial(ctx, q.Node)
+	asked, m, err := q.sends(ctx, record.TakeoverQuestion{Ask: q.ID})
 	if err != nil {
 		return Facts{}, err
 	}
-	defer func() { _ = c.Close() }() // the answer is there or not, whatever the close says
-	if e.Peer.Node != q.Node {
-		return Facts{}, fmt.Errorf("the session is with node %s", e.Peer.Node)
-	}
-	asked := record.TakeoverQuestion{Ask: q.ID}
-	if err := c.Send(ctx, q.Authority, q.Closure, asked); err != nil {
-		return Facts{}, err
-	}
-	m, err := c.Receive(ctx)
-	if err != nil {
-		return Facts{}, ended(ctx, c, err)
-	}
-	h := record.ControlHeader{Authority: q.Authority, Closure: q.Closure, Session: e.Session, Sender: e.Self, Receiver: e.Peer}
-	answer, err := record.CheckFacts(record.NormalControl{Header: h, Payload: asked}, m)
+	answer, err := record.CheckFacts(asked, m)
 	if err != nil {
 		return Facts{}, err
 	}
 	return factsOf(answer)
+}
+
+// sends gives the message that was sent, and what came back, which nobody has checked.
+func (q Question) sends(ctx context.Context, payload any) (asked, answer record.NormalControl, err error) {
+	e, c, err := q.Dial(ctx, q.Node)
+	if err != nil {
+		return asked, answer, err
+	}
+	defer func() { _ = c.Close() }() // the answer is there or not, whatever the close says
+	if e.Peer.Node != q.Node {
+		return asked, answer, fmt.Errorf("the session is with node %s", e.Peer.Node)
+	}
+	if err := c.Send(ctx, q.Authority, q.Closure, payload); err != nil {
+		return asked, answer, err
+	}
+	if answer, err = c.Receive(ctx); err != nil {
+		return asked, answer, ended(ctx, c, err)
+	}
+	h := record.ControlHeader{Authority: q.Authority, Closure: q.Closure, Session: e.Session, Sender: e.Self, Receiver: e.Peer}
+	return record.NormalControl{Header: h, Payload: payload}, answer, nil
+}
+
+// Fence asks for one of the things that C3 needs of a node, or brings it, and gives the bytes of the answer. What the store
+// of that node says comes back as the same error. Every other one is a wait.
+func (q Question) Fence(ctx context.Context, ask record.FenceAsk) ([]byte, error) {
+	ask.Ask = q.ID
+	asked, m, err := q.sends(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	a, err := record.CheckFence(asked, m)
+	if err != nil {
+		return nil, err
+	}
+	floor := ask.What == record.FenceFloor || ask.What == record.FenceKeepFloor
+	switch detail := reasonText(a.Detail); {
+	case a.State == record.FenceTold:
+		return a.Bytes, nil
+	case a.State == record.FenceRefused:
+		return nil, errors.New("that node does not take this one for a node of its authority")
+	case a.State == record.FenceLost && floor:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrFloorLost, detail)
+	case a.State == record.FenceNever && floor:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrNoFloor, detail)
+	case a.State == record.FenceConflict && floor:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrFloorConflict, detail)
+	case a.State == record.FenceConflict:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrJoinConflict, detail)
+	default:
+		return nil, fmt.Errorf("that node could not say it: %s", detail)
+	}
 }
 
 // ended names what a build without the question does with it: it ends the session, and has no words for it.

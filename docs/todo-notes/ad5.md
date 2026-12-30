@@ -138,16 +138,21 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 
 ## Open on 2026-12-30
 
-Before T11:
+T11 and T12 are built, reviewed ([T11](../reviews/REVIEW-ad5-t11.md), [T12](../reviews/REVIEW-ad5-t12.md)) and off without [two keys](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover). With them one `takeover-start` at C, and a person's approval for each stop, takes three real daemons from a dead A to an authority that B and C serve.
 
-- Nothing keeps a survey smaller than all its frames in memory: a volume with more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
-- Both nodes compare the digest of the survey again before either acts, and get the same `Base`, `Excluded` and equivalents. `SurveyedPair` goes behind the door.
-- A plan does not name yet that B and C need `all_origin_retirement`. `Survey.Sets` has no frames at `S4`. A cut end that A's seal settled still marks a disk. `D5` counts with the full limits, though frames of A that are under way still come in: a small margin (H3 of the last review).
+Before anybody uses it on a volume that is needed:
 
-Before a real use, or without a slice that owns it:
-
-- T10: findings 2, 3, 4, 6, 8 and 10, K2 and K3 ([dates](../spec/Takeover/11-broker-process.md#c3-at-the-node)). A daemon does not fill in who runs where (`Config.Runs`, `Creators`, `Floors`, `Orders`), and a launch that was told of blocks each later attempt until then. It needs step 7 of `mb5`.
-- T12 stores the successor at `I3` and gives rights only after a read that shows `I4`. A node of a takeover cluster that is started again is no member any more until then.
-- Nothing raises a policy in etcd; one cluster ID takes one authority file. A copy of etcd older than the activation has no way back.
+- T10: findings 3 and 6, and K3 ([dates](../spec/Takeover/11-broker-process.md#c3-at-the-node)). A guest that ended before the broker saw it, or a daemon that was started again in its guest, holds every later takeover.
+- If B or C told a controller of a new launch of A before its own promise, and is started again before that launch's join record came, attempts wait with `discovery`.
+- B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so. No checkpoint is made behind a takeover, so journals and the view only grow.
+- No node serves clients from a checkpoint that it fetched (PR 88, `replicaView`: it only reads, and its keys exclude `all_origin_takeover`). With `all_origin_nfs_lab_restart` B has none of C's journal, so there is no takeover on such a volume until B gets a copy.
+- A node with a mount or with transactions is refused. A successor serves none of both.
+- Below the write floor the first write of the successor gets no slot, and reads stay `UNAVAILABLE`.
+- Nobody asks `Node.EarlierAnswer` yet, so a client with an open call from before gets `EIO`.
+- `takeover-plan` does not show `CANNOT_SERVE`; `takeover-start` does.
+- `ReadGuest` looks at who may write the file, not at who owns it.
+- Nothing raises a policy in etcd; one cluster ID takes one authority file.
 - Nothing clears `replica-lost-v3` or an end that was set aside, and nothing makes room in a full answer store.
-- Release notes: an older build does not start with an audit log that has takeover lines.
+- Release notes: an older build does not start with an audit log that has takeover lines, `takeover-floors` among them.
+
+Next: the takeover in VMs with a real broker; T14 (A comes back, a second takeover) and T15 (cold start).

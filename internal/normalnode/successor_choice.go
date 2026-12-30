@@ -13,8 +13,8 @@ import (
 
 // Why a start has no authority to use. No authority is installed then, and none of them ever
 // means "take the old one". The first four can pass by themselves, so the caller looks again:
-// a mixed vector too, for an I4 may lie between two reads. ErrActivationRoles, ErrSuccessorFile
-// and ErrNotSuccessor (which G-06 calls QUARANTINED) need a person.
+// a mixed vector too, for an I4 may lie between two reads. ErrActivationRoles, ErrSuccessorFile,
+// ErrNotSuccessor (which G-06 calls QUARANTINED), ErrActivationFile and ErrActivationLost need a person.
 var (
 	// ErrNoActivation: etcd answered, and it names no authority for this closure.
 	ErrNoActivation = errors.New("normalnode: etcd has no activation for the installed authority's volumes")
@@ -53,6 +53,9 @@ func (s *SuccessorFiles) Choose(ctx context.Context, etcd ActivationReader) (Aut
 	}
 	x, err := closureActivation(ctx, etcd, old)
 	if err != nil {
+		return none, err
+	}
+	if err := s.stillActive(x); err != nil {
 		return none, err
 	}
 	c := AuthorityChoice{Authority: old, Hash: oldHash}

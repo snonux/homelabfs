@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -41,8 +42,9 @@ func factNames(f takeover.Facts) (out []string) {
 	return slices.Compact(out)
 }
 
-// noJournals is what a node of these tests always names: it has neither journals nor a checkpoint.
-var noJournals = []string{BlockNamelessEnd, BlockDiscovery}
+// noJournals is what a node of these tests always names: it has no roles, so no permanent ledger and nothing to serve a
+// successor with, and neither journals nor a checkpoint.
+var noJournals = []string{takeover.BlockCannotServe, BlockRetirement, BlockNamelessEnd, BlockDiscovery}
 
 // A node says what it runs under, and after a step of a takeover that it was stopped by an attempt that it
 // names: that alone is no block, while a plan has it as one. A closed floor is one.
@@ -155,6 +157,23 @@ func TestOwnFactsBehindAGrantAboveThePromise(t *testing.T) {
 	}
 }
 
+// A node that only stopped has not closed the authority, so it still keeps room for its starts.
+func TestAStoppedNodeIsNotClosed(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	h.grants.say(nil)
+	if err := n.completeFloor(t.Context(), h.auth); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+	if d := n.planDisk(t.Context(), h.auth, h.hash()); !d.stopped || d.closed || d.mostStarts() != record.MaxReportStarts-startsUnderWay {
+		t.Fatalf("stopped %t, closed %t", d.stopped, d.closed)
+	}
+}
+
 // A floor that the promise of an answered attempt closed is no block, at once and for a later launch, and the epoch says it. A
 // promise above it of an attempt that this node never answered is one.
 func TestOwnFactsBehindAPromise(t *testing.T) {
@@ -169,6 +188,9 @@ func TestOwnFactsBehindAPromise(t *testing.T) {
 		}
 		if f := h.facts(n); f.Epoch != 5 || !slices.Equal(f.Answered, []record.UUID{id(90)}) || slices.Contains(factNames(f), BlockStopped) || again && !slices.Equal(factNames(f), noJournals) {
 			t.Fatalf("again %v: %d %v %+v", again, f.Epoch, f.Answered, f.Blocks)
+		}
+		if d := n.planDisk(t.Context(), h.auth, h.hash()); !d.stopped || !d.closed {
+			t.Fatalf("again %v: the disk is not that of a closed authority", again)
 		}
 	}
 	p, err := record.DecodeTransitionPromise(h.promiseOf(laterAttempt, 6, h.auth.RegistryRevision))
@@ -237,6 +259,30 @@ func TestOwnFactsRoom(t *testing.T) {
 	}
 }
 
+// The facts have the activation that this node keeps. A damaged one is a block, and never "none".
+func TestOwnFactsOfAKeptActivation(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	if f := h.facts(n); f.Activated != nil || slices.Contains(factNames(f), takeover.BlockKeptUnread) {
+		t.Fatalf("%+v", f)
+	}
+	next := nextPair(h.auth, 2)
+	x := sawActive(t, next, h.auth, 7)
+	if err := n.takeover.successors.Store(next, []record.Hash{h.hash()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.takeover.successors.KeepActivation(x); err != nil {
+		t.Fatal(err)
+	}
+	if f := h.facts(n); f.Activated == nil || !reflect.DeepEqual(*f.Activated, x) {
+		t.Fatalf("%+v", f)
+	}
+	writeRaw(t, n.takeover.successors.name+activationSuffix, "junk", 0o600)
+	if f := h.facts(n); f.Activated != nil || !slices.Contains(factNames(f), takeover.BlockKeptUnread) {
+		t.Fatalf("%+v", f)
+	}
+}
+
 // Only an emergency that is there is one. What a look came to otherwise is a wait, never a leave.
 func TestAnEmergencyLookThatFailedIsNoEmergency(t *testing.T) {
 	there, changed := errors.New("there"), errors.New("changed")
@@ -284,7 +330,7 @@ func TestOwnFactsAtADiskThatHangs(t *testing.T) {
 	ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer end()
 	f, err := n.ownFacts(ctx)
-	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs}) || f.Room || len(f.Members) != 0 {
+	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{takeover.BlockCannotServe, BlockDiskHangs, BlockRetirement}) || f.Room || len(f.Members) != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := n.ownFacts(t.Context()); !errors.Is(err, ErrPlanHangs) || !errors.Is(err, takeover.ErrLookRuns) {
@@ -478,7 +524,7 @@ func TestTakeoverFactsOfBothNodes(t *testing.T) {
 		dialled = to
 		return participant.Ends{}, nil, away
 	}})
-	if f, err := facts(t.Context(), id(2)); err != nil || f.By != n.repl.local || dialled.Valid() {
+	if f, err := facts(t.Context(), id(2)); err != nil || f.By != n.repl.local || f.Asks != record.AsksLast || dialled.Valid() {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := facts(t.Context(), id(4)); !errors.Is(err, away) || dialled != id(4) {

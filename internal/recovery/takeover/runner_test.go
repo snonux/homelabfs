@@ -184,14 +184,16 @@ func (x *runs) idle() At {
 	return x.until("at rest", func(a At) bool { return !a.Runs && a.Command == "" })
 }
 
-// closed is whether no client of etcd is left open.
+// closed is whether no client of etcd is left open. One that was opened for a command that had left is closed a moment later.
 func (x *runs) closed() bool {
-	for _, c := range x.l.opened {
-		if _, err := c.GetPolicy(x.t.Context()); err == nil {
-			return false
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		x.l.mu.Lock()
+		left := slices.ContainsFunc(x.l.opened, func(c *client) bool { _, err := c.GetPolicy(x.t.Context()); return err == nil })
+		x.l.mu.Unlock()
+		if !left || time.Now().After(end) {
+			return !left
 		}
 	}
-	return true
 }
 
 // mute lets node n give no answer until the end is called.

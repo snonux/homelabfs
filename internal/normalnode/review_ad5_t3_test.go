@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -230,7 +231,10 @@ func TestReviewT3ShowsAPlanHoldsUpAnInstallAndTheFrames(t *testing.T) {
 		return nil
 	}}
 	planned := make(chan struct{})
-	go func() { defer close(planned); _, _ = c.planStreams(t.Context(), w.authority) }()
+	go func() {
+		defer close(planned)
+		_, _ = c.planStreams(t.Context(), w.authority, closurestore.CheckCurrent)
+	}()
 	t.Log("a plan reads", <-reads)
 	installed := make(chan struct{})
 	go func() { defer close(installed); c.mu.Lock(); defer c.mu.Unlock() }() // as CatchUp.end and begin
@@ -262,10 +266,10 @@ func TestReviewT3JournalsOfAnotherInstallAreUnknown(t *testing.T) {
 	c := w.lifetime(90)
 	old := w.authority
 	old.ManifestVersion += 7 // what the plan saw installed before the round of the next one began
-	if out, unknown := c.planStreams(t.Context(), w.authority); unknown != nil || len(out) == 0 {
+	if out, unknown := c.planStreams(t.Context(), w.authority, closurestore.CheckCurrent); unknown != nil || len(out) == 0 {
 		t.Fatalf("the installed one: %d streams, %v", len(out), unknown)
 	}
-	if out, unknown := c.planStreams(t.Context(), old); !errors.Is(unknown, errOtherRound) || len(out) != 0 {
+	if out, unknown := c.planStreams(t.Context(), old, closurestore.CheckCurrent); !errors.Is(unknown, errOtherRound) || len(out) != 0 {
 		t.Fatalf("%d streams, %v", len(out), unknown)
 	}
 }
@@ -286,9 +290,9 @@ func TestReviewT3ReadsOnlyTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	var d planDisk
-	d.streams, d.unknown = c.planStreams(t.Context(), w.authority)
+	d.streams, d.unknown = c.planStreams(t.Context(), w.authority, closurestore.CheckCurrent)
 	n := &Node{journal: disk}
-	d.checkpoint, d.checkpointErr = n.planCheckpoint(t.Context(), w.authority, hash)
+	d.checkpoint, d.checkpointErr = n.planCheckpoint(t.Context(), w.authority, hash, closurestore.CheckCurrent)
 	d.readAll(t.Context(), hash)
 	if len(d.streams) < 2 || len(disk.writes) != 0 {
 		t.Fatalf("%d streams, wrote %v", len(d.streams), disk.writes)

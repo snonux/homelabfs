@@ -192,6 +192,13 @@ func Succeed(ctx context.Context, c Config, in Inherited, proof []byte) (*Store,
 	return s, nil
 }
 
+// Baseline is the files of in as the view of c.Authority begins with them, in the epoch of that authority. Succeed begins with
+// the same ones, and each grant of c.Authority has their BaselineHash.
+func (in Inherited) Baseline(ctx context.Context, c Config) (storage.Snapshot, error) {
+	c.Limits = c.Limits.WithDefaults()
+	return in.moved(ctx, c)
+}
+
 // moved puts the files into the epoch of the next authority. The sequence goes on: it counts
 // the operations that the files ever had.
 func (in Inherited) moved(ctx context.Context, c Config) (storage.Snapshot, error) {
@@ -221,9 +228,10 @@ func (s *Store) inherit(ctx context.Context, in Inherited, proof []byte) error {
 }
 
 // BaselineHash is the name of the files that an authority began with, as each of its grants
-// has it: a domain-separated SHA-256 over the canonical image and each payload.
+// has it: a domain-separated SHA-256 over the canonical image and each payload. The files that a takeover leaves have a receipt
+// floor; the bytes without one are the same as ever.
 func BaselineHash(s storage.Snapshot, limits storage.Limits) (record.Hash, error) {
-	image, err := storage.EncodeImage(s.Image, limits)
+	image, err := storage.EncodeFloored(s.Image, limits)
 	if err != nil {
 		return record.Hash{}, err
 	}

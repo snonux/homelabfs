@@ -430,13 +430,13 @@ func TestReviewAd5T18NoOtherNameHelps(t *testing.T) {
 	succ.Volumes = slices.Clone(h.auth.Volumes)
 	succ.Volumes[0].Epoch = 5
 	old := h.auth
-	h.auth = succ // the next attempt names the successor, and this node has no I3
+	h.change(func(a *record.NormalAuthority) { *a = succ }) // the next attempt names the successor, and this node has no I3
 	for i, err := range h.secondAttempt(n) {
 		if !errors.Is(err, participant.ErrUnknownPredecessor) {
 			t.Fatalf("the successor without I3, step %d: %v", everyStep[i], err)
 		}
 	}
-	h.auth = old
+	h.change(func(a *record.NormalAuthority) { *a = old })
 	for i, err := range h.secondAttempt(n, ptHash(t, succ)) {
 		if err == nil {
 			t.Fatalf("both, step %d", everyStep[i])

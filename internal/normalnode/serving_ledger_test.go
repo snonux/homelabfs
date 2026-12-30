@@ -368,10 +368,12 @@ func TestTheCountOutlivesTheRole(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{})
 	n := h.start()
 	self := n.Identity()
-	h.auth.Sequencer = record.Launch{Node: self.Node, Incarnation: self.Incarnation}
+	h.change(func(a *record.NormalAuthority) {
+		a.Sequencer = record.Launch{Node: self.Node, Incarnation: self.Incarnation}
+	})
 	var counts []fence.Flusher
 	for _, closure := range []fsapi.UUID{id(77), id(77), id(78)} {
-		h.auth.Closure = closure
+		h.change(func(a *record.NormalAuthority) { a.Closure = closure })
 		hash, err := record.NormalAuthorityHash(h.auth)
 		if err != nil {
 			t.Fatal(err)

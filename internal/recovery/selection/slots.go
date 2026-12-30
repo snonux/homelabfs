@@ -105,10 +105,8 @@ func (s *state) evidence(g Grant, f slotFacts) recovery.SlotEvidence {
 func (s *state) gather(g Grant) (slotFacts, bool) {
 	var f slotFacts
 	ok := true
-	for _, c := range s.in.Choices {
-		if c.Grant != g.Ref {
-			continue
-		}
+	of := s.index.of[g.Ref]
+	for _, c := range of.choices {
 		target := &f.decline
 		if c.Commit {
 			target = &f.commit
@@ -124,9 +122,7 @@ func (s *state) gather(g Grant) (slotFacts, bool) {
 			*target = &c
 		}
 	}
-	for _, r := range s.in.Results {
-		f.protected = f.protected || r.Grant == g.Ref
-	}
+	f.protected = of.result
 	return f, s.checkReport(g, f) && s.gatherSelection(g, &f) && ok
 }
 
@@ -140,10 +136,7 @@ func (s *state) mayChoose(g Grant, c Choice) bool {
 		choice = 1
 	}
 	may := own
-	for _, a := range s.in.Adoptions {
-		if a.Grant != g.Ref {
-			continue
-		}
+	for _, a := range s.index.of[g.Ref].adoptions {
 		chooses := a.By.Chooses(a.Slot, g.Origin, c.Ref.Creator, choice)
 		if own {
 			may = may && chooses
@@ -178,10 +171,7 @@ func (s *state) checkReport(g Grant, f slotFacts) bool {
 // gatherSelection binds an earlier selection certificate to its exact
 // choice bytes, which must agree with the selected outcome.
 func (s *state) gatherSelection(g Grant, f *slotFacts) bool {
-	for _, sel := range s.in.Selections {
-		if sel.Grant != g.Ref {
-			continue
-		}
+	for _, sel := range s.index.of[g.Ref].selections {
 		if f.selection != nil && *f.selection != sel {
 			s.block(ReasonContradiction, g.Serial, g.Origin, "two selections")
 			return false
@@ -228,8 +218,14 @@ func (s *state) cover(slot *Slot, c Choice, g Grant) bool {
 
 // coverage is the index of the first preserved prefix holding r, or -1.
 func (s *state) coverage(r record.NormalRef) int {
-	for i, src := range s.sources {
-		if src.Stream == r.Stream && r.Sequence <= src.Through {
+	if s.covers == nil { // the first question comes when all sources are there
+		s.covers = map[record.OriginStream][]int{}
+		for i, src := range s.sources {
+			s.covers[src.Stream] = append(s.covers[src.Stream], i)
+		}
+	}
+	for _, i := range s.covers[r.Stream] {
+		if r.Sequence <= s.sources[i].Through {
 			return i
 		}
 	}

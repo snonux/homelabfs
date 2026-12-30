@@ -166,6 +166,13 @@ func stringValue(v reflect.Value) string {
 func validName(s string) bool {
 	return len(s) >= 1 && len(s) <= 255 && s != "." && s != ".." && !strings.ContainsAny(s, "/\x00")
 }
+
+// leavesOut reports whether the last field v of a whole message is not there. It came later than the message: a build before it
+// does not write it, and one that has nothing to say in it neither, so each message has one form.
+func (w *wire) leavesOut(v reflect.Value) bool {
+	return w.err == nil && (w.decoding && w.offset == len(w.data) || !w.decoding && v.IsZero())
+}
+
 func (w *wire) value(v reflect.Value, tag string) {
 	if w.err != nil {
 		return
@@ -207,10 +214,16 @@ func (w *wire) value(v reflect.Value, tag string) {
 				}
 				continue
 			}
+			if tag == "tail" && w.leavesOut(v.Field(i)) {
+				continue
+			}
 			if tag == "-" { // not of the walk: who encodes the frame sees to it
 				continue
 			}
 			w.value(v.Field(i), tag)
+			if tag == "tail" && v.Field(i).IsZero() {
+				w.bad("a last field that says nothing")
+			}
 			if w.err != nil {
 				w.err = inStepField(t, t.Field(i).Name, w.err)
 				return

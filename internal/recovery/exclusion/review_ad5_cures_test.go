@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
 )
 
@@ -88,7 +89,7 @@ func TestReviewCuresStormOfStoresThatWerePutBack(t *testing.T) {
 // instead is refused for the same floor. So the sign of the store that was put back is not lost by the cure of finding 1.
 func TestReviewCuresAForgottenStopIsNoWayRoundTheFloor(t *testing.T) {
 	b := newBench(t)
-	if _, err := b.rig.Run(t.Context(), id(8)); err != nil { // the broker runs, and has recorded nothing
+	if _, err := b.rig.Run(t.Context(), id(8), codec.Target{}); err != nil { // the broker runs, and has recorded nothing
 		t.Fatal(err)
 	}
 	kept := b.rig.Keep()

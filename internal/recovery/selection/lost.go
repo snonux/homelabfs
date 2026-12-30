@@ -72,22 +72,8 @@ func (s *state) mayBeOpen(g Grant) bool {
 	if s.in.Lost.Own == OwnNone || g.Serial != s.in.Frontier.Through || g.Serial <= s.selected {
 		return false
 	}
-	for _, c := range s.in.Choices {
-		if c.Grant == g.Ref && c.Commit {
-			return false
-		}
-	}
-	for _, c := range s.in.Selections {
-		if c.Grant == g.Ref {
-			return false
-		}
-	}
-	for _, r := range s.in.Results {
-		if r.Grant == g.Ref {
-			return false
-		}
-	}
-	return true
+	of := s.index.of[g.Ref]
+	return !of.result && len(of.selections) == 0 && !slices.ContainsFunc(of.choices, func(c Choice) bool { return c.Commit })
 }
 
 // declinedByNext reports whether c is a DECLINE by another reported launch of g's node, whose seal by the sequencer is lost
@@ -96,6 +82,5 @@ func (s *state) declinedByNext(g Grant, c Choice) bool {
 	if s.in.Frontier.Basis != FrontierLostSequencer || c.Commit || c.Ref.Creator.Node != g.Origin.Node || !s.closures[c.Ref.Creator].direct || !s.absent(g) {
 		return false
 	}
-	sealed := func(a Adoption) bool { return a.Grant == g.Ref }
-	return !slices.ContainsFunc(s.in.Adoptions, sealed) // else the seal is there, and it decides
+	return len(s.index.of[g.Ref].adoptions) == 0 // else the seal is there, and it decides
 }

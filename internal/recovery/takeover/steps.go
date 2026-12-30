@@ -56,6 +56,9 @@ func (d discoverer) Perform(ctx context.Context, r transition.Request) (transiti
 
 // Verify reads again what the evidence is of. It has no effect, but for the end of the attempt.
 func (d discoverer) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	if d.a.past {
+		return true, nil
+	}
 	var now []transition.Evidence
 	switch r.Step.Code {
 	case codeD1, codeD5:
@@ -345,6 +348,8 @@ func (a *Attempt) unchanged(ctx context.Context) (out transition.Outcome, ok boo
 	case err != nil:
 		out, err = a.unread(ctx, err)
 		return out, false, err
+	case a.began(codeI4) && o.Activation != nil && o.Activation.Activation.Attempt == a.id: // a late I4 of this process, which the next try reads
+		return out, false, WaitFor(BlockEtcdChanged, errors.New("the activation of this attempt came now"))
 	case o.Store != was.Store || o.Grant == nil || o.Activation == nil || o.Grant.Revision < was.Grant.Revision || o.Activation.Revision < was.Activation.Revision:
 		return stop(participant.AskNeedsOperator, reasonRestored)
 	case !reflect.DeepEqual(o.Activation, was.Activation) || !reflect.DeepEqual(o.Grant, was.Grant):
@@ -366,10 +371,16 @@ func (a *Attempt) recheck(ctx context.Context) (transition.Outcome, error) {
 	if err = errors.Join(err, a.keep(ctx, a.seen.authority)); err != nil { // first of all, as what comes next can end the attempt
 		return transition.Outcome{}, err
 	}
+	if x := s.etcd.Activation; a.began(codeI4) && x != nil && x.Activation.Attempt == a.id { // as in unchanged, a few reads later
+		return transition.Outcome{}, WaitFor(BlockEtcdChanged, errors.New("the activation of this attempt came now"))
+	}
 	for _, by := range s.launches { // before the lines, which would only say that B is another one
 		if by != (record.Launch{}) && by != asked.Found.Pair[0] && by != asked.Found.Pair[1] {
 			return a.stop(ctx, participant.AskNeedsOperator, "other-launch:"+by.Node.String())
 		}
+	}
+	if a.began(codeI3) { // the successor that took the last room is that of this attempt
+		l = slices.DeleteFunc(l, func(x Line) bool { return x.Name == BlockRoom })
 	}
 	if len(l) > 0 {
 		return a.against(ctx, l)

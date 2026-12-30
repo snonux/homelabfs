@@ -61,7 +61,12 @@ func InspectOriginSource(ctx context.Context, backend Backend, stream record.Ori
 	if err != nil {
 		return OriginInspection{}, err
 	}
-	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
+	return inspectFrom(ctx, backend, stream, limit, nil)
+}
+
+// inspectFrom goes on behind the frames of progress, and notes there how far it came.
+func inspectFrom(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits, progress *originProgress) (OriginInspection, error) {
+	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors, progress: progress}
 	return s.inspect(ctx, 0)
 }
 

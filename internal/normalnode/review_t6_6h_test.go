@@ -189,7 +189,7 @@ func TestReviewT66hANewerAnswerIsNotDamaged(t *testing.T) {
 		t.Fatalf("%v", n.BlockedAttempts())
 	}
 	h.grants.say(nil)
-	h.auth = successorOf(h) // which no readable answer names
+	h.change(func(a *record.NormalAuthority) { *a = successorOf(h) }) // which no readable answer names
 	if raw, err = record.EncodeNormalAuthority(h.auth); err != nil {
 		t.Fatal(err)
 	}

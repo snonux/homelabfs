@@ -73,8 +73,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
 
-- State: Built and reviewed, off by default: everything up to `S5`. `takeover-plan`, `takeover-start` and `takeover-end` with the proof over three daemons (a released daemon refuses `takeover-start`: `TAKEOVER_NOT_BUILT`); the close of the old authority (T19), the stop of the old owner by a broker's proof (T10), the reports of the two nodes and one survey that both agree on (T8), the view of a successor (T7), all libraries that no daemon calls. `all_origin_etcd_gate`: the volume serves only while etcd runs (T13). `authority-first --ordered` builds the first authority of an ordered formation, also with `all_origin_takeover`. No daemon selects a successor or asks for a fence.
-- Next: T11 and T12, [what they need first](docs/todo-notes/ad5.md#open-on-2026-12-30); then T14 and T15. The rest of T10 before a real use ([list](docs/spec/Takeover/11-broker-process.md#c3-at-the-node)). C89 and C90 before the key, C91 in T12. Fail closed without proof of a fence.
+- State: Built and reviewed, off by default: with `all_origin_takeover_fence_dir` and `all_origin_takeover_guest_launch` one `takeover-start` at C, and an approval for each stop, goes from a dead A to B and C serving the successor (T3 to T13, T18, T19). Shown with three real daemons, a real etcd and the broker's state machine over a host that only pretends to run guests. Without the two keys it stays `TAKEOVER_NOT_BUILT`.
+- Next: the same in VMs with a real broker; then T14 (a node comes back, a second takeover) and T15 (cold start). [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 

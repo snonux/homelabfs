@@ -29,6 +29,15 @@ const openAfterC3 = "open-after-C3:"
 // NewCommand is a wait of C3 for a node that no answer of a broker ends either: this attempt asks nobody any more.
 const NewCommand = "new-command:"
 
+// FloorUnknown is a wait of C3 for a node that does not say its floor now.
+const FloorUnknown = "floor-unknown:"
+
+// NoRecordedStop is what the look of C3 says of a node with a launch that only a recorded stop can close, and nobody here knows of one.
+const NoRecordedStop = "no-recorded-stop:"
+
+// WaitsForApproval is a wait of C3 for a person who lets the broker stop a guest of the node.
+const WaitsForApproval = "approval:"
+
 // Exclusion is C3 and what it proves (internal/recovery/exclusion). Without one no attempt comes past C2, since nothing
 // else shows that A is over.
 type Exclusion struct {
@@ -45,6 +54,9 @@ type Exclusion struct {
 	Proofs func(context.Context, Case) ([]fence.Reply, []fence.Attestation, error)
 	// Verifier looks at each attestation again. C4 takes none that it refuses.
 	Verifier fence.Verifier
+	// Look says why C3 could never come to its end with this pair, as an error of WaitFor. It asks no broker. NoRecordedStop counts
+	// only before D2 (fences). Nil says nothing, and then no launch is held against the join records.
+	Look func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error
 }
 
 func (e *Exclusion) whole() bool {
@@ -239,11 +251,17 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 	}); i >= 0 {
 		return nil, &passing{"discovery", fmt.Errorf("takeover: C3 does not know launch %s of node %s, so it can miss others", launches[i].Incarnation, launches[i].Node)}
 	}
-	var out []fence.Domain
 	for _, d := range told {
 		if !d.Valid() || d.Predecessor != hash {
 			return nil, fmt.Errorf("takeover: %s is no domain of the authority", d.Key)
 		}
+	}
+	// What the join records said once is kept like what a node said: a later reading without it is the wait above.
+	if err := a.c.cfg.Asks.StoreTold(ctx, a.id, notIn(launches, told)); err != nil {
+		return nil, err
+	}
+	var out []fence.Domain
+	for _, d := range told {
 		launches = append(launches, d.Launch)
 		if d.Kind == fence.View {
 			out = append(out, d)
@@ -258,6 +276,16 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 		}
 	}
 	return out, nil
+}
+
+// notIn are the launches of told that known does not have.
+func notIn(known []record.Launch, told []fence.Domain) (out []record.Launch) {
+	for _, d := range told {
+		if !slices.Contains(known, d.Launch) {
+			out = append(out, d.Launch)
+		}
+	}
+	return out
 }
 
 // oldLaunches are A, B, and everybody whom this node or etcd knows from an attempt to end the authority: the pair of each,

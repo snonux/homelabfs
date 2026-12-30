@@ -52,7 +52,7 @@ func (s *state) addReport(c Coverage) {
 // acceptEquivalent applies Takeover.md:88-97: positive exclusion and an
 // independently proven frontier covering every grant of the lifetime.
 func (s *state) acceptEquivalent(o record.Launch) {
-	last := s.lastSerial(o)
+	last := s.lastSerials()[o]
 	why := "no report and no equivalent"
 	for _, e := range s.in.Equivalents {
 		switch {
@@ -84,13 +84,13 @@ func (s *state) excluded(o record.Launch) bool {
 	return false
 }
 
-// lastSerial is the highest in-range serial granted to o.
-func (s *state) lastSerial(o record.Launch) uint64 {
-	var last uint64
-	for k := s.in.Base + 1; k <= s.in.Frontier.Through; k++ {
-		if g, ok := s.grants[k]; ok && g.Origin == o {
-			last = k
+// lastSerials has the highest in-range serial granted to each launch.
+func (s *state) lastSerials() map[record.Launch]uint64 {
+	if s.last == nil {
+		s.last = map[record.Launch]uint64{}
+		for k, g := range s.grants { // all of them are in range
+			s.last[g.Origin] = max(s.last[g.Origin], k)
 		}
 	}
-	return last
+	return s.last
 }

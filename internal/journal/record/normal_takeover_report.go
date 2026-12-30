@@ -21,19 +21,38 @@ const (
 	MaxReportWork   = 256 << 20
 	ReportFrameRoom = 1 << 10
 	// ReportWorkMargin is what a report takes above that. The old authority serves up to C1, so there can be more work by then than
-	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step nobody needs it any more.
+	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step only ReportWorkUnderWay of it is needed.
 	ReportWorkMargin = 32 << 20
+	// ReportWorkUnderWay is what both stopped nodes leave of the margin. A can live, and what it has comes in as copies until
+	// S2: the one slot that it may still open, and all by which the copies of its stream are behind. Nothing bounds the second: this
+	// is some 750 small writes, or 15 seconds of a delivery of 256 frames in each (part 13, "What a report takes").
+	ReportWorkUnderWay = 8 << 20
 )
 
-// What a ReportAsk wants. ReportKeep, ReportStore and ReportSurvey bring bytes to the node, the others get some.
+// What a ReportAsk wants. ReportSeal, ReportHolds and ReportRead get bytes from the node, the others bring it some.
 const (
-	ReportSeal   uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
-	ReportKeep                    // S2: keep this report of another node; the answer has where it is kept
-	ReportHolds                   // what the node has of the journals of others
-	ReportRead                    // the frames of Stream behind After, through sequence Through
-	ReportStore                   // put these frames of Stream into the copy
-	ReportSurvey                  // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
+	ReportSeal      uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
+	ReportKeep                       // S2: keep this report of another node; the answer has where it is kept
+	ReportHolds                      // what the node has of the journals of others
+	ReportRead                       // the frames of Stream behind After, through sequence Through
+	ReportStore                      // put these frames of Stream into the copy
+	ReportSurvey                     // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
+	ReportSelect                     // L1, L2: say what follows from this ReportChoice (ReportChosen). Nothing is written
+	ReportRecover                    // M2, M3: the same, and the recovery is made durable first
+	ReportView                       // M4: the same, and the recovery has to be there
+	ReportManifest                   // I2: put this manifest (ReportInstall) behind the recovery that it names, or say whether it is there
+	ReportStored                     // I3: store the authority of that recovery beside the installed one, or say whether it is there
+	ReportActivated                  // I5: keep this activation (ReportActive), for good
+	ReportServe                      // V1: serve that authority, and say what is served (ReportServing)
 )
+
+// ReportLast is the highest of them.
+const ReportLast = ReportServe
+
+// AsksLast is what a node of this build says before anything is closed (TakeoverFacts.Asks). Behind the asks of kind 54 it counts
+// those of kind 56 as one more, and as another one that a node says it in its facts if it can serve no successor. Whoever changes what an
+// ask means, or adds a record that a survey has to read, raises it.
+const AsksLast = ReportLast + 2
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
@@ -43,7 +62,7 @@ type ReportAsk struct {
 	Attempt UUID
 	Promise Hash
 	To      Launch
-	What    uint8 `wire:"enum=1:6"`
+	What    uint8 `wire:"enum=1:13"`
 	Stream  *OriginStream
 	After   *NormalRef
 	Through uint64
@@ -55,7 +74,7 @@ type ReportAsk struct {
 
 // Gives reports whether the ask brings bytes to the node.
 func (a ReportAsk) Gives() bool {
-	return a.What == ReportKeep || a.What == ReportStore || a.What == ReportSurvey
+	return a.What == ReportKeep || a.What >= ReportStore
 }
 
 // ReportPart is kind 55, node to controller. By is the launch that answers.
