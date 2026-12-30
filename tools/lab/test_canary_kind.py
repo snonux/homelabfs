@@ -34,6 +34,7 @@ import test_vc5_zc5_review as vz
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+# One piece changed since: the lock's warning names the native suite's folders too (205).
 OLD = HERE / 'testdata/canary-kind-old-names.json'
 # What the proof before every signal changed for the old names too (review vk5, X1, X10 and Y3, the operator's
 # requirement of 2026-12-25: no signal on f3 without it) and alive's three answers (Z1: it asks ps, never `kill -0`
