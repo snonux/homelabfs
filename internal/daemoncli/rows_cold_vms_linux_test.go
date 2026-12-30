@@ -21,15 +21,13 @@ import (
 func (x *takeoverVMs) comesUp(m int) {
 	x.t.Helper()
 	x.brokerStops(m)
-	if _, err := x.fences.Start(x.t.Context(), x.names[m]); err != nil {
-		x.t.Fatal(err)
+	x.rises(m)
+	if x.t.Failed() {
+		x.t.FailNow()
 	}
-	x.saysLaunch(m)
-	if m == 0 {
-		x.relaunches(m)
-		return
+	if m != 0 {
+		x.on(m, nil, "touch "+x.client(m)+"/rows")
 	}
-	x.rowsAgain(m)
 }
 
 // restsWell is rests, and waits until the last frames of m are on A's disk too: they come with the next delivery. Without them no
