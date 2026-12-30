@@ -3,14 +3,19 @@ package normalnode
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -170,29 +175,92 @@ func TestReviewLabMountCloseDuringCalls(t *testing.T) {
 	}
 }
 
-// The same record again, from A after a lost answer or on another connection,
-// changes nothing a second time, also while the first still runs.
+// reviewRelayEnd is A's relay with the refusal that the daemon gives it.
+type reviewRelayEnd struct{ *LabRelay }
+
+func (r reviewRelayEnd) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, r.Failed() }
+
+// serve runs a front end as the daemon does and returns its address.
+func (x *reviewNFS) serve(s *nfsfront.Server) string {
+	x.t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(l) }()
+	x.t.Cleanup(func() {
+		if err := errors.Join(s.Close(), <-served); err != nil {
+			x.t.Error(err)
+		}
+	})
+	return l.Addr().String()
+}
+
+// The same record again on another connection to the same node, after a lost answer or while
+// the first still runs, changes nothing a second time. At A it is A's own front end that
+// keeps the answer: C is not told which client asked.
 func TestReviewLabMountRetransmissionRunsOnce(t *testing.T) {
 	x := newReviewNFS(t, 95001)
-	for i, rec := range [][]byte{
-		x.record(fsapi.Cred{}, revCreate, reviewCreate(x.rootH, "a", 1, 0o644)),
-		x.record(fsapi.Cred{}, revRename, (&reviewArgs{}).op(x.rootH).op([]byte("a")).op(x.rootH).op([]byte("b"))),
-		x.record(fsapi.Cred{}, revRemove, (&reviewArgs{}).op(x.rootH).op([]byte("b"))),
-	} {
-		before := x.published()
-		var wg sync.WaitGroup
-		for n := range 4 {
-			wg.Go(func() {
-				if st, _, ok := x.at(n%2 == 0, rec); !ok || st != 0 {
-					t.Errorf("call %d, time %d: %d", i, n, st)
+	auth := nfsfront.NewAuthority()
+	if err := auth.Grant(1); err != nil {
+		t.Fatal(err)
+	}
+	relay := reviewRelayEnd{x.relay}
+	a, err := nfsfront.New(nfsfront.Config{Enabled: true, Relay: relay, FinalRefusal: relay, Authority: auth, // as daemoncli, mountFront
+		Volume: x.root.Home, Root: x.root, IOBytes: 16 << 10, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, MaxConnections: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for node, address := range map[string]string{"A": x.serve(a), "C": x.serve(x.front)} {
+		for i, rec := range [][]byte{
+			x.record(fsapi.Cred{}, revCreate, reviewCreate(x.rootH, "a", 1, 0o644)),
+			x.record(fsapi.Cred{}, revRename, (&reviewArgs{}).op(x.rootH).op([]byte("a")).op(x.rootH).op([]byte("b"))),
+			x.record(fsapi.Cred{}, revRemove, (&reviewArgs{}).op(x.rootH).op([]byte("b"))),
+		} {
+			before := x.published()
+			send := func(n int) {
+				st, err := reviewSend(address, rec)
+				if err != nil || st != 0 {
+					t.Errorf("node %s, call %d, time %d: %d, %v", node, i, n, st, err)
 				}
-			})
-		}
-		wg.Wait()
-		if x.published() != before+1 {
-			t.Errorf("call %d: %d changes", i, x.published()-before)
+			}
+			var wg sync.WaitGroup
+			for n := range 4 {
+				wg.Go(func() { send(n) })
+			}
+			wg.Wait()
+			send(4) // long after the first
+			if x.published() != before+1 {
+				t.Errorf("node %s, call %d: %d changes", node, i, x.published()-before)
+			}
 		}
 	}
+}
+
+// reviewSend sends one record on a connection of its own and returns the status.
+func reviewSend(address string, rec []byte) (uint32, error) {
+	conn, err := net.Dial("tcp4", address)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := conn.Write(append(binary.BigEndian.AppendUint32(nil, 1<<31|uint32(len(rec))), rec...)); err != nil {
+		return 0, err
+	}
+	var mark [4]byte
+	if _, err := io.ReadFull(conn, mark[:]); err != nil {
+		return 0, err
+	}
+	reply := make([]byte, binary.BigEndian.Uint32(mark[:])&^(1<<31))
+	if _, err := io.ReadFull(conn, reply); err != nil {
+		return 0, err
+	}
+	if len(reply) < 28 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return binary.BigEndian.Uint32(reply[24:]), nil
 }
 
 // A message of the other profile, or in the wrong direction, is refused where it

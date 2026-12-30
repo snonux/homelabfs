@@ -11,7 +11,8 @@
 #   vm.sh address NAME                   its address on the private wire
 #   vm.sh list                           all VMs and whether they run
 #
-# HFS_VM_ARGS: more arguments for QEMU at a start, such as another disk.
+# HFS_VM_ARGS: more arguments for QEMU at a start, such as another disk. MEM and TB, both in MB: the
+# memory of the VM, and of QEMU's translated code, which else grows to 1 GB for each emulated VM.
 #
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
 # second disk, data.img, 8 GB (DATA=16G for another size): FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
@@ -146,7 +147,7 @@ ssh_to() { # NAME: sets SSH, the arguments of ssh for this VM
 # Emulated without AVX: with it FreeBSD 15.1's ZFS panicked at each start under QEMU 8.2.2, in its AVX2 checksum code.
 # boot NAME [QEMU ARGUMENT...]: start QEMU and wait until ssh answers
 boot() {
-	local dir=$VMS/$1 name=$1 port i accel=(-accel tcg -cpu "max,-avx,-avx2") tries=300
+	local dir=$VMS/$1 name=$1 port i accel=(-accel "tcg${TB:+,tb-size=$TB}" -cpu "max,-avx,-avx2") tries=300
 	shift
 	port=$(cat "$dir/port")
 	if [ -w /dev/kvm ]; then accel=(-accel kvm -cpu host) tries=60; else echo "no KVM: emulated, slow"; fi

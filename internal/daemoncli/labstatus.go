@@ -104,9 +104,12 @@ func (l *labNFS) observation(ctx context.Context) (admin.NFS, error) {
 	}
 	state := labState(l.facts.state.Load())
 	epoch, granted := l.auth.Serving()
-	n := admin.NFS{Enabled: state != labNoPart, Listen: l.listen.String(), Client: l.client.String(), LogicalBytes: l.bytes,
+	n := admin.NFS{Enabled: state != labNoPart, Listen: l.listen.String(), Client: l.client.String(), MaxConnections: l.connections(), LogicalBytes: l.bytes,
 		Epoch: epoch, Serving: granted && state == labServes, DomainClosed: l.auth.Quiesced(), BinarySHA256: l.facts.binary.SHA256(),
 		Usage: l.facts.self.usage(), Host: l.facts.self.host()}
+	if l.second.IsValid() {
+		n.SecondClient = l.second.String()
+	}
 	l.mu.Lock()
 	server := l.server
 	l.mu.Unlock()
