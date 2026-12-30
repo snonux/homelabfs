@@ -43,8 +43,24 @@ before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
 
-**Every Go package but `internal/normalnode` and `internal/daemoncli`** (those: above), 29 December,
-with the race detector on `a017c5062`, 4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`: 134 of 135 green, one red
+**30 December, `c3bde9261`** (after PR 70), with the race detector, 4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`: of 136
+Go packages without `internal/normalnode` and `internal/daemoncli` (those: above) 135 are green.
+The mount tests: one red. The lab tools' tests (all 123 modules, 3,223 tests): four red. No fault of the product was
+found, one of a lab tool.
+
+| Red | Cause | State |
+|---|---|---|
+| three tests of `internal/smokeadapter` | fixed limits of 5 to 12 s, on a busy machine | the limits follow the machine's speed, PR 77 and PR 85 |
+| `TestReviewNoByteLeft/C` of `internal/daemoncli` (mount tests) | the test did not know a write that ends in doubt before it has a slot | repaired, PR 78 |
+| `test_nfs6_client.KillAndRestart` | `nfs6-profile.sh` could take the last start's ready line for the new one | repaired, PR 77 |
+| `test_canary_kind.OldNames` | its record had a lock warning from before the native suite (PR 32) | repaired, PR 77 |
+| `test_zk5_final_review.HandOverBound`, one of its tests | the machine's load: the test allowed 2 s where the tool allows 10 s; alone 8 of 8 green | the test uses the tool's 10 s, PR 85 |
+| `test_tk5_review_6`, the cleanup of a refuse-all server | a fault of `canary-watch.sh`: if the dead-man ended the volume first, the watcher tried two minutes long to signal the refuse-all server, longer than its `stop` waits | repaired and reviewed, PR 85 |
+
+`internal/replication/sequencer` needs about two hours in one piece here; `suite.sh` runs it in parts now.
+
+**29 December, `a017c5062`: every Go package but `internal/normalnode` and `internal/daemoncli`**,
+with the race detector, 4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`: 134 of 135 green, one red
 test, repaired since. The mount tests (`nsmount.sh`) ran on it too: one red, repaired (above).
 The lab tools' tests ran once each, on several commits of 27 to 29 December. No fault of the product was found.
 
