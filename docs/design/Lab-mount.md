@@ -271,7 +271,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 
 Tests: `TestAMountGoesOnOverATakeover` (A falls silent in one direction while two clients at C and one at A write; each change is
 one that fails if it is done twice), `TestAMountOverASecondTakeover`, `TestLabMountOverALostSession` (the session is lost at each
-message of a CREATE), `TestToldByTheLostSequencer`. With a Linux client in VMs: `TestLabTakeoverMountThreeVMs`, not run yet.
+message of a CREATE), `TestToldByTheLostSequencer`. With a Linux client in VMs: `TestLabTakeoverMountThreeVMs`, passed 2026-12-30: the client waited 397 s for one round of file work over the takeover, and went on.
 
 ## What a node says of its export
 
