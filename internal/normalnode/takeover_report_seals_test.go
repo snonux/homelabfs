@@ -274,3 +274,25 @@ func (s *small) copies(stream record.OriginStream, n uint64) {
 		}
 	}
 }
+
+// What a look counts for the plan is what the report then reads, of which it counts no report.
+func TestThePlanCountsWhatAReportReads(t *testing.T) {
+	s := newSmall(t, vfs.Lose, vfs.Lose)
+	other := originStream(s.auth, id(4), id(61))
+	s.copies(other, 2)
+	work := int64(len(ownFrame(t, other, 1)) + len(ownFrame(t, other, 2)))
+	for _, raw := range s.frames() {
+		work += int64(len(raw))
+	}
+	if d := s.launch(nil).look(t.Context()); d.work != work || len(d.wrote) != 1 || d.self != id(2) || d.reports() != nil {
+		t.Fatalf("%d bytes, not %d; %d launches, %v", d.work, work, len(d.wrote), d.reports())
+	}
+	r := s.launch(nil)
+	r.most = work
+	if _, err := r.seal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if d := s.launch(nil).look(t.Context()); d.work != work {
+		t.Fatalf("behind the report it is %d bytes, not %d", d.work, work)
+	}
+}

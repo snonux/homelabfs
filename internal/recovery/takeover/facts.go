@@ -27,6 +27,7 @@ const (
 	BlockSnapshots    = "SNAPSHOT_HOLDER"
 	BlockFrontEnd     = "MOUNTED_FRONT_END"
 	BlockSlots        = "TOO_MANY_SLOTS"
+	BlockReport       = "REPORT_TOO_LARGE"
 	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
 
 	// Of the facts alone.
@@ -41,7 +42,7 @@ const (
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockTransaction: true, BlockSnapshots: true,
-	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
+	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
 	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }

@@ -114,7 +114,6 @@ type lifetime struct {
 	frames     bool
 	issued     uint64
 	unresolved []record.NormalRef
-	retained   []record.NormalRef
 }
 
 type sealer struct {
@@ -201,13 +200,12 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 	s.walk(reflect.ValueOf(r.Payload))
 	switch p := r.Payload.(type) {
 	case record.OriginFragment:
-		return s.enclosed(p.GrantBytes, own, func(g selection.Grant) { s.retain(own, g.Origin, ref) })
+		return s.enclosed(p.GrantBytes, own)
 	case record.ForwardedReport:
-		return s.enclosed(p.Frame, false, nil)
+		return s.enclosed(p.Frame, false)
 	case record.OriginChoice:
 		if p.Slot.Authority == s.hash {
 			s.out.choices = append(s.out.choices, selection.ChoiceOf(ref, p))
-			s.retain(own, ref.Creator, ref)
 		}
 	case record.SlotSelection:
 		if p.Slot.Authority == s.hash {
@@ -217,7 +215,6 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 	case record.NormalResult:
 		if p.Selected.Slot.Authority == s.hash {
 			s.out.results = append(s.out.results, selection.ResultOf(ref, p))
-			s.retain(own, ref.Creator, ref)
 		}
 	default:
 		s.grant(ref, r, own)
@@ -226,42 +223,35 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 }
 
 // enclosed takes a whole frame within another one.
-func (s *sealer) enclosed(raw []byte, own bool, granted func(selection.Grant)) error {
+func (s *sealer) enclosed(raw []byte, own bool) error {
 	r, ref, err := decode(raw)
 	if err != nil {
 		return fmt.Errorf("the enclosed frame: %w", err)
 	}
 	s.ref(ref)
 	s.walk(reflect.ValueOf(r.Payload))
-	if g, ok := s.grant(ref, r, own); ok && granted != nil {
-		granted(g)
-	}
+	s.grant(ref, r, own)
 	return nil
 }
 
 // grant takes a grant of the authority, of whatever kind.
-func (s *sealer) grant(ref record.NormalRef, r record.NormalRecord, own bool) (selection.Grant, bool) {
+func (s *sealer) grant(ref record.NormalRef, r record.NormalRecord, own bool) {
 	g, _, ok := selection.PhaseOf(ref, r)
 	if n, normal := r.Payload.(record.NormalGrant); normal {
 		g, ok = selection.GrantOf(ref, n), true
 	}
 	if !ok || !s.journal(ref.Stream) || ref.Creator != s.authority.Sequencer {
-		return g, false
+		return
 	}
 	s.out.grants = append(s.out.grants, g)
 	if own {
 		s.granted = append(s.granted, g)
 	}
-	return g, true
 }
 
-func (s *sealer) retain(own bool, l record.Launch, ref record.NormalRef) {
-	if t := s.lifetimes[l]; own && t != nil {
-		t.retained = append(t.retained, ref)
-	}
-}
-
-// records makes the close report of each lifetime.
+// records makes the close report of each lifetime. The frontiers are the word that every frame of the own journals up to
+// their ends is there and stays. No report lists those frames one by one (Retained): there are three for each write, so
+// a launch of 1,366 writes, which is an ordinary one, could not have reported.
 func (s *sealer) records(p record.TransitionPromise) error {
 	chosen := map[record.NormalRef]bool{}
 	for _, c := range s.out.choices {
@@ -293,9 +283,9 @@ func (s *sealer) records(p record.TransitionPromise) error {
 			r.State = 2
 		}
 		if r.State != 2 {
-			r.Frontiers, r.Unresolved, r.Retained = frontiers, unique(t.unresolved), unique(t.retained)
+			r.Frontiers, r.Unresolved = frontiers, unique(t.unresolved)
 		}
-		if len(r.Frontiers) > most || len(r.Unresolved) > most || len(r.Retained) > most {
+		if len(r.Frontiers) > most || len(r.Unresolved) > most {
 			return fmt.Errorf("%w: lifetime %s", ErrTooLarge, l.Incarnation)
 		}
 		s.out.Records = append(s.out.Records, r)

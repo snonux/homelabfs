@@ -48,6 +48,7 @@ const (
 	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
 	BlockSlots        = takeover.BlockSlots
+	BlockReport       = takeover.BlockReport
 	BlockNamelessEnd  = takeover.BlockNamelessEnd
 
 	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
@@ -280,6 +281,9 @@ func (f planFacts) diskBlocks(l *planLines) {
 	}
 	if n := d.after(); n > planSlots {
 		l.add(BlockSlots, "a newer checkpoint that this node has", "%d slots follow slot %d, the last one of a checkpoint here that can be used; one takeover takes %d", n, d.base(), planSlots)
+	}
+	if err := d.reports(); err != nil {
+		l.add(BlockReport, "none: one takeover takes no more of a node, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files", "this node could not report behind C1, and then the volume stays closed: %v", err)
 	}
 	f.namelessBlock(l)
 }

@@ -206,10 +206,11 @@ func TestReviewT7LostDisksAndJournals(t *testing.T) {
 	t.Logf("%d views, %d holds; a view without A's disk: %d, with an empty one: %d", views, holds, goneA, emptyA)
 }
 
-// Finding 2. The report of a node lists three frames for each write that it began, and its
-// record takes 4096. The 1366th write is one too many, and a plan lets 4096 slots through.
+// Finding 2, cured. The report of a node listed three frames for each write that it began, and its record takes 4096: the
+// 1366th write was one too many. It lists none of them now, and the slots that a plan lets through all fit. What a
+// report does not take otherwise, the plan names (BlockReport).
 // The frames are those of one real write, again and again under the next numbers.
-func TestReviewT7ReportEndsAt1365Writes(t *testing.T) {
+func TestReviewT7ReportHasRoomForEveryWrite(t *testing.T) {
 	w, disks, _ := endedHistory(t, 945)
 	hash, err := record.NormalAuthorityHash(w.authority)
 	if err != nil {
@@ -245,11 +246,10 @@ func TestReviewT7ReportEndsAt1365Writes(t *testing.T) {
 		_, err := survey.Seal(w.authority, record.TransitionPromise{PredecessorAuthority: hash}, survey.Disk{Reporter: d.Reporter, Lifetimes: d.Lifetimes, Journals: []survey.Journal{j}})
 		return err
 	}
-	if err := report(1365); err != nil {
-		t.Fatal(err)
-	}
-	if err := report(1366); !errors.Is(err, survey.ErrTooLarge) || planSlots != 4096 {
-		t.Errorf("cured: %v", err)
+	for _, writes := range []int{1365, 1366, planSlots + 1, 3 * planSlots} {
+		if err := report(writes); err != nil {
+			t.Errorf("%d writes: %v", writes, err)
+		}
 	}
 }
 

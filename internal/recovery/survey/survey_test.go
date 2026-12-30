@@ -225,7 +225,7 @@ func TestRecordsEncode(t *testing.T) {
 		}
 	}
 	c := h.reports()[nC].Records[0]
-	if c.IssuedThrough != 2 || len(c.Unresolved) != 1 || len(c.Retained) != 1 || len(c.Frontiers) != 1 || c.Frontiers[0].Durable != 1 {
+	if c.IssuedThrough != 2 || len(c.Unresolved) != 1 || len(c.Retained) != 0 || len(c.Frontiers) != 1 || c.Frontiers[0].Durable != 1 {
 		t.Fatalf("C's report: %+v", c)
 	}
 }
