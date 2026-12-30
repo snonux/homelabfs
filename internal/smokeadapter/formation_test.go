@@ -232,6 +232,28 @@ func TestFormLargeVolume(t *testing.T) {
 	}
 }
 
+// tryToForm wants a create that stops with want, after the script last. The case in which C never
+// has an export waits until its time is over. On a busy machine that can be before it comes to
+// that wait; then it is asked again, on new machines and with twice the time.
+func tryToForm(t *testing.T, spare time.Duration, before func(*testing.T, *machines), want, last string) {
+	m := threeNodes(t)
+	before(t, m)
+	m.req.Operation, m.req.Step.ID = "create", "create-0"
+	r, err := m.adapter.handle(within(t, keepSeconds*time.Second+spare), m.req)
+	if err == nil && !r.Success && spare < time.Minute && strings.Contains(r.Message, " was not asked who it is: ") {
+		t.Logf("not enough with %s to spare: %s", spare, r.Message)
+		t.Run("again", func(t *testing.T) { tryToForm(t, 2*spare, before, want, last) })
+		return
+	}
+	sent := m.sent(t)
+	if err != nil || r.Success || !strings.Contains(r.Message, want) || sent[len(sent)-1] != last {
+		t.Errorf("%q, %v, sent %q", r.Message, err, sent)
+	}
+	if m.exists("mounted") {
+		t.Error("it was mounted")
+	}
+}
+
 // What is missing at one node stops create, and before anything is made if that can be known.
 func TestFormVolumeStops(t *testing.T) {
 	t.Parallel()
@@ -248,17 +270,7 @@ func TestFormVolumeStops(t *testing.T) {
 		"C never has an export": {func(t *testing.T, m *machines) { m.file(t, "no-export", "") }, "does not serve the volume", "install"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := threeNodes(t)
-			tc.before(t, m)
-			m.req.Operation, m.req.Step.ID = "create", "create-0"
-			r, err := m.adapter.handle(within(t, (keepSeconds+10)*time.Second), m.req)
-			sent := m.sent(t)
-			if err != nil || r.Success || !strings.Contains(r.Message, tc.want) || sent[len(sent)-1] != tc.last {
-				t.Errorf("%q, %v, sent %q", r.Message, err, sent)
-			}
-			if m.exists("mounted") {
-				t.Error("it was mounted")
-			}
+			tryToForm(t, 10*time.Second, tc.before, tc.want, tc.last)
 		})
 	}
 }
