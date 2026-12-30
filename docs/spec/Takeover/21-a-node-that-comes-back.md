@@ -1,6 +1,6 @@
 # Ownership, fencing and takeover, part 21: a node that comes back
 
-Task `ad5`, T14, first half, 2026-12-30, behind [the successor of part 19](19-the-successor.md). A
+Task `ad5`, T14 and T15 ([the cold start](#the-cold-start)), 2026-12-30, behind [the successor of part 19](19-the-successor.md). A
 daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-keys-of-a-whole-takeover). *Decided under the owner's delegation; the owner may override.*
 
 ## The return
@@ -32,3 +32,25 @@ The first slot of a successor follows the last one of the authority before. So t
 - **A limit:** a node that was away for two takeovers keeps no activation of the first, so it does not follow (`ErrOtherActivation`). With three nodes there is no second takeover without it.
 
 **Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn. `TestOneCommandRunsASecondTakeover`: the same by commands alone, `takeover-start` at A, up to `FINISHED`.
+
+## The cold start
+
+T15, 2026-12-30 (`takeover/cold.go`). All three nodes were down and start again. Every launch that the authority names is over, so nobody serves, and nobody ever will under it. `takeover-start --cold` at B's node or C's makes a successor for two of the present launches. It needs the same two keys. *Decided under the owner's delegation, the safest default each time; the owner may override.*
+
+1. **The operator says that it is one.** The trigger is `COLD`, in both logs, etcd, each request and the manifest. *Why a flag:* a B that was restarted is what an operator may have caused by mistake, and from `D2` on the volume waits for records that only the operator knows to exist. Without it the command is refused as before (`OWN_LAUNCH_OVER`, `OTHER_LAUNCH_OVER`), and the refusal names it. If B's launch of the authority still runs, `--cold` is refused (`NOT_A_COLD_START`): that launch knows more than a disk.
+2. **It covers B restarted beside a lost A, or an A that still runs,** too. A's guest is stopped by the broker as ever.
+3. **The proof is a [recorded stop](../Fence-store.md#recorded-stop) for each earlier guest launch,** of all three nodes. `C3` asks the broker for each, with one approval that names the run and stops nothing. The rule of `C3` stays: [the pair is never stopped](11-broker-process.md#c3-at-the-node), and a stop is ordered only for A's node, with an approval of its own. That happens if A's guest runs again: its new launch joined under the old authority.
+4. **A missing record is a wait, not a refusal.** This node does not know what the broker has. So the attempt comes to `C3` and is `WAITING(close:<node>)` there. The volume is closed then, which it was before.
+5. **A daemon that was restarted inside its living guest is refused** (`CANNOT_FENCE`): the old launch ran in the guest in which the pair lives. The operator has the broker stop that guest, starts it again under its grant, and gives the command again.
+6. **The pair is B's node, then C's, in their present launches.** Never A's node, which is the former A of [RC16](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b). *Instead of the longest verified copy:* `S2` brings each of the two all frames that the other has, so the choice would save copying and never a write. Either node may lead the attempt, as neither has anything in RAM.
+7. **No acknowledged write is lost.** B or C tells its client only once the frame, the grant, the `COMMIT` and the result are synced in its own journal. Both disks have to report whole and without a mark, so each such write is in the survey, also if the last certificate was in RAM only. What B's RAM alone could know is the acceptance of a write of A's own clients. There are none: a sequencer serves no client (`Equivalents`, `TestNoSequencerServesAClient`). From the day that one does, this word is false and has to come from the authority. So A's disk is not needed.
+8. **Nobody serves by itself.** After a start each node installs the old authority again and joins under it, but the authority does not name its launch: no write and no read is answered until `V1`. The join record is what later proves in which guest that launch ran.
+9. **etcd** has to be there with the grant and the activation of the old authority. The gates change nothing here: no node has a right to withdraw.
+10. **A cold start may follow a cold start** that did not finish (`--supersede`). The guests that went down meanwhile need their recorded stops too.
+
+**Not covered:**
+
+- **A power cut of the host.** The broker saw no exit, so it has no record, and none can be made once the guest runs again. `host-boot-succession` is not built. The guard's records do not say in which boot of the host a guest launch ran, and it is the host, not the broker, that starts a guest. *The smallest missing piece:* the launch guard writes the boot of the host with each start of a guest; the broker signs "this launch ran in host boot X, and the host is in boot Y"; `C3` takes that beside a recorded stop. Until then an attempt behind a power cut waits for good, and nothing is lost.
+- **A cold start of a successor.** B and C have [the base](#the-base) in memory only, and `FollowSuccessor` refuses a launch that the successor does not name (`ErrSuccessorLaunch`). So all nodes down *behind* a takeover leaves the volume closed. It needs the base on both disks at `V1`, and that install without a right. If A never came back, it also needs the former sequencer as B', which the rules exclude today.
+
+**Shown by** `TestOneCommandRunsAColdStart`, `TestAColdStartInEveryOrder` (six orders, A among them), `TestAColdStartBehindAColdStart`: three real daemons and a real etcd, writes of B and C, all stopped, one command, `FINISHED`, every acknowledged write and new ones. `TestAColdStartWaitsForARecordedStop`, `TestNoColdStartInALivingGuest`, `TestNoColdStartBesideALivingB`. **Not shown:** a real broker process, host or guest, and a disk that lost its last writes with the power.
