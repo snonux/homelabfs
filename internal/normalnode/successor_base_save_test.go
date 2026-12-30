@@ -11,7 +11,7 @@ import (
 )
 
 // What one failed step of the write of the base leaves for the next try in the same launch (review of T14, B2): a directory that could not be
-// synced shuts this launch, as at any file of a successor. Behind the others the next try succeeds.
+// synced shuts this launch, as V1 asks that first. Behind the others the next try succeeds.
 func TestOneFailedStepOfTheBase(t *testing.T) {
 	for _, step := range []string{"file", "rename", "names"} {
 		x := newInheriting(t, 975)
@@ -57,7 +57,7 @@ func TestOneFailedStepOfTheBase(t *testing.T) {
 		_, again := n.saveBase(t.Context(), hash, x.k)
 		_, _, installed := s.installed() // what the next try of V1 asks first
 		left, _ := filepath.Glob(name + baseTempInfix + "*")
-		if shut := errors.Is(installed, ErrSuccessorUnsynced); first == nil || (again != nil) != (step == "names") || shut != (step == "names") || len(left) != 0 {
+		if shut := errors.Is(installed, ErrSuccessorUnsynced); first == nil || again != nil || shut != (step == "names") || len(left) != 0 {
 			t.Errorf("%s: first %v; again %v; V1 is shut by a sync: %t; %d temporary files", step, first, again, shut, len(left))
 		}
 	}
