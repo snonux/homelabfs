@@ -338,7 +338,9 @@ override**):
     them. It takes the stage that the newest anchor names, under the policy of its `INTENT`,
     whatever A's newest policy is, checks all its bytes again and fetches nothing. `STAGED`
     stands for the RC22 check, so the predecessor is not needed again. If that fails, a newer
-    checkpoint can still be installed over it. Then r follows its newest policy.
+    checkpoint can still be installed over it. Then r follows its newest policy. While the install
+    changes the copies and reads D back, r writes no receiver checkpoint. A flush pass skips that time, since
+    it would hold r's own stream, and so every write of a client at r (`Receiver.lockInstall`).
   - *Another authority* stops an install before its first changed copy, also without a
     promise (`receiver.Config.MayInstall`). From the first changed copy to the root pointer
     nothing stops it, which is short; it then counts as done before the new authority. The last

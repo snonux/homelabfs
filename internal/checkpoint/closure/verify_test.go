@@ -242,6 +242,31 @@ func TestVerifyPredecessorChain(t *testing.T) {
 	requireRule(t, Verify(second, in), RuleSlots)
 }
 
+// A manifest that was verified beside its predecessor before needs that no more. Everything else
+// is looked at again, and a predecessor that is there still counts.
+func TestVerifyFollowed(t *testing.T) {
+	d := hash(0x55)
+	m := manifest(t)
+	m.Predecessor = &d
+	m.Slots = m.Slots[1:]
+	in := inputs()
+	requireRule(t, Verify(m, in), RuleSlots)
+	in.Followed = true
+	if err := Verify(m, in); err != nil {
+		t.Fatal(err)
+	}
+	other := manifest(t)
+	in.Predecessor = &other
+	requireRule(t, Verify(m, in), RuleSlots)
+	in.Predecessor = nil
+	short := m
+	short.Slots = manifest(t).Slots[:1] // ends before K
+	requireRule(t, Verify(short, in), RuleSlots)
+	gap := m
+	gap.Slots = []record.SlotMapping{manifest(t).Slots[1], manifest(t).Slots[1]}
+	requireRule(t, Verify(gap, in), RuleSlots)
+}
+
 // A selection chain never crosses an authority or sequencer lifetime
 // (validPredecessor), so after a transition the new lineage restarts at
 // serial 1 even with a predecessor checkpoint of the old lineage.

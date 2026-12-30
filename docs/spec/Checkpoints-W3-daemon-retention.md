@@ -583,7 +583,7 @@ busy machine). The loan stays as large as it was.
    and frames past all earlier cuts (not B's receipts in RAM, which no cut has); PREPARED_ACCEPT binds grant, slot, origin.
    One volume, no open grant at the cut. A node has one journal per lifetime, by the grants (`replica_lifetimes.go`); a [slot that a successor finished](Takeover/02-r17-streams-reconciliation.md#a-finished-slot-in-the-replay-of-a-replica) needs A's seal.
    `rebuildReplica` supplies the policy, frames and claims from this node's copies and B's RAM, and the
-   frontier from A's word alone, never from a copy. It has no caller; gates are the caller's. No release.
+   frontier from A's word alone, never from a copy. Only tests call it; `replicaView` starts there too. No release.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done
    ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls

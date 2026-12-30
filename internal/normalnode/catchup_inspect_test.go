@@ -213,13 +213,13 @@ func TestInspectReplicaAtA(t *testing.T) {
 	}
 	r := *w.c.round
 	r.own = &SharedJournal{OriginSource: src, stream: w.cut.Certificate.Stream}
-	received, durable, err := w.c.certified(t.Context(), &r, w.cut)
+	received, durable, err := w.c.certified(t.Context(), &r, w.cut, nil)
 	if err != nil || received != src.Next()-1 || durable != received || received < w.cut.Certificate.Sequence {
 		t.Fatal(received, durable, err)
 	}
 	cut := w.cut
 	cut.Certificate.Sequence = src.Next()
-	if _, _, err := w.c.certified(t.Context(), &r, cut); err == nil {
+	if _, _, err := w.c.certified(t.Context(), &r, cut, nil); err == nil {
 		t.Fatal("a certificate behind the end")
 	}
 }
