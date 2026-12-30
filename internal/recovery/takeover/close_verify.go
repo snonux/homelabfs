@@ -239,11 +239,17 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 	}); i >= 0 {
 		return nil, &passing{"discovery", fmt.Errorf("takeover: C3 does not know launch %s of node %s, so it can miss others", launches[i].Incarnation, launches[i].Node)}
 	}
-	var out []fence.Domain
 	for _, d := range told {
 		if !d.Valid() || d.Predecessor != hash {
 			return nil, fmt.Errorf("takeover: %s is no domain of the authority", d.Key)
 		}
+	}
+	// What the join records said once is kept like what a node said: a later reading without it is the wait above.
+	if err := a.c.cfg.Asks.StoreTold(ctx, a.id, notIn(launches, told)); err != nil {
+		return nil, err
+	}
+	var out []fence.Domain
+	for _, d := range told {
 		launches = append(launches, d.Launch)
 		if d.Kind == fence.View {
 			out = append(out, d)
@@ -258,6 +264,16 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 		}
 	}
 	return out, nil
+}
+
+// notIn are the launches of told that known does not have.
+func notIn(known []record.Launch, told []fence.Domain) (out []record.Launch) {
+	for _, d := range told {
+		if !slices.Contains(known, d.Launch) {
+			out = append(out, d.Launch)
+		}
+	}
+	return out
 }
 
 // oldLaunches are A, B, and everybody whom this node or etcd knows from an attempt to end the authority: the pair of each,

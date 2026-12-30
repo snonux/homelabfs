@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
@@ -309,27 +308,22 @@ func TestReviewAnOpenRequestBesideAProofForbidsNothing(t *testing.T) {
 	}
 }
 
-// C4 does not go round C3 for a view that the guest had, and a stale join record is believed: C3 has the broker's word that
-// the guest runs in another launch by now, and says nothing.
-func TestReviewShowsAStaleJoinRecordIsBelieved(t *testing.T) {
+// A stale join record: it says that a daemon of A runs in the launch that ended, and it runs in the next one. C3 has the broker's
+// word that the guest is in another launch by now, which no record names, and waits (finding 4). It was believed before.
+func TestReviewAStaleJoinRecordIsNotBelieved(t *testing.T) {
 	b := newBench(t)
 	b.finish(b.attempt(9))
 	b.end(9)
 	was := target(b, nodeA)
 	b.rig.Boot(id(nodeA), 40, true)
-	b.runs = append(b.runs, exclusion.Run{Daemon: launch(nodeA, 40), Guest: was, Generations: []record.UUID{id(70)}}) // runs in 40
+	b.joins(launch(nodeA, 40), was) // runs in 40
 	c := b.attempt(10, launch(nodeA, 40))
-	b.finish(c)
+	b.waits(c, 3, "discovery", "no join record names that")
+	if all, err := b.asks.Exchanges(c.Attempt); err != nil || slices.ContainsFunc(all, func(x participant.Exchange) bool { return len(x.Proof) > 0 }) {
+		t.Fatal("a proof was kept", err)
+	}
 	if !b.rig.Guest(id(nodeA)).Running {
 		t.Fatal("A is down")
-	}
-	all, err := b.asks.Exchanges(c.Attempt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := codec.OpenRecordedStop(all[0].Proof, b.rig.Key.Public().(ed25519.PublicKey))
-	if err != nil || s.Present[0].Target == was || s.Present[0].Target != target(b, nodeA) {
-		t.Fatal("the answer does not say that another launch runs", err)
 	}
 }
 

@@ -101,8 +101,9 @@ type guest struct {
 	codec.Target
 	daemons            []record.Launch // those that are open
 	generations, views []record.UUID
-	again              bool // the question is that of I5
-	mayStop            bool // else the broker is only asked for what it recorded
+	joined             []codec.Target // the launches of this guest that a join record names
+	again              bool           // the question is that of I5
+	mayStop            bool           // else the broker is only asked for what it recorded
 }
 
 func (g guest) node() record.UUID { return g.Launch.Node }
@@ -153,6 +154,9 @@ func (e *Excluder) guests(ctx context.Context, c takeover.Case) ([]guest, error)
 func whole(runs []Run, t codec.Target) guest {
 	g := guest{Target: t, mayStop: true}
 	for _, r := range runs {
+		if r.Guest.VM == t.VM {
+			g.joined = append(g.joined, r.Guest)
+		}
 		if r.Guest != t {
 			continue
 		}
