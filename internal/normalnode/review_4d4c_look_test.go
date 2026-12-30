@@ -113,7 +113,7 @@ func lookGarbage(t *testing.T, disk segment.Backend, dir, name string) {
 // a run that was written there is no history for the log of the next epoch. The look at the
 // disk for earlier data sees it (CheckEarlierData), which only the client path asks for; the
 // roles ask for the client path's room, not for its look. This world has the room and no
-// planner, so no node was asked and runs begin.
+// planner: the world gives A the word of every node, and runs begin.
 func TestLook4d4cTheLogBesideWhatElseIsOnTheDisk(t *testing.T) {
 	r := newRunWorld(t, 90)
 	r.ready()
