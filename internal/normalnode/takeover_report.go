@@ -62,6 +62,7 @@ type nodeReport struct {
 	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
 	batch       int   // of frames that go at once, zero is frameBatch
 	settings    viewSettings
+	base        *succession     // what the authority began with; nil for the empty volume, and at a node that lacks it
 	successors  *SuccessorFiles // nil: noSuccessor says why
 	noSuccessor error
 	server      SuccessorServer // nil: this node has nothing that serves a successor
@@ -109,7 +110,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
-		settings: settingsOf(c.roles), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
+		settings: settingsOf(c.roles), base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
 	starts, err := cluster.Launches(ctx, n.takeover.root)
 	if err != nil {
 		return nil, err
@@ -122,6 +123,14 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	}
 	if !slices.Contains(r.lifetimes, self) {
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
+	}
+	if n.repl.onlyCopies(hash) {
+		// This node came back behind the takeover that made this authority. Under it no launch of this node had a right or a client, and
+		// what the ones before had ended with the authority before. So S3 has to know only of those that came back: each has a join record
+		// here from before its first frame, and is stopped like any other.
+		if r.lifetimes, err = n.takeover.fence.launchesOf(ctx, hash, self); err != nil {
+			return nil, err
+		}
 	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
 	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before

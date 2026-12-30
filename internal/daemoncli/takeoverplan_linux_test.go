@@ -365,7 +365,7 @@ func TestTakeoverPlanLaterAuthority(t *testing.T) {
 	policy := livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
 	l.up(planOptions())
 	l.writes(2)
-	want := []string{nameless, normalnode.BlockSecond, normalnode.BlockNotFirst, normalnode.BlockNoGrant, normalnode.BlockNoActivation, normalnode.BlockEpoch}
+	want := []string{normalnode.BlockNoBase, nameless, normalnode.BlockNotFirst, normalnode.BlockNoGrant, normalnode.BlockNoActivation, normalnode.BlockEpoch}
 	// A write returns with its frame on two disks. That of C goes to A, and B gets its first copy of
 	// that stream later: until then the plan of B rightly waits for the discovery.
 	l.becomes("B has a copy of each stream", 1, want...)
@@ -374,7 +374,7 @@ func TestTakeoverPlanLaterAuthority(t *testing.T) {
 		t.Fatalf("%+v", p.Found)
 	}
 	l.register(policy)
-	l.blocks("registered", 1, l.named(), nameless, normalnode.BlockSecond)
+	l.blocks("registered", 1, l.named(), normalnode.BlockNoBase, nameless)
 }
 
 // An authority that says the setting needs no checkpoint for it: B and C have a plan without a

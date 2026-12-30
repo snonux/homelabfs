@@ -106,9 +106,6 @@ const (
 // revision. An attempt that has the volume is not among it: see Live.
 func (e Etcd) Blocks(a record.NormalAuthority, hash record.Hash, registry uint64) []Line {
 	var l lines
-	if !first(a) {
-		l.add(BlockSecond, "none yet: a copy into a new volume keeps the files", "manifest version %d and epoch %d say that something came before this authority. Its first slot stands on the files of the one before, and a takeover can build a view from an empty volume only", a.ManifestVersion, a.Volumes[0].Epoch)
-	}
 	if e.Err != nil {
 		l.unread(e.Err)
 		return l
@@ -187,8 +184,8 @@ func sameNodes(a, b []record.UUID) bool {
 	return slices.Equal(a, b)
 }
 
-// first reports whether the authority can be one that nothing came before.
-func first(a record.NormalAuthority) bool {
+// First reports whether the authority can be one that nothing came before.
+func First(a record.NormalAuthority) bool {
 	return a.ManifestVersion == 1 && !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Epoch != 1 })
 }
 
@@ -212,7 +209,7 @@ func (l *lines) records(e Etcd, o record.NormalAuthority, hash record.Hash) {
 	}
 	g, a, v := e.Grant, e.Activation, o.Volumes[0]
 	needs := needsRegister
-	if !first(o) {
+	if !First(o) {
 		needs = "a person: etcd lost records or was restored from an old copy; never write them again by hand"
 		if g == nil || a == nil {
 			l.add(BlockNotFirst, needs, "manifest version %d and epoch %d say that the authority is not the first one, but etcd has no grant or no activation for it", o.ManifestVersion, v.Epoch)

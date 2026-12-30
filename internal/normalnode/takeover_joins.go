@@ -152,6 +152,24 @@ func (f *fenceSide) mayHaveRights(authority record.Hash) error {
 	return nil
 }
 
+// launchesOf are self and each other launch of its node with a join record under authority.
+func (f *fenceSide) launchesOf(ctx context.Context, authority record.Hash, self record.Launch) ([]record.Launch, error) {
+	out := []record.Launch{self}
+	if f == nil {
+		return out, nil
+	}
+	all, err := f.joins.Joins(ctx, authority)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range all {
+		if l := j.Daemon; l.Node == self.Node && !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
 // join writes the join record of this launch under a, here first, and brings it to the other nodes. It returns nil once one of
 // them has synced it. A controller is at B or C and reads both of them: a launch of A is at the one that has it, and a launch of
 // B or C at its own node too. To wait for both others would let one node that is away keep every other one out.

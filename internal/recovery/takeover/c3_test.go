@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -361,5 +362,27 @@ func TestWhatCannotBeFencedStopsNobody(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 		w.stops(0, 0, 0)
+	}
+}
+
+// How a launch ended in a guest that was started again since, only the broker knows. The operator can say that it has the record.
+func TestTheOperatorKnowsOfTheRecordedStops(t *testing.T) {
+	for _, says := range []bool{false, true} {
+		w := newWhole(t)
+		r := w.runs[2]
+		r.Daemon, r.Guest.Launch.Launch = LaunchOf(NodeC, 40), record.UUID{15: 40}
+		w.runs = append(w.runs, r)
+		s := w.Sit(LaunchOf(NodeC, LifeC), NewStageDisk(t, 2))
+		if says {
+			if _, err := s.BeginRecorded(); err != nil {
+				t.Errorf("with that word: %v", err)
+			}
+			continue
+		}
+		_, err := s.Begin()
+		refused := new(Refused)
+		if !errors.As(err, &refused) || len(refused.Lines) != 1 || refused.Lines[0].Name != BlockCannotFence || !strings.Contains(refused.Lines[0].Needs, "--stops-recorded") {
+			t.Errorf("without a word: %v", err)
+		}
 	}
 }

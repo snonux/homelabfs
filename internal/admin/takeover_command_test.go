@@ -53,12 +53,12 @@ func TestTakeoverCommandsAreOffByDefault(t *testing.T) {
 	if _, err := command(t, c, startRequest(c)); err == nil || err.Error() != "invalid request" {
 		t.Fatal(err)
 	}
-	for _, op := range []string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors} {
+	for _, op := range []string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors, OpTakeoverBase} {
 		if r, err := Call(t.Context(), c.SocketPath, Request{Version: protocolVersion, Operation: op}); err == nil || r.Error != "control denied or unsupported" {
 			t.Fatalf("%+v, %v", r, err)
 		}
 	}
-	if got := a.outcomes(); !slices.Equal(got, []string{"denied", "denied", "denied", "denied"}) {
+	if got := a.outcomes(); !slices.Equal(got, []string{"denied", "denied", "denied", "denied", "denied"}) {
 		t.Fatal(got)
 	}
 }

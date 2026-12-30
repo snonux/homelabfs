@@ -18,13 +18,14 @@ import (
 // olderBuildHelp: validateAuditLine refuses a field that it does not know, and OpenAudit then refuses the start.
 const olderBuildHelp = `
 An older build of the daemon does not start with an audit that has a line of takeover-start,
-takeover-end, takeover-floors or etcd-accept, also of a refused one. The way back to it: with the daemon
+takeover-end, takeover-floors, takeover-base or etcd-accept, also of a refused one. The way back to it: with the daemon
 stopped, move
 ` + serveAdminAudit + ` out of control_dir and keep it. The daemon begins a new one.
 `
 
 const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
                                [--supersede UUID]... [--node-gone UUID]... [--on-b]
+                               [--stops-recorded]
 
 Begins the takeover of the role of A, which is lost, at the daemon of this node. Give it on C, the
 node that is neither A nor B: if its daemon ends, a later command can still go on there. An
@@ -37,13 +38,15 @@ end the guest of A, and a person approves that. replication-lag then names the f
 (takeover.controller.approval): approval/ATTEMPT-NUMBER below the first directory, strict JSON with
 version 1, attempt, number, run and plan_sha256 of the plan that the broker has, and target with vm,
 node, incarnation and launch as shown. It counts once, and only for that launch.
-A volume that a takeover has already replaced the authority of has no second one yet.
 Look at takeover-plan first, on both nodes. While all three run, give takeover-floors once on each.
 Every try leaves lines in the audit of the daemon, also a refused one. See below for an older build.
 
 --supersede  an attempt to give up. Every attempt over the volume that etcd or this node still
              has must be named.
 --node-gone  a node of which you know that no controller runs there any more.
+--stops-recorded  you know from the fence broker that it recorded the stop of each earlier launch
+             of a guest that was started again since the authority began. Without it such a guest is refused (CANNOT_FENCE).
+             If it is not true, the attempt waits for that record with the volume closed.
 ` + olderBuildHelp
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
@@ -77,6 +80,7 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	f.Func("supersede", "an attempt to give up; may be repeated", intoList(&r.Supersede))
 	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
 	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
+	f.BoolVar(&r.Recorded, "stops-recorded", false, "the fence broker recorded the stop of each guest that was started again")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

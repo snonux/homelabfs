@@ -170,6 +170,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "stopped_gates.go beforeInstall: door.ShutOwn",
 		node + "stopped_gates.go bringSteps: door.Next",
 		node + "stopped_gates.go held: participant.Look",
+		node + "successor_replica.go follows: installOwn of repl",  // T14: behind the emergency check, the activation in etcd and the floor, at a node that the successor gives no role
 		node + "successor_serve.go enters: install of repl",        // V1: behind the emergency check, the activation in etcd and the floor; the install itself shuts the door
 		node + "successor_serve.go inherits: reportFor",            // reads this disk only; the ask that led here came through the door, and enters looks for an emergency again
 		node + "successor_serve.go untilFree: door.GiveUp",         // takes back only the mark of its own install, which failed

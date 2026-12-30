@@ -72,7 +72,7 @@ func (c *Conn) checkGreetingPeer(f, local Frame) error {
 	if err := e.cfg.Registry.CheckPeer(id.Cluster, f.Source, addr.Addr()); err != nil {
 		return err
 	}
-	if inc := e.incarnations[f.Source]; inc.Valid() && inc != f.SourceIncarnation {
+	if !e.expectsLocked(f.Source, f.SourceIncarnation) {
 		return errors.New("unexpected peer incarnation")
 	}
 	return nil

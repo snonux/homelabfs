@@ -490,6 +490,9 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 	if err != nil {
 		return err
 	}
+	if n.repl != nil && n.repl.onlyCopies(hash) {
+		return nil // what it has is of the authority before, and this node shows and writes nothing (FollowSuccessor)
+	}
 	if n.repl != nil && n.repl.roles.succeeds(hash) != nil {
 		return nil // the disk was read whole, and what it has is what this authority begins with (successorServer)
 	}

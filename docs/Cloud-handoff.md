@@ -99,6 +99,8 @@ tools/cloud/vm.sh ssh n0 'zpool list'
   on them. The etcd runs in the test, on this machine. Without KVM
   the first start of the four took 10 minutes on 4 CPUs and each test 2 to 3 minutes
   (2026-12-27).
+- `tools/cloud/takeover.sh` starts the same `n0` to `n2` under a fence host and proves a
+  takeover: A dies under load, C goes on with B (`TestLabTakeoverThreeVMs`).
 - FreeBSD programs: `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/homelabfs`.
 
 ## What only Paul's lab can do
