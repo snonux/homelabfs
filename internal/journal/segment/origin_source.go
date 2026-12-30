@@ -55,7 +55,8 @@ type OriginSource struct {
 	openFirst  uint64
 	openBytes  int64
 	openHash   hash.Hash
-	worked     bool // see EndWork
+	worked     bool            // see EndWork
+	progress   *originProgress // of a look that goes on later (OriginLooks), else nil
 	err        error
 }
 
@@ -93,10 +94,16 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 
 // openVerified verifies every byte of the directory. Without sync it only reads.
 func openVerified(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits, sync bool) (*OriginSource, error) {
+	return openVerifiedFrom(ctx, backend, stream, limit, sync, nil)
+}
+
+// openVerifiedFrom goes on behind the frames of progress, and notes there how far it came.
+func openVerifiedFrom(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits, sync bool, progress *originProgress) (*OriginSource, error) {
 	s, err := newOriginSource(backend, stream, limit)
 	if err != nil {
 		return nil, err
 	}
+	s.progress = progress
 	layout, err := s.discover(ctx)
 	if err != nil {
 		return nil, err
@@ -168,7 +175,9 @@ func (l OriginLimits) normalize() (OriginLimits, error) {
 func (s *OriginSource) verify(ctx context.Context, last uint64, seals []originSeal, resync bool) error {
 	s.resetOpen(s.first)
 	s.next = s.first
-	for n := s.first; n <= last; n++ {
+	s.progress.resume(s, last, seals)
+	defer s.progress.keep(s, seals)
+	for n := s.next; n <= last; n++ {
 		data, err := s.readFrame(ctx, n)
 		if err != nil {
 			return err
@@ -430,6 +439,7 @@ func (s *OriginSource) discover(ctx context.Context) (l originLayout, retErr err
 			if perr != nil || entry.Info.Mode != 0o600 || entry.Info.Links != 1 {
 				return l, fmt.Errorf("origin source file metadata: %w", ErrCorrupt)
 			}
+			l.marks += markOf(entry)
 			switch kind {
 			case originSealFile:
 				if l.seals = append(l.seals, n); len(l.seals) >= s.instances {

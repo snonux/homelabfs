@@ -15,21 +15,25 @@ import (
 // The caller makes sure that nobody writes to the stream until it has read what it wants, or throws
 // away what it read. A frame may be whole here and not durable yet: only an open syncs it.
 func LookAtOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits) (s *OriginSource, end *OwnCutEnd, err error) {
-	backend = ReadOnly(backend)
-	s, refused := openVerified(ctx, backend, stream, limits, false)
+	return lookFrom(ctx, ReadOnly(backend), stream, limits, nil)
+}
+
+// lookFrom goes on behind the frames of progress, and notes there how far it came. Nil begins at the first one.
+func lookFrom(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, progress *originProgress) (s *OriginSource, end *OwnCutEnd, err error) {
+	s, refused := openVerifiedFrom(ctx, backend, stream, limits, false, progress)
 	if refused == nil {
 		return s, nil, nil
 	}
 	if ctx.Err() != nil {
 		return nil, nil, refused // the time is over, which says nothing of the stream
 	}
-	end, err = FindOwnCutEnd(ctx, backend, stream, limits)
+	end, err = findOwnCutEnd(ctx, backend, stream, limits, progress)
 	if err != nil {
 		return nil, nil, err
 	}
 	if end == nil { // it was whole a moment later: somebody writes, or a read failed once
 		return nil, nil, refused
 	}
-	s, err = openVerified(ctx, withoutFile{Backend: backend, dir: OriginDirectory(stream), name: end.Name}, stream, limits, false)
+	s, err = openVerifiedFrom(ctx, withoutFile{Backend: backend, dir: OriginDirectory(stream), name: end.Name}, stream, limits, false, progress)
 	return s, end, err
 }
