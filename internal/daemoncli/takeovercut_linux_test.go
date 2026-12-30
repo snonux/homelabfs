@@ -305,9 +305,9 @@ func TestAColdStartBehindOtherDamage(t *testing.T) {
 // Everything goes down once more in the middle of a cold start behind a cut write, and the power cuts one more write of the node that
 // writes the reports. The next cold start finishes, with both cut ends.
 func TestASecondColdStartBehindACutWrite(t *testing.T) {
-	for _, step := range []string{"C4", "S1", "S2", "S5", "I3", "I3, and its own frame"} {
+	for _, step := range []string{"C4", "S1", "S2", "S5", "I3", "I3+"} {
 		t.Run(step, func(t *testing.T) {
-			step, own := strings.CutSuffix(step, ", and its own frame")
+			step, own := strings.CutSuffix(step, "+") // also the frame that I3 prepared is cut
 			l := newColdLab(t)
 			l.allDown()
 			l.cutsNext(2, 100)
@@ -331,7 +331,7 @@ func TestASecondColdStartBehindACutWrite(t *testing.T) {
 			l.noneServes(1, 2)
 			l.goesDown(1)
 			l.goesDown(2)
-			if prepared := l.ownJournals(2); own {
+			if prepared := l.ownJournals(1); own { // B was asked for I3, and C not yet
 				name, n := l.lastFrame(prepared[len(prepared)-1])
 				if err := os.Truncate(name, 50); err != nil || n != 1 {
 					t.Fatal(name, err)
