@@ -146,6 +146,8 @@ A gives up claims and memory over the copies on its own disk, and no grant waits
 
 **Who denies it.** The end is nothing only if no word on either disk says that the journal had that frame or a later one: a copy, a certificate, a `COMMIT`, a result, a receiver word, a checkpoint, a join. The kinds that a node sends from memory before its disk has them say nothing here, as everywhere.
 
+The **beginning** of a frame in a copy is such a word too, at its end or in `replica-v3/torn-evidence`, where a start put it: a node sends its journal only from the disk. The holdings of `S2` name it (`ReportHoldings.Began`), and one behind the end of its journal is `QUARANTINED(conflict)`, as a whole frame there is. What a recovery wrote is no work and says nothing. A beginning too short to show its kind, an empty file too, counts only in a journal that the report names and is not in: elsewhere nothing but a recovery writes behind it.
+
 | Where | What it does |
 | --- | --- |
 | The look for a plan, `D1`, `D5`, `C3`'s list of the creators | the journal ends before the cut frame. A word on this disk against it: `WAITING(discovery)`. The creator that a cut frame names is on the list |

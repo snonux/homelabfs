@@ -70,6 +70,7 @@ type planStream struct {
 	err            error
 	own            bool               // of this node; only a look at journals that nobody opened says it
 	cut            *segment.OwnCutEnd // what a cut left behind through, at a node that takes that for a frame that was never written
+	begun          *segment.OwnCutEnd // the same behind through of a copy that nobody opened: its origin has that frame
 	work           uint64             // what a report counts of its frames (record.WorkOf), as far as they were read
 	workEnd        *record.NormalRef  // the last frame of them
 }

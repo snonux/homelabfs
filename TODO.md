@@ -76,7 +76,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Built and reviewed, off by default: with `all_origin_takeover_fence_dir` and `all_origin_takeover_guest_launch` one `takeover-start` at C, and an approval for each stop, goes from a dead A to B and C serving the successor (T3 to T13, T18, T19). Shown with three real daemons, a real etcd and the broker's state machine over a host that only pretends to run guests. Without the two keys it stays `TAKEOVER_NOT_BUILT`.
 - Also: A comes back and keeps copies, and a second takeover follows (T14, 2026-12-30). A takeover, the return of A and a second takeover ran to their ends in three FreeBSD VMs with a real broker (`tools/cloud/takeover.sh`). A mounted volume goes on over a takeover with `all_origin_nfs_lab_takeover` (off by default; also with a Linux client in VMs).
 - Also: a cold start (T15, 2026-12-30): after a power cut of all three nodes, or of the whole host, one `takeover-start --cold` at C brings the volume back with every confirmed write; both ran in three FreeBSD VMs. A write that was cut in the middle does not stop it.
-- Next: finding 11 of the [review](docs/reviews/REVIEW-ad5-t15.md#the-cut-end), then T16. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
+- Next: T16. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 

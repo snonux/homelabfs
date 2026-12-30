@@ -78,7 +78,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	seen := map[record.UUID]bool{c.self.Node: true}
 	for _, l := range copies {
 		seen[l.Stream.Origin] = true
-		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true})
+		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true, begun: l.Cut})
 	}
 	if cerr == nil {
 		d.streams = append(d.streams, withoutCopy(a, c.self.Node, seen)...)

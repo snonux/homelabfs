@@ -173,7 +173,7 @@ Before anybody uses it on a volume that is needed:
 
 Open of T15:
 
-- Finding 11, before T16: the beginning of a frame in a copy proves that its origin had it, but the takeover drops it. A write is lost only if a disk lost what it had synced. Cure: name each cut end of a copy in the report, also one that was set aside, and turn the last two cases of `TestReviewT15ShowsACutCopyThatDeniesNothing` and `TestAColdStartBehindACutCopy/at` round.
+- Finding 11 (the beginning of a frame in a copy is a word that its origin had it) is cured; the cure waits for its review.
 - Finding 12, before transactions over a takeover: `cutEndMark` and `atOrigin` of the transaction recovery can wait for good on a disk that a takeover accepted.
 - A cut frame directly behind a trimmed one waits for good. No real power loss of a disk was tried.
 - The end of B or C between I4 and the first write of the successor closes the volume for good; so does an A that never comes back, for its copies (RC16). A's disk is not asked in a cold start (finding 6).
@@ -181,4 +181,4 @@ Open of T15:
 - Dead sockets: a kill between `bind` and `chmod` leaves a socket that the next start refuses (finding 1); the operator removes it.
 - `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
 
-Next: finding 11, then T16.
+Next: T16.

@@ -46,21 +46,23 @@ func denied(t *testing.T, b, c *small) (string, bool) {
 
 // A node sends a frame only once its append returned. So the beginning of frame 4 at the end of a copy says that the origin had frame 4
 // on its disk, as run_recovery_cut_copy.go takes it (atOrigin). Here the origin has a cut end at frame 4: its disk lost what it had synced.
-// The takeover does not ask such an end (finding 11). Whoever cures that turns the last two lines round.
-func TestReviewT15ShowsACutCopyThatDeniesNothing(t *testing.T) {
+// The takeover asks such an end too, in its place or set aside (finding 11). One without a kind counts here as well, as the journal
+// was over before the report.
+func TestReviewT15ACutCopyDeniesTheEnd(t *testing.T) {
 	for _, x := range []struct {
 		name  string
 		bytes int // of frame 4 in the copy, -1 is all, -2 is no file
 		aside bool
 		want  bool
-	}{{"no frame", -2, false, false}, {"a whole frame", -1, false, true}, {"a cut frame", 150, false, false}, {"a cut frame that a start set aside", 150, true, false}} {
+	}{{"no frame", -2, false, false}, {"a whole frame", -1, false, true}, {"a cut frame", 150, false, true}, {"a cut frame that a start set aside", 150, true, true},
+		{"an empty file", 0, false, true}, {"an empty file that a start set aside", 0, true, true}} {
 		t.Run(x.name, func(t *testing.T) {
 			b, c := newCut(t, vfs.Lose, vfs.Lose, 60), newSmallOf(t, id(4), vfs.Lose, vfs.Lose)
 			c.cuts = true
 			c.copies(b.work, 3)
 			raw := ownFrame(t, b.work, 4)
 			if x.bytes != -2 {
-				if x.bytes > 0 {
+				if x.bytes >= 0 {
 					raw = raw[:x.bytes]
 				}
 				c.put(receiver.CopyDirectory(b.work)+"/"+segment.FrameName(4), raw)
