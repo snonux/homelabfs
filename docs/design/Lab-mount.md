@@ -9,7 +9,7 @@ only the project's own test client.
 
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
-> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, node C comes back, what a node says of its export, what a client sees,
+> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, a volume that goes on, node C comes back, what a node says of its export, what a client sees,
 > limits; the view of a replica at one slot; inspect a replica.
 
 ## Switch it on
@@ -23,7 +23,7 @@ one client address, a node that ran before does not start again. The log says
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none
 ```
 
-`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
+`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabMountGoesOnThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
 `TestSnapshotThreeVMs` with snapshots).
 
 ## How a call travels
@@ -67,16 +67,45 @@ one version of the program. Nobody compares the key again later, for instance in
 smaller limit of A and C ends the writes with `NFS3ERR_NOSPC`, and a node without the key refuses to inspect
 a slot beyond its own limit. The smoke check L06 needs this room.
 
-- **What sets the limit.** Constants of the daemon (`serveViewLimits`, `largeViewLimits`), and
-  no missing part. A keeps a version and a claim of every change until the run ends, because
-  [retirement](Core-client-retirement.md) is excluded beside the barriers of the mount. The
-  bounds on versions (`logicalview.Limits`, at most 256) and on barriers follow.
+- **What sets the limit.** Constants of the daemon (`serveViewLimits`, `largeViewLimits`). A keeps
+  a version and a claim of every change until the run ends, unless it [retires](#a-volume-that-goes-on).
+  The bounds on versions (`logicalview.Limits`, at most 256) and on barriers follow.
 - **What it costs.** A's view reserves 172 MiB of its budget, and 649 MiB for its recovery; a node that
   inspects its replica reserves the same once more, in a budget of its own. That is accounting: three daemons in one process with 255 changes and 385 KiB had 300 MiB
   of heap together. A change took no longer at the end than at the start; `replica-inspect` of slot 255 takes
   some seconds.
-- **No way to a volume for use.** Every change stays in A's memory until the run ends. A volume without an
-  end needs retirement beside the mount.
+
+## A volume that goes on
+
+Since 2026-12-30 the mount goes with `all_origin_checkpoints` and `all_origin_retirement`, off by
+default. The limit of 63 or 255 changes is then one on the changes since the last checkpoint, and no
+longer one on the life of the volume. `all_origin_nameless_end` may be on too, so that removed files give their
+space back; set it on all three nodes or on none.
+
+- **What goes, and when.** A change goes as [without the mount](Core-client-retirement.md): once a checkpoint
+  on A's own disk holds it. New is that a sync goes too. C's origin forgets one that A attested or
+  refused, before its next operation. A lets one go once A's own copy of C's stream has its frame
+  (`releaseSyncs`), and its frame with those of the slots below a checkpoint (`framedSlot`). A sync
+  without an answer stays at C, and one that A's copy lacks stays at A.
+- **Nothing is deleted from a disk.** The journals and the checkpoints of all nodes only grow.
+- **Why the syncs do not end the run.** C sends one only behind a change that no earlier one covers. While
+  A holds a sync its copy lacks it, so A keeps the changes behind it as well. Only changes that were in C's queue before the
+  oldest held sync may be gone. A has room for a sync of each change in the view and for 128 more, so a full view refuses the change first (`keptSyncs`).
+- **A full view.** A change waits up to 5 s for room, then the client is told to come again
+  (`NFS3ERR_JUKEBOX`) and does so by itself. A checkpoint starts within a second once 32 changes have none, so a
+  client that writes one change after the other hardly meets it. After a checkpoint that failed, or
+  that takes over 30 s, the answer is `NFS3ERR_NOSPC` at once, [as without the mount](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e),
+  until one succeeds. A program sees that as a full disk, and what it saved before is safe.
+- **When it ends all the same,** for good, with `NFS3ERR_NOSPC`. First when A's own stream has 256 MiB: a checkpoint reads all of it
+  and takes no more. A synced change of 4 KiB leaves 14 KB there and one of 12,000 bytes 30 KB (measured 2026-12-30), so that is
+  about 18,900 or 8,900 changes. Else after 32,768 changes or files ever made ([ledger](Core-client-ledger.md)), or when A's
+  disk has [no room for a checkpoint](../spec/Configuration.md#what-a-full-disk-does). A checkpoint also takes longer the longer that stream is.
+- **B may be away,** once A has a copy of its stream. Before that no checkpoint is made.
+- **What it costs.** With the larger volume A reserves 73 MiB more, and 20 MiB more for its recovery. Three daemons in one process went up and down between 80 and 126 MiB of heap
+  from the 1,600th of 2,400 changes on.
+- **Not with** `all_origin_nfs_lab_restart` ([why](#why-not-with-a-volume-that-goes-on)), `all_origin_takeover`, the snapshot keys or trim.
+  The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md). `authority-first` refuses
+  nodes of which only some have `all_origin_retirement` or `all_origin_nameless_end`.
 
 ## Node C comes back
 
@@ -171,6 +200,27 @@ After a power cut A can take up to 30 s to notice that the old session is gone, 
   repeated REMOVE says that there is no such file.
 - A and B do not come back.
 
+### Why not with a volume that goes on
+
+A lets C back only if it knows every frame in C's journal. It compares them with its memory, from the
+first change of the run on, and [retirement](#a-volume-that-goes-on) takes them out of that memory. So the keys exclude
+each other, in the configuration and once more in `prepareClient`. Nothing of this is built; both together need:
+
+1. **Copies beside the return.** Retirement rests on A's own copy of C's stream (`all_origin_retention`), and `retainedReport`
+   refuses a closure with copies. A copy must go on over the change of C's launch, over a frame that was cut off and over one that C lost.
+2. **A history that starts at a checkpoint.** `firstHistory` reads A's stream from its first frame, 4,096 at most, and proves
+   512 changes at most. It must start at A's proven checkpoint, as a [recovery](../spec/Transactions/11-start-at-a-checkpoint.md) can,
+   and the counts of `retainedReport` and `publishedEvidence` with it.
+3. **A report with a floor.** C names every fragment, choice and result of its journal in one message of 1 MiB at most. It must
+   name those above the floor only, and prove those below with something that A checks against its own copy. The floor has to
+   be A's word: with one that C chooses, C could hide a loss.
+4. **The returns before.** A keeps the frames of all earlier launches of C and each report (`returns`, `before`). They
+   must go below the floor too.
+5. **What must not get weaker.** A refuses a report that ends below what C once called durable (`statedDurable`), and
+   knows the frame of a dropped sync (`finishLeft`). Both must hold for retired frames as well.
+
+Points 2 to 4 change what is sealed, so the text of the spec and a model come first.
+
 ## What a node says of its export
 
 With `all_origin_admin` beside `all_origin_nfs_lab_mount` a node answers the three commands that
@@ -210,7 +260,7 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 
 | What | Limit |
 | --- | --- |
-| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers |
+| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers. [With retirement](#a-volume-that-goes-on): some thousands, by size, at most 32,768 |
 | Volume | 64 KiB, or 512 KiB [with the key](#a-larger-volume); [removed files keep their space](Core-client-io.md#defaults-taken) |
 | One READ or WRITE | 16 KiB |
 | Clients | one address |

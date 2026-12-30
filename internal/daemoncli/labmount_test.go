@@ -43,8 +43,13 @@ func newLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 
 func startLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
 	t.Helper()
+	return startLabMountsWith(t, retentionServeOptions, more...)
+}
+
+func startLabMountsWith(t *testing.T, opts serveOptions, more ...func(*Config)) *labMounts {
+	t.Helper()
 	x := newLabMounts(t, more...)
-	x.run(retentionServeOptions)
+	x.run(opts)
 	for _, m := range []int{0, 2} {
 		x.await("an export", func() bool { return strings.Contains(x.logs[m].String(), labReady) })
 		x.rpc[m] = dialRPC(t, x.configs[m].AllOriginNFSLabListen)

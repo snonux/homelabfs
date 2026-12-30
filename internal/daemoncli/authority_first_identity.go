@@ -36,6 +36,8 @@ type firstIdentity struct {
 	Port        uint64 `json:"replication_port"`
 	NFSLab      bool   `json:"all_origin_nfs_lab"`
 	Large       bool   `json:"all_origin_nfs_lab_large"`
+	Retires     bool   `json:"all_origin_retirement"`
+	Ends        bool   `json:"all_origin_nameless_end"`
 	Node        string `json:"node_id"`
 	Incarnation string `json:"incarnation_id"`
 }
@@ -97,7 +99,7 @@ func identifyFirst(ctx context.Context, name, dst string) (firstIdentity, error)
 	}
 	t := firstTermsOf(c)
 	return firstIdentity{Version: 1, Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
-		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}, nil
+		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.ends, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}, nil
 }
 
 // registryHash is over what the registry says, not over the bytes of its file:
@@ -180,5 +182,5 @@ func (x firstIdentity) agree(first firstIdentity) error {
 }
 
 func (x firstIdentity) terms() firstTerms {
-	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large}
+	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, retires: x.Retires, ends: x.Ends}
 }

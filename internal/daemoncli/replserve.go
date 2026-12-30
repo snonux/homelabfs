@@ -330,12 +330,12 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		clientRoles(s.roles, s.registry.Cluster())
 		s.roles.ExactRequests = c.AllOriginSnapshotCheckpoints // with clients it is always so
 	}
-	if err == nil && c.AllOriginNFSLabLarge {
-		err = largeRoles(s.roles)
-	}
 	if err == nil && c.AllOriginRetirement {
 		err = retirementRoles(s.roles)
 		s.roles.NamelessEnd, s.roles.Resync = c.AllOriginNamelessEnd, c.AllOriginReplicaResync
+	}
+	if err == nil && c.AllOriginNFSLabLarge {
+		err = largeRoles(s.roles)
 	}
 	if err == nil && (c.AllOriginRetention || opts.restartPort != 0 && c.AllOriginPromises) {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)

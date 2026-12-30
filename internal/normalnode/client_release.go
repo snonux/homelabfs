@@ -14,6 +14,9 @@ package normalnode
 //     is asked, which looks at the files. No other node's word counts, nor a reply, an
 //     empty queue or a time.
 //
+// A client's sync has no slot. It is over once A attested it, and goes on the second
+// condition alone.
+//
 // A slot that fails a condition stays held and is asked again later. No release changes
 // what A sends, writes or answers.
 
@@ -73,6 +76,22 @@ func (c *closure) releasePublished() error {
 		case errors.Is(err, memory.ErrState): // another call released it meanwhile
 		default:
 			first = fmt.Errorf("slot %d stays in A's memory role: %w", s.Slot.Serial, err)
+		}
+	}
+	return errors.Join(first, c.releaseSyncs())
+}
+
+// releaseSyncs releases the barriers that A's own copies have. It comes after the slots: a
+// copy with the result of one has every sync before it (keptSyncs relies on that).
+func (c *closure) releaseSyncs() error {
+	var first error
+	for _, ref := range c.recipient.HeldBarriers() {
+		err := c.recipient.ReleaseBarrier(ref, record.SourceCoverage{Stream: ref.Stream, Holder: c.copies.self, Through: ref.Sequence, Last: ref})
+		switch {
+		case err == nil, first != nil, errors.Is(err, receiver.ErrNotYet), errors.Is(err, ErrNotReady):
+		case errors.Is(err, memory.ErrState): // another call released it meanwhile
+		default:
+			first = fmt.Errorf("the sync at %d of origin %s stays in A's memory role: %w", ref.Sequence, ref.Stream.Origin, err)
 		}
 	}
 	return first

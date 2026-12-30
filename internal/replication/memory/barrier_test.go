@@ -209,3 +209,45 @@ func TestUnemittedReceiptReleasesCredits(t *testing.T) {
 		t.Fatal("unemitted receipt left a holding")
 	}
 }
+
+// A verifier may read a disk that does not answer. M goes on meanwhile, and a barrier that
+// was released twice at once is released once.
+func TestReleaseBarrierDoesNotHoldM(t *testing.T) {
+	w := newWorld(t)
+	asked, answer := make(chan struct{}, 2), make(chan struct{})
+	v := &slowVerifier{asked, answer}
+	r := recipient(t, w, options{coverage: v})
+	s := w.grant(grantOptions{})
+	run(t, r, s, 1)
+	used := r.Usage().Used
+	ref, in := w.barrier(launchO, s.selected(), nil)
+	if _, err := r.RetainBarrier(in); err != nil {
+		t.Fatal(err)
+	}
+	c := record.SourceCoverage{Stream: in.Durable.Stream, Holder: launchC, Through: ref.Sequence, Last: ref}
+	ended := make(chan error, 2)
+	for range 2 {
+		go func() { ended <- r.ReleaseBarrier(ref, c) }()
+	}
+	<-asked
+	<-asked
+	if held := r.HeldBarriers(); len(held) != 1 || held[0] != ref { // it would hang here
+		t.Fatalf("held %v", held)
+	}
+	close(answer)
+	first, second := <-ended, <-ended
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, memory.ErrState) || r.Usage().Used != used || len(r.HeldBarriers()) != 0 {
+		t.Fatalf("%v, %v, %+v", first, second, r.Usage().Used)
+	}
+}
+
+type slowVerifier struct{ asked, answer chan struct{} }
+
+func (v *slowVerifier) VerifyCoverage(memory.Coverage) error {
+	v.asked <- struct{}{}
+	<-v.answer
+	return nil
+}

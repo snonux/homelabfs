@@ -108,7 +108,8 @@ their bytes right before a pass):
 | `Machine.Resend`, after a session of B or C came back | never asks: it has the bytes of the slot under way. An older slot has nothing to send |
 | The delivery of A's stream to B and C, and its repeats | never ask: they read A's journal |
 | The producer (`behind`) | the choices of claims that are not retired: there |
-| Transition and transfer (`transferredPayload`), barriers | `Unavailable`, as for any frame that is missing. No daemon wires either |
+| Transition and transfer (`transferredPayload`) | `Unavailable`, as for any frame that is missing. No daemon wires either |
+| A sync of the [lab mount](Lab-mount.md#a-volume-that-goes-on) | never asks for one: its cut is the newest slot, whose frames stay |
 | Recovery, and a restart of A | never ask: the store is in RAM and starts empty; the journals have the frames |
 
 **A full view.** The mutation too many got `NoSpace`. Now it gets `Unavailable` ("later") while a pass may still make room. `NoSpace` stays:
@@ -160,7 +161,7 @@ ledger answers `Stale` to one that does.
 
 **Measured** (2026-12-24, in memory, no lab). An operation that stays takes 8 KB with a write of 3 bytes, and 13 KB with one of 1,000 bytes on the
 client path. With the key the heap of the origin grew by 59 KB over 16,000 operations, 41 KB of it in the first 4,000; the last 10,000 added less than
-2 bytes each. Barriers are not on the client path and stay as they were.
+2 bytes each. Barriers go the same way since 2026-12-30 (`ForgetBarriers`; [Lab mount](Lab-mount.md#a-volume-that-goes-on)).
 
 **Tests.** `origin/forget_test.go`: `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`,
 `TestOriginStillRefusesAfterForget`, `TestOriginMemoryIsFlat`. On the client path `client_forget_test.go`: a session lost at each message of a write.
