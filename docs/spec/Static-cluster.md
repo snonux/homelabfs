@@ -298,7 +298,8 @@ is there: bring it for this command and take it away afterwards.
 
 - **Before the installs,** as each node takes the grant into its promise floor when it installs. The other way
   round an ordered formation never begins: it is for a first launch, no floor gets the grant while the daemons run,
-  and after another start A is not the A of the file. Without an ordered formation the daemons serve as before, and a
+  and after another start A is not the A of the file. `authority-install` refuses that order now; whoever finds the file installed
+  first all the same does not register it, as that only spends the cluster ID too. Without an ordered formation the daemons serve as before, and a
   node takes the grant at its next start.
 - **One cluster ID takes one file, for good.** If the formation fails after this command, or the file is lost, a file
   that is built again is refused, and so is a second volume. The way out is a new formation with a new cluster ID
