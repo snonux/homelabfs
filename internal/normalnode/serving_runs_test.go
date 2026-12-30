@@ -625,6 +625,12 @@ func TestWhoRunsTheService(t *testing.T) {
 		"The choice of a successor compares the partner's launch with etcd and opens no service": {
 			"successor_choice.go SuccessorFiles.Choose: x.Partner",
 		},
+		"V1 compares the partner's launch with etcd and with its own launch, and opens no service": {
+			"successor_serve.go successorServer.activated: a.Partner",
+			"successor_serve.go successorServer.activated: x.Partner",
+			"successor_serve.go successorServer.mine: Partner.Node",
+			"successor_serve.go successorServer.mine: x.Partner",
+		},
 		"The manifest of a takeover names the partner's launch, and an ask of I2 or I3 says whether to write; both open no service": {
 			"takeover_install.go nodeReport.against: m.Partner",
 			"takeover_install.go nodeReport.installed: q.Writes",

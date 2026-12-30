@@ -21,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -147,74 +148,94 @@ func TestAServedSuccessorIsTheOnlyOne(t *testing.T) {
 	}
 }
 
-// The trust of a node takes the view that it made itself, and nothing beside it.
-func TestTheTrustOfASuccessorTakesOnlyTheInheritedView(t *testing.T) {
-	w, disks, _ := endedHistory(t, 970)
-	in := w.input(disks, nil)
-	v := built(t, in)
-	next := w.nextAuthority(in.NamelessEnd)
-	k := &succession{hash: ptHash(t, next), view: v, limits: in.Limits}
-	files, _, _, err := k.begins(t.Context(), next)
-	if err != nil {
+// inheriting is what a node has that takes over the volume of a world that ended.
+type inheriting struct {
+	t     *testing.T
+	in    nextview.Input
+	next  record.NormalAuthority
+	k     *succession
+	files storage.Snapshot
+}
+
+func newInheriting(t *testing.T, seed uint64) *inheriting {
+	t.Helper()
+	w, disks, _ := endedHistory(t, seed)
+	x := &inheriting{t: t, in: w.input(disks, nil)}
+	x.next = w.nextAuthority(x.in.NamelessEnd)
+	x.k = &succession{hash: ptHash(t, x.next), view: built(t, x.in), limits: x.in.Limits}
+	var err error
+	if x.files, _, _, err = x.k.begins(t.Context(), x.next); err != nil {
 		t.Fatal(err)
 	}
-	open := func(a record.NormalAuthority, edit func(*logicalview.Check)) error {
-		c := logicalview.Config{Authority: a, Generation: id(94), Baseline: []storage.Snapshot{files}, Budget: viewBudget(t), Limits: in.Limits, NamelessEnd: in.NamelessEnd,
-			Verifier: editedCheck{k.trust(viewTrustNever{}, files), edit}}
-		view, err := k.opens(t.Context(), c)
-		if err == nil {
-			err = view.Close()
-		}
-		return err
+	return x
+}
+
+// opens opens the view of a, while edit changes what the trust is asked.
+func (x *inheriting) opens(a record.NormalAuthority, edit func(*logicalview.Check)) error {
+	c := logicalview.Config{Authority: a, Generation: id(94), Baseline: []storage.Snapshot{x.files}, Budget: viewBudget(x.t), Limits: x.in.Limits, NamelessEnd: x.in.NamelessEnd,
+		Verifier: editedCheck{x.k.trust(viewTrustNever{}, x.files), edit}}
+	view, err := x.k.opens(x.t.Context(), c)
+	if err == nil {
+		err = view.Close()
 	}
-	if err := open(next, func(*logicalview.Check) {}); err != nil {
+	return err
+}
+
+// recovered edits a copy of the recovered state.
+func recovered(edit func(*logicalview.RecoveryState)) func(*logicalview.Check) {
+	return func(c *logicalview.Check) {
+		if c.Recovery != nil {
+			r := *c.Recovery
+			edit(&r)
+			c.Recovery = &r
+		}
+	}
+}
+
+// The trust of a node takes the view that it made itself, and nothing beside it.
+func TestTheTrustOfASuccessorTakesOnlyTheInheritedView(t *testing.T) {
+	x := newInheriting(t, 970)
+	if err := x.opens(x.next, func(*logicalview.Check) {}); err != nil {
 		t.Fatalf("its own view: %v", err)
 	}
 	for name, edit := range map[string]func(*logicalview.Check){
 		"files at the start": func(c *logicalview.Check) {
 			if c.Phase == logicalview.Baseline {
-				c.Baseline = []storage.Snapshot{v.Inherited().Files} // in the old epoch
+				c.Baseline = []storage.Snapshot{x.k.view.Inherited().Files} // in the old epoch
 			}
 		},
-		"IDs": func(c *logicalview.Check) {
-			if c.Recovery != nil {
-				r := *c.Recovery
-				r.Identities = r.Identities[1:]
-				c.Recovery = &r
-			}
-		},
+		"IDs":                     recovered(func(r *logicalview.RecoveryState) { r.Identities = r.Identities[1:] }),
+		"files after the restore": recovered(func(r *logicalview.RecoveryState) { r.Versions = append(slices.Clone(r.Versions), r.Versions...) }),
 		"proof": func(c *logicalview.Check) {
 			if c.Recovery != nil {
 				c.Evidence.Proof = []byte("plan")
 			}
 		},
-		"files after the restore": func(c *logicalview.Check) {
-			if c.Recovery != nil {
-				r := *c.Recovery
-				r.Versions = append(slices.Clone(r.Versions), r.Versions...)
-				c.Recovery = &r
-			}
-		},
 	} {
-		if err := open(next, edit); !errors.Is(err, fsapi.Stale) {
+		if err := x.opens(x.next, edit); !errors.Is(err, fsapi.Stale) {
 			t.Errorf("other %s: %v", name, err)
 		}
 	}
-	other := next
+	other := x.next
 	other.RegistryRevision++
-	if err := open(other, func(*logicalview.Check) {}); !errors.Is(err, fsapi.Stale) {
+	if err := x.opens(other, func(*logicalview.Check) {}); !errors.Is(err, fsapi.Stale) {
 		t.Errorf("another authority: %v", err)
 	}
-	if err := (*succession)(nil).trust(viewTrustNever{}, files).Check(t.Context(), logicalview.Check{}); !errors.Is(err, fsapi.Permission) {
+	if err := (*succession)(nil).trust(viewTrustNever{}, x.files).Check(t.Context(), logicalview.Check{}); !errors.Is(err, fsapi.Permission) {
 		t.Errorf("without a takeover: %v", err)
 	}
-	if root := (&roleState{}).rootOf(next, k.hash); root == v.Inherited().Files.Image.Root {
-		t.Error("the root of an authority without a takeover is made of its hash")
+}
+
+// The root of a volume stays the same one through a takeover, or no client would find its files.
+func TestASuccessorKeepsTheRoot(t *testing.T) {
+	x := newInheriting(t, 971)
+	s, root := &roleState{}, x.k.view.Inherited().Files.Image.Root
+	if s.rootOf(x.next, x.k.hash) == root {
+		t.Error("an authority without a takeover makes its own root")
 	}
-	s := &roleState{}
-	s.inherited.Store(k)
-	if root := s.rootOf(next, k.hash); root != v.Inherited().Files.Image.Root {
-		t.Errorf("the root under the successor is %v", root)
+	s.inherited.Store(x.k)
+	if got := s.rootOf(x.next, x.k.hash); got != root {
+		t.Errorf("the root under the successor is %v", got)
 	}
 }
 
