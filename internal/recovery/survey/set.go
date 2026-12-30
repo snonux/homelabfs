@@ -209,7 +209,7 @@ func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
 		return Report{}, err
 	}
 	if !slices.EqualFunc(again.Frames, s.Frames, bytes.Equal) {
-		return Report{}, fmt.Errorf("%w: sealed again it is another report. The disk was set back, lost frames or got others (now: %s%s)", ErrBroken, d.Unread, d.Mark)
+		return Report{}, fmt.Errorf("%w: sealed again it is another report. The disk was set back, lost frames or got others (now: %s%s)", ErrBroken, r.Disk.Unread, d.Mark)
 	}
 	return r, nil
 }

@@ -186,7 +186,9 @@ func (l *lines) launches(s *seen, here, there Facts) {
 // against this authority.
 func (l *lines) together(attempts []record.UUID, here, there Facts) {
 	most := uint64(record.MaxReportWork)
-	if slices.ContainsFunc(attempts, func(id record.UUID) bool { return slices.Contains(here.Answered, id) && slices.Contains(there.Answered, id) }) {
+	if slices.ContainsFunc(attempts, func(id record.UUID) bool {
+		return slices.Contains(here.Answered, id) && slices.Contains(there.Answered, id)
+	}) {
 		most += record.ReportWorkMargin
 	}
 	if n := together(here.Work, there.Work); n > most {

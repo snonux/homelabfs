@@ -154,9 +154,10 @@ func (s *sealer) journalFrames(j Journal) error {
 	end := selection.End{Stream: j.Stream, First: 1, Frames: map[uint64]record.NormalRef{}}
 	var last record.NormalRef
 	var err error
+	by := writers{authority: s.hash}
 	for i, f := range j.inOrder() {
 		var ref record.NormalRef
-		if ref, err = s.either(j.Stream, f, own); err != nil {
+		if ref, err = s.either(j.Stream, f, own, &by); err != nil {
 			err = fmt.Errorf("journal %s, frame %d of those there: %w", j.Stream.Journal, i+1, err)
 			break
 		}
@@ -178,14 +179,14 @@ func (s *sealer) journalFrames(j Journal) error {
 }
 
 // either takes one frame of a journal, whole or by its name.
-func (s *sealer) either(stream record.OriginStream, f held, own bool) (record.NormalRef, error) {
-	if l := f.left; l != nil {
+func (s *sealer) either(stream record.OriginStream, f held, own bool, by *writers) (record.NormalRef, error) {
+	if l := f.left; l != nil { // no work, so it says nothing of who writes here
 		s.statements, s.selected = append(append(s.statements, l.says...), l.frontiers...), max(s.selected, l.selected)
 		return l.Ref, s.place(stream, l.Ref, own)
 	}
 	r, ref, err := decode(f.raw)
 	if err == nil {
-		err = s.place(stream, ref, own)
+		err = errors.Join(s.place(stream, ref, own), by.wrote(ref, r))
 	}
 	if err != nil {
 		return ref, err

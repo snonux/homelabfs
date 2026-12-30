@@ -25,6 +25,8 @@
 //     needs it waits. A checkpoint as the base of a survey is not built.
 //   - A choice by the next launch of a node that came back counts only by the sequencer's seal
 //     of the earlier one (Input.Adoptions). The seal is read from any admitted disk.
+//   - Launches of one node may follow each other in one journal, each behind its LifetimeReport about the one before it. A
+//     journal in which they are in another order is one that was not read (writers).
 //   - What is on a disk but in no journal frame (closure checkpoints, what a receiver once
 //     confirmed, released slots) comes in as Disk.Statements and Disk.Selected.
 //

@@ -12,6 +12,7 @@
 - **`S3`:** every launch that a report tells of is closed by `C4`. A fence stands for no report.
 - **`S4`:** each old launch without a report needs an equivalent, which an interface proves. For a lost A the rule is [below](#without-the-disk-of-a) (`takeover.WithoutSequencer`). It has to be handed in; without it the attempt waits. The evidence is each launch that was given up, with the class of the word about its own clients.
 - **`S5`:** `S4` once more, both reports are where `S2` put them, and **both nodes make the same survey**: each makes it from its own disk and answers with [one digest](#one-digest-at-s5). Behind it the attempt ends: `WAITING(selection-not-built)`.
+- **An origin that came back** goes on in the journal of the launch before it ([Again](../../design/Lab-mount.md)). So one journal can have the work of several launches, each behind its report about the one right before it. The survey, the cut, both reports and T7 take that, also without A. A journal in which another launch goes on without that report, or an earlier one comes back, has two writers: no report is made of it and none with it, and the error names the journal and both launches. A person has to look.
 - **Repeat and crash:** every step can be done again and writes nothing twice. A failed write of the controller goes on with the same attempt. A controller or a node that is started again ends it, and the next attempt seals both disks anew.
 
 | End or wait | Why |

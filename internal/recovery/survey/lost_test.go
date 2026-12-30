@@ -59,7 +59,7 @@ var laterB = record.Launch{Node: launchOf(nB).Node, Incarnation: uid(0x68)}
 func (w *lostWorld) without() (Attempt, []Report) {
 	w.t.Helper()
 	a := w.attempt()
-	a.Excluded = []record.Launch{launchOf(nA)}
+	a.Excluded = append(a.Excluded, launchOf(nA))
 	a.Equivalents = []selection.Equivalent{{Missing: launchOf(nA), Proof: selection.FrontierLostSequencer}}
 	var out []Report
 	for n := nB; n < nodes; n++ {

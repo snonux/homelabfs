@@ -100,6 +100,8 @@ type history struct {
 	nodes  [nodes]node
 	writes []*write
 	last   *record.SelectedRef
+	lives  [nodes]record.Launch // the launch of each node now
+	over   []record.Launch      // and those before (returns_test.go)
 }
 
 func newHistory(t testing.TB, seed uint64) *history {
@@ -108,6 +110,9 @@ func newHistory(t testing.TB, seed uint64) *history {
 	if h.hash, err = record.NormalAuthorityHash(h.auth); err != nil {
 		t.Fatal(err)
 	}
+	for n := range nodes {
+		h.lives[n] = launchOf(n)
+	}
 	return h
 }
 
@@ -115,7 +120,7 @@ func newHistory(t testing.TB, seed uint64) *history {
 func (h *history) put(n int, payload any, f frame) frame {
 	h.t.Helper()
 	d := &h.nodes[n]
-	raw, err := record.EncodeNormal(record.NormalRecord{Stream: streamOf(n), Sequence: uint64(len(d.journal) + 1), Operation: uid(byte(0x90 + len(h.writes)%16)), Creator: launchOf(n), Observed: record.Time{Seconds: 1}, Payload: payload})
+	raw, err := record.EncodeNormal(record.NormalRecord{Stream: streamOf(n), Sequence: uint64(len(d.journal) + 1), Operation: uid(byte(0x90 + len(h.writes)%16)), Creator: h.lives[n], Observed: record.Time{Seconds: 1}, Payload: payload})
 	if err != nil {
 		h.t.Fatalf("encode %T: %v", payload, err)
 	}
@@ -145,7 +150,7 @@ func (h *history) write(origin int, commit bool, steps int) {
 		m = nB
 	}
 	slot := record.OrderedSlot{Authority: h.hash, Sequencer: launchOf(nA), Serial: w.serial}
-	g := record.NormalGrant{Authority: h.auth, Slot: slot, Predecessor: h.last, Baseline: sha256.Sum256([]byte("baseline")), Origin: streamOf(origin), OriginLaunch: launchOf(origin),
+	g := record.NormalGrant{Authority: h.auth, Slot: slot, Predecessor: h.last, Baseline: sha256.Sum256([]byte("baseline")), Origin: streamOf(origin), OriginLaunch: h.lives[origin],
 		Recipient: launchOf(m), Operation: uid(byte(0x90 + len(h.writes)%16)), Document: document(), Credentials: record.Credentials{UID: 1000, GID: 1000, Groups: []uint32{1000}},
 		Mutation: mutation(), Result: record.GrantResult{AcceptedBytes: 3}, NoEffectResult: record.GrantResult{Code: 1}}
 	w.grant = h.put(nA, g, frame{selected: w.serial - 1})
@@ -162,9 +167,16 @@ func (h *history) write(origin int, commit bool, steps int) {
 	if steps < 3 {
 		return
 	}
-	c := record.OriginChoice{Grant: w.grant.ref, Slot: slot, Choice: 2, Fragment: []record.NormalRef{fragment.ref}}
+	h.decides(w, g, fragment.ref, prepared.ref, steps, accept)
+}
+
+// decides runs the steps of w from its choice on, by the launch that its origin has now.
+func (h *history) decides(w *write, g record.NormalGrant, fragment, prepared record.NormalRef, steps int, accept func(uint8, record.NormalRef, uint64) frame) {
+	h.t.Helper()
+	origin, commit, slot := w.origin, w.commit, g.Slot
+	c := record.OriginChoice{Grant: w.grant.ref, Slot: slot, Choice: 2, Fragment: []record.NormalRef{fragment}}
 	if commit {
-		c.Choice, c.Prepared = 1, &prepared.ref
+		c.Choice, c.Prepared = 1, &prepared
 	}
 	choice := h.put(origin, c, frame{})
 	h.sync(origin)
@@ -310,7 +322,12 @@ func (h *history) promise() record.TransitionPromise {
 // (lostWorld).
 func (h *history) disk(n int) Disk {
 	d := h.nodes[n]
-	out := Disk{Reporter: launchOf(n), Lifetimes: []record.Launch{launchOf(n)}, LostRAM: n != nB, Mark: d.mark}
+	out := Disk{Reporter: h.lives[n], Lifetimes: []record.Launch{h.lives[n]}, LostRAM: n != nB, Mark: d.mark}
+	for _, l := range h.over {
+		if l.Node == launchOf(n).Node {
+			out.Lifetimes = append(out.Lifetimes, l)
+		}
+	}
 	for from, frames := range append(slices.Clone(d.copies[:]), d.journal) {
 		if from == nodes {
 			from = n
@@ -342,7 +359,9 @@ func (h *history) reports() []Report {
 	return out
 }
 
-func (h *history) attempt() Attempt { return Attempt{Authority: h.auth, Promise: h.promise()} }
+func (h *history) attempt() Attempt {
+	return Attempt{Authority: h.auth, Promise: h.promise(), Excluded: slices.Clone(h.over)}
+}
 
 // lost says which acknowledged write d takes for one without effect: by its slot, or by a
 // cut that ends before it.
