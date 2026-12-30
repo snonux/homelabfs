@@ -158,7 +158,18 @@ func TestOpenWriteAtEveryMessage(t *testing.T) {
 		o := openSealOf(t, 9100+uint64(k), k, i%2 == 1)
 		p := o.s.Reports[0].Payload
 		open := len(o.tail) != 0 && len(p.Results) < 2 && len(p.Fragments) == 2
-		if !o.seal(o.tail) {
+		told := false // C had said that the frame is durable, which the cut then took
+		for _, said := range o.a.stated.assertions() {
+			told = told || said.Through > p.VerifiedThrough
+		}
+		if sealed := o.seal(o.tail); told {
+			if sealed {
+				t.Fatalf("message %d: A seals below C's word", k)
+			}
+			seen["told"]++
+			o.latched()
+			continue
+		} else if !sealed {
 			t.Fatalf("message %d: A refuses %d fragments, %d choices, %d results", k, len(p.Fragments), len(p.Choices), len(p.Results))
 		}
 		want, kind := []string{"first", "second"}, "decided"
@@ -223,7 +234,7 @@ func TestOpenWriteAtEveryMessage(t *testing.T) {
 		}
 	}
 	t.Log(seen)
-	for _, kind := range []string{"unsaved", "unsaved, A has it", "saved", "decided", "finished"} {
+	for _, kind := range []string{"told", "unsaved", "unsaved, A has it", "saved", "decided", "finished"} {
 		if seen[kind] == 0 {
 			t.Errorf("no message leaves %q", kind)
 		}

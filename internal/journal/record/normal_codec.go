@@ -381,7 +381,7 @@ func segmentContext(r NormalRecord) error {
 // originFragmentContext binds a fragment to the exact grant frame it encloses. A later
 // launch of the node may enclose an ordinary grant too (Takeover part 2, stage-then-DECLINE).
 // That alone gives it no right: who acts on such a fragment needs A's seal, from the graph
-// (lifetimeStage) or as an Adoption.
+// (verifyFragmentOrigin) or as an Adoption.
 func originFragmentContext(r NormalRecord, p OriginFragment) error {
 	// Inspect the closed kind before recursive decoding. A fragment cannot
 	// contain a fragment, even temporarily while validating hostile bytes. It

@@ -101,7 +101,7 @@ func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *reco
 	want := record.OrderedSlot{Authority: k.Authority, Sequencer: k.Sequencer, Serial: s.Serial}
 	ok := ok1 && ok2 && ok3 && ok4 && sel.Grant == s.Grant && sel.Choice == s.Choice && sel.Slot == want &&
 		slot == want && choice.Grant == s.Grant && slices.Contains(choice.Fragment, s.Fragment) &&
-		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256 && chains(sel, previous)
+		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256 && ofGrantedLaunch(s.Fragment, fragment) && chains(sel, previous)
 	if ok && s.Result != nil {
 		result, isResult := payloads[4].(record.NormalResult)
 		ok = isResult && result.Grant == s.Grant && result.Selected.Certificate == s.Selection
@@ -110,6 +110,20 @@ func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *reco
 		return refuse(RuleFrames, "slot %d frames do not bind one grant, choice, fragment and selection", s.Serial)
 	}
 	return nil
+}
+
+// ofGrantedLaunch refuses a fragment by a later launch of its node: that needs A's seal
+// (Takeover part 2, stage-then-DECLINE), and a checkpoint has none.
+func ofGrantedLaunch(ref record.NormalRef, f record.OriginFragment) bool {
+	r, err := record.DecodeNormal(f.GrantBytes)
+	if err != nil {
+		return false
+	}
+	if g, ok := r.Payload.(record.NormalGrant); ok {
+		return ref.Creator == g.OriginLaunch
+	}
+	h, ok := record.PhaseGrant(r.Payload)
+	return ok && ref.Creator == h.OriginLaunch
 }
 
 // grantSlot is the ordered slot of a kind 3 grant or of a phase grant.

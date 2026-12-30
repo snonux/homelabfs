@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -114,7 +115,8 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, err
 	}
 	front := &recovery.SerialFrontiers{Next: next, Issued: issued, Published: c.view.Frontiers().Visible}
-	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, FirstReturn: x.unfinished, Frontiers: front, Assertions: x.assertions}
+	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, FirstReturn: x.unfinished, Frontiers: front,
+		Assertions: slices.Concat(x.assertions, c.stated.assertions())}
 	cursor, err := j.Cursor(ctx, nil)
 	if err != nil {
 		return empty, err

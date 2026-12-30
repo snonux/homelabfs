@@ -122,7 +122,7 @@ again for 60 s.
   a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
 - C stays out if its disk lacks or damaged a frame that it had once told A to be durable, as
-  after a disk that lies about a sync. C's log says that the restart driver stopped, and
+  after a disk that lies about a sync, or if its last frame has the full length and wrong bytes. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops

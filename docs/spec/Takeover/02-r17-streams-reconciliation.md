@@ -321,7 +321,7 @@ O's disk** (decided 2026-12-29 under the owner's delegation, after the
 grant g to `launch0`, and O's stream holds neither a fragment nor a choice for it.
 A may hold a fragment F0 of `launch0` and a PREPARED acceptance for g: O sends F0
 before its own sync, and the acceptance carries `DurableThrough` 0. Neither states
-anything about O's disk. *Before:* always `WAITING(origin-grant-not-durable)`.
+anything about O's disk. O's DURABLE does, also one for F0 or for a frame that A never got. *Before:* always `WAITING(origin-grant-not-durable)`.
 *Code:* only the lab restart of node C (`all_origin_nfs_lab_restart`, off by
 default). Everything else waits as before.
 
@@ -342,7 +342,8 @@ default). Everything else waits as before.
 5. The report comes from a complete scan. **No report of this attempt**, of whatever
    launch, lists a fragment or a choice for g. It does not
    [end too early](01-recovery-unit-and-restart.md#t2-short-seal); by (1) the only
-   statements to compare with are A's.
+   statements to compare with are A's: every DURABLE that `launch0` ever sent it, also
+   from a session that ended.
 
 **At A.** The `LifetimeSeal` lists g in `Grants` and in `Unresolved`. A makes it
 durable and installs it. The answer to the successor carries the seal's bytes and the

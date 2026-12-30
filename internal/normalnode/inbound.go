@@ -366,6 +366,12 @@ func (c *closure) durable(ctx context.Context, header record.ControlHeader, d re
 	if d.Last.Creator != from || d.Last.Stream.Origin != from.Node {
 		return fmt.Errorf("normalnode: DURABLE names a frame that is not from its sender: %w", fsapi.Invalid)
 	}
+	if d.Stream != d.Last.Stream || d.Through != d.Last.Sequence {
+		return fmt.Errorf("normalnode: DURABLE does not end at the frame it names: %w", fsapi.Invalid)
+	}
+	if err := c.stated.note(d); err != nil {
+		return err
+	}
 	switch d.Last.Kind {
 	case record.NormalBarrierKind:
 		return c.barrierDurable(ctx, header, d)
