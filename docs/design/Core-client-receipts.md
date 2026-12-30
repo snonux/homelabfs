@@ -139,7 +139,7 @@ together read about 440 GB. That is the square of 6c4b, which 6c6 does not cure 
 
 **A replay from an older checkpoint needs more than `ReplayFloor`.** If the newest checkpoint is damaged and the one before it, at K0, is used with the
 frames after it, then A's floor was already higher than K0's, and a replay with the floor of K0 could refuse an acknowledged write. The rule for that way: the floor
-moves up with each replayed slot, as soon as its ID is in the ledger. [T7](../spec/Takeover/18-building-the-controller.md#t7-the-view-of-a-successor) does so; no daemon calls it yet.
+moves up with each replayed slot, as soon as its ID is in the ledger. [T7](../spec/Takeover/19-the-successor.md#t7-the-view-of-a-successor) does so; no daemon calls it yet.
 
 ## The space of an object without a name (tg5)
 

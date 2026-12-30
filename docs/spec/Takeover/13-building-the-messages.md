@@ -99,6 +99,10 @@ Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `no
 
 **Left for T8b:** kinds 54 and 55 or bit 0, and the controller's `S1` to `S5`; the end of the daemon waits for a report that runs; fetching what a forwarder lacks; a report over a trimmed journal without frames or over the checkpoint of a resync; the RAM of B's kept roles, which the report calls lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
 
+## The key `all_origin_etcd_gate`
+
+`all_origin_etcd_gate` (bool, needs `all_origin_takeover` with both controller files; on every node or on none): the node stops serving at the first read of etcd that fails, and serves again once etcd confirms its authority and has its withdrawal ([P7](08-rc01-close-and-notes.md#t2-detection)). It serves nothing before `authority-register`. **Then etcd has to run for the volume to serve.** State: `replication-lag.etcd_gate`. Restored etcd: `etcd-accept`.
+
 ## Open
 
 - **The caller of the log (T9):** the log is there ([9a](18-building-the-controller.md#9a-the-log-of-the-asks)), the controller over it is [9b](18-building-the-controller.md#9b-the-controller-up-to-d5). It advances only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. After a failed append only `Reconcile` and a new asker go on.

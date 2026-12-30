@@ -268,7 +268,7 @@ not run, a registry with other nodes or volumes.
 
 An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Format 2 also
 says `all_origin_nameless_end` and `all_origin_takeover`. All three nodes need the same of both, and the authority says the first
-([the setting](Takeover/18-building-the-controller.md#the-setting-in-the-authority)). A file of format 2 without them, of a build that was
+([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file of format 2 without them, of a build that was
 never released, says nothing of the setting and is refused: write it again. Format 1 needs no such field, as its writer refuses
 each node that could have the key.
 

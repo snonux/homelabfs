@@ -58,6 +58,7 @@ other, are marked in place; most are in
 | [16. The steps at a serving node](Takeover/16-the-steps-at-a-serving-node.md) | What an asker can do here; An ask and its time; The place, and who goes first; The session at the node; The door of a serving node; Conditions; The cut | new |
 | [17. Moving a replica beside a takeover](Takeover/17-moving-a-replica.md) | What replaces what; What `I6` stops; The point of no return; Who runs the attempt; A restart of A; Between `I3` and `I4`; After `I4`; Transactions; What the model shows; Conditions for `n15` | new |
 | [18. Building the controller](Takeover/18-building-the-controller.md) | The slices of T9; the log of the asks; the controller up to `D5`; what a node says for `D1` and `D5`; 9d to 9f; T19, the close | 13 |
+| [19. What a successor begins with](Takeover/19-the-successor.md) | T7, the view of a successor; The setting in the authority | new |
 
 ## Section map
 
