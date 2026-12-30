@@ -17,6 +17,11 @@ MODELS = ROOT / "spec/tla"
 CACHE = ROOT / ".cache/tla"
 
 
+def broken_invariant(config):
+    """A mutation breaks the last invariant that its configuration lists."""
+    return re.search(r"^INVARIANTS (.+)$", config.read_text(), re.M).group(1).split()[-1]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profiles", nargs="*", help="AllOrigin configuration names without .cfg")
@@ -84,7 +89,7 @@ def main():
                 code = 124
         (run / "exit").write_text(str(code) + "\n")
         log = (run / "output.log").read_text()
-        expected = "WitnessAbsent" if "Witness" in profile else "Safety" if "Negative" in profile else None
+        expected = "WitnessAbsent" if "Witness" in profile else broken_invariant(run / (profile + ".cfg")) if "Negative" in profile else None
         if expected:
             passed = code == 12 and ("Invariant " + expected + " is violated") in log
         else:

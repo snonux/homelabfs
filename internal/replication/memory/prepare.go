@@ -32,9 +32,14 @@ func (r *Recipient) Prepare(in Prepare) (Acceptance, error) {
 	}
 	if old := r.held[h.grantRef]; old != nil {
 		if !bytes.Equal(old.fragment, in.Fragment) {
-			return Acceptance{}, ErrConflict
+			if !r.restage(old, h, in.Fragment) {
+				return Acceptance{}, ErrConflict
+			}
 		}
 		return Acceptance{old.accepted[0].Ref, bytes.Clone(old.accepted[0].Frame)}, nil
+	}
+	if !r.adopted.Stages(h.grant.Slot, h.grant.OriginLaunch, h.fragmentRef.Creator) {
+		return Acceptance{}, fmt.Errorf("%w: fragment of another launch", ErrInvalid)
 	}
 	if err := r.checkAuthority(h); err != nil {
 		return Acceptance{}, err
@@ -62,9 +67,23 @@ func (r *Recipient) Prepare(in Prepare) (Acceptance, error) {
 	return out, nil
 }
 
+// restage puts the successor's fragment in place of the one that the earlier launch had
+// sent and lost, while nothing but PREPARED is accepted. That receipt names the grant
+// alone, so it stays, and so does its charge: both fragments enclose the same bytes.
+func (r *Recipient) restage(old, h *holding, raw []byte) bool {
+	g := old.grant
+	if old.phase != PreparedAccepted || r.adopted.Stages(g.Slot, g.OriginLaunch, old.fragmentRef.Creator) ||
+		!r.adopted.Stages(g.Slot, g.OriginLaunch, h.fragmentRef.Creator) || len(raw) != len(old.fragment) {
+		return false
+	}
+	old.fragment, old.fragmentRef = bytes.Clone(raw), h.fragmentRef
+	return true
+}
+
 // parseGrant decodes O's fragment and the enclosed grant. The codec has
-// already bound fragment creator/stream/operation to the grant's origin and
-// checked document intent against the selected redo and credentials.
+// already bound fragment node/stream/operation to the grant's origin and
+// checked document intent against the selected redo and credentials. Whether the
+// fragment's launch may stage the grant is up to the caller (Adoption.Stages).
 func parseGrant(fragment []byte) (*holding, error) {
 	rec, fragmentRef, err := decode(fragment)
 	if err != nil {

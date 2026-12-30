@@ -94,6 +94,8 @@ type serveOptions struct {
 	// snapshotCheckpoints changes the producer of all_origin_snapshot_checkpoints.
 	// Only tests set it.
 	snapshotCheckpoints func(*normalnode.CheckpointOptions)
+	// wrapJournals puts something between the roles and their journals. Only tests set it.
+	wrapJournals func(normalnode.Journals) normalnode.Journals
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
 	// unfinishedTakeover lets takeover-start begin an attempt, which this version cannot finish. No configuration, flag or
@@ -321,12 +323,18 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		clientRoles(s.roles, s.registry.Cluster())
 		s.roles.ExactRequests = c.AllOriginSnapshotCheckpoints // with clients it is always so
 	}
+	if err == nil && c.AllOriginNFSLabLarge {
+		err = largeRoles(s.roles)
+	}
 	if err == nil && c.AllOriginRetirement {
 		err = retirementRoles(s.roles)
 		s.roles.NamelessEnd = c.AllOriginNamelessEnd
 	}
 	if err == nil && (c.AllOriginRetention || opts.restartPort != 0 && c.AllOriginPromises) {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
+	}
+	if err == nil && opts.wrapJournals != nil {
+		s.roles.Journals = opts.wrapJournals(s.roles.Journals)
 	}
 	if err == nil {
 		s.emergency, err = installEmergencyControl(ctx, c)
@@ -493,11 +501,15 @@ func serveRoles(journal *vfs.OS) (*normalnode.RoleConfig, error) {
 
 // serveBudget is the serve path's budget, with recovery bytes for one volume.
 func serveBudget(recovery uint64) (*admission.Budget, error) {
+	return admission.New(serveBudgetConfig(recovery))
+}
+
+func serveBudgetConfig(recovery uint64) admission.Config {
 	config := admission.DefaultConfig()
 	pool := &config.Pools[admission.Recovery]
 	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
 	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = recovery, recovery
-	return admission.New(config)
+	return config
 }
 
 // baselineOnlyTrust is the serve path's trust delegate (owner default,

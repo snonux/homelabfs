@@ -1,9 +1,10 @@
 # Ownership, fencing and takeover, part 2 of 10: R17: stream continuation, reconciliation and RC17
 
 > **What:** part 2 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 485-913 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for old journal stream continuation and torn tails,
-> ledger persistence, origin-only and replica-only reconciliation and the RC17
+> lines 485-913 of the old single file (task v55), and since 2026-12-29 the
+> stage-then-DECLINE route for a grant that O's disk never had. **When:** for
+> old journal stream continuation and torn tails, ledger persistence,
+> origin-only and replica-only reconciliation, stage-then-DECLINE and the RC17
 > decisions. **Sections:** Old journal stream continuation and torn tails
 > (G-04, stream route); Ledger persistence for reconciliation (G-10); Codec
 > dependency for R02; Origin-only and replica-only reconciliation; A
@@ -11,7 +12,6 @@
 > clause-to-mechanism check; RC17 implementation decisions; and 1 more. This
 > summary is not normative; the text below decides.
 
-<!-- moved text below, unchanged except rebased links (task v55) -->
 ### Old journal stream continuation and torn tails (G-04, stream route)
 
 **Route (redone after review).** After positive exclusion and A's seal, the
@@ -216,8 +216,26 @@ Graph rules (`VerifyNormalGraph`):
   - S lists a `LifetimeReport` in stream `r.Stream` whose sequence is below the
     choice's sequence.
 
-  `r.Stream == g.Origin` and the fragment rule stay as they are. A successor
-  COMMIT of an old-lifetime grant stays rejected.
+  `r.Stream == g.Origin` stays as it is. A successor COMMIT of an old-lifetime
+  grant stays rejected.
+- <a id="successor-fragment-rule"></a>**Narrow change to the `OriginFragment` creator
+  rule** (2026-12-29, for [stage-then-DECLINE](#stage-then-decline)). *Before:* the
+  check of a single frame (`originFragmentContext`) required
+  `r.Creator == g.OriginLaunch`. It becomes `r.Creator.Node == g.OriginLaunch.Node`,
+  and a fragment by another launch of that node must enclose an ordinary grant
+  (kind 3). That a frame decodes gives it no right. Who **acts** on such a fragment
+  (retains it, answers it, counts it as staged, builds a choice or a selection on it)
+  needs the seal that permits it:
+  - with a graph: a `LifetimeSeal` S with `S.Old == g.OriginLaunch`,
+    `S.Successor == r.Creator`, `S.Authority == NormalAuthorityHash(g.Authority)` and
+    the grant's ref in `S.Unresolved`. S lists a report in `r.Stream` whose sequence
+    is below the fragment's;
+  - without a graph: the node's own record of the installed seal, which names exactly
+    this grant and this launch (`record.Adoption`).
+
+  Without it the fragment is refused, so the ordinary path goes on refusing a grant of
+  another launch. Older readers cannot decode such a frame: every admitted node needs
+  the new reader before a node writes one (`rr3`).
 - **No change** for `NormalResult` (`:165` checks only the stream, which is
   continued) or `MemoryAcceptance`: a result written by the successor in the
   continued stream already passes.
@@ -290,13 +308,86 @@ under an origin-only restart:
 
 | Class (seed) | Origin-only restart treatment |
 | --- | --- |
-| Grant, candidate or PREPARED_ACCEPT; no durable choice (`staged`) | That no durable choice exists is proved by the seal ([only if the seal does not end too early](01-recovery-unit-and-restart.md#t2-short-seal)). If the grant is durably staged in the old stream: after `INSTALLING`, the successor appends a DECLINE for it in the continued stream (allowed only by the R02 graph rule above), and A resolves NO_EFFECT by the ordinary rule. The successor never COMMITs an old-lifetime grant, and acceptances sent to the old incarnation are void. If the grant is **not** durably staged at O, the result is `WAITING(origin-grant-not-durable)`. The dz3 model blocks there too, see the model check below. |
+| Grant, candidate or PREPARED_ACCEPT; no durable choice (`staged`) | That no durable choice exists is proved by the seal ([only if the seal does not end too early](01-recovery-unit-and-restart.md#t2-short-seal)). If the grant is durably staged in the old stream: after `INSTALLING`, the successor appends a DECLINE for it in the continued stream (allowed only by the R02 graph rule above), and A resolves NO_EFFECT by the ordinary rule. The successor never COMMITs an old-lifetime grant, and acceptances sent to the old incarnation are void. If the grant is **not** durably staged at O, the successor stages it and then DECLINEs it, but only on O's first return and under the other conditions of the [stage-then-DECLINE route](#stage-then-decline) below. Otherwise it stays `WAITING(origin-grant-not-durable)`. |
 | Partial final frame (torn tail) | Classified by G-04. If no retained acceptance (or other durable-prefix assertion) for the stream has `DurableThrough >= n`, the tail is released under the seal to the `torn-evidence` tree, and the grant is then treated as `staged`. Otherwise `QUARANTINED`. |
 | Durable DECLINE; NO_EFFECT/result incomplete (`decline`) | A completes the NO_EFFECT selection. The successor appends the result to the continued stream, and M retains it. |
 | Durable COMMIT; COMMIT_ACCEPT, selection or result unknown (`pending`) | The successor resends the exact commit fragment from its verified disk. M accepts again over the successor's session. No `MemoryAcceptance` field names the origin incarnation, so the new incarnation is bound at the session level, not in the acceptance bytes. A selects, if it has not yet. RESULT_PROTECTED continues with the result appended to the continued stream. No re-execution. |
 | Selected and result protected; publication barrier incomplete (`result`) | A finishes publication. The old frontend domains count as excluded through `EXCLUDING`; their acknowledgement is never assumed. |
 | Published with lost or unobserved reply (`published`) | Nothing changes at A. The result stays the stable answer for the claim, and the old frames stay pinned. |
 | External reply completed (`replied`) | Preserved. The old frames stay pinned until a verified replacement and protected release exist. |
+
+<a id="stage-then-decline"></a>**Stage-then-DECLINE: a grant that never reached
+O's disk** (decided 2026-12-29 under the owner's delegation, after the
+[model check](#consistency-with-the-dz3-model); the owner may override). A issued
+grant g to `launch0`, and O's stream holds neither a fragment nor a choice for it.
+A may hold a fragment F0 of `launch0` and a PREPARED acceptance for g: O sends F0
+before its own sync, and the acceptance carries `DurableThrough` 0. Neither states
+anything about O's disk. O's DURABLE does, also one for F0 or for a frame that A never got. *Before:* always `WAITING(origin-grant-not-durable)`.
+*Code:* only the lab restart of node C (`all_origin_nfs_lab_restart`, off by
+default). Everything else waits as before.
+
+**Conditions.** All must hold:
+
+1. **First return.** O has exactly one earlier launch under this authority,
+   `launch0`, and no other node can hold frames of O's stream (no copies, no
+   checkpoints). Otherwise the closure is `WAITING(origin-grant-not-durable)`.
+2. A is continuous. It has the exact grant frame, of kind 3, durable in its own
+   stream below the seal. g is not selected. If A is not continuous, this is `er3`.
+3. A holds no CHOICE or RESULT acceptance for g. One of them with a report that
+   lacks the fragment is `QUARANTINED`. So is a fragment or a choice of O for a
+   grant that A does not know. A PREPARED acceptance is no obstacle: it names the
+   grant and not the fragment, so the seal lists it in `Retained` as it is.
+4. All `EXCLUDING` facts hold for `launch0` **before** the successor reads the
+   stream. From then on A refuses every message of `launch0`, also one that was sent
+   long before and arrives after the seal.
+5. The report comes from a complete scan. **No report of this attempt**, of whatever
+   launch, lists a fragment or a choice for g. It does not
+   [end too early](01-recovery-unit-and-restart.md#t2-short-seal); by (1) the only
+   statements to compare with are A's: every DURABLE of `launch0` that it took, also
+   on a session that ended.
+
+**At A.** The `LifetimeSeal` lists g in `Grants` and in `Unresolved`. A makes it
+durable and installs it. The answer to the successor carries the seal's bytes and the
+exact bytes of the one grant frame. Only under the installed seal, and only while A
+holds no choice for g, A forgets F0 in its memory role and in its frame store. It
+keeps the PREPARED receipt. It forgets by creator `launch0`, so a repeated request
+never removes the successor's fragment. Before the seal, F0 in A's memory is no
+difference from the report. If A had no PREPARED acceptance yet, F1 gets it by the
+ordinary rule; it entitles nobody to a COMMIT.
+
+**At the successor.** It checks the seal: made by A's sequencer launch; this
+successor, attempt, authority and exclusion; g in `Grants` and in `Unresolved`. It
+checks the grant bytes: their ref is that of g, the kind is 3, `OriginLaunch` is
+`launch0`, the stream is this one. Then it writes, in this order, each step durable
+before the next:
+
+1. the release of a torn tail that the seal names (G-04);
+2. the report;
+3. the fragment F1: creator `Successor`, `GrantBytes` exactly the bytes from A;
+4. the DECLINE of g, whose `Fragment` names F1. The R02 graph rule for it needs no
+   change.
+
+A repeated step writes identical bytes or finds them. The successor never COMMITs g,
+whatever acceptances exist for it. A takes F1 and the DECLINE only by the seal
+([fragment rule](#successor-fragment-rule)) and resolves NO_EFFECT by the ordinary
+rule. **The slot stays reserved** until NO_EFFECT is selected and its result
+protected; no other grant passes it before.
+
+**A loss on the way.** A torn tail that was released under a durable seal is no mark
+of a loss: the seal names its length and hash, and G-04 has compared it with every
+statement. If the successor stops at any step after its start, its next start would
+be a second return: refused, g stays unresolved and its slot reserved. So nobody has
+to prove from O's disk that F1 was permitted.
+
+**What a wider rule would need**, and this one leaves out:
+
+- More than one return: exclusion facts, a report and a seal for **each** earlier
+  launch, also one that never got a report; no install while an unresolved grant is
+  in no seal; and the seal's exact bytes durable at O before F1, so that a later
+  launch can prove its right.
+- Copies on other nodes: who collects the statements of every admitted node about
+  O's stream, and when (after each has refused `launch0`, before the seal). A node
+  that is down means `WAITING`.
 
 A's committed view does not change during any of this. A restarted non-owner
 never serves its local applied tree; its reads route to A. Unknown results are
@@ -477,8 +568,8 @@ delegation; the owner may override**.
 - `RestartOrigin` (needs `OldActive /\ OwnerRunning`, which is continuous A, an
   intact disk, and `originFenced`) → `LOCAL_VERIFY`+`DISCOVERING`.
 - `ReconcileOrigin` → `RECONCILING`+`INSTALLING`. It needs every grant to X to
-  have `disk>0`; that is why a grant that is not durably staged leads to
-  WAITING. It resets X's `learned` (old-incarnation acceptances are void) and
+  have `disk>0`, so this profile does not have the stage-then-DECLINE route (the
+  profiles below do). It resets X's `learned` (old-incarnation acceptances are void) and
   sets `pin` (old sources stay pinned).
 - `Grant` refuses `known` origins, which matches "no grant to an unreconciled O".
 - The successor's DECLINE is the model's post-reconcile `Decline`. The model
@@ -488,8 +579,21 @@ delegation; the owner may override**.
 
 The successor never COMMITs an old grant, although the model allows it. That
 only removes behaviours, so safety is kept. Torn tails and their release,
-exclusion facts, authority discovery and the stage-then-DECLINE route for a
-grant that was never staged are **outside** the model. Runtime acceptance of
-that route needs a model extension; until it exists, the route stays WAITING.
-No model or runtime check was run for this addendum.
+the single exclusion facts and authority discovery are **outside** the model.
 
+**The stage-then-DECLINE route** has its own profiles since 2026-12-29,
+`AllOriginUnstaged` and `AllOriginUnstagedSetBack`, with one return of X as in the
+rule. They tell launches apart, split `ReconcileOrigin` into report, seal and install,
+let the old launch write until it is excluded, let A forget F0 under the seal, and may
+lose the successor at any step. No DECLINE overrode a durable COMMIT, and A never held
+a choice that O's history lacks. The successor made a fragment only where neither the
+disk nor the report had a frame for the grant, and a DECLINE only behind exactly one
+fragment (`RouteStrict`). The set-back profile has one exception, the one T2 names: a
+COMMIT that O's disk lost and of which A never had a trace. It had no effect, and the
+DECLINE gives none. Six mutations each break the route: no exclusion, a report that
+hides a durable choice, no comparison with A's ledger, a late message of the old launch
+that A accepts, a second fragment beside a reported one, and a COMMIT by the successor.
+The last two only write a state that the rule forbids; they show no further harm.
+[Scope and limits](../../../spec/tla/models/06-transport-and-all-origin.md#x-restart-with-an-unstaged-grant-2026-12-29),
+[results](../../../spec/tla/AllOrigin-results.md#x-restart-with-an-unstaged-grant-2026-12-29-unpinned-tlc-development-evidence).
+The model has one X grant, and its steps are not runtime evidence.

@@ -33,6 +33,9 @@ type SerialHistory struct {
 	// by A, in position order. Only fully published B and C histories
 	// can use it. Nil preserves the single-origin restriction.
 	Partner []Frame
+	// FirstReturn is Ledger.FirstReturn. With a Partner it stays unused: the grant to
+	// stage must be the only open one, and Origin the only origin.
+	FirstReturn bool
 }
 
 // Reconcile derives grant decisions from the bytes A would have to
@@ -57,7 +60,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	if err != nil || att.Old != h.Origin {
 		return stop(Quarantined, "ledger-exclusion")
 	}
-	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Assertions: slices.Clone(h.Assertions),
+	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, FirstReturn: h.FirstReturn && h.Partner == nil, Assertions: slices.Clone(h.Assertions),
 		RetainedFrames: make(map[record.NormalRef][]byte)}
 	b := serialBuilder{l: &l, partner: h.Partner, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {
@@ -331,6 +334,40 @@ func soleOriginSync(p record.NormalBarrier, ref, result record.NormalRef, cut re
 	src := p.Sources[0]
 	return src.Stream == ref.Stream && src.Holder == old && src.Through == src.Last.Sequence &&
 		src.Through >= result.Sequence && src.Through < ref.Sequence && len(src.Dependencies) == 0
+}
+
+// OpenTail counts the frames at the end of a stream that belong to a write without a
+// result: its fragment, and perhaps its choice. frames is the whole stream in order.
+func OpenTail(frames []Frame) int {
+	n := len(frames)
+	if n > 0 {
+		if _, ok := frames[n-1].Record.Payload.(record.OriginFragment); ok {
+			return 1
+		}
+	}
+	if n > 1 {
+		_, chosen := frames[n-1].Record.Payload.(record.OriginChoice)
+		if _, ok := frames[n-2].Record.Payload.(record.OriginFragment); ok && chosen {
+			return 2
+		}
+	}
+	return 0
+}
+
+// LastFrames are the bytes that A may lack of the stream: the frames of its last write,
+// and its last frame if that is a sync. Any other sync was complete, so A has it.
+func LastFrames(frames []Frame) (out [][]byte) {
+	for i := len(frames) - 1; i >= 0; i-- {
+		_, sync := frames[i].Record.Payload.(record.NormalBarrier)
+		if !sync || i == len(frames)-1 {
+			out = append(out, frames[i].Raw)
+		}
+		if _, ok := frames[i].Record.Payload.(record.OriginFragment); ok {
+			break
+		}
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // OnlySyncsBeside reports whether frames, the whole stream of old in order, hold

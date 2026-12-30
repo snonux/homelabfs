@@ -304,11 +304,24 @@ func validateNormalBody(f Frame) error {
 }
 
 // The first status is just the installed hash. Two more round trips on
-// that connection bind the seal and activation to the same authority.
+// that connection bind the seal and activation to the same authority. An origin
+// that may have left a write open sends RestartOpen for RestartSeal: beside the
+// proposal it has the last frames of its journal. The answer is the seal and, if the
+// origin never had the open write, A's grant for it. If a write is open the origin then
+// sends RestartEnd for RestartActivate, with what it wrote behind its report: nothing, its
+// DECLINE, or its fragment and its DECLINE. The answer has a certificate, and
+// RestartFinish brings the result.
 const (
 	RestartSeal     byte = 1
 	RestartActivate byte = 2
+	RestartOpen     byte = 3
+	RestartEnd      byte = 4
+	RestartFinish   byte = 5
 )
+
+// maxRestartOpen bounds RestartOpen: a report, a proof and one write's frames, or a seal
+// and a grant.
+const maxRestartOpen = 512 << 10
 
 func restartBody(f Frame) bool {
 	n := len(f.Body)
@@ -327,6 +340,51 @@ func restartBody(f Frame) bool {
 		return size > 0 && int64(size) < int64(n-37)
 	case RestartActivate:
 		return n == 65
+	case RestartOpen:
+		if n > maxRestartOpen {
+			return false
+		}
+		parts, ok := SplitRestart(f.Body[33:])
+		if f.Kind == StatusReply {
+			return ok && len(parts) <= 2
+		}
+		return ok && len(parts) >= 2 && len(parts) <= 6
+	case RestartEnd:
+		if f.Kind == StatusReply || n < 65 || n > 64<<10 {
+			return n > 65 && n <= 64<<10
+		}
+		parts, ok := SplitRestart(f.Body[65:])
+		return n == 65 || ok && len(parts) <= 2
+	case RestartFinish:
+		if f.Kind == StatusReply {
+			return n == 65
+		}
+		return n > 65 && n <= 64<<10
 	}
 	return false
+}
+
+// JoinRestart makes a payload of parts: the proof, the report, then frames in a RestartOpen.
+func JoinRestart(parts ...[]byte) []byte {
+	var out []byte
+	for _, p := range parts {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(p)))
+		out = append(out, p...)
+	}
+	return out
+}
+
+// SplitRestart is its inverse. The parts share b.
+func SplitRestart(b []byte) (parts [][]byte, ok bool) {
+	for len(b) > 0 {
+		if len(b) < 4 {
+			return nil, false
+		}
+		n := int64(binary.BigEndian.Uint32(b))
+		if n == 0 || n > int64(len(b)-4) {
+			return nil, false
+		}
+		parts, b = append(parts, b[4:4+n:4+n]), b[4+n:]
+	}
+	return parts, len(parts) > 0
 }

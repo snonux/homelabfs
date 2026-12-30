@@ -92,7 +92,7 @@ func vmTransport(t *testing.T, vms string, trial vmTrial, req labrunner.SmokeReq
 }
 
 // L07 and L08 against three real daemons, after the real probe's L02 to L05 on a kernel
-// mount with the options of the deployed profile. L06 does not fit in the volume. What the
+// mount with the options of the deployed profile. L06 does not fit in this volume. What the
 // steps begin with is not tried, since create made nothing here: see TestFormationThreeVMs.
 func TestReplicasThreeVMs(t *testing.T) {
 	file := os.Getenv("HFS_SMOKE_TRIAL")
@@ -129,28 +129,35 @@ func TestReplicasThreeVMs(t *testing.T) {
 	inode, err := strconv.ParseUint(strings.Fields(root)[2], 10, 64)
 	must(t, err)
 	served := admin.NFS{Listen: net.JoinHostPort(trial.Server, strconv.Itoa(trial.Port)), RootFileID: inode}
-	writeAndCompare(t, tr, v, served, mounts[0].Device, made{VolumeID: trial.VolumeID, NodeID: trial.Nodes[v.Owner], Nodes: trial.Nodes})
+	writeAndCompare(t, tr, v, served, mounts[0].Device, made{VolumeID: trial.VolumeID, NodeID: trial.Nodes[v.Owner], Nodes: trial.Nodes}, vmSteps, 25)
 }
 
-// vmSteps are the steps whose changes fit in the volume.
+// vmSteps are the steps whose changes fit in a volume of 64 KiB.
 var vmSteps = []string{"L02", "L03", "L04", "L05"}
 
-// writeAndCompare runs the real probe's vmSteps on the mount and then L07 and L08, all but what
-// these steps begin with, against the nodes in m.
-func writeAndCompare(t *testing.T, tr *Transport, v labrunner.SmokeVolume, served admin.NFS, device string, m made) {
+// writeAndCompare runs steps with the real probe on the mount, which make at least so many
+// changes, and then L07 and L08, all but what these two begin with, against the nodes in m.
+func writeAndCompare(t *testing.T, tr *Transport, v labrunner.SmokeVolume, served admin.NFS, device string, m made, steps []string, changes uint64) {
 	t.Helper()
-	for _, name := range vmSteps {
+	for _, name := range steps {
 		tr.req.Step, tr.req.Operation = labrunner.Step{ID: name + "-0", Test: name, Contract: "live-smoke-v1:" + name + ":" + v.ID, TimeoutSeconds: 200}, name
 		tr.ledger = ledgerOf(tr.req) // the adapter is a new process for each step
-		must(t, labrunner.WriteJSON(operationPath(tr.req), operationOf(tr.req, tr.probe, served.RootFileID)))
+		planned := operationOf(tr.req, tr.probe, served.RootFileID)
+		must(t, labrunner.WriteJSON(operationPath(tr.req), planned))
 		began := time.Now()
 		report, err := tr.mountedProbe(within(t, 4*time.Minute), v, served, device, probeChecks[name])
 		if err != nil {
 			t.Fatalf("%s: %+v, %v", name, report, err)
 		}
+		// What the step writes down once the owner's journal has said the same, which nothing asks here.
+		if seen, err := report.readBack(planned); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		} else if len(seen) != 0 {
+			must(t, labrunner.WriteJSON(seenPath(tr.req), seenFiles{tr.req.PlanHash, tr.req.Step.ID, v.ID, seen}))
+		}
 		t.Logf("%s passed on the kernel mount in %v: %q", name, time.Since(began).Round(time.Second), report.Checks)
 	}
-	tree, err := expectedTree(tr.req, vmSteps)
+	tree, err := expectedTree(tr.req, steps)
 	must(t, err)
 	volume, err := fsapi.ParseUUID(m.VolumeID)
 	must(t, err)
@@ -169,7 +176,7 @@ func writeAndCompare(t *testing.T, tr *Transport, v labrunner.SmokeVolume, serve
 		return r
 	}
 	l07 := step("L07", 10*time.Minute, a.catchUpOf)
-	if !l07.Success || len(l07.Replicas) != 3 || l07.Checkpoint < 25 {
+	if !l07.Success || len(l07.Replicas) != 3 || l07.Checkpoint < changes {
 		t.Fatalf("L07: %s", l07.Evidence)
 	}
 	tr.req.Checkpoint, tr.req.OracleDigest = l07.Checkpoint, l07.OracleDigest
@@ -183,7 +190,7 @@ func writeAndCompare(t *testing.T, tr *Transport, v labrunner.SmokeVolume, serve
 	if r := step("L08", 5*time.Minute, a.compareOf); !r.Success {
 		t.Errorf("L08 after a later change: %s", r.Evidence)
 	}
-	if r := step("L07", 2*time.Minute, a.catchUpOf); r.Success || r.Checkpoint != 0 || !strings.Contains(r.Message, "the records of the steps give") {
+	if r := step("L07", 10*time.Minute, a.catchUpOf); r.Success || r.Checkpoint != 0 || !strings.Contains(r.Message, "the records of the steps give") {
 		t.Errorf("L07 after a foreign change: %+v", r)
 	}
 }

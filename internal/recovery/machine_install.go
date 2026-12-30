@@ -36,7 +36,7 @@ func (m *Machine) reconcile(ctx context.Context) error {
 		}
 		s, reason := m.checkSeal(reply.Seal, old)
 		if reason == "" {
-			reason = m.checkDecisions(&s, reply.Resend)
+			reason = m.checkDecisions(&s, reply.Resend, reply.Grant)
 		}
 		if reason != "" {
 			m.hold(Quarantined, reason)
@@ -149,7 +149,8 @@ func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 }
 
 // install releases sealed torn tails, appends the identical report bytes,
-// then a DECLINE for every sealed unresolved grant, registers the fresh
+// then the fragment of a grant that was never staged and a DECLINE for every
+// sealed unresolved grant, registers the fresh
 // frontend domain and serves. Every step is idempotent, so a failed step is
 // retried by the next Step.
 func (m *Machine) install(ctx context.Context) error {
@@ -232,7 +233,8 @@ func (m *Machine) streamReports(stream record.OriginStream) []Report {
 }
 
 // declines builds the successor's DECLINE frames once per attempt, after the
-// stream's reports, so a retry appends identical bytes.
+// stream's reports, so a retry appends identical bytes. The fragment of a grant
+// that was never staged goes before its DECLINE.
 func (m *Machine) declines() (map[record.OriginStream][][]byte, error) {
 	if m.declined != nil {
 		return m.declined, nil
@@ -244,6 +246,19 @@ func (m *Machine) declines() (map[record.OriginStream][][]byte, error) {
 	}
 	when := m.cfg.Observed()
 	for _, s := range m.seals {
+		if s.unstaged != nil {
+			f, err := stageFrame(s.unstaged, next, m.cfg.Successor, when)
+			if err != nil {
+				return nil, err
+			}
+			grant, err := record.NormalReference(s.unstaged)
+			if err != nil {
+				return nil, err
+			}
+			s.unresolved[grant] = f
+			out[f.Ref.Stream] = append(out[f.Ref.Stream], f.Raw)
+			next[f.Ref.Stream]++
+		}
 		for _, g := range s.payload.Unresolved {
 			f, ok := s.unresolved[g]
 			if !ok { // checkDecisions refuses this; never decline a grant we did not stage
@@ -259,6 +274,27 @@ func (m *Machine) declines() (map[record.OriginStream][][]byte, error) {
 	}
 	m.declined = out
 	return out, nil
+}
+
+// stageFrame is the successor's fragment for a grant that never reached this disk. It
+// encloses exactly A's bytes, at the free position of the grant's stream.
+func stageFrame(grant []byte, next map[record.OriginStream]uint64, successor record.Launch, when record.Time) (Frame, error) {
+	g, err := record.DecodeNormal(grant)
+	if err != nil {
+		return Frame{}, err
+	}
+	p, ok := g.Payload.(record.NormalGrant)
+	sequence, scanned := next[p.Origin]
+	if !ok || !scanned {
+		return Frame{}, fmt.Errorf("recovery: no stream here for the grant to stage")
+	}
+	r := record.NormalRecord{Stream: p.Origin, Sequence: sequence, Operation: p.Operation, Creator: successor, Observed: when, Payload: record.OriginFragment{GrantBytes: grant}}
+	raw, err := record.EncodeNormal(r)
+	if err != nil {
+		return Frame{}, err
+	}
+	ref, err := record.NormalReference(raw)
+	return Frame{Ref: ref, Raw: raw, Record: r}, err
 }
 
 func declineFrame(fragment Frame, grant record.NormalRef, sequence uint64, successor record.Launch, when record.Time) ([]byte, error) {

@@ -1,5 +1,10 @@
 # HomelabFS handoff, 27 December 2026
 
+> **Summary (not normative; the text below decides).** What: the state of the code at the
+> handoff to the cloud, and the suite runs since then. When: before looking for the cause of
+> a red test, or for work on an old branch. Sections: start here, suite runs since the handoff,
+> merges since the last green suite, failures and gaps, unmerged origin work, superseded branches.
+
 The code on main is `97f4a3a4e174a6e6368cbb1b53cb648eb4175642`.
 The commit adding this note changes documentation and its index only.
 The last complete green suite was **43ebcad4**, finished at 11:35 Sofia time today.
@@ -20,7 +25,7 @@ commit `a017c5062` (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 2,939 tests 2,
 were skipped and 3 failed. The 3 only lacked new takeover code in their lists of code places;
 PR 52 adds it. Under more load `TestReviewRoomOfAFullView` failed too; the change with this note
 repairs it. No fault of the product was found. An earlier run on `e368c3610` led to PRs 27, 28,
-42, 44 and 47. Another thread runs the other packages on the same commit.
+42, 44 and 47. The other packages: "Suite runs since the handoff" below.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since
@@ -31,6 +36,27 @@ Finish the A-side exchange, connect both listeners to the common gate at C,
 check all three first lifetimes and real startup promises, and test shutdown.
 Review the carrier, listener and driver before use. Then prove both directions
 before and after a clean B stop, first on Linux, then on three disposable VMs.
+
+## Suite runs since the handoff
+
+**Every Go package but `internal/normalnode` and `internal/daemoncli`** (those: above), 29 December,
+with the race detector on `a017c5062`, 4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`: 134 of 135 green, one red
+test, repaired since. The mount tests (`nsmount.sh`) ran on it too: one red, repaired (above).
+The lab tools' tests ran once each, on several commits of 27 to 29 December. No fault of the product was found.
+
+| Red | Cause | State |
+|---|---|---|
+| `internal/powercut` `TestTheJudgeSaysFail`, once | the harness sent SIGTERM to a daemon that had just ended | repaired, PR 59; then green on `77995be78`, but for the next line |
+| `internal/powercut` `TestStartsKilled/start-5`, on `77995be78` | the name of the test's folder made a socket path of 108 bytes; 107 is the limit | green in a shorter folder; `parts.sh` makes shorter names |
+| `test_nfs7_tools.Static.test_parse_and_lint` | the distribution's shellcheck 0.9.0 | `setup.sh` installs 0.11.0, PR 33 |
+| ten tests of `test_power_cut.py` | seen in one of them: the `pwait` probe of `fence-host.sh facts` lost its child on a busy host | repaired, PR 33 |
+| `test_canary_watch_review4.Dead.test_no_proof_for_long_and_then_one_signal` | it allowed 6 s for twelve tries | repaired, PR 59 |
+| three tests of `internal/smokeadapter` (27 December), three of the lab tools | not found; the machine had too much to do | green when repeated |
+| `test_nfs7_way_out.Sweep` | the limit of 600 s per test, beside other tests | green alone in 11 minutes; with 4 CPUs set `LIMIT=1800` for `labtests.sh` |
+
+`internal/labrunner`, red in the lost run of `eb747de5` (below), was green on `6913dc09` and on `a017c5062`.
+`internal/fsservice` did not end within 2 hours in one piece, beside other packages; alone,
+`tools/cloud/parts.sh internal/fsservice 3 -race` took an hour: 474 tests, 466 passed, 8 skipped.
 
 ## Merges since the last green suite
 

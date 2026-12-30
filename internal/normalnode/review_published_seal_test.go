@@ -133,7 +133,7 @@ func TestReviewPublishedSealQueuedBarrier(t *testing.T) {
 	q := sequencer.BarrierRequest{Operation: id(93), Origin: r.Stream, Launch: s.Old, Scope: sequencer.VolumeSync}
 	c.machine(func(a *closure) {
 		h := recovery.SerialHistory{Origin: s.Old, Frontiers: &recovery.SerialFrontiers{Issued: 1, Published: a.view.Frontiers().Visible}}
-		if !a.retainedReport(h, &r) {
+		if !a.retainedReport(h, &r, serialExclusion{}) {
 			t.Error("need a fully published report")
 			return
 		}
@@ -142,10 +142,10 @@ func TestReviewPublishedSealQueuedBarrier(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if !a.machine.Between() || a.machine.Quiescent() || a.retainedReport(h, &r) {
+		if !a.machine.Between() || a.machine.Quiescent() || a.retainedReport(h, &r, serialExclusion{}) {
 			t.Error("queued barrier ignored")
 		}
-		if !a.machine.CancelBarrier(q.Origin, q.Operation) || !a.retainedReport(h, &r) {
+		if !a.machine.CancelBarrier(q.Origin, q.Operation) || !a.retainedReport(h, &r, serialExclusion{}) {
 			t.Error("report refused after withdrawing queued barrier")
 		}
 	})
