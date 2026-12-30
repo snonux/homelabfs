@@ -119,6 +119,8 @@ The package says that "a person or a script" brings each file. `exclusion.questi
 
 `TestReviewT12bAnOldWordAboutTheGuard`, **red**. Two asks of the kind `current` about one guard have the same bytes, so also the same digest. Only the file name tells them apart, and it is not in the answer. An answer to the first, under the name of the second, is taken, though the guard went on since. It is the one word without a signature that lets a proof in. It takes a carrier that mixes up names; the comment of the package says that this cannot matter. For the other kinds it does not: a question has a nonce, and a request is one operation.
 
+**Cured** 2026-12-30 as proposed; the test is green.
+
 **Cure:** put the name of the file into the ask. Then the digest binds it.
 
 ## G5: small ones

@@ -84,7 +84,7 @@ func (c *Client) call(ctx context.Context, kind string, body []byte) (a answer, 
 		return a, fmt.Errorf("%w: %w", exclusion.ErrNotSent, err)
 	}
 	asks, answers := filepath.Join(c.dir, askDir), filepath.Join(c.dir, answerDir)
-	sent, named, err := write(asks, name, ask{Version: version, Kind: kind, Body: body})
+	sent, named, err := write(asks, name, ask{Version: version, Name: name, Kind: kind, Body: body})
 	if !named {
 		return a, fmt.Errorf("%w: %w", exclusion.ErrNotSent, err)
 	}
