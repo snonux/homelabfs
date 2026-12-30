@@ -3,6 +3,8 @@
 package launchguard
 
 import (
+	"errors"
+	"io/fs"
 	"os/exec"
 	"strings"
 	"testing"
@@ -31,6 +33,11 @@ func TestTheKernelsWordIsThatOfTheTools(t *testing.T) {
 		t.Errorf("boot %x, want %x", boot, want)
 	}
 	k, err := ReadKernel()
+	if errors.Is(err, fs.ErrNotExist) {
+		if k, err = kernelOf(firmware, system, "9b2f6c1e-3d57-4a08-b1c4-7e60d2a95f13", boot); err == nil {
+			t.Log("nobody drew a UUID for this machine; with one:")
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

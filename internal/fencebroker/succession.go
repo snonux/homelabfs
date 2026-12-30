@@ -1,6 +1,7 @@
 package fencebroker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -116,24 +117,58 @@ func (b *Broker) succession(v vmRecords, t codec.Target) (out codec.Succession, 
 }
 
 // checkNewest requires that the inventory looked at the guest in the launch that was started last. An older look can miss a view
-// that lives in the present launch, and the node would not hear of that launch.
-func (v vmRecords) checkNewest(vm record.UUID, present []codec.GuestViews) error {
+// that lives in the present launch, and the node would not hear of that launch. It returns that start.
+func (v vmRecords) checkNewest(vm record.UUID, present []codec.GuestViews) (newest Start, err error) {
 	for _, a := range slices.Backward(v.audits) {
 		if a.Event != EventStarted || a.VM != vm {
 			continue
 		}
 		if !slices.ContainsFunc(present, func(g codec.GuestViews) bool { return g.Target == codec.Target{VM: vm, Launch: a.Start.Launch} }) {
-			return fmt.Errorf("%w: the present inventory did not look at VM %v in launch %v, which was started last: look anew", ErrCollateral, vm, a.Start.Launch.Launch)
+			return a.Start, fmt.Errorf("%w: the present inventory did not look at VM %v in launch %v, which was started last: look anew", ErrCollateral, vm, a.Start.Launch.Launch)
 		}
-		return nil
+		return a.Start, nil
 	}
-	return fmt.Errorf("%w: no start of VM %v is recorded", ErrHistory, vm)
+	return newest, fmt.Errorf("%w: no start of VM %v is recorded", ErrHistory, vm)
+}
+
+// checkGone asks the host now whether the guest can be here with no record of it: by a permit that a power cut left, or by a
+// configuration that somebody opened. Such a guest runs under the launch of its last guarded start, and that one would be called over.
+// A guest that is there is right only if ours: the guard started it last, and in the present boot.
+func (b *Broker) checkGone(ctx context.Context, vm record.UUID, ours bool) error {
+	host, ok := b.cfg.Executor.(Looker)
+	if !ok {
+		return fmt.Errorf("%w: this host cannot be asked how a guest stands", ErrStanding)
+	}
+	target, _ := b.enrolled(vm)
+	asked := b.cfg.Clock.Now()
+	deadline := asked.Add(RPCBudget)
+	s, err := host.Look(ctx, target, deadline)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrStanding, target.Name, err)
+	}
+	now := b.cfg.Clock.Now()
+	switch {
+	case now.After(deadline) || now.Before(asked):
+		err = errors.New("the answer came after its time, or the clock went back")
+	case s.HostBoot != b.cfg.HostBoot:
+		err = fmt.Errorf("the answer is of boot %v of a host, and the broker was started for boot %v", s.HostBoot, b.cfg.HostBoot)
+	case !s.NoPermit:
+		err = errors.New("a permit of the launch guard is there, with which anybody can start it")
+	case !s.Closed:
+		err = errors.New("its configuration is not closed, so anybody can start it")
+	case !ours && (!s.NoProcess || !s.NoContext):
+		err = errors.New("it is there, by a process or a vmm context, and no start of it is recorded in this boot: somebody went round the launch guard")
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrStanding, target.Name, err)
+	}
+	return nil
 }
 
 // endBy fills the part of s that says how the launch ended, and returns what the inventory has to be held against. A
 // recorded stop comes first. For a question that takes it a restart of the host comes next, also where a stop is recorded that proves
 // nothing: a grant came before its end was seen, or it was under another allowlist.
-func (b *Broker) endBy(v vmRecords, s *codec.RecordedStop) (looked func([]codec.GuestViews) error, err error) {
+func (b *Broker) endBy(ctx context.Context, v vmRecords, s *codec.RecordedStop) (looked func([]codec.GuestViews) error, err error) {
 	t := s.Question.Target
 	op, err := b.recordedEnd(v, t)
 	if err == nil {
@@ -153,5 +188,11 @@ func (b *Broker) endBy(v vmRecords, s *codec.RecordedStop) (looked func([]codec.
 	if s.Succession = end; v.exists {
 		s.Guard = v.binding()
 	}
-	return func(present []codec.GuestViews) error { return v.checkNewest(t.VM, present) }, nil
+	return func(present []codec.GuestViews) error {
+		newest, err := v.checkNewest(t.VM, present)
+		if err != nil {
+			return err
+		}
+		return b.checkGone(ctx, t.VM, newest.Kernel == Kernel{Host: end.Host, Boot: end.Now})
+	}, nil
 }

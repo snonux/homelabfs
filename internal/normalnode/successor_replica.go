@@ -1,8 +1,8 @@
 package normalnode
 
-// The node of a lost A behind a takeover (task ad5, T14; docs/spec/Takeover/21-a-node-that-comes-back.md). It is
-// admitted by the successor and neither its sequencer nor its partner. It keeps copies again, and has no right that the disk
-// with its old data could be asked about: no client, no request.
+// A node that starts behind a takeover (task ad5, T14 and T15; docs/spec/Takeover/21-a-node-that-comes-back.md): that of the lost A, or
+// one of the pair whose named launch is over. It is admitted by the successor, which does not name its launch. It keeps copies, and has no
+// right that the disk with its old data could be asked about: no client, no request.
 
 import (
 	"context"
@@ -16,11 +16,18 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 )
 
-// ErrKeepsCopies: this node came back behind a takeover, and only keeps copies under this authority.
-var ErrKeepsCopies = fmt.Errorf("normalnode: this node came back behind a takeover and only keeps copies: %w", fsapi.Unsupported)
+// ErrKeepsCopies: this launch came behind a takeover, and only keeps copies under this authority.
+var ErrKeepsCopies = fmt.Errorf("normalnode: this node was started again behind a takeover and only keeps copies: %w", fsapi.Unsupported)
 
-// FollowSuccessor installs the successor that etcd activated, if this node is neither its sequencer nor its partner, and says
-// whether an authority is installed. False without an error: etcd names the installed file, which is InstallAuthority's.
+// ErrServesByV1: the authority names this very launch. Only V1 gives it its roles, with the view that both nodes of the pair agreed on.
+var ErrServesByV1 = errors.New("normalnode: the activated authority names this launch, and only the end of its takeover lets it serve")
+
+// FollowSuccessor installs the successor that etcd activated, if it does not name this launch, and says whether an authority is
+// installed. False without an error: etcd names the installed file, which is InstallAuthority's.
+//
+// A launch of the sequencer's node or the partner's that came behind the named one has no right either: whoever has one is held to the
+// named launch, here and at each other node. It is about the successor from here on, so the next takeover can be commanded here and reads
+// this disk (part 21, "The cold start"). What the authority began with is on this disk since before the commit.
 //
 // The old authority is over, and what this disk has of it that the takeover did not take has no effect, whatever it is: nobody
 // was told of it (S4). So the data stays where it is, and nothing here reads it or gives it to anybody.
@@ -44,9 +51,9 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 	if err != nil || !c.Successor {
 		return false, err
 	}
-	a, self := c.Authority, n.repl.local.Node
-	if self == a.Sequencer.Node || self == a.OwnerPartner.Node {
-		return false, ErrSuccessorLaunch
+	a, self := c.Authority, n.repl.local
+	if self == a.Sequencer || self == a.OwnerPartner {
+		return false, ErrServesByV1
 	}
 	// From here on this node is about the successor, also while something holds it: a takeover of the successor asks this disk and may be
 	// commanded here, and a launch behind the promise of an attempt that ended is never installed under it.

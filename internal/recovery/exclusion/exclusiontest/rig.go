@@ -54,6 +54,7 @@ type Guest struct {
 	Running bool
 	Hangs   bool // it does not follow a stop
 	Unseen  bool // its supervisor did not see how it ended
+	Permit  bool // anybody can start it, by a permit that the launch guard left
 	Views   []record.UUID
 	stops   int
 }
@@ -331,6 +332,14 @@ func (h host) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observ
 	mine := g.Target.Launch == c.Launch
 	gone := mine && !g.Running
 	return fencebroker.Observation{Launch: c.Launch, Exited: gone, NoDomain: gone, NoReplacement: mine, Continuous: !g.Unseen, HostBoot: h.Kernel.Boot, Stopped: h.Clock.Now()}, nil
+}
+
+// Look implements fencebroker.Looker. A guest that runs is there, whoever started it.
+func (h host) Look(_ context.Context, t codec.EnrolledTarget, _ time.Time) (fencebroker.Standing, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	g := h.on(t.VM)
+	return fencebroker.Standing{HostBoot: h.Kernel.Boot, NoPermit: !g.Permit, Closed: true, NoProcess: !g.Running, NoContext: !g.Running}, nil
 }
 
 // Roles implements fencebroker.Collateral.

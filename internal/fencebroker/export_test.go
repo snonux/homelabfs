@@ -153,6 +153,21 @@ func (s *StoreRig) Machine(k Kernel) {
 // Says replaces the word of the kernel, and leaves the boot for which the broker was started.
 func (s *StoreRig) Says(k func() (Kernel, error)) { s.cfg.Kernel = k }
 
+// Runs says whether the guest is on the host, for a look at how it stands.
+func (s *StoreRig) Runs(vm byte, up bool) { s.r.exec.up[s.VM(vm)] = up }
+
+// Stands lets a look at a guest say something else, nil for the truth.
+func (s *StoreRig) Stands(f func(Standing) (Standing, error)) { s.r.exec.standing = f }
+
+// Looks counts the looks at how a guest stands.
+func (s *StoreRig) Looks() int { return s.r.exec.asked }
+
+// Mute lets the next broker process have a host that cannot be asked how a guest stands.
+func (s *StoreRig) Mute() { s.cfg.Executor = struct{ Executor }{s.r.exec} }
+
+// Slow lets each answer about a guest take d.
+func (s *StoreRig) Slow(d time.Duration) { s.r.exec.observeDelay = d }
+
 // PutStart appends a start as a guard would that asks nobody.
 func PutStart(s Store, vm record.UUID, l codec.NodeLaunch, k Kernel) error {
 	return appendAudit(s, AuditRecord{Event: EventStarted, VM: vm, Start: Start{Launch: l, Kernel: k}})

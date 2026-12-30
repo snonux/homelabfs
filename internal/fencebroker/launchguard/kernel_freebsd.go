@@ -36,3 +36,6 @@ func kenv(name string) (string, error) {
 	}
 	return unix.ByteSliceToString(value[:]), nil
 }
+
+// inMemory: a boot empties this file system.
+func inMemory(st *unix.Statfs_t) bool { return unix.ByteSliceToString(st.Fstypename[:]) == "tmpfs" }

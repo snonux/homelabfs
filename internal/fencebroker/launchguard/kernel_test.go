@@ -2,6 +2,9 @@ package launchguard
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
@@ -51,13 +54,15 @@ func TestNoStartWithoutItsBoot(t *testing.T) {
 
 func TestTheMachineAndItsBoot(t *testing.T) {
 	const firmware, system = "4C4C4544-0042-3510-8054-B9C04F564432", "0d5c7ea1-9c53-11ee-8c90-0242ac120002"
+	const drawn = "9b2f6c1e-3d57-4a08-b1c4-7e60d2a95f13"
 	id := []byte("0123456789abcdef")
-	k, err := kernelOf(firmware, system, id)
+	k, err := kernelOf(firmware, system, drawn, id)
 	if err != nil || string(k.Boot[:]) != string(id) {
 		t.Fatal(k, err)
 	}
-	for name, c := range map[string][2]string{"other firmware": {system, system}, "other system": {firmware, firmware}, "changed over": {system, firmware}} {
-		if o, err := kernelOf(c[0], c[1], id); err != nil || o.Host == k.Host || o.Boot != k.Boot {
+	for name, c := range map[string][3]string{"other firmware": {system, system, drawn}, "other system": {firmware, firmware, drawn},
+		"changed over": {system, firmware, drawn}, "another one drawn": {firmware, system, "8b2f6c1e-3d57-4a08-b1c4-7e60d2a95f13"}} {
+		if o, err := kernelOf(c[0], c[1], c[2], id); err != nil || o.Host == k.Host || o.Boot != k.Boot {
 			t.Errorf("%s: %+v %v", name, o, err)
 		}
 	}
@@ -74,8 +79,37 @@ func TestTheMachineAndItsBoot(t *testing.T) {
 		"a boot of zeros":   {firmware, system, make([]byte, 16)},
 		"half a boot":       {firmware, system, id[:8]},
 	} {
-		if k, err := kernelOf(c.firmware, c.system, c.boot); err == nil {
+		if k, err := kernelOf(c.firmware, c.system, drawn, c.boot); err == nil {
 			t.Errorf("%s: %+v", name, k)
 		}
+	}
+	for _, bad := range []string{"", "0", "00000000-0000-0000-0000-000000000000", firmware, strings.ToLower(firmware), system} {
+		if k, err := kernelOf(firmware, system, bad, id); err == nil {
+			t.Errorf("%q was drawn: %+v", bad, k)
+		}
+	}
+}
+
+// The drawn UUID comes from a file that only its owner can write, or there is none.
+func TestTheDrawnUUIDOfTheMachine(t *testing.T) {
+	dir := t.TempDir()
+	file, link, folder := filepath.Join(dir, "machine"), filepath.Join(dir, "link"), filepath.Join(dir, "folder")
+	must(t, os.WriteFile(file, []byte("9b2f6c1e-3d57-4a08-b1c4-7e60d2a95f13\n"), 0o444))
+	must(t, os.Symlink(file, link))
+	must(t, os.Mkdir(folder, 0o700))
+	if got, err := readMachine(file, os.Getuid()); err != nil || got != "9b2f6c1e-3d57-4a08-b1c4-7e60d2a95f13" {
+		t.Error(got, err)
+	}
+	if _, err := readMachine(file, os.Getuid()+1); err == nil {
+		t.Error("a file of somebody else is taken")
+	}
+	for _, path := range []string{link, folder, filepath.Join(dir, "none")} {
+		if got, err := readMachine(path, os.Getuid()); err == nil {
+			t.Errorf("%s: %q", path, got)
+		}
+	}
+	must(t, os.Chmod(file, 0o464))
+	if _, err := readMachine(file, os.Getuid()); err == nil {
+		t.Error("a file that others can write is taken")
 	}
 }

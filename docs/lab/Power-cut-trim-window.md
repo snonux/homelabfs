@@ -57,9 +57,8 @@ New, and to be looked at in the review:
   refuses a loopback address and a client that is itself. They are aliases without an entry in
   `rc.conf`, so the next boot has lost them, and a round adds them again. The script refuses if
   another interface has one of them. Nothing listens on a network.
-- **A dead daemon's admin socket is removed** by the tool before each start, as the
-  [operator has to](../spec/Administration.md#socket-and-authentication), and only if nothing
-  answers there.
+- **A dead daemon's admin socket is removed** by the tool before each start, and only if nothing answers there.
+  Since `ad5` [the daemon does it itself](../spec/Administration.md#socket-and-authentication).
 - **Half a frame** at the end of the daemon's journal is cut with `volume-repair-tail` and its
   plan. The snapshot `@rNN` was taken before and keeps what the cut left.
 

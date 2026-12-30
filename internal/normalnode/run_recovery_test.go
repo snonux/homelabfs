@@ -273,7 +273,7 @@ func (w *powerWorld) boot(role int) {
 	c := w.configs[role]
 	runs := *c.runs
 	c.runs, c.Carrier, w.power[role] = &runs, carrier, &power{Simulator: w.disks[role]}
-	c.Journals = NewSharedJournals(w.power[role], segment.OriginLimits{})
+	c.Journals = NewSharedJournals(w.power[role], c.Journals.(*SharedJournals).limits)
 	c.room, c.Budget = roomFor(&c), viewBudget(w.t) // both are RAM of a process
 	if role == roleA {
 		w.a = &watchedCarrier{SessionCarrier: carrier, self: n.launch}

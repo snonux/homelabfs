@@ -249,6 +249,8 @@ func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
 			reason := heldReason(shut.err)
 			f.held = &admin.NotInstalled{Reason: reason, Error: cutText(shut.err.Error()), Needs: needsOf(reason, h.Floor, role, shut.err)}
 		}
+	} else if h != nil {
+		f.held = heldMost(h, passes)
 	}
 	if s := f.stopped; s != nil && passes(s.Reason) {
 		if f.stopped = nil; shut.err != nil {
@@ -287,6 +289,25 @@ func heldOnly(h *admin.NotInstalled, passes func(reason string) bool, met *bool)
 		}
 	}
 	return true
+}
+
+// heldMost is h with the first reason that does not pass in front, as a block tells one reason only. A step of a takeover that is over
+// has "only a successor helps", and what stands beside it can be a wait of moments.
+func heldMost(h *admin.NotInstalled, passes func(reason string) bool) *admin.NotInstalled {
+	counts := func(reason string) bool {
+		return !passes(reason) && reason != HeldStartupFloor && reason != HeldAsked && reason != HeldInstalling
+	}
+	if counts(h.Reason) {
+		return h
+	}
+	for _, a := range h.Also {
+		if counts(a.Reason) {
+			most := *h // Also stays whole: a loss record in it is a block of its own
+			most.Reason, most.Error, most.Needs = a.Reason, a.Error, a.Needs
+			return &most
+		}
+	}
+	return h
 }
 
 func alsoReasons(h *admin.NotInstalled) (out []string) {

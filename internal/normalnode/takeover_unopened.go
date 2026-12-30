@@ -19,6 +19,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -80,7 +81,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 		d.streams = append(d.streams, planStream{stream: l.Stream, src: l.Source, err: late(l.Err), unread: l.Left, stands: true})
 	}
 	if cerr == nil {
-		d.streams = append(d.streams, withoutCopy(a, seen)...)
+		d.streams = append(d.streams, withoutCopy(a, c.self.Node, seen)...)
 	}
 	d.readAll(ctx, hash)
 	c.compareWords(ctx, a, d)
@@ -129,14 +130,23 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 	return out, nil
 }
 
-// withoutCopy is a line for each node of a of which no stream was seen.
-func withoutCopy(a record.NormalAuthority, seen map[record.UUID]bool) (out []planStream) {
+// withoutCopy is a line for each node of a of which self should have a stream and none was seen.
+func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUID]bool) (out []planStream) {
+	if onlyCopiesUnder(a, self) {
+		return nil // no word to a client rests on a copy here, and the next pair always has the node that serves them
+	}
 	for _, node := range a.Admitted {
-		if !seen[node] {
+		if !seen[node] && !onlyCopiesUnder(a, node) {
 			out = append(out, planStream{stream: record.OriginStream{Origin: node}, err: errors.New("no copy of a stream of this node is here")})
 		}
 	}
 	return out
+}
+
+// onlyCopiesUnder says that no launch of node has a right under a, so no journal of its own has a change. It is the node that the takeover
+// before a gave up: that one is admitted, and neither the sequencer nor its partner (FollowSuccessor).
+func onlyCopiesUnder(a record.NormalAuthority, node record.UUID) bool {
+	return !takeover.First(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node
 }
 
 // word notes what an own receiver checkpoint confirms, of each stream the highest frame, and each different one of

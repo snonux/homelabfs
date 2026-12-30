@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -124,10 +125,10 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	if !slices.Contains(r.lifetimes, self) {
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
 	}
-	if n.repl.onlyCopies(hash) {
-		// This node came back behind the takeover that made this authority. Under it no launch of this node had a right or a client, and
-		// what the ones before had ended with the authority before. So S3 has to know only of those that came back: each has a join record
-		// here from before its first frame, and is stopped like any other.
+	if n.repl.onlyCopies(hash) || n.takeover.fence != nil && !takeover.First(a) {
+		// A takeover made this authority. What the launches before it had ended with the authority before, and S3 could not show the end
+		// of one that a cold start replaced. So it has to know only of those behind it: each has a join record here from before its first
+		// frame, also the one that the authority names, and is stopped like any other.
 		if r.lifetimes, err = n.takeover.fence.launchesOf(ctx, hash, self); err != nil {
 			return nil, err
 		}
@@ -137,7 +138,8 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	// it could do, nor it without a right. So it says that its RAM is lost only if it accepted one: beside the word that A had
 	// no clients that is a contradiction (survey.LostSequencer).
 	partner := self == a.OwnerPartner
-	r.lostRAM = !partner && (!served || len(r.lifetimes) > 1)
+	hadRights := self.Node == a.Sequencer.Node && self != a.Sequencer || self.Node == a.OwnerPartner.Node && !partner // in a launch before
+	r.lostRAM = !partner && (!served || hadRights || len(r.lifetimes) > 1)
 	r.copies = func(ctx context.Context) (ingester, error) {
 		if _, still := c.still(); still { // also at a node that served, if no round of its catch-up has them open: none begins any more
 			return r.openCopies(ctx)

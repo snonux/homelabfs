@@ -83,14 +83,14 @@ func run(t *testing.T, c Config, cmd *exec.Cmd) *process {
 	return p
 }
 
-// kill9 is a crash. A person removes the socket that it leaves (docs/spec/Administration.md).
+// kill9 is a crash. The next start removes the socket that it leaves (docs/spec/Administration.md).
 func (p *process) kill9(t *testing.T, c Config) {
 	t.Helper()
 	if err := p.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = p.cmd.Wait()
-	if err := os.Remove(filepath.Join(c.ControlDir, serveAdminSocket)); err != nil {
+	if _, err := os.Lstat(filepath.Join(c.ControlDir, serveAdminSocket)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -236,23 +236,23 @@ func TestASecondTryBeginsFromWhatTheFirstOneKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now, highest, _, err := a.runInput(t.Context(), limits, w.authority, e, base)
+	now, highest, _, err := a.runInput(t.Context(), limits, w.authority, e, base, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again, err := origintxn.TakeoverOf(now); err != nil || reflect.DeepEqual(again, kept) {
 		t.Fatalf("what is read now is the same set, so this shows nothing: %v", err)
 	}
-	in, serials, taken, err := a.takenOver(t.Context(), w.authority, e, base)
+	in, _, serials, taken, err := a.takenOver(t.Context(), w.authority, e, base)
 	if err != nil || !taken || !reflect.DeepEqual(serials, highest) || len(in.Equivalents) == len(now.Equivalents) {
 		t.Fatalf("%v %v: serials %v, read from the disks %v", taken, err, serials, highest)
 	}
-	if _, _, _, err := a.takenOver(t.Context(), w.authority, e, record.Hash{1}); !errors.Is(err, fsapi.Stale) {
+	if _, _, _, _, err := a.takenOver(t.Context(), w.authority, e, record.Hash{1}); !errors.Is(err, fsapi.Stale) {
 		t.Errorf("over another first baseline: %v", err)
 	}
 	less := e
 	less.Predecessors = nil
-	if _, _, _, err := a.takenOver(t.Context(), w.authority, less, base); !errors.Is(err, fsapi.Stale) {
+	if _, _, _, _, err := a.takenOver(t.Context(), w.authority, less, base); !errors.Is(err, fsapi.Stale) {
 		t.Errorf("for another list of authorities: %v", err)
 	}
 

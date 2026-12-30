@@ -173,6 +173,9 @@ type fakeExecutor struct {
 	inventoryErr            error
 	onLook                  func() // called at each look, with the lock held
 	present                 []codec.GuestViews
+	up                      map[record.UUID]bool // for Look only: what runs on the host
+	standing                func(Standing) (Standing, error)
+	asked                   int // calls of Look
 }
 
 // Present says that the first VM has the views of its request in its old launch, or what
@@ -199,7 +202,7 @@ func presentAt(allow codec.Allowlist, l codec.NodeLaunch, views ...record.UUID) 
 }
 
 func newExecutor(t testing.TB, clock *fakeClock, store Reader) *fakeExecutor {
-	return &fakeExecutor{t: t, clock: clock, store: store, vms: map[record.UUID]*vmState{}, hostBoot: hostBoot, inventory: collateral()}
+	return &fakeExecutor{t: t, clock: clock, store: store, vms: map[record.UUID]*vmState{}, up: map[record.UUID]bool{}, hostBoot: hostBoot, inventory: collateral()}
 }
 
 func (f *fakeExecutor) vm(id record.UUID) *vmState {
@@ -262,6 +265,19 @@ func (f *fakeExecutor) Observe(_ context.Context, c Call) (Observation, error) {
 		Launch: launch, Exited: !v.running, NoDomain: !v.running, NoReplacement: true,
 		Continuous: !f.notContinuous, HostBoot: f.hostBoot, Stopped: f.clock.Now(),
 	}, nil
+}
+
+// Look says that nothing opens a guest, unless the test says so, and shows one that a test started past or by the guard.
+func (f *fakeExecutor) Look(_ context.Context, t codec.EnrolledTarget, _ time.Time) (Standing, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	f.clock.Advance(f.observeDelay)
+	s := Standing{HostBoot: f.hostBoot, NoPermit: true, Closed: true, NoProcess: !f.up[t.VM], NoContext: !f.up[t.VM]}
+	if f.standing != nil {
+		return f.standing(s)
+	}
+	return s, nil
 }
 
 func (f *fakeExecutor) Roles(_ context.Context, _ codec.Allowlist, _ codec.EnrolledTarget, _ codec.Request) (Found, error) {

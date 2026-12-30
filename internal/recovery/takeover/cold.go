@@ -16,7 +16,7 @@ import (
 const BlockNotCold = "NOT_A_COLD_START"
 
 // NeedsCold is the way on for a B that was started again.
-const NeedsCold = "a person: that B has lost its RAM. If the guests of all earlier launches were stopped by the fence broker, or their host started again since, give the command with --cold: it wants the broker's proof of each such end. Else have the broker stop the guest first, and start it again under its grant"
+const NeedsCold = "a person: that B has lost its RAM. If the guests of all earlier launches were stopped by the fence broker, or their host started again since, give the command with --cold: it wants the broker's proof of each such end. Else have the broker stop the guest first, and start it again under its grant: that helps only if the launch that the old daemon ran in is still the present one of the guest, as the broker records no other"
 
 // trigger is what the attempt is for everybody who hears of it. Etcd, both logs, each request and the manifest have it.
 func (c Command) trigger() transition.Trigger {

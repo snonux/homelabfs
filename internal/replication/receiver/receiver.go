@@ -83,6 +83,9 @@ type Config struct {
 	// CheckpointLoan lets checkpoints use a part of the whole own stream when
 	// the budget of an instance is used up (budget.go). Off by default.
 	CheckpointLoan bool
+	// Opens has a flush open Own if this launch wrote nothing there, though no copy has a checkpoint to write. A node that has no copy
+	// of anything yet has a frame then that a takeover can name (C2).
+	Opens bool
 	// Permitted is asked before each frame that r appends to Own, and before a resync install
 	// changes the copies; nil means always. It must not call r.
 	Permitted func() bool

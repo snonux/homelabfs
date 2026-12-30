@@ -95,6 +95,7 @@ type planDisk struct {
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
 	selected      uint64 // the highest of which a certificate is known here
+	began         uint64 // the last one of the authorities before this one, as far as this node has what this one began with
 	transaction   string // the first frame of one, or empty
 	dependencies  []transition.Dependency
 	work          int64                // the same of all that a report of this disk reads
@@ -119,6 +120,11 @@ type planCheckpoint struct {
 func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 	if n.repl != nil {
 		d.self = n.repl.local.Node
+	}
+	if n.repl != nil {
+		if k := n.repl.roles.succeeds(hash); k != nil && k.view != nil {
+			d.began, _ = k.view.Through()
+		}
 	}
 	if n.client != nil {
 		if cut := n.client.newest(hash); cut != nil {
@@ -311,7 +317,7 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority, che
 		}
 		out = append(out, planStream{stream: s, src: src, err: errors.Join(err, doubt)})
 	}
-	out = append(out, withoutCopy(a, seen)...)
+	out = append(out, withoutCopy(a, c.self.Node, seen)...)
 	if !c.isRoundOf(r, a) {
 		return nil, errOtherRound
 	}

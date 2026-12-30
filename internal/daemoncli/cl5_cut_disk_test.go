@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -359,8 +361,8 @@ func (s *catchUpCluster) cl5CutEnd(m int, stream record.OriginStream) *segment.O
 //  5. the daemons start again and deliver what was reported as written (of the journal of 64 MiB
 //     the first frames only).
 //
-// A daemon that lost its power leaves its admin socket, and its next start is refused until a person removes that
-// (docs/spec/Administration.md). So the look tries that start first: it must not cost the disk its word.
+// A daemon that lost its power leaves its admin socket. The next start removes it, but is refused while the lock of the journals does not
+// show that the daemon is dead (docs/spec/Administration.md). The look tries such a start first: it must not cost the disk its word.
 func cl5Look(t *testing.T, dir string, marks []cl5Mark, peek bool) {
 	t.Helper()
 	t.Setenv("TMPDIR", filepath.Join(dir, "t"))
@@ -404,8 +406,8 @@ func cl5Look(t *testing.T, dir string, marks []cl5Mark, peek bool) {
 	t.Logf("LOOK last mark %q, cut ends %s, refused %q", last, cl5Ends(cut), refused)
 }
 
-// cl5StaleSockets starts each daemon that left its admin socket, which is refused, and removes the socket as the
-// operator does. It reports whether there was one.
+// cl5StaleSockets starts each daemon that left its admin socket while its journals are locked, as beside a daemon that lives. That is refused,
+// and the socket stays for the next start, which removes it by itself. It reports whether there was one.
 func (s *catchUpCluster) cl5StaleSockets() (found bool) {
 	s.t.Helper()
 	for m, c := range s.configs {
@@ -416,10 +418,13 @@ func (s *catchUpCluster) cl5StaleSockets() (found bool) {
 		found = true
 		loaded, err := loadConfig(s.t.Context(), configName(c))
 		cl5Must(s.t, err)
+		lock, err := lockJournalDir(filepath.Join(c.ControlDir, "normal-journal"), unix.LOCK_SH)
+		cl5Must(s.t, err)
 		if _, err := startReplicationServe(s.t.Context(), loaded, slog.New(slog.DiscardHandler), cl5CutOptions()); err == nil || !strings.Contains(err.Error(), "existing admin socket path preserved") {
-			s.t.Fatalf("daemon %d: a start over the socket of a daemon that lost its power: %v", m, err)
+			s.t.Fatalf("daemon %d: a start over the socket of a daemon that may live: %v", m, err)
 		}
-		cl5Must(s.t, os.Remove(socket))
+		_, err = os.Lstat(socket)
+		cl5Must(s.t, err, lock.Close())
 	}
 	return found
 }
