@@ -20,6 +20,27 @@ import (
 
 var startImages = []record.MixedImage{{Volume: volume, SHA256: record.Hash{1}}, {Volume: second, SHA256: record.Hash{2}}}
 
+// storedStart is c as it comes back from a disk: the frame, and beside it the table of operations.
+// It shares nothing with c.
+func storedStart(t *testing.T, c record.MixedClosureCheckpoint) record.MixedClosureCheckpoint {
+	t.Helper()
+	raw, err := record.EncodeMixedClosureCheckpoint(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := record.EncodeMixedOperations(c.Mixed.Identities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err = record.DecodeMixedClosureCheckpoint(raw); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = record.WithMixedOperations(c, table); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 // startable makes the checkpoint of an end one that a recovery can start at, and proves it
 // over in, which may begin at a start itself.
 func (w *crashWorld) startable(e linkEnd, in origintxn.RecoverInput, r *origintxn.Recovered) (*origintxn.Start, error) {
@@ -33,13 +54,7 @@ func (w *crashWorld) startable(e linkEnd, in origintxn.RecoverInput, r *origintx
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	raw, err := record.EncodeMixedClosureCheckpoint(c)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	if c, err = record.DecodeMixedClosureCheckpoint(raw); err != nil {
-		w.t.Fatal(err)
-	}
+	c = storedStart(w.t, c)
 	in.Checkpoint = &c
 	if _, err := origintxn.Recover(in); err != nil {
 		w.t.Fatalf("the proof of a start at authority %d: %v", e.at, err)
@@ -261,14 +276,7 @@ func TestRefusedStarts(t *testing.T) {
 			t.Error("a history behind a start has facts of a checkpoint without one")
 		}
 		changed := func(edit func(*record.MixedClosureCheckpoint)) *origintxn.Start {
-			raw, err := record.EncodeMixedClosureCheckpoint(start.Checkpoint)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c, err := record.DecodeMixedClosureCheckpoint(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			c := storedStart(t, start.Checkpoint)
 			edit(&c)
 			d, err := record.MixedClosureCheckpointDigest(c)
 			if err != nil {

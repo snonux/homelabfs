@@ -125,8 +125,8 @@ readings may differ by 2 s. The same `lstart` to the second counts as the same s
 moves the other one. The lines of `minutes.jsonl` carry `daemon_started` as `ps` printed it at the first look of the
 lifetime, so a step makes no new daemon there either.
 
-**A watcher that ends says why and acts** (W1, W8). It tries at up to 12 looks, 10 s apart: no daemon alive, or the
-dead-man has fired: nothing to do, and said. The PID is proven: `nfs7-serve.sh fail`, with 60 s for it. If the tool
+**A watcher that ends says why and acts** (W1, W8). It tries at up to 12 looks, 10 s apart: no daemon alive, the
+dead-man has fired, or a refuse-all server stands in the daemon's place: nothing to do, and said. The PID is proven: `nfs7-serve.sh fail`, with 60 s for it. If the tool
 cannot (the volume's lock is held by a call that hangs or died), **the second way**: the watcher sends SIGUSR1
 itself, to that one PID, proved right before (below), and only to a run lifetime whose ready line has
 `fail_for_good` (without it the signal would end the process). It takes no lock and touches nothing else. If the PID

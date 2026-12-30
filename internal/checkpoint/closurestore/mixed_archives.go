@@ -11,6 +11,7 @@ import (
 // ReadMixedCheckpoint loads a staged artifact under its exact file
 // reference and the caller's independent checkpoint digest D. Neither
 // its presence nor D proves publication or authorizes using the image.
+// A start comes without its table of operations (record.WithMixedOperations).
 func (s *Store) ReadMixedCheckpoint(ctx context.Context, ref record.ArtifactRef, digest record.Hash) (*record.MixedClosureCheckpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
