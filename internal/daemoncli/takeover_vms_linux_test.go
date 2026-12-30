@@ -444,11 +444,10 @@ func (x *takeoverVMs) brokerStops(m int) {
 	x.t.Logf("the broker recorded that %s has ended", x.names[m])
 }
 
-// relaunches starts the daemon of VM m, which lost its power and runs again, with a client.
+// relaunches starts the daemon of VM m, which lost its power and runs again, with a client. The daemon clears the socket that the dead one left.
 func (x *takeoverVMs) relaunches(m int) {
 	x.t.Helper()
-	x.flags = ""                                   // the first launch alone forms
-	x.on(m, nil, "rm -f "+x.dir+"/control/*.sock") // of the daemon that lost its power, as after any such end
+	x.flags = "" // the first launch alone forms
 	x.again[m] = true
 	x.on(m, nil, "mkdir -m 700 "+x.client(m))
 	x.launches(m, true)

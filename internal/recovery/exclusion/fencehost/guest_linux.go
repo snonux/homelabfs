@@ -239,6 +239,25 @@ func (x executor) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Ob
 	return o, err
 }
 
+// Look implements fencebroker.Looker. Only this host starts the VMs, and it does so with the guest locked: there is no permit and no way
+// round it, and a start that is under way is an error here.
+func (x executor) Look(_ context.Context, t codec.EnrolledTarget, _ time.Time) (fencebroker.Standing, error) {
+	g, err := x.guest(func(g *guest) bool { return g.id == t.VM })
+	if err != nil {
+		return fencebroker.Standing{}, err
+	}
+	if !g.mu.TryLock() {
+		return fencebroker.Standing{}, errors.New("fencehost: the VM is being started")
+	}
+	defer g.mu.Unlock()
+	running, err := g.processes()
+	if err != nil {
+		return fencebroker.Standing{}, err
+	}
+	off := len(running) == 0
+	return fencebroker.Standing{HostBoot: x.kernel.Load().Boot, NoPermit: true, Closed: true, NoProcess: off, NoContext: off}, nil
+}
+
 // tell gives QEMU a command and waits until it took it.
 func tell(ctx context.Context, socket string, limit time.Duration, command string) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
