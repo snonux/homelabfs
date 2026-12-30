@@ -1,7 +1,7 @@
 package participant
 
 // What C3 sends to the fence broker, in the log of the asks (T10, task ad5;
-// docs/spec/Takeover/18-building-the-controller.md, "T10, C3"). It is stored before it is sent, and what the broker signed is
+// docs/spec/Takeover/11-broker-process.md, "C3 at the node"). It is stored before it is sent, and what the broker signed is
 // stored with it before anything relies on it. Whether a proof is good is for internal/recovery/exclusion, which is the
 // only caller: here it is only kept to the exchange that it belongs to.
 

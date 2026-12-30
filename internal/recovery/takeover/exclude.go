@@ -1,6 +1,6 @@
 package takeover
 
-// C3 as the controller sees it (task ad5, T10; docs/spec/Takeover/18-building-the-controller.md, "T10, C3"): which launches
+// C3 as the controller sees it (task ad5, T10; docs/spec/Takeover/11-broker-process.md, "C3 at the node"): which launches
 // their own answers did not close, and who is asked to exclude them.
 
 import (

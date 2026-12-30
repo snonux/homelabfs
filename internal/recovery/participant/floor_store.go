@@ -1,7 +1,7 @@
 package participant
 
 // The floor of each guest: the one last thing that a node accepted from the fence broker about it (T10, task ad5;
-// docs/spec/Takeover/18-building-the-controller.md, "T10, C3"). It outlives every attempt. A store of the broker that was
+// docs/spec/Takeover/11-broker-process.md, "C3 at the node"). It outlives every attempt. A store of the broker that was
 // put back together with its copy is noticed by nothing else.
 
 import (
