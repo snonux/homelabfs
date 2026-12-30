@@ -293,16 +293,15 @@ func TestEtcdGateReservationMeanwhile(t *testing.T) {
 	l.kept()
 }
 
-// Etcd comes back from a copy of its data that is older than what the nodes saw. No gate opens, however long it runs.
-func TestEtcdGateOldCopy(t *testing.T) {
-	t.Parallel()
-	l := newGateLab(t).open()
+// oldCopy has etcd come back from a copy of its data that is older than what every node saw.
+func (l *gateLab) oldCopy() {
+	l.t.Helper()
 	dir := l.e.configs[0].Dir
 	l.e.stop(0)
 	l.all(etcdgate.Closed)
-	old := t.TempDir()
+	old := l.t.TempDir()
 	if err := os.CopyFS(old, os.DirFS(dir)); err != nil {
-		t.Fatal(err)
+		l.t.Fatal(err)
 	}
 	l.e.start(0)
 	l.all(etcdgate.Open) // each has a withdrawal in etcd now
@@ -310,6 +309,13 @@ func TestEtcdGateOldCopy(t *testing.T) {
 	l.all(etcdgate.Closed)
 	l.e.configs[0].Dir = old
 	l.e.start(0)
+}
+
+// Etcd comes back from a copy of its data that is older than what the nodes saw. No gate opens, however long it runs.
+func TestEtcdGateOldCopy(t *testing.T) {
+	t.Parallel()
+	l := newGateLab(t).open()
+	l.oldCopy()
 	l.silent(time.Second, 1, 2)
 	for m := range l.serves {
 		l.await("why daemon "+itoa(m)+" stays closed", func() bool {
@@ -399,19 +405,7 @@ func TestEtcdGateAcceptsARestoredEtcd(t *testing.T) {
 	if _, names := l.accepts(1, l.shows(1).Etcd, 1); !slices.Equal(names, []string{etcdgate.NotWaiting}) {
 		t.Fatalf("an open gate: %v", names)
 	}
-	dir := l.e.configs[0].Dir
-	l.e.stop(0)
-	l.all(etcdgate.Closed)
-	old := t.TempDir()
-	if err := os.CopyFS(old, os.DirFS(dir)); err != nil {
-		t.Fatal(err)
-	}
-	l.e.start(0)
-	l.all(etcdgate.Open) // each has a withdrawal in etcd now
-	l.e.stop(0)
-	l.all(etcdgate.Closed)
-	l.e.configs[0].Dir = old
-	l.e.start(0)
+	l.oldCopy()
 	for m := range l.serves {
 		l.await("why daemon "+itoa(m)+" stays closed", func() bool { return strings.Contains(l.gate(m).Waits, "etcd-accept") })
 	}
