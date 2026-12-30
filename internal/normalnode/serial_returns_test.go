@@ -58,7 +58,10 @@ func secondReturn(t *testing.T, cut bool) (*openSeal, recovery.Scan) {
 // admitted is the end of admitSuccessor: this world has no endpoint to pin.
 func (o *openSeal) admitted() {
 	o.latched()
-	o.c.nodes[roleA].r.excluded.Store(nil)
+	r := o.c.nodes[roleA].r
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unlatchLocked(o.ticket.prior, o.x.old.Node)
 }
 
 func frameOf(t *testing.T, raw []byte) recovery.Frame {

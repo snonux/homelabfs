@@ -21,7 +21,9 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -41,7 +43,9 @@ func checkLabRestart(c Config) error {
 
 // continueJournal makes this start go on in the journal that the starts before it wrote
 // (Takeover part 2, G-04). A knows C's data as one stream. The restart pass finishes that
-// before the node's origin opens the journal, on its first READY session with A.
+// before the node's origin opens the journal, on its first READY session with A. Each start
+// that came back has left its report there. One without a report may have reached A, or not,
+// and A takes none after it.
 func (s *replicationServe) continueJournal(ctx context.Context, a record.NormalAuthority, node fsapi.UUID) error {
 	streams, err := normalnode.EarlierStreams(ctx, s.journal, a, node, s.roles.Journal)
 	if err != nil || len(streams) == 0 { // without one the restart pass finds nothing to bring back
@@ -49,6 +53,14 @@ func (s *replicationServe) continueJournal(ctx context.Context, a record.NormalA
 	}
 	if len(streams) != 1 {
 		return fmt.Errorf("this node has %d journals, and only one can go on", len(streams))
+	}
+	files := &restartBudget{Backend: s.journal, entries: 4096, bytes: 64 << 20, listed: make(map[string]*restartEntry)}
+	scan, err := recovery.ScanStream(ctx, files, streams[0], segment.OriginLimits{})
+	if err != nil {
+		return err
+	}
+	if back := len(recovery.Returned(scan.Frames)); back != s.lab.launches-1 {
+		return fmt.Errorf("this node started %d times after its first start and came back %d times, and node A takes no start after one that did not come back", s.lab.launches-1, back)
 	}
 	s.unused, s.roles.Journal = s.roles.Journal, streams[0].Journal
 	return nil
