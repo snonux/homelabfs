@@ -178,8 +178,8 @@ before a fence agrees with itself and has locks of its own.
    `vm start`, `vm list` says `Stopped` until the boot loader runs, so a start that a
    killed guard left shows only as a process. A `doas` or `ssh` command line with
    the guest's name refuses as well: type a launch in a root shell.
-4. `filestore.Read`, then `PermitLaunch`. Only its nil permits. The VM UUID
-   comes from the allowlist, so nobody can mistype it.
+4. `filestore.Read`, then `RecordStart`: `PermitLaunch`, and the [record of the start](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built)
+   with the boot of the host. Only its nil permits. The VM UUID comes from the allowlist, so nobody can mistype it.
 5. Make the permit file, `vm start NAME`, and wait until `inspect` reports the PID
    of a bhyve.
 6. Remove the permit file, then let go of both locks.
@@ -304,10 +304,10 @@ runbook forbids it, and `observe` still sees such a guest's process.
 - Beside a broker nothing starts. So the broker process must not run for good;
   the default for its slice is one operation per run.
 - An old clone mounted at the installed paths is believed.
-- One grant can start its launch again after it has ended. The helper's
+- One grant can start its launch again after it has ended, in the same boot of the host. The helper's
   supervision is tied to the process and refuses the second one, so there is no
   attestation, but nothing enforces "one identity, one process" here.
-- The UUIDs of a launch are only printed. Nothing records them or tells the
+- The UUIDs of a launch are recorded and printed. Nothing here tells them to the
   daemon in the guest. So a stop closes no daemon launch yet: that needs a
   [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
   does not exist.
@@ -504,7 +504,7 @@ asks `FirstCheck`, the same function as `Current` (L1).
 launch is another thing with an incarnation of its own. Without a join record of the two, which
 does not exist yet, **the answer says nothing about any daemon launch**.
 
-**Bytes.** Kind 4, version 1.0, form 0 of the
+**Bytes.** Kind 4, version 1.0, form 0 ([form 1](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built): also by a restart of the host) of the
 [envelope](Takeover/09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18), then
 `key_id || signature` as for an attestation, by the same key, over
 `HFS native-vm-stop-v1 recorded stop`, NUL and the body. The payload is
@@ -590,7 +590,7 @@ the broker ends that. Who does:
 | a stop still open, no plan, a wrong or old inventory | the operator puts it right, and the attempt asks again |
 | the views differ although the inventory is right | the operator starts an attempt whose inventory names the views of the stop. A view that lives on elsewhere needs its own close |
 | L's stop ended UNKNOWN and L is down | the operator lets the attempt ask for a new stop; the supervisor may still show the exit |
-| a grant before the end was seen; a new allowlist | the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only the simulator has today |
+| a grant before the end was seen; a new allowlist | the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), off as all of this |
 | an incident after the end, other than an interrupted write; the floor is not in the records | nobody by a proof: that route wants a continuous guard too. The owner gives the volume up, and the lab starts with a new store, key and guests |
 
 The broker refuses a grant while the stop of the launch before is UNKNOWN, unless a person

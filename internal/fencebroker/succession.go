@@ -9,8 +9,8 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// The route host-boot-succession (docs/spec/Fence-store.md, "A restart of the host"): no guest lives on when its host
-// starts again. So a launch that the guard started in one boot of this machine is over in every other boot of it.
+// The route host-boot-succession (docs/spec/Takeover/04-rc14-rc15-rc04-accept-loss.md, "The host boot route as built"): no guest lives on
+// when its host starts again. So a launch that the guard started in one boot of this machine is over in every other boot of it.
 
 // RecordStart says yes to the start of launch l of vm as PermitLaunch does, and records it with the machine and its
 // boot. Only nil permits the start, and it means that the record is durable. If the guest then does not start, the record says

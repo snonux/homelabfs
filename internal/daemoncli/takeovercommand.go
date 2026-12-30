@@ -46,9 +46,10 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
              has must be named.
 --node-gone  a node of which you know that no controller runs there any more.
 --cold       B was started again too, as all nodes were down. Give it on B's node or C's, once both
-             run. The fence broker has to have a record of the stop of each earlier guest launch,
-             made before that guest started again. For one without it the attempt waits, with the
-             volume closed. If only the daemon was started again, have the broker stop the guest first.
+             run. The fence broker has to prove the end of each earlier guest launch: by the record of
+             a stop, made before that guest started again, or by a restart of the host since. For one
+             without it the attempt waits, with the volume closed. If only the daemon was started
+             again, have the broker stop the guest first.
 ` + olderBuildHelp
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
@@ -76,9 +77,10 @@ const takeoverWarns = `  - Nothing takes back what the attempt stops: from its s
 // coldWarning is takeoverWarning for --cold, where no launch of B has a RAM to lose.
 const coldWarning = `takeover-start --cold: before it begins, know this:
   - Do not stop or restart the daemons of B and of C before the takeover is finished. A guest of them
-    that ends needs a recorded stop of the fence broker too, and then a new command with --supersede.
-  - The attempt needs the record of the stop of each earlier guest launch. If the host lost its power,
-    or a guest ended by itself, the broker has none, and nothing makes one later: it waits for good.
+    that ends needs a proof of the fence broker too, and then a new command with --supersede.
+  - The attempt needs the proof of the end of each earlier guest launch. The broker has it if it stopped
+    the guest itself, or if the host started again since and the launch guard started that guest. If a
+    guest ended by itself, only a restart of the host brings one, and that ends every guest on it.
 ` + takeoverWarns
 
 var errTakeoverRefused = errors.New("the command is refused, and nothing was written")
@@ -92,7 +94,7 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	f.Func("supersede", "an attempt to give up; may be repeated", intoList(&r.Supersede))
 	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
 	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
-	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker recorded each stop")
+	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker can prove each end")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

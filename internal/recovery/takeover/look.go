@@ -27,7 +27,7 @@ type Command struct {
 	NodesGone []record.UUID
 	// OnB: the operator wants the controller at the node of B, though C is the better place.
 	OnB bool
-	// Cold: B is over too, and the operator says that the fence broker recorded the end of every launch before the present ones.
+	// Cold: B is over too, and the operator says that the fence broker can prove the end of every launch before the present ones.
 	Cold bool
 }
 

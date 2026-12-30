@@ -467,8 +467,8 @@ build from before that rule granted M, and somebody asked about L again.
 
 **There is no way to a proof about L any more**: no new request and no recorded stop brings one. The grant of M
 stands. A takeover that needs L's end waits. What is left is a restart of f3 and `COLD` with
-[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only
-the simulator has today; until then the owner decides about the volume.
+[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which is
+built and off; at f3 the owner decides about the volume.
 
 **Do not** stop M to ask about L once more. That brings a signed proof too, but it is refused in the same
 way, because M may have run before. If M itself has to be closed, ask for a stop of M: that

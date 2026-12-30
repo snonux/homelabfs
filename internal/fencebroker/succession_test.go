@@ -271,6 +271,27 @@ func TestARecordedStopComesFirst(t *testing.T) {
 	}
 }
 
+// The end of a launch was seen only after another one had been granted, so its recorded stop proves nothing. Then a restart of the host is the
+// way out, and only for a question that takes it.
+func TestARestartIsTheWayOutOfALateProof(t *testing.T) {
+	t.Parallel()
+	r := newRebooter(t)
+	old, later := r.Old(0), r.Fresh(1)
+	r.starts(old)
+	r.Host(true, 0)
+	if res, err := r.b.Submit(t.Context(), r.RequestOn(0, old, 1)); err != nil || res.Outcome != fencebroker.Unknown {
+		t.Fatal(res, err)
+	}
+	r.put(r.b.GiveUpProof(t.Context(), r.VM(0), old, "a person"))
+	r.grant(later)
+	r.starts(later)
+	r.stop(old, 2)
+	r.denies("in the same boot", old, later, fencebroker.ErrHistory, "a later launch")
+	r.boots(machine(1, 2))
+	r.refused("not asked for", old, fencebroker.ErrHistory)
+	r.proves("behind the restart", old, later, machine(1, 1), machine(1, 2))
+}
+
 // The floor of a guest without a tombstone is the history alone, and it holds: a store from before it says nothing any more.
 func TestAStoreFromBeforeTheAnswerIsRefused(t *testing.T) {
 	t.Parallel()

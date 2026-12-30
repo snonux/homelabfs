@@ -206,7 +206,7 @@ A restart of A is no special case. It is the same takeover, only the disk is the
 | B, while A runs on | `PARTNER`, 23 steps. A goes on serving C | none: A itself revokes the old B |
 | A's daemon alone, its guest runs on | `SEQUENCER`. A is not A' again; it may become B' | **needed.** The new daemon's word is no proof, and `lifetime-exclusion` needs a revocation by the sequencer; the promises of B and C may serve as that revocation; until T2 has settled it, the stop is needed |
 | A's guest | the same | the guard's record that the old launch ended (`guard-recorded-stop`) will do; no further stop. It exists only for a stop that the broker itself saw (F9); else wait, or `COLD` |
-| All three guests, or f3 | `COLD`, 26 steps, [built](../spec/Takeover/21-a-node-that-comes-back.md#the-cold-start). Pair: B's node and C's | a recorded stop of each old guest launch. `host-boot-succession` is not built |
+| All three guests, or f3 | `COLD`, 26 steps, [built](../spec/Takeover/21-a-node-that-comes-back.md#the-cold-start). Pair: B's node and C's | a recorded stop of each old guest launch, or a restart of the host |
 | All three daemons, guests run on | `COLD` | no route fits. The operator stops the guests in order under the guard; then the row above |
 
 **Without a fence** can be done: refuse, report and show the evidence; reserve in etcd; close B and C; seal and gather the reports of living nodes; replace B; take back C.
