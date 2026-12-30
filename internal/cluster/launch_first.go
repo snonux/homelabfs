@@ -4,9 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"git.buetow.org/homelabfs/internal/vfs"
 )
+
+// HasOrdered says whether a lifetime of the control directory dir was recorded by StartOrdered. It only reads.
+func HasOrdered(ctx context.Context, dir string) (_ bool, retErr error) {
+	d, err := vfs.NewOS(ctx, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil // no daemon ever started here
+	} else if err != nil {
+		return false, err
+	}
+	defer func() { retErr = errors.Join(retErr, d.Close()) }()
+	if _, err := d.Stat(ctx, orderDir); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
 // OnlyOrdered says whether first is the only lifetime of the control directory dir and was
 // recorded by StartOrdered. It only reads, beside the running lifetime too.

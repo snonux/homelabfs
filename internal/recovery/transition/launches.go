@@ -60,7 +60,7 @@ func (s *Store) launches(ctx context.Context, volume record.UUID, predecessor re
 			add(r.Controller)
 		}
 		if len(recs[0].Evidence) == 0 && !slices.Contains(asked, id) {
-			pairless = fmt.Errorf("%w: %v", ErrNoPair, id)
+			pairless = fmt.Errorf("%w: %s", ErrNoPair, s.attemptDir(id))
 		}
 		for _, e := range recs[0].Evidence {
 			l, ok := launchOf(e.Locator)

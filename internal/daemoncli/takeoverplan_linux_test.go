@@ -200,6 +200,7 @@ func TestTakeoverPlanRefusals(t *testing.T) {
 	l.blocks("a policy only", 1, l.named(), nameless, normalnode.BlockNoGrant, normalnode.BlockNoActivation)
 	l.register(policy)
 	for _, m := range []int{1, 2} {
+		l.becomes("registered", m, nameless) // no write needs the session between B and C, nor a copy of B's stream at C
 		p := l.blocks("registered", m, l.named(), nameless)
 		if s := p.Found.Slots; s.AtLeast < 6 || s.Selected < 6 || !s.All || s.Checkpoint != 0 || s.After != s.AtLeast || p.Found.Etcd.NextEpoch != 2 || p.Found.Pair == nil || p.Found.Pair.A.Node != l.configs[1].NodeID {
 			t.Fatalf("daemon %d found %+v", m, p.Found)
@@ -406,7 +407,7 @@ func planWithACheckpoint(t *testing.T, atC bool, want ...string) {
 	l.up(opts)
 	l.writesUntil(1, 0)
 	l.register(policy)
-	l.blocks("A's checkpoint is not here", 2, l.named(), nameless)
+	l.becomes("A's checkpoint is not here", 2, nameless)
 	l.copyCheckpoint(2)
 	// It can cover a last PROGRESS, which its origin owes nobody until the next write.
 	l.writes(2)
@@ -449,7 +450,7 @@ func TestTakeoverPlanFrames(t *testing.T) {
 	l.up(planOptions())
 	l.writes(2)
 	l.register(policy)
-	l.blocks("before", 2, l.named(), nameless)
+	l.becomes("before", 2, nameless) // as in TestTakeoverPlanRefusals, the session and the copy can be late
 	id := l.serves[2].node.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	slot := record.OrderedSlot{Authority: l.hash, Sequencer: l.auth.Sequencer, Serial: 4096}

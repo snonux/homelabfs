@@ -268,9 +268,9 @@ owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
 as its basename on each node. Keep it outside the volume, mount and control
 paths. Only on the first launch give `replication-serve` its absolute path
 with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
-Use readiness, promises and coordination on all three nodes. But for the lab mount keep client
-service, retention, takeover and snapshots off. From first launch the
-ordered port also excludes the transition and accept-loss admin operations.
+Use readiness, promises and coordination on all three nodes. But for the lab mount keep client service, retention and snapshots off.
+From first launch the ordered port also excludes the transition and accept-loss admin operations. **With `all_origin_takeover`
+give no port** and leave client service and retention on ([what differs](Static-cluster.md#daemons-that-can-be-taken-over)).
 Admit exactly three replicas of one volume. For formation and installation
 read activation and grant together at one revision. Require the exact A launch,
 authority, recovery generation, volume history and P3 counter. Refuse any promise.
@@ -289,7 +289,7 @@ authority, recovery generation, volume history and P3 counter. Refuse any promis
    records and readiness. A needs all current PREPARED votes again.
    Delivery never rewrites the decision or reports readiness again.
    Preserve partial formations. No automatic reformation.
-4. Keep the port on a later launch. Omit the formation directory and use
+4. Keep a port on a later launch. Omit the formation directory and use
    `--restart` only for the single pass below. A same-boot restart waits.
 
 ## Restart driver (355)

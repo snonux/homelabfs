@@ -125,11 +125,26 @@ func askSays(t testing.TB, s *AskStore) string {
 	return b.String()
 }
 
-// askStates is what the log says after each call.
-func askStates(t *testing.T) (out []string) {
+// askWaits is an attempt that was told of a launch before D1 found all.
+func askWaits(t testing.TB) []func(context.Context, *AskStore) error {
+	f := foundHere(t)
+	return []func(context.Context, *AskStore) error{
+		func(ctx context.Context, s *AskStore) error { return s.Begin(ctx, id(9), f.Members, f.Predecessors) },
+		func(ctx context.Context, s *AskStore) error {
+			return s.StoreTold(ctx, id(9), []record.Launch{launch(nodeC, life2)})
+		},
+		func(ctx context.Context, s *AskStore) error { return s.Found(ctx, id(9), f) },
+		func(ctx context.Context, s *AskStore) error { return s.End(ctx, id(9), AskSuperseded, "") },
+	}
+}
+
+func askStates(t *testing.T) (out []string) { return askStatesOf(t, askLife) }
+
+// askStatesOf is what the log says after each call.
+func askStatesOf(t *testing.T, life func(testing.TB) []func(context.Context, *AskStore) error) (out []string) {
 	s := openAsks(t, newDisk(t, 1, vfs.Lose), controller)
 	out = append(out, askSays(t, s))
-	for i, call := range askLife(t) {
+	for i, call := range life(t) {
 		if err := call(t.Context(), s); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
@@ -144,14 +159,19 @@ func askStates(t *testing.T) (out []string) {
 // A power cut before each operation on the disk leaves all calls that came back, and the one that did
 // not whole or not at all.
 func TestAskStorePowerCutAtEveryOperation(t *testing.T) {
-	states := askStates(t)
+	t.Run("life", func(t *testing.T) { cutsPower(t, askLife) })
+	t.Run("told before D1", func(t *testing.T) { cutsPower(t, askWaits) })
+}
+
+func cutsPower(t *testing.T, life func(testing.TB) []func(context.Context, *AskStore) error) {
+	states := askStatesOf(t, life)
 	kept := map[bool]int{}
 	for _, mode := range lossModes {
 		for seed := uint64(1); seed <= 3; seed++ {
 			for at := 1; ; at++ {
 				disk := newDisk(t, seed, mode)
 				s, fired, done := openAsks(t, disk, controller), disk.crashAt(at), 0
-				for _, call := range askLife(t) {
+				for _, call := range life(t) {
 					if err := call(t.Context(), s); err != nil {
 						break
 					}

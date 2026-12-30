@@ -262,7 +262,7 @@ func grantReader(client *coord.Client) promise.GrantReader {
 // all_origin_admin is set. Status names the node and no volume (the serve
 // path serves no filesystem), except with a lab mount (labstatus.go); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, gate *etcdGate, takeover *takeoverControl, lab *labNFS, security secevent.Hook) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, gate *etcdGate, takeover *takeoverControl, lab *labNFS, formation *firstFormation, security secevent.Hook) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -280,7 +280,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			if err := ctx.Err(); err != nil {
 				return admin.Status{}, err
 			}
-			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
+			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}, Formation: formation.status()}, nil
 		}}
 	addServeHooks(&config, c, node, snapshot, catchUp, watch, gate, takeover)
 	addLabStatus(&config, c, node, lab)

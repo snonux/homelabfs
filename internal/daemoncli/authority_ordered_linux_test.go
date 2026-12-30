@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,13 +28,23 @@ type orderedFirst struct {
 	opts  serveOptions
 	dst   string
 	files [3]string
+	other int       // this daemon runs in a process of its own; -1 is none
+	dirs  [3]string // the formation directories
+	child *exec.Cmd
 }
 
 func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions)) *orderedFirst {
 	t.Helper()
+	x := unstartedFirst(t)
+	x.startAll(edit)
+	return x
+}
+
+func unstartedFirst(t *testing.T) *orderedFirst {
+	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	x := &orderedFirst{serveCluster: newServeCluster(t), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions}
+	x := &orderedFirst{serveCluster: newServeCluster(t), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions, other: -1}
 	x.published = true // the export's open handles
 	x.opts.tick, x.opts.timeout, x.opts.restartPort = 20*time.Millisecond, 4*time.Second, freePort(t)
 	x.opts.replicaBoot = func() string { return strings.Repeat("0", 31) + "7" }
@@ -43,6 +54,12 @@ func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions))
 	}
 	x.dst = filepath.Join(dir, "source")
 	t.Cleanup(x.stop)
+	return x
+}
+
+func (x *orderedFirst) startAll(edit func(m int, c *Config, o *serveOptions)) {
+	t := x.t
+	t.Helper()
 	for m := range x.configs {
 		c, o := &x.configs[m], x.opts
 		o.formationDir = freshFormationDir(t)
@@ -52,10 +69,14 @@ func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions))
 		c.AllOriginAdmin = true
 		edit(m, c, &o)
 		writeAllOrigin(t, configName(*c), *c)
-		x.startOne(m, o)
-		x.files[m] = filepath.Join(dir, "node"+itoa(m))
+		x.dirs[m] = o.formationDir
+		if m == x.other {
+			x.child = startTakeoverFirstChild(t, *c, o.formationDir)
+		} else {
+			x.startOne(m, o)
+		}
+		x.files[m] = filepath.Join(filepath.Dir(x.dst), "node"+itoa(m))
 	}
-	return x
 }
 
 func plainFirst(int, *Config, *serveOptions) {}
@@ -224,14 +245,28 @@ func TestOrderedFirstNeedsTheOrderedStart(t *testing.T) {
 	x.refused(ordered(x.fromConfigs()), "exactly one launch")
 }
 
-// The keys of a takeover daemon exclude the ordered port, so --ordered refuses them by the
-// daemon's own rule. Once that rule takes them, this test has to go round.
+// --ordered takes the keys by the daemon's own rule: those of one with all_origin_takeover, which forms without the ordered
+// port, and none that this daemon would refuse at its start.
 func TestOrderedFirstFollowsTheDaemonsRule(t *testing.T) {
 	c, err := loadTakeover(t, func(c *Config) { c.AllOriginCluster, c.AllOriginPort = "/cluster", 1 })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkFirstMode(c, true); err == nil || !strings.Contains(err.Error(), "begins no ordered formation") {
+	if err := checkFirstMode(c, true); err != nil {
 		t.Fatal(err)
+	}
+	for name, set := range map[string]func(*Config){
+		"transition": func(c *Config) { c.AllOriginTransition = true },
+		"loss":       func(c *Config) { c.AllOriginAcceptLoss = true },
+		"snapshots":  func(c *Config) { c.AllOriginSnapshotHolder = "tool" },
+		"emergency":  func(c *Config) { c.AllOriginEmergency = true },
+		"no promise": func(c *Config) { c.AllOriginPromises = false },
+	} {
+		c := c
+		set(&c)
+		o := serveOptions{formationDir: freshFormationDir(t)}
+		if err := checkFirstMode(c, true); err == nil || !strings.Contains(err.Error(), "begins no ordered formation") || o.checkStart(c) == nil {
+			t.Errorf("%s: %v, and the start: %v", name, err, o.checkStart(c))
+		}
 	}
 }

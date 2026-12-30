@@ -347,14 +347,14 @@ A `REUSE` that is damaged or a link to nothing is refused, with the key on or of
 `status` works with a refused pair of data and key, so that one can still look.
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
-the local authority installer (G-06, task y25). It runs offline (it never
+the local authority installer (G-06, y25). Only for an [ordered formation](Static-cluster.md#the-first-authority-of-an-ordered-formation) it asks etcd (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no
-authority installed reads the file at its next dial tick, task 435) and
+authority installed reads the file at its next dial tick, 435) and
 refuses a configuration without
 `all_origin:true`. The `--authority` file must be a regular file (not a
 symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical `NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
 configuration names no cluster, and a node start refuses an authority of
-another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
+another cluster; 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
 authority is the R17/R19 transition, not implemented). **Every new pair of
 sequencer and owner partner needs a higher volume epoch than any authority
