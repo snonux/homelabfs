@@ -195,17 +195,24 @@ class TakeSaidHost(ws.Rig):
 
 class HandOverBound(unittest.TestCase):
     """PS_ONE ends; a second asker while the leftover loop writes starts no second ps."""
+    GONE = 10
 
     def test_both_tools_end_the_beat_loop_after_s_plus_seven(self):
         serve, watch = ps_one('nfs7-serve.sh'), ps_one('canary-watch.sh')
         self.assertEqual(serve, watch)
         self.assertIn('i=$((s + 7))', serve)
         self.assertIn('[ ! -s "$f.rc" ]', serve)
+        for tool in ('nfs7-serve.sh', 'canary-watch.sh'):
+            self.assertRegex((HERE / tool).read_text(), r'(?m)^PS_GONE_S=%d\b' % self.GONE)
 
     def rig(self, tool):
         q = type('Rig', (second.Question,), {'TOOL': tool})('test_one_after_the_other')
         q.setUp()
         self.addCleanup(q.doCleanups)
+        # The tools' own time without a beat, not the rig's 2 s: on a busy machine the loop stands still that long.
+        text = q.tool.read_text()
+        self.assertIn('PS_GONE_S=%d\n' % second.GONE, text)
+        q.tool.write_text(text.replace('PS_GONE_S=%d\n' % second.GONE, 'PS_GONE_S=%d\n' % self.GONE))
         return q
 
     def lost_mv(self, q):
@@ -231,7 +238,7 @@ class HandOverBound(unittest.TestCase):
         self.assertEqual(said, 'rc 124\n')
         self.assertEqual(q.began(), began, 'a second ps started while the leftover loop still wrote')
         q.wait(lambda: not self.wait_loop(q), 'the loop runs for good', second.LIMIT + 7 + 8)
-        time.sleep(second.GONE + 1)
+        time.sleep(self.GONE + 1)
         (q.bin / 'mv').unlink()
         self.assertEqual(q.said(q.ask()), q.ROW)
 

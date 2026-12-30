@@ -833,6 +833,32 @@ class Limits(Played):
         self.assertEqual(self.fails(), [])
         self.assertIn('the dead-man has failed the volume already', self.log())
 
+    def test_a_refuse_all_server_is_the_end_already(self):
+        """The dead-man found no daemon and put a refuse-all server in its place while the watcher came to its own end:
+        nothing is left to signal, at the first look. Any other word for the mode, or none, is no such answer; nor is
+        one that did not read whether the server lives (the look before saw the daemon)."""
+        for mode, over in (('refuse-all', True), ('refuse-all x', False), ('unknown', False), ('', False)):
+            with self.subTest(mode=mode):
+                self.setUp()
+                (self.fake / 'fail-refused').touch()
+                self.status_at(5, alive=False)
+                self.status_at(105, life='life-2', mode=mode)
+                p = self.watch(400)
+                self.assertIn('no heartbeat for', self.ended())
+                self.assertEqual((p.returncode, self.kills(), (self.w / 'not-ended').exists()), (0 if over else 1, [], not over), self.log())
+                self.assertEqual((len(self.fails()), 'is a refuse-all server' in self.log()), (0, True) if over else (12, False))
+        for cut in ('ALIVE unknown (no reading)', ''):
+            with self.subTest(cut=cut):
+                self.setUp()
+                self.status(rss=600 * 1024)
+                (self.fake / 'next').write_text(self.status_text(life='life-2', mode='refuse-all').replace('ALIVE yes PID %d' % PID, cut))
+                tool = self.rundir / 'bin/nfs7-serve.sh'
+                text = tool.read_text()
+                self.assertIn('/bin/cat "$FAKE/status" ;;', text)
+                tool.write_text(text.replace('/bin/cat "$FAKE/status" ;;', '/bin/cat "$FAKE/status"; [ ! -e "$FAKE/next" ] || /bin/mv "$FAKE/next" "$FAKE/status" ;;'))
+                self.watch(300)
+                self.assertNotIn('is a refuse-all server', self.log())
+
 
 class Identity(Played):
     """The one signal goes only to the process that was seen first in the lifetime."""
@@ -1869,9 +1895,14 @@ class Real(unittest.TestCase):
     def test_a_limit_ends_at_once(self):
         self.started()
         time.sleep(1)
+        # Until the signal the watcher rests once (1 s) and asks nfs7-serve.sh three times: 3 s, or more where one question takes long.
+        began = time.time()
+        self.assertEqual(self.r.run('status', '--run', RUN, '--name', NAME).returncode, 0)
+        ask = time.time() - began
         (self.r.fake / 'used').write_text('%d\n' % (3 << 30))
-        took = self.failed_within(3)
-        self.assertIsNotNone(took, 'no SIGUSR1 for a dataset over its limit')
+        took = self.failed_within(max(3, 1 + 10 * ask))
+        self.assertIsNotNone(took, 'no SIGUSR1 for a dataset over its limit; one question took %.1f s: %s' % (ask, self.why()))
+        self.assertRegex((self.w / 'watcher.log').read_text(), r'(?s)END dataset .*WATCHDOG SIGUSR1 to nfs-serve PID', 'the watcher was not the one that sent it')
 
     def test_two_watchers(self):
         pid = self.started()
