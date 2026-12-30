@@ -107,6 +107,33 @@ func TestTakeoverFactsOfAnOlderBuild(t *testing.T) {
 	}
 }
 
+// A kept activation comes behind Asks, and never without it or with less than all of it.
+func TestTakeoverFactsOfAKeptActivation(t *testing.T) {
+	_, back := stepHeader()
+	f := factsOf(t)
+	f.Asks, f.Activated = ReportLast, &SeenActivation{Attempt: fixtureUUID(1), Authority: Hash{1}, Manifest: Hash{2}, Revision: 7, Sequencer: Launch{fixtureUUID(2), fixtureUUID(3)},
+		Partner: Launch{fixtureUUID(4), fixtureUUID(5)}, Lineage: []Hash{{3}}}
+	raw, err := EncodeControl(NormalControl{back, f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeControl(raw); err != nil || !reflect.DeepEqual(got.Payload, f) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for name, edit := range map[string]func(*TakeoverFacts){
+		"no asks":       func(f *TakeoverFacts) { f.Asks = 0 },
+		"no revision":   func(f *TakeoverFacts) { f.Activated.Revision = 0 },
+		"its own child": func(f *TakeoverFacts) { f.Activated.Lineage = []Hash{f.Activated.Authority} },
+		"of a busy one": func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Activated: f.Activated} },
+	} {
+		bad, x := f, *f.Activated
+		bad.Activated = &x
+		if edit(&bad); validateFacts(bad) == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
 // One more than each limit, and what a state does not have, is refused on both sides by the field's name.
 func TestTakeoverFactsLimits(t *testing.T) {
 	_, back := stepHeader()

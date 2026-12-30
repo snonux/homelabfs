@@ -42,10 +42,12 @@ const (
 	ReportView                      // M4: the same, and the recovery has to be there
 	ReportManifest                  // I2: put this manifest (ReportInstall) behind the recovery that it names, or say whether it is there
 	ReportStored                    // I3: store the authority of that recovery beside the installed one, or say whether it is there
+	ReportActivated                 // I5: keep this activation (ReportActive), for good
+	ReportServe                     // V1: serve that authority, and say what is served (ReportServing)
 )
 
 // ReportLast is the highest of them. Each node says it before anything is closed (TakeoverFacts.Asks).
-const ReportLast = ReportStored
+const ReportLast = ReportServe
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
@@ -55,7 +57,7 @@ type ReportAsk struct {
 	Attempt UUID
 	Promise Hash
 	To      Launch
-	What    uint8 `wire:"enum=1:11"`
+	What    uint8 `wire:"enum=1:13"`
 	Stream  *OriginStream
 	After   *NormalRef
 	Through uint64
