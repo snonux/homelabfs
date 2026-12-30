@@ -220,7 +220,7 @@ func TestAFinishedAttemptWaitsForThePair(t *testing.T) {
 	control := &takeoverControl{log: slog.New(slog.DiscardHandler), fence: nil,
 		installed: func() (record.UUID, record.Hash, bool) { return uuidN(1), record.Hash{2}, true },
 		paired:    func(h record.Hash) bool { return slices.Contains(ready, h) }}
-	at := takeover.At{Stand: takeover.Stand{Attempt: uuidN(60), Step: "V1", Finished: true, Over: true}}
+	at := takeover.At{Since: time.Now(), Stand: takeover.Stand{Attempt: uuidN(60), Step: "V1", Finished: true, Over: true}}
 	says := func(what, state string, over bool) {
 		t.Helper()
 		out := shownController(at)
@@ -233,6 +233,8 @@ func TestAFinishedAttemptWaitsForThePair(t *testing.T) {
 	says("before the session", waitsForPair, false)
 	ready = append(ready, record.Hash{1})
 	says("another authority", waitsForPair, false)
+	at.Since = time.Now().Add(-pairPatience - time.Second)
+	says("the other node never comes", waitsForPair, true)
 	ready = append(ready, record.Hash{2})
 	says("both are ready", "FINISHED", true)
 	at.Stand.Attempt, ready = uuidN(61), nil

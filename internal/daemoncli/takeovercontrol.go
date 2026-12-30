@@ -449,11 +449,17 @@ func (t *takeoverControl) status() *admin.TakeoverController {
 // node now must find no open attempt. Behind a start of this daemon nothing is known of the session of before, and it says FINISHED.
 func (t *takeoverControl) waitsForThePair(out *admin.TakeoverController, at takeover.At) {
 	if f := t.finished.Load(); f != nil && at.Stand.Finished && at.Stand.Attempt == f.attempt && !t.paired(f.successor) {
-		out.State, out.Over = waitsForPair, false
+		out.State, out.Over = waitsForPair, time.Since(at.Since) > pairPatience
 		out.Detail = "both nodes serve the successor, and were not READY for each other yet, so no change is confirmed"
-		out.Needs = "nothing at first: the two connect by themselves. If it stays so, the logs of both nodes say why one refuses the other. The takeover itself is over: takeover-end has nothing to give up"
+		out.Needs = "nothing at first: the two connect by themselves"
+		if out.Over {
+			out.Needs = "a person: the two nodes did not connect. See whether both daemons run, and what their logs say of the session. The takeover itself is over, and holds up no later one"
+		}
 	}
 }
+
+// pairPatience is when that wait is over for the status too: if the other node ended behind V1, it never comes to an end.
+const pairPatience = 5 * time.Minute
 
 // waitsForPair is shown in place of FINISHED meanwhile.
 const waitsForPair = "WAITING(session)"
