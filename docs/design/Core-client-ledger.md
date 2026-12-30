@@ -133,5 +133,6 @@ take 58.2 KiB, the rest 6.3 KiB, and each link about 235 bytes: 871 bytes are le
 **Proposed:** `serveViewLimits.MaxClaimBytes` 96 KiB, and the client's limit stays 16 KiB (today it is a quarter of it). By the arithmetic there is room for about 140 links; the names fill the volume before.
 It costs per volume about 4.4 MiB of memory arena, 16.3 MiB of recovery arena and 4 MiB of a pass. No format changes, but older software refuses a checkpoint with a claim over 64 KiB: so no way back over such data.
 That, and the pools, want a review of their own: **not in this slice**. When the 64 KiB per volume grow, a limit on links has to come with it (`TooManyLinks` at 128), or the same comes back.
+With the lab's larger volume (`all_origin_nfs_lab_large`) it has: a file takes about 86 links with names of 255 bytes, then each LINK, and each WRITE of 1 KiB, is `NoSpace` (measured on 2026-12-30). A refused WRITE takes no room, and a REMOVE gives back its name's.
 
 **Not proposed:** a lower WRITE limit (8 KiB for everybody, for a rare case); a short write (`NoSpace` does not say which limit it was); links as a delta or the data once (a change of the claim's format; right for later).

@@ -3,6 +3,7 @@
 package daemoncli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -94,14 +95,22 @@ func (c *cutJournals) end() error {
 // cutLab is restartLab with the journal of C's first launch in the test's hand.
 func cutLab(t *testing.T, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
 	t.Helper()
+	return cutLabWith(t, 0, more...)
+}
+
+// cutLabWith is cutLab whose nodes have that time limit; 0 leaves the short one of the tests.
+func cutLabWith(t *testing.T, limit time.Duration, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
+	t.Helper()
 	c := &cutJournals{hit: make(chan struct{}), dead: make(chan struct{})}
 	testOrderedOptions = func(m int, o *serveOptions) {
+		o.timeout = cmp.Or(limit, o.timeout)
 		if m == 2 {
 			*o = c.of(*o)
 		}
 	}
 	t.Cleanup(func() { testOrderedOptions = nil })
 	x, m, o := restartLab(t, more...)
+	o.timeout = cmp.Or(limit, o.timeout)
 	return x, m, o, c
 }
 
@@ -111,7 +120,7 @@ func (x *labMounts) endAt(c *cutJournals, m int, proc uint32, args []byte) {
 	x.send(m, proc, args)
 	select {
 	case <-c.hit:
-	case <-time.After(20 * time.Second):
+	case <-time.After(cmp.Or(x.limit, 20*time.Second)):
 		x.t.Fatal("C never came to the cut")
 	}
 	timer := time.AfterFunc(300*time.Millisecond, func() { close(c.dead) }) // C is stopping by then
