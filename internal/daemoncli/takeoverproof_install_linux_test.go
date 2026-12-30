@@ -109,9 +109,7 @@ func (x *surveying) keeps(q record.ReportInstall, manifest record.Hash, revision
 		x.t.Fatal(err)
 	}
 	onDisk := a.Activation
-	if first := x.p.filed(); first != x.hash {
-		onDisk.Lineage = []record.Hash{x.hash, first}
-	}
+	onDisk.Lineage = append([]record.Hash{x.hash}, x.p.past...)
 	for _, n := range []int{2, 1} {
 		says, err := x.courier().Active(x.t.Context(), record.ReportActivated, x.pair[n], a)
 		if err != nil || says.Kept != want {

@@ -19,7 +19,7 @@ func (x *activated) behind() *proof {
 	c := *p.catchUpCluster
 	s := *p.serveCluster
 	c.serveCluster, c.auth = &s, x.asks[2].Authority
-	q := &proof{catchUpCluster: &c, e: p.e, ctl: p.ctl, revision: p.revision, granted: int64(x.asks[2].Activation.Revision), hash: x.asks[2].Hash, stop: make(chan struct{}), turned: p.turned + 1, first: p.filed()}
+	q := &proof{catchUpCluster: &c, e: p.e, ctl: p.ctl, revision: p.revision, granted: int64(x.asks[2].Activation.Revision), hash: x.asks[2].Hash, stop: make(chan struct{}), turned: p.turned + 1, often: p.often, past: append([]record.Hash{p.hash}, p.past...)}
 	for m := range 3 {
 		from := (m + 1) % 3
 		s.configs[m], s.serves[m], s.done[m], s.cancels[m], s.logs[m] = p.configs[from], p.serves[from], p.serveCluster.done[from], p.cancels[from], p.logs[from]
@@ -30,8 +30,8 @@ func (x *activated) behind() *proof {
 
 // filed is the authority in the file of each node. No takeover changes that one.
 func (p *proof) filed() record.Hash {
-	if p.turned > 0 {
-		return p.first
+	if n := len(p.past); n > 0 {
+		return p.past[n-1]
 	}
 	return p.hash
 }

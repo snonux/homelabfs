@@ -108,7 +108,8 @@ type proof struct {
 	lives   [3][]record.Launch // of each node, the last one runs or ran last
 	victims []*victimProcess   // the launches of a daemon that is a process of its own
 	turned  int                // by how many places the daemons are turned (behind)
-	first   record.Hash        // the authority in the files of the nodes, if turned
+	often   bool               // a daemon that starts again publishes as often as the first ones
+	past    []record.Hash      // the authorities before this one, the nearest first
 
 	mu       sync.Mutex
 	calls    []*proofCall
@@ -159,7 +160,11 @@ func (p *proof) launch(m int) record.Launch { return p.lives[m][len(p.lives[m])-
 // starts starts the next launch of the stopped daemon m in this process.
 func (p *proof) starts(m int) {
 	p.t.Helper()
-	p.startOne(m, proofOptions())
+	opts := proofOptions()
+	if p.often {
+		opts.checkpoints = everyFourSlots().checkpoints
+	}
+	p.startOne(m, opts)
 	p.lives[m] = append(p.lives[m], launchOf(p.serves[m]))
 }
 
