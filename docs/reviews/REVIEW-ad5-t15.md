@@ -129,4 +129,23 @@ Independent review of 2026-12-30: commits f6eed35d1 to 88bb6dad2, at the merge 3
 
 **What ran:** the tests named here, plain; those outside of `daemoncli` also with `-race`; the list tests, `go vet` for FreeBSD too, the linter, the checks of the docs. Not repeated: the runs of the author.
 **Not checked:** power that really goes, ZFS or UFS, two builds together, a report near its limits, a cut end beside a trim or a checkpoint in a running daemon, whole packages.
-**Since:** 13 is cured (row S3). 11 is cured on 2026-12-30 (`receiver.BegunAside`, `ReportHoldings.Began`, `more` in `takeover/survey_frames.go`): the holdings of each node name the beginnings in its copies, and `S2` and `S5` hold them against the report. The test of 11 is `TestReviewT15ACutCopyDeniesTheEnd` now, and the case `at` is `TestABeginningInACopyIsAWord`. Not reviewed yet.
+**Since:** 13 is cured (row S3). 11 is cured on 2026-12-30 (`receiver.BegunAside`, `ReportHoldings.Began`, `more` in `takeover/survey_frames.go`): the holdings of each node name the beginnings in its copies, and `S2` and `S5` hold them against the report. The test of 11 is `TestReviewT15ACutCopyDeniesTheEnd` now, and the case `at` is `TestABeginningInACopyIsAWord`. Reviewed: [the cure of 11](#the-cure-of-11).
+
+## The cure of 11
+
+Independent review of 2026-12-30: commit 9b86f93fa alone. Tests: `TestReviewT15Begun*`, `review_ad5_begun_test.go` in `normalnode`, `journal/record` and `recovery/takeover`.
+
+**Verdict: PASS with conditions.** I found no false conflict on sound disks, and the case of 11 is held. Nothing is due before the merge.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 14 | Low, a word that is still dropped | **A seal at the end of a copy says the same, and nobody asks it.** `rollIfFull` writes one only once the next frame came, so a seal, cut or whole, with nothing behind it proves that the origin had the next frame. `BegunAside` and `began` drop it ("says nothing"). It needs a disk that lost what it synced, and a cut just between two instances. Test: `TestReviewT15BegunShowsASealThatDeniesNothing` | before a real use | name the frame behind such a seal, with kind 0. One that was set aside has the number of its instance: it counts if the copy still ends there. `run_recovery_cut_copy.go` has the same gap |
+| 15 | Low, the code does less than part 13 | **A journal that the report names only by its cut end counts as not named.** If all that a node has is a cut first frame, the set has no frontier, and `more` skips a beginning without a kind. Test: `TestReviewT15BegunShowsAFirstFrameThatDeniesNothing` | with 14 | in `more`, take the streams of `s.Cuts()` as named, as `noWork` does |
+| 16 | Low, by reading | **The raise stops one direction only.** The plan refuses a node with a lower `Asks`. An older C with a newer B passes, closes at `C1`, and cannot decode B's holdings, also without a beginning, as the list is always there: it waits, closed, until C has the new build and a new attempt begins. No write is lost. Earlier raises have it too | before two builds run together | refuse each other number, and write into the upgrade order that no takeover starts between two builds |
+
+- **False conflicts.** A node sends only behind its sync, no journal goes away under an authority, and a trim keeps its end, so an old end aside is never behind an honest journal. Of a later attempt the report covers earlier reports and forwarded frames. With the power gone at C at each of 155 syncs of a second attempt, in two models of loss, and two more attempts behind it, no conflict came (with torn bytes 15 of them wait for a person, as for each file with zeros); the committed test takes one sync of three. So for the first frames of a report, cut at 0, 13, 14 and 60 bytes, in place and aside. Another epoch, a node that is not admitted, notes and own ends are not read. A journal with an end that a repair set aside is UNKNOWN before that.
+- **Missed words.** An open receiver has set its cut end aside, or holds the copy as lost or refused; then, as for each copy in doubt, there are no holdings and the attempt waits. The look comes before the list of what is aside, so a move between them hides nothing.
+- **Each attempt.** Both directions ask in `S2` and again in `S5`, each time from the disk. A beginning that shows up at any message up to the last such ask ends or holds the attempt, and so with a controller that starts again at each write before the activation. So the digest need not have it: behind `S5` nobody writes to these copies.
+- **Wire.** `ReportHoldings` is in no journal and no log.
+
+**What ran:** these tests, plain, the linter, `go vet` for FreeBSD too, the checks of the docs. **Not checked:** real daemons, two real builds, ZFS or UFS, more than 8,192 beginnings, whole packages.
