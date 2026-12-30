@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/replication/origin"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -28,6 +29,7 @@ type startsWorld struct {
 	svc       [roles]*CatchUp
 	uncarried func(from, to int) bool // if set, such frames wait
 	edit      func(role int, c *startsConfig)
+	options   func(role int, o *CatchUpOptions) // if set, changes what serve starts
 
 	mu      sync.Mutex
 	reports [roles][]string
@@ -53,7 +55,13 @@ func (d *lockedTakeovers) Keep(ctx context.Context, x origintxn.Takeover) error 
 
 func newStartsWorld(t *testing.T, seed uint64, edit func(role int, c *startsConfig)) *startsWorld {
 	t.Helper()
-	w := &startsWorld{powerWorld: newPowerWorld(t, seed, vfs.Lose), edit: edit}
+	return newStartsWorldOver(newPowerWorld(t, seed, vfs.Lose), seed, edit)
+}
+
+func newStartsWorldOver(p *powerWorld, seed uint64, edit func(role int, c *startsConfig)) *startsWorld {
+	t := p.t
+	t.Helper()
+	w := &startsWorld{powerWorld: p, edit: edit}
 	w.takeovers = &lockedTakeovers{takeoverDisks: newTakeoverDisks(w.powerWorld)}
 	w.hide = func(e *runEvidence) { e.Takeovers = w.takeovers }
 	for i := range w.disks {
@@ -70,20 +78,22 @@ func newStartsWorld(t *testing.T, seed uint64, edit func(role int, c *startsConf
 func (w *startsWorld) serve() {
 	w.t.Helper()
 	look5cOn(w.powerWorld)
-	_, limits, _, err := w.nodes[roleA].r.roles.captured(w.t.Context(), w.authority)
-	if err != nil {
-		w.t.Fatal(err)
-	}
+	limits := w.images()
 	for m, n := range w.nodes {
+		var err error
 		if w.stores[m], err = keepstore.OpenStarts(w.t.Context(), w.disks[m], "starts", keepstore.StartLimits{Images: limits}); err != nil {
 			w.t.Fatal(err)
 		}
 		c := &startsConfig{store: w.stores[m], takeovers: w.takeovers, frames: 1, pause: time.Millisecond}
 		w.edit(m, c)
 		n.r.roles.cfg.runs.starts = c
-		if w.svc[m], err = newCatchUp(n.r, w.net.carriers[m], CatchUpOptions{Interval: 10 * time.Millisecond, Report: w.report(m), Dial: func(context.Context, fsapi.UUID) (*transport.Conn, error) {
+		o := CatchUpOptions{Interval: 10 * time.Millisecond, Report: w.report(m), Dial: func(context.Context, fsapi.UUID) (*transport.Conn, error) {
 			return nil, ErrNotReady
-		}}); err != nil {
+		}}
+		if w.options != nil {
+			w.options(m, &o)
+		}
+		if w.svc[m], err = newCatchUp(n.r, w.net.carriers[m], o); err != nil {
 			w.t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -95,6 +105,16 @@ func (w *startsWorld) serve() {
 		w.t.Fatal("dark")
 	}
 	w.net.open(roleB, roleC)
+}
+
+// images are the limits of the images of a start.
+func (w *startsWorld) images() storage.Limits {
+	w.t.Helper()
+	_, limits, _, err := w.nodes[roleA].r.roles.captured(w.t.Context(), w.authority)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return limits
 }
 
 // rounds waits until each node has its copies.
@@ -197,8 +217,8 @@ func (w *startsWorld) until(what string, done func() bool, of ...int) {
 // write is an answered write of C and one of A's own.
 func (w *startsWorld) write(theirs, own string) {
 	w.t.Helper()
-	if _, effect := w.toldC(w.asksOfC(theirs)); !effect {
-		w.t.Fatal("C's client was not answered")
+	if s, effect := w.toldC(w.asksOfC(theirs)); !effect {
+		w.t.Fatalf("C's client was not answered: %+v", s)
 	}
 	if s := w.asks(own).status(); s.State != origin.Replied || s.NoEffect || s.Denied != nil {
 		w.t.Fatalf("A's write: %+v", s)
