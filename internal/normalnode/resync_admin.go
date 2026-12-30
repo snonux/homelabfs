@@ -24,8 +24,8 @@ func (c *CatchUp) AdminRequestResync(ctx context.Context, volume, replica string
 	if errors.Is(err, errPolicyUnsure) {
 		return admin.ReplicaResync{}, fmt.Errorf("%w: %w", admin.ErrUncertain, err)
 	}
-	if err != nil {
-		return admin.ReplicaResync{}, err
+	if err != nil { // the append did not begin
+		return admin.ReplicaResync{}, admin.NotOrdered(err)
 	}
 	return resyncAnswer(got), nil
 }

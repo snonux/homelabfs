@@ -154,6 +154,15 @@ func (r *Receiver) Refused() (out []RefusedCopy) {
 
 // usable needs r.mu held.
 func (r *Receiver) usable(s record.OriginStream) (*copyState, error) {
+	c, err := r.readable(s)
+	if err == nil && !r.founded(c) {
+		return nil, fmt.Errorf("it rests on the installed checkpoint, which does not read: %w", r.broken)
+	}
+	return c, err
+}
+
+// readable is usable for the frames of the copy alone, whatever is below them.
+func (r *Receiver) readable(s record.OriginStream) (*copyState, error) {
 	c := r.streams[s]
 	switch {
 	case c == nil || c.src == nil:

@@ -245,11 +245,13 @@ func copyOf(rcv *receiver.Receiver, a record.NormalAuthority, origin record.UUID
 	return nil
 }
 
+// stageHolders are the sources for a stage. A checkpoint on this disk that does not read is none of
+// them, and no reason not to ask the others: what is fetched may be its cure.
 func (c *CatchUp) stageHolders(ctx context.Context, a record.NormalAuthority) ([]receiver.StageSource, error) {
 	holders := slices.Clone(c.holders)
-	if h, _, err := localHolder(ctx, c.journals.backend, a); err != nil {
-		return nil, err
-	} else if h != nil {
+	if h, err := localSource(ctx, c.journals.backend, a); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err == nil && h != nil {
 		holders = append(holders, h)
 	}
 	if h := c.transportHolder(a); h != nil {
@@ -281,7 +283,7 @@ func predecessorFor(ctx context.Context, b segment.Backend, a record.NormalAutho
 
 // predecessorOf is the manifest that m names as its predecessor: from a stage
 // on this disk, which stays until RetireResync, else from a holder. A replica
-// that missed checkpoints never had it. The digest in m, which A's policy
+// that missed checkpoints never had it, and one there that does not read is as good as none. The digest in m, which A's policy
 // vouches for, decides about the bytes, so it does not matter whose they are.
 func predecessorOf(ctx context.Context, b segment.Backend, a record.NormalAuthority, m record.ClosureCheckpoint, holders []receiver.StageSource) (*record.ClosureCheckpoint, error) {
 	if m.Predecessor == nil {
@@ -291,12 +293,11 @@ func predecessorOf(ctx context.Context, b segment.Backend, a record.NormalAuthor
 	if err == nil {
 		return &prev, nil
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	raw, err := fetchManifest(ctx, holders, *m.Predecessor)
-	if err != nil {
-		return nil, errors.Join(errNeedPredecessor, err)
+	raw, ferr := fetchManifest(ctx, holders, *m.Predecessor)
+	if ferr != nil && errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.Join(errNeedPredecessor, ferr)
+	} else if ferr != nil {
+		return nil, errors.Join(errNeedPredecessor, ferr, err)
 	}
 	prev, err = record.DecodeClosureCheckpoint(raw)
 	return &prev, err

@@ -26,6 +26,11 @@ type resyncFollow struct {
 	until      time.Time     // nothing is tried again before, since the last run failed
 	pause      time.Duration // zero is policyRecheck; only tests set it
 	retired    bool          // RetireResync ended well since the last install of this lifetime
+	mend       time.Time     // A mends nothing again before
+
+	// failed are the replicas whose completion failed at A, in the round of generation. Each waits
+	// for itself.
+	failed map[record.UUID]failedReplica
 
 	// away: the last fetch from A got no answer, since no connection to it runs yet or it ended.
 	away atomic.Bool
@@ -90,18 +95,27 @@ func (c *CatchUp) followResync(ctx context.Context, r *catchUpRound, a record.No
 	if r.receiver == nil || r.resync != nil && !r.resync.over() || f.generation == r.generation && time.Now().Before(f.until) {
 		return
 	}
-	f.generation, f.until = r.generation, time.Time{}
-	part := c.fetchRequested
-	if c.self.Node == a.Sequencer.Node {
-		part = c.completeResyncs
+	if f.generation != r.generation {
+		f.failed = nil
 	}
+	f.generation, f.until = r.generation, time.Time{}
 	c.runResync(ctx, r, func(ctx context.Context) error {
-		err := part(ctx, r, a, hash)
-		if err != nil && ctx.Err() == nil && !errors.Is(err, receiver.ErrNotPermitted) {
-			f.until = time.Now().Add(f.wait(errors.Is(err, receiver.ErrNoHolder) && f.away.Load()))
+		if c.self.Node != a.Sequencer.Node {
+			return f.pauses(ctx, c.fetchRequested(ctx, r, a, hash))
 		}
-		return err
+		if time.Now().After(f.mend) && c.mendInstalled(ctx, r) != nil { // from a time as a replica
+			f.mend = time.Now().Add(f.wait(false))
+		}
+		return c.completeResyncs(ctx, r, a, hash)
 	})
+}
+
+// pauses keeps this node's whole part from another try for a while if err is a failure.
+func (f *resyncFollow) pauses(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, receiver.ErrNotPermitted) {
+		f.until = time.Now().Add(f.wait(errors.Is(err, receiver.ErrNoHolder) && f.away.Load()))
+	}
+	return err
 }
 
 // awayRecheck is for how long a replica does not try again when it could not ask A at all. That is
@@ -121,7 +135,9 @@ func (f *resyncFollow) wait(away bool) time.Duration {
 
 // fetchRequested is the part of a replica. First it ends an install that was cut off behind its
 // first changed copy, whatever the newest policy is: such a copy takes no frame, and one of them
-// may be the copy of A's journal. If that fails, a newer checkpoint can still replace it.
+// may be the copy of A's journal. If that fails, a newer checkpoint can still replace it. The same
+// goes for an installed checkpoint that does not read: what is ordered comes first, and without
+// that the damaged files are written again from the stage.
 func (c *CatchUp) fetchRequested(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash) error {
 	finished, unfinished := r.receiver.FinishResync(ctx, c.stageRoom)
 	if ctx.Err() != nil || errors.Is(unfinished, receiver.ErrNotPermitted) {
@@ -130,6 +146,8 @@ func (c *CatchUp) fetchRequested(ctx context.Context, r *catchUpRound, a record.
 	installed, err := c.installRequested(ctx, r, a, hash)
 	if installed {
 		unfinished = nil
+	} else if ctx.Err() == nil {
+		unfinished = errors.Join(unfinished, c.mendInstalled(ctx, r))
 	}
 	if unfinished != nil {
 		c.follow.away.Store(false) // that try was expensive
@@ -155,10 +173,15 @@ func (c *CatchUp) installRequested(ctx context.Context, r *catchUpRound, a recor
 	}
 	d := *at.p.Checkpoint
 	got, installed, err := r.receiver.InstalledWithin(ctx, receiver.InstalledRecheck)
-	if err != nil || installed && got == d {
+	if ctx.Err() != nil || err == nil && installed && got == d {
+		return false, ctx.Err()
+	}
+	if bad, damaged := r.receiver.InstalledBroken(); damaged && bad == d {
+		return false, nil // mendInstalled is next
+	} else if err != nil && !damaged {
 		return false, err
 	}
-	// installFrom begins with a read of all that is installed here, for nothing if A is away.
+	// installFrom looks at what this disk has, for nothing if A is away.
 	if err := c.reachHolder(ctx, a); err != nil {
 		return false, err
 	}
@@ -166,6 +189,15 @@ func (c *CatchUp) installRequested(ctx context.Context, r *catchUpRound, a recor
 		return false, fmt.Errorf("normalnode: checkpoint %x of policy %d: %w", d[:8], at.p.Serial, err)
 	}
 	return true, nil
+}
+
+// mendInstalled writes the damaged files of the installed checkpoint again, if there are any.
+func (c *CatchUp) mendInstalled(ctx context.Context, r *catchUpRound) error {
+	mended, err := r.receiver.MendInstalled(ctx, c.stageRoom)
+	if ctx.Err() == nil && (mended || err != nil) {
+		c.o.Report("installed checkpoint", record.UUID{}, err)
+	}
+	return err
 }
 
 // retireStages removes the stages that the installed checkpoint replaced, once in a lifetime and

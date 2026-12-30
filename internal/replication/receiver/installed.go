@@ -25,13 +25,19 @@ func (r *Receiver) adoptPublished(ctx context.Context, limit time.Duration) (*in
 	if r.pendingRoot != nil {
 		limit = 0
 	}
-	root, err := r.readPointerWithin(ctx, limit)
-	if err != nil || root == nil || r.pendingRoot == nil || r.pendingRoot.d != root.d {
-		return root, err
+	root, err := r.readInstalled(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	pending := root != nil && r.pendingRoot != nil && r.pendingRoot.d == root.d
+	if !pending && r.broken == nil {
+		return root, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.finishInstall(ctx, root); err != nil {
+	if !pending {
+		r.reads(ctx, root)
+	} else if err := r.finishInstall(ctx, root); err != nil {
 		return nil, err
 	}
 	return root, nil
@@ -51,6 +57,7 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 		}
 		p.left = p.left[1:]
 	}
+	r.reads(ctx, root)
 	r.pendingRoot = nil
 	return nil
 }
@@ -58,7 +65,9 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 // ReopenCopy returns the copy of a journal of origin when none is open for readers. An install
 // closes every copy that it looks at, also one that it does not change, and opens them again
 // behind the root pointer. If it failed before that, nobody else does until a frame comes. Nil
-// if r has no copy of origin's; one that is not usable now is an error.
+// if r has no copy of origin's; one that is not usable now is an error. One that rests on an
+// installed checkpoint that does not read is returned: its frames are whole, and one of them may
+// name the checkpoint that replaces the damaged one.
 func (r *Receiver) ReopenCopy(ctx context.Context, origin record.UUID) (*segment.OriginSource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -70,7 +79,7 @@ func (r *Receiver) ReopenCopy(ctx context.Context, origin record.UUID) (*segment
 		_, err := r.loadUntil(ctx, s)
 		if err == nil {
 			var c *copyState
-			if c, err = r.usable(s); err == nil {
+			if c, err = r.readable(s); err == nil {
 				return c.src, nil
 			}
 		}
@@ -95,13 +104,20 @@ func (r *Receiver) loadUntil(ctx context.Context, s record.OriginStream) (*copyS
 // and even a whole stage do not prove that these copies are still readable.
 // This proves local byte identity only, not a contiguous archive chain.
 func verifyInstalledFiles(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) error {
-	refs, err := installedRefs(ctx, b, dir, m)
+	return CheckFiles(ctx, b, m, func(a record.ArtifactRef) string { return dir + "/" + a.Name })
+}
+
+// CheckFiles reads every artifact of m from the file that path names, 4 MiB at a time, and compares
+// it with its hash. Of the bytes it keeps only a baseline of at most 64 MiB, until that has named
+// its claim artifacts.
+func CheckFiles(ctx context.Context, b segment.Backend, m record.ClosureCheckpoint, path func(record.ArtifactRef) string) error {
+	refs, err := filedRefs(ctx, b, path(m.Baseline), m)
 	if err != nil {
 		return err
 	}
-	for _, a := range refs[1:] { // installedRefs checked the baseline
-		if err := verifyWhole(ctx, b, dir+"/"+a.Name, a); err != nil {
-			return fmt.Errorf("receiver: installed artifact %q: %w", a.Name, err)
+	for _, a := range refs[1:] { // filedRefs checked the baseline
+		if err := verifyWhole(ctx, b, path(a), a); err != nil {
+			return fmt.Errorf("receiver: artifact %q: %w", a.Name, err)
 		}
 	}
 	return nil

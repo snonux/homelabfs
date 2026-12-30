@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -29,27 +31,50 @@ func (c *CatchUp) completeResyncs(ctx context.Context, r *catchUpRound, a record
 	if f.idle.Load() == r.generation {
 		return nil
 	}
-	outstanding, errs := c.outstanding(ctx, r, a, hash)
+	outstanding, errs, err := c.outstanding(ctx, r, a, hash)
+	if err != nil {
+		return f.pauses(ctx, err)
+	}
 	for _, at := range outstanding {
 		q := resyncAsk{a: a, hash: hash, generation: r.generation, round: r, replica: at.p.Replica}
+		if last := f.failed[q.replica]; time.Now().Before(last.until) {
+			errs = append(errs, last.err)
+			continue
+		}
+		delete(f.failed, q.replica)
 		if err := c.completeResync(ctx, q, at); err != nil {
-			errs = append(errs, fmt.Errorf("normalnode: the end of the resync of replica %s: %w", at.p.Replica, err))
+			err = fmt.Errorf("normalnode: the end of the resync of replica %s: %w", q.replica, err)
+			errs = append(errs, err)
+			if f.failed == nil {
+				f.failed = map[record.UUID]failedReplica{}
+			}
+			f.failed[q.replica] = failedReplica{until: time.Now().Add(f.wait(false)), err: err}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// outstanding are the requests that are not complete. A policy that nobody of these wrote is an
-// error and stops that replica only.
-func (c *CatchUp) outstanding(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash) (out []policyAt, errs []error) {
-	c.resync.mu.Lock() // a request that comes now waits, and then resets idle
+// failedReplica is a replica that A does not look at again before until. The others go on.
+type failedReplica struct {
+	until time.Time
+	err   error // reported meanwhile
+}
+
+// outstanding are the requests that are not complete. A policy that nobody of these wrote is one
+// of errs and stops that replica only. err stops all: the journal does not read.
+func (c *CatchUp) outstanding(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash) (out []policyAt, errs []error, err error) {
+	// A request that comes now waits, and then resets idle. One that reads the journal now can take
+	// long, and the end of the round does not wait for it.
+	if err := ctxlock.Lock(ctx, &c.resync.mu); err != nil {
+		return nil, nil, err
+	}
 	defer c.resync.mu.Unlock()
 	latest, err := c.resync.policies.read(ctx, r.own.OriginSource)
 	if err != nil {
 		if ctx.Err() == nil {
 			c.follow.requested.note(r.generation, nil)
 		}
-		return nil, []error{err}
+		return nil, nil, err
 	}
 	c.follow.requested.note(r.generation, requestsOf(latest, a, hash))
 	for _, replica := range a.Volumes[0].Replicas {
@@ -66,7 +91,7 @@ func (c *CatchUp) outstanding(ctx context.Context, r *catchUpRound, a record.Nor
 	if len(out) == 0 && len(errs) == 0 {
 		c.follow.idle.Store(r.generation)
 	}
-	return out, errs
+	return out, errs, nil
 }
 
 // completeResync writes INCREMENTAL behind at if the replica is there.

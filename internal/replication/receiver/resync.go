@@ -152,11 +152,9 @@ func (r *Receiver) AdvanceResync(ctx context.Context, rs Resync) (Phase, error) 
 	if err != nil {
 		return r.failedPhase(err)
 	}
-	root, err := r.adoptPublished(ctx, 0)
-	if err != nil {
+	if done, err := r.isInstalled(ctx, p.d); err != nil {
 		return r.failedPhase(err)
-	}
-	if root != nil && root.d == p.d {
+	} else if done {
 		return PhaseReplaying, nil
 	}
 	if err := r.stage(ctx, p, rs); err != nil {
@@ -652,6 +650,9 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := p.checkPointerRoom(ctx); err != nil {
 		return err
 	}
+	if err := r.keepPointer(ctx); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.mayInstall(ctx); err != nil {
@@ -699,45 +700,54 @@ func (r *Receiver) installRoot(ctx context.Context, p *stagePlan) error {
 	}
 	// Assemble the baseline last, after every file it can refer to.
 	for i := range p.refs {
-		a := p.refs[(i+1)%len(p.refs)]
-		target := dir + "/" + a.Name
-		present, err := exists(ctx, r.cfg.Backend, target)
-		if err != nil {
-			return err
-		}
-		if present {
-			if err := verifyWhole(ctx, r.cfg.Backend, target, a); err != nil {
-				return err
-			}
-			// An install that ended after the rename may not have synced the name.
-			if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
-				return err
-			}
-			continue
-		}
-		if p.room != nil {
-			if err := p.room(ctx, a.Length); err != nil {
-				return err
-			}
-		}
-		tmp, err := r.assemble(ctx, p, dir, a)
-		if err != nil {
-			return err
-		}
-		if err := p.fail.at("tmp:root/" + a.Name); err != nil {
-			return err
-		}
-		if err := r.cfg.Backend.Rename(ctx, tmp, target); err != nil {
-			return err
-		}
-		if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
-			return err
-		}
-		if err := p.fail.at("root/" + a.Name); err != nil {
+		if err := r.place(ctx, p, dir, p.refs[(i+1)%len(p.refs)]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// place brings a, whole, into the install root dir. A file there that is not a is kept aside
+// and replaced if r mends (mend.go).
+func (r *Receiver) place(ctx context.Context, p *stagePlan, dir string, a record.ArtifactRef) error {
+	target := dir + "/" + a.Name
+	present, err := exists(ctx, r.cfg.Backend, target)
+	if err != nil {
+		return err
+	}
+	if present {
+		if err = verifyWhole(ctx, r.cfg.Backend, target, a); err == nil {
+			// An install that ended after the rename may not have synced the name.
+			return r.cfg.Backend.SyncDir(ctx, dir)
+		}
+		if !r.cfg.Mends || ctx.Err() != nil || segment.NotTheDisk(err) {
+			return err
+		}
+	}
+	if p.room != nil {
+		if err := p.room(ctx, a.Length); err != nil {
+			return err
+		}
+	}
+	tmp, err := r.assemble(ctx, p, dir, a)
+	if err != nil {
+		return err
+	}
+	if err := p.fail.at("tmp:root/" + a.Name); err != nil {
+		return err
+	}
+	if present {
+		if err := r.setFileAside(ctx, target, a); err != nil {
+			return err
+		}
+	}
+	if err := r.cfg.Backend.Rename(ctx, tmp, target); err != nil {
+		return err
+	}
+	if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
+		return err
+	}
+	return p.fail.at("root/" + a.Name)
 }
 
 // assemble writes artifact a from its verified chunks into a synced tmp file
@@ -748,7 +758,16 @@ func (r *Receiver) assemble(ctx context.Context, p *stagePlan, dir string, a rec
 	if err != nil {
 		return "", err
 	}
-	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	defer func() {
+		if retErr = errors.Join(retErr, f.Close()); retErr != nil { // a later try writes another one
+			_ = r.cfg.Backend.Unlink(context.WithoutCancel(ctx), name)
+		}
+	}()
+	if p.tables[a.Name] == nil {
+		if err := r.ensureTable(ctx, p, nil, a); err != nil {
+			return "", err
+		}
+	}
 	for i := range chunkCount(a) {
 		data, err := r.readChunk(ctx, p, a, i)
 		if err != nil {
@@ -806,17 +825,22 @@ func readVerified(ctx context.Context, b segment.Backend, name string, a record.
 // the first one: a changed copy takes no frame until the root pointer is published, so a
 // refusal in between would close whole copies beside the one that stops it. A copy that is not
 // open is read whole for that, which ctx ends; the changes themselves are short and ctx does
-// not cut them. The caller holds r.mu.
+// not cut them. A damaged copy is set aside and begun anew at its cut (badcopy.go). The caller
+// holds r.mu.
 func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 	var copies []*copyState
 	var cuts []record.SourceCut
+	bad := map[*copyState]bool{}
 	for _, sc := range p.m.Sources {
 		if !r.copyStream(sc.Stream) || sc.Through == 0 || sc.Last == nil {
 			continue
 		}
 		c, err := r.loadUntil(ctx, sc.Stream)
 		if err != nil {
-			return err
+			if err := r.replaceable(ctx, c, sc, err); err != nil {
+				return err
+			}
+			bad[c] = true
 		}
 		if c.held != nil {
 			// Also if the resync covers that frame: see "How a loss ends" in
@@ -831,6 +855,11 @@ func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 	whole := context.WithoutCancel(ctx)
 	for i, c := range copies {
 		sc, stream := cuts[i], c.stream
+		if bad[c] {
+			if err := r.setCopyAside(whole, c); err != nil {
+				return err
+			}
+		}
 		_, err := c.src.InstallResync(whole, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
 			TempName: newTempName, Failpoint: func(point string) error {
 				return p.fail.at(fmt.Sprintf("copy:%s/%s:%s", stream.Origin, stream.Journal, point))

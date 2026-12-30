@@ -49,6 +49,13 @@ and installs it. It gives up its older frames for it. When the replica has confi
 A ends the order with a second record, and new frames reach the replica as before. A failure on
 the way is in the replica's log as `replica resync`. The replica needs room on its disk for the checkpoint.
 
+**A replica with a bad disk.** A checkpoint that went bad on the replica is written again from what
+the replica still has of it, or replaced by the next one that you order. Until then the replica
+confirms nothing that rests on it. A damaged copy of another node's journal is replaced too. The
+damaged files stay on the disk, in `replica-gated-v3/.../damaged-*` and `replica-v3/divergent-evidence/`, and
+the disk keeps the note of a loss (`replica-lost-v3`). If the damaged copy is that of A's journal, the
+replica does not see the order. [E5](Checkpoints/02-rc05-policy-grants-resync-layout.md) has the rules.
+
 **The answer** is one JSON object:
 
 | Field | Meaning |
@@ -84,8 +91,10 @@ Set it on every node or on none: a node without it does not follow an order. It 
 - The audit log has the request before A writes anything, and then its end: `applied`, `unchanged`,
   `rejected` or `uncertain`. Each names the replica, and the order if there is one. A refused request is there as `denied`.
   An older build does not start with an audit log that has such a record: move the log away first.
-- One at a time. A second request gets `busy: ...` at once. The limit is 2 minutes, since A may read a whole
-  checkpoint first. The stop of the daemon ends it.
+- One at a time. A second request gets `busy: ...` at once. The stop of the daemon ends it.
+- **The limit is 2 minutes, and A reads the whole checkpoint first.** So a checkpoint that A's disk does not
+  give within that time cannot be ordered: 1 GiB needs about 9 MiB/s. The answer is then a refusal
+  (`rejected`) and nothing was written; to ask again helps only if the disk was busy.
 
 ## Parts
 

@@ -280,6 +280,26 @@ func TestReplicaResyncTimeLimit(t *testing.T) {
 	})
 }
 
+// At the end of its time the hook knows that it had not begun to write. The log says so then.
+func TestReplicaResyncTimeEndsBeforeTheOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var trail auditTrail
+		s := &Server{inspectCtx: t.Context(), config: Config{VolumeID: inspectVolume, Audit: trail.record, RequestResync: func(ctx context.Context, _, _ string) (ReplicaResync, error) {
+			<-ctx.Done()
+			return ReplicaResync{}, NotOrdered(ctx.Err())
+		}}}
+		r := s.requestResync(Peer{UID: uint32(os.Geteuid())}, resyncRequest())
+		if r.Error != "replica resync: context deadline exceeded" || !strings.HasSuffix(trail.trail(), ":rejected") {
+			t.Fatalf("%+v, %s", r, trail.trail())
+		}
+	})
+	if err := NotOrdered(ErrUncertain); !errors.Is(err, ErrUncertain) {
+		t.Fatal(err)
+	} else if outcome, _ := resyncOutcome(t.Context(), resyncRequest(), ReplicaResync{}, err); outcome != "uncertain" {
+		t.Fatal("a doubt is told as a refusal")
+	}
+}
+
 // A hook that takes longer than the connection's first deadline is still answered.
 func TestReplicaResyncLongerThanOthers(t *testing.T) {
 	t.Parallel()

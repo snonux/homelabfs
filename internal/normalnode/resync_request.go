@@ -77,11 +77,11 @@ func (c *CatchUp) requestCurrent(ctx context.Context, q resyncAsk) (ResyncReques
 		return ResyncRequested{}, err
 	}
 	// The replica gives up its frames for it, so every byte is read before that.
-	h, _, err := storeHolder(ctx, c.journals.backend, q.a)
+	whole, err := wholeStored(ctx, c.journals.backend, q.a, at)
 	if err != nil {
 		return ResyncRequested{}, fmt.Errorf("normalnode: checkpoint %x does not read whole: %w", at.Digest[:8], err)
 	}
-	if h == nil || h.Checkpoint() != at.Digest {
+	if !whole {
 		return ResyncRequested{}, errCurrentMoved
 	}
 	return c.appendRequest(ctx, q, at)

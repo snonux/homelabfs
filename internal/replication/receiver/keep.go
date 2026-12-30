@@ -93,7 +93,7 @@ func (r *Receiver) departedReady(ctx context.Context, c *copyState) bool {
 	if c.src == nil && c.err == nil {
 		r.loadDeparted(ctx, c)
 	}
-	if c.src != nil && c.err == nil && !c.gated && !slices.Contains(c.missing, c.ck.last) {
+	if c.src != nil && c.err == nil && !c.gated && r.founded(c) && !slices.Contains(c.missing, c.ck.last) {
 		return true
 	}
 	c.blocked = true

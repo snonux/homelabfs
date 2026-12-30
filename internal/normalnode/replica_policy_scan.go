@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -131,7 +132,10 @@ func (k *checkedCheckpoint) whole(ctx context.Context, b segment.Backend, a reco
 	if k.d == d && time.Since(k.at) < policyRecheck {
 		return k.err == nil, k.err
 	}
-	h, _, err := storeHolder(ctx, b, a)
+	at, ok, err := closurestore.ReadCurrentManifest(ctx, b, a.Cluster, a.Closure)
+	if err == nil && ok {
+		ok, err = wholeStored(ctx, b, a, at)
+	}
 	if ctx.Err() != nil {
 		return false, ctx.Err() // says nothing about the files
 	}
@@ -139,10 +143,10 @@ func (k *checkedCheckpoint) whole(ctx context.Context, b segment.Backend, a reco
 		*k = checkedCheckpoint{d: d, at: time.Now(), err: err}
 		return false, err
 	}
-	if h == nil {
+	if !ok {
 		return false, nil
 	}
-	*k = checkedCheckpoint{d: h.Checkpoint(), at: time.Now()}
+	*k = checkedCheckpoint{d: at.Digest, at: time.Now()}
 	return k.d == d, nil
 }
 

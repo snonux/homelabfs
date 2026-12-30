@@ -140,16 +140,28 @@ func (s *Server) requestResync(peer Peer, r ReplicaResyncRequest) Response {
 	return response
 }
 
-// resyncOutcome names the end of the hook for the audit. An error at the end of the time, or an
-// answer that is none, does not say whether the order was written.
+// ErrNotOrdered is what an error of NotOrdered is. Its text shows nowhere.
+var ErrNotOrdered = errors.New("no order was written")
+
+// NotOrdered marks an error of the hook that came before it began to write the order. The text
+// stays as it is.
+func NotOrdered(err error) error { return notOrdered{err} }
+
+type notOrdered struct{ error }
+
+func (e notOrdered) Unwrap() error        { return e.error }
+func (e notOrdered) Is(target error) bool { return target == ErrNotOrdered }
+
+// resyncOutcome names the end of the hook for the audit. An error at the end of the time, unless it
+// is ErrNotOrdered, or an answer that is none, does not say whether the order was written.
 func resyncOutcome(ctx context.Context, r ReplicaResyncRequest, got ReplicaResync, err error) (string, error) {
-	unknown := errors.Is(err, ErrUncertain)
+	unknown := errors.Is(err, ErrUncertain) || ctx.Err() != nil && !errors.Is(err, ErrNotOrdered)
 	if err == nil {
 		err = got.answers(r)
 		unknown = err != nil
 	}
 	switch {
-	case err != nil && (unknown || ctx.Err() != nil):
+	case err != nil && unknown:
 		if !errors.Is(err, ErrUncertain) {
 			err = fmt.Errorf("%w (%w)", ErrUncertain, err)
 		}

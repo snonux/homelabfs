@@ -343,14 +343,41 @@ override**):
     promise (`receiver.Config.MayInstall`). From the first changed copy to the root pointer
     nothing stops it, which is short; it then counts as done before the new authority. The last
     checkpoints of the round are still written.
+  - *A damaged installed checkpoint* (`receiver/mend.go`, only with `RoleConfig.Resync`; any other
+    receiver refuses to open). The root pointer, the manifest or an installed file of D does not
+    read, twice. r notes the trace of a loss and goes on without D.
+    **What a receiver checkpoint may still claim:** nothing for a copy with a RESYNC anchor. All
+    below that anchor was only in D, and `Durable` names a whole prefix, so it cannot leave that part
+    out. r writes no checkpoint for such a copy and shows none, neither in PROGRESS nor in a
+    reply. A new launch of r thus has no word about it that a trim anywhere could rest on. The
+    same copy is refused to readers, trims, releases, inspection and restore. Copies without
+    such an anchor go on as before. The copy still takes frames, since A's stream may name the D
+    that ends this. What r confirmed before it saw the damage cannot be taken back: within a
+    launch `Durable` never goes down. That is as with any file that goes bad after it was
+    confirmed. r looks at each start and while a request is open.
+    It ends in one of two ways. (1) A later D is installed; of the damaged one only the pointer
+    is read. (2) Without that r writes each bad file again from the chunks of the stage,
+    checked, through a synced tmp file and a rename (`MendInstalled`); a bad root pointer is
+    published again from the stage that the anchors of the copies name. Then all is read whole, and the
+    checkpoints that waited are written. The damaged bytes stay as `damaged-*` beside the stages. A bad
+    chunk or manifest is not mended, and only a later D helps.
+  - *A damaged copy* (`receiver/badcopy.go`) does not stop an install that covers its stream. The
+    install moves the directory of the copy to `replica-v3/divergent-evidence/`, changed in
+    nothing, and begins an empty copy with a RESYNC anchor at `Through+1`. It does so only if
+    the files do not read twice for a reason of the disk, no cut last write explains it, every own
+    journal of r is read, the note of the loss is durable, and r confirmed no other frame at
+    `Through` than D names. Frames above `Through` that r confirmed are lost with the copy: it is LOST,
+    and nobody may rest on it, until its origin has sent them again. If the origin has let
+    them go, it stays so. In every other case the install fails before it changes a copy.
   - *Way back.* A writes `INCREMENTAL` once the present launch of r confirmed every stream of the
     policy's suffix up to `Start-1`, and A's own stream up to the policy. **This is what complete
     means here.** `CURRENT` also wants every owed tail reached, and A cannot tell that of a
     moment, since the tails grow with each write. What comes behind the policy is under the
     ordinary lag rules. The proof is r's receiver checkpoints, whose bytes PROGRESS brings from
     r's own stream; a trim rests on the same. After a restart A reads the request in its
-    journal and gets the checkpoints with the next session.
-  - *Limits.* r must be able to take A's stream up to the policy. If frames of A below D's cut
+    journal and gets the checkpoints with the next session. If this fails for one replica, A
+    tries that one again after a minute; the others go on.
+  - *Limits.* A damaged copy of A's own stream hides the policy, so r cannot follow one. r must be able to take A's stream up to the policy. If frames of A below D's cut
     are gone from A's journal and r never had them, r does not see the policy. If the root
     pointer names D already, a request for D installs nothing, also if a copy lost frames
     since. The first policy frame pins A's own journal from there on (RC22 cannot name a policy

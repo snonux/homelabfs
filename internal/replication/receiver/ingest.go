@@ -204,7 +204,7 @@ func (r *Receiver) reply(c *copyState, action Action) Reply {
 	if action == Hole || action == Progress {
 		rep.HoleAt = c.through + 1
 	}
-	if c.ck != nil {
+	if c.ck != nil && r.founded(c) {
 		rep.Checkpoint = append([]byte(nil), c.ck.data...)
 	}
 	return rep
@@ -241,13 +241,14 @@ type Checkpoint struct {
 
 // Checkpoints returns the latest checkpoint of every stream that this launch
 // wrote, in a stable order. One of an earlier launch is left out: it says
-// nothing about what this launch verified.
+// nothing about what this launch verified. So is one of a copy that rests on an installed
+// checkpoint that does not read (mend.go).
 func (r *Receiver) Checkpoints() ([]Checkpoint, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Checkpoint
 	for s, c := range r.streams {
-		if c.ck == nil || c.ck.launch != r.cfg.Self {
+		if c.ck == nil || c.ck.launch != r.cfg.Self || !r.founded(c) {
 			continue
 		}
 		ref, err := record.NormalReference(c.ck.data)

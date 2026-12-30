@@ -47,8 +47,9 @@ func (r *Receiver) FinishResync(ctx context.Context, room func(context.Context, 
 	return true, nil
 }
 
-// gatedAnchors are the top anchors of the copies that an install left gated. A copy that does
-// not open is no reason to leave the others.
+// gatedAnchors are the top anchors of the copies that an install left gated, and of all that a
+// resync changed while the root pointer itself does not read: the newest of their stages is
+// published again then. A copy that does not open is no reason to leave the others.
 func (r *Receiver) gatedAnchors(ctx context.Context) ([]segment.OriginAnchor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -61,11 +62,12 @@ func (r *Receiver) gatedAnchors(ctx context.Context) ([]segment.OriginAnchor, er
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err != nil || !c.gated {
+		if err != nil || !c.gated && (r.broken == nil || r.installed != nil) {
 			continue
 		}
-		anchors := c.src.Anchors()
-		out = append(out, anchors[len(anchors)-1])
+		if anchors := c.src.Anchors(); len(anchors) > 0 && anchors[len(anchors)-1].Basis == segment.AnchorResync {
+			out = append(out, anchors[len(anchors)-1])
+		}
 	}
 	return out, nil
 }
