@@ -66,7 +66,7 @@ func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, e
 			if raw, ref, err = r.enclose(original, s.Frames[i], next); err != nil {
 				return Forwarded{}, err
 			}
-			if room -= int64(len(raw)); room < 0 { // with it no later look could read the disk
+			if room -= int64(len(s.Frames[i])); room < 0 { // with it no later look could read the disk
 				return Forwarded{}, errReportRoom
 			}
 			missing, added, next = append(missing, raw), append(added, keptFrame{original, ref}), next+1
@@ -161,9 +161,10 @@ func (r *nodeReport) remember(d *reportDisk, own SealedReport) (*reportLook, err
 			}
 		}
 	}
-	if len(d.whole) == 0 { // it was written since, and sealed
-		for _, raw := range own.Set.Frames {
-			l.room -= 2 * int64(len(raw))
+	if len(d.whole) == 0 { // it was written since, and sealed, if no try before did that
+		size := int64(bytesOf(own.Set.Frames))
+		if l.room -= size; !slices.ContainsFunc(d.seals, func(s keptSeal) bool { return s.attempt == r.promise.Transition && s.launch == r.self.Incarnation }) {
+			l.room -= size
 		}
 	}
 	if own.Set.Stream == r.own() {

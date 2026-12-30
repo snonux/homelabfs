@@ -33,7 +33,7 @@ func (h *history) reportedBefore(n int) (whole, names Disk) {
 		h.t.Fatal(err)
 	}
 	for _, raw := range own.Frames[s.First-1:] {
-		if attempt, ok, err := AttemptOf(raw); err != nil || !ok || attempt != h.promise().Transition {
+		if attempt, _, ok, err := AttemptOf(raw); err != nil || !ok || attempt != h.promise().Transition {
 			h.t.Fatal(attempt, ok, err)
 		}
 		left, _, err := l.Leave(raw)

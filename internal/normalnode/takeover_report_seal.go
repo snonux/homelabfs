@@ -28,7 +28,7 @@ const (
 	sealDirectory = "takeover-report-v1"
 	sealSuffix    = ".seal"
 	// maxSealed is the most that the seals of one attempt have together: each launch of the node makes one at most. It is
-	// also the most that one look keeps in memory of reports and seals.
+	// also the most that one look keeps in memory of the reports and seals of its attempt.
 	maxSealed = record.MaxReportWhole
 	// maxReport is the most that one report has: a node keeps its own twice, as the seal and in its journal, and that of
 	// the other node.
@@ -52,9 +52,9 @@ type keptSeal struct {
 }
 
 // sealed are the seals of every attempt against this authority at this node. An earlier attempt ends, and what its seal
-// says of the disk stays true. One that is no report of its launch and its attempt is damage, and refused. takes counts
+// says of the disk stays true. One that is no report of its launch and its attempt is damage, and refused. d counts
 // what is kept.
-func (r *nodeReport) sealed(ctx context.Context, takes func(bytes int) error) (out []keptSeal, err error) {
+func (r *nodeReport) sealed(ctx context.Context, d *reportDisk) (out []keptSeal, err error) {
 	attempts, err := namesIn(ctx, r.seals.root, sealDirectory)
 	if err != nil {
 		return nil, err
@@ -70,23 +70,26 @@ func (r *nodeReport) sealed(ctx context.Context, takes func(bytes int) error) (o
 			if err != nil || !ours {
 				return err
 			}
-			room := 0
 			if attempt == r.promise.Transition {
-				for _, raw := range frames {
-					room += len(raw)
-				}
-			} else {
-				s = nameOnly(s)
-				room = nameRoom * (len(s.Refs) + len(s.Records[0].Frontiers))
+				out = append(out, keptSeal{attempt, launch, s})
+				return d.takes(bytesOf(frames))
 			}
+			s = nameOnly(s)
 			out = append(out, keptSeal{attempt, launch, s})
-			return takes(room)
+			return d.takesNames(nameRoom * (len(s.Refs) + len(s.Records[0].Frontiers)))
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func bytesOf(frames [][]byte) (n int) {
+	for _, raw := range frames {
+		n += len(raw)
+	}
+	return n
 }
 
 // sealOf is one seal, held against its name and the promise. ours is false if it names no journal of this authority.

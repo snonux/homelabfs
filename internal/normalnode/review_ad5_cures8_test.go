@@ -137,6 +137,11 @@ func TestReviewCuresTheRoomOfAFrontier(t *testing.T) {
 		}
 		return len(raw)
 	}
+	if none := size(0); none > recordRoom {
+		t.Errorf("a record without a frontier has %d bytes, and the plan counts %d", none, recordRoom)
+	} else {
+		t.Logf("%d bytes without one", none)
+	}
 	if each := size(101) - size(100); each > frontierRoom {
 		t.Errorf("a frontier has %d bytes, and the plan counts %d", each, frontierRoom)
 	} else {

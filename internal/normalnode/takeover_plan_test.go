@@ -215,6 +215,14 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
 			}
 		}, []string{BlockReport}},
+		{"the same with the starts that wrote nothing", func(f *planFacts) {
+			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
+			for i := range 200 { // 19.6 MiB of 21.3 without them
+				f.disk.wrote[record.UUID{1, byte(i)}] = true
+				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
+			}
+			f.disk.begun = 1000
+		}, []string{BlockReport}},
 		{"starts that cannot be listed", func(f *planFacts) { f.disk.starts = errors.New("too many") }, []string{BlockReport}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
 		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},

@@ -31,16 +31,17 @@ func NewLeaver(a record.NormalAuthority) (*Leaver, error) {
 	return &Leaver{scope: c}, err
 }
 
-// AttemptOf is the attempt whose report the frame raw is a part of. ok is false if it is a part of none.
-func AttemptOf(raw []byte) (attempt record.UUID, ok bool, err error) {
+// AttemptOf is the attempt whose report the frame raw is a part of. ok is false if it is a part of none. size is that of the
+// frame as its reporter made it, whoever keeps it.
+func AttemptOf(raw []byte) (attempt record.UUID, size int, ok bool, err error) {
 	r, _, err := decode(raw)
 	switch p := r.Payload.(type) {
 	case record.OriginCloseReport:
-		return p.Promise.Transition, true, err
+		return p.Promise.Transition, len(raw), true, err
 	case record.ForwardedReport:
-		return p.Transition, true, err
+		return p.Transition, len(p.Frame), true, err
 	}
-	return attempt, false, err
+	return attempt, 0, false, err
 }
 
 // nameSize is about what a NormalRef takes in memory, or a statement with one.

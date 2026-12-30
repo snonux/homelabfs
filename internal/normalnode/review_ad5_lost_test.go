@@ -1,9 +1,10 @@
 package normalnode
 
 // Attacks of the independent review of the takeover without the disk of A (docs/reviews/REVIEW-ad5-lost-a.md), on the
-// cures C1 to C4. A test with F and a number in its name fails until that finding is cured.
+// cures C1 to C4. F and a number in the name of a test is the finding that it showed; it is cured.
 
 import (
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -21,8 +22,9 @@ func setBytes(s survey.Set) (n int64) {
 }
 
 // F4: a report may have a third of the room, and a node keeps three. The frame around each frame of the other report, and the
-// names of earlier attempts, are in none of the thirds. So two reports that each pass do not fit together, and that is found
-// at S2, when the authority is closed.
+// names of earlier attempts, were in none of the thirds. So two reports that each passed did not fit together, and that was
+// found at S2, when the authority is closed. Now neither counts there, nor is a report counted three times whose seal a try
+// before had kept.
 func TestReviewLostDiskF4TwoReportsThatEachFit(t *testing.T) {
 	s := newSmall(t, vfs.Lose, vfs.Lose)
 	o := newSmallOf(t, id(4), vfs.Lose, vfs.Lose)
@@ -35,8 +37,28 @@ func TestReviewLostDiskF4TwoReportsThatEachFit(t *testing.T) {
 	}
 	third := max(setBytes(own.Set), setBytes(other))
 	r.mostReports, r.remembers = 3*third, nil
+	for try := range 2 { // the second one finds it all on the disk
+		if _, err := r.forward(t.Context(), other.Frames); err != nil {
+			t.Fatalf("own report %d bytes, the other %d, room for three of %d, try %d: %v", setBytes(own.Set), setBytes(other), third, try, err)
+		}
+		r.remembers = nil
+	}
+	s = newSmall(t, vfs.Lose, vfs.Lose)
+	s.promise = o.promise
+	r = s.launch(nil)
+	d, _, err := r.standing(t.Context())
+	if !errors.Is(err, errNoReport) {
+		t.Fatal(err)
+	}
+	if _, err := r.sealAnew(t.Context(), d); err != nil { // and here the append fails
+		t.Fatal(err)
+	}
+	r.mostReports = 3 * third
+	if _, err := r.seal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.forward(t.Context(), other.Frames); err != nil {
-		t.Errorf("own report %d bytes, the other %d, room for three of %d: %v", setBytes(own.Set), setBytes(other), third, err)
+		t.Fatalf("behind a seal that was there: %v", err)
 	}
 }
 

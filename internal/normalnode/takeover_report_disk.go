@@ -33,7 +33,8 @@ type reportDisk struct {
 	torn  []*segment.OwnCutEnd
 	seals []keptSeal
 	left  int64 // what may still be read of work (record.WorkOf)
-	room  int64 // what may still be kept of reports and seals
+	room  int64 // what may still be kept of the reports and seals of this attempt
+	names int64 // and of the names of what earlier attempts left
 }
 
 // reportMargin is what a report takes over the bound of the plan. The old authority serves up to C1, so there can be more work
@@ -44,8 +45,15 @@ const reportMargin = 32 << 20
 func (r *nodeReport) mostWork() int64 { return cmp.Or(r.most, record.MaxReportWork+reportMargin) }
 
 // errReportRoom: the reports on this disk are more than this node takes into its memory. That is not its work, and no
-// other limit counts them.
+// other limit counts them. Three reports that each passed maxReport always have room: only they count, each as its reporter
+// made it. The frame around each frame of another node's report counts nowhere, as record.MaxReportStarts bounds these.
 var errReportRoom = fmt.Errorf("%w: more than %d MiB of reports and their seals", survey.ErrTooLarge, maxSealed>>20)
+
+// maxNames is the most that a look keeps in memory of what earlier attempts left. It is found at S1, never at S2. No plan counts
+// it: whoever has any of it has closed the authority already.
+const maxNames = 64 << 20
+
+var errReportNames = fmt.Errorf("%w: earlier attempts left more than %d MiB of names", survey.ErrTooLarge, maxNames>>20)
 
 // nameRoom is about what a name of a frame takes in memory.
 const nameRoom = 320
@@ -53,6 +61,13 @@ const nameRoom = 320
 func (d *reportDisk) takes(bytes int) error {
 	if d.room -= int64(bytes); d.room < 0 {
 		return errReportRoom
+	}
+	return nil
+}
+
+func (d *reportDisk) takesNames(bytes int) error {
+	if d.names -= int64(bytes); d.names < 0 {
+		return errReportNames
 	}
 	return nil
 }
@@ -67,7 +82,7 @@ func (r *nodeReport) read(ctx context.Context) (*reportDisk, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReportDisk, err)
 	}
-	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: r.mostWork(), room: cmp.Or(r.mostReports, 3*r.most, maxSealed)}
+	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: r.mostWork(), room: cmp.Or(r.mostReports, 3*r.most, maxSealed), names: cmp.Or(r.mostNames, maxNames)}
 	if err := r.readTorn(ctx, d, out); err != nil {
 		return nil, err
 	}
@@ -160,20 +175,24 @@ func (r *nodeReport) framesOf(ctx context.Context, s planStream, out *reportDisk
 			j.Frames = append(j.Frames, raw)
 			return true, nil
 		}
-		attempt, report, err := survey.AttemptOf(raw)
+		attempt, size, report, err := survey.AttemptOf(raw)
 		if err != nil {
 			return false, err
 		}
-		if !report || attempt == r.promise.Transition {
+		switch {
+		case !report:
 			j.Frames = append(j.Frames, raw)
-			return true, out.takes(len(raw))
+			return true, out.takesNames(len(raw))
+		case attempt == r.promise.Transition:
+			j.Frames = append(j.Frames, raw)
+			return true, out.takes(size)
 		}
 		l, size, err := leaver.Leave(raw)
 		if err != nil {
 			return false, err
 		}
 		j.Left = append(j.Left, l)
-		return true, out.takes(size)
+		return true, out.takesNames(size)
 	})
 	slices.Reverse(j.Frames)
 	slices.Reverse(j.Left)
@@ -213,7 +232,7 @@ func (r *nodeReport) durable(ctx context.Context, dir string) error {
 // mark says what makes the report UNKNOWN: the disk may have lost an own frame that somebody was told of. A person
 // clears it, and no repair takes it away (docs/spec/Takeover/01, "A seal can end too early").
 func (r *nodeReport) mark(ctx context.Context, lost bool, own []record.OriginStream, out *reportDisk) (err error) {
-	if out.seals, err = r.sealed(ctx, out.takes); err != nil {
+	if out.seals, err = r.sealed(ctx, out); err != nil {
 		return err
 	}
 	if lost {

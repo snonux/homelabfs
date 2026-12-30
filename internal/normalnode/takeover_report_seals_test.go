@@ -198,9 +198,9 @@ func TestTheRoomForReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := maxSealed - d.room
-	if before := written - 2*last; all < 2*last || all-2*last > before/3 { // the more starts, the less of it
-		t.Fatalf("a look keeps %d bytes of %d, and the last report has %d", all, written, last)
+	all, names := maxSealed-d.room, maxNames-d.names
+	if before := written - 2*last; all != 2*last || names == 0 || names > before/3 { // the more starts, the less of it
+		t.Fatalf("a look keeps %d and %d bytes of %d, and the last report has %d", all, names, written, last)
 	}
 	o := newSmallOf(t, id(4), vfs.Lose, vfs.Lose)
 	o.promise = s.promise
@@ -214,6 +214,14 @@ func TestTheRoomForReports(t *testing.T) {
 	}
 	r.mostReports, r.remembers = all-1, nil
 	if _, err := r.seal(t.Context()); !errors.Is(err, errReportRoom) {
+		t.Fatal(err)
+	}
+	r.mostReports, r.mostNames, r.remembers = all+size(other), names-1, nil
+	if _, err := r.seal(t.Context()); !errors.Is(err, errReportNames) || !errors.Is(err, survey.ErrTooLarge) {
+		t.Fatal(err)
+	}
+	r.mostNames, r.remembers = names, nil
+	if _, err := r.forward(t.Context(), other.Frames); err != nil {
 		t.Fatal(err)
 	}
 }

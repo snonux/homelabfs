@@ -248,8 +248,12 @@ func (d *planDisk) weigh(s *planStream, raw []byte, ref record.NormalRef) {
 	}
 }
 
-// frontierRoom is more than one journal takes in one record of a report.
-const frontierRoom = 512
+const (
+	// frontierRoom is more than one journal takes in one record of a report.
+	frontierRoom = 512
+	// recordRoom is more than such a record takes without them. Each start has one, also one that wrote nothing.
+	recordRoom = 2 << 10
+)
 
 // reports is why this node could not make its report (S1), as far as what was read shows. It is asked before C1, as behind
 // that the old authority is closed for good.
@@ -260,7 +264,7 @@ func (d planDisk) reports() error {
 			own++
 		}
 	}
-	switch size := int64(len(d.wrote)) * int64(own) * frontierRoom; {
+	switch size := int64(d.begun)*recordRoom + int64(len(d.wrote))*int64(own)*frontierRoom; {
 	case d.starts != nil:
 		return d.starts
 	case d.begun > record.MaxReportStarts:
@@ -270,7 +274,7 @@ func (d planDisk) reports() error {
 	case own > maxReportJournals:
 		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
 	case size > maxReport:
-		return fmt.Errorf("%d launches of this node wrote %d journals, and a report of that has up to %d MiB of %d", len(d.wrote), own, size>>20, maxReport>>20)
+		return fmt.Errorf("this node was started %d times and %d of its launches wrote %d journals, and a report of that has up to %d MiB of %d", d.begun, len(d.wrote), own, size>>20, maxReport>>20)
 	}
 	return nil
 }

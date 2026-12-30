@@ -58,6 +58,7 @@ type nodeReport struct {
 	most      int64                                   // work that it reads (record.WorkOf), zero is record.MaxReportWork and the margin
 	// mostReports are the bytes of reports and seals that it keeps in memory, zero is three times most, or maxSealed.
 	mostReports int64
+	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
 	batch       int // of frames that go at once, zero is frameBatch
 }
 
