@@ -7,9 +7,10 @@
 > trims a chain with phase slots.
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
-> 9 its images; 10 the next one in the same authority.
+> 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover;
+> 12 the table of operations.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 10 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3 and 8 to 12 are built, off by default, in Go only and with no caller.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -56,7 +57,8 @@ The rest is a plan.
    itself: it reads the prefix from its own disk, its own journal and its copies of the others',
    from the last start that it proved. It makes the checkpoint from that, and writes the digest
    down durably. A does the same and takes nothing from its running state. Two things must be
-   handed to every such node first, durably, and nothing hands them on today:
+   handed to every such node first, durably. Item 11 has the record and the store; nothing carries
+   it to a third node yet:
    - *What lies before the running authority.* Its history needs the sealed disks of all admitted
      nodes, or a start behind that authority. A start that was proven inside it does not help once it
      has ended, since what came behind that place needs the seals again. Only the node that led
@@ -84,10 +86,9 @@ The rest is a plan.
 5. **What the format of today cannot hold.** Each is refused by name, so nothing is lost, but a
    volume in use passes the first three soon:
    - *4096 identities* over the whole history, one for each write and transaction ever made, also
-     after retirement (part 10, item 7, 5c). The checkpoint of today's ordinary chain keeps the
-     same list outside its frame, in the baseline artifact, bounded by the view's ledger
-     (up to 2^20). A 3.5 checkpoint must do so too: the frame has the number and the
-     hash of the table, and whoever starts there gets the table with the images.
+     after retirement (part 10, item 7, 5c). For a start this is solved, item 12. A checkpoint of
+     version 1, which a handoff carries, still has the list in its frame. It is no start, needs
+     every journal from the first baseline, and meets the next limit long before.
    - *About 512 slots* in one checkpoint. The capture verifies the graph of all frames that it
      reads, and that holds 4096 frames; a slot has 8 in the simulated closure
      (`TestReview6aHowManySlotsACaptureHolds`). The list of slots itself holds 4096. So a
@@ -96,6 +97,12 @@ The rest is a plan.
    - *4096 floors* of one session. Each floor ever made is carried, also behind a start, and a
      successor issues each again. A client that keeps its session needs a rule by which old
      floors become one.
+   - *A return that A sealed* ([Takeover part 20](../Takeover/20-return-above-a-floor.md)). From then on no mixed checkpoint can
+     be made in that authority, from the baseline or behind a start: the capture gives the graph
+     rules no installed authorities, and they refuse every seal without them. If the node that
+     returned had staged a write that A then declined, the prefix and a recovery refuse as well
+     (`a fragment encloses another origin's grant`). Both fail closed. 6d has to solve it, or a
+     long-lived authority with one return in it is never trimmed.
    - *4096 sessions,* closed ones too, and *4096 answers* that no floor has retired. The second is
      the client's to bound. The first needs a rule for when a tombstone may go; until then it is
      refused as today.
@@ -104,8 +111,10 @@ The rest is a plan.
    - *6a:* the prefix and the digest as a chain. Built.
    - *6b, a start inside an authority.* Built, item 8, with its images, item 9, and with
      the next one behind it in the same authority, item 10.
-   - *6b2, handing on what lies before* (item 4), before any producer.
-   - *6c, the identities outside the frame* (item 5).
+   - *6b2, handing on what lies before* (item 4), before any producer. The record, its store and
+     A's part are built, item 11. The way to a third node belongs to whoever runs a recovery in a
+     daemon.
+   - *6c, the identities outside the frame.* Built for a start, item 12.
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
      the checkpoint, the table and the images. This replaces the older plan of facts from a
      running A. It installs none of them where B's pin (part 9, item 4) reads what a checkpoint
@@ -192,8 +201,9 @@ The rest is a plan.
      these images and stands every check of item 8. A recovery refuses other images than the start
      names. No later recovery proves them, so a producer must have the images, the checkpoint and
      the start's digest durable before it trims anything.
-   - *Not every prefix makes a start.* The capture refuses a place that no transaction
-     of the same authority lies before, and one where a volume has no finished slot yet. A producer has to choose a later K then.
+   - *Not every prefix makes a start.* The capture refuses a place that no phase slot
+     of the same authority lies before (a session or a floor is one too), and one where a volume has no
+     finished slot yet. A producer has to choose a later K then.
    - *What a prefix does not do.* It proves no other images and keeps no evidence for a later
      recovery, so it refuses `Offered`, `Captured`, `Retain` and `Accept`.
 
@@ -224,15 +234,17 @@ The rest is a plan.
     - *The typed graph* (`record.VerifyJournalTxnGraphBehind`) has the frames behind the start.
       What they name below it is held against what the start says: the session of a claim, a floor
       or a close, the results that a floor lists (each answer that it retires, and no other), the
-      affinity of a bind, and the start's slot. No grant may have the operation of a write or a
-      transaction from below. An acceptance that a memory holder wrote later for a slot of the
+      affinity of a bind, and the start's slot. No grant may have the operation of a transaction
+      from below, or of a write that took effect there. A start does not name declined writes: a
+      client may ask for one again under a successor (part 9, slice 3b). An acceptance that a
+      memory holder wrote later for a slot of the
       start is left out.
     - *What is checked less than from the baseline.* The start does not say it, so a fault of A in
       one of these passes: which frame a floor or a close names as the one before (its number is
       checked, by the prefix); which copy of the affinity a bind names; any other dependency on a
-      frame below; and a session, a floor or the request number of an ordinary write that was used
-      below already. No recovery reads the first three, and A's own tables refuse the last. The
-      list is held by `TestReview6bNextAnotherValueInAFrame`.
+      frame below; and a session, a floor, the request number of an ordinary write or the operation
+      of a declined one that was used below already. No recovery reads the first three,
+      and A's own tables refuse the last. The list is held by `TestReview6bNextAnotherValueInAFrame`.
     - *Each link trusts the one before.* Without a start each checkpoint in P is derived anew from
       P's first frame. With one, an error in its facts goes on through every later link, and most
       such errors nothing notices (`TestReview6bNextAMistakeInAStart`). Only item 4 stands against
@@ -244,3 +256,85 @@ The rest is a plan.
     the chain has the history of the full replay. The images by `TestServiceStartsInsideAnAuthority`.
     Three in a row over the disks of real nodes by `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.
     Refusals: `TestRefusedNextStartsInsideTheSameAuthority`. Attacks: `TestReview6bNext…`.
+
+11. **The evidence of each takeover** (6b2). `origintxn.Takeover` is all that one recovery began
+    from: the successor, the authorities before it, the first baseline or the digest of its
+    start, each node's journals, the copies, the launches that ended, and what each sealed disk
+    says. It has one encoding, and the hash of that is its name on every node
+    (`keepstore.Takeovers`, a directory of its own).
+    - *Who keeps it, and when.* The A that led the takeover, once its recovery was right and before
+      it serves: first on B's disk, then on its own (`runEvidence.Takeovers`). Any other node that is
+      to prove takes the same record over from either, any time before its first proof. That it has it is a
+      condition for every checkpoint of that authority (6d) and for the trim (6e).
+    - *One set for each authority.* A second try of the same A, and B, begin from the record that
+      is there and not from what they read now: the first try has kept copies since, so it would be another set.
+      A store refuses another record for a successor that it knows (`ErrDiffer`). Before the first
+      write A asks that no authority before can be installed on its node any more, as before it
+      keeps a copy (part 10, W1).
+    - *What it gives.* `Takeover.Evidence` is the input of the same recovery. `OwnWrites` and
+      `OthersWrites` are not in it: they are the reader's own, and one that lacks them refuses, or finds the
+      same history if there is no such write.
+      `Takeover.Running` is that of a prefix of the successor: a node adds the successor's own
+      frames from its own disk and nothing else. A frame of an earlier authority from its disk is
+      refused, since the set is one for all.
+    - *A list that lacks an authority.* The journals show it only once a later authority has a
+      chosen grant, which names the history that it began from. The records show it once one of them has
+      the authority, and the first short list is kept unnoticed: of two takeovers of one closure the later one has the earlier successor in its list, behind exactly that one's
+      own list. A store refuses a record that does not fit all it has. So the list must have every
+      authority that the control root ever decided, also one that no node ever installed. **A
+      list that lacked one and is in a record refuses the right list too, for good,** also for
+      every later authority (`TestReview6b2AShortListIsKeptForGood`). No way out of that is built;
+      whoever reads the root for a daemon must not make that mistake, and a way out is to be
+      decided there.
+    - *One store for each closure.* A takeover of another closure in the same directory is refused
+      as one that does not fit.
+    - *What it is not.* No proof: whoever takes it over trusts the leading A for having read the
+      disks as they were, and for nothing else. An error in the reading is the same on all nodes, and
+      the comparison of the digests of item 4 does not find it.
+    - *Its size.* Without a start each record has the whole history again, and nothing removes
+      one. The store takes 1 GiB by default and then refuses, and with it the takeover, by name.
+      A record was 2.2 times as large as the journals in it on a small history of real nodes, since it
+      has the grants of A twice and a reference for each frame. So a history of 50 MB fills the
+      store after about 9 takeovers without a start, and one takeover over 480 MB of journals does
+      not fit at all, though the recovery reads up to 256 MiB from each disk. `Keep` and `Load`
+      also hold the bytes in RAM beside the evidence. That is to be settled before a daemon sets it.
+      Once a producer makes starts, a takeover begins at the last one and is short. When an old record may go
+      is for 6e: not before every such node has a checkpoint of its successor or of a later one.
+
+    Checked by `TestTheEvidenceOfATakeoverIsHandedOn` and `TestAPrefixFromHandedOnEvidence` over
+    simulated histories, from the first baseline, from starts, and with a copy in place of a disk;
+    by `TestLivesThatHandOnTheirTakeovers` over the disks of real nodes with a power cut at each
+    sync of A's store, and `TestASecondTryBeginsFromWhatTheFirstOneKept`; and by the tests of
+    `keepstore`: power cuts, damaged files, lists that do not fit.
+
+12. **The table of operations** (6c). A start names every write and transaction that ever took
+    effect, retired or not, since nobody may use one of those operations again. The list is not in its
+    frame. `MixedStart.Operations` has the number of them and the SHA-256 of the table.
+    - *The table* (`record.EncodeMixedOperations`): the magic `HFSOPER` and a byte 1, the number in eight bytes,
+      and 48 bytes for each: the operation, and the node and incarnation of its origin, in
+      ascending order and none twice. It holds up to 2^20, as a view's ledger does, so at most
+      about 50 MB. One more is refused by name.
+    - *In memory* a start has the list where it was, in `MixedChain.Identities`. The encoding leaves it out and
+      the digest is the same with and without it, so the proof of a start needs no table.
+      Decoding gives a start without it, and `record.WithMixedOperations` puts it back, only
+      from the very bytes that the start names.
+    - *Who needs it.* A recovery that begins there, which hands the list on into the next start,
+      and the capture of the next checkpoint in the same authority, which refuses a grant with one
+      of those operations. Both refuse a start without its table; the recovery waits.
+      A handoff keeps only the frame of its checkpoint, so it refuses a start as `UNSUPPORTED`.
+      Behind a start there is no other checkpoint either (version 1 is refused there), so an authority
+      whose history begins at a start cannot be handed off, only taken over. 6d has to settle that
+      before the first trim, for example with a handoff that carries the table too.
+    - *What a producer has to keep* (6d): the frame, this table and the images, all three durable
+      before the digest is. Each new start writes the whole table again. Once the journals are
+      trimmed nothing can make a lost table again, and a recovery waits for good.
+    - *At its limit* all steps grow with the number of operations and none with its square. With
+      2^20 of them and a short history one checkpoint took about 1 s and 270 MB of RAM more than
+      the start, and a recovery 0.1 s and 50 MB. Each start in RAM has about 48 MB for the list.
+    - *The format changed in place.* Versions 2 and 3 of `MixedChain` have the field since
+      2026-12-30, and a frame of either from an earlier build is refused. No daemon ever wrote
+      one. Version 1 is as it was.
+
+    Checked by `TestTheOperationsOfAStartAreOutsideItsFrame` (up to 100,000),
+    `TestAnotherTableOfOperationsIsRefused` and, over a simulated history that goes on behind 5,000
+    older operations, `TestAStartBehindMoreThan4096Operations`.

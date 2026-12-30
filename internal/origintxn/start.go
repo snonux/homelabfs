@@ -96,7 +96,7 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 	if len(m.Open) > 0 {
 		return record.MixedChain{}, fmt.Errorf("%w: a start with an open transaction", ErrUnsupported)
 	}
-	m.Version, m.Answers = 2, nil
+	m.Version, m.Answers, m.Identities = 2, nil, r.used()
 	if r.prefix {
 		m.Version, m.Inside = 3, &record.MixedInside{Baseline: r.inside.Baseline, Opened: slices.Clone(r.inside.Opened)}
 	}
@@ -125,7 +125,27 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 		return bytes.Compare(a.Origin.Incarnation[:], b.Origin.Incarnation[:])
 	})
 	m.Identities = slices.Compact(m.Identities) // facts names the answered ones of below too
+	var err error
+	if m.Start.Operations, err = record.OperationsOf(m.Identities); err != nil {
+		return record.MixedChain{}, fmt.Errorf("%w: a start: %v", ErrUnsupported, err)
+	}
 	return m, nil
+}
+
+// used are the operations that nobody may use again: those of the transactions and of the writes
+// that took effect. A declined write leaves no entry in the ledger of a successor (part 9 of the
+// transactions, slice 3b), so a client that asks again there gets a grant for the same operation,
+// and a start that named it would refuse every checkpoint behind it for good.
+func (r *Recovered) used() (out []record.MixedIdentity) {
+	for _, t := range r.transactions {
+		out = append(out, record.MixedIdentity{Operation: t.Operation, Origin: t.Origin})
+	}
+	for _, w := range slices.Concat(r.own, r.others) {
+		if w.Commit {
+			out = append(out, record.MixedIdentity{Operation: w.Operation, Origin: w.Origin})
+		}
+	}
+	return out
 }
 
 // retired reports whether a floor or the end of its session covers the request.
@@ -189,6 +209,9 @@ func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	cp, m := in.Start.Checkpoint, in.Start.Checkpoint.Mixed
 	if m.Version != 2 && m.Version != 3 || m.Start == nil || (m.Inside != nil) != (m.Version == 3) {
 		return in, fmt.Errorf("%w: a checkpoint that no recovery can start at", ErrUnsupported)
+	}
+	if !m.HasOperations() {
+		return in, fmt.Errorf("%w: the start's table of operations is not there", ErrWaiting)
 	}
 	if d, err := record.MixedClosureCheckpointDigest(cp); err != nil || d != in.Start.Digest {
 		return in, fmt.Errorf("%w: the start is not the checkpoint that was proven", ErrContradiction)

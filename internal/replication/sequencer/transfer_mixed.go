@@ -75,6 +75,8 @@ func (m *Machine) checkMixedImage(in TransferInput) error {
 	switch {
 	case in.Mixed == nil:
 		return reject(fsapi.Unsupported, "a transfer after a run needs a mixed checkpoint (3.5) as its image")
+	case in.Mixed.Version > 1: // its operations are not in its frame, which is all that is kept here
+		return reject(fsapi.Unsupported, "a transfer whose mixed checkpoint is a start")
 	case t.Runs == nil:
 		return reject(fsapi.Invalid, "a mixed checkpoint for a transfer without a run")
 	case m.runs == nil:

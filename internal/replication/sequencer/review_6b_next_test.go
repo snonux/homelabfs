@@ -509,15 +509,7 @@ func TestReview6bNextAMistakeInAStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		copied := func() record.MixedClosureCheckpoint {
-			raw, err := record.EncodeMixedClosureCheckpoint(start.Checkpoint)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c, err := record.DecodeMixedClosureCheckpoint(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return c
+			return storedStart(t, start.Checkpoint)
 		}
 		// through makes the starts behind s and then the recovery, and says who noticed.
 		through := func(s *origintxn.Start) (string, error) {
@@ -549,6 +541,10 @@ func TestReview6bNextAMistakeInAStart(t *testing.T) {
 			for _, change := range review6bChanges(leaf.value, map[uint16][]record.NormalRef{}, nil) {
 				bad := copied()
 				review6bLeaves(reflect.ValueOf(&bad.Mixed))[n].value.Set(change)
+				// A mistake in the table is one in its name too: else the frame alone refuses it.
+				if name, err := record.OperationsOf(bad.Mixed.Identities); err == nil && strings.HasPrefix(leaf.path, ".Identities") {
+					bad.Mixed.Start.Operations = name
+				}
 				digest, err := record.MixedClosureCheckpointDigest(bad)
 				who := "no checkpoint"
 				if err == nil {

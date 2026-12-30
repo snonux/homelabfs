@@ -19,7 +19,8 @@ import (
 // the start does not say how far it had come. The recovery that proves the checkpoint holds the
 // number against the last one. Nobody checks which copy of the affinity a bind names, any other
 // dependency on a frame below, or that a session, a floor or the request number of an ordinary
-// write is not one that was used below.
+// write is not one that was used below. The caller has to know the start by its digest, which holds
+// its table of operations too: here only their number is looked at.
 func VerifyJournalTxnGraphBehind(recovery NormalRecovery, frames map[NormalRef][]byte, start MixedClosureCheckpoint) error {
 	from, err := belowStart(start, recovery.Authority)
 	if err != nil {
@@ -37,7 +38,7 @@ type txnBelow struct {
 	floors   map[fsapi.SessionID][]uint64 // of each of them, with zero for none
 	affinity TxnAffinity
 	results  map[NormalRef]RequestID // the answers that no floor covers yet, by their frame in P
-	used     map[UUID]bool           // the operations of all writes and transactions
+	used     map[UUID]bool           // the operations of all transactions, and of the writes that took effect
 }
 
 func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, error) {
@@ -48,6 +49,9 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 	}
 	if hash != start.Manifest.Authority || m.Version != 3 || m.Inside == nil || m.Place != start.Manifest.Cut || len(m.Open) > 0 {
 		return nil, failure("normal graph behind a checkpoint that is no start inside an authority")
+	}
+	if !m.HasOperations() {
+		return nil, failure("normal graph behind a start without its table of operations")
 	}
 	b := &txnBelow{cut: m.Place, through: map[OriginStream]uint64{}, opened: map[NormalRef]TxnSession{}, floors: map[fsapi.SessionID][]uint64{},
 		affinity: TxnAffinity{Closure: start.Manifest.Closure, ManifestVersion: 1}, results: map[NormalRef]RequestID{}, used: map[UUID]bool{}}
@@ -89,7 +93,8 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 	return b, nil
 }
 
-// fresh refuses a grant with the operation of a write or a transaction of below the start.
+// fresh refuses a grant with the operation of a transaction of below the start, or of a write that
+// took effect there. One that was declined may be asked for again under a successor.
 func (b *txnBelow) fresh(graph map[NormalRef]NormalRecord) error {
 	if b == nil {
 		return nil

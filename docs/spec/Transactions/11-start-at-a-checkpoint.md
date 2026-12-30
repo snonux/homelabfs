@@ -29,7 +29,9 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
 
    Requests that a floor or the end of their session has retired are not carried. Their claims
    are known by the sessions' floors, and their operations by the table of identities, which is
-   in the order of the operations. So the checkpoint that a recovery makes behind a start is, but
+   in the order of the operations and leaves out those of declined writes: a client may ask for
+   one again under a successor (part 9, slice 3b). So the checkpoint that a recovery makes behind
+   a start is, but
    for its images (item 4), byte for byte the one of a full replay. Version 1 is as it was.
 3. **What the start does.** `Recover` still gets every predecessor, because each must succeed the
    one before. The authorities up to the start must be exactly those that the checkpoint lists.
@@ -61,7 +63,9 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
    - proving one inside an authority that went on (part 10, item 7, 5f): a start of version 2 skips
      the whole authority. A start inside one is version 3, [part 12](12-a-checkpoint-while-a-runs.md),
      item 8;
-   - making one that is too large for a frame, 8 MiB, or for the tables, 4096 entries;
+   - making one that is too large for a frame, 8 MiB, or for the tables, 4096 entries, or that
+     has more than 2^20 operations, which are outside the frame ([part 12](12-a-checkpoint-while-a-runs.md),
+     item 12);
    - starting at a checkpoint of version 1, with another digest, or at an authority that is not
      among the predecessors;
    - proving a checkpoint at or below the start, or one of version 1 behind a start;
@@ -69,8 +73,8 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
 6. **What is not built.** Nobody chooses a checkpoint, writes down its digest or keeps the images;
    no daemon sets `Start`. No journal is trimmed: a trimmed journal is refused as before where it is
    read, and the pins of part 9, item 4, stay. A trim below a start needs, besides this, that every
-   node which may lead a recovery has the digest, the checkpoint and the images durably, before
-   the first frame goes, and a power cut test between each two of these steps.
+   node which may lead a recovery has the digest, the checkpoint, its table of operations and the
+   images durably, before the first frame goes, and a power cut test between each two of these steps.
 
 Checked by `TestAStartReadsTheHistoryOfTheFullReplay` (random chains of authorities that die, each
 start against the full replay, with nothing left below), `TestRefusedStarts`,
