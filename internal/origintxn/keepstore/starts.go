@@ -157,7 +157,7 @@ func (s *Starts) reopen(ctx context.Context, n startNote) error {
 	}
 	sizes := map[string]int64{hashName(n.frame): int64(len(frame)), hashName(cp.Mixed.Start.Operations.SHA256): tableSize(cp.Mixed.Start.Operations.Count)}
 	for _, x := range cp.Mixed.Start.Images {
-		raw, image, err := s.image(ctx, x)
+		raw, image, err := s.image(x, func(name string) ([]byte, error) { return s.part(ctx, name) })
 		if err != nil {
 			return err
 		}
@@ -195,6 +195,16 @@ func (s *Starts) reopen(ctx context.Context, n startNote) error {
 // authority says which. This node can have one more than that A had when it took over, and the chain
 // then goes on without it. Nothing was trimmed for such a start, since not every node had it.
 func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []storage.Snapshot) error {
+	return s.keep(ctx, start, images, false)
+}
+
+// adopt is Keep for a start that this node did not prove (Take). In a store without a start it may name one before it: the
+// store then begins at it, as one whose earlier starts were removed.
+func (s *Starts) adopt(ctx context.Context, start origintxn.Start, images []storage.Snapshot) error {
+	return s.keep(ctx, start, images, true)
+}
+
+func (s *Starts) keep(ctx context.Context, start origintxn.Start, images []storage.Snapshot, adopt bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -210,7 +220,8 @@ func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []stora
 		}
 		return nil
 	}
-	if err := s.follows(k, false); err != nil {
+	adopt = adopt && len(s.kept) == 0 && k.predecessor != nil
+	if err := s.follows(k, adopt); err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
 	note := startNote{digest: k.digest, frame: digestBytes(parts[len(parts)-1].raw)}.encode()
@@ -224,7 +235,11 @@ func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []stora
 	if err := s.write(ctx, fresh); err != nil {
 		return err
 	}
-	if err := s.put(ctx, [][]byte{note}); err != nil {
+	put := s.put
+	if adopt {
+		put = s.putSecond
+	}
+	if err := put(ctx, [][]byte{note}); err != nil {
 		return err
 	}
 	k.parts = map[string]int64{}
@@ -300,11 +315,28 @@ func (s *Starts) whole(ctx context.Context, i int) (*origintxn.Start, []storage.
 	if raw, err = s.part(ctx, hashName(n.frame)); err != nil {
 		return nil, nil, err
 	}
-	cp, err := record.DecodeMixedClosureCheckpoint(raw)
+	return s.assemble(&n.digest, raw, func(name string) ([]byte, error) { return s.part(ctx, name) })
+}
+
+// assemble is a start from its frame and its other parts, each of which part gives with the bytes that its name says. digest is
+// what it has to have, or nil.
+func (s *Starts) assemble(digest *record.Hash, frame []byte, part func(name string) ([]byte, error)) (*origintxn.Start, []storage.Snapshot, error) {
+	cp, err := record.DecodeMixedClosureCheckpoint(frame)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
-	if raw, err = s.part(ctx, hashName(cp.Mixed.Start.Operations.SHA256)); err != nil {
+	own, err := record.MixedClosureCheckpointDigest(cp)
+	if err == nil && digest != nil {
+		own = *digest // keptOf compares
+	}
+	if err == nil {
+		_, err = keptOf(origintxn.Start{Checkpoint: cp, Digest: own})
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
+	}
+	raw, err := part(hashName(cp.Mixed.Start.Operations.SHA256))
+	if err != nil {
 		return nil, nil, err
 	}
 	if cp, err = record.WithMixedOperations(cp, raw); err != nil {
@@ -312,13 +344,13 @@ func (s *Starts) whole(ctx context.Context, i int) (*origintxn.Start, []storage.
 	}
 	var images []storage.Snapshot
 	for _, x := range cp.Mixed.Start.Images {
-		_, image, err := s.image(ctx, x)
+		_, image, err := s.image(x, part)
 		if err != nil {
 			return nil, nil, err
 		}
 		snapshot := storage.Snapshot{Image: image}
 		for _, p := range image.Payloads {
-			data, err := s.part(ctx, payloadName(p.SHA256))
+			data, err := part(payloadName(p.SHA256))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -326,15 +358,15 @@ func (s *Starts) whole(ctx context.Context, i int) (*origintxn.Start, []storage.
 		}
 		images = append(images, snapshot)
 	}
-	start := origintxn.Start{Checkpoint: cp, Digest: n.digest}
+	start := origintxn.Start{Checkpoint: cp, Digest: own}
 	if _, _, err := s.partsOf(start, images); err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	return &start, images, nil
 }
 
-func (s *Starts) image(ctx context.Context, x record.MixedImage) ([]byte, storage.Image, error) {
-	raw, err := s.part(ctx, hashName(x.SHA256))
+func (s *Starts) image(x record.MixedImage, part func(name string) ([]byte, error)) ([]byte, storage.Image, error) {
+	raw, err := part(hashName(x.SHA256))
 	if err != nil {
 		return nil, storage.Image{}, err
 	}

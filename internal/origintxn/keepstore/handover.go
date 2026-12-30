@@ -1,0 +1,287 @@
+package keepstore
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"math"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// What a node has to have to prove the starts of an authority, as one run of bytes for one that lacks it: one that was not there
+// at the takeover, or that has a new disk or lost its store (docs/spec/Transactions/14-a-start-for-another-node.md). It is the
+// evidence of the takeover, and one start, whole: the last one of this authority on which all nodes agreed, or else the
+// one that the evidence names. Without them such a node proves no start, and then nobody trims.
+//
+// The bytes are the magic, the evidence, how many files of the start follow, and these: its frame first, then each other
+// one once, as the store names them. Of the first authority there is no evidence, and none has that length. The evidence and each file begin with their length. The last 32 bytes are the SHA-256 of all
+// before. The files are found by their hashes, so there is no other order to get wrong.
+const handoverMagic = "HFSHAND\x01"
+
+// fileCost is what a file takes in memory beside its bytes, about. The bound of the store has to be enough for that too.
+const fileCost = 256
+
+// ErrHandover refuses bytes that are not a start for this authority with its evidence.
+var ErrHandover = errors.New("these are not the bytes of a start for this authority")
+
+// Give writes the evidence and the start of authority for another node. Both have to be here whole.
+func Give(ctx context.Context, w io.Writer, authority record.Hash, takeovers *Takeovers, starts *Starts) error {
+	t, ok, err := takeovers.Load(ctx, authority)
+	if err != nil {
+		return err
+	}
+	digest := t.Start
+	if at, agreed := starts.Agreed(); agreed && at.Authority == authority {
+		digest = at.Digest
+	}
+	var raw []byte
+	if ok {
+		if raw, err = encodeTakeover(t); err != nil {
+			return fmt.Errorf("keepstore: %w", err)
+		}
+	}
+	var parts []part
+	if digest != (record.Hash{}) {
+		k, all, err := starts.partsFor(ctx, digest)
+		if err != nil {
+			return err
+		}
+		if !ok && len(k.line) > 1 {
+			return fmt.Errorf("keepstore: the evidence of the takeover by %x: %w", authority[:4], ErrNotKept)
+		}
+		parts = all
+	} else if !ok {
+		return fmt.Errorf("keepstore: a start or the evidence of a takeover by %x: %w", authority[:4], ErrNotKept)
+	}
+	sum := sha256.New()
+	buf := bufio.NewWriter(w)
+	out := io.MultiWriter(buf, sum)
+	run := func(raw []byte) {
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			_, err = out.Write(binary.BigEndian.AppendUint64(nil, uint64(len(raw))))
+		}
+		if err == nil {
+			_, err = out.Write(raw)
+		}
+	}
+	_, err = io.WriteString(out, handoverMagic)
+	run(raw)
+	if err == nil {
+		_, err = out.Write(binary.BigEndian.AppendUint64(nil, uint64(len(parts))))
+	}
+	for _, p := range parts {
+		run(p.raw)
+	}
+	if err == nil {
+		_, err = buf.Write(sum.Sum(nil))
+	}
+	if err == nil {
+		err = buf.Flush()
+	}
+	if err != nil {
+		return fmt.Errorf("keepstore: the start for authority %x is not written whole: %w", authority[:4], err)
+	}
+	return nil
+}
+
+// partsFor are the files of the start digest, each once and the frame first.
+func (s *Starts) partsFor(ctx context.Context, digest record.Hash) (keptStart, []part, error) {
+	start, images, ok, err := s.LoadDigest(ctx, digest)
+	if err != nil {
+		return keptStart{}, nil, err
+	}
+	if !ok {
+		return keptStart{}, nil, fmt.Errorf("keepstore: start %x: %w", digest[:4], ErrNotKept)
+	}
+	k, all, err := s.partsOf(*start, images)
+	if err != nil {
+		return k, nil, fmt.Errorf("keepstore: %w", err)
+	}
+	slices.Reverse(all) // the frame is the last one there
+	var once []part
+	for _, p := range all {
+		if !slices.ContainsFunc(once, func(x part) bool { return x.name == p.name }) {
+			once = append(once, p)
+		}
+	}
+	return k, once, nil
+}
+
+// Take makes durable what Give wrote for authority: the start and then the evidence, so who has that has both. What
+// is there already is read and not written again. Nothing is written before all of it was read and fits:
+// the sum, the authority, and the authorities before. A start inside authority is noted as agreed, since Give takes no other.
+//
+// A store without a start begins at this one, though it names one before it (adopt). One that has starts takes it only
+// as Keep does. So a node that lacks more than the last one has to put its store aside first.
+//
+// It is no proof. The caller trusts whoever gave it as it trusts the A that led the takeover (Takeover). A start that
+// is wrong here is found when this node proves the next one: that names this one, and has another digest than on the others.
+// If it is one of authority, this node trims for it before that.
+func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Takeovers, starts *Starts) error {
+	h, err := readHandover(ctx, r, authority, takeovers.limits.Bytes, starts)
+	if err != nil {
+		return fmt.Errorf("keepstore: %w", err)
+	}
+	if h.takeover != nil {
+		if err := takeovers.would(*h.takeover); err != nil {
+			return err
+		}
+	}
+	if h.start != nil {
+		if err := starts.adopt(ctx, *h.start, h.images); err != nil {
+			return err
+		}
+	}
+	if h.takeover != nil {
+		if err := takeovers.Keep(ctx, *h.takeover); err != nil {
+			return err
+		}
+	}
+	if h.start != nil && h.start.Checkpoint.Manifest.Authority == authority {
+		return starts.Agree(ctx, h.start.Digest)
+	}
+	return nil
+}
+
+// handover is what Give wrote, checked.
+type handover struct {
+	takeover *origintxn.Takeover // nil: of the first authority
+	start    *origintxn.Start    // nil: the takeover began at the first baseline
+	images   []storage.Snapshot
+}
+
+func readHandover(ctx context.Context, r io.Reader, authority record.Hash, limit int64, starts *Starts) (out handover, _ error) {
+	in := &handoverReader{ctx: ctx, r: bufio.NewReader(r), sum: sha256.New()}
+	if string(in.some(int64(len(handoverMagic)), int64(len(handoverMagic)))) != handoverMagic && in.err == nil {
+		in.err = fmt.Errorf("%w: another form", ErrHandover)
+	}
+	raw := in.some(in.number(), limit)
+	count, room := uint64(in.number()), starts.limits.Bytes //nolint:gosec // not negative
+	if in.err == nil && count > uint64(room/fileCost) {     //nolint:gosec // not negative
+		in.err = fmt.Errorf("%w: %d files, and there is room for %d", ErrFull, count, room/fileCost)
+	}
+	var frame []byte
+	files := map[string][]byte{}
+	for i := uint64(0); i < count && in.err == nil; i++ {
+		part := in.some(in.number(), room)
+		room -= int64(len(part))
+		if i == 0 {
+			frame = part
+			continue
+		}
+		files[hashName(digestBytes(part))], files[payloadName(storage.PayloadDigest(part))] = part, part
+	}
+	want := in.sum.Sum(nil)
+	if got := in.some(sha256.Size, sha256.Size); in.err == nil && !bytes.Equal(got, want) {
+		in.err = fmt.Errorf("%w: the sum at the end is another one", ErrHandover)
+	}
+	if in.err == nil {
+		if _, err := in.r.ReadByte(); !errors.Is(err, io.EOF) {
+			in.err = errors.Join(fmt.Errorf("%w: there is more behind the end", ErrHandover), err)
+		}
+	}
+	if in.err != nil {
+		return out, in.err
+	}
+	line := []record.Hash{authority}
+	named := record.Hash{}
+	if len(raw) > 0 {
+		t, err := decodeTakeover(raw)
+		if err != nil {
+			return out, fmt.Errorf("%w: %w", ErrHandover, err)
+		}
+		before, of, err := t.Lineage()
+		if err != nil {
+			return out, err
+		}
+		if of != authority {
+			return out, fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
+		}
+		out.takeover, line, named = &t, append(before, of), t.Start
+	}
+	if count == 0 {
+		if out.takeover == nil || named != (record.Hash{}) {
+			return handover{}, fmt.Errorf("%w: the start is missing", ErrHandover)
+		}
+		return out, nil
+	}
+	used := map[string]bool{}
+	start, images, err := starts.assemble(nil, frame, func(name string) ([]byte, error) {
+		used[name] = true
+		if raw, ok := files[name]; ok {
+			return raw, nil
+		}
+		return nil, fmt.Errorf("the part %s is not there", name)
+	})
+	if err != nil {
+		return handover{}, fmt.Errorf("%w: %w", ErrHandover, err)
+	}
+	if uint64(len(used))+1 != count {
+		return handover{}, fmt.Errorf("%w: %d files, and the start has %d", ErrHandover, count, len(used)+1)
+	}
+	k, err := keptOf(*start)
+	if err != nil {
+		return handover{}, err
+	}
+	if len(k.line) > len(line) || !slices.Equal(k.line, line[:len(k.line)]) {
+		return handover{}, fmt.Errorf("%w: the start speaks of other authorities than the evidence", ErrHandover)
+	}
+	if len(k.line) < len(line) && start.Digest != named {
+		return handover{}, fmt.Errorf("%w: the evidence names another start", ErrHandover)
+	}
+	out.start, out.images = start, images
+	return out, nil
+}
+
+// handoverReader reads up to the first error. A length is no reason to ask for that much memory before the bytes came.
+type handoverReader struct {
+	ctx context.Context
+	r   *bufio.Reader
+	sum hash.Hash
+	err error
+}
+
+func (h *handoverReader) number() int64 {
+	raw := h.some(8, 8)
+	if h.err != nil {
+		return 0
+	}
+	n := binary.BigEndian.Uint64(raw)
+	if n > math.MaxInt64 {
+		h.err = fmt.Errorf("%w: a length of %d", ErrHandover, n)
+		return 0
+	}
+	return int64(n)
+}
+
+func (h *handoverReader) some(n, limit int64) []byte {
+	if h.err == nil {
+		h.err = h.ctx.Err()
+	}
+	if h.err == nil && n > limit {
+		h.err = fmt.Errorf("%w: %d bytes, and there is room for %d", ErrFull, n, limit)
+	}
+	if h.err != nil {
+		return nil
+	}
+	var out bytes.Buffer
+	if _, err := io.CopyN(io.MultiWriter(&out, h.sum), h.r, n); errors.Is(err, io.EOF) {
+		h.err = fmt.Errorf("%w: they end too early", ErrHandover)
+	} else if err != nil {
+		h.err = err
+	}
+	return out.Bytes()
+}
