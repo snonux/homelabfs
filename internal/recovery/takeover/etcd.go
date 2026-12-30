@@ -190,18 +190,21 @@ func first(a record.NormalAuthority) bool {
 }
 
 // succeeded: etcd has an authority activated that a takeover made of the one of this hash. No later attempt can end that again.
-func (e Etcd) succeeded(hash record.Hash) (coord.Activation, bool) {
+func (l *lines) succeeded(e Etcd, hash record.Hash) bool {
 	if e.Activation == nil {
-		return coord.Activation{}, false
+		return false
 	}
 	x, old := e.Activation.Activation, hex.EncodeToString(hash[:])
-	return x, x.Authority != old && slices.Contains(x.Lineage, old)
+	if x.Authority == old || !slices.Contains(x.Lineage, old) {
+		return false
+	}
+	l.add(BlockSucceeded, "go on with that one: no takeover of the old authority can be made any more. "+RestartCost, "attempt %s activated authority %s in place of this one", x.Attempt, x.Authority)
+	return true
 }
 
 // records compares grant and activation with the authority. Both come from one write.
 func (l *lines) records(e Etcd, o record.NormalAuthority, hash record.Hash) {
-	if x, ok := e.succeeded(hash); ok {
-		l.add(BlockSucceeded, "go on with that one: no takeover of the old authority can be made any more. "+RestartCost, "attempt %s activated authority %s in place of this one", x.Attempt, x.Authority)
+	if l.succeeded(e, hash) {
 		return
 	}
 	g, a, v := e.Grant, e.Activation, o.Volumes[0]

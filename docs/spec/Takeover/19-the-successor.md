@@ -1,8 +1,8 @@
 # Ownership, fencing and takeover, part 19: what a successor begins with
 
-> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, and `L1` to `M4`, in which both nodes choose from it. A library; no daemon calls it.
+> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, and `I1` to `I4`, which store and activate the authority. A library; no daemon calls it.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
@@ -59,7 +59,7 @@
 - **The certificate that the promise names** has to be in the survey. Whoever fills `CloseConfig.Selected` takes it from a copy of A's journal at B or C, or the attempt ends with `recovery-lacks-frames`.
 - **What a node needs for a view:** `all_origin_client_io` (else only A knew the root of the empty volume) and `all_origin_retirement` (a permanent ledger). Without them the attempt ends with `no-view` before anything is written.
 - **Repeat and crash:** a repeat finds the recovery of its attempt by the epoch, which was reserved for that attempt alone, and writes nothing. A frame that no sync covers is no receipt. A node that is started again ends the attempt. The next one passes over what is left: recovery frames behind a report are no work, change no survey, and count only for the names that a report keeps in memory.
-- **Behind `M4` the attempt ends:** `WAITING(install-not-built)`. The view is not kept; `I1` to `V1` (T12) build it again.
+- **Behind `M4`** comes [the install](#the-authority-its-manifest-and-the-activation). The view is not kept: `I4` builds it again, and `V1` has to.
 
 | End or wait | Why |
 | --- | --- |
@@ -75,11 +75,48 @@
 | `QUARANTINED(contradiction:<slot>)` | two frames say different things of one slot |
 | `QUARANTINED(view-mismatch)` | one cut, and different files at the two nodes |
 | `WAITING(choice:<node>)`, no answer | the node is busy or cannot say it now. Goes on by itself |
-| `WAITING(install-not-built)` | the end behind `M4` |
 
 `other-launch`, `refused-by` and `report-too-large` are as in [the survey](#the-survey).
 
 **Open:** the union of two ledgers is not built, so `ledgers-differ` is an end. It cannot come of two honest nodes with one base. Each ask reads the whole disk and has all frames in memory, as the [reports](13-building-the-messages.md#what-a-report-takes) do.
+
+## The authority, its manifest and the activation
+
+`I1` to `I4` of the controller, **built** 2026-12-30 (T12, first part: `internal/recovery/takeover/install.go` and `activate.go`, `normalnode/takeover_install.go`), behind the same option `CloseConfig.Survey`. *Decided under the owner's delegation; the owner may override.*
+
+> **From `I4` on there is no way back.** The old authority is history, and nobody serves the new one yet. So no daemon may set `CloseConfig.Survey` before `I5` and `V1` are built: the volume would stay closed for good.
+
+| Step | What happens | Evidence |
+| --- | --- | --- |
+| `I1` | The controller makes the authority again from what is recorded, by the rules of `transition.CheckSuccessor`. It has to be the one of `L2`, whose digest binds what both recoveries say | the authority |
+| `I2` | [Ask 10](13-building-the-messages.md#the-messages-of-s1-and-s2), at B and then at C: the node holds the manifest against its own recovery, promise and reports, writes it (kind 18) into its own journal, syncs it and reads it back | the exact frame, from the exact launch |
+| `I3` | Ask 11, at B and then at C: the node stores the authority [beside the old one](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). **It takes it from the recovery on its own disk,** never from the message | the digest of the installation (`transition.InstallationDigest`), from the exact launch |
+| `I4` | Everything is looked at again (below). Then one transaction in etcd writes `activations/<volume>` and the grant, both for B's launch. **The commit point** | a read of the activation with a quorum, behind the transaction |
+
+- **`I3` only stores.** No right, no role and no installed authority changes, and a node goes on answering as the stopped one that it is.
+- **The manifest has readers:** the activation names the SHA-256 of its payload, and `V1` holds the frames at both nodes against that. It names the two reports by their last frames, as the recovery does. `VerifyTransitionManifest` holds for it.
+- **Only B and C get `I3`.** To lose A for good is the main case, so nothing waits for A's node: it gave no promise, its launch is excluded, and it is neither asked nor waited for, also if it answers again. It stays in the set of the authority. When it comes back, [the choice at its start](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18) reads etcd, finds a successor that its disk lacks (`ErrSuccessorAbsent`), and waits until T14 brings it. *Instead of:* every node of the new S, as the step table once had it.
+- **Before the transaction** `I4` looks at all of it once more: the emergency, both launches, etcd and the promises as at `D5`; every close (`C4`); both recoveries, with each view built again; the manifest and the stored authority at both nodes. What comes between that look and the transaction and is not in etcd (a B that dies) does not stop it; then `V1` has to find it.
+- **Exactly once.** The transaction compares the policy, the reservation of this attempt, the grant that `D1` saw and the activation that `D1` saw. So of two controllers, two attempts, or two tries of one, at most one is ever made, also if one lands late. Before each try and behind it the controller reads grant and activation at one revision, and only that decides, whatever the answer was. An activation of this attempt with another content is `activated-otherwise`.
+- **A crash between `I3` and `I4`** leaves a manifest and a stored successor that etcd never names. The attempt is over, as after every restart. The next one leaves its own beside them, up to 16 files. The room that `I3` takes is no reason against its own `I4`.
+- **A crash right behind `I4`.** If the controller lives and only its log failed, it asks etcd first. If the activation is there, nothing before it is checked again, so a node that was started again meanwhile ends nothing. If the process is gone, the log shows `NEEDS_OPERATOR(activation-unknown)` at `I4`. The next command, at B or C and also if the other one does not answer, is refused by `SUCCESSOR_ACTIVE`, which names attempt and authority. Nobody takes the old authority over again, and `V1` goes on from etcd, from any controller. A command against the new authority finds nothing in etcd against it.
+- **An end in between.** If an attempt ends while the answer to its transaction is open (an emergency, `takeover-end`), the transaction can still land. That is safe: the next command either sees it or, by its own `D2`, keeps it out.
+- **Behind `I4` the attempt ends:** `WAITING(serve-not-built)`.
+
+| End or wait | Why |
+| --- | --- |
+| `NEEDS_OPERATOR(manifest-invalid:<node>)`, `(install-invalid:<node>)` | a fault of the controller or of the node: what it said is refused |
+| `NEEDS_OPERATOR(manifest-differs:<node>)`, `(no-manifest:<node>)`, `(no-successor:<node>)` | what the node wrote for this attempt is another one, or is gone |
+| `NEEDS_OPERATOR(successor-room:<node>)`, `(successor-refused:<node>)`, `(successor-file:<node>)`, `(successor-unsynced:<node>)`, `(no-authority-file:<node>)` | the [store of successors](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18) says so |
+| `NEEDS_OPERATOR(activated-otherwise)` | etcd has this attempt with another authority, manifest or grant |
+| `NEEDS_OPERATOR(etcd-restored)` | etcd took the transaction and does not have it |
+| `NEEDS_OPERATOR(activation-unknown)` | the process ended in `I4`: give the command again, it reads etcd |
+| `WAITING(install:<node>)`, `(ETCD_NO_ANSWER)`, no answer | goes on by itself |
+| `WAITING(serve-not-built)` | the end behind `I4` |
+
+`survey-changed`, `recovery-differs`, `no-recovery` and `disk-damaged` are as in [the choice](#the-choice-at-both-nodes).
+
+**Open, for the second part of T12:** `I5` and `V1`; roles from the view; which authority a node starts with; [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) and duty 7.
 
 ## Without the disk of A
 

@@ -99,6 +99,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	}
 	if err != nil {
 		l.facts(err, BlockPartner, "start the daemon of that node and see to the network between the two", "node "+other.String())
+		l.succeeded(ReadEtcd(ctx, c.cfg.Etcd, s.volume()), cmd.Authority) // B can be gone since a takeover activated its authority
 		return s, l, ctx.Err()
 	}
 	s.launches = [2]record.Launch{here.By, there.By}

@@ -150,6 +150,8 @@ func TestTheInstallUpToTheActivation(t *testing.T) {
 		t.Errorf("against the successor stand %v and attempt %v", l, e.Live())
 	}
 	d.over("the same launch", s, a)
+	d.nodes[id(nodeB)].err = errors.New("it does not answer")
+	d.over("B is gone", s, a)
 }
 
 // Whatever the answer to the transaction is, it is made once, and what etcd has decides.
