@@ -457,9 +457,9 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
 		n.endpoint.AnyLaunch(node)
 	}
-	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that
+	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that, or was started again in this takeover
 		if l.Node != n.repl.local.Node {
-			n.endpoint.OnlyLaunch(l.Node, l.Incarnation)
+			n.endpoint.NamesLaunch(l.Node, l.Incarnation)
 		}
 	}
 	if n.readiness == nil {

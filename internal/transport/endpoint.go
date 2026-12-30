@@ -335,6 +335,19 @@ func (e *Endpoint) OnlyLaunch(peer, launch fsapi.UUID) {
 	}
 }
 
+// NamesLaunch is for a peer with a role under the authority that this endpoint begins to serve, which names launch. It is OnlyLaunch, and it
+// also replaces another launch that was expected until now: such a peer was started again in the middle of the takeover, after a session
+// under the authority before.
+func (e *Endpoint) NamesLaunch(peer, launch fsapi.UUID) {
+	e.OnlyLaunch(peer, launch)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if was := e.incarnations[peer]; !e.closed && launch.Valid() && was.Valid() && was != launch {
+		e.closePeerLocked(peer, false)
+		e.incarnations[peer] = launch
+	}
+}
+
 // expectsLocked says whether launch is one that peer may greet with.
 func (e *Endpoint) expectsLocked(peer, launch fsapi.UUID) bool {
 	if past, ok := e.returns[peer]; ok {
