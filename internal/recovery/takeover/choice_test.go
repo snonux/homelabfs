@@ -200,22 +200,30 @@ func TestTheEndsOfTheChoice(t *testing.T) {
 		wrote  [2]int
 		detail string
 	}{
-		"another cut":                    {atC(func(s *record.ReportChosen) { s.Cut[0]++ }), "NEEDS_OPERATOR(cuts-differ)", [2]int{}, ""},
-		"another frontier":               {atC(func(s *record.ReportChosen) { s.Through++ }), "NEEDS_OPERATOR(cuts-differ)", [2]int{}, ""},
-		"another recovery":               {atC(func(s *record.ReportChosen) { s.Recovery[0]++ }), "NEEDS_OPERATOR(recoveries-differ)", [2]int{}, ""},
-		"another view":                   {atC(func(s *record.ReportChosen) { s.History[0]++ }), "QUARANTINED(view-mismatch)", [2]int{}, ""},
-		"only another ledger":            {atC(func(s *record.ReportChosen) { s.Ledger[0]++ }), "NEEDS_OPERATOR(ledgers-differ)", [2]int{}, ""},
-		"no frontier":                    {atC(func(s *record.ReportChosen) { *s = record.ReportChosen{Ends: "frontier", Why: "slot 4"} }), "NEEDS_OPERATOR(frontier)", [2]int{}, "slot 4"},
-		"a contradiction":                {atC(func(s *record.ReportChosen) { *s = record.ReportChosen{Ends: "contradiction:4", Damaged: true} }), "QUARANTINED(contradiction:4)", [2]int{}, ""},
-		"a late frame of A at B, L1":     {does(record.ReportSelect, nodeB, lateFrame(nodeB)), "NEEDS_OPERATOR(survey-changed:" + b + ")", [2]int{}, ""},
-		"a late frame of A at B, M2":     {does(record.ReportRecover, nodeB, lateFrame(nodeB)), "NEEDS_OPERATOR(survey-changed:" + b + ")", [2]int{}, ""},
-		"a late frame of A at C, M3":     {does(record.ReportRecover, nodeC, lateFrame(nodeC)), "NEEDS_OPERATOR(survey-changed:" + c + ")", [2]int{1, 0}, ""},
-		"a late frame of A at C, M4":     {does(record.ReportView, nodeC, lateFrame(nodeC)), "NEEDS_OPERATOR(survey-changed:" + c + ")", [2]int{1, 1}, ""},
-		"another launch of C at M3":      {does(record.ReportRecover, nodeC, func(d *desk, _ *record.ReportAsk) { d.papers[id(nodeC)].self = launch(nodeC, 91) }), "NEEDS_OPERATOR(other-launch:" + c + ")", [2]int{1, 0}, ""},
-		"B cannot say it":                {answers(record.ReportSelect, func(a *record.ReportPart) { *a = record.ReportPart{Ask: a.Ask, By: a.By, State: record.ReportNotSaid} }), "WAITING(choice:" + b + ")", [2]int{}, ""},
-		"B is not whole":                 {answers(record.ReportSelect, func(a *record.ReportPart) { *a = record.ReportPart{Ask: a.Ask, By: a.By, State: record.ReportPerson} }), "NEEDS_OPERATOR(refused-by:" + b + ")", [2]int{}, ""},
-		"no choice":                      {answers(record.ReportSelect, whole([]byte("no"))), "NEEDS_OPERATOR(choice-invalid:" + b + ")", [2]int{}, ""},
-		"a recovery without a place":     {answers(record.ReportRecover, whole(encoded(t, record.ReportChosen{Through: 9, Cut: record.Hash{1}, Recovery: record.Hash{1}, History: record.Hash{1}, Ledger: record.Hash{1}}))), "NEEDS_OPERATOR(choice-invalid:" + b + ")", [2]int{1, 0}, ""},
+		"another cut":                {atC(func(s *record.ReportChosen) { s.Cut[0]++ }), "NEEDS_OPERATOR(cuts-differ)", [2]int{}, ""},
+		"another frontier":           {atC(func(s *record.ReportChosen) { s.Through++ }), "NEEDS_OPERATOR(cuts-differ)", [2]int{}, ""},
+		"another recovery":           {atC(func(s *record.ReportChosen) { s.Recovery[0]++ }), "NEEDS_OPERATOR(recoveries-differ)", [2]int{}, ""},
+		"another view":               {atC(func(s *record.ReportChosen) { s.History[0]++ }), "QUARANTINED(view-mismatch)", [2]int{}, ""},
+		"only another ledger":        {atC(func(s *record.ReportChosen) { s.Ledger[0]++ }), "NEEDS_OPERATOR(ledgers-differ)", [2]int{}, ""},
+		"no frontier":                {atC(func(s *record.ReportChosen) { *s = record.ReportChosen{Ends: "frontier", Why: "slot 4"} }), "NEEDS_OPERATOR(frontier)", [2]int{}, "slot 4"},
+		"a contradiction":            {atC(func(s *record.ReportChosen) { *s = record.ReportChosen{Ends: "contradiction:4", Damaged: true} }), "QUARANTINED(contradiction:4)", [2]int{}, ""},
+		"a late frame of A at B, L1": {does(record.ReportSelect, nodeB, lateFrame(nodeB)), "NEEDS_OPERATOR(survey-changed:" + b + ")", [2]int{}, ""},
+		"a late frame of A at B, M2": {does(record.ReportRecover, nodeB, lateFrame(nodeB)), "NEEDS_OPERATOR(survey-changed:" + b + ")", [2]int{}, ""},
+		"a late frame of A at C, M3": {does(record.ReportRecover, nodeC, lateFrame(nodeC)), "NEEDS_OPERATOR(survey-changed:" + c + ")", [2]int{1, 0}, ""},
+		"a late frame of A at C, M4": {does(record.ReportView, nodeC, lateFrame(nodeC)), "NEEDS_OPERATOR(survey-changed:" + c + ")", [2]int{1, 1}, ""},
+		"another launch of C at M3":  {does(record.ReportRecover, nodeC, func(d *desk, _ *record.ReportAsk) { d.papers[id(nodeC)].self = launch(nodeC, 91) }), "NEEDS_OPERATOR(other-launch:" + c + ")", [2]int{1, 0}, ""},
+		"B cannot say it":            {answers(record.ReportSelect, func(a *record.ReportPart) { *a = record.ReportPart{Ask: a.Ask, By: a.By, State: record.ReportNotSaid} }), "WAITING(choice:" + b + ")", [2]int{}, ""},
+		"B is not whole":             {answers(record.ReportSelect, func(a *record.ReportPart) { *a = record.ReportPart{Ask: a.Ask, By: a.By, State: record.ReportPerson} }), "NEEDS_OPERATOR(refused-by:" + b + ")", [2]int{}, ""},
+		"no choice":                  {answers(record.ReportSelect, whole([]byte("no"))), "NEEDS_OPERATOR(choice-invalid:" + b + ")", [2]int{}, ""},
+		"a recovery without a place": {answers(record.ReportRecover, whole(encoded(t, record.ReportChosen{Through: 9, Cut: record.Hash{1}, Recovery: record.Hash{1}, History: record.Hash{1}, Ledger: record.Hash{1}}))), "NEEDS_OPERATOR(choice-invalid:" + b + ")", [2]int{1, 0}, ""},
+		"another view at M4 than at L2": {answers(record.ReportView, func(a *record.ReportPart) {
+			says, err := record.DecodeReportChosen(a.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			says.History[0]++
+			whole(encoded(t, says))(a)
+		}), "NEEDS_OPERATOR(choice-invalid:" + b + ")", [2]int{1, 1}, ""},
 		"the recovery is gone before M4": {does(record.ReportView, nodeB, func(d *desk, _ *record.ReportAsk) { d.papers[id(nodeB)].forgets(d) }), "WAITING(choice:" + b + ")", [2]int{0, 1}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
