@@ -71,6 +71,7 @@ type CatchUp struct {
 	self      record.Launch
 	repl      *Replication
 	roles     RoleConfig
+	follows   bool // this node can be in a whole takeover, so a journal of its own has to have a frame (FollowSuccessor)
 	journals  *SharedJournals
 	transport *catchUpTransport
 	holders   []receiver.StageSource // tests set in-process holders; production uses the transport
@@ -164,6 +165,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.follows = n.takeover != nil && n.takeover.fence != nil
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	go c.run(ctx)
@@ -442,7 +444,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		},
-		Opens:  onlyCopiesUnder(a, c.self.Node),
+		Opens:  c.follows && onlyCopiesUnder(a, c.self.Node),
 		Mends:  c.roles.Resync,
 		Pinned: c.repl.pinFull}) // refuses nothing without runs (run_partner_pin.go)
 	if err != nil {
