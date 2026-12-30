@@ -30,7 +30,7 @@ import (
 // A's digest, A notes that durably, and only then does it make the next one. That one names it as its base, and so the
 // other nodes learn of it. If one node says another digest, A makes no more under this authority.
 //
-// Nothing is trimmed for a start, and no recovery begins at one yet.
+// A trim below the agreed starts is in retention_start.go. No daemon turns either on.
 
 const (
 	// startFrames is how many frames A's own stream has to grow behind a start before A makes the next.
@@ -282,6 +282,15 @@ func (c *CatchUp) startProver(ctx context.Context, r *catchUpRound, a record.Nor
 	}
 	if ok && len(t.Predecessors) > 0 {
 		first = t.Predecessors[0]
+	}
+	if ok && t.Start != (record.Hash{}) {
+		// It was agreed, or the recovery had not begun there. This node may not have heard that yet, and what lies between
+		// the start that it knows and this one may be trimmed everywhere.
+		if err := p.starts.Agree(ctx, t.Start); errors.Is(err, keepstore.ErrNotKept) {
+			return nil, fmt.Errorf("WAITING(start): this authority began at start %x, and this node does not keep it: %w", t.Start[:4], fsapi.Unavailable)
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	image, limits, baseline, err := c.repl.roles.captured(ctx, first)
 	if err != nil {
