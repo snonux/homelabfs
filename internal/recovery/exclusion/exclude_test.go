@@ -35,24 +35,28 @@ func TestALivingAIsStoppedByTheBroker(t *testing.T) {
 	b.counts(1, 1, 1)
 }
 
-// A second attempt gets its proof without a second stop: of the launch that ended, whether A is off or was started again.
+// A second attempt gets its proof without a second stop: of the launch that ended, whether A is off or was started again. The
+// later launch has its join record, or it is a wait.
 func TestTheNextAttemptAsksForTheRecordedStop(t *testing.T) {
 	for _, again := range []bool{false, true} {
 		b := newBench(t)
 		b.finish(b.attempt(9))
 		b.end(9)
+		c, asked := b.attempt(10), 2
 		if again {
 			b.rig.Boot(id(nodeA), 40, true)
+			b.waits(c, 1, "discovery", "no join record names that")
+			b.joins(launch(nodeA, 40), target(b, nodeA))
+			asked++
 		}
-		c := b.attempt(10)
 		b.finish(c)
-		b.counts(2, 1, 1)
+		b.counts(asked, 1, 1)
 		if q := b.rig.Asked[1]; q.Attempt != id(10) || q.Floor.Guard().Revision != 1 || q.Nonce == b.rig.Asked[0].Nonce || q.Promise != digest(c.Promise) {
 			t.Fatalf("%+v", q)
 		}
 		b.open()
 		b.finish(c)
-		b.counts(2, 1, 1)
+		b.counts(asked, 1, 1)
 	}
 }
 
@@ -347,6 +351,7 @@ func TestTheGuardWentOn(t *testing.T) {
 	b.waits(c, 1, waitA, "did not say")
 	b.rig.After = nil
 	b.rig.Boot(id(nodeA), 40, true)
+	b.joins(launch(nodeA, 40), target(b, nodeA))
 	b.finish(c)
 	b.counts(2, 2, 1)
 }
