@@ -98,7 +98,7 @@ func endOfChoice(err error) *choiceEnd {
 }
 
 func (r *nodeReport) chosen(ctx context.Context, what uint8, q record.ReportChoice) (record.ReportChosen, error) {
-	m, err := r.makes(ctx, q)
+	m, err := r.makes(ctx, what, q)
 	if err != nil || what == record.ReportSelect {
 		return m.says, err
 	}
@@ -123,18 +123,20 @@ type madeChoice struct {
 	both     bothDisks
 }
 
-// makes reads the whole disk again, so every frame that the recovery names was there with its bytes a moment ago.
-func (r *nodeReport) makes(ctx context.Context, q record.ReportChoice) (m madeChoice, err error) {
+// readsAgain gives the disks of both nodes, if they are still those of S5.
+func (r *nodeReport) readsAgain(ctx context.Context, q record.ReportChoice) (b bothDisks, err error) {
 	if q.Base != 0 {
-		return m, choiceEnds("base", fmt.Errorf("the view begins at slot 1, and not behind slot %d: that base would have to be at both nodes", q.Base))
+		return b, choiceEnds("base", fmt.Errorf("the view begins at slot 1, and not behind slot %d: that base would have to be at both nodes", q.Base))
 	}
-	if m.both, err = r.pair(ctx, q.Survey); err != nil {
-		return m, err
+	if b, err = r.pair(ctx, q.Survey); err == nil && b.sets[0].Reporter() != r.self {
+		err = errOtherLaunch
 	}
-	if m.both.sets[0].Reporter() != r.self {
-		return m, errOtherLaunch
-	}
-	s, d, err := r.decides(m.both, q)
+	return b, err
+}
+
+// makesOf chooses from b, and gives all but b itself.
+func (r *nodeReport) makesOf(ctx context.Context, b bothDisks, q record.ReportChoice) (m madeChoice, err error) {
+	s, d, err := r.decides(b, q)
 	if err != nil {
 		return m, err
 	}

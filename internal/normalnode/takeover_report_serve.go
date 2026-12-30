@@ -49,6 +49,7 @@ func (n *Node) answerReport(ctx context.Context, q participant.ReportRequest) re
 		return reportFailure(err)
 	}
 	defer done()
+	r.asker = q.From
 	return r.answer(ctx, q.Ask)
 }
 
@@ -147,6 +148,7 @@ func keyOfReport(q record.ReportAsk) string {
 }
 
 func (r *nodeReport) answer(ctx context.Context, q record.ReportAsk) record.ReportPart {
+	r.forgetsOther()
 	if q.Gives() {
 		return r.takes(ctx, q)
 	}

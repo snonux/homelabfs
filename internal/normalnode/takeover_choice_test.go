@@ -279,16 +279,20 @@ func TestThePowerGoesInTheChoice(t *testing.T) {
 	}
 }
 
+// lateFrame brings B one frame of A more.
+func (x *choosing) lateFrame() {
+	x.t.Helper()
+	a, n, last := x.w.copied()
+	frames := a.frames()
+	slices.Reverse(frames)
+	if err := x.at(0).storeFrames(x.t.Context(), last.Stream, frames[n:n+1]); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
 // What comes between S5 and each step, and what is asked otherwise than S5 or the promise allow, ends the attempt by name.
 func TestTheChoiceEnds(t *testing.T) {
-	lateFrame := func(x *choosing) {
-		a, n, last := x.w.copied()
-		frames := a.frames()
-		slices.Reverse(frames)
-		if err := x.at(0).storeFrames(t.Context(), last.Stream, frames[n:n+1]); err != nil {
-			t.Fatal(err)
-		}
-	}
+	lateFrame := (*choosing).lateFrame
 	flips := func(i int, of func(x *choosing) string) func(*choosing) {
 		return func(x *choosing) { flipInJournal(t, x.nodes[i].disk, of(x)) }
 	}

@@ -45,6 +45,7 @@ type nodeReport struct {
 	authority record.NormalAuthority
 	promise   record.TransitionPromise
 	self      record.Launch
+	asker     record.Launch   // the controller that this answers
 	current   record.UUID     // the journal of this launch
 	lifetimes []record.Launch // every start of this node, this one too
 	lostRAM   bool
