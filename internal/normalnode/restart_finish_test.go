@@ -162,14 +162,15 @@ func TestOpenWriteAtEveryMessage(t *testing.T) {
 		for _, said := range o.a.stated.assertions() {
 			told = told || said.Through > p.VerifiedThrough
 		}
-		if sealed := o.seal(o.tail); told {
-			if sealed {
+		if told {
+			if o.seal(o.tail) {
 				t.Fatalf("message %d: A seals below C's word", k)
 			}
 			seen["told"]++
 			o.latched()
-			continue
-		} else if !sealed {
+			o.a.stated = statedDurable{} // now as if that word had been lost
+		}
+		if !o.seal(o.tail) {
 			t.Fatalf("message %d: A refuses %d fragments, %d choices, %d results", k, len(p.Fragments), len(p.Choices), len(p.Results))
 		}
 		want, kind := []string{"first", "second"}, "decided"
@@ -234,7 +235,7 @@ func TestOpenWriteAtEveryMessage(t *testing.T) {
 		}
 	}
 	t.Log(seen)
-	for _, kind := range []string{"told", "unsaved", "unsaved, A has it", "saved", "decided", "finished"} {
+	for _, kind := range []string{"unsaved", "unsaved, A has it", "saved", "decided", "finished"} {
 		if seen[kind] == 0 {
 			t.Errorf("no message leaves %q", kind)
 		}
@@ -276,6 +277,7 @@ func unsaved(t *testing.T) *openSeal {
 	for k := int64(1); k <= 14; k++ {
 		o := openSealOf(t, 9100+uint64(k), k, true)
 		if _, held := o.lostFragment(); held {
+			o.a.stated = statedDurable{} // C's word for it may have come too, or not
 			return o
 		}
 	}

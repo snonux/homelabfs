@@ -342,8 +342,8 @@ default). Everything else waits as before.
 5. The report comes from a complete scan. **No report of this attempt**, of whatever
    launch, lists a fragment or a choice for g. It does not
    [end too early](01-recovery-unit-and-restart.md#t2-short-seal); by (1) the only
-   statements to compare with are A's: every DURABLE that `launch0` ever sent it, also
-   from a session that ended.
+   statements to compare with are A's: every DURABLE of `launch0` that it took, also
+   on a session that ended.
 
 **At A.** The `LifetimeSeal` lists g in `Grants` and in `Unresolved`. A makes it
 durable and installs it. The answer to the successor carries the seal's bytes and the

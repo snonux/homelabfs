@@ -85,3 +85,20 @@ func TestReviewStageLateWords(t *testing.T) {
 		t.Fatalf("slots %q", got)
 	}
 }
+
+// C's disk reaches as far as C said, but has another frame there.
+func TestReviewStageOtherFrameThanStated(t *testing.T) {
+	o := openSealWith(t, 0, 0)
+	last := *o.s.Reports[0].Payload.Last
+	o.a.stated = statedDurable{}
+	last.SHA256[0] ^= 1
+	if err := o.a.stated.note(record.Durable{Stream: last.Stream, Through: last.Sequence, Last: last}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.a.stated.note(record.Durable{Stream: last.Stream, Through: last.Sequence, Last: *o.s.Reports[0].Payload.Last}); err == nil {
+		t.Error("A takes two frames at one position")
+	}
+	if o.seal(o.tail) {
+		t.Fatal("A sealed another frame than the one that C had called durable")
+	}
+}

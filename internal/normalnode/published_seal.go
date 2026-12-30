@@ -128,6 +128,11 @@ func (c *closure) retainedReport(h recovery.SerialHistory, r *recovery.Report, x
 		}
 		r.Frames[ref] = raw
 	}
+	if stated, ok := c.stated.last(r.Stream); ok && stated.Sequence <= p.VerifiedThrough {
+		if _, same := r.Frames[stated]; !same { // a longer prefix alone is not enough (T2)
+			return false
+		}
+	}
 	_, last := r.Frames[*p.Last]
 	_, known := r.Frames[covered[i].Last]
 	return last && known && p.Last.Sequence == p.VerifiedThrough && uint64(len(r.Frames)) == p.VerifiedThrough
