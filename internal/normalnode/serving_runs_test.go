@@ -628,6 +628,7 @@ func TestWhoRunsTheService(t *testing.T) {
 			"successor_choice.go SuccessorFiles.Choose: x.Partner",
 		},
 		"V1 compares the partner's launch with etcd and with its own launch, and opens no service": {
+			"successor_replica.go SuccessorFiles.keepsFollowed: now.Partner",
 			"successor_serve.go successorServer.activated: a.Partner",
 			"successor_serve.go successorServer.activated: x.Partner",
 			"successor_serve.go successorServer.mine: Partner.Node",

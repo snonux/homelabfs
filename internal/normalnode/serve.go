@@ -107,6 +107,9 @@ func (r *Replication) joinMesh() {
 // REQUEST, only A and B are memory), only frames and a say about its own copies.
 // What it says is a durable fact of its disk, which a later lifetime of that
 // node still has; so an old lifetime pinned first does no harm.
+//
+// A node that a takeover gave up has no right at any node (ErrKeepsCopies), so each of its launches is taken, one after the other
+// (transport.Endpoint.AnyLaunch).
 func (r *Replication) pinFirst(peer cluster.Identity) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -115,7 +118,7 @@ func (r *Replication) pinFirst(peer cluster.Identity) {
 		peer.Node == a.Sequencer.Node || peer.Node == a.OwnerPartner.Node {
 		return
 	}
-	if _, ok := r.auth.Expected(peer.Node); ok {
+	if _, ok := r.auth.Expected(peer.Node); ok && !r.roles.succeeds(r.hash).without(peer.Node) {
 		return
 	}
 	_ = r.auth.ExpectIncarnation(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) // a refusal leaves Negotiate to refuse

@@ -83,6 +83,13 @@ func (s Seat) Begin(before ...record.UUID) (*Attempt, error) {
 	return s.Start(s.w.t.Context(), cmd)
 }
 
+// BeginRecorded is Begin by an operator who knows that the broker recorded the stop of each earlier guest.
+func (s Seat) BeginRecorded() (*Attempt, error) {
+	cmd := s.w.command()
+	cmd.StopsRecorded = true
+	return s.Start(s.w.t.Context(), cmd)
+}
+
 func (s Seat) Run(a *Attempt) string    { s.w.t.Helper(); return s.run(a) }
 func (s Seat) Waits(a *Attempt) string  { s.w.t.Helper(); return s.waits(a) }
 func (s Seat) Detail(a *Attempt) string { return a.detail }

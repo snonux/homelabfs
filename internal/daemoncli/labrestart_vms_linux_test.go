@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 const orderedPortFlag = " --ordered-restart-port 7641"
@@ -19,16 +21,26 @@ func (v *labVMs) formationDirs() string {
 	for m := range v.configs {
 		v.on(m, nil, "mkdir -m 700 "+dir)
 	}
-	return orderedPortFlag + " --ordered-formation-dir " + dir
+	flags := " --ordered-formation-dir " + dir
+	if v.configs[0].AllOriginNFSLabRestart {
+		return orderedPortFlag + flags
+	}
+	return flags // a takeover cluster has no port for returns
 }
 
 // ordered reports whether the daemons begin with an ordered first launch.
-func (v *labVMs) ordered() bool { return v.configs[0].AllOriginNFSLabRestart }
+func (v *labVMs) ordered() bool {
+	return v.configs[0].AllOriginNFSLabRestart || v.configs[0].AllOriginTakeover
+}
 
 // register is authority-register on A's VM. The certificate of the operator is there meanwhile.
 func (v *labVMs) register() {
 	v.t.Helper()
-	cert, key := v.etcd.pki.identity(v.t, "first", false)
+	user := "first"
+	if v.configs[0].AllOriginTakeover {
+		user = "root" // that etcd has its access control on
+	}
+	cert, key := v.etcd.pki.identity(v.t, user, false)
 	v.putFile(0, "exchange/first.crt", cert)
 	v.putFile(0, "exchange/first.key", key)
 	x := v.dir + "/exchange/"
@@ -39,9 +51,9 @@ func (v *labVMs) register() {
 // formOrdered makes the authority with the commands that an operator uses, and carries the
 // records of the first launch from node to node (docs/spec/Static-cluster.md, "The first
 // authority of an ordered formation").
-func (v *labVMs) formOrdered() {
+func (v *labVMs) formOrdered() record.NormalAuthority {
 	v.t.Helper()
-	v.form()
+	a := v.form()
 	dir := uuidN(101).String()
 	for _, kind := range []string{"attestation", "receipt"} {
 		for m := range v.configs {
@@ -56,6 +68,7 @@ func (v *labVMs) formOrdered() {
 			}
 		}
 	}
+	return a
 }
 
 // host runs a command of tools/cloud/vm.sh on the VM m itself.

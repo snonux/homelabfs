@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -156,7 +157,10 @@ func (r *nodeReport) makesOf(ctx context.Context, b bothDisks, q record.ReportCh
 		return m, err
 	}
 	v, err := r.view(ctx, s, d)
-	if err != nil && ctx.Err() == nil {
+	switch {
+	case errors.Is(err, ErrNoBase):
+		err = endsHere("no-base", err)
+	case err != nil && ctx.Err() == nil:
 		err = endsHere("no-view", err)
 	}
 	if err == nil {
@@ -203,8 +207,22 @@ func blocked(d selection.Decision) error {
 	return choiceEnds("not-selected:"+string(first.Reason), err)
 }
 
-// view is the view of the next authority, from slot 1 on. It is not kept: whoever installs builds it again.
+// view is the view of the next authority, from slot 1 on, over the empty volume or over what the authority before left. It is not kept: whoever installs builds it again.
 func (r *nodeReport) view(ctx context.Context, s resolved.Survey, d *nextview.Decided) (*nextview.View, error) {
+	in := nextview.Input{Old: s.Old, NamelessEnd: r.settings.namelessEnd, Limits: r.settings.limits, Verifier: emptyTrust{}, Decided: d, Grants: s.Grants}
+	if k := r.base; k != nil {
+		files, err := k.view.Inherited().Baseline(ctx, logicalview.Config{Authority: s.Old, Limits: k.limits})
+		if err != nil {
+			return nil, err
+		}
+		in.Before, in.Verifier = k.view, k.trust(emptyTrust{}, files)
+		digest := k.view.Digest()
+		in.Proof = digest[:]
+		return nextview.Build(ctx, in)
+	}
+	if !takeover.First(r.authority) {
+		return nil, ErrNoBase
+	}
 	if r.settings.empty == nil {
 		return nil, errors.New("only the lost sequencer knew the root of its empty volume: the clients have to be on at this node (all_origin_client_io)")
 	}
@@ -212,8 +230,8 @@ func (r *nodeReport) view(ctx context.Context, s resolved.Survey, d *nextview.De
 	if err != nil {
 		return nil, err
 	}
-	return nextview.Build(ctx, nextview.Input{Old: s.Old, NamelessEnd: r.settings.namelessEnd, Limits: r.settings.limits, Empty: &empty,
-		Verifier: emptyTrust{}, Decided: d, Grants: s.Grants})
+	in.Empty = &empty
+	return nextview.Build(ctx, in)
 }
 
 // emptyTrust takes the empty volume that this node made itself. Each grant names its hash, so nothing is repeated on another

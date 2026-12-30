@@ -327,6 +327,8 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 		return t.acceptEtcd(ctx, r)
 	case admin.OpTakeoverFloors:
 		return t.settleFloors(ctx, r)
+	case admin.OpTakeoverBase:
+		return t.savesBase(ctx)
 	case admin.OpTakeoverEnd:
 		volume, attempt, err := twoIDs(r.Volume, r.Attempt)
 		if err != nil {
@@ -395,7 +397,7 @@ func startCommand(r admin.TakeoverRequest) (cmd takeover.Command, err error) {
 		return cmd, errors.New("the authority is no hash of 64 hexadecimal digits")
 	}
 	copy(cmd.Authority[:], raw)
-	cmd.OnB = r.OnB
+	cmd.OnB, cmd.StopsRecorded = r.OnB, r.Recorded
 	for _, l := range []struct {
 		from []string
 		to   *[]record.UUID

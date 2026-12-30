@@ -120,6 +120,11 @@ func (x *surveying) exchange() (sets [3]survey.Set, err error) {
 	proven, err := survey.LostSequencer(survey.Attempt{Authority: x.auth, Promise: x.promise, Excluded: []record.Launch{gone}, NoOwnWrites: true},
 		[]record.Launch{gone}, slices.Concat(sets[1].Records, sets[2].Records))
 	if err != nil {
+		for _, m := range []int{1, 2} {
+			for _, r := range sets[m].Records {
+				x.t.Logf("daemon %d reports state %d, RAM lost %v, of %v by %v", m, r.State, r.LostRAM, r.Origin, r.Reporter)
+			}
+		}
 		return sets, err
 	}
 	basis := survey.BasisOf(proven)
@@ -289,7 +294,7 @@ func TestProofChoice(t *testing.T) {
 	l.everyStep()
 	x := l.surveys(l.result(participant.StepRights, 1).Promise)
 	sets := x.passes()
-	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{{0xc3}}) // of what C3 would show
+	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{fenceOf(l.attempt.Attempt)}) // of what C3 would show
 	if err != nil {
 		t.Fatal(err)
 	}

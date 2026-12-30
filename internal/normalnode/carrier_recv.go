@@ -289,6 +289,9 @@ func (s *SessionCarrier) read(ctx context.Context, l carrierLink, c record.Norma
 }
 
 func (s *SessionCarrier) request(ctx context.Context, c record.NormalControl) error {
+	if from := c.Header.Sender.Node; s.repl.gaveUp(from) {
+		return fmt.Errorf("normalnode: a request of node %v, which a takeover gave up: %w", from, ErrKeepsCopies)
+	}
 	if s.planner == nil {
 		return fmt.Errorf("normalnode: no REQUEST planner (G-09): %w", fsapi.Unsupported)
 	}

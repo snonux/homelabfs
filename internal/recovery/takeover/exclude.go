@@ -48,13 +48,16 @@ type Excluder interface {
 // fences: what C3 could never do is said before anybody is stopped. At D1 it is a refusal, and at D5 the attempt waits or ends by it.
 // Two things count only until D2: a launch that needs a recorded stop, and one without a join record. From the reservation on every
 // node is closed for good, the broker or that launch may still help, and an attempt is the only way on.
-func (c *Controller) fences(ctx context.Context, l *lines, own record.UUID, s seen) {
+func (c *Controller) fences(ctx context.Context, l *lines, own record.UUID, s seen, recorded bool) {
 	cfg := c.cfg.Close
 	if cfg == nil || cfg.Exclusion == nil || cfg.Exclusion.Look == nil || !s.pair[0].Node.Valid() {
 		return
 	}
 	asked, _, _ := c.asked(own) // an error comes back with the next one that reads the log
 	err := cfg.Exclusion.Look(ctx, s.authority, s.pair)
+	if recorded && strings.HasPrefix(WaitReason(err), NoRecordedStop) { // the last thing that the look says, so nothing else is hidden by it
+		err = nil
+	}
 	if err == nil && asked.Reserved == nil {
 		err = c.allJoined(ctx, s)
 	}
@@ -76,6 +79,8 @@ func (c *Controller) fences(ctx context.Context, l *lines, own record.UUID, s se
 		l.add(BlockDiscovery, "if that launch still runs, see to why its join record is not at another node, and give the command again. If it is over, nothing in this version closes it. "+RestartCost, "%v", err)
 	case reason == "discovery" || strings.HasPrefix(reason, FloorUnknown): // it can pass, and at D5 it must not end the attempt
 		l.add(BlockDiscovery, "see to what that node cannot read", "what C3 needs is not known now (%s): %v", reason, err)
+	case strings.HasPrefix(reason, NoRecordedStop):
+		l.add(BlockCannotFence, "a person: look at the records of the fence broker. If it recorded the stop of that launch, give the command again with --stops-recorded. If it did not, nothing in this version closes it. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
 	default:
 		l.add(BlockCannotFence, "a person: see to the guest or the floor that reason names, before anything is stopped. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
 	}

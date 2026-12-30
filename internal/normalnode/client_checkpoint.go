@@ -492,14 +492,22 @@ func resolvedUpTo(c logicalview.Claim, k record.OrderedSlot) bool {
 }
 
 // unpromised is CheckpointOptions.Promise of a node that cannot name a promise's
-// frame: nil without one, else a refusal. Only a transition makes a promise.
+// frame: nil without one, else a refusal. Only a transition makes a promise. The promise that a came of closes nothing of a. It is no
+// frame of any journal, and the authority itself names its attempt.
 func (n *Node) unpromised(_ context.Context, a record.NormalAuthority) (*record.NormalRef, error) {
 	for _, v := range a.Volumes {
 		floor, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume})
 		if err != nil {
 			return nil, err
 		}
-		if floor.Promise != nil {
+		if floor.Promise == nil {
+			continue
+		}
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		if n.repl == nil || n.repl.roles.succeeds(hash) == nil || floor.Promise.PredecessorAuthority == hash || n.promises.Closed(a) != nil {
 			return nil, errPromised
 		}
 	}
