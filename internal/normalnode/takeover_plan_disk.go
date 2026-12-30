@@ -299,8 +299,8 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority, che
 		return nil, errors.New("the journals are not open yet: a round of the catch-up begins at this moment")
 	case !c.isRoundOf(r, a):
 		return nil, errOtherRound
-	case r.doubt != nil:
-		unknown = fmt.Errorf("%w: %w", errOwnUnknown, r.doubt)
+	case r.doubt() != nil:
+		unknown = fmt.Errorf("%w: %w", errOwnUnknown, r.doubt())
 	case was:
 		unknown = errOwnWasUnknown
 	}

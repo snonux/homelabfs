@@ -56,11 +56,16 @@ func LongestNamed(a record.NormalAuthority) (func(raw []byte, stream record.Orig
 	}, nil
 }
 
-// cutsFollow wants each cut end directly behind the last frame of its own journal.
+// cutsFollow wants each cut end directly behind the last frame of its own journal. One that is the first frame has none before it, and a
+// journal without a frame is not among the ends of every node.
 func (s *sealer) cutsFollow() error {
 	for _, c := range s.disk.Cuts {
 		at := slices.IndexFunc(s.out.Disk.Ends, func(e selection.End) bool { return e.Stream == c.Stream })
-		if at < 0 || s.out.Disk.Ends[at].Through+1 != c.Sequence {
+		through := uint64(0)
+		if at >= 0 {
+			through = s.out.Disk.Ends[at].Through
+		}
+		if through+1 != c.Sequence {
 			return fmt.Errorf("the cut frame %d of journal %s does not follow the last one that is there", c.Sequence, c.Stream.Journal)
 		}
 	}

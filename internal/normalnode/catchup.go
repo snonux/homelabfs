@@ -126,9 +126,8 @@ type catchUpRound struct {
 	// unknown is why not every earlier stream of this node is known; nil when
 	// all are.
 	unknown error
-	// doubt is unknown, but nil if only cut ends are behind it and this node takes them for frames that were never written (cuts). Then
-	// it knows all that it confirmed, so its copies count. A trim still wants every journal.
-	doubt   error
+	// cuts are the cut ends that explain all of unknown, at a node that takes them for frames that were never written; nil if anything
+	// else is behind it (doubt).
 	cuts    []ownCut
 	damaged error // one of them neither opens nor ends in one cut write: a doubt about the whole disk (Q1)
 	// torn are the earlier journals with a cut end. Their whole frames are sent and their
@@ -406,13 +405,24 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	return nil
 }
 
+// doubt is why this node may not know all that it confirmed: unknown, but nil if only cut ends are behind that. Then its copies count.
+// A trim still wants every journal, and asks for unknown.
+func (r *catchUpRound) doubt() error {
+	if r.cuts != nil {
+		return nil
+	}
+	return r.unknown
+}
+
 // openEarlier opens the journals of the launches before this one, as far as that goes.
 func (c *CatchUp) openEarlier(ctx context.Context, a record.NormalAuthority, r *catchUpRound) (err error) {
 	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown == nil {
 		return nil
 	}
 	c.o.Report("earlier journals", record.UUID{}, r.unknown)
-	if r.cuts, r.doubt = c.journals.cutEnds(ctx, a, c.self.Node, c.roles.Journal, r.unknown); r.doubt == nil {
+	cuts, left := c.journals.cutEnds(ctx, a, c.self.Node, c.roles.Journal, r.unknown)
+	if left == nil {
+		r.cuts = cuts
 		r.torn = heldOf(r.cuts)
 		return nil
 	}
@@ -444,7 +454,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return coveredBy(ctx, c.journals.backend, a, s)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.doubt != nil, Interval: c.o.Interval,
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.doubt() != nil, Interval: c.o.Interval,
 		Covered:        covered,
 		Readback:       &c.journals.installed,
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
