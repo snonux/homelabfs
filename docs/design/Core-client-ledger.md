@@ -96,8 +96,8 @@ called retired, and a live ID whose claim is lost. Without the key it refuses st
   - *From which journals.* Not from A's stream alone: it can be lost, or its copy behind. The grants inside the
     origins' fragments (`GrantBytes`) count as well, in every copy, gated and quarantined ones included. If one stream
     cannot be read to its end, the ledger is not known to be complete, and no new grant may follow.
-  - *How.* No function hands a ledger over to another authority yet: `Restore` wants the same authority hash,
-    and `New` knows only what is in a baseline. `ad5` must build one.
+  - *How.* `Restore` wants the same authority hash, and `New` knows only what is in a baseline. So `ad5` built
+    [a way of its own](../spec/Takeover/18-building-the-controller.md#t7-the-view-of-a-successor), which no daemon calls yet.
   - *Transactions* are not in it. Their claims are derived from the transaction's ID and are not the operation of a
     grant. They exclude the client path today; who lifts that must enter them as well.
 - **`6c4`, built.** A checkpoint has the ledger in binary form: 2.2 MB at a full one instead of about 14 MB of JSON. What a pass of

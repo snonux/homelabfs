@@ -16,6 +16,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -284,16 +285,32 @@ func (f planFacts) diskBlocks(l *planLines) {
 }
 
 // namelessBlock: the setting under which the old authority wrote has to be known from its own
-// evidence, never from this node's key.
+// evidence, never from this node's key. A checkpoint that is here and cannot be read may say
+// something else than the authority, so it blocks also if the authority speaks.
 func (f planFacts) namelessBlock(l *planLines) {
 	switch c, err := f.disk.checkpoint, f.disk.checkpointErr; {
 	case c == nil && f.disk.hangs == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
 		l.add(BlockDiscovery, needsMoreTime, "the checkpoint here was not read: %v", errPlanTime)
 	case c == nil && err != nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", err)
-	case c == nil:
-		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
-	case c.nameless != f.nameless:
-		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
+	default:
+		var says *bool
+		if c != nil {
+			says = &c.nameless
+		}
+		f.settingBlock(l, says)
+	}
+}
+
+// settingBlock is the rule of nextview.Setting, with what a person can do.
+func (f planFacts) settingBlock(l *planLines, checkpoint *bool) {
+	on, err := nextview.Setting(f.authority, checkpoint)
+	switch {
+	case errors.Is(err, nextview.ErrSettingUnknown):
+		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: its authority was made before one could say the setting", "the setting of the old authority is not known here: neither its authority nor a checkpoint says it")
+	case err != nil:
+		l.add(BlockNamelessEnd, "a person: one of the two is not of this history", "%v", err)
+	case on != f.nameless:
+		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", on, f.nameless)
 	}
 }

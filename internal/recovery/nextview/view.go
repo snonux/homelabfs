@@ -1,0 +1,132 @@
+package nextview
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+)
+
+// View is what one authority leaves behind. It is no right to serve and names no successor.
+type View struct {
+	old        record.NormalAuthority
+	inherited  logicalview.Inherited
+	through    uint64
+	cut        *record.SelectedRef
+	checkpoint *baseline.Baseline
+	answers    map[record.UUID]Answer // of the slots after the checkpoint
+	last       Answer                 // of slot through
+	digest     record.Hash
+}
+
+// Answer is the outcome of an earlier call. A repeated ID gets Value and is not executed. That
+// it is the same request, only the bytes of Grant show, which this does not keep.
+type Answer struct {
+	Slot      uint64
+	Operation record.UUID
+	Grant     record.NormalRef
+	Origin    record.Launch
+	NoEffect  bool
+	Value     record.GrantResult
+}
+
+func (v *View) answer(s selection.Slot, g record.NormalGrant) {
+	v.last = Answer{Slot: s.Serial, Operation: g.Operation, Grant: s.Grant, Origin: g.OriginLaunch, Value: g.Result}
+	if s.Outcome == selection.OutcomeNoEffect {
+		v.last.NoEffect, v.last.Value = true, g.NoEffectResult
+	}
+	v.answers[g.Operation] = v.last
+}
+
+func (b *builder) finish(ctx context.Context) (*View, error) {
+	v := b.view
+	var err error
+	if v.inherited, err = b.fold.Leave(ctx); err != nil {
+		return nil, err
+	}
+	if v.last.Slot == 0 && v.checkpoint != nil { // nothing after it: its last claim says it
+		if err := v.eachArchived(ctx, func(a Answer) { v.last = a }); err != nil {
+			return nil, err
+		}
+	}
+	v.digest, err = v.sum(b.hash)
+	return v, err
+}
+
+// Through is the last slot of the old authority, and Cut its certificate. Cut is nil if A
+// ended before it made one, or if nothing was ever written.
+func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut }
+
+// Inherited is what logicalview.Succeed takes. It must not be changed.
+func (v *View) Inherited() logicalview.Inherited { return v.inherited }
+
+// Digest names the whole view: B and C must have the same. The last grant binds every slot
+// before it, through its predecessor. So the digest does not depend on where the node began.
+func (v *View) Digest() record.Hash { return v.digest }
+
+func (v *View) sum(old record.Hash) (record.Hash, error) {
+	files, err := baseline.FilesHash(v.inherited.Files)
+	if err != nil {
+		return record.Hash{}, err
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte("HOMELABFS-SUCCESSOR-VIEW/1\x00"))
+	_, _ = h.Write(old[:])
+	_, _ = h.Write(binary.BigEndian.AppendUint64(nil, v.through))
+	_, _ = h.Write(v.last.Grant.SHA256[:])
+	setting := record.SettingsManifest(v.inherited.NamelessEnd)
+	_, _ = h.Write(setting[:])
+	if v.last.NoEffect {
+		_, _ = h.Write([]byte{2})
+	} else {
+		_, _ = h.Write([]byte{1})
+	}
+	_, _ = h.Write(files[:])
+	return record.Hash(h.Sum(nil)), nil
+}
+
+// Answer returns what the call with this ID was told or would have been told. False means that
+// no slot ever had the ID. Of a slot up to the checkpoint it is read from the claims.
+func (v *View) Answer(ctx context.Context, id record.UUID) (Answer, bool, error) {
+	a, ok := v.answers[id]
+	if ok || v.checkpoint == nil {
+		return a, ok, nil
+	}
+	err := v.eachArchived(ctx, func(old Answer) {
+		if old.Operation == id {
+			a, ok = old, true
+		}
+	})
+	return a, ok, err
+}
+
+func (v *View) eachArchived(ctx context.Context, visit func(Answer)) error {
+	return v.checkpoint.EachClaim(ctx, func(c logicalview.Claim) error {
+		f, err := record.DecodeNormal(c.Evidence.Result)
+		if err != nil {
+			return err
+		}
+		r, ok := f.Payload.(record.NormalResult)
+		if !ok || r.Selected != c.Evidence.Selected {
+			return fmt.Errorf("%w: the claim of slot %d has the result of another one", fsapi.Stale, c.Stage.Slot.Serial)
+		}
+		visit(Answer{Slot: c.Stage.Slot.Serial, Operation: c.Stage.Claim, Grant: r.Grant, Origin: c.Stage.OriginLaunch, NoEffect: c.Evidence.NoEffect, Value: r.Value})
+		return nil
+	})
+}
+
+// Succeed opens the view of the next authority c.Authority. That it may follow the old one, by
+// its lineage and its fences, others decide; here it only has to be of the same volume, in a
+// later epoch, and to keep what the old one said of its settings.
+func (v *View) Succeed(ctx context.Context, c logicalview.Config, proof []byte) (*logicalview.Store, error) {
+	if next := c.Authority; next.Cluster != v.old.Cluster || next.Closure != v.old.Closure || !record.KeepsSettings(next, v.old) {
+		return nil, fmt.Errorf("nextview: %w: another closure, or other settings than the authority before", fsapi.Stale)
+	}
+	return logicalview.Succeed(ctx, c, v.inherited, proof)
+}

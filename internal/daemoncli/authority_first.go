@@ -329,7 +329,7 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 		seen[l.Incarnation] = true
 		seed = fmt.Appendf(seed, " %s %s", l.Node, l.Incarnation)
 	}
-	a := record.NormalAuthority{Cluster: m.Cluster, RegistryRevision: m.Revision, RecoveryGeneration: recovery, ManifestVersion: 1,
+	a := record.NormalAuthority{Cluster: m.Cluster, RegistryRevision: m.Revision, RecoveryGeneration: recovery, ManifestVersion: 1, ManifestSHA256: record.SettingsManifest(c.AllOriginNamelessEnd),
 		Admitted: ids, Sequencer: launches[0], OwnerPartner: launches[1], FenceLineage: []record.Hash{sha256.Sum256(seed)},
 		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: ids}}}
 	for _, dst := range []*fsapi.UUID{&a.Registry, &a.Closure, &a.Volumes[0].Generation, &a.Volumes[0].Configuration} {

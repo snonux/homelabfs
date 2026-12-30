@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -137,7 +138,7 @@ func readAuthority(name string) (record.NormalAuthority, error) {
 }
 
 // checkAuthorityNode requires the authority to admit this node and to name
-// this node's volume.
+// this node's volume. If it says a setting of all_origin_nameless_end, that is the key's.
 func checkAuthorityNode(c Config, a record.NormalAuthority) error {
 	node, err := fsapi.ParseUUID(c.NodeID)
 	if err != nil {
@@ -153,5 +154,5 @@ func checkAuthorityNode(c Config, a record.NormalAuthority) error {
 	if !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Volume == volume }) {
 		return fmt.Errorf("authority does not name volume %s", c.VolumeID)
 	}
-	return nil
+	return nextview.CheckStated(a, c.AllOriginNamelessEnd)
 }

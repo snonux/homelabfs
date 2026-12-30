@@ -102,7 +102,7 @@ func (f *viewFixture) stage(t *testing.T, id byte, data []byte) logicalview.Stag
 	if err != nil {
 		t.Fatal(err)
 	}
-	return logicalview.Stage{Slot: record.OrderedSlot{Authority: hash, Sequencer: a.Sequencer, Serial: serial}, Previous: cut, Origin: record.OriginStream{Cluster: a.Cluster, Volume: image.Volume, Generation: image.Position.Generation, Configuration: image.Position.Configuration, Epoch: 1, Origin: a.Sequencer.Node, Journal: uid(40)}, OriginLaunch: a.Sequencer, Recipient: a.OwnerPartner, Claim: uid(id), Intent: []byte("write"), Operations: []storage.Operation{{ID: uid(id), Position: image.Position, Kind: storage.Write, Object: f.file, Objects: []storage.ObjectChange{{Before: before, After: object}}, Data: data, Participants: []fsapi.UUID{f.file.Home}}}}
+	return logicalview.Stage{Slot: record.OrderedSlot{Authority: hash, Sequencer: a.Sequencer, Serial: serial}, Previous: cut, Origin: record.OriginStream{Cluster: a.Cluster, Volume: image.Volume, Generation: image.Position.Generation, Configuration: image.Position.Configuration, Epoch: image.Position.Epoch, Origin: a.Sequencer.Node, Journal: uid(40)}, OriginLaunch: a.Sequencer, Recipient: a.OwnerPartner, Claim: uid(id), Intent: []byte("write"), Operations: []storage.Operation{{ID: uid(id), Position: image.Position, Kind: storage.Write, Object: f.file, Objects: []storage.ObjectChange{{Before: before, After: object}}, Data: data, Participants: []fsapi.UUID{f.file.Home}}}}
 }
 
 func evidence(g logicalview.Stage, digest record.Hash) logicalview.Evidence {
