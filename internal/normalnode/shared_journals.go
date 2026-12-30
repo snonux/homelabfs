@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -22,6 +23,7 @@ type SharedJournals struct {
 	limits  segment.OriginLimits
 	// installed is when the checkpoint that a resync installed on backend was read whole.
 	installed receiver.InstalledReadback
+	cuts      atomic.Bool // Node.takesCuts
 
 	mu    sync.Mutex // held while a source opens
 	open  map[record.OriginStream]*SharedJournal

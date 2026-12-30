@@ -212,6 +212,10 @@ type OriginCloseReport struct {
 	Retained            []NormalRef      `wire:"max=4096,sort"`
 	Continuity, LostRAM bool
 	Obligations         []NormalRef `wire:"max=4096,sort"`
+	// Cuts are the cut ends of the reporter's own journals of which no word is on its disk (Takeover part 13, "An end that was
+	// never written"). Only the record of the reporter itself has them. They stand behind the payload, in a frame of a minor
+	// of its own (EncodeNormal), and a NormalRecovery takes no report with them.
+	Cuts []TornTail `json:",omitempty" wire:"-"`
 }
 
 // ReportEquivalent names a missing origin/report and positively excluded old

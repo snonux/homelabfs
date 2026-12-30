@@ -49,6 +49,14 @@ func (s *roleState) ends(ctx context.Context, a record.NormalAuthority) (pinEnds
 }
 
 func (s *roleState) endsWithin(ctx context.Context, a record.NormalAuthority, within time.Duration) (pinEnds, error) {
+	e, err := s.closureEnds(ctx, a, within)
+	if err != nil {
+		return nil, err
+	}
+	return e.withStart(a, s.cfg.runs.starts)
+}
+
+func (s *roleState) closureEnds(ctx context.Context, a record.NormalAuthority, within time.Duration) (pinEnds, error) {
 	if s.cfg.runs.cuts != nil {
 		return s.cfg.runs.cuts(ctx)
 	}

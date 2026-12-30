@@ -66,18 +66,20 @@ func (l streamLedger) Preserve(ctx context.Context) ([]record.NormalRef, partici
 }
 
 // Last implements participant.Ledger: the last frame of this launch's journal, or else of
-// the last of the earlier ones that has one. All of them must open, which syncs them.
+// the last of the earlier ones that has one. All of them must open, which syncs them. A cut end that cutEnds takes is no frame.
 func (l streamLedger) Last(ctx context.Context) (*record.NormalRef, participant.LastState, error) {
 	own, err := l.own(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	journals, err := l.journals.Earlier(ctx, l.authority, l.node, l.current)
+	journals, err := l.journals.earlierSources(ctx, l.authority, l.node, l.current)
 	if err != nil {
 		return nil, 0, err
 	}
 	trimmed := false
-	journals = append(journals, own...)
+	for _, j := range own {
+		journals = append(journals, earlierSource{j.OriginSource, j.stream})
+	}
 	for i := len(journals) - 1; i >= 0; i-- {
 		last, err := journals[i].LastFrame(ctx)
 		if err != nil {

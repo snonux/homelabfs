@@ -107,6 +107,13 @@ func (d planDisk) creatorsUnder(a record.NormalAuthority) (out []record.Launch, 
 			return v.Volume == s.stream.Volume && v.Generation == s.stream.Generation && v.Configuration == s.stream.Configuration && v.Epoch == s.stream.Epoch
 		}) {
 			out = append(out, s.facts.creators...)
+			if s.cut != nil { // its first frame can be the cut one
+				if l, known, err := s.cut.Creator(); err != nil {
+					return nil, err
+				} else if known {
+					out = append(out, l)
+				}
+			}
 		}
 	}
 	return takeover.Distinct(out), nil

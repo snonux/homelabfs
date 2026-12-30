@@ -286,6 +286,11 @@ func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport,
 		}
 	}
 	report, err := survey.Seal(r.authority, r.promise, d.disk)
+	if err == nil && d.disk.Mark == "" {
+		if d.disk.Mark = report.CutNamed(d.disk.Cuts); d.disk.Mark != "" {
+			report, err = survey.Seal(r.authority, r.promise, d.disk)
+		}
+	}
 	if err != nil {
 		return SealedReport{}, err
 	}

@@ -25,6 +25,23 @@ type OwnCutEnd struct {
 	Last *record.NormalRef
 }
 
+// frameCreatorAt is behind the operation, which is behind the sequence.
+const frameCreatorAt = frameIdentityTo + 16
+
+// Creator is the launch that wrote the cut frame, as far as so much of it is there. It is damage if that is of another node than the
+// stream.
+func (e *OwnCutEnd) Creator() (l record.Launch, known bool, err error) {
+	if e.Seal || len(e.Bytes) < frameCreatorAt+32 {
+		return l, false, nil
+	}
+	copy(l.Node[:], e.Bytes[frameCreatorAt:])
+	copy(l.Incarnation[:], e.Bytes[frameCreatorAt+16:])
+	if l.Node != e.Stream.Origin || !l.Incarnation.Valid() {
+		return l, false, fmt.Errorf("%w: frame %d says that no launch of this node wrote it", ErrNotCutOff, e.Sequence)
+	}
+	return l, true, nil
+}
+
 // FindOwnCutEnd looks whether stream ends in the beginning of a frame or of a seal that
 // a kill or a power cut left, by the same conditions as OpenCutCopy. It changes nothing.
 // Nil without an error says that the stream ends with a whole frame. Every other damage

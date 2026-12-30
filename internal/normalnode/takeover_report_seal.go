@@ -76,7 +76,7 @@ func (r *nodeReport) sealed(ctx context.Context, d *reportDisk) (out []keptSeal,
 			}
 			s = nameOnly(s)
 			out = append(out, keptSeal{attempt, launch, s})
-			return d.takesNames(nameRoom * (len(s.Refs) + len(s.Records[0].Frontiers)))
+			return d.takesNames(nameRoom * (len(s.Refs) + len(s.Records[0].Frontiers) + len(s.Cuts())))
 		})
 		if err != nil {
 			return nil, err
@@ -110,13 +110,13 @@ func (r *nodeReport) sealOf(attempt, launch record.UUID, frames [][]byte) (s sur
 	return s, true, nil
 }
 
-// nameOnly is s without its frames, and with the ends that it names in one record.
+// nameOnly is s without its frames, and with the ends that it names in one record, the cut ones too.
 func nameOnly(s survey.Set) survey.Set {
 	var ends []record.NormalFrontier
 	for _, last := range endsOf(s) {
 		ends = append(ends, record.NormalFrontier{Stream: last.Stream, Sources: []record.SourceCoverage{{Stream: last.Stream, Through: last.Sequence, Last: last}}})
 	}
-	s.Frames, s.Records = nil, []record.OriginCloseReport{{Frontiers: ends}}
+	s.Frames, s.Records = nil, []record.OriginCloseReport{{Frontiers: ends, State: s.Records[len(s.Records)-1].State, Cuts: s.Cuts()}}
 	return s
 }
 

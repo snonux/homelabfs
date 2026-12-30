@@ -45,6 +45,8 @@ type Disk struct {
 	// not open, a copy or a book that is LOST or in doubt.
 	Unread string
 	Mark   string
+	// Cuts are the cut ends of own journals that are taken for frames that were never written (CutNamed).
+	Cuts []record.TornTail
 }
 
 // Report is the sealed report of one node.
@@ -114,6 +116,9 @@ func Seal(a record.NormalAuthority, p record.TransitionPromise, d Disk) (Report,
 	}
 	if s.unknown != nil {
 		s.unread(s.unknown)
+	}
+	if err := s.cutsFollow(); err != nil {
+		s.unread(err)
 	}
 	s.out.Disk.Statements, s.out.Disk.Selected = s.statements, s.selected
 	return s.out, s.records(p)
@@ -315,7 +320,10 @@ func (s *sealer) records(p record.TransitionPromise) error {
 		if r.State != 2 {
 			r.Frontiers, r.Unresolved = frontiers, unique(t.unresolved)
 		}
-		if len(r.Frontiers) > most || len(r.Unresolved) > most {
+		if r.State != 1 && l == s.disk.Reporter {
+			r.Cuts = s.disk.Cuts
+		}
+		if len(r.Frontiers) > most || len(r.Unresolved) > most || len(r.Cuts) > most {
 			return fmt.Errorf("%w: lifetime %s", ErrTooLarge, l.Incarnation)
 		}
 		s.out.Records = append(s.out.Records, r)

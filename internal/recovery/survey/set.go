@@ -132,6 +132,9 @@ func (s Set) check(c scope) error {
 		}
 		seen[r.Origin] = true
 	}
+	if err := s.checkCuts(); err != nil {
+		return err
+	}
 	if through, _ := s.Through(s.Stream); through+1 != s.First { // the beginning of the set is missing
 		return fmt.Errorf("%w: it begins at frame %d and has its own journal up to frame %d", ErrSet, s.First, through)
 	}
@@ -173,10 +176,10 @@ func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte)
 }
 
 // Confirm holds the set against the disk that it is on, read again, and gives the report that it was made of. The
-// disk has to have exactly what the set says, and behind it nothing but what a recovery writes. d.Mark is of
+// disk has to have exactly what the set says, its cut ends too, and behind it nothing but what a recovery writes. d.Mark is of
 // now: a set that was sealed without one does not stand beside it.
 func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
-	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.lostRAM(), Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected}
+	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.lostRAM(), Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected, Cuts: d.Cuts}
 	if s.Unknown() && d.Mark == "" {
 		sealed.Mark = "the report was sealed with a mark"
 	}

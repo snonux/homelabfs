@@ -24,7 +24,8 @@ type normalHeader struct {
 // 3.1 for the lifetime and transition kinds, 3.2 for the RC05
 // release/policy kinds and the RC04 loss recovery kind 19, 3.3 for the
 // EM20 placement kinds 28/29 and the SN21 transaction kinds 40-53, or 3.4 for
-// the snapshot kinds 24-26, or 3.6 for a lifetime report with a floor.
+// the snapshot kinds 24-26, 3.6 for a lifetime report with a floor, or 3.7 for a
+// close report with cut ends.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -50,10 +51,17 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 		}
 		return envelope("HFSNREC\x00", kind, normalFloorMinor, append(body, floor...))
 	}
+	if p, ok := r.Payload.(OriginCloseReport); ok && len(p.Cuts) > 0 {
+		cuts, err := marshal(closeCuts{p.Cuts})
+		if err != nil {
+			return nil, err
+		}
+		return envelope("HFSNREC\x00", kind, normalCutsMinor, append(body, cuts...))
+	}
 	return normalEnvelope("HFSNREC\x00", kind, body)
 }
 
-// DecodeNormal validates one exact normal 3.0 to 3.4 or 3.6 frame and owns decoded slices.
+// DecodeNormal validates one exact normal 3.0 to 3.4, 3.6 or 3.7 frame and owns decoded slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
 	var r NormalRecord
@@ -73,16 +81,18 @@ func DecodeNormal(data []byte) (NormalRecord, error) {
 		return r, err
 	}
 	var payload any
-	if binary.BigEndian.Uint16(data[10:]) == normalFloorMinor {
-		if payload, err = decodeFloored(body[normalHeaderBytes:]); err != nil {
-			return r, err
-		}
-	} else {
+	switch binary.BigEndian.Uint16(data[10:]) {
+	case normalFloorMinor:
+		payload, err = decodeFloored(body[normalHeaderBytes:])
+	case normalCutsMinor:
+		payload, err = decodeWithCuts(body[normalHeaderBytes:])
+	default:
 		v := reflect.New(reflect.TypeOf(p))
-		if err := unmarshal(body[normalHeaderBytes:], v.Interface(), false); err != nil {
-			return r, err
-		}
+		err = unmarshal(body[normalHeaderBytes:], v.Interface(), false)
 		payload = v.Elem().Interface()
+	}
+	if err != nil {
+		return r, err
 	}
 	r = NormalRecord{h.Stream, h.Sequence, h.Operation, h.Creator, h.Observed, payload}
 	if err := normalRecordContext(r); err != nil {

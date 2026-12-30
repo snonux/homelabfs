@@ -29,6 +29,7 @@ type reported struct {
 	disk, control *vfs.Simulator
 	starts        []record.Launch
 	limits        segment.OriginLimits
+	cuts          bool // the node has the keys of a whole takeover
 }
 
 func attemptOver(t *testing.T, a record.NormalAuthority) record.TransitionPromise {
@@ -68,6 +69,7 @@ func (r *reported) launch(wrap func(*vfs.Simulator) segment.Backend) *nodeReport
 	}
 	n := &Node{repl: repl, journal: disk}
 	c := &CatchUp{self: self, repl: repl, journals: NewSharedJournals(disk, r.limits)}
+	c.journals.cuts.Store(r.cuts)
 	n.catchUp.Store(c)
 	made := &nodeReport{authority: r.auth, promise: r.promise, self: self, current: sim.UUID(8, self.Incarnation.String()), lifetimes: slices.Clone(r.starts), lostRAM: true,
 		journals: c.journals, seals: reportSeals{wrap(r.control).(sealRoot), r.promise.Transition},

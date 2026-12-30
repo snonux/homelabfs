@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,6 +38,15 @@ type lastWorld struct {
 	users    [2]*lastUser
 	seen     atomic.Int64 // messages and steps of the checkpoint disk
 	dead     atomic.Bool
+	power    context.Context // it ends with the power of all nodes, nil for the end of the test
+}
+
+// lasts is how long a client waits for an answer.
+func (w *lastWorld) lasts() context.Context {
+	if w.power != nil {
+		return w.power
+	}
+	return w.t.Context()
 }
 
 // lastUser is one client. It works on names of its own, one call after the other, and stops
@@ -59,7 +69,11 @@ func newLastWorld(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *lastWor
 		if err != nil {
 			t.Fatal(err)
 		}
+		cut, _ := rc.Journals.(*cutWrites)
 		w.journals[role], rc.Journals = disk, SegmentJournals{Backend: disk}
+		if cut != nil { // the power goes in a write (takeover_cuts_world_test.go)
+			w.journals[role], rc.Journals = cut.over(t, role)
+		}
 		role++
 	}
 	var set RoleConfig
@@ -108,7 +122,7 @@ func (w *lastWorld) works(n int) {
 			case <-end:
 				return
 			default:
-				_ = w.p.pass(w.t.Context()) // refused while a slot is open, or by the dead disk
+				_ = w.p.pass(w.lasts()) // refused while a slot is open, or by the dead disk
 			}
 		}
 	})
@@ -165,8 +179,11 @@ func (w *lastWorld) call(u *lastUser) bool {
 		if err != nil {
 			return false // refused before it was sent
 		}
-		if result, err = r.Completion().Wait(w.t.Context()); err != nil {
-			w.t.Error(err)
+		if result, err = r.Completion().Wait(w.lasts()); err != nil {
+			if w.lasts().Err() == nil || w.power == nil {
+				w.t.Error(err)
+			}
+			u.doubt = next // nobody answered
 			return false
 		}
 		if result.Code != fsapi.Unavailable {

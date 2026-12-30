@@ -99,8 +99,9 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 	for _, x := range []struct {
 		set  Set
 		said Said
-	}{{own, Said{mine, d.Selected}}, {other, said}} {
-		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.lostRAM(), Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected}
+		cuts []record.TornTail // of the other disk only its report has them. That one holds itself against its disk
+	}{{own, Said{mine, d.Selected}, d.Cuts}, {other, said, other.Cuts()}} {
+		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.lostRAM(), Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected, Cuts: x.cuts}
 		for _, r := range x.set.Records {
 			it.Lifetimes = append(it.Lifetimes, r.Origin)
 		}

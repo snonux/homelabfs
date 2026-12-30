@@ -162,7 +162,7 @@ func (r *nodeReport) openCopies(ctx context.Context) (ingester, error) {
 	if err != nil {
 		return nil, err
 	}
-	journals, unknown := r.journals.Earlier(ctx, r.authority, r.self.Node, r.current)
+	journals, unknown := r.journals.earlierSources(ctx, r.authority, r.self.Node, r.current)
 	var earlier []*segment.OriginSource
 	for _, j := range journals {
 		earlier = append(earlier, j.OriginSource)
