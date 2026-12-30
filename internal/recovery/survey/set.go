@@ -139,12 +139,16 @@ func (s Set) check(c scope) error {
 // ended is passed over.
 func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte) ([]Set, error) {
 	var out []Set
-	begin := -1
+	begin, before := -1, uint64(0)
 	for i, raw := range frames {
-		r, _, err := decode(raw)
+		r, ref, err := decode(raw)
 		if err != nil {
 			return nil, err
 		}
+		if ref.Sequence != before+1 { // what lay between is not here (Journal.Left)
+			begin = -1
+		}
+		before = ref.Sequence
 		c, ok := r.Payload.(record.OriginCloseReport)
 		if !ok || c.Promise.Transition != p.Transition {
 			begin = -1
@@ -220,6 +224,11 @@ func (s Set) cut(j Journal) (out Journal, named bool, err error) {
 			out.Frames = append(out.Frames, raw)
 		} else if !segment.RecoveryKind(ref.Kind) {
 			return out, named, fmt.Errorf("%w: frame %d of journal %s is work behind the seal", ErrBroken, ref.Sequence, j.Stream.Journal)
+		}
+	}
+	for _, l := range j.Left { // none is work
+		if l.Ref.Sequence <= through {
+			out.Left = append(out.Left, l)
 		}
 	}
 	return out, named, nil

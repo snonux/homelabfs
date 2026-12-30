@@ -22,9 +22,11 @@ const most = 4096
 
 // Journal is one journal as it is on one disk: all of its frames from the first one that
 // is there, in order. Its stream's origin says whether it is the node's own or a copy.
+// Left are those of its frames that are not in Frames, as only their names are kept.
 type Journal struct {
 	Stream record.OriginStream
 	Frames [][]byte
+	Left   []Left
 }
 
 // Disk is what one node has on its disk, read after it refused the old authority for good.
@@ -152,9 +154,9 @@ func (s *sealer) journalFrames(j Journal) error {
 	end := selection.End{Stream: j.Stream, First: 1, Frames: map[uint64]record.NormalRef{}}
 	var last record.NormalRef
 	var err error
-	for i, raw := range j.Frames {
+	for i, f := range j.inOrder() {
 		var ref record.NormalRef
-		if ref, err = s.frame(j.Stream, raw, own); err != nil {
+		if ref, err = s.either(j.Stream, f, own); err != nil {
 			err = fmt.Errorf("journal %s, frame %d of those there: %w", j.Stream.Journal, i+1, err)
 			break
 		}
@@ -175,23 +177,35 @@ func (s *sealer) journalFrames(j Journal) error {
 	return err
 }
 
-// frame takes one frame of a journal.
-func (s *sealer) frame(stream record.OriginStream, raw []byte, own bool) (record.NormalRef, error) {
-	r, ref, err := decode(raw)
+// either takes one frame of a journal, whole or by its name.
+func (s *sealer) either(stream record.OriginStream, f held, own bool) (record.NormalRef, error) {
+	if l := f.left; l != nil {
+		s.statements, s.selected = append(append(s.statements, l.says...), l.frontiers...), max(s.selected, l.selected)
+		return l.Ref, s.place(stream, l.Ref, own)
+	}
+	r, ref, err := decode(f.raw)
+	if err == nil {
+		err = s.place(stream, ref, own)
+	}
 	if err != nil {
 		return ref, err
 	}
+	return ref, s.payload(ref, r, own)
+}
+
+// place takes that the frame ref is in the journal stream.
+func (s *sealer) place(stream record.OriginStream, ref record.NormalRef, own bool) error {
 	if ref.Stream != stream {
-		return ref, errors.New("it is of another journal")
+		return errors.New("it is of another journal")
 	}
 	if !own { // a copy: the frame was on its creator's disk before it was sent
 		s.statements = append(s.statements, selection.Statement{Stream: stream, Through: ref.Sequence, Frame: &ref})
 	} else if l := s.lifetimes[ref.Creator]; l == nil {
-		return ref, fmt.Errorf("launch %s wrote it, which is none of the lifetimes", ref.Creator.Incarnation)
+		return fmt.Errorf("launch %s wrote it, which is none of the lifetimes", ref.Creator.Incarnation)
 	} else {
 		l.frames = true
 	}
-	return ref, s.payload(ref, r, own)
+	return nil
 }
 
 func decode(raw []byte) (record.NormalRecord, record.NormalRef, error) {

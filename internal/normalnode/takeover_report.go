@@ -53,7 +53,9 @@ type nodeReport struct {
 	now       func() time.Time
 	remembers *reportMemory
 	copies    func(context.Context) (ingester, error) // what puts the frames of others into the copies here
-	most      int64                                   // bytes of work that it reads, zero is maxHistory
+	most      int64                                   // bytes of work that it reads, zero is maxHistory and the margin
+	// mostReports are the bytes of reports and seals that it keeps in memory, zero is three times most, or maxSealed.
+	mostReports int64
 }
 
 // SealReport is step S1 for the attempt of p at this node. A repeat gives the same report and writes nothing, also in
@@ -267,12 +269,15 @@ func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport,
 	}
 	first := uint64(1)
 	for _, j := range d.disk.Journals {
-		if j.Stream == r.own() && len(j.Frames) > 0 {
-			ref, err := record.NormalReference(j.Frames[len(j.Frames)-1])
-			if err != nil {
-				return SealedReport{}, err
-			}
-			first = ref.Sequence + 1
+		if j.Stream != r.own() {
+			continue
+		}
+		last, err := j.Last()
+		if err != nil {
+			return SealedReport{}, err
+		}
+		if last != nil {
+			first = last.Sequence + 1
 		}
 	}
 	now := r.now()

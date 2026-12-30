@@ -191,6 +191,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"no journal of its own", func(f *planFacts) { f.disk.streams = f.disk.streams[:1] }, []string{BlockNoFrame}},
 		{"nor known", func(f *planFacts) { f.disk.streams[1].through, f.disk.streams[1].err = 0, errors.New("bad") }, []string{BlockDiscovery}},
 		{"no slot, and no checkpoint", func(f *planFacts) { f.disk.slot, f.disk.selected, f.disk.checkpoint = 0, 0, nil }, []string{BlockNoSlot, BlockNamelessEnd}},
+		{"3585 slots", func(f *planFacts) { f.disk.slot = 4 + 3585 }, []string{BlockSlots}}, // up to C1 there can be more
 		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},
 		{"4097 slots from the first on", func(f *planFacts) { f.disk.slot, f.disk.checkpoint = 4097, nil }, []string{BlockSlots, BlockNamelessEnd}},
 		{"more frames than a report reads", func(f *planFacts) { f.disk.work = maxHistory + 1 }, []string{BlockReport}},
@@ -203,6 +204,13 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"more starts than a report has room for", func(f *planFacts) {
 			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
 			for i := range 1000 {
+				f.disk.wrote[record.UUID{1, byte(i), byte(i >> 8)}] = true
+				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
+			}
+		}, []string{BlockReport}},
+		{"a report that this node could not keep beside its seal and another one", func(f *planFacts) {
+			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
+			for i := range 500 { // 122 MiB: one alone would fit
 				f.disk.wrote[record.UUID{1, byte(i), byte(i >> 8)}] = true
 				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
 			}
@@ -231,9 +239,9 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		t.Fatalf("no checkpoint yet, and the authority says the setting: %+v", b)
 	}
 	f = planGood(t)
-	f.disk.slot, f.disk.work = 4+4096, maxHistory
+	f.disk.slot, f.disk.work = 4+3584, maxHistory
 	if b := f.blocks(); len(b) != 0 {
-		t.Fatalf("4096 slots: %+v", b)
+		t.Fatalf("3584 slots: %+v", b)
 	}
 }
 
