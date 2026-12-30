@@ -268,7 +268,7 @@ func validateControlBody(f Frame, n NormalCapability) error {
 	class := Live
 	switch c.Payload.(type) {
 	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked,
-		record.StepAsk, record.StepAnswer, record.StepRefusal, record.TakeoverQuestion, record.TakeoverFacts:
+		record.StepAsk, record.StepAnswer, record.StepRefusal, record.TakeoverQuestion, record.TakeoverFacts, record.ReportAsk, record.ReportPart:
 		class = Control
 	case record.StageRequest, record.StageChunk:
 		class = Bulk

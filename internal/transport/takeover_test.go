@@ -203,7 +203,9 @@ func TestTakeoverSessionDirection(t *testing.T) {
 		payload any
 	}{"an answer by the asker": {mine, answer}, "a refusal by the asker": {mine, refusal}, "an ask by the asked": {theirs, back},
 		"a question by the asked": {theirs, record.TakeoverQuestion{Ask: uid(40)}}, "facts by the asker": {mine, record.TakeoverFacts{Ask: uid(40), State: record.FactsRefused, By: header(mine).Sender}},
-		"a normal kind": {mine, record.SessionReady{Local: record.Hash{1}, Peer: record.Hash{2}}}} {
+		"an ask for a report by the asked": {theirs, record.ReportAsk{Ask: uid(40), Attempt: uid(41), Promise: record.Hash{2}, To: header(theirs).Receiver, What: record.ReportSeal}},
+		"a part by the asker":              {mine, record.ReportPart{Ask: uid(40), State: record.ReportBusy, By: header(mine).Sender}},
+		"a normal kind":                    {mine, record.SessionReady{Local: record.Hash{1}, Peer: record.Hash{2}}}} {
 		if err := c.s.Send(short(t), record.Hash{1}, uid(20), c.payload); err == nil {
 			t.Errorf("%s was sent", name)
 		}
@@ -214,6 +216,11 @@ func TestTakeoverSessionDirection(t *testing.T) {
 	exchange(t, mine, theirs) // nothing of that ended it
 	q := say(t, mine, theirs, record.TakeoverQuestion{Ask: uid(40)})
 	if _, err := record.CheckFacts(q, say(t, theirs, mine, record.TakeoverFacts{Ask: uid(40), State: record.FactsRefused, By: header(theirs).Sender, Authority: []byte{}, Members: []record.UUID{}, Blocks: []record.FactsBlock{}, Answered: []record.UUID{}})); err != nil {
+		t.Fatal(err)
+	}
+	most := make([]byte, record.MaxReportPart) // one part each way at once
+	q = say(t, mine, theirs, record.ReportAsk{Ask: uid(41), Attempt: uid(41), Promise: record.Hash{2}, To: header(mine).Receiver, What: record.ReportKeep, Digest: record.Hash{3}, Total: 1 << 20, Bytes: most})
+	if _, err := record.CheckReport(q, say(t, theirs, mine, record.ReportPart{Ask: uid(41), State: record.ReportTold, By: header(theirs).Sender, Digest: record.Hash{4}, Total: uint64(len(most)), Bytes: most})); err != nil {
 		t.Fatal(err)
 	}
 
