@@ -38,6 +38,11 @@ var ErrEarlierData = errors.New("normalnode: this authority is not installed ove
 // would build on images without the transaction's effect (Transactions part 6, item 3).
 var ErrPhaseSlots = errors.New("normalnode: the disk holds phase slots of transactions, which this node cannot read without the key for runs")
 
+// errNoPhaseLook refuses every authority on a node whose control directory says that its
+// journals may hold phase slots, if it can neither read them nor look for them. It is
+// ErrEarlierData, so it holds the node back and fails no start.
+var errNoPhaseLook = fmt.Errorf("UNSUPPORTED(phase-slots): %w: cluster.json says that the journals of this node may hold phase slots of transactions, and this node has neither the key for runs nor a key with which it looks for them (all_origin_client_io, all_origin_snapshot_checkpoints). Nothing was written", ErrEarlierData)
+
 // errSameAuthority ends a scan: the data is of the authority that is asked for.
 var errSameAuthority = errors.New("the same authority")
 
@@ -455,6 +460,9 @@ func sharedJournals(c ReplicationConfig) (*SharedJournals, error) {
 // one (takeJournal), and keeps a pass for A (tellsChecked).
 func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) error {
 	if n.journal == nil {
+		if n.phaseLook {
+			return errNoPhaseLook
+		}
 		return nil
 	}
 	hash, err := record.NormalAuthorityHash(a)

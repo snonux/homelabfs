@@ -281,6 +281,7 @@ func newCarrierWorldWith(t *testing.T, seed uint64, planner bool, edit func(role
 // delivery once both sides registered it.
 func (n *memNet) open(x, y int) fsapi.UUID {
 	w := n.b.w
+	allSaidTheMark(w.nodes[roleA].r)
 	w.sessions++
 	id := sim.UUID(w.seed, fmt.Sprintf("session/%d", w.sessions))
 	conns := map[transport.Class]fsapi.UUID{transport.Control: sim.UUID(w.seed, fmt.Sprintf("conn/%d/c", w.sessions)), transport.Live: sim.UUID(w.seed, fmt.Sprintf("conn/%d/l", w.sessions))}

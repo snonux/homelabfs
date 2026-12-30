@@ -270,7 +270,7 @@ type clusterBinding struct {
 // classifyClusterBinding classifies control cluster.json (S27).
 func classifyClusterBinding(f *Finding, raw []byte, _ string, r Reader) {
 	var b clusterBinding
-	if !bindingVersion(f, raw, &b, &b.FormatVersion, r) {
+	if !bindingVersion(f, raw, &b, &b.FormatVersion, 2, r) { // 2: phase slots may be there (cluster.Lifetime.MarkPhaseSlots)
 		return
 	}
 	bindingIdentity(f, b.Cluster, b.Node, r)
@@ -282,7 +282,7 @@ func classifyIncarnation(f *Finding, raw []byte, _ string, r Reader) {
 		clusterBinding
 		Incarnation string `json:"incarnation_id"`
 	}
-	if !bindingVersion(f, raw, &b, &b.FormatVersion, r) {
+	if !bindingVersion(f, raw, &b, &b.FormatVersion, 1, r) {
 		return
 	}
 	if u, err := fsapi.ParseUUID(b.Incarnation); err != nil || !u.Valid() {
@@ -292,7 +292,7 @@ func classifyIncarnation(f *Finding, raw []byte, _ string, r Reader) {
 	bindingIdentity(f, b.Cluster, b.Node, r)
 }
 
-func bindingVersion(f *Finding, raw []byte, v any, version *uint64, r Reader) bool {
+func bindingVersion(f *Finding, raw []byte, v any, version *uint64, newest uint64, r Reader) bool {
 	var probe struct {
 		FormatVersion *uint64 `json:"format_version"`
 	}
@@ -305,11 +305,11 @@ func bindingVersion(f *Finding, raw []byte, v any, version *uint64, r Reader) bo
 		return false
 	}
 	f.Major = uint16(*probe.FormatVersion)
-	if *probe.FormatVersion != 1 || !r.Caps.Has(V1) {
+	if *probe.FormatVersion < 1 || *probe.FormatVersion > newest || !r.Caps.Has(V1) {
 		unsupported(f, fmt.Sprintf("control binding version %d", *probe.FormatVersion))
 		return false
 	}
-	if err := strict(raw, v); err != nil || *version != 1 {
+	if err := strict(raw, v); err != nil || *version != *probe.FormatVersion {
 		corrupt(f, "control binding schema")
 		return false
 	}

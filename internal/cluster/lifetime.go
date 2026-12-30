@@ -29,6 +29,8 @@ type Identity struct {
 type Lifetime struct {
 	mu          sync.Mutex
 	identity    Identity
+	dir         string     // the control directory
+	phaseSlots  bool       // the binding says so (MarkPhaseSlots)
 	ordered     []Identity // every ordered launch, ending in identity
 	replicaDir  string     // only StartReplicaOnly
 	replicaBoot fsapi.UUID
@@ -156,6 +158,11 @@ func (l *Lifetime) persist(ctx context.Context, controlDir string, cluster, node
 	if err != nil {
 		return nil, fmt.Errorf("persist fresh node incarnation in %s (resources preserved): %w", controlDir, err)
 	}
+	version, err := boundVersion(ctx, disk)
+	if err != nil {
+		return nil, fmt.Errorf("read the binding in %s again: %w", controlDir, err)
+	}
+	l.dir, l.phaseSlots = controlDir, version == bindingPhaseSlots
 	l.identity = Identity{Cluster: cluster, Node: node, Incarnation: incarnation}
 	return l, nil
 }

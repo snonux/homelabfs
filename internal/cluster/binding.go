@@ -14,13 +14,23 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
+// The versions of cluster.json. Both have the same fields.
+const (
+	bindingPlain uint64 = 1
+	// bindingPhaseSlots: the journals of this directory may hold phase slots of transactions
+	// (Lifetime.MarkPhaseSlots). A build from before it takes no version but 1, so it refuses
+	// to start here.
+	bindingPhaseSlots uint64 = 2
+)
+
 const (
 	bindingName     = "cluster.json"
 	incarnationsDir = "incarnations"
 )
 
 // bindCluster makes cluster.json name this cluster and node, durably. The first
-// start of a node writes it; no later start changes what it says.
+// start of a node writes it; no later start changes what it says. Only
+// MarkPhaseSlots replaces it, by the next version of the same.
 //
 // The file is durable before persistLifetime makes the directory incarnations.
 // So with that directory a missing or unfinished cluster.json is damage: the
@@ -28,11 +38,10 @@ const (
 // and binding it to the configured one could change its identity. That start is
 // refused.
 func bindCluster(ctx context.Context, disk lifetimeDisk, cluster, node fsapi.UUID) error {
-	want, err := json.Marshal(clusterManifest{FormatVersion: 1, Cluster: cluster.String(), Node: node.String()})
+	want, err := bindingBytes(bindingPlain, cluster, node)
 	if err != nil {
 		return err
 	}
-	want = append(want, '\n')
 	raw, err := readManifest(ctx, disk, bindingName)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, err := disk.Stat(ctx, incarnationsDir); err == nil {
@@ -49,7 +58,10 @@ func bindCluster(ctx context.Context, disk lifetimeDisk, cluster, node fsapi.UUI
 	if err := decodeStrict(raw, &m); err != nil {
 		return finishBinding(ctx, disk, raw, want, err)
 	}
-	if m.FormatVersion != 1 || m.Cluster != cluster.String() || m.Node != node.String() {
+	if m.FormatVersion != bindingPlain && m.FormatVersion != bindingPhaseSlots {
+		return fmt.Errorf("cluster.json has version %d, which this build does not know: a newer build wrote this directory, and only one that knows the version may start on it; change nothing", m.FormatVersion)
+	}
+	if m.Cluster != cluster.String() || m.Node != node.String() {
 		return fmt.Errorf("control directory belongs to another cluster/node")
 	}
 	// An earlier failed attempt may have left a valid but unsynced binding.
@@ -62,6 +74,64 @@ func bindCluster(ctx context.Context, disk lifetimeDisk, cluster, node fsapi.UUI
 		return err
 	}
 	return disk.SyncDir(ctx, ".")
+}
+
+func bindingBytes(version uint64, cluster, node fsapi.UUID) ([]byte, error) {
+	raw, err := json.Marshal(clusterManifest{FormatVersion: version, Cluster: cluster.String(), Node: node.String()})
+	return append(raw, '\n'), err
+}
+
+// boundVersion returns the version of the binding that bindCluster has accepted.
+func boundVersion(ctx context.Context, disk vfs.FS) (uint64, error) {
+	raw, err := readManifest(ctx, disk, bindingName)
+	if err != nil {
+		return 0, err
+	}
+	var m clusterManifest
+	err = decodeStrict(raw, &m)
+	return m.FormatVersion, err
+}
+
+// PhaseSlots reports whether the journals of this control directory may hold phase slots
+// of transactions: a launch with MarkPhaseSlots was here.
+func (l *Lifetime) PhaseSlots() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.phaseSlots
+}
+
+// MarkPhaseSlots notes durably that the journals of this control directory may hold phase
+// slots of transactions from now on. Call it before the first can be written. Nothing takes
+// the mark back: from then on a build that does not know phase slots refuses this
+// directory, whatever its keys say, and one that does knows that it must look for them.
+// A power cut leaves the binding of before or the marked one, each whole.
+func (l *Lifetime) MarkPhaseSlots(ctx context.Context) (retErr error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lock == nil {
+		return errors.New("cluster: a closed lifetime marks nothing")
+	}
+	if l.phaseSlots {
+		return nil
+	}
+	disk, err := vfs.NewOS(ctx, l.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, disk.Close()) }()
+	if err := markBinding(ctx, disk, l.identity.Cluster, l.identity.Node); err != nil {
+		return fmt.Errorf("note in cluster.json that the journals may hold phase slots: %w", err)
+	}
+	l.phaseSlots = true
+	return nil
+}
+
+func markBinding(ctx context.Context, disk vfs.FS, cluster, node fsapi.UUID) error {
+	raw, err := bindingBytes(bindingPhaseSlots, cluster, node)
+	if err != nil {
+		return err
+	}
+	return vfs.PublishFile(ctx, disk, bindingName+".tmp", bindingName, raw, nil)
 }
 
 // readManifest returns the bytes of a private control manifest.
