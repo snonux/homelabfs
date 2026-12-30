@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -104,7 +105,8 @@ func (c Config) bounded() Config {
 	return c
 }
 
-// bounded: the last selected slot is read from a copy on the disk of this node, which can hang as in any other look.
+// bounded: the last selected slot is read from a copy on the disk of this node, which can hang as in any other look. So can the join
+// records and the floors that the look of C3 reads.
 func (c *CloseConfig) bounded(clock transport.Clock) *CloseConfig {
 	if c == nil {
 		return nil
@@ -121,5 +123,29 @@ func (c *CloseConfig) bounded(clock transport.Clock) *CloseConfig {
 		})
 		return got.ref, got.ok, err
 	}
+	out.Exclusion = c.Exclusion.bounded(clock)
 	return &out
+}
+
+func (e *Exclusion) bounded(clock transport.Clock) *Exclusion {
+	if e == nil || e.Look == nil {
+		return e
+	}
+	out, looks, domains := *e, &oneLook[struct{}]{clock: clock}, &oneLook[[]fence.Domain]{clock: clock}
+	out.Domains = func(ctx context.Context, a record.NormalAuthority) ([]fence.Domain, error) {
+		return domains.at(ctx, a.Closure, func(ctx context.Context) ([]fence.Domain, error) { return e.Domains(ctx, a) })
+	}
+	out.Look = func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error {
+		_, err := looks.at(ctx, a.Closure, func(ctx context.Context) (struct{}, error) { return struct{}{}, e.Look(ctx, a, pair) })
+		return unfinished(err)
+	}
+	return &out
+}
+
+// unfinished makes a wait of a look of C3 that did not come to its end: it is no word that C3 cannot.
+func unfinished(err error) error {
+	if WaitReason(err) == "" && (errors.Is(err, ErrLookRuns) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+		return WaitFor("discovery", err)
+	}
+	return err
 }

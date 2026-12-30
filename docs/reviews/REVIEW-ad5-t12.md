@@ -168,7 +168,7 @@ A real etcd restored from a snapshot; the failed install and the emergency in th
 | H3 | The dry look has no time limit | low | with H1 |
 | H4 | Below the write floor nobody can read behind a takeover | low | text now, cure before a real use |
 
-**Four tests are red:** two for H1, one each for H2 and H3.
+**Four tests were red:** two for H1, one each for H2 and H3. *2026-12-30: all four are green, unchanged. H1, H2 and H3 are cured, each at its own place below; H4 is said in part 19.*
 
 ## H1: yes, and then closed for good
 
@@ -180,6 +180,8 @@ Part 19 says: "What cannot be fenced is refused before a node is stopped." `Excl
 
 `TestReviewT12cAGuestThatWasStartedAgain` (1 and 2) and `TestReviewT12cAKnownLaunchWithoutARecord` (3), **red**. That such a launch cannot be proven is known (finding 3 of the [review of T10](REVIEW-ad5-t10.md)). New is that the command does not say so, although all of it is in what `D1` reads.
 
+**Cured** 2026-12-30, without the plan, which still says nothing of it: 1 and 2 are `CANNOT_FENCE`, 3 is `WAITING(discovery)`, and both refuse the command. They count until `D2` and not until `C2`: the reservation ends the etcd gate of every node, so nothing is lost behind it, and the next attempt may go on. A recorded stop in the log of an attempt came behind `D2` as well, so it needs no exception of its own (`TestALookBeforeAnybodyIsStopped`, `TestALaunchThatWasToldBeforeTheCommand`, `TestALaunchWithoutARecordBehindTheReservation`).
+
 **Cure:** in the look, a guest with more than one open launch, or an old launch of B or C in an earlier launch of its guest, is `CANNOT_FENCE`, unless the log of the asks has a recorded stop of it. Each launch of `Facts.Launches` and of `begun` has to be in the records, else `discovery`, which at `D1` refuses. An attempt that takes the place of one that has already closed B and C may go on, since nothing is lost by that (`TestC3AfterAPowerCut` needs it). `TestC3CoversALaunchThatWasTold` begins with case 3, so it has to be told of the launch behind `D1`. The same lines belong into the plan. Until then part 19 has to say what the look does not see.
 
 A related gap stays by design: a broker that is away, or whose key is not that of the allowlist, shows only at `C3`.
@@ -190,15 +192,25 @@ A related gap stays by design: a broker that is away, or whose key is not that o
 
 The comment names this danger for the mode and takes the access time instead, but it is the same for that. `touch` and `utimensat` on the root of a mount are ordinary calls, and clients that waited out the takeover all come at this moment.
 
+**Cured** 2026-12-30 as proposed: `Client.executeJob` asks `lacksFirst` when the turn of the first write comes, and drops it without sending (`TestTheFirstWriteLooksAgainAtItsTurn`).
+
 **Cure:** look for the slot again where the mutations run one by one, in the worker of C's client (`Client.run`), right before the call is sent. Only C takes calls and the lab mount is excluded, so nothing that was answered can come between.
 
 ## H3: a look without a time
 
-`TestReviewT12cTheLookOfC3HasTheTimeOfALook`, **red**. `Facts`, `Emergency` and `Selected` have one minute each (`one_look.go`), as a disk that hangs does not hear the end of a context. `Exclusion.Look` has none. It reads the join records and the floors of this node under the locks of their stores, which a write to a disk that hangs keeps. Then `takeover-start` does not come back, and `takeover-end` gets no turn. **Cure:** put it into `CloseConfig.bounded`, like `Selected`.
+`TestReviewT12cTheLookOfC3HasTheTimeOfALook`, **red**. `Facts`, `Emergency` and `Selected` have one minute each (`one_look.go`), as a disk that hangs does not hear the end of a context. `Exclusion.Look` has none. It reads the join records and the floors of this node under the locks of their stores, which a write to a disk that hangs keeps. Then `takeover-start` does not come back, and `takeover-end` gets no turn.
+
+**Cured** 2026-12-30: `CloseConfig.bounded` has `Look` and `Domains`, which reads the same records at `C4`. A look that is not finished is `WAITING(discovery)`, never `CANNOT_FENCE`; behind `D3` it ends no attempt (`TestADiskThatHangsInTheLookOfC3IsAWait`).
+
+**Cure:** put it into `CloseConfig.bounded`, like `Selected`.
 
 ## H4: reads need room for a write
 
-Below the write floor each new write is refused before it gets a slot (`diskRoom.begin`). So `writesFirst` tries again every 200 ms and never gets its certificate, and all reads stay `UNAVAILABLE`, though a full volume could be read before the takeover. No write is lost, and it passes once there is room. By reading. **Now:** say it in part 19 and in the plan. **Before a real use:** a reply that needs no slot, or room that is kept for this one.
+Below the write floor each new write is refused before it gets a slot (`diskRoom.begin`). So `writesFirst` tries again every 200 ms and never gets its certificate, and all reads stay `UNAVAILABLE`, though a full volume could be read before the takeover. No write is lost, and it passes once there is room. By reading.
+
+**Not cured,** 2026-12-30: part 19 says it, the plan does not. To let this one write below the floor is no small change: C refuses it before it sends (`fencedSource.ExpectGrants`) and B before the grant (`clientWrites.PlanExact`), and B cannot tell it from a client's.
+
+**Now:** say it in part 19 and in the plan. **Before a real use:** a reply that needs no slot, or room that is kept for this one.
 
 ## The tests whose expectations changed
 

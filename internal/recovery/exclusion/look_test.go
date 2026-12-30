@@ -30,6 +30,9 @@ func TestALookBeforeAnybodyIsStopped(t *testing.T) {
 		"an earlier A in the guest of A": {func(b *bench) {
 			b.runs = append(b.runs, exclusion.Run{Daemon: launch(nodeA, 88), Guest: target(b, nodeA)})
 		}, ""},
+		"A was started again":              {func(b *bench) { b.startedAgain(nodeA, launch(nodeA, 88)) }, takeover.NoRecordedStop + id(nodeA).String()},
+		"C was started again":              {func(b *bench) { b.startedAgain(nodeC, launch(nodeC, 88)) }, takeover.NoRecordedStop + id(nodeC).String()},
+		"A was, and C has no floor":        {func(b *bench) { b.startedAgain(nodeA, launch(nodeA, 88)); b.floors[id(nodeC)] = b.noFloors() }, "floor-lost:" + id(nodeC).String()},
 		"C does not say its floor":         {func(b *bench) { b.away[id(nodeC)] = true }, takeover.FloorUnknown + id(nodeC).String()},
 		"the floor of C was never settled": {func(b *bench) { b.floors[id(nodeC)] = b.noFloors() }, "floor-lost:" + id(nodeC).String()},
 	} {
@@ -44,6 +47,15 @@ func TestALookBeforeAnybodyIsStopped(t *testing.T) {
 			}
 		})
 	}
+}
+
+// startedAgain: a daemon launch ran in the launch of the guest before the one that it is in now. Which of the two comes first says no
+// record, so it does not matter that older is the one in the guest that ended.
+func (b *bench) startedAgain(node byte, older record.Launch) {
+	was := target(b, node)
+	b.rig.Boot(id(node), 41, false)
+	b.run(node, func(r *exclusion.Run) { r.Guest = target(b, node) })
+	b.runs = append(b.runs, exclusion.Run{Daemon: older, Guest: was})
 }
 
 func (b *bench) noFloors() *participant.FloorStore {
