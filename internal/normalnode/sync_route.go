@@ -126,8 +126,14 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 	wait := r.FirstWriteWait() != nil
 	err = c.sequence(ctx, func(ctx context.Context) error {
 		s := c.syncRoute
+		refuse := func(code fsapi.Errno) error {
+			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(code)}})
+		}
+		if !r.etcdGate.opened(c.hash) { // as refuseGated
+			return refuse(fsapi.Unavailable)
+		}
 		if wait || s.request.Operation.Valid() || c.keptSyncs() >= r.roles.cfg.barrierLimit {
-			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Busy)}})
+			return refuse(fsapi.Busy)
 		}
 		// The snapshot gate lets a barrier through (9b5): it changes nothing that a cut
 		// takes, and the change it confirms is done already, so its caller could not

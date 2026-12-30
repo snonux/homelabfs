@@ -64,9 +64,9 @@ func (n *Node) startPromises(ctx context.Context, controlDir string, cluster rec
 }
 
 // promiseStartup completes the startup floor of every volume of authority.
-// Without a promise store it admits, as before W1. The node's own stream
-// evidence is not wired yet (nil: no verified close report or equivalent
-// carries a promise on the serve path).
+// Without a promise store it admits, as before W1. Only a node without takeover
+// steps comes here, and such a node writes no close report: it looks for no
+// promise in its own streams (nil). With them completeFloor does.
 func (n *Node) promiseStartup(ctx context.Context, authority record.NormalAuthority) error {
 	if n.promises == nil {
 		return nil

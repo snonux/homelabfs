@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -43,13 +45,53 @@ func newCommandLab(t *testing.T) *commandLab {
 	return l
 }
 
-// upTo brings the daemons to where only the loss of A is missing: a registered authority, and a checkpoint of A at B and C.
+// gated gives every daemon the etcd gate, but not one that has no certificate of a controller.
+func (l *commandLab) gated() {
+	l.t.Helper()
+	l.set(0, func(c *Config) {
+		c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey = l.e.pki.identity(l.t, "controller", false)
+	})
+	for m := range l.configs {
+		l.set(m, func(c *Config) { c.AllOriginEtcdGate = c.AllOriginTakeoverEtcdCert != "" })
+	}
+}
+
+// opens gives etcd its access control, and waits for the gates. The authority is registered.
+func (l *commandLab) opens() {
+	l.t.Helper()
+	l.e.withRoles(l.t)
+	l.areOpen()
+}
+
+func (l *commandLab) areOpen() {
+	l.t.Helper()
+	for m, c := range l.configs {
+		if !c.AllOriginEtcdGate {
+			continue
+		}
+		eventually(l.t, "the gate of "+nameOf(m)+" opens", func() error {
+			r, err := admin.Call(l.t.Context(), filepath.Join(c.ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+			if err != nil {
+				return err
+			}
+			if g := r.ReplicationLag.EtcdGate; g == nil || g.State != etcdgate.Open {
+				return fmt.Errorf("%+v", g)
+			}
+			return nil
+		})
+	}
+}
+
+// upTo brings the daemons to where only the loss of A is missing: a registered authority, open gates, and a checkpoint of A at
+// B and C.
 func (l *commandLab) upTo(opts serveOptions) {
 	l.t.Helper()
+	l.gated()
 	policy := livePolicy(l.t, l.e.client(coord.Operator), l.serveCluster)
 	l.up(opts)
-	l.writesUntil(1, 0)
 	l.register(policy)
+	l.opens()
+	l.writesUntil(1, 0)
 	for _, m := range []int{1, 2} {
 		l.copyCheckpoint(m)
 	}
@@ -57,7 +99,6 @@ func (l *commandLab) upTo(opts serveOptions) {
 	for _, m := range []int{1, 2} {
 		l.becomes("no block", m)
 	}
-	l.e.withRoles(l.t)
 }
 
 // give runs one of the two commands at daemon m.
@@ -299,6 +340,7 @@ func TestTheReleasedDaemonBeginsNoTakeover(t *testing.T) {
 }
 
 // The look of the controller, through the socket: each thing that stands against a takeover has its name, and nothing is written.
+// No node has the etcd gate here, and each of the two that are asked says so.
 func TestARefusedTakeoverCommandAtADaemon(t *testing.T) {
 	l := newCommandLab(t)
 	opts := planOptions()
@@ -315,7 +357,7 @@ func TestARefusedTakeoverCommandAtADaemon(t *testing.T) {
 		args []string
 		want []string
 	}{
-		"no checkpoint":     {l.named(), []string{normalnode.BlockNamelessEnd}},
+		"no checkpoint":     {l.named(), []string{normalnode.BlockNamelessEnd, takeover.BlockNoGate}},
 		"another lost node": {with(3, l.configs[1].NodeID), []string{normalnode.BlockLostNode}},
 		"another authority": {with(5, strings.Repeat("0", 64)), []string{normalnode.BlockAuthority}},
 	} {
@@ -328,6 +370,10 @@ func TestARefusedTakeoverCommandAtADaemon(t *testing.T) {
 				t.Errorf("%s: %v", what, planNamesOf(r.Refused))
 			}
 		}
+	}
+	r, _, _ := l.give(2, "takeover-start", l.named()...)
+	if n := len(slices.DeleteFunc(planNamesOf(r.Refused), func(name string) bool { return name != takeover.BlockNoGate })); n != 2 {
+		t.Errorf("%d of the two nodes say that they have no etcd gate: %+v", n, r.Refused)
 	}
 	for what, args := range map[string][]string{"another volume": with(1, uuidN(8).String()), "no hash": with(5, "zz"), "no node": with(3, "b"), "no attempt": append(l.named(), "--supersede", "x")} {
 		if r, _, err := l.give(2, "takeover-start", args...); err == nil || errors.Is(err, errTakeoverRefused) || r.Attempt != "" {

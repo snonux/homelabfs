@@ -49,13 +49,26 @@ func TestTakeoverFactsAtThreeDaemons(t *testing.T) {
 	l.becomes("registered", 2, nameless)
 	revision := l.revision()
 	for _, to := range []int{1, 2} {
-		own, err := l.facts(to, to)
-		if err != nil {
-			t.Fatal(err)
-		}
-		asked, err := l.facts(3-to, to)
-		if err != nil {
-			t.Fatal(err)
+		var own, asked takeover.Facts
+		for try := 0; ; try++ { // the journals still grow for a moment after the last write: compare only what stood still
+			var err error
+			if own, err = l.facts(to, to); err != nil {
+				t.Fatal(err)
+			}
+			if asked, err = l.facts(3-to, to); err != nil {
+				t.Fatal(err)
+			}
+			after, err := l.facts(to, to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reflect.DeepEqual(own.Work, after.Work) {
+				break
+			}
+			if try == 50 {
+				t.Fatalf("the journals of daemon %d never stand still", to)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
 		if hash, err := record.NormalAuthorityHash(asked.Authority); err != nil || hash != l.hash {
 			t.Fatalf("authority %x, %v", hash, err)

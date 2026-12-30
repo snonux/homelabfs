@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
@@ -24,9 +25,10 @@ import (
 // withoutRecords are the names that hold no reference to a frame: identities, launches, a
 // formation's members and hashes, the journal root itself, which has its own scan, and the
 // sockets and logs of the operator's commands. The note of the ends names numbers of frames and
-// no frame; it has its own look before the scan (journal_ends.go).
+// no frame; it has its own look before the scan (journal_ends.go). The records of the etcd gate
+// name an authority and a launch.
 var withoutRecords = []string{"normal-journal", "node.json", "node.json.tmp", "cluster.json", "cluster.json.tmp", incarnationsName, "formation-v1", serveAdminSocket, serveAdminAudit,
-	endsFile, endsFile + ".tmp"}
+	endsFile, endsFile + ".tmp", participant.GateDirectory}
 
 const incarnationsName = "incarnations"
 
@@ -55,6 +57,10 @@ func (j *stoppedJournal) controlRecords(ctx context.Context) (out []tornwitness.
 			err = j.attempts(e.Name(), participant.CheckDir, read)
 		case e.Name() == transition.Directory:
 			err = j.attempts(e.Name(), transition.CheckDir, read)
+		case e.Name() == normalnode.ReportSealDirectory:
+			var seals []tornwitness.Extra
+			seals, err = j.reportSeals(ctx)
+			out = append(out, seals...)
 		case isRecordFile(e.Name()) || name == j.c.AllOriginAuthority:
 			err = read(name, e.Name())
 		case !j.isOther(name):
@@ -141,6 +147,35 @@ func (j *stoppedJournal) attempts(dir string, check func(dir string, files map[s
 		}
 	}
 	return err
+}
+
+// reportSeals reads the seals of the reports that this node made for a takeover. Each is the frames that it was about to
+// write, and those name the ends of its journals.
+func (j *stoppedJournal) reportSeals(ctx context.Context) (out []tornwitness.Extra, err error) {
+	root := filepath.Join(j.c.ControlDir, normalnode.ReportSealDirectory)
+	err = filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
+		if err = errors.Join(err, ctx.Err()); err != nil || d.IsDir() {
+			return err
+		}
+		as, err := filepath.Rel(root, name)
+		if err != nil {
+			return err
+		}
+		raw, err := readRegular(name, maxRecordBook)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", tornwitness.ErrUnread, name, err)
+		}
+		attempt, file := filepath.Split(as)
+		frames, _, err := normalnode.ReadReportSeal(filepath.Clean(attempt), file, raw)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", tornwitness.ErrUnread, name, err)
+		}
+		for _, f := range frames {
+			out = append(out, tornwitness.Extra{Name: filepath.Join(normalnode.ReportSealDirectory, as), Data: f, Intended: true})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // starts names how often this node's daemon has started, by the files that each start

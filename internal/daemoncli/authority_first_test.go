@@ -161,6 +161,9 @@ func TestAuthorityFirstIncarnations(t *testing.T) {
 	if err != nil || a.RegistryRevision != 17 {
 		t.Fatalf("initial authority: %v %+v", err, a)
 	}
+	if on, known := a.NamelessEnd(); on || !known {
+		t.Fatalf("it does not say the setting of all_origin_nameless_end: %v, %v", on, known)
+	}
 	launches[2].Incarnation = uuidN(50)
 	b, err := newFirstAuthority(c, m, launches)
 	if err != nil || slices.Equal(a.FenceLineage, b.FenceLineage) {

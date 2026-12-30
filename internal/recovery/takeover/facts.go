@@ -23,10 +23,12 @@ const (
 	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockNoFrame      = "NEEDS_OPERATOR(no-last-frame)"
 	BlockLostFrames   = "NEEDS_OPERATOR(replica-lost)"
+	BlockEndAside     = "NEEDS_OPERATOR(end-set-aside)"
 	BlockTransaction  = "TRANSACTION"
 	BlockSnapshots    = "SNAPSHOT_HOLDER"
 	BlockFrontEnd     = "MOUNTED_FRONT_END"
 	BlockSlots        = "TOO_MANY_SLOTS"
+	BlockReport       = "REPORT_TOO_LARGE"
 	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
 
 	// Of the facts alone.
@@ -40,10 +42,10 @@ const (
 // ofANode are the names that a node may give. A name that is not here can be of a later build, or be made
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
-	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockTransaction: true, BlockSnapshots: true,
-	BlockFrontEnd: true, BlockSlots: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
+	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
+	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
-	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockMore: true,
+	BlockAnswerUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }
 
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
@@ -64,6 +66,10 @@ func (f Facts) bounded() Facts {
 		f.Launches = f.Launches[:record.MaxFactsLaunches]
 		blocks.add(BlockLaunches, "", "the node knows %d launches under the authority, and %d can be told", n, record.MaxFactsLaunches)
 	}
+	if n := len(f.Work); n > record.MaxFactsJournals {
+		f.Work = f.Work[:record.MaxFactsJournals]
+		blocks.add(BlockReport, "", "the node has frames of %d journals, and %d can be compared with the other node", n, record.MaxFactsJournals)
+	}
 	for _, b := range f.Blocks {
 		if !ofANode[b.Name] {
 			b = Line{Name: BlockUnknown, Reason: b.Name + ": " + b.Reason}
@@ -78,6 +84,8 @@ func (f Facts) bounded() Facts {
 		blocks[i].Reason = reasonText(b.Reason)
 		if b.Needs == "" && b.Name == BlockAttemptLog {
 			blocks[i].Needs = "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
+		} else if b.Needs == "" && b.Name == BlockAskLog {
+			blocks[i].Needs = NeedsAsksMoved("that the reason names")
 		} else if b.Needs == "" {
 			blocks[i].Needs = planThere
 		}
@@ -98,7 +106,7 @@ func Distinct(launches []record.Launch) []record.Launch {
 // Message is f as the answer to ask. What does not fit is no answer with a part of it.
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
-	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches}
+	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -136,7 +144,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	default:
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
-	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches}
+	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {

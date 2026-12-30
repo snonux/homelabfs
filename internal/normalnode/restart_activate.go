@@ -217,22 +217,37 @@ func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationR
 	if !ok || h != hash || reader == nil || recovery.ScopeOf(a, origin).Path != recovery.Restart {
 		return ErrNotReady
 	}
+	if err := s.checkPointer(ctx, reader, a, h, origin); err != nil {
+		return err
+	}
+	// Do not carry an answer across close, reinstallation or a raised floor.
+	if _, now, current := s.Candidate(); !current || now != h {
+		return ErrNotReady
+	}
+	return ctx.Err()
+}
+
+// checkPointer: etcd names a, which has hash h, for its volume.
+func (s RestartSessions) checkPointer(ctx context.Context, reader ActivationReader, a record.NormalAuthority, h record.Hash, origin record.UUID) error {
 	var p *recovery.Pointer
 	var err error
 	if live, ok := reader.(orderedObserver); ok {
 		p, err = s.observedPointer(ctx, live, a, origin)
+	} else if s.Node.takeover != nil {
+		return notInScope("this reader compares neither the grant nor the floor of this node")
 	} else {
 		// Isolated simulations also supply activation-only readers.
 		p, err = restartPointer(ctx, reader, a, origin)
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		return err
+	case p == nil:
+		return notInScope("etcd did not answer")
+	case p.Authority != h:
+		return notInScope("etcd names another authority for the volume")
 	}
-	// Do not carry an answer across close, reinstallation or a raised floor.
-	if _, now, current := s.Candidate(); !current || now != h || p == nil || p.Authority != h {
-		return ErrNotReady
-	}
-	return ctx.Err()
+	return nil
 }
 
 // The daemon's coord.Client reads both values atomically. Use that
@@ -253,16 +268,19 @@ func (s RestartSessions) observedPointer(ctx context.Context, reader orderedObse
 	if err != nil {
 		return nil, err
 	}
+	if o.Activation == nil && o.Grant == nil {
+		return nil, notInScope("etcd has no authority of the volume; authority-register writes the first one, before the installs")
+	}
 	if o.Activation == nil || o.Grant == nil || o.Activation.Revision <= 0 || o.Grant.Revision != o.Activation.Revision ||
 		!o.Activation.Activation.ValidFor(a.Cluster, v.Volume) {
-		return nil, ErrNotReady
+		return nil, notInScope("the grant and the activation in etcd are not of one write, so another attempt is at work")
 	}
 	g := o.Grant.Grant
 	h := g.History
 	if g.Format != 1 || g.Volume != v.Volume || g.Cluster != a.Cluster || g.Owner != a.Sequencer.Node ||
 		g.Incarnation != a.Sequencer.Incarnation || h.Generation != a.RecoveryGeneration || h.Configuration != v.Configuration ||
 		h.Epoch != v.Epoch || h.CoordinatorTerm == 0 || g.PolicyRevision <= 0 {
-		return nil, ErrNotReady
+		return nil, notInScope("the grant in etcd is of another authority")
 	}
 	l := promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume}
 	floor, err := store.Floor(l)
@@ -271,8 +289,13 @@ func (s RestartSessions) observedPointer(ctx context.Context, reader orderedObse
 	}
 	want := promise.Counter{Lineage: l, Configuration: h.Configuration, Epoch: h.Epoch, Term: h.CoordinatorTerm,
 		GrantRevision: uint64(o.Grant.Revision), PolicyRevision: uint64(g.PolicyRevision)}
-	if floor.Promise != nil || floor.Counter == nil || *floor.Counter != want {
-		return nil, ErrNotReady
+	switch {
+	case floor.Promise != nil:
+		return nil, notInScope("this node promised to end the authority")
+	case floor.Counter == nil:
+		return nil, notInScope("this node installed the authority before authority-register, so its floor has no grant and this launch never forms")
+	case *floor.Counter != want:
+		return nil, notInScope("the floor of this node is not at the grant in etcd")
 	}
 	return activationHint(o.Activation.Activation, a, origin)
 }

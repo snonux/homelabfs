@@ -154,7 +154,7 @@ func Permissions(cluster fsapi.UUID, capability Capability) ([]Permission, error
 	grants, configurations := p+"grants/", p+"configurations/"
 	out := []Permission{policy, {Start: grants, End: clientv3.GetPrefixRangeEnd(grants)}}
 	// Closure transition keys: every role reads, only the controller writes.
-	for _, name := range []string{"transitions/", "reservations/", "activations/"} {
+	for _, name := range []string{"transitions/", "reservations/", "activations/", "withdrawals/"} {
 		out = append(out, Permission{Start: p + name, End: clientv3.GetPrefixRangeEnd(p + name), Write: capability == Controller})
 	}
 	if capability == Controller {
@@ -205,7 +205,7 @@ func (b *etcdBackend) read(ctx context.Context, local bool, keys ...string) ([]v
 	}
 	out := make([]value, len(keys))
 	for i, r := range response.Responses {
-		out[i].cluster = response.Header.ClusterId
+		out[i].cluster, out[i].observed = response.Header.ClusterId, response.Header.Revision
 		kvs := r.GetResponseRange().GetKvs()
 		if len(kvs) == 0 {
 			continue

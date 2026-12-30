@@ -556,6 +556,8 @@ func kindShown(kind uint16) string {
 		about = "a checkpoint of what this node holds; no client's write is in it"
 	case record.NormalSourceReleaseKind:
 		about = "the release of a trim; no client's write is in it"
+	case record.NormalCloseKind, record.NormalForwardedReportKind:
+		about = "a part of a report for a takeover; no client's write is in it"
 	}
 	return fmt.Sprintf("record kind %d, %s: %s", kind, record.NormalKindName(kind), about)
 }

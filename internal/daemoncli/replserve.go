@@ -134,8 +134,10 @@ type replicationServe struct {
 	catchUp          *normalnode.CatchUp // all_origin_retention, or nil; the node closes it
 	returned         chan struct{}       // of a node C that comes back on a volume that goes on: closed once it is
 	watch            *etcdWatch          // all_origin_etcd_watch, or nil
+	etcdGate         *etcdGate           // all_origin_etcd_gate, or nil
 	lab              *labNFS             // all_origin_nfs_lab, or nil
 	takeover         *takeoverControl    // all_origin_takeover, or nil
+	takeoverLogs     takeoverLogs        // takeover for the facts of the node, once it is whole
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -248,6 +250,7 @@ func (opts *serveOptions) checkStart(c Config) error {
 		return errors.New("ordered requests require an in-process first formation")
 	}
 	if opts.formationDir != "" {
+		opts.orderLaunches = true // with the ordered port it is so already
 		return checkFormationDir(c, *opts)
 	}
 	return nil
@@ -380,7 +383,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 		s.snapshotCheckpoints(r.Checkpoints)
 	}
 	if r.Takeover != nil {
-		r.Takeover.Pause = startupPauseTicks * s.opts.tick
+		r.Takeover.Pause, r.Takeover.Begun = startupPauseTicks*s.opts.tick, s.begunHere(c)
 		if s.emergency != nil { // with the boot gate or without it
 			r.Takeover.Barred = s.emergency.StillNormal(s.opts.timeout / 6) // three looks of an ask take three quarters of its time at most
 		}
@@ -409,10 +412,13 @@ func (s *replicationServe) startServices(ctx context.Context, c Config) (err err
 	if s.watch, err = s.openEtcdWatch(ctx, c); err != nil {
 		return err
 	}
+	if s.etcdGate, err = s.openEtcdGate(ctx, c); err != nil {
+		return err
+	}
 	if s.takeover, err = s.openTakeoverControl(ctx, c); err != nil {
 		return err
 	}
-	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.takeover, s.lab, s.security.hook())
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.etcdGate, s.takeover, s.lab, s.formation, s.security.hook())
 	return err
 }
 
@@ -474,7 +480,7 @@ func (s *replicationServe) closeJournal(err error) error {
 	if s.recoveryEndpoint != nil {
 		err = errors.Join(err, s.recoveryEndpoint.Close())
 	}
-	err = errors.Join(err, s.takeover.close(), s.watch.close(), s.reopening.Close())
+	err = errors.Join(err, s.takeover.close(), s.watch.close(), s.etcdGate.close(), s.reopening.Close())
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
 	}
@@ -550,7 +556,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	if s.recoveryEndpoint != nil {
 		wg.Go(func() { s.acceptRestart(ctx) })
 	}
-	wg.Go(func() { s.watch.run(ctx) })
+	s.startEtcdLooks(ctx, &wg)
 	wg.Go(func() { s.lab.run(ctx, s) })
 	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
 	endAsks := s.serveAsks(ctx)
@@ -582,7 +588,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	if s.admin != nil {
 		err = s.admin.close()
 	}
-	err = errors.Join(err, s.node.Close())
+	err = errors.Join(err, s.node.Close(), s.etcdGate.stop())
 	wg.Wait()
 	if err == nil && s.controlDir != "" { // a clean stop: nothing writes to a journal any more
 		if err = noteEnds(s.controlDir); err != nil {

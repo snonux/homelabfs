@@ -74,6 +74,10 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 			e = denied
 			return err
 		}
+		if denied, refused, err := r.refuseGated(ctx, cl, q); refused {
+			e = denied
+			return err
+		}
 		if full, refused, err := cl.submit(ctx, q); refused || err != nil {
 			e = full
 			return err

@@ -295,6 +295,8 @@ Independent, 2026-12-29 at 252cf6c9: only 45d24887, 7b0983a1 and de2f1cf0. Tests
 | L2 | `shownController` puts other words in place of `needs` for an attempt that nobody runs, a damaged directory and `LOG_UNREADABLE`. *Not known who was stopped* is lost then, against part 15 (tested) | low | with L1: add it to each of these words |
 | L3 | A third command at the same moment as a second one that is refused has no line in the audit. It is told, and the log has it; part 18 says that only the end of the daemon does so (by reading) | trivial | next change: the text |
 
+All three are cured: [what was done](REVIEW-ad5-t18.md#what-was-done-with-the-cures).
+
 - **An attempt without the certificate?** No. That Runner has no `Open`, and `missing` refuses before any call.
 - **The end of the daemon:** 60 rounds of six callers beside it, also with `-race`: it does not wait for its patience, and no line of the audit comes behind it. What hangs is an error, and nothing is closed.
 - **Stopped nodes** of a moved log are named while the next attempt runs too. A refused command does not hide damage that is still there.

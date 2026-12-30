@@ -23,7 +23,7 @@
 - [docs/design/Canary-plan.md](design/Canary-plan.md) (M): First canary on f3 (yr3): the plan, tasks CN1 to CN12.
   - [docs/design/Canary-plan/](design/Canary-plan/) (10 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
-- [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
+- [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Steps before real use; canary prerequisites.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
 - [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (M): Building once and distributing kernel, module and daemon artifacts.
 - [docs/Live-smoke-tests.md](Live-smoke-tests.md) (M): Stage 2: live end-to-end smoke tests from real Rocky guests.
@@ -63,8 +63,8 @@
   - [docs/spec/Replication-protocol/](spec/Replication-protocol/) (5 parts, M to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (L): Part of the replication protocol: replication-serve's W1 configuration keys (155), the transition participant (255).
-- [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
-  - [docs/spec/Takeover/](spec/Takeover/) (18 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/spec/Takeover.md](spec/Takeover.md) (M): Ownership, fencing, takeover and closure recovery (safety spec).
+  - [docs/spec/Takeover/](spec/Takeover/) (19 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (L): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
   - [docs/spec/Durability/](spec/Durability/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
@@ -194,7 +194,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 - [docs/todo-notes/](todo-notes/) (50 files): Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/](./) (27 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
+- [docs/](./) (34 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
 - [docs/lab/results/](lab/results/) (199 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r8, old-workspaces r1 to r4, restart r2, fence r2; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

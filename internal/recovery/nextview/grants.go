@@ -1,0 +1,95 @@
+package nextview
+
+import (
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+)
+
+// Grants gives the exact frame of a grant, whoever's journal or copy it was in.
+type Grants interface {
+	Grant(ref record.NormalRef) ([]byte, bool)
+}
+
+// FromDisks finds the grants on these disks: in A's journal and its copies, and inside the
+// fragments, of which each origin has one in its own journal for each slot that it chose. If
+// A lost its memory, and with it what it had sent and not yet synced, a fragment can be the only
+// place. The disk of a lost A is not needed (survey.LostSequencer).
+func FromDisks(disks []survey.Disk) (Grants, error) {
+	found := diskGrants{}
+	for _, d := range disks {
+		for _, j := range d.Journals {
+			for _, raw := range j.Frames {
+				if err := found.add(raw); err != nil {
+					return nil, fmt.Errorf("nextview: a frame on the disk of %s: %w", d.Reporter.Node, err)
+				}
+			}
+		}
+	}
+	return found, nil
+}
+
+// diskGrants has the frame in which each grant lies, not a copy: with large writes the grants
+// of all slots together do not fit twice.
+type diskGrants map[record.NormalRef][]byte
+
+func (g diskGrants) add(raw []byte) error {
+	f, err := record.DecodeNormal(raw)
+	if err != nil {
+		return err
+	}
+	var ref record.NormalRef
+	switch p := f.Payload.(type) {
+	case record.NormalGrant:
+		ref, err = record.NormalReference(raw)
+	case record.OriginFragment:
+		ref, err = record.NormalReference(p.GrantBytes)
+	default:
+		return nil
+	}
+	if err == nil {
+		g[ref] = raw
+	}
+	return err
+}
+
+func (g diskGrants) Grant(ref record.NormalRef) ([]byte, bool) {
+	raw, ok := g[ref]
+	if !ok {
+		return nil, false
+	}
+	f, err := record.DecodeNormal(raw)
+	if err != nil {
+		return nil, false
+	}
+	if p, ok := f.Payload.(record.OriginFragment); ok {
+		return p.GrantBytes, true
+	}
+	return raw, true
+}
+
+// grantAt decodes the exact grant ref, which must be an ordinary one.
+func grantAt(from Grants, ref record.NormalRef) (record.NormalGrant, error) {
+	var none record.NormalGrant
+	if ref.Kind != record.NormalGrantKind {
+		return none, fmt.Errorf("%w: a transaction, which the first version does not take over", fsapi.Unsupported)
+	}
+	raw, ok := from.Grant(ref)
+	if !ok {
+		return none, fmt.Errorf("%w: nobody has the bytes of its grant", fsapi.Unavailable)
+	}
+	if got, err := record.NormalReference(raw); err != nil || got != ref {
+		return none, fmt.Errorf("%w: other bytes than those of its grant", fsapi.Stale)
+	}
+	f, err := record.DecodeNormal(raw)
+	if err != nil {
+		return none, err
+	}
+	g, ok := f.Payload.(record.NormalGrant)
+	if !ok {
+		return none, fsapi.Stale
+	}
+	return g, nil
+}

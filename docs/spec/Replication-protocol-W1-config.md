@@ -41,6 +41,7 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |
 | `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which the daemon reads since 6j; `Node.AskSelf` asks this node without a session; `admin.Config.TakeoverPlan`: the [plan](Takeover/15-the-status-of-a-takeover.md#the-plan-of-a-takeover); needs retirement, readiness and the etcd keys. With it `all_origin_takeover_etcd_cert` and `_key`: [the controller](Takeover/18-building-the-controller.md#9d-to-9f), `admin.Config.TakeoverCommand` |
+| `all_origin_etcd_gate` | `ReplicationConfig.EtcdGate` and `internal/daemoncli/etcdgate.go`: [P7's gate](Takeover/08-rc01-close-and-notes.md#t2-detection), closed at first; 60 reads a minute and node, over a client of its own; needs takeover and both controller files |
 
 ## Defaults
 
@@ -88,8 +89,8 @@ log says why.
   an install that failed for a cause without a name here; `error` has it.
 - **`floor`**, the [startup floor](Takeover/07-rc09-rc12-rc01-promise-store.md) (P3): `UNKNOWN`, `COMPLETE`,
   `RECOVERY_ONLY`, `REFUSED` (by the store), `WAITING(coordination)`,
-  `NEEDS_OPERATOR(coordination-denied)` or `NEEDS_OPERATOR(coordination-unreadable)`. The
-  last two stay until a read is answered. It is completed also under another `reason`:
+  `NEEDS_OPERATOR(own-journal-unreadable)` ([why](Takeover/13-building-the-messages.md#the-steps-of-t6)), `NEEDS_OPERATOR(coordination-denied)` or
+  `NEEDS_OPERATOR(coordination-unreadable)`. The last two stay until a read is answered. It is completed also under another `reason`:
   a node takes no promise before. Unlike without the key, that is so over earlier data too.
   Every volume of the authority is asked, and the worst one is told: `COMPLETE` means all.
 - **`waiting_since`**, `waiting_seconds` (monotonic clock, of this launch) and `last_error`:
@@ -102,8 +103,7 @@ log says why.
 - **On disk** `control_dir/participant-v1` is new, and with a controller `asks-v1` and `transition-v1`. If the first cannot be read the start fails.
   `blocked_attempts` counts the attempts with a damaged answer; the log names them.
 - **`replication-lag.takeover`**, at every node with the key, also one that serves: [the attempts](Takeover/15-the-status-of-a-takeover.md#attempts) that stopped gates here.
-- As without the key, the admin socket of a killed daemon must be removed before the next
-  start (`existing admin socket path preserved`).
+- As without the key, the admin socket of a killed daemon must be removed before the next start (`existing admin socket path preserved`).
 
 ## Etcd watch (ad5, T1)
 
@@ -268,9 +268,9 @@ owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
 as its basename on each node. Keep it outside the volume, mount and control
 paths. Only on the first launch give `replication-serve` its absolute path
 with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
-Use readiness, promises and coordination on all three nodes. But for the lab mount keep client
-service, retention, takeover and snapshots off. From first launch the
-ordered port also excludes the transition and accept-loss admin operations.
+Use readiness, promises and coordination on all three nodes. But for the lab mount keep client service, retention and snapshots off.
+From first launch the ordered port also excludes the transition and accept-loss admin operations. **With `all_origin_takeover`
+give no port** and leave client service and retention on ([what differs](Static-cluster.md#daemons-that-can-be-taken-over)).
 Admit exactly three replicas of one volume. For formation and installation
 read activation and grant together at one revision. Require the exact A launch,
 authority, recovery generation, volume history and P3 counter. Refuse any promise.
@@ -289,7 +289,7 @@ authority, recovery generation, volume history and P3 counter. Refuse any promis
    records and readiness. A needs all current PREPARED votes again.
    Delivery never rewrites the decision or reports readiness again.
    Preserve partial formations. No automatic reformation.
-4. Keep the port on a later launch. Omit the formation directory and use
+4. Keep a port on a later launch. Omit the formation directory and use
    `--restart` only for the single pass below. A same-boot restart waits.
 
 ## Restart driver (355)

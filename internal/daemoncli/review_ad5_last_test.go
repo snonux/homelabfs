@@ -12,27 +12,38 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
 // An attempt that nobody goes on with, or an error beside it, has words of its own, and they replace those that say that a stopped
-// node can be missing.
-func TestReviewLastShowsTheStatusDropsNotKnown(t *testing.T) {
+// node can be missing. They say it too.
+func TestReviewLastTheStatusKeepsNotKnown(t *testing.T) {
 	const says = "takeover.stopped"
 	s := takeover.Stand{Attempt: uuidN(60), Step: "D1", Hold: transition.Waiting, Reason: "discovery", Unsure: true}
 	if got := shownController(takeover.At{Stand: s, Runs: true}); !strings.Contains(got.Needs, says) {
 		t.Fatalf("one that runs: %+v", got)
 	}
 	damage := fmt.Errorf("%w: bad", participant.ErrNewer)
+	restarted := s
+	restarted.Attempt, restarted.Reason, restarted.Over = record.UUID{}, "attempt-unknown", true
 	for what, at := range map[string]takeover.At{
+		"no attempt":  {Stand: restarted},
+		"at a start":  {Open: damage},
 		"interrupted": {Stand: s},
 		"damaged":     {Stand: s, Runs: true, LastErr: damage, Fails: true},
 		"unreadable":  {Stand: s, Open: damage},
 	} {
+		if got := shownController(at); strings.Count(got.Needs, says) != 1 {
+			t.Fatalf("%s: %+v", what, got)
+		}
+	}
+	s.Unsure = false
+	for what, at := range map[string]takeover.At{"it is known": {Stand: s, Open: damage}, "nothing": {}} {
 		if got := shownController(at); strings.Contains(got.Needs, says) {
-			t.Fatalf("%s: cured? %+v", what, got)
+			t.Fatalf("%s: %+v", what, got)
 		}
 	}
 }

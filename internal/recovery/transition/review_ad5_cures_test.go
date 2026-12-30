@@ -100,8 +100,9 @@ func (p *pages) ReadDir(ctx context.Context, n int) ([]vfs.Entry, error) {
 }
 
 // The same with more than one page of names, which is an attempt that has waited often: the writer appends two records between
-// two pages. A file system gives the names in an order of its own, so the later one can be seen without the earlier one.
-func TestReviewAd5CuresShowsAWholeLogIsCalledDamaged(t *testing.T) {
+// two pages. A file system gives the names in an order of its own, so the later one can be seen without the earlier one. Then a
+// second look sees both. (The daemon has one Store only, so this is for another process.)
+func TestReviewAd5CuresAWholeLogIsNotCalledDamaged(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *vfs.OS {
 		root, err := vfs.NewOS(t.Context(), dir)
@@ -117,7 +118,7 @@ func TestReviewAd5CuresShowsAWholeLogIsCalledDamaged(t *testing.T) {
 	}
 	h := testHeader(TriggerSequencer)
 	h.Members = []record.UUID{volA}
-	l, err := writer.Create(t.Context(), testAttempt, launch1, h)
+	l, err := writer.Create(t.Context(), testAttempt, launch1, h, launch2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,13 +130,17 @@ func TestReviewAd5CuresShowsAWholeLogIsCalledDamaged(t *testing.T) {
 	for len(l.records) < 300 {
 		add()
 	}
-	wrong := 0
+	wrong, seen := 0, 0
 	for range 100 {
 		b := &between{open(), func() { add(); add() }}
 		reader, err := NewStore(b, fill[record.UUID](1))
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := reader.scan(t.Context(), reader.attemptDir(testAttempt)); err != nil {
+			seen++ // what one look alone says
+		}
+		b.more = func() { add(); add() }
 		_, err = reader.Launches(t.Context(), volA, h.Predecessors[0])
 		if damage := new(DamagedLog); errors.As(err, &damage) {
 			if wrong++; wrong == 1 {
@@ -146,7 +151,10 @@ func TestReviewAd5CuresShowsAWholeLogIsCalledDamaged(t *testing.T) {
 	if _, err := writer.Launches(t.Context(), volA, h.Predecessors[0]); err != nil {
 		t.Fatalf("the log is not whole: %v", err)
 	}
-	if t.Logf("%d of 100 looks call a whole log damaged", wrong); wrong == 0 {
+	if wrong > 0 {
+		t.Fatalf("%d of 100 looks call a whole log damaged", wrong)
+	}
+	if t.Logf("%d of 100 single looks do", seen); seen == 0 {
 		t.Skip("this file system gives the names in another order") // tmpfs does; ext4 does not
 	}
 }

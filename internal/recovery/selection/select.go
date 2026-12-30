@@ -29,7 +29,7 @@ type state struct {
 	closures map[record.Launch]closure
 	sources  []record.SourceCoverage
 	disks    map[record.UUID]Disk
-	absence  bool   // every admitted disk was there to contradict a seal
+	absence  bool   // every admitted disk was there to contradict a seal, or only that of a lost sequencer was not
 	selected uint64 // the highest slot that a disk names as selected
 }
 
@@ -44,6 +44,7 @@ func Select(in Input) Decision {
 	frontier := s.checkFrontier()
 	s.checkOrigins()
 	s.checkDisks()
+	s.checkLost()
 	s.checkPositions()
 	var cut []Slot
 	if frontier {

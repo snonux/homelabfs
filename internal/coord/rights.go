@@ -29,7 +29,7 @@ func (c *Client) CheckController(ctx context.Context, volume fsapi.UUID) error {
 }
 
 func (c *Client) controllerKeys(volume fsapi.UUID) []string {
-	return []string{c.attemptKey(volume), c.reservationKey(volume), c.configurationKey(volume), c.grantKey(volume), c.activationKey(volume)}
+	return []string{c.attemptKey(volume), c.reservationKey(volume), c.configurationKey(volume), c.grantKey(volume), c.activationKey(volume), c.withdrawalKey(volume, volume)}
 }
 
 // neverWrites is nil if etcd would let this certificate write all of keys. It writes none.

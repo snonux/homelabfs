@@ -74,7 +74,7 @@ func (u *unopened) serves(ofA, ofB uint64) {
 		}
 	}
 	for n := uint64(1); n < ofA; n++ {
-		take(u.a, ownFrame(u.t, u.a, n))
+		take(u.a, ownFrameOf(u.t, u.a, n, u.auth.Sequencer))
 	}
 	take(u.a, u.slotFrame(ofA))
 	for n := uint64(1); n <= ofB; n++ {

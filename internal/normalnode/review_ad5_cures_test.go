@@ -21,9 +21,8 @@ import (
 )
 
 // A C that was started again behind its answer tries to install every five seconds. One such try beside the write of the
-// promise of C1 finds the store in use. Until the next try the node then says NOT_INSTALLED for it, which ends the attempt
-// right before C3, although what stands there is "nothing; it passes".
-func TestReviewCuresShowsATryBesideC1EndsTheAttempt(t *testing.T) {
+// promise of C1 finds the store in use. Until the next try the node says a wait for it, which ends no attempt.
+func TestReviewCuresATryBesideC1EndsNoAttempt(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	disk := newStoreDisk(t, vfs.Config{})
 	h.cfg.Replication.Promises.root = disk
@@ -56,23 +55,24 @@ func TestReviewCuresShowsATryBesideC1EndsTheAttempt(t *testing.T) {
 		t.Fatal(err, tried)
 	}
 	f := h.facts(n)
-	i := slices.IndexFunc(f.Blocks, func(b takeover.Line) bool { return b.Name == BlockNotInstalled })
-	if i < 0 {
-		t.Fatal("cured?", factNames(f))
+	if i := slices.IndexFunc(f.Blocks, saysTheDoor); i < 0 || f.Blocks[i].Name != BlockDiscovery || f.Blocks[i].Needs != "nothing; it passes" || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("%+v", f.Blocks)
 	}
-	t.Logf("%+v", f.Blocks[i])
 	if ok, err := n.InstallAuthority(); ok || err == nil {
 		t.Fatal(ok, err)
 	}
-	if f = h.facts(n); !slices.Equal(factNames(f), noJournals) {
+	if f = h.facts(n); !slices.Equal(factNames(f), noJournals) || slices.ContainsFunc(f.Blocks, saysTheDoor) {
 		t.Fatalf("after the next try: %+v", f.Blocks)
 	}
 }
 
+func saysTheDoor(b takeover.Line) bool {
+	return strings.Contains(b.Reason, "the last try to install met")
+}
+
 // A person moves the damaged log of an attempt away at the node that is not the controller, as its facts say. Its log of the asks
-// still has the pair, as rule 14 of 9b says; but the facts read only the attempt logs, so the controller at the other node
-// is not told of that launch.
-func TestReviewCuresShowsAMovedAttemptLogLosesThePairAtTheOtherNode(t *testing.T) {
+// still has the pair, as rule 14 of 9b says, and the facts read it too, so the controller at the other node is told of that launch.
+func TestReviewCuresAMovedAttemptLogKeepsThePairAtTheOtherNode(t *testing.T) {
 	h := gateAnswered(t)
 	root, err := vfs.NewOS(t.Context(), h.cfg.ControlDir)
 	if err != nil {
@@ -104,24 +104,24 @@ func TestReviewCuresShowsAMovedAttemptLogLosesThePairAtTheOtherNode(t *testing.T
 	if err := os.Rename(dir, filepath.Join(t.TempDir(), "kept")); err != nil {
 		t.Fatal(err)
 	}
-	if f := h.facts(n); slices.Contains(f.Launches, lost) || !slices.Contains(f.Launches, by) || !slices.Equal(factNames(f), noJournals) {
-		t.Fatalf("cured? %v %v", f.Launches, factNames(f))
+	if f := h.facts(n); !slices.Contains(f.Launches, lost) || !slices.Contains(f.Launches, by) || !slices.Equal(factNames(f), noJournals) {
+		t.Fatalf("%v %v", f.Launches, factNames(f))
 	}
 }
 
-// Etcd refuses the certificate of a C that was started again behind its answer. That was a block that a person has to end; now
-// it is a wait like an etcd that is away, and what helps is not said: etcd did answer.
-func TestReviewCuresShowsADeniedFloorIsAWaitForEtcd(t *testing.T) {
+// Etcd refuses the certificate of a C that was started again behind its answer. That is a wait like an etcd that is away, and it says
+// what helps: etcd did answer.
+func TestReviewCuresADeniedFloorSaysSo(t *testing.T) {
 	h := gateAnswered(t)
 	h.grants.say(errDenied)
 	n := h.start()
 	h.held(n, HeldGates, FloorDenied)
 	f := h.facts(n)
-	if i := slices.IndexFunc(f.Blocks, func(b takeover.Line) bool { return strings.Contains(b.Reason, FloorDenied) }); i < 0 || f.Blocks[i].Name != BlockDiscovery || f.Blocks[i].Needs != "etcd must answer this node" {
-		t.Fatalf("cured? %+v", f.Blocks)
+	if i := slices.IndexFunc(f.Blocks, func(b takeover.Line) bool { return strings.Contains(b.Reason, FloorDenied) }); i < 0 || f.Blocks[i].Name != BlockDiscovery || f.Blocks[i].Needs != "put this node's certificate or its role in etcd right" {
+		t.Fatalf("%+v", f.Blocks)
 	}
 	if slices.Contains(factNames(f), BlockNotInstalled) {
-		t.Fatalf("cured? %+v", f.Blocks)
+		t.Fatalf("%+v", f.Blocks)
 	}
 }
 

@@ -38,6 +38,8 @@ type Facts struct {
 	// Blocks are what a plan at that node would name. That it is stopped is one only if no attempt of
 	// Answered stopped it.
 	Blocks   []Line
+	Gate     bool   // it closes its gate at the first look at etcd that fails or finds an attempt (all_origin_etcd_gate)
+	Etcd     uint64 // the ID of the etcd that this gate saw at its last look, 0 if that failed. No takeover reads it
 	Room     bool   // for one more successor beside its authority file (normalnode.SuccessorFiles.Room)
 	Registry uint64 // the revision of its registry
 	Epoch    uint64 // the floor of its promises for the closure, with Term (promise.Floor.Effective)
@@ -46,6 +48,8 @@ type Facts struct {
 	// Launches are those under the authority that its logs, its answers and its sessions know, of any node. C4 needs a
 	// close of each.
 	Launches []record.Launch
+	// Work is how much it has of each journal, its own ones and its copies.
+	Work []record.JournalWork
 }
 
 // seen is what a look without a line found.
@@ -54,11 +58,26 @@ type seen struct {
 	launches   [2]record.Launch // that said something, also if lines stand against them
 	pair       [2]record.Launch // A' and B'
 	etcd       Etcd
-	supersedes []record.UUID   // every attempt that has the volume in etcd or in the log of this node
-	told       []record.Launch // Facts.Launches of both nodes
+	supersedes []record.UUID // every attempt that has the volume in etcd or in the log of this node
 }
 
 func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
+
+// lookAtBegun: C4 reads the logs of all earlier attempts for their launches. One that cannot be read, or does not name its pair,
+// has to be known before a node is stopped, and before A is. An attempt begins with what they say too, so an earlier directory
+// that is moved away is not missed.
+func (c *Controller) lookAtBegun(ctx context.Context, l *lines, volume record.UUID, old record.Hash) error {
+	known, err := c.begun(ctx, volume, old)
+	switch {
+	case err == nil:
+		c.tells(old, known)
+	case errors.Is(err, transition.ErrNoPair):
+		l.add(BlockDiscovery, NeedsNoPair, "%v", err)
+	case !l.damaged(err):
+		return errors.Join(err, ctx.Err())
+	}
+	return nil
+}
 
 // look gives every line that it finds. own is the attempt that looks, zero before there is one. An
 // error is the end of ctx or of a log.
@@ -73,6 +92,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		return s, l, nil
 	}
 	s.authority = here.Authority
+	c.tells(cmd.Authority, here.Launches)
 	there, err := c.cfg.Facts(ctx, other)
 	if err == nil && there.By.Node != other {
 		err = errors.New("the answer is of another node")
@@ -81,8 +101,12 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.facts(err, BlockPartner, "start the daemon of that node and see to the network between the two", "node "+other.String())
 		return s, l, ctx.Err()
 	}
-	s.launches, s.told = [2]record.Launch{here.By, there.By}, slices.Concat(here.Launches, there.Launches)
+	s.launches = [2]record.Launch{here.By, there.By}
+	if hash, err := record.NormalAuthorityHash(there.Authority); err == nil && hash == cmd.Authority { // else it tells about another one
+		c.tells(hash, there.Launches)
+	}
 	l.launches(&s, here, there)
+	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		l.node(cmd, f)
@@ -91,10 +115,8 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
 	l.selected(ctx, c.cfg.Close, s.authority)
-	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read has to be known before a node is
-	// stopped, and before A is.
-	if _, err := c.cfg.Attempts.Launches(ctx, s.volume(), cmd.Authority); err != nil && !l.damaged(err) {
-		return s, l, errors.Join(err, ctx.Err())
+	if err := c.lookAtBegun(ctx, &l, s.volume(), cmd.Authority); err != nil {
+		return s, l, err
 	}
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
@@ -159,6 +181,22 @@ func (l *lines) launches(s *seen, here, there Facts) {
 	}
 }
 
+// together: S2 brings each node what the other has, and then each has to report all of it. Of one node alone its own blocks
+// say it. The margin is for what is written up to C1: nothing, once both have answered a step of one of attempts, which are those
+// against this authority.
+func (l *lines) together(attempts []record.UUID, here, there Facts) {
+	most := uint64(record.MaxReportWork)
+	if slices.ContainsFunc(attempts, func(id record.UUID) bool {
+		return slices.Contains(here.Answered, id) && slices.Contains(there.Answered, id)
+	}) {
+		most += record.ReportWorkMargin
+	}
+	if n := together(here.Work, there.Work); n > most {
+		l.add(BlockReport, "none: one takeover takes no more, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files",
+			"the two nodes together have %d MiB of frames, each with 1 KiB more, and a report behind C1 reads %d: then the volume would stay closed", n>>20, most>>20)
+	}
+}
+
 // preferC refuses a command at B unless the operator asks for it. An attempt whose controller is there can only be
 // replaced there, so the way stays open.
 func (l *lines) preferC(cmd Command, a record.NormalAuthority, self, other record.UUID) {
@@ -185,6 +223,9 @@ func (l *lines) node(cmd Command, f Facts) {
 		l.add(BlockDiscovery, "see to what that node cannot read", "node %s cannot say which volumes depend on one another", at)
 	default:
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
+	}
+	if !f.Gate {
+		l.add(BlockNoGate, NeedsGate, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
 	}
 	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
 	if !f.Room && !hangs {
@@ -293,6 +334,11 @@ func (l *lines) damaged(err error) bool {
 // NeedsMoved is what helps against a damaged log of attempts at this node.
 func NeedsMoved(dir string) string {
 	return "a person: with no command at work, move the directory " + dir + ", and no other, out of the control root and keep it; then give the command again, naming the attempt that etcd has. " + RestartCost
+}
+
+// NeedsAsksMoved is what helps against a damaged log of the asks at a node that says it in its facts.
+func NeedsAsksMoved(dir string) string {
+	return "a person: with no command at work at that node, move the directory " + dir + ", and no other, out of its control root and keep it. Then give a takeover-end there, also for no attempt: it opens the log again. " + RestartCost
 }
 
 // controllerOf is about the node whose attempt has the volume. This one runs no other command now.

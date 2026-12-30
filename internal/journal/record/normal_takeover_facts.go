@@ -12,6 +12,7 @@ const (
 	MaxFactsText      = 128 // a reason
 	MaxFactsAnswered  = 1024
 	MaxFactsLaunches  = 1024
+	MaxFactsJournals  = 1024
 )
 
 // TakeoverQuestion is kind 52, controller to node. Ask is as in StepAsk. The authority and the closure of
@@ -28,12 +29,15 @@ type TakeoverFacts struct {
 	Members   []UUID       `wire:"max=64,sort"`
 	Blocks    []FactsBlock `wire:"max=32"`
 	Room      bool
+	Gate      bool   // it runs with the etcd gate (part 08, T13)
+	Etcd      uint64 // the ID of the etcd that this gate saw at its last look, 0 if that failed
 	Registry  uint64
 	Epoch     uint64
 	Term      uint64
-	Answered  []UUID   `wire:"max=1024,sort"`
-	Launches  []Launch `wire:"max=1024,sort"`
-	Detail    string   `wire:"max=128"`
+	Answered  []UUID        `wire:"max=1024,sort"`
+	Launches  []Launch      `wire:"max=1024,sort"`
+	Work      []JournalWork `wire:"max=1024"` // each journal and copy there that has any
+	Detail    string        `wire:"max=128"`
 }
 
 // FactsBlock is one thing at the node that stands against a takeover. The reader takes neither field for
@@ -53,7 +57,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches) > 0 || v.Room || v.Registry|v.Epoch|v.Term != 0 {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {
@@ -64,6 +68,8 @@ func validateFacts(v TakeoverFacts) error {
 	switch {
 	case v.Detail != "":
 		return failure("TakeoverFacts.Detail: beside facts")
+	case v.Etcd != 0 && !v.Gate:
+		return failure("TakeoverFacts.Etcd: without a gate")
 	case v.Registry == 0:
 		return failure("TakeoverFacts.Registry: missing")
 	case len(v.Authority) == 0:

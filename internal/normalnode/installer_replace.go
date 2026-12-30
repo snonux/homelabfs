@@ -120,6 +120,8 @@ func successorWithAnotherB(old, next record.NormalAuthority) error {
 		return refuse(fmt.Sprintf("manifest version %d does not follow %d", next.ManifestVersion, old.ManifestVersion))
 	case next.RegistryRevision < old.RegistryRevision:
 		return refuse("an older registry revision")
+	case !record.KeepsSettings(next, old):
+		return refuse("another setting of all_origin_nameless_end, or none any more")
 	case next.Sequencer.Node != old.Sequencer.Node:
 		return refuse("A on another node")
 	case !slices.Equal(next.Admitted, old.Admitted):
