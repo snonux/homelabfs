@@ -94,3 +94,8 @@ func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment
 func HasCopy(ctx context.Context, b segment.Backend, ref record.NormalRef) (bool, error) {
 	return segment.HasOriginFrame(ctx, replicaBackend{b}, ref)
 }
+
+// FindCopyCutEnd is segment.FindOwnCutEnd for the copy of stream at a node whose receiver is not open. It changes nothing.
+func FindCopyCutEnd(ctx context.Context, b segment.Backend, stream record.OriginStream, limits segment.OriginLimits) (*segment.OwnCutEnd, error) {
+	return segment.FindOwnCutEnd(ctx, replicaBackend{segment.ReadOnly(b)}, stream, limits)
+}
