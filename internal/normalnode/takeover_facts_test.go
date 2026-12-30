@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -254,6 +255,30 @@ func TestOwnFactsRoom(t *testing.T) {
 	n.takeover.successors, n.takeover.noSuccessor = nil, errors.New("no name")
 	f := h.facts(n)
 	if f.Room || !slices.ContainsFunc(f.Blocks, func(l takeover.Line) bool { return l.Name == takeover.BlockRoom && l.Reason == "no name" }) {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// The facts have the activation that this node keeps. A damaged one is a block, and never "none".
+func TestOwnFactsOfAKeptActivation(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	if f := h.facts(n); f.Activated != nil || slices.Contains(factNames(f), takeover.BlockKeptUnread) {
+		t.Fatalf("%+v", f)
+	}
+	next := nextPair(h.auth, 2)
+	x := sawActive(t, next, h.auth, 7)
+	if err := n.takeover.successors.Store(next, []record.Hash{h.hash()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.takeover.successors.KeepActivation(x); err != nil {
+		t.Fatal(err)
+	}
+	if f := h.facts(n); f.Activated == nil || !reflect.DeepEqual(*f.Activated, x) {
+		t.Fatalf("%+v", f)
+	}
+	writeRaw(t, n.takeover.successors.name+activationSuffix, "junk", 0o600)
+	if f := h.facts(n); f.Activated != nil || !slices.Contains(factNames(f), takeover.BlockKeptUnread) {
 		t.Fatalf("%+v", f)
 	}
 }
