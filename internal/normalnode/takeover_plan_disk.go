@@ -25,7 +25,9 @@ import (
 
 const (
 	// planSlots is the most that one NormalRecovery lists as results (wire max=4096).
-	planSlots       = 4096
+	planSlots = 4096
+	// planSlotsLeft are kept free for the slots that the old authority still takes between the plan and C1.
+	planSlotsLeft   = 512
 	planStreamLines = 24
 	// maxReportJournals is the most that one OriginCloseReport lists (wire max=4096).
 	maxReportJournals = 4096
@@ -261,8 +263,8 @@ func (d planDisk) reports() error {
 		return fmt.Errorf("the journals and copies here have more than %d MiB of frames", maxHistory>>20)
 	case own > maxReportJournals:
 		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
-	case size > maxSealed:
-		return fmt.Errorf("%d launches of this node wrote %d journals, and a report of that has up to %d MiB of %d", len(d.wrote), own, size>>20, maxSealed>>20)
+	case size > maxReport:
+		return fmt.Errorf("%d launches of this node wrote %d journals, and a report of that has up to %d MiB of %d", len(d.wrote), own, size>>20, maxReport>>20)
 	}
 	return nil
 }

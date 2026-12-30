@@ -11,10 +11,11 @@ import (
 type FrontierBasis uint8
 
 const (
-	FrontierUnproven     FrontierBasis = iota
-	FrontierSealedLedger               // A's continuously retained, durably sealed grant ledger
-	FrontierManifest                   // an already complete durable closure manifest
-	FrontierSurvey                     // a complete sealed survey of every used sequencer/partner ledger
+	FrontierUnproven      FrontierBasis = iota
+	FrontierSealedLedger                // A's continuously retained, durably sealed grant ledger
+	FrontierManifest                    // an already complete durable closure manifest
+	FrontierSurvey                      // a complete sealed survey of every used sequencer/partner ledger
+	FrontierLostSequencer               // the disk of every admitted node but the sequencer's, which is lost (Input.Lost)
 )
 
 // Frontier is the verified last issued serial of the closure.
@@ -185,6 +186,8 @@ type Input struct {
 	// says. Without them no missing choice counts as absent.
 	Admitted []record.UUID
 	Disks    []Disk
+	// Lost is set with FrontierLostSequencer only.
+	Lost *LostSequencer
 }
 
 // Outcome is a slot's selected outcome.
@@ -227,7 +230,8 @@ const (
 	ReasonUnknownChoice     Reason = "unknown-choice"
 	ReasonUnknownSource     Reason = "unknown-source"
 	ReasonUnknownDependency Reason = "unknown-dependency"
-	ReasonDoubtfulDisk      Reason = "doubtful-disk" // not read whole, or a mark of loss
+	ReasonDoubtfulDisk      Reason = "doubtful-disk"      // not read whole, or a mark of loss
+	ReasonOwnWrites         Reason = "own-writes-unknown" // of the lost sequencer's own clients
 	ReasonContradiction     Reason = "contradiction"
 )
 

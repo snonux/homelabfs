@@ -151,7 +151,7 @@ func (s *state) mayChoose(g Grant, c Choice) bool {
 			may = may || chooses && a.follows(c.Ref)
 		}
 	}
-	return may
+	return may || s.declinedByNext(g, c)
 }
 
 // follows reports whether a listed report comes before the choice in its stream, as R02 wants.

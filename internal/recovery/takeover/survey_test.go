@@ -26,6 +26,7 @@ type paper struct {
 	self   record.Launch
 	lives  []record.Launch
 	mark   string
+	noRAM  bool                                               // it lost what it had in RAM
 	sealed map[record.UUID]survey.Set                         // by attempt
 	keeps  map[record.UUID]map[record.Hash][]record.NormalRef // by attempt and digest of what it keeps
 	frames map[record.OriginStream][][]byte
@@ -210,7 +211,7 @@ func (p *paper) seals(d *desk, q record.ReportAsk) (survey.Set, error) {
 	if err != nil {
 		return survey.Set{}, err
 	}
-	disk := survey.Disk{Reporter: p.self, Lifetimes: p.lives, Mark: p.mark}
+	disk := survey.Disk{Reporter: p.self, Lifetimes: p.lives, LostRAM: p.noRAM, Mark: p.mark}
 	for s, frames := range p.frames {
 		disk.Journals = append(disk.Journals, survey.Journal{Stream: s, Frames: frames})
 	}
@@ -376,6 +377,31 @@ func TestS4WaitsForTheReportOfA(t *testing.T) {
 	d.close.Survey.Equivalents, d.proves = prove, true
 	if got := s.run(a); got != atS5 || d.papers[id(nodeB)].writes+d.papers[id(nodeC)].writes != writes {
 		t.Fatal(got)
+	}
+}
+
+// The rule for a lost A in S4. A partner that kept its RAM stands for A's own clients. One that did not leaves the attempt
+// waiting by the name of these, until it is known that A never had any.
+func TestS4WithoutTheSequencer(t *testing.T) {
+	for _, noRAM := range []bool{false, true} {
+		d := surveyed3(t)
+		d.papers[id(nodeB)].noRAM = noRAM
+		d.close.Survey.Equivalents = WithoutSequencer(false)
+		s := d.atC()
+		a := s.start(d.command())
+		if noRAM {
+			if got := s.waits(a); got != "WAITING(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
+				t.Fatal(got)
+			}
+			d.close.Survey.Equivalents = WithoutSequencer(true)
+		}
+		if got := s.run(a); got != atS5 {
+			t.Fatalf("B without its RAM %v: %s", noRAM, got)
+		}
+	}
+	s := Survey{Authority: record.NormalAuthority{Sequencer: launch(nodeA, lifeA)}, Missing: []record.Launch{launch(nodeC, lifeC)}}
+	if proven, err := WithoutSequencer(true)(t.Context(), s); !errors.Is(err, survey.ErrNotProven) || WaitReason(err) != "" || proven != nil {
+		t.Fatalf("C is missing: %v, %v", proven, err)
 	}
 }
 

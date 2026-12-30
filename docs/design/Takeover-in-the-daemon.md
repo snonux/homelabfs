@@ -17,7 +17,7 @@ whose client writes. **S** is the set of admitted nodes, all three. A' and B' ar
 An operator gives a command on B or C. That daemon reserves the volume in etcd, B and C stop taking anything
 under the old authority, and the fence broker on f3 stops A's guest and signs that it did. A's guest then boots once more, only to
 read its disk and report. From all three reports the next history follows; B and C both write it to disk, etcd names
-the new authority, and B serves. **Without the signed proof, without A's report, or without etcd it waits, with no time limit.**
+the new authority, and B serves. **Without the signed proof, without A's report or its proof, or without etcd it waits, with no time limit.**
 So the first version survives a crash of A's daemon, and a crash of A's guest only if the guard or the broker recorded that the guest
 ended. Otherwise it waits, as it does when A's disk is lost.
 
@@ -231,7 +231,7 @@ Refused, each by name and before anything is written if it can be known then:
 - A's disk gone: `WAITING(report:A)`, for good. The way out is a separate [accept-loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#accept-loss-command), which the daemon refuses today;
 - an authority that is not the first one while etcd has no grant or activation for it, or an epoch in etcd that is not above the installed one (F3);
 - the setting of `all_origin_nameless_end` is unknown, or another than the key of B or C: `REFUSED(all_origin_nameless_end)`, before `C1`;
-- more than 4,096 slots after the last checkpoint that can be used;
+- more than 3,584 slots after the last checkpoint that can be used;
 - a preferred A', a changed set of nodes, a way back to the old A. A comes back as a replica only.
 
 What only A's journals show (a transaction, too many slots) is found at `S1`, when the volume is already closed. Then it waits for good. So everything that B and C can know, the

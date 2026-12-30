@@ -53,7 +53,9 @@ type nodeReport struct {
 	now       func() time.Time
 	remembers *reportMemory
 	copies    func(context.Context) (ingester, error) // what puts the frames of others into the copies here
-	most      int64                                   // bytes of work that it reads, zero is maxHistory
+	most      int64                                   // bytes of work that it reads, zero is maxHistory and the margin
+	// mostReports are the bytes of reports and seals that it keeps in memory, zero is three times most, or maxSealed.
+	mostReports int64
 }
 
 // SealReport is step S1 for the attempt of p at this node. A repeat gives the same report and writes nothing, also in
@@ -119,7 +121,9 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
 	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
-	r.lostRAM = len(r.lifetimes) > 1 || !served
+	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before
+	// it could do (survey.LostSequencer).
+	r.lostRAM = !served || len(r.lifetimes) > 1 && self != a.OwnerPartner
 	r.copies = r.openCopies
 	if served { // its catch-up has the copies open, or will have
 		r.copies = func(context.Context) (ingester, error) { return c.ingest, nil }
@@ -250,6 +254,10 @@ func (r *nodeReport) endWork(ctx context.Context) error {
 func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport, error) {
 	for _, s := range d.seals {
 		if s.attempt == r.promise.Transition && s.launch == r.self.Incarnation {
+			// The sync that ended the writing of it can have failed: then the seal is seen, and a power cut can still take it.
+			if err := r.seals.durable(ctx); err != nil {
+				return SealedReport{}, err
+			}
 			report, err := s.set.Confirm(r.authority, d.disk)
 			return SealedReport{s.set, report}, err
 		}
@@ -263,12 +271,15 @@ func (r *nodeReport) sealAnew(ctx context.Context, d *reportDisk) (SealedReport,
 	}
 	first := uint64(1)
 	for _, j := range d.disk.Journals {
-		if j.Stream == r.own() && len(j.Frames) > 0 {
-			ref, err := record.NormalReference(j.Frames[len(j.Frames)-1])
-			if err != nil {
-				return SealedReport{}, err
-			}
-			first = ref.Sequence + 1
+		if j.Stream != r.own() {
+			continue
+		}
+		last, err := j.Last()
+		if err != nil {
+			return SealedReport{}, err
+		}
+		if last != nil {
+			first = last.Sequence + 1
 		}
 	}
 	now := r.now()

@@ -67,12 +67,16 @@ func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, e
 	}
 	var missing [][]byte
 	var added []keptFrame
+	room := look.room
 	for i, original := range s.Refs {
 		ref, ok := kept[original]
 		if !ok {
 			var raw []byte
 			if raw, ref, err = r.enclose(original, s.Frames[i], next); err != nil {
 				return Forwarded{}, err
+			}
+			if room -= int64(len(raw)); room < 0 { // with it no later look could read the disk
+				return Forwarded{}, errReportRoom
 			}
 			missing, added, next = append(missing, raw), append(added, keptFrame{original, ref}), next+1
 		}
@@ -85,7 +89,7 @@ func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, e
 		r.memory().look = nil // how far it came is on the disk
 		return out, err
 	}
-	look.kept, look.next = append(look.kept, added...), next
+	look.kept, look.next, look.room = append(look.kept, added...), next, room
 	return out, nil
 }
 
@@ -107,6 +111,7 @@ type reportLook struct {
 	kept       []keptFrame // of the reports of other nodes
 	next       uint64      // in the journal of this launch
 	statements []selection.Statement
+	room       int64 // for more frames of reports
 }
 
 // keptFrame is a frame of another node's report, and the frame here that has it.
@@ -136,18 +141,22 @@ func (r *nodeReport) reported(ctx context.Context) (*reportLook, error) {
 
 // remember takes the look d, on which own is whole or was written since.
 func (r *nodeReport) remember(d *reportDisk, own SealedReport) (*reportLook, error) {
-	l := &reportLook{promise: r.promise, report: own, next: 1, statements: d.disk.Statements}
+	l := &reportLook{promise: r.promise, report: own, next: 1, statements: d.disk.Statements, room: d.room}
 	for _, j := range d.disk.Journals {
 		if j.Stream.Origin != r.self.Node {
 			continue
+		}
+		last, err := j.Last()
+		if err != nil {
+			return nil, err
+		}
+		if j.Stream == r.own() && last != nil {
+			l.next = last.Sequence + 1
 		}
 		for _, raw := range j.Frames {
 			ref, err := record.NormalReference(raw)
 			if err != nil {
 				return nil, err
-			}
-			if j.Stream == r.own() {
-				l.next = ref.Sequence + 1
 			}
 			if ref.Kind != record.NormalForwardedReportKind {
 				continue
@@ -159,6 +168,11 @@ func (r *nodeReport) remember(d *reportDisk, own SealedReport) (*reportLook, err
 			if p, ok := f.Payload.(record.ForwardedReport); ok && p.Transition == r.promise.Transition {
 				l.kept = append(l.kept, keptFrame{p.Original, ref})
 			}
+		}
+	}
+	if len(d.whole) == 0 { // it was written since, and sealed
+		for _, raw := range own.Set.Frames {
+			l.room -= 2 * int64(len(raw))
 		}
 	}
 	if own.Set.Stream == r.own() {
@@ -233,16 +247,5 @@ func endsOf(s survey.Set) (out []record.NormalRef) {
 
 // holds reports whether one of the journals that were read has this very frame.
 func (d *reportDisk) holds(ref record.NormalRef) bool {
-	for _, j := range d.disk.Journals {
-		if j.Stream != ref.Stream || len(j.Frames) == 0 {
-			continue
-		}
-		first, err := record.NormalReference(j.Frames[0])
-		if err != nil || ref.Sequence < first.Sequence || ref.Sequence-first.Sequence >= uint64(len(j.Frames)) {
-			return false
-		}
-		got, err := record.NormalReference(j.Frames[ref.Sequence-first.Sequence])
-		return err == nil && got == ref
-	}
-	return false
+	return slices.ContainsFunc(d.disk.Journals, func(j survey.Journal) bool { return j.Has(ref) })
 }

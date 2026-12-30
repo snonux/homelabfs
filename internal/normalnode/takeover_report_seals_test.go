@@ -156,7 +156,7 @@ func TestAReportCountsNoReport(t *testing.T) {
 	var first survey.Set
 	for range 3 {
 		r := s.launch(nil)
-		r.most = work
+		r.most, r.mostReports = work, maxSealed
 		out, err := r.seal(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -169,6 +169,52 @@ func TestAReportCountsNoReport(t *testing.T) {
 		if _, err := r.forward(t.Context(), other.Frames); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The reports have a bound of their own (C2 of the review of the cures). Those of attempts that are over take next to
+// nothing of it. A report that would be above is refused before a byte of it is written, this node's own or another one.
+func TestTheRoomForReports(t *testing.T) {
+	s := newSmall(t, vfs.Lose, vfs.Lose)
+	size := func(set survey.Set) (n int64) {
+		for _, raw := range set.Frames {
+			n += int64(len(raw))
+		}
+		return n
+	}
+	var r *nodeReport
+	var written, last int64
+	for k := range 16 { // each by a launch of its own, so that the reports grow
+		s.promise.Transition, s.promise.Epoch = id(byte(210+k)), s.promise.Epoch+1
+		r = s.launch(nil)
+		out, err := r.seal(t.Context())
+		if err != nil {
+			t.Fatal(k, err)
+		}
+		last = size(out.Set)
+		written += 2 * last // the seal too
+	}
+	d, err := r.read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := maxSealed - d.room
+	if before := written - 2*last; all < 2*last || all-2*last > before/3 { // the more starts, the less of it
+		t.Fatalf("a look keeps %d bytes of %d, and the last report has %d", all, written, last)
+	}
+	o := newSmallOf(t, id(4), vfs.Lose, vfs.Lose)
+	o.promise = s.promise
+	other, before := o.seals().Set, len(s.frames())
+	r.mostReports, r.remembers = all+size(other)-1, nil
+	if _, err := r.forward(t.Context(), other.Frames); !errors.Is(err, errReportRoom) || !errors.Is(err, survey.ErrTooLarge) {
+		t.Fatal(err)
+	}
+	if n := len(s.frames()); n != before {
+		t.Fatalf("%d frames of a report that has no room", n-before)
+	}
+	r.mostReports, r.remembers = all-1, nil
+	if _, err := r.seal(t.Context()); !errors.Is(err, errReportRoom) {
+		t.Fatal(err)
 	}
 }
 

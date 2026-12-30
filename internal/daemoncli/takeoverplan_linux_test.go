@@ -460,12 +460,12 @@ func TestTakeoverPlanFrames(t *testing.T) {
 		grant := record.NormalRef{Stream: l.own(0), Sequence: 9, Creator: l.auth.Sequencer, Kind: record.NormalGrantKind, SHA256: record.Hash{1}}
 		return record.MemoryAcceptance{Grant: grant, Slot: s, Origin: l.own(1), Recipient: self, Phase: 1, Target: grant, Dependencies: []record.NormalRef{grant}}
 	}
-	l.frame(2, accept(4096))
-	if p := l.blocks("4096 slots", 2, l.named(), nameless); p.Found.Slots.AtLeast != 4096 {
+	l.frame(2, accept(3584)) // the plan leaves 512 for what is written up to C1
+	if p := l.blocks("3584 slots", 2, l.named(), nameless); p.Found.Slots.AtLeast != 3584 {
 		t.Fatalf("%+v", p.Found.Slots)
 	}
-	l.frame(2, accept(4097))
-	l.blocks("4097 slots", 2, l.named(), normalnode.BlockSlots, nameless)
+	l.frame(2, accept(3585))
+	l.blocks("3585 slots", 2, l.named(), normalnode.BlockSlots, nameless)
 	l.frame(0, planTransaction(l.auth, l.own(2), slot, self))
 	l.becomes("a transaction in the copy of A's stream", 2, normalnode.BlockTransaction, normalnode.BlockSlots, nameless)
 }

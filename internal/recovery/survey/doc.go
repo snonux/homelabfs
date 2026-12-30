@@ -19,7 +19,7 @@
 //   - The reader of the disk lists the node's lifetimes, from the starts that its control
 //     directory records. A disk without any is an error, not an empty node.
 //   - The frontier has a basis only if both the sequencer's and the partner's node
-//     reported. Grants come from every disk, as A may have lost with its memory a grant
+//     reported, or by the rule for a lost sequencer (LostSequencer). Grants come from every disk, as A may have lost with its memory a grant
 //     that an origin already chose.
 //   - A journal that does not begin at frame 1 gives no source coverage, so a slot that
 //     needs it waits. A checkpoint as the base of a survey is not built.

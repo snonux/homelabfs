@@ -27,8 +27,12 @@ import (
 const (
 	sealDirectory = "takeover-report-v1"
 	sealSuffix    = ".seal"
-	// maxSealed is the most that the seals of one attempt have together: each launch of the node makes one at most.
+	// maxSealed is the most that the seals of one attempt have together: each launch of the node makes one at most. It is
+	// also the most that one look keeps in memory of reports and seals.
 	maxSealed = maxHistory
+	// maxReport is the most that one report has: a node keeps its own twice, as the seal and in its journal, and that of
+	// the other node.
+	maxReport = maxSealed / 3
 )
 
 // sealRoot is the control directory.
@@ -40,15 +44,17 @@ type sealRoot interface {
 // ReportSealDirectory is where a node keeps them, in its control directory.
 const ReportSealDirectory = sealDirectory
 
-// keptSeal is one seal, whichever attempt it was for.
+// keptSeal is one seal. That of another attempt has no frames, and one record with what all of it names: a look holds
+// every seal at once.
 type keptSeal struct {
 	attempt, launch record.UUID
 	set             survey.Set
 }
 
 // sealed are the seals of every attempt against this authority at this node. An earlier attempt ends, and what its seal
-// says of the disk stays true. One that is no report of its launch and its attempt is damage, and refused.
-func (r *nodeReport) sealed(ctx context.Context) (out []keptSeal, err error) {
+// says of the disk stays true. One that is no report of its launch and its attempt is damage, and refused. takes counts
+// what is kept.
+func (r *nodeReport) sealed(ctx context.Context, takes func(bytes int) error) (out []keptSeal, err error) {
 	attempts, err := namesIn(ctx, r.seals.root, sealDirectory)
 	if err != nil {
 		return nil, err
@@ -59,29 +65,56 @@ func (r *nodeReport) sealed(ctx context.Context) (out []keptSeal, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("normalnode: %s/%s is no attempt", sealDirectory, name)
 		}
-		all, err := reportSeals{r.seals.root, attempt}.all(ctx)
+		err = reportSeals{r.seals.root, attempt}.each(ctx, func(launch record.UUID, frames [][]byte) error {
+			s, ours, err := r.sealOf(attempt, launch, frames)
+			if err != nil || !ours {
+				return err
+			}
+			room := 0
+			if attempt == r.promise.Transition {
+				for _, raw := range frames {
+					room += len(raw)
+				}
+			} else {
+				s = nameOnly(s)
+				room = nameRoom * (len(s.Refs) + len(s.Records[0].Frontiers))
+			}
+			out = append(out, keptSeal{attempt, launch, s})
+			return takes(room)
+		})
 		if err != nil {
 			return nil, err
 		}
-		for launch, frames := range all {
-			p, err := checkSeal(attempt, launch, frames)
-			if err == nil && p.PredecessorAuthority != r.promise.PredecessorAuthority {
-				continue // it names no journal of this authority
-			}
-			var s survey.Set
-			if err == nil {
-				s, err = survey.ReadSet(r.authority, p, frames)
-			}
-			if err == nil && attempt == r.promise.Transition && !reflect.DeepEqual(p, r.promise) {
-				err = errors.New("it is under another promise")
-			}
-			if err != nil {
-				return nil, sealDamage(attempt, launch, err)
-			}
-			out = append(out, keptSeal{attempt, launch, s})
-		}
 	}
 	return out, nil
+}
+
+// sealOf is one seal, held against its name and the promise. ours is false if it names no journal of this authority.
+func (r *nodeReport) sealOf(attempt, launch record.UUID, frames [][]byte) (s survey.Set, ours bool, err error) {
+	p, err := checkSeal(attempt, launch, frames)
+	if err == nil && p.PredecessorAuthority != r.promise.PredecessorAuthority {
+		return s, false, nil
+	}
+	if err == nil {
+		s, err = survey.ReadSet(r.authority, p, frames)
+	}
+	if err == nil && attempt == r.promise.Transition && !reflect.DeepEqual(p, r.promise) {
+		err = errors.New("it is under another promise")
+	}
+	if err != nil {
+		return s, false, sealDamage(attempt, launch, err)
+	}
+	return s, true, nil
+}
+
+// nameOnly is s without its frames, and with the ends that it names in one record.
+func nameOnly(s survey.Set) survey.Set {
+	var ends []record.NormalFrontier
+	for _, last := range endsOf(s) {
+		ends = append(ends, record.NormalFrontier{Stream: last.Stream, Sources: []record.SourceCoverage{{Stream: last.Stream, Through: last.Sequence, Last: last}}})
+	}
+	s.Frames, s.Records = nil, []record.OriginCloseReport{{Frontiers: ends}}
+	return s
 }
 
 func sealDamage(attempt, launch record.UUID, err error) error {
@@ -143,28 +176,39 @@ func (s reportSeals) keep(ctx context.Context, launch record.UUID, set survey.Se
 	for _, f := range set.Frames {
 		raw = append(binary.BigEndian.AppendUint32(raw, uint32(len(f))), f...)
 	}
-	if len(raw) > maxSealed {
+	if len(raw) > maxReport {
 		return fmt.Errorf("%w: %d bytes in all", survey.ErrTooLarge, len(raw))
 	}
-	for _, d := range []struct{ parent, name string }{{".", sealDirectory}, {sealDirectory, s.dir()}} {
-		if err := s.root.Mkdir(ctx, d.name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	for _, dir := range []string{sealDirectory, s.dir()} {
+		if err := s.root.Mkdir(ctx, dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if err := s.root.SyncDir(ctx, d.parent); err != nil {
-			return err
-		}
+	}
+	if err := s.durable(ctx); err != nil {
+		return err
 	}
 	name := s.dir() + "/" + launch.String()
 	return vfs.PublishFile(ctx, s.root, name+".tmp", name+sealSuffix, raw, nil)
 }
 
-// all are the frames of each seal of the attempt, by the launch that made it.
-func (s reportSeals) all(ctx context.Context) (map[record.UUID][][]byte, error) {
+// durable syncs the names from the control directory down to the seals of the attempt. Their bytes were synced under
+// another name.
+func (s reportSeals) durable(ctx context.Context) error {
+	for _, dir := range []string{".", sealDirectory, s.dir()} {
+		if err := s.root.SyncDir(ctx, dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// each visits the frames of each seal of the attempt, with the launch that made it.
+func (s reportSeals) each(ctx context.Context, visit func(launch record.UUID, frames [][]byte) error) error {
 	names, err := namesIn(ctx, s.root, s.dir())
 	if err != nil {
-		return nil, err
+		return err
 	}
-	out, left := map[record.UUID][][]byte{}, int64(maxSealed)
+	left := int64(maxSealed)
 	for _, name := range names {
 		text, ok := strings.CutSuffix(name, sealSuffix)
 		if !ok {
@@ -172,18 +216,22 @@ func (s reportSeals) all(ctx context.Context) (map[record.UUID][][]byte, error) 
 		}
 		id, err := fsapi.ParseUUID(text)
 		if err != nil {
-			return nil, fmt.Errorf("normalnode: %s/%s is no seal of a report", s.dir(), name)
+			return fmt.Errorf("normalnode: %s/%s is no seal of a report", s.dir(), name)
 		}
 		raw, err := s.read(ctx, s.dir()+"/"+name, left)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		left -= int64(len(raw))
-		if out[id], err = splitSeal(raw); err != nil {
-			return nil, sealDamage(s.attempt, id, err)
+		frames, err := splitSeal(raw)
+		if err != nil {
+			return sealDamage(s.attempt, id, err)
+		}
+		if err := visit(id, frames); err != nil {
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // namesIn are the names in dir, none if it is not there.

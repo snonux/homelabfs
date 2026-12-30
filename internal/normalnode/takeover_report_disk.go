@@ -32,7 +32,26 @@ type reportDisk struct {
 	whole []survey.Set
 	torn  []*segment.OwnCutEnd
 	seals []keptSeal
-	left  int64 // what may still be read
+	left  int64 // what may still be read of work
+	room  int64 // what may still be kept of reports and seals
+}
+
+// reportMargin is what a report takes over the bound of the plan. The old authority serves up to C1, so there can be more work
+// by then than the plan counted.
+const reportMargin = 32 << 20
+
+// errReportRoom: the reports on this disk are more than this node takes into its memory. That is not its work, and no
+// other limit counts them.
+var errReportRoom = fmt.Errorf("%w: more than %d MiB of reports and their seals", survey.ErrTooLarge, maxSealed>>20)
+
+// nameRoom is about what a name of a frame takes in memory.
+const nameRoom = 320
+
+func (d *reportDisk) takes(bytes int) error {
+	if d.room -= int64(bytes); d.room < 0 {
+		return errReportRoom
+	}
+	return nil
 }
 
 // read looks at the disk and gives it with the mark that it deserves.
@@ -45,7 +64,7 @@ func (r *nodeReport) read(ctx context.Context) (*reportDisk, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReportDisk, err)
 	}
-	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: cmp.Or(r.most, maxHistory)}
+	out := &reportDisk{disk: survey.Disk{Reporter: r.self, Lifetimes: r.lifetimes, LostRAM: r.lostRAM}, left: cmp.Or(r.most, maxHistory+reportMargin), room: cmp.Or(r.mostReports, 3*r.most, maxSealed)}
 	if err := r.readTorn(ctx, d, out); err != nil {
 		return nil, err
 	}
@@ -107,24 +126,13 @@ func (r *nodeReport) readStream(ctx context.Context, s planStream, out *reportDi
 	if err := r.durable(ctx, dir); err != nil {
 		return err
 	}
-	j := survey.Journal{Stream: s.stream}
-	_, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
-		if !segment.RecoveryKind(ref.Kind) { // a report must not keep its own repeat away, nor another one that is kept
-			out.left -= int64(len(raw))
-		}
-		if out.left < 0 {
-			return false, fmt.Errorf("%w: more than %d bytes of work", survey.ErrTooLarge, cmp.Or(r.most, maxHistory))
-		}
-		j.Frames = append(j.Frames, raw)
-		return true, nil
-	})
+	j, err := r.framesOf(ctx, s, out)
 	if err != nil {
 		return err
 	}
-	if next, err := s.src.NextWithin(ctx); err != nil || len(j.Frames) == 0 && next > 1 {
+	if next, err := s.src.NextWithin(ctx); err != nil || len(j.Frames)+len(j.Left) == 0 && next > 1 {
 		return errors.Join(err, errAllReleased)
 	}
-	slices.Reverse(j.Frames)
 	out.disk.Journals = append(out.disk.Journals, j)
 	if s.stream.Origin != r.self.Node {
 		return nil
@@ -132,6 +140,41 @@ func (r *nodeReport) readStream(ctx context.Context, s planStream, out *reportDi
 	sets, err := survey.Find(r.authority, r.promise, j.Frames)
 	out.whole = append(out.whole, sets...)
 	return err
+}
+
+// framesOf reads a stream. Of the reports of other attempts it keeps the names alone.
+func (r *nodeReport) framesOf(ctx context.Context, s planStream, out *reportDisk) (survey.Journal, error) {
+	j := survey.Journal{Stream: s.stream}
+	leaver, err := survey.NewLeaver(r.authority)
+	if err != nil {
+		return j, err
+	}
+	_, err = s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
+		if !segment.RecoveryKind(ref.Kind) { // a report must not keep its own repeat away, nor another one that is kept
+			if out.left -= int64(len(raw)); out.left < 0 {
+				return false, fmt.Errorf("%w: more than %d bytes of work", survey.ErrTooLarge, cmp.Or(r.most, maxHistory+reportMargin))
+			}
+			j.Frames = append(j.Frames, raw)
+			return true, nil
+		}
+		attempt, report, err := survey.AttemptOf(raw)
+		if err != nil {
+			return false, err
+		}
+		if !report || attempt == r.promise.Transition {
+			j.Frames = append(j.Frames, raw)
+			return true, out.takes(len(raw))
+		}
+		l, size, err := leaver.Leave(raw)
+		if err != nil {
+			return false, err
+		}
+		j.Left = append(j.Left, l)
+		return true, out.takes(size)
+	})
+	slices.Reverse(j.Frames)
+	slices.Reverse(j.Left)
+	return j, err
 }
 
 // nameAll adds the own journals that the look left out, which a round of the catch-up does with those that have no
@@ -167,7 +210,7 @@ func (r *nodeReport) durable(ctx context.Context, dir string) error {
 // mark says what makes the report UNKNOWN: the disk may have lost an own frame that somebody was told of. A person
 // clears it, and no repair takes it away (docs/spec/Takeover/01, "A seal can end too early").
 func (r *nodeReport) mark(ctx context.Context, lost bool, own []record.OriginStream, out *reportDisk) (err error) {
-	if out.seals, err = r.sealed(ctx); err != nil {
+	if out.seals, err = r.sealed(ctx, out.takes); err != nil {
 		return err
 	}
 	if lost {

@@ -34,7 +34,7 @@ type SurveyConfig struct {
 	// Ask sends one ask (ReportSessions). It returns when ctx ends.
 	Ask func(context.Context, ReportCall) (record.ReportPart, error)
 	// Equivalents proves what stands for the report of each launch of c.Missing (S4). Nil proves nothing: then the attempt
-	// waits for a report that a lost A never gives.
+	// waits for a report that a lost A never gives (WithoutSequencer).
 	Equivalents func(context.Context, Survey) ([]selection.Equivalent, error)
 }
 
