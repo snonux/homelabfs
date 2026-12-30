@@ -35,6 +35,7 @@ type EtcdClient interface {
 	Reader
 	participant.Attempts
 	Reserve(context.Context, coord.ReserveRequest) (coord.AttemptRecord, error)
+	Activate(context.Context, coord.ActivateRequest) (coord.ActivatedClosure, error)
 }
 
 // Config is what a controller works with. It opens nothing itself, and all of it has to live longer.
@@ -293,8 +294,26 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 		s = standOf(id, *all[i].End)
 	case i >= 0 && !all[i].Restarted:
 		s.Reason = reasonGivenUp // for a later command of this launch, which did not begin
+	default:
+		if s, err = c.committed(ctx, s); err != nil {
+			return Stand{}, false, err
+		}
 	}
 	return c.complete(s, all, under(old)), true, nil
+}
+
+// committed is s of an attempt of an earlier launch, unless that began I4: then it is no attempt to give up as any other.
+func (c *Controller) committed(ctx context.Context, s Stand) (Stand, error) {
+	began, done, err := c.cfg.Attempts.Reached(ctx, s.Attempt, codeI4)
+	switch {
+	case errors.As(err, new(*transition.DamagedLog)):
+		return s, nil // the next command reads it too and names the directory, and etcd says whether there is a successor
+	case done:
+		s.Step, s.Hold, s.Reason = "I4", transition.Waiting, serveNotBuilt
+	case began:
+		s.Step, s.Reason = "I4", reasonMaybeActivated
+	}
+	return s, err
 }
 
 // lastReserved is the attempt that etcd has for a volume that no attempt here has, below zero if there is none. A process that
@@ -428,6 +447,8 @@ type Attempt struct {
 	reserved *coord.AttemptRecord   // of D2, read back
 	survey   surveyed
 	choice   chosen
+	asksPast bool // the log was read again, and etcd has to say whether it is past I4 (looksPast)
+	past     bool // etcd had the activation of this attempt then
 	sends    bool // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
@@ -543,7 +564,10 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 		a.tell(Stand{Attempt: a.id, Step: now.Step})
 	}
 	a.detail = ""
-	st, err := a.steps.Step(ctx)
+	st := a.steps.Status()
+	if err = a.looksPast(ctx); err == nil {
+		st, err = a.steps.Step(ctx)
+	}
 	s = Stand{Attempt: a.id}
 	if st.Transition != nil {
 		s.Step = st.Transition.Step
@@ -656,15 +680,17 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 	var surveys transition.Surveyor = unbuilt{}
 	var selects transition.Selector = unbuilt{}
 	var materializes transition.Materializer = unbuilt{}
+	var installs transition.Installer = unbuilt{}
 	if a.c.cfg.Close != nil {
 		closes = closer{discoverer{a}}
 		if a.c.cfg.Close.Survey != nil {
 			surveys, a.survey = surveyor{discoverer{a}}, surveyed{}
 			selects, materializes, a.choice = chooser{discoverer{a}}, chooser{discoverer{a}}, chosen{}
+			installs, a.asksPast, a.past = installer{discoverer{a}}, true, false
 		}
 	}
 	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: surveys, Selector: selects,
-		Materializer: materializes, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
+		Materializer: materializes, Installer: installs, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
 	return err
 }
 

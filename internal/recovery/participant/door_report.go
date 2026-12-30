@@ -1,6 +1,6 @@
 package participant
 
-// The asks of S1 to S5 and L1 to M4 at the node (task ad5, T8b and T11; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
+// The asks of S1 to I3 at the node (task ad5, T8b, T11 and T12; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
 // and S2"). They are no steps: nothing of them is an answer that the store keeps, as the report is on the disk itself.
 // They come through the same door: only the controller of the attempt is heard, nothing is done in an emergency or beside
 // a step or an install, and the end of the daemon waits for what they began.
@@ -21,6 +21,8 @@ const (
 	codeL1 uint16 = 65
 	codeM2 uint16 = 82 // and M3, which is the same at the other node
 	codeM4 uint16 = 84
+	codeI2 uint16 = 98
+	codeI3 uint16 = 99
 )
 
 // ReportRequest is an ask of kind 54 with what its header says. From is the launch that sent it.
@@ -71,6 +73,10 @@ func stepOf(q record.ReportAsk) uint16 {
 		return codeM2
 	case record.ReportView:
 		return codeM4
+	case record.ReportManifest:
+		return codeI2
+	case record.ReportStored:
+		return codeI3
 	}
 	return codeS2
 }

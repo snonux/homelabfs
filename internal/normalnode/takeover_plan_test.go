@@ -330,6 +330,12 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"grant of another node", func(f *planFacts) { f.etcd.grant.Grant.Owner = planID(3) }, []string{BlockGrant}},
 		{"grant of another launch of A", func(f *planFacts) { f.etcd.grant.Grant.Incarnation = planID(93) }, []string{BlockGrant}},
 		{"another authority is active", func(f *planFacts) { f.etcd.activation.Activation.Authority = strings.Repeat("0", 64) }, []string{BlockActivation}},
+		{"its successor is active", func(f *planFacts) {
+			hash := ptHash(t, f.authority)
+			x := &f.etcd.activation.Activation
+			x.Authority, x.Lineage = strings.Repeat("0", 64), []string{hex.EncodeToString(hash[:])}
+			f.etcd.grant.Grant.Owner = planID(3)
+		}, []string{BlockSucceeded}},
 		{"another A is active", func(f *planFacts) { f.etcd.activation.Activation.Sequencer.Incarnation = planID(92) }, []string{BlockActivation}},
 		{"another B is active", func(f *planFacts) { f.etcd.activation.Activation.Partner.Incarnation = planID(92) }, []string{BlockActivation}},
 		{"two writes", func(f *planFacts) { f.etcd.activation.Revision = 9 }, []string{BlockTwoWrites}},

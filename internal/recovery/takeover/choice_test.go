@@ -113,10 +113,11 @@ func TestTheChoiceAtBothNodes(t *testing.T) {
 		return nil
 	}
 	a := s.start(d.command())
-	if got := s.run(a); got != atM4 {
+	if got := s.run(a); got != atI4 {
 		t.Fatal(got, a.detail)
 	}
-	if want := []string{"7 3", "7 4", "8 3", "8 4", "9 3", "9 4"}; !slices.Equal(asks, want) {
+	if want := []string{"7 3", "7 4", "8 3", "8 4", "9 3", "9 4", // the last four are of I4, which looks at everything again
+		"10 3", "10 3", "10 4", "10 4", "11 3", "11 3", "11 4", "11 4", "9 3", "9 4", "11 3", "11 4"}; !slices.Equal(asks, want) {
 		t.Errorf("asked %v", asks)
 	}
 	if b, c := d.recoveries(nodeB), d.recoveries(nodeC); b != 1 || c != 1 {

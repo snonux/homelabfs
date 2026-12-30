@@ -118,7 +118,7 @@ One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
 
 ## The messages of S1 and S2
 
-Two control bodies on the takeover session, also for `S5` to `M4`, **built** 2026-12-30 (T8b, asks 7 to 9 T11: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
+Two control bodies on the takeover session, also for `S5` to `I4`, **built** 2026-12-30 (T8b, asks 7 to 9 T11, 10 and 11 T12: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
 
 | Ask (kind 54) wants | The node | Answer (kind 55) |
 | --- | --- | --- |
@@ -130,7 +130,9 @@ Two control bodies on the takeover session, also for `S5` to `M4`, **built** 202
 | 6 the survey of both nodes (`S5`) | keeps what the other one says beside its report and what `S4` proved, and makes the survey from its disk | [one digest](19-the-successor.md#one-digest-at-s5) |
 | 7 its choice (`L1`, `L2`) | reads its disk again and [chooses](19-the-successor.md#the-choice-at-both-nodes); writes nothing | five digests, or why not |
 | 8 its recovery (`M2`, `M3`) | the same, and writes the `NormalRecovery` once | the same, and where it is |
-| 9 its view (`M4`) | the same, and looks for that recovery | the same as 8 |
+| 9 its view (`M4`, `I4`) | the same, and looks for that recovery | the same as 8 |
+| 10 this manifest (`I2`) | holds it against its own recovery, promise and reports, and [writes it once](19-the-successor.md#the-authority-its-manifest-and-the-activation) | where it is, or why not |
+| 11 store the authority (`I3`, `I4`) | the same, and stores that of its own recovery beside the old one; at `I4` it only looks | the same, and the hash of the authority |
 
 - **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
@@ -155,5 +157,5 @@ Two control bodies on the takeover session, also for `S5` to `M4`, **built** 202
 - **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
 - **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
 - **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
-- `I3` on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
+- An install into a node that runs, on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

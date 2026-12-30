@@ -97,12 +97,7 @@ func (c ReportChosen) check() error {
 	case c.At != nil && c.At.Kind != NormalRecoveryKind:
 		return failure("ReportChosen.At: no recovery")
 	}
-	for _, r := range c.Ends + c.Why {
-		if r < ' ' || r > '~' {
-			return failure("ReportChosen: not plain text")
-		}
-	}
-	return nil
+	return plainEnd("ReportChosen", c.Ends+c.Why)
 }
 
 // EncodeNormalRecovery puts the lists of r in their one order, and gives its canonical payload, whose SHA-256 is

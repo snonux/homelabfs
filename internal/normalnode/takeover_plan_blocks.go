@@ -70,6 +70,7 @@ const (
 	BlockTwoWrites    = takeover.BlockTwoWrites
 	BlockEpoch        = takeover.BlockEpoch
 	BlockAttempt      = takeover.BlockAttempt
+	BlockSucceeded    = takeover.BlockSucceeded
 )
 
 // planLines collects lines. Never nil, so that the JSON has an empty list.

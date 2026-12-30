@@ -65,7 +65,7 @@ follow a broker's `UNKNOWN` with a new request ([rule](08-rc01-close-and-notes.m
 | `P2` | 108 | `placement.readiness` | P | `PLACEMENT` move only, instance D: append the kind-29 readiness record through b. | The verified kind-29 ref (1) whose `Through` is V's cut at b. |
 | `I1` | 97 | `install.authority` | | None: build the successor `NormalAuthority` with the epochs and terms reserved in `D2`, which exceed every validated promise. | The authority object (2). |
 | `I2` | 98 | `install.manifest` | P | A and B: append the transition manifest (kind 18). | Durable manifest refs at A and B (1). |
-| `I3` | 99 | `install.participants` | P | Each node in the new S: install the authority object, [stored beside the old one](#the-successor-authority-on-a-nodes-disk-t18) first, matching promise and expected incarnations (`authz.ExpectIncarnation`). | Installation acknowledgement (6). |
+| `I3` | 99 | `install.participants` | P | A and B, [not the node of the lost A](19-the-successor.md#the-authority-its-manifest-and-the-activation): store the authority object [beside the old one](#the-successor-authority-on-a-nodes-disk-t18), under the promise. It is installed only once `I4` was read. | Installation acknowledgement (6). |
 | `I4` | 100 | `install.activate` | | Activation transaction in etcd: successor grants and `activations/<volume>` for every member. | Linearizable read (5). |
 | `I5` | 101 | `install.barriers` | P | Each node hosting a new frontend domain: re-verify old-domain exclusion and guard continuity, then register the fresh frontend generation and cache barriers. | Re-check of [what closed each old launch](08-rc01-close-and-notes.md#t2-close-per-launch): its attestation (3, 4) with the broker's [recorded stop, asked anew](08-rc01-close-and-notes.md#t2-guard-continuity), or its recorded answers (6); and barrier acknowledgements (6). |
 | `V1` | 113 | `serve.open` | P | A and B: open observations and grants for the manifest. | A reports `SERVING` for the exact manifest ref (6). Then FINISHED. |
@@ -105,7 +105,7 @@ action. A hold never skips a step and no wait deadline completes one.
 ### The successor authority on a node's disk (T18)
 
 **Built as a library** on 2026-12-27 (`ad5` T18; `SuccessorFiles` in
-`internal/normalnode`). No daemon calls it: `I3` gets it with T12.
+`internal/normalnode`). `I3` stores by it (T12, 2026-12-30); no start chooses by it yet.
 
 **Storing.** `I3` answers only after the successor is on the node's disk. It gets a file of
 its own beside the installed authority file, `<file>.successor-<SHA-256 of the
@@ -161,7 +161,7 @@ Repeating `I3` does not help, as nothing is replaced.
 
 **Open:** who removes stored successors, and who puts the chosen one in the place of the installed
 file. Until then the installed file stays the first authority, and each start chooses again. What must be built
-before anything calls this: [the conditions of T9 and T12](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18).
+before a start calls this: [the conditions of T9 and T12](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18).
 
 ### Partner-trigger step scoping (RC02b)
 

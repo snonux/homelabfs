@@ -28,7 +28,7 @@ import (
 // So an attempt that died between I3 and I4 is never in the way of the next one, nothing has
 // to be replaced, and the hash that etcd gives leads to one file, whatever lies beside it.
 //
-// A library only: no daemon calls it.
+// Only an ask of I3 stores one (takeover_install.go), and no daemon has a controller that sends it. No start chooses yet.
 const (
 	successorInfix     = ".successor-"
 	successorTempInfix = ".successor-tmp-"
@@ -119,6 +119,17 @@ func (s *SuccessorFiles) Store(next record.NormalAuthority, predecessors []recor
 		return err
 	}
 	return fmt.Errorf("%w: %s is gone after it was written", ErrSuccessorFile, s.path(hash))
+}
+
+// Stored says whether the authority of that hash is in its file. If so both are synced, as by Store. It writes nothing.
+func (s *SuccessorFiles) Stored(hash record.Hash) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unsynced.Load() {
+		return false, fmt.Errorf("%w: an earlier sync failed; restart", ErrSuccessorUnsynced)
+	}
+	_, ok, err := s.load(hash)
+	return ok && err == nil, err
 }
 
 // encodeSuccessor refuses what the loader would refuse for its size.

@@ -65,16 +65,22 @@ func (r *nodeReport) choice(ctx context.Context, what uint8, raw []byte) ([]byte
 		return nil, fmt.Errorf("what came of the choice cannot be read: %w", err)
 	}
 	out, err := r.chosen(ctx, what, q)
-	if end := endOfChoice(err); end != nil {
-		if end.here {
-			end.name += ":" + r.self.Node.String()
-		}
+	if end := r.endOf(err); end != nil {
 		return record.EncodeReportChosen(record.ReportChosen{Ends: end.name, Damaged: end.damaged, Why: plainText(end.Error(), 512)})
 	}
 	if err != nil {
 		return nil, err
 	}
 	return record.EncodeReportChosen(out)
+}
+
+// endOf is endOfChoice with the name of this node, if it is about that.
+func (r *nodeReport) endOf(err error) *choiceEnd {
+	end := endOfChoice(err)
+	if end != nil && end.here {
+		end = &choiceEnd{name: end.name + ":" + r.self.Node.String(), damaged: end.damaged, error: end.error}
+	}
+	return end
 }
 
 // endOfChoice is err as an end, nil if another try can go well.
@@ -104,7 +110,7 @@ func (r *nodeReport) chosen(ctx context.Context, what uint8, q record.ReportChoi
 		err = endsHere("no-recovery", errors.New("the recovery that this node wrote for this attempt is not on its disk"))
 	}
 	if err == nil && ref == nil {
-		ref, err = r.keepRecovery(ctx, m)
+		ref, err = r.appendsOwn(ctx, m.both, m.recovery)
 	}
 	m.says.At = ref
 	return m.says, err
@@ -251,10 +257,10 @@ func (m madeChoice) kept(self record.Launch) (*record.NormalRef, error) {
 	return nil, nil
 }
 
-// keepRecovery appends the recovery to the journal of this launch, synced, and reads it back.
-func (r *nodeReport) keepRecovery(ctx context.Context, m madeChoice) (*record.NormalRef, error) {
+// appendsOwn puts payload behind all that the journal of this launch has in b, synced, and reads it back.
+func (r *nodeReport) appendsOwn(ctx context.Context, b bothDisks, payload any) (*record.NormalRef, error) {
 	var before *record.NormalRef
-	for _, j := range m.both.disk.disk.Journals {
+	for _, j := range b.disk.disk.Journals {
 		if j.Stream == r.own() {
 			last, err := j.Last()
 			if err != nil {
@@ -268,7 +274,7 @@ func (r *nodeReport) keepRecovery(ctx context.Context, m madeChoice) (*record.No
 	}
 	now := r.now()
 	raw, err := record.EncodeNormal(record.NormalRecord{Stream: r.own(), Sequence: before.Sequence + 1, Operation: r.promise.Transition, Creator: r.self,
-		Observed: record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}, Payload: m.recovery})
+		Observed: record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}, Payload: payload})
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +288,7 @@ func (r *nodeReport) keepRecovery(ctx context.Context, m madeChoice) (*record.No
 	}
 	back, err := r.readFrames(ctx, r.own(), before, ref.Sequence)
 	if err == nil && (len(back) != 1 || !bytes.Equal(back[0], raw)) {
-		err = fmt.Errorf("%w: the recovery reads back as something else", segment.ErrCorrupt)
+		err = fmt.Errorf("%w: the frame reads back as something else", segment.ErrCorrupt)
 	}
 	return &ref, err
 }

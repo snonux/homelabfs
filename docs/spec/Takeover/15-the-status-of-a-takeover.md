@@ -157,6 +157,7 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `NO_POLICY`, `VOLUME_NOT_IN_POLICY`, `OTHER_RECOVERY_GENERATION`, `SET_CHANGED`, `OTHER_REGISTRY_REVISION` | the policy is not that of the authority and of this node's registry |
 | `NO_GRANT`, `NO_ACTIVATION`, `AUTHORITY_NOT_FIRST` | F3: also a first authority has to be registered before. The last one beside them if its manifest version or an epoch is not 1: then etcd lost something, and nobody registers it again |
 | `OTHER_GRANT`, `OTHER_ACTIVATION`, `GRANT_WITHOUT_ITS_ACTIVATION`, `EPOCH_NOT_ABOVE`, `ATTEMPT_LIVE` | grant (with its owner and launch) and activation are for exactly this authority and of one write; the next epoch is above; no attempt has the volume that is not the active one |
+| `SUCCESSOR_ACTIVE` | etcd has no successor of this authority activated. Else a takeover of it is done, and no other can be made: go on with the authority that the line names |
 
 **`not_known` is never empty.** Always in it: slots and transactions that only A has, A's disk, whether A runs, the broker with its guard and proof, the other node, front ends elsewhere, the controller's rights in etcd. An unread frame is unknown, never none, and always a block; if only the time was too short (12 s), `FRAMES_NOT_READ_HERE` stands here too, with how many are left at least. `slots.at_least` is what this node knows, never the number of all.
 
