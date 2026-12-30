@@ -32,7 +32,7 @@ type CloseConfig struct {
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
-	// Survey is S1 to S5, and needs Exclusion. Nil ends the attempt behind C4.
+	// Survey is S1 to S5 with L1 to M4 behind it, and needs Exclusion. Nil ends the attempt behind C4.
 	Survey *SurveyConfig
 }
 
@@ -227,8 +227,8 @@ func (a *Attempt) notBuilt() (step, reason string) {
 		return "C2", exclusionNotBuilt
 	case done(codeC4) > 0 && a.c.cfg.Close.Survey == nil:
 		return "C4", surveyNotBuilt
-	case done(codeS5) > 0:
-		return "S5", selectionNotBuilt
+	case a.viewed():
+		return "M4", installNotBuilt
 	}
 	return "", ""
 }

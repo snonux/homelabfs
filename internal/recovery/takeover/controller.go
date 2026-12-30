@@ -427,6 +427,7 @@ type Attempt struct {
 	seen     *seen                  // of D1
 	reserved *coord.AttemptRecord   // of D2, read back
 	survey   surveyed
+	choice   chosen
 	sends    bool // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
@@ -653,14 +654,17 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 	}
 	var closes transition.Closer = unbuilt{}
 	var surveys transition.Surveyor = unbuilt{}
+	var selects transition.Selector = unbuilt{}
+	var materializes transition.Materializer = unbuilt{}
 	if a.c.cfg.Close != nil {
 		closes = closer{discoverer{a}}
 		if a.c.cfg.Close.Survey != nil {
 			surveys, a.survey = surveyor{discoverer{a}}, surveyed{}
+			selects, materializes, a.choice = chooser{discoverer{a}}, chooser{discoverer{a}}, chosen{}
 		}
 	}
-	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: surveys, Selector: unbuilt{},
-		Materializer: unbuilt{}, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
+	a.steps, err = transition.New(transition.Config{Log: a.log, Discoverer: discoverer{a}, Closer: closes, Surveyor: surveys, Selector: selects,
+		Materializer: materializes, Installer: unbuilt{}, Clock: a.c.cfg.Clock, Backoff: transition.Backoff{Initial: firstPause, Max: mostPause}})
 	return err
 }
 

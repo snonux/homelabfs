@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/resolved"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
@@ -151,7 +153,7 @@ func (x *surveying) same(nodes ...int) (out survey.Both) {
 	x.t.Helper()
 	var first [][]record.NormalRef
 	for i, m := range nodes {
-		both, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.promise, x.agreed)
+		both, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.me, x.promise, x.agreed)
 		if err != nil {
 			x.t.Fatalf("daemon %d: %v", m, err)
 		}
@@ -269,6 +271,85 @@ func TestProofSurvey(t *testing.T) {
 			x.cut(x.same(1, 2))
 		})
 	}
+}
+
+// Behind S5 both daemons choose the same cut, write the same recovery and build the same view, while each ask of it fails in
+// turn, and a repeat writes nothing. Every write that a client was told of is in that cut.
+func TestProofChoice(t *testing.T) {
+	p := newProof(t, startEtcdMembers(t, 1), "", func(c *catchUpCluster) {
+		c.settings = record.SettingsManifest(false)
+		c.retirement(true)
+	}).serve(proofOptions())
+	l := p.leadAt(2, nil)
+	l.selected = p.firstCertificate()
+	if err := l.reserves(60); err != nil {
+		t.Fatal(err)
+	}
+	l.everyStep()
+	x := l.surveys(l.result(participant.StepRights, 1).Promise)
+	x.passes()
+	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{{0xc3}}) // of what C3 would show
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first [3]record.ReportChosen
+	for n := range 12 {
+		if n > 0 {
+			x.sent = 0
+			x.fails(n)
+		}
+		says, err := x.chooses(record.ReportChoice{Survey: x.agreed, Successor: next})
+		if n == 0 && err == nil {
+			first = says
+		}
+		if err != nil && (n == 0 || takeover.WaitReason(err) == "") || err == nil && !reflect.DeepEqual(says, first) {
+			t.Fatalf("message %d: %+v, and first %+v: %v", n, says, first, err)
+		}
+	}
+	x.before, x.after = nil, nil
+	p.ends()
+	p.moreAfter()
+	x.cut(x.same(1, 2))
+	if both, err := p.serves[1].node.SurveyedPair(t.Context(), p.launch(1), x.promise, x.agreed); err == nil || both.Disks != nil { // the controller is at 2
+		t.Error("the survey is for whoever asks")
+	}
+	t.Logf("the recoveries are frames %d and %d", first[1].At.Sequence, first[2].At.Sequence)
+}
+
+// firstCertificate is the first one of A, which every copy of its journal has.
+func (p *proof) firstCertificate() *record.NormalRef {
+	p.t.Helper()
+	for _, j := range p.journalsOf(0) {
+		for _, raw := range j.Frames {
+			if ref, err := record.NormalReference(raw); err == nil && ref.Kind == record.NormalSelectionKind {
+				return &ref
+			}
+		}
+	}
+	p.t.Fatal("A selected nothing")
+	return nil
+}
+
+// chooses is L1 to M4, and gives where each node has its recovery.
+func (x *surveying) chooses(q record.ReportChoice) (says [3]record.ReportChosen, err error) {
+	ctx, cancel := context.WithTimeout(x.t.Context(), proofPatience)
+	defer cancel()
+	way := x.courier()
+	for _, what := range []uint8{record.ReportSelect, record.ReportRecover, record.ReportView} {
+		for _, m := range []int{1, 2} {
+			if says[m], err = way.Choice(ctx, what, x.pair[m], q); err != nil {
+				return says, err
+			}
+		}
+		if what == record.ReportSelect {
+			if says[1] != says[2] {
+				x.t.Fatalf("daemon 1 says %+v\ndaemon 2 says %+v", says[1], says[2])
+			}
+			agreed := says[1]
+			q.Agreed = &agreed
+		}
+	}
+	return says, nil
 }
 
 // fails has ask n go wrong, in one of five ways by turns.

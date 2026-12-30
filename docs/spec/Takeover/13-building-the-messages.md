@@ -97,7 +97,7 @@ Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `no
 - **Forwarding** wants the node's own report first. A whole report of another node goes in as kind 17, frame by frame. What is there already is not written again. Another report of the same node for the attempt is refused (`ErrOtherReport`). The answer names the ends of the reporter's journals that no copy here has. A launch syncs what earlier ones left once, and forwards by the look of its own report: its journals take nothing but reports then.
 - **A lost A is not needed** for the reports of B and C. What A issued is then for `S4` to prove ([part 19](19-the-successor.md#without-the-disk-of-a)). For that the launch of B that the authority names says that its RAM is lost only if it accepted a write of A's own. It says that it kept it if it did not, also if it never had a right, and whatever starts B had before.
 
-**Open, before `T11`:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+**Open:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
 
 ### What a report takes
 
@@ -118,7 +118,7 @@ One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
 
 ## The messages of S1 and S2
 
-Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
+Two control bodies on the takeover session, also for `S5` to `M4`, **built** 2026-12-30 (T8b, asks 7 to 9 T11: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
 
 | Ask (kind 54) wants | The node | Answer (kind 55) |
 | --- | --- | --- |
@@ -128,6 +128,9 @@ Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.R
 | 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
 | 5 store these frames | puts them into its copy, up to the reserve of its disk | nothing |
 | 6 the survey of both nodes (`S5`) | keeps what the other one says beside its report and what `S4` proved, and makes the survey from its disk | [one digest](19-the-successor.md#one-digest-at-s5) |
+| 7 its choice (`L1`, `L2`) | reads its disk again and [chooses](19-the-successor.md#the-choice-at-both-nodes); writes nothing | five digests, or why not |
+| 8 its recovery (`M2`, `M3`) | the same, and writes the `NormalRecovery` once | the same, and where it is |
+| 9 its view (`M4`) | the same, and looks for that recovery | the same as 8 |
 
 - **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.

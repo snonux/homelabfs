@@ -2,18 +2,20 @@ package normalnode
 
 // What the next authority is chosen from, at one node of the pair (S5, task ad5, T8b;
 // docs/spec/Takeover/19-the-successor.md, "The survey"). Each node makes the survey of both from its own disk, and tells
-// the controller the digest of it. A library beyond that: nothing uses the survey before the selection is built (T11).
+// the controller the digest of it. Behind it each node chooses from that survey (takeover_choice.go).
 
 import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -26,28 +28,56 @@ var (
 	errSaidDamaged = errors.New("normalnode: what this node keeps from beside the other one's report is damaged")
 )
 
-// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone, with what
-// S4 proved, and only if that is what S5 found at both nodes. Whoever decides from it (T7, T11) decides by Both.Attempt, and by
-// no word of his own. agreed is the digest in the evidence of S5. It asks no door who wants
-// it: T11 calls it behind one.
-func (n *Node) SurveyedPair(ctx context.Context, p record.TransitionPromise, agreed record.Hash) (survey.Both, error) {
-	r, done, err := n.reportFor(ctx, p)
+// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone, with what S4
+// proved, and only if that is what S5 found at both nodes. agreed is the digest in the evidence of S5. Whoever decides
+// from it decides by Both.Attempt, and by no word of his own. It is for a caller in this process, and goes through the door as an
+// ask of L1 does: from has to be the controller of the attempt, the place has to be free, and the end of the daemon waits.
+func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.TransitionPromise, agreed record.Hash) (none survey.Both, err error) {
+	raw, err := record.EncodeTransitionPromise(p)
 	if err != nil {
-		return survey.Both{}, err
+		return none, err
 	}
-	defer done()
-	return r.pair(ctx, agreed)
+	if n.takeover == nil {
+		return none, ErrNoTakeover
+	}
+	id := n.lifetime.Identity()
+	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	came, failed := make(chan survey.Both, 1), make(chan error, 1)
+	q := participant.ReportRequest{From: from, Authority: p.PredecessorAuthority, Ask: record.ReportAsk{Attempt: p.Transition, Promise: sha256.Sum256(raw), To: self, What: record.ReportSelect}}
+	said := n.takeover.door.Report(ctx, self, q, func(ctx context.Context, _ participant.ReportRequest) record.ReportPart {
+		r, done, err := n.reportFor(ctx, p)
+		if err == nil {
+			defer done()
+			var b bothDisks
+			if b, err = r.pair(ctx, agreed); err == nil {
+				came <- b.Both
+				return record.ReportPart{State: record.ReportTold}
+			}
+		}
+		failed <- err
+		return reportFailure(err)
+	})
+	if said.State == record.ReportTold {
+		return <-came, nil
+	}
+	select {
+	case err := <-failed:
+		return none, err
+	default:
+		return none, fmt.Errorf("%w: the door gives nothing (state %d) %s", ErrReportEarly, said.State, said.Detail)
+	}
 }
 
-func (r *nodeReport) pair(ctx context.Context, agreed record.Hash) (survey.Both, error) {
+// pair is SurveyedPair behind the door.
+func (r *nodeReport) pair(ctx context.Context, agreed record.Hash) (none bothDisks, err error) {
 	b, err := r.both(ctx, func(other record.Launch) (record.ReportSaid, error) { return r.seals.said(ctx, other.Incarnation) })
 	if err == nil && b.digest != agreed {
 		err = fmt.Errorf("%w: it is %x, and it was %x", ErrOtherSurvey, b.digest[:8], agreed[:8])
 	}
 	if err != nil {
-		return survey.Both{}, err
+		return none, err
 	}
-	return b.Both, nil
+	return b, nil
 }
 
 // surveyOf is S5 at this node: the digest of the survey that its disk makes. said is what the other node says beside its report,
@@ -68,6 +98,8 @@ type bothDisks struct {
 	survey.Both
 	digest record.Hash
 	other  record.Launch
+	disk   *reportDisk
+	sets   [2]survey.Set // this node's own report, and that of the other one
 }
 
 func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (record.ReportSaid, error)) (out bothDisks, err error) {
@@ -79,7 +111,7 @@ func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (r
 	if err != nil {
 		return out, err
 	}
-	out.other = other.Reporter()
+	out.other, out.disk, out.sets = other.Reporter(), d, [2]survey.Set{own.Set, other}
 	says, err := said(out.other)
 	if err != nil {
 		return out, err
