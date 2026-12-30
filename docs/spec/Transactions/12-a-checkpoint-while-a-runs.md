@@ -97,7 +97,7 @@ The rest is a plan.
    - *4096 floors* of one session. Each floor ever made is carried, also behind a start, and a
      successor issues each again. A client that keeps its session needs a rule by which old
      floors become one.
-   - *A return that A sealed* (Takeover, the return of a node). From then on no mixed checkpoint can
+   - *A return that A sealed* ([Takeover part 20](../Takeover/20-return-above-a-floor.md)). From then on no mixed checkpoint can
      be made in that authority, from the baseline or behind a start: the capture gives the graph
      rules no installed authorities, and they refuse every seal without them. If the node that
      returned had staged a write that A then declined, the prefix and a recovery refuse as well
