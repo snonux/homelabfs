@@ -350,13 +350,23 @@ func (w *partnerWait) Error() string {
 
 func (w *partnerWait) Unwrap() error { return fsapi.Unavailable }
 
-// PartnerWait reports on an A with runs that a slot of its own has stayed open for
-// slotHolderWait between two looks at the holder: which slot, since when the looks see it
-// open, and which node B is, whose acceptance ends it. Nil on every other node, without
-// runs, and for a slot that is younger. It is one look old (closure.checkHolder), and it
-// is no RestartWait: a B that has room again ends it. A full pin of B ends in it (part 9
-// of the transactions, item 4).
+// PartnerWait reports on an A with runs that a slot of its own has stayed open between two
+// looks at the holder for as long as the others wait behind a slot (roleState.holderWait):
+// which slot, since when the looks see it open, and which node B is, whose acceptance ends it.
+// Nil on every other node, without runs, and for a slot that is younger. It is one look old
+// (closure.checkHolder, or lookAtOwnSlot on a node without the client path), and it is no
+// RestartWait: a B that has room again ends it, if B is still that launch and A's origin comes
+// back to it (without the client path it does not, once its session ended with the write in doubt).
+// It is nil at a stopped A, which no look updates, and behind an origin that is gated for good:
+// RestartWait speaks there. A full pin of B ends in it (part 9 of the transactions, item 4).
 func (r *Replication) PartnerWait() error {
+	if w := r.partnerWait(); w != nil {
+		return w
+	}
+	return nil
+}
+
+func (r *Replication) partnerWait() *partnerWait {
 	r.mu.Lock()
 	s, a, hash := r.roles, r.authority, r.hash
 	r.mu.Unlock()
@@ -370,8 +380,11 @@ func (r *Replication) PartnerWait() error {
 		return nil
 	}
 	h, at := c.hold.open.Load(), c.hold.seen.Load()
-	if h == nil || h.Launch != s.local || at == nil || at.slot != h.Slot.Serial || at.last.Sub(at.since) < slotHolderWait {
+	if h == nil || h.Launch != s.local || at == nil || at.slot != h.Slot.Serial || at.last.Sub(at.since) < s.holderWait() {
 		return nil
+	}
+	if c.serial.stopped() != nil || s.ownWait(hash) != nil {
+		return nil // RestartWait says what ends it
 	}
 	w := &partnerWait{authority: hash, slot: h.Slot, since: at.since, partner: a.OwnerPartner}
 	if o != nil && o.hash == hash {

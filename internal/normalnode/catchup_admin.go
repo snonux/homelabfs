@@ -18,7 +18,8 @@ import (
 )
 
 // Bounds of one reply. An entry takes at most about 450 bytes and a stream
-// about 700. With plain text the largest reply fits; FitLag sees to any other.
+// about 700. With plain text the largest reply without runs and without a takeover fits; FitLag
+// sees to any other.
 const (
 	adminLagEntries       = 18
 	adminRetentionStreams = 6
@@ -46,7 +47,7 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	lag := boundedLag(seen)
 	c.unmet(&lag, r, seen.Lag)
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
-	lag.AdmissionFull = c.repl.AdmissionDenied()
+	lag.AdmissionFull, lag.Transactions = c.repl.AdmissionDenied(), c.repl.adminTransactions()
 	if r.receiver != nil {
 		c.mu.RLock()
 		refused := c.refusedCopies(r)

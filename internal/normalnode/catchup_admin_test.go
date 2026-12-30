@@ -104,6 +104,7 @@ func TestAdminReplyFitsWithAnyContent(t *testing.T) {
 			}
 			lag := admin.ReplicationLag{Stopped: x, Disconnected: most(), Ledger: &admin.Ledger{State: x}, Retention: &admin.Retention{Refused: most()},
 				Retirement:   &admin.Retirement{State: x, CopiesRead: x, Refused: most(), LastPass: x, Kept: x},
+				Transactions: largestTransactions(strings.Repeat(text, 4096)),
 				NotInstalled: &admin.NotInstalled{Reason: HeldGeneration, Error: x, LastError: x, Needs: heldNeeds(HeldGeneration, "")},
 				Takeover: &admin.Takeover{Restart: (&restartWait{id: record.TxnID{}}).Error(),
 					Stopped: &admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: needsOf(HeldUnanswered, "", "A", nil)}}}
