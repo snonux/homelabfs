@@ -140,6 +140,7 @@ func TestOneCommandRunsAColdStart(t *testing.T) {
 	}
 	l.nowStops(1, 1, 1)
 	l.servesAgain()
+	l.p.showsAll(1, 2, "shown by both", 2)
 }
 
 // settled: every node that runs is under the old authority again, and still nobody serves.

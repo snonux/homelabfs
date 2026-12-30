@@ -44,6 +44,7 @@ func TestProofCheckpointsBehindATakeover(t *testing.T) {
 	x.many(1, "with A away")
 	x.comesBack("behind")
 	x.many(1, "with A back")
+	p.showsItsCheckpoint(1, 2, 0)
 	first := p.certificateOf(1, x.asks[2].Authority)
 	p.published = true
 	p.stopOne(1)
@@ -53,6 +54,7 @@ func TestProofCheckpointsBehindATakeover(t *testing.T) {
 	y.serves(1)
 	y.awaitsPair()
 	y.many(1, "behind the second takeover")
+	q.showsItsCheckpoint(1, 2)
 	want := "write " + itoa(1000+moreThanAView-1)
 	for _, name := range []string{"with A away", "with A back"} {
 		if got := q.reads(2, name); got != want {
@@ -96,7 +98,10 @@ func TestProofTheFirstSequencerLeadsAgain(t *testing.T) {
 	z.serves(2)
 	z.serves(1)
 	z.awaitsPair()
+	r.must(2, createCommand(r.root(2), "its first one"))
+	r.showsAll(1, 2, "before its first checkpoint", 2) // beside the one of the first authority
 	z.many(1, "A is the sequencer again")
+	r.showsItsCheckpoint(1, 2)
 	if got, want := r.reads(2, "under the first authority"), "write "+itoa(1000+moreThanAView-1); got != want {
 		t.Errorf("B has %q", got)
 	}

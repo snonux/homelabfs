@@ -142,6 +142,7 @@ func TestAColdStartOfASuccessor(t *testing.T) {
 				l.rises(m, byte(50+i))
 			}
 			l.settled2(x.down...)
+			l.p.refusesAll(1, "replication not READY", x.down...) // no node vouches for a disk that nothing serves
 			if x.args[0] == "--cold" {
 				told := ""
 				l.p.await("the refusal of a start that is not said to be a cold one", func() bool {
@@ -157,6 +158,7 @@ func TestAColdStartOfASuccessor(t *testing.T) {
 			}
 			l.goesOver(x.at, x.args...)
 			l.has(0)
+			l.p.showsAll(2, 0, "shown by both", 0)
 		})
 	}
 }
@@ -172,6 +174,7 @@ func TestAColdStartWithAnAThatWasAway(t *testing.T) {
 	l.rises(1, 51)
 	l.rises(2, 52)
 	l.settled2(1, 2)
+	l.p.refusesAll(1, "replication not READY", 1, 2)
 	r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID)
 	if err != nil || len(r.Files) != 2 {
 		t.Fatalf("%+v, %v", r, err)

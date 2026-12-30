@@ -35,6 +35,9 @@ func newServeProof(t *testing.T) *proof {
 	l.gated()
 	p := &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
 	p.revision = livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
+	for m := range l.configs {
+		l.set(m, withReplicaInspect)
+	}
 	l.up(released())
 	for m := range p.lives {
 		p.lives[m] = append(p.lives[m], launchOf(p.serves[m]))

@@ -98,6 +98,17 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 	if err != nil {
 		return out, err
 	}
+	a, hash, _, _ := c.repl.installedAt()
+	if err := c.takenOver(a, hash); err != nil {
+		return out, err
+	}
+	ctx, end := c.untilStopped(ctx, a, hash)
+	defer end()
+	defer func() {
+		if why := c.takenOver(a, hash); why != nil { // whatever came of it: no digest beside a takeover
+			out, err = ReplicaInspection{}, errors.Join(why, err)
+		}
+	}()
 	view, cut, from, err := c.viewAt(ctx, slot)
 	if view != nil {
 		defer func() {
@@ -179,12 +190,15 @@ func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.Sel
 // from its first frame (viewStart.begins) to its end, and returns the ends. The one of the
 // certificate of cut must have exactly that frame, unless it ends what from covers.
 func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, cut record.SelectedRef, from *viewStart) (map[record.OriginStream]uint64, error) {
-	if r.unknown != nil {
-		return nil, fmt.Errorf("normalnode: not every earlier journal of this node is known: %w", r.unknown)
+	if err := r.doubt(); err != nil {
+		return nil, fmt.Errorf("normalnode: not every earlier journal of this node is known: %w", err)
 	}
 	sources := map[record.OriginStream]*segment.OriginSource{r.own.Stream(): r.own.OriginSource}
 	for _, j := range r.earlier {
 		sources[j.Stream()] = j.OriginSource
+	}
+	for _, j := range r.torn { // the whole frames: what was cut off was never written (doubt)
+		sources[j.Stream] = j.Source
 	}
 	for _, s := range r.receiver.Copies() {
 		src, err := r.receiver.Copy(s)
