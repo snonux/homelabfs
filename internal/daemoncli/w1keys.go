@@ -53,7 +53,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
 		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginTakeover ||
-		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != ""
+		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -136,7 +136,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 			return err
 		}
 	}
-	if err := checkTakeoverRights(c, statusOnly); err != nil {
+	if err := errors.Join(checkTakeoverRights(c, statusOnly), checkEtcdGate(c)); err != nil {
 		return err
 	}
 	if _, err := labNFSSettingsOf(c); err != nil {
@@ -204,6 +204,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 	if c.AllOriginTakeover {
 		attempts, _ := grants.(participant.Attempts)                                                                                                          // the client of the grants
 		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, EmergencyChanged: emergencyChanged, FrontEnd: hasLabNFSKey(c)} // T6, T9
+		r.EtcdGate = c.AllOriginEtcdGate                                                                                                                      // T13
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
@@ -257,7 +258,7 @@ func grantReader(client *coord.Client) promise.GrantReader {
 // all_origin_admin is set. Status names the node and no volume (the serve
 // path serves no filesystem); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, takeover *takeoverControl) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, gate *etcdGate, takeover *takeoverControl) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -277,7 +278,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			}
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
-	addServeHooks(&config, c, node, snapshot, catchUp, watch, takeover)
+	addServeHooks(&config, c, node, snapshot, catchUp, watch, gate, takeover)
 	if c.AllOriginTakeover {
 		config.TakeoverPlan, config.TakeoverCommand = takeoverPlanHook(ctx, c, node), takeover.hook()
 	}
@@ -297,7 +298,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 }
 
 // addServeHooks admits the operations whose keys are set.
-func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, takeover *takeoverControl) {
+func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, gate *etcdGate, takeover *takeoverControl) {
 	if c.AllOriginReadiness {
 		config.Readiness = node.AdminReadiness
 	}
@@ -316,7 +317,7 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 		if c.AllOriginTakeover {
 			lag = notInstalledLag(node, takeover, lag)
 		}
-		config.ReplicationLag = markedLag(c.ControlDir, watch.lag(lag))
+		config.ReplicationLag = markedLag(c.ControlDir, gate.lag(watch.lag(lag)))
 		if c.AllOriginReplicaInspect {
 			config.InspectReplica = catchUp.AdminInspectReplica
 		}

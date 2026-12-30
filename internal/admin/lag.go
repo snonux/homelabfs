@@ -49,6 +49,7 @@ type ReplicationLag struct {
 	Copies        []RefusedCopy `json:"refused_copies,omitempty"`
 	CopiesOmitted int           `json:"refused_copies_omitted,omitempty"`
 	Etcd          *EtcdWatch    `json:"etcd,omitempty"`
+	EtcdGate      *EtcdGate     `json:"etcd_gate,omitempty"`
 	// NotInstalled is there with all_origin_takeover while no authority is installed.
 	NotInstalled *NotInstalled `json:"not_installed,omitempty"`
 	// Marked are the journals on this node's disk that have the note of a loss or a mark, the
@@ -185,6 +186,18 @@ type EtcdWatch struct {
 	AuthorityRead  string `json:"authority_read,omitempty"`
 	Named          string `json:"named,omitempty"`
 	Epoch          uint64 `json:"epoch,omitempty"`
+}
+
+// EtcdGate is the gate of a node with all_origin_etcd_gate (docs/spec/Takeover/08-rc01-close-and-notes.md). State is
+// UNCONFIRMED (never open under this authority), OPEN, CLOSED or SUPERSEDED (closed for good, an attempt began). Cause is
+// what closed it last, Waits why it is not open now, Checked the last answer of etcd, Closings a count of this launch.
+type EtcdGate struct {
+	State    string `json:"state"`
+	Since    string `json:"since"`
+	Checked  string `json:"checked,omitempty"`
+	Cause    string `json:"cause,omitempty"`
+	Waits    string `json:"waits,omitempty"`
+	Closings uint64 `json:"closings"`
 }
 
 // RefusedCopy is one copy that this node does not read, trim or count on, and on A a reason

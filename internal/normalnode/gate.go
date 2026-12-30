@@ -33,6 +33,9 @@ func (g *GatedReads) Serve(ctx context.Context, request record.NormalControl) (r
 	if err := g.replication.Admit(request.Header); err != nil {
 		return record.NormalControl{}, err
 	}
+	if err := g.replication.readsGated(); err != nil {
+		return record.NormalControl{}, err
+	}
 	return g.reads.Serve(ctx, request)
 }
 

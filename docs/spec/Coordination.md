@@ -197,6 +197,7 @@ New keys under the same root:
 | `transitions/<attempt-uuid>` | Immutable attempt record, created once | read | read/write | read |
 | `reservations/<volume-uuid>` | The attempt that currently reserves the volume, with its reserved history | read | read/write | read |
 | `activations/<volume-uuid>` | The activated closure authority for the volume (G-06 pointer (b)) | read | read/write | read |
+| `withdrawals/<volume-uuid>/<node-uuid>` | The last [withdrawn fence request](#withdrawals) of a node | read | read/write | read |
 
 Values use the package's canonical versioned JSON (format 1, exact
 re-encoding, unknown or duplicate fields refused). Size bounds keep every
@@ -337,7 +338,7 @@ value layout.
   attempt already reserves a member returns a conflict, never "rediscover",
   so a controller cannot misread its own committed reserve as not committed.
 - **RBAC.** `Permissions` grants every role read access to the
-  `transitions/`, `reservations/` and `activations/` prefixes and only the
+  `transitions/`, `reservations/`, `activations/` and `withdrawals/` prefixes and only the
   controller write access, as in the key table. Because `Allocate` now
   compares `reservations/<volume>`, a principal provisioned from the older
   `Permissions` (without these read ranges) is refused `Allocate` until it is
@@ -376,6 +377,24 @@ controller's; one etcd user may have both roles. A daemon's certificate has neit
 **An etcd that was set up anew does not know that the volume has gone on.** It would take the first authority
 again. The command refuses this where the node's disk shows a promise that closes the authority, a stored successor or another
 installed authority; a node that missed the takeover shows none of them, and there the promises of the others refuse the old authority. It is no repair for an etcd that lost its data.
+
+## Withdrawals
+
+Status: implemented by slice T13 of `ad5` (`internal/coord/withdrawal.go`), used only with `all_origin_etcd_gate`
+([P7](Takeover/08-rc01-close-and-notes.md#t2-detection)).
+
+`GateLook` reads the volume's grant, activation and reservation and one node's withdrawal in one transaction, at one
+revision that it returns. `RecordWithdrawal` needs the controller's capability. It writes `withdrawals/<volume>/<node>`:
+the launch, the authority's hash and the ordinals of the `FENCE_REQUESTED` and of its withdrawal in that node's log.
+
+- Its transaction compares the revisions of all four keys with the look. An attempt that was reserved since is a
+  conflict, and nothing is written.
+- The same withdrawal again writes nothing. After a lost answer the node looks again.
+- The value is overwritten by the node's next one and never deleted. It opens the gate of that one request of that one
+  launch. It proves nothing to another node, and no takeover reads it.
+
+**An etcd whose roles are older** than this key refuses the controller there. `CheckController` then says so, also to
+`takeover-start`: provision again from `Permissions`.
 
 ## Publication claims (qa5)
 

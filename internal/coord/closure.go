@@ -206,6 +206,10 @@ func (c *Client) GetReservation(ctx context.Context, volume fsapi.UUID) (Reserva
 	if err != nil {
 		return ReservationRecord{}, err
 	}
+	return c.reservation(v, volume)
+}
+
+func (c *Client) reservation(v value, volume fsapi.UUID) (ReservationRecord, error) {
 	var r Reservation
 	if err := decodeBounded(v, maxClosureKeyBytes, &r); err != nil {
 		return ReservationRecord{}, err
