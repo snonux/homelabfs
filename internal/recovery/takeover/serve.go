@@ -61,6 +61,9 @@ func (a *Attempt) behindTheCommit(ctx context.Context, r transition.Request) (tr
 		ev, err = a.keepsAt(ctx, it, q)
 	} else {
 		ev, err = a.servedAt(ctx, it, q)
+		if err == nil && it == a.seen.pair[0] {
+			err = a.partnerServesStill(ctx, q)
+		}
 	}
 	if err != nil {
 		return a.serveEnds(ctx, err)
@@ -168,6 +171,13 @@ func (a *Attempt) servedAt(ctx context.Context, at record.Launch, q record.Repor
 	}
 	ref, err := record.DecodeNormalRef(manifest[0].Locator)
 	return []transition.Evidence{{Class: transition.ClassAcknowledge, Digest: transition.ServeDigest(ref, at), Locator: slices.Concat(at.Node[:], at.Incarnation[:])}}, err
+}
+
+// partnerServesStill is behind the answer of B, which can take long: C is asked once more. If it was started again meanwhile, nobody can
+// write, and the attempt must not end as finished. The same ask again changes nothing there.
+func (a *Attempt) partnerServesStill(ctx context.Context, q record.ReportActive) error {
+	_, err := a.servedAt(ctx, a.seen.pair[1], q)
+	return err
 }
 
 // activeAt makes one ask at one node. What the node keeps has to be the activation as etcd has it: there is no takeover of a

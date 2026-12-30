@@ -91,7 +91,7 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 | G4 | "The guard still stands" from an earlier ask counts for a later one | low | the same |
 | G5 | Three small ones | low | with the above |
 
-**Two tests are red:** one for G2 and one for G4.
+**Two tests were red:** one for G2 and one for G4.
 
 ## G1: nobody asks whether a node can serve
 
@@ -104,6 +104,8 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 ## G2: `FINISHED` without C
 
 `TestReviewT12bFinishedWithoutC`, **red**. The controller is at B. C answers ask 13 and is started again. B serves, and the attempt ends `FINISHED`: "nothing: B and C serve the successor authority", nobody has to look. In truth nobody can write, for good until T14, as C's new launch is not in the authority. B can take long at `V1`, so this is more than the moment that no check can close. No write is lost.
+
+**Cured** 2026-12-30: `partnerServesStill` makes ask 13 at C again; the test is green.
 
 **Cure:** at `V1` of B, behind its answer, ask C once more (its facts, as `pairOver` does, or ask 13). Another launch is `successor-launch-over`, no answer is a wait.
 
