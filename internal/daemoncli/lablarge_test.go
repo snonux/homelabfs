@@ -23,7 +23,7 @@ func TestLabLargeLimits(t *testing.T) {
 	if err := largeRoles(r); err != nil {
 		t.Fatal(err)
 	}
-	want.MaxSnapshotBytes, want.Versions, want.Claims, want.Identities = 512<<10, 256, 256, 1024
+	want.MaxSnapshotBytes, want.Versions, want.Claims, want.Identities, want.Dependencies = 512<<10, 256, 256, 1024, 128
 	if large := r.Budget.Limits(); r.Limits != want || large.Global.Bytes <= small.Global.Bytes || large.Global.Operations != small.Global.Operations {
 		t.Fatalf("%+v, %+v", r.Limits, large)
 	}

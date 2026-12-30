@@ -155,7 +155,8 @@ After a power cut A can take up to 30 s to notice that the old session is gone, 
 - 64 returns, each after a completed one. If a launch of C reached A and is not admitted within three
   minutes, every call gets `NFS3ERR_IO` from then on.
 - A start that passes these checks and then fails for another reason, such as a full disk,
-  a disk so slow that reading and syncing C's journal takes over a minute,
+  a disk so slow that reading and syncing C's journal takes over a minute (each return reads and
+  syncs the files of the whole run, some 1,100 in the larger volume),
   or an A that stops at that moment, was C's last. So was a start that counted and stopped before it reached A.
 - C stays out if its disk lacks or damaged a frame that it had once told A to be durable, as
   after a disk that lies about a sync, or if its last frame has the full length and wrong bytes. C's log says that the restart driver stopped, and
