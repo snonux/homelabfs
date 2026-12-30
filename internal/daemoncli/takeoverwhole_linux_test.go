@@ -206,6 +206,18 @@ func (l *wholeLab) waitsForAPerson() *admin.TakeoverApproval {
 	return c.Approval
 }
 
+// isOver waits for the end of the attempt at C: with the race detector each look at the whole disk takes long.
+func (l *wholeLab) isOver() (c *admin.TakeoverController) {
+	l.t.Helper()
+	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if c = l.controller(2); c.Over {
+			return c
+		}
+	}
+	l.t.Fatalf("the attempt has no end: %+v", c)
+	return nil
+}
+
 func (l *wholeLab) nobodyServes() {
 	l.t.Helper()
 	for _, m := range []int{1, 2} {
@@ -233,7 +245,7 @@ func TestOneCommandRunsAWholeTakeover(t *testing.T) {
 		t.Fatalf("the guest of A was stopped %d times without an approval", n)
 	}
 	l.approves(want, attempt)
-	c := l.comesTo(2, "the end of the takeover", func(c *admin.TakeoverController) bool { return c.Over })
+	c := l.isOver()
 	l.p.ends()
 	if c.State != "FINISHED" || c.Attempt != attempt || c.Approval != nil || c.Runs || len(c.Stopped) != 0 {
 		t.Fatalf("%+v", c)
@@ -272,7 +284,7 @@ func TestAWholeTakeoverWaitsForThePersonAndTheBroker(t *testing.T) {
 	l.nobodyServes()
 	l.nowStops(0, 0, 0)
 	l.isAway(false)
-	if c := l.comesTo(2, "the end of the takeover", func(c *admin.TakeoverController) bool { return c.Over }); c.State != "FINISHED" {
+	if c := l.isOver(); c.State != "FINISHED" {
 		t.Fatalf("%+v", c)
 	}
 	l.p.ends()
