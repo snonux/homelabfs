@@ -28,22 +28,21 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Member is a node and the VM that it lives in.
+// Member is the node that lives in a VM.
 type Member struct {
-	VM    string // its name for vm.sh
 	Node  record.UUID
 	Roles []fencebroker.Role // what the plan names on it, and what the inventory finds
 }
 
 // Config is a fence host. Dir is an empty folder for its records.
 type Config struct {
-	Dir     string
-	VMs     string // the folder of vm.sh (HFS_VMS)
-	Script  string // vm.sh
-	Cluster record.UUID
-	Members []Member          // three at most
-	Clock   fencebroker.Clock // nil is the clock of this machine
-	Say     func(format string, args ...any)
+	Dir    string
+	VMs    string            // the folder of vm.sh (HFS_VMS)
+	Script string            // vm.sh
+	Names  []string          // of the VMs, three at most
+	Clock  fencebroker.Clock // nil is the clock of this machine
+	Call   time.Duration     // for one call to QEMU, zero is the broker's own limit
+	Say    func(format string, args ...any)
 }
 
 // Host runs the broker and supervises the VMs.
@@ -68,51 +67,70 @@ type Approval struct {
 	nonce        record.Hash // of the one request that used it
 }
 
-// New makes the store, the allowlist and the key. No VM may run: an end that nobody watches from the start is never proven.
+// New takes VMs that are off: an end that nobody watched from the start is never proven.
 func New(cfg Config) (*Host, error) {
 	h := &Host{cfg: cfg, approved: map[record.Hash]*Approval{}}
 	if h.cfg.Clock == nil {
 		h.cfg.Clock = wall{}
 	}
+	if h.cfg.Call == 0 {
+		h.cfg.Call = fencebroker.RPCBudget
+	}
 	if h.cfg.Say == nil {
 		h.cfg.Say = func(string, ...any) {}
 	}
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, err
+	if len(cfg.Names) == 0 || len(cfg.Names) > len(codec.EnrolledNames) {
+		return nil, fmt.Errorf("fencehost: %d VMs", len(cfg.Names))
 	}
-	h.key = key
+	var err error
 	if h.boot, err = hostBoot(); err != nil {
 		return nil, err
 	}
-	a := codec.Allowlist{HostKeySHA256: record.Hash{1}, Datastore: codec.Datastore, Root: codec.DatastoreRoot, AttestationKey: [32]byte(pub)}
-	if len(cfg.Members) == 0 || len(cfg.Members) > len(codec.EnrolledNames) {
-		return nil, fmt.Errorf("fencehost: %d members", len(cfg.Members))
-	}
-	for i, m := range cfg.Members {
-		g := &guest{member: m, dir: filepath.Join(cfg.VMs, m.VM), id: draw(), node: m.Node}
+	for _, name := range cfg.Names {
+		g := &guest{name: name, dir: filepath.Join(cfg.VMs, name), id: draw()}
 		if running, err := g.processes(); err != nil || len(running) != 0 {
-			return nil, errors.Join(fmt.Errorf("fencehost: %s runs already: %v", m.VM, running), err)
+			return nil, errors.Join(fmt.Errorf("fencehost: %s runs already: %v", name, running), err)
 		}
-		// The names are those of the lab, as the allowlist knows no other ones.
-		a.Targets = append(a.Targets, codec.EnrolledTarget{Name: codec.EnrolledNames[i], VM: g.id, Node: m.Node, Cluster: cfg.Cluster, ConfigPath: g.dir + "/port",
-			ConfigSHA256: sha256.Sum256([]byte(m.VM)), Datasets: []uint64{uint64(i + 1)}, Disks: []record.Hash{sha256.Sum256([]byte(g.disk()))}})
 		h.guests = append(h.guests, g)
 	}
+	return h, nil
+}
+
+// Enrol says who lives in the VMs, in their order. It makes the key, the allowlist and the store of the broker, once.
+func (h *Host) Enrol(cluster record.UUID, members ...Member) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.key != nil || len(members) != len(h.guests) {
+		return fmt.Errorf("fencehost: %d members for %d VMs, or a second enrolment", len(members), len(h.guests))
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	a := codec.Allowlist{HostKeySHA256: record.Hash{1}, Datastore: codec.Datastore, Root: codec.DatastoreRoot, AttestationKey: [32]byte(pub)}
+	for i, g := range h.guests {
+		g.mu.Lock()
+		g.member = members[i]
+		g.mu.Unlock()
+		// The names are those of the lab, as the allowlist knows no other ones.
+		a.Targets = append(a.Targets, codec.EnrolledTarget{Name: codec.EnrolledNames[i], VM: g.id, Node: members[i].Node, Cluster: cluster, ConfigPath: g.dir + "/port",
+			ConfigSHA256: sha256.Sum256([]byte(g.name)), Datasets: []uint64{uint64(i + 1)}, Disks: []record.Hash{sha256.Sum256([]byte(g.disk()))}})
+	}
 	if h.allowlist, err = codec.EncodeAllowlist(a); err != nil {
-		return nil, err
+		return err
 	}
 	for _, d := range []string{"store/attest", "store/audit", "store/guard", "store/ops", "copy/guard"} {
-		if err := os.MkdirAll(filepath.Join(cfg.Dir, d), 0o700); err != nil {
-			return nil, err
+		if err := os.MkdirAll(filepath.Join(h.cfg.Dir, d), 0o700); err != nil {
+			return err
 		}
 	}
 	for _, d := range []string{"store", "copy"} {
-		if err := os.WriteFile(filepath.Join(cfg.Dir, d, fencebroker.AllowlistPath), h.allowlist, 0o400); err != nil {
-			return nil, err
+		if err := os.WriteFile(filepath.Join(h.cfg.Dir, d, fencebroker.AllowlistPath), h.allowlist, 0o400); err != nil {
+			return err
 		}
 	}
-	return h, nil
+	h.key = key
+	return nil
 }
 
 // Allowlist are the bytes that the nodes get.
@@ -193,10 +211,10 @@ func (h *Host) Close() error {
 	return err
 }
 
-// Start starts the VM of a node in a new launch, watches its process, and waits until vm.sh says that it is up. A VM that the
+// Start starts a VM in a new launch, watches its process, and waits until vm.sh says that it is up. A VM that the
 // broker fenced gets a grant for the launch first.
-func (h *Host) Start(ctx context.Context, node record.UUID) (codec.Target, error) {
-	g, err := h.guest(func(g *guest) bool { return g.node == node })
+func (h *Host) Start(ctx context.Context, name string) (codec.Target, error) {
+	g, err := h.guest(func(g *guest) bool { return g.name == name })
 	if err != nil {
 		return codec.Target{}, err
 	}
@@ -206,9 +224,9 @@ func (h *Host) Start(ctx context.Context, node record.UUID) (codec.Target, error
 		return codec.Target{}, fmt.Errorf("fencehost: start it once by vm.sh, as its first start is two: %w", err)
 	}
 	if running, err := g.processes(); err != nil || len(running) != 0 {
-		return codec.Target{}, errors.Join(fmt.Errorf("fencehost: %s runs already: %v", g.member.VM, running), err)
+		return codec.Target{}, errors.Join(fmt.Errorf("fencehost: %s runs already: %v", g.name, running), err)
 	}
-	l := codec.NodeLaunch{Node: node, Incarnation: draw(), Launch: draw()}
+	l := codec.NodeLaunch{Node: g.member.Node, Incarnation: draw(), Launch: draw()}
 	if err := h.permit(ctx, g, l); err != nil {
 		return codec.Target{}, err
 	}
@@ -216,30 +234,28 @@ func (h *Host) Start(ctx context.Context, node record.UUID) (codec.Target, error
 		return codec.Target{}, err
 	}
 	g.launch = l
-	c := exec.CommandContext(ctx, h.cfg.Script, "start", g.member.VM) //nolint:gosec // the script and the names of who runs the test
+	c := exec.CommandContext(ctx, h.cfg.Script, "start", g.name) //nolint:gosec // the script and the names of who runs the test
 	c.Env = append(os.Environ(), "HFS_VMS="+h.cfg.VMs, "HFS_VM_ARGS="+strings.TrimSpace(os.Getenv("HFS_VM_ARGS")+" "+g.arguments()))
 	var said strings.Builder
 	out := &locked{w: &said}
 	c.Stdout, c.Stderr, c.WaitDelay = out, out, time.Second // the VM can hold the pipe
 	if err := c.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return codec.Target{}, fmt.Errorf("fencehost: start %s: %w\n%s", g.member.VM, err, out.String())
+		return codec.Target{}, fmt.Errorf("fencehost: start %s: %w\n%s", g.name, err, out.String())
 	}
 	if err := g.watch(h.cfg.Clock); err != nil {
 		return codec.Target{}, err
 	}
-	h.cfg.Say("fence host: %s runs in launch %v, process %d", g.member.VM, l.Launch, g.pid)
+	h.cfg.Say("fence host: %s runs in launch %v, process %d", g.name, l.Launch, g.pid)
 	return g.target(), nil
 }
 
 // permit is what the launch guard asks of the broker.
 func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) error {
-	h.mu.Lock()
-	b := h.broker
-	h.mu.Unlock()
-	if b == nil {
-		return nil // no run was approved, so nothing was fenced
+	b, err := h.Broker()
+	if err != nil {
+		return nil //nolint:nilerr // no run was approved, so nothing was fenced
 	}
-	err := b.CheckLaunch(g.id, l)
+	err = b.CheckLaunch(g.id, l)
 	if !errors.Is(err, fencebroker.ErrInhibited) {
 		return err
 	}
@@ -250,9 +266,9 @@ func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) error {
 	return b.CheckLaunch(g.id, l)
 }
 
-// Target is the launch of a node's VM, the last one if it ended.
-func (h *Host) Target(node record.UUID) (codec.Target, error) {
-	g, err := h.guest(func(g *guest) bool { return g.node == node })
+// Target is the launch of a VM, the last one if it ended.
+func (h *Host) Target(name string) (codec.Target, error) {
+	g, err := h.guest(func(g *guest) bool { return g.name == name })
 	if err != nil {
 		return codec.Target{}, err
 	}

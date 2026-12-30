@@ -1,0 +1,34 @@
+#!/bin/bash
+# takeover.sh [GO TEST ARGUMENT...]: node A dies under load and C takes the volume over with B
+# (ad5, docs/spec/Takeover part 19), with real daemons in the FreeBSD VMs n0 (A), n1 (B) and n2 (C)
+# of three-nodes.sh: TestLabTakeoverThreeVMs. What is missing is made. etcd runs on this machine,
+# so it outlives A. The fence host of the test (internal/recovery/exclusion/fencehost) has to start
+# the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
+# and are off afterwards. The test leaves its folder /hfsdata0/m1-TIME on every VM.
+#
+# Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 7 GB of memory.
+# Exit 0 only if the test passed; a skip is no pass.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+readonly VM=tools/cloud/vm.sh
+export MEM=${MEM:-2048} TB=${TB:-256}
+
+# The lock of three-nodes.sh, native-suite.sh and mixed-versions.sh, which use the same VMs.
+lock=${HFS_VMS:-$HOME/hfs-vms}/native-suite
+mkdir -p "$lock"
+exec 7>"$lock/lock"
+flock -n 7 || { echo "another run uses these VMs"; exit 2; }
+
+for v in "n0 2400" "n1 2401" "n2 2402"; do
+	read -r name port <<<"$v"
+	$VM address "$name" >/dev/null 2>&1 || $VM make freebsd "$name" "$port"
+done
+if $VM list | grep '^n[012] .* running$'; then
+	echo "these VMs run: stop them first ($VM stop NAME)"
+	exit 2
+fi
+
+log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 60m -v -run '^TestLabTakeoverThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+grep -q '^--- PASS: TestLabTakeoverThreeVMs' "$log" || { echo "NOT GREEN, log $log"; exit 1; }
+echo "PASS, log $log"

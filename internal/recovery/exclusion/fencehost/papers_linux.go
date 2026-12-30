@@ -19,14 +19,14 @@ import (
 type inventory struct{ *Host }
 
 func (i inventory) evidence() string {
-	sum := sha256.Sum256(fmt.Append(nil, i.cfg.Members))
-	return fmt.Sprintf("members-of-the-test:%x", sum[:8])
+	sum := sha256.Sum256(i.allowlist)
+	return fmt.Sprintf("enrolment-of-the-test:%x", sum[:8])
 }
 
 // look locks nothing that a start holds: Start asks the broker while it has the VM, and the broker asks here.
 func (i inventory) look(g *guest) (codec.Target, error) {
 	if !g.mu.TryLock() {
-		return codec.Target{}, fmt.Errorf("fencehost: %s is being started", g.member.VM)
+		return codec.Target{}, fmt.Errorf("fencehost: %s is being started", g.name)
 	}
 	defer g.mu.Unlock()
 	return g.target(), nil
@@ -42,7 +42,7 @@ func (i inventory) Roles(_ context.Context, _ codec.Allowlist, t codec.EnrolledT
 		return fencebroker.Found{}, err
 	}
 	if now != r.Target {
-		return fencebroker.Found{}, fmt.Errorf("fencehost: %s was looked at in launch %v", g.member.VM, now.Launch.Launch)
+		return fencebroker.Found{}, fmt.Errorf("fencehost: %s was looked at in launch %v", g.name, now.Launch.Launch)
 	}
 	return fencebroker.Found{Roles: slices.Clone(g.member.Roles), Evidence: i.evidence()}, nil
 }

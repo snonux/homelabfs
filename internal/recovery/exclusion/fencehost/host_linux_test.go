@@ -123,14 +123,16 @@ until [ -e $d/up ]; do sleep 0.01; done
 		t.Fatal(err)
 	}
 	var members []Member
+	var names []string
 	for i, n := range r.nodes {
 		vm := fmt.Sprintf("n%d", i)
 		if err := errors.Join(os.Mkdir(filepath.Join(r.vms, vm), 0o700), os.WriteFile(filepath.Join(r.vms, vm, "seeded"), nil, 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		members = append(members, Member{VM: vm, Node: n, Roles: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: volume}}})
+		names = append(names, vm)
+		members = append(members, Member{Node: n, Roles: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: volume}}})
 	}
-	r.Host, err = New(Config{Dir: t.TempDir(), VMs: r.vms, Script: script, Cluster: id(8), Members: members, Clock: &ahead{}, Say: t.Logf})
+	r.Host, err = New(Config{Dir: t.TempDir(), VMs: r.vms, Script: script, Names: names, Clock: &ahead{}, Call: 300 * time.Millisecond, Say: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,18 +147,18 @@ until [ -e $d/up ]; do sleep 0.01; done
 			t.Error(err)
 		}
 	})
-	for _, n := range r.nodes {
-		r.start(n)
+	for m := range r.nodes {
+		r.start(m)
 	}
-	if err := r.Plan(id(20), id(21), record.Hash{0x99}); err != nil {
+	if err := errors.Join(r.Enrol(id(8), members...), r.Plan(id(20), id(21), record.Hash{0x99})); err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
-func (r *rig) start(node record.UUID) codec.Target {
+func (r *rig) start(node int) codec.Target {
 	r.t.Helper()
-	g, err := r.Start(r.t.Context(), node)
+	g, err := r.Start(r.t.Context(), r.guests[node].name)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -165,7 +167,7 @@ func (r *rig) start(node record.UUID) codec.Target {
 
 func (r *rig) target(node int) codec.Target {
 	r.t.Helper()
-	g, err := r.Target(r.nodes[node])
+	g, err := r.Target(r.guests[node].name)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -265,7 +267,7 @@ func TestStopOfALivingVM(t *testing.T) {
 	if err := r.recorded(a); err != nil {
 		t.Error("after the broker started again:", err)
 	}
-	next := r.start(r.nodes[0]) // under a grant
+	next := r.start(0) // under a grant
 	if next.Launch.Launch == a.Launch.Launch || next.Launch.Incarnation == a.Launch.Incarnation || next.VM != a.VM {
 		t.Error("the next launch is", next, "after", a)
 	}
@@ -296,7 +298,7 @@ func TestNoProofOnceALaterLaunchRan(t *testing.T) {
 	r := newRig(t)
 	a := r.target(0)
 	r.kill(0)
-	r.start(r.nodes[0])
+	r.start(0)
 	if res, err := r.submit(r.request(a, true)); err == nil {
 		t.Error("a launch before the present one:", res)
 	}
@@ -346,7 +348,7 @@ func TestNoProofBesideAnotherProcess(t *testing.T) {
 	if err != nil || !res.Unknown {
 		t.Fatal(res, err)
 	}
-	if _, err := r.Start(t.Context(), r.nodes[0]); err == nil {
+	if _, err := r.Start(t.Context(), r.guests[0].name); err == nil {
 		t.Error("started beside it")
 	}
 }
@@ -390,7 +392,7 @@ func TestStartOfAnotherLaunchIsNotTaken(t *testing.T) {
 	r := newRig(t)
 	r.kill(1)
 	r.file(1, "other", strings.Replace(r.guests[1].arguments(), ",serial=", ",serial=0", 1))
-	if g, err := r.Start(t.Context(), r.nodes[1]); err == nil {
+	if g, err := r.Start(t.Context(), r.guests[1].name); err == nil {
 		t.Error("taken for", g)
 	}
 	if res, err := r.submit(r.request(r.target(1), true)); err == nil && !res.Unknown {
@@ -408,8 +410,7 @@ func TestRealVM(t *testing.T) {
 	if vms == "" {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
-	h, err := New(Config{Dir: t.TempDir(), VMs: vms, Script: "../../../../tools/cloud/vm.sh", Cluster: id(8), Say: t.Logf,
-		Members: []Member{{VM: name, Node: id(1), Roles: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: volume}}}}})
+	h, err := New(Config{Dir: t.TempDir(), VMs: vms, Script: "../../../../tools/cloud/vm.sh", Names: []string{name}, Say: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,11 +420,16 @@ func TestRealVM(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := r.Plan(id(20), id(21), record.Hash{0x99}); err != nil {
+	r.start(0) // before anybody lives there
+	member := Member{Node: id(1), Roles: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: volume}}}
+	if err := errors.Join(r.Enrol(id(8), member), r.Plan(id(20), id(21), record.Hash{0x99})); err != nil {
 		t.Fatal(err)
 	}
 	for _, end := range []string{"button", "cut"} {
-		g := r.start(id(1))
+		if end == "cut" {
+			r.start(0)
+		}
+		g := r.target(0)
 		said, err := exec.CommandContext(t.Context(), h.cfg.Script, "ssh", name, "kenv smbios.system.serial; kenv smbios.system.uuid").CombinedOutput() //nolint:gosec // the VM of who runs the test
 		if err != nil || !strings.HasPrefix(string(said), r.guests[0].serial()+"\n") {
 			t.Fatalf("the guest knows its launch as %q: %v", said, err)

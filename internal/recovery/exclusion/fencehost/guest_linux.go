@@ -25,11 +25,12 @@ import (
 
 // guest is one VM. Its lock is held while it starts, so nobody proves an end meanwhile.
 type guest struct {
-	member   Member
-	dir      string // of vm.sh
-	id, node record.UUID
+	name string // for vm.sh
+	dir  string // of vm.sh
+	id   record.UUID
 
 	mu      sync.Mutex
+	member  Member
 	launch  codec.NodeLaunch
 	pid     int
 	process *os.File      // a pidfd: this very process, never another one with its number
@@ -38,9 +39,14 @@ type guest struct {
 	lost    error         // why the watch failed; set before over is closed
 }
 
-func (g *guest) target() codec.Target { return codec.Target{VM: g.id, Launch: g.launch} }
-func (g *guest) disk() string         { return g.dir + "/root.qcow2" }
-func (g *guest) socket() string       { return g.dir + "/qmp.sock" }
+// target is the last launch. Its node is known from the enrolment on.
+func (g *guest) target() codec.Target {
+	l := g.launch
+	l.Node = g.member.Node
+	return codec.Target{VM: g.id, Launch: l}
+}
+func (g *guest) disk() string   { return g.dir + "/root.qcow2" }
+func (g *guest) socket() string { return g.dir + "/qmp.sock" }
 
 // serial names the launch to its guest. It comes with the machine, as Takeover part 8 ("Whose incarnation the stop names") wants
 // it, and is on no disk: kenv smbios.system.serial on FreeBSD.
@@ -91,11 +97,11 @@ func arguments(pid int) ([]string, error) {
 func (g *guest) watch(clock fencebroker.Clock) error {
 	running, err := g.processes()
 	if err != nil || len(running) != 1 {
-		return errors.Join(fmt.Errorf("fencehost: %s has the processes %v", g.member.VM, running), err)
+		return errors.Join(fmt.Errorf("fencehost: %s has the processes %v", g.name, running), err)
 	}
 	fd, err := unix.PidfdOpen(running[0], unix.PIDFD_NONBLOCK)
 	if err != nil {
-		return fmt.Errorf("fencehost: %s: %w", g.member.VM, err)
+		return fmt.Errorf("fencehost: %s: %w", g.name, err)
 	}
 	process := os.NewFile(uintptr(fd), "pidfd")
 	// The number could be another process by now. If this one carries the launch and lives after the look, it is the one held.
@@ -105,7 +111,7 @@ func (g *guest) watch(clock fencebroker.Clock) error {
 		mine = mine || strings.HasPrefix(a, "type=1,") && strings.HasSuffix(a, ",serial="+g.serial())
 	}
 	if gone, pollErr := exited(fd, 0); err != nil || pollErr != nil || gone || !mine {
-		return errors.Join(fmt.Errorf("fencehost: process %d is not the launch of %s (ended: %v)", running[0], g.member.VM, gone), err, pollErr, process.Close())
+		return errors.Join(fmt.Errorf("fencehost: process %d is not the launch of %s (ended: %v)", running[0], g.name, gone), err, pollErr, process.Close())
 	}
 	g.pid, g.process, g.ended, g.lost = running[0], process, time.Time{}, nil
 	over := make(chan struct{})
@@ -160,16 +166,16 @@ type executor struct{ *Host }
 
 // hold gives the guest of a call, locked, if the call names its last launch.
 func (x executor) hold(c fencebroker.Call) (*guest, error) {
-	g, err := x.guest(func(g *guest) bool { return g.id == c.Target.VM && g.node == c.Target.Node })
+	g, err := x.guest(func(g *guest) bool { return g.id == c.Target.VM })
 	if err != nil {
 		return nil, err
 	}
 	if !g.mu.TryLock() {
 		return nil, errors.New("fencehost: the VM is being started")
 	}
-	if g.launch != c.Launch || g.over == nil {
+	if g.target().Launch != c.Launch || g.over == nil {
 		g.mu.Unlock()
-		return nil, fmt.Errorf("fencehost: launch %v of %s is not the one that is watched", c.Launch.Launch, g.member.VM)
+		return nil, fmt.Errorf("fencehost: launch %v of %s is not the one that is watched", c.Launch.Launch, g.name)
 	}
 	return g, nil
 }
@@ -185,8 +191,8 @@ func (x executor) Stop(ctx context.Context, c fencebroker.Call) error {
 	if g.isOver() {
 		return errors.New("fencehost: the launch has ended already")
 	}
-	x.cfg.Say("fence host: stop %s, attempt %d", g.member.VM, c.Attempt)
-	return powerdown(ctx, g.socket(), min(c.Deadline.Sub(x.cfg.Clock.Now()), fencebroker.RPCBudget))
+	x.cfg.Say("fence host: stop %s, attempt %d", g.name, c.Attempt)
+	return powerdown(ctx, g.socket(), min(c.Deadline.Sub(x.cfg.Clock.Now()), x.cfg.Call))
 }
 
 // Observe says that the launch ended only if this program held its process until its end and no process has the disk.
