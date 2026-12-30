@@ -58,6 +58,9 @@ func (s *replicationServe) openEtcdGate(ctx context.Context, c Config) (_ *etcdG
 	if g.log, err = participant.OpenGateLog(ctx, g.root, cluster); err != nil {
 		return nil, errors.Join(fmt.Errorf("all_origin_etcd_gate: %w", err), g.root.Close())
 	}
+	for _, damage := range g.log.Aside() {
+		s.log.Warn("etcd gate: a record of an earlier launch could not be read and was set aside; it decides nothing, and may be moved out of control_dir", "file", cutError(damage))
+	}
 	g.keeper = etcdgate.New(etcdgate.Config{Node: s.node.EtcdGate(), Reader: g.reader, Recorder: gateRecorder{c, cluster, s.opts.etcdTimeout}, Log: g.log,
 		Pause: s.opts.tick, Changed: func(now etcdgate.Status) { logEtcdGate(s.log, now) }})
 	return g, nil

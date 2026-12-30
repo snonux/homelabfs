@@ -1,9 +1,10 @@
 package participant
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"reflect"
-	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/recovery/fence"
@@ -169,21 +170,79 @@ func TestGateLogIsBounded(t *testing.T) {
 	}
 }
 
+// A file that cannot be read is of an earlier launch when the log opens: it is set aside with its bytes, the rest is read, and
+// the log goes on. The same file behind the opening can be of this launch and refuses the log. So does a directory of another
+// version or cluster at any time.
 func TestGateLogRefusesWhatItCannotRead(t *testing.T) {
-	good, err := EncodeRecord(fence.Record{Kind: fence.Detected, Ordinal: 1, Closure: id(1), Authority: hashOf(t, authority(0x20)), Launch: launch(nodeC, life1)})
-	if err != nil {
-		t.Fatal(err)
+	rec := func(n uint64) []byte {
+		b, err := EncodeRecord(fence.Record{Kind: fence.Detected, Ordinal: n, Closure: id(1), Authority: hashOf(t, authority(0x20)), Launch: launch(nodeC, life1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
-	dir := GateDirectory + "/" + cluster.String() + "/"
-	for name, data := range map[string][]byte{dir + gateName(2): good, dir + gateName(1): good[:len(good)-1], dir + "x": good, GateDirectory + "/" + id(2).String() + "/" + gateName(1): good, "gate-v2/x": good} {
+	good, dir := rec(1), GateDirectory+"/"+cluster.String()+"/"
+	for name, data := range map[string][]byte{GateDirectory + "/" + id(2).String() + "/" + gateName(1): good, "gate-v2/x": good} {
 		disk := newDisk(t, 5, vfs.Lose)
 		plant(t, disk, name, data)
-		_, err := OpenGateLog(t.Context(), disk, cluster)
-		if err == nil {
+		if _, err := OpenGateLog(t.Context(), disk, cluster); err == nil {
 			t.Errorf("%s was taken", name)
 		}
-		if d := new(Damaged); strings.HasPrefix(name, dir) && (!errors.As(err, &d) || d.Path != name) {
-			t.Errorf("%s: %v", name, err)
+	}
+	for name, data := range map[string][]byte{gateName(2): good, gateName(4): good[:len(good)-1], "x": good} {
+		disk := newDisk(t, 5, vfs.Lose)
+		plant(t, disk, dir+gateName(3), rec(3))
+		plant(t, disk, dir+gateAside+name, []byte("of an earlier start"))
+		plant(t, disk, dir+name, data)
+		l := openGateLog(t, disk)
+		d := new(Damaged)
+		if a := l.Aside(); len(a) != 1 || !errors.As(a[0], &d) || d.Path != dir+gateAside+gateAside+name || len(l.Records()) != 1 {
+			t.Fatalf("%s: %v, %d records", name, a, len(l.Records()))
+		}
+		if err := outage(t, gateOver(t, l)); err != nil || len(l.Records()) != 4 {
+			t.Fatalf("%s: %v, %d records", name, err, len(l.Records()))
+		}
+		_ = l.Close()
+		disk.Crash()
+		f, err := disk.Open(t.Context(), d.Path, os.O_RDONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := make([]byte, len(data))
+		if _, err := f.ReadAt(t.Context(), kept, 0); err != nil || !bytes.Equal(kept, data) {
+			t.Errorf("%s: %x, %v", name, kept, err)
+		}
+		_ = f.Close()
+		if l = openGateLog(t, disk); len(l.Aside()) != 0 || len(l.Records()) != 4 {
+			t.Fatalf("%s: again %v, %d records", name, l.Aside(), len(l.Records()))
+		}
+		plant(t, disk, dir+gateName(9), []byte("torn"))
+		if err := l.Reopen(t.Context()); !errors.As(err, &d) || d.Path != dir+gateName(9) {
+			t.Errorf("%s: damage behind the opening: %v", name, err)
+		}
+	}
+}
+
+// A disk that cannot set the file aside refuses the log, and the file stays.
+func TestGateLogCannotSetAside(t *testing.T) {
+	name := GateDirectory + "/" + cluster.String() + "/" + gateName(1)
+	for _, op := range []string{"rename", "syncdir"} {
+		disk := newDisk(t, 6, vfs.Lose)
+		plant(t, disk, name, []byte("torn"))
+		renamed := false
+		disk.set(func(_ int, at, _ string) error {
+			if at == op && (op == "rename" || renamed) {
+				return errCut
+			}
+			renamed = renamed || at == "rename"
+			return nil
+		})
+		if _, err := OpenGateLog(t.Context(), disk, cluster); !errors.Is(err, errCut) {
+			t.Errorf("%s: %v", op, err)
+		}
+		disk.set(nil)
+		if l := openGateLog(t, disk); len(l.Records()) != 0 {
+			t.Errorf("%s: %+v", op, l.Records())
 		}
 	}
 }
