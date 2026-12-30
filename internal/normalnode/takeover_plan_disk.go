@@ -154,7 +154,7 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 		d.streams, d.unknown = c.planStreams(ctx, a)
 		d.readAll(ctx, hash)
 	}
-	d.readAside(ctx, c.journals.backend)
+	d.readAside(ctx, c.journals.backend, a)
 	var err error
 	if d.lost = lost; !lost {
 		d.lost, err = c.lostFrames(ctx) // a round can have noted one meanwhile
@@ -171,20 +171,24 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 
 // readAside looks for what makes the report of this node UNKNOWN for good, though its journals can be read again
 // (nodeReport.aside). A node that a step stopped may have a report, behind which a cut end is no work. Its authority is
-// closed or about to be, and there the report itself says it.
-func (d *planDisk) readAside(ctx context.Context, disk evidenceDisk) {
-	for _, s := range d.streams {
-		if d.stopped || d.aside != "" || s.stream.Origin != d.self || !s.stream.Journal.Valid() {
-			continue
-		}
-		for _, dir := range evidenceOf(s.stream) {
-			switch names, err := namesIn(ctx, disk, dir); {
-			case err != nil:
-				d.unknown = errors.Join(d.unknown, fmt.Errorf("whether an end of journal %s was set aside cannot be read: %w", s.stream.Journal, late(err)))
-			case len(names) > 0:
-				d.aside = s.stream.Journal.String()
+// closed or about to be, and there the report itself says it. The journals are those of the disk: a round leaves out one
+// without a frame, also if its only one was set aside.
+func (d *planDisk) readAside(ctx context.Context, disk segment.Backend, a record.NormalAuthority) {
+	if d.stopped {
+		return
+	}
+	own, err := EarlierStreams(ctx, segment.ReadOnly(disk), a, d.self, record.UUID{})
+	for _, stream := range own {
+		for _, dir := range evidenceOf(stream) {
+			names, unread := namesIn(ctx, disk, dir)
+			if err = errors.Join(err, unread); len(names) > 0 {
+				d.aside = stream.Journal.String()
+				return
 			}
 		}
+	}
+	if err != nil {
+		d.unknown = errors.Join(d.unknown, fmt.Errorf("whether an end of a journal was set aside cannot be read: %w", late(err)))
 	}
 }
 

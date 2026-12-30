@@ -142,7 +142,7 @@ Before T11:
 
 - Nothing keeps a survey smaller than all its frames in memory: a volume with more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
 - Both nodes compare the digest of the survey again before either acts, and get the same `Base`, `Excluded` and equivalents. `SurveyedPair` goes behind the door.
-- A plan does not name yet that B and C need `all_origin_retirement`. `Survey.Sets` has no frames at `S4`. A cut end that A's seal settled still marks a disk.
+- A plan does not name yet that B and C need `all_origin_retirement`. `Survey.Sets` has no frames at `S4`. A cut end that A's seal settled still marks a disk. `D5` counts with the full limits, though frames of A that are under way still come in: a small margin (H3 of the last review).
 
 Before a real use, or without a slice that owns it:
 

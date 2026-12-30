@@ -99,6 +99,8 @@ func (r *nodeReport) read(ctx context.Context) (*reportDisk, error) {
 			out.disk.Statements = append(out.disk.Statements, selection.Statement{Stream: c.Stream, Through: c.Through, Frame: c.Last})
 		}
 	}
+	// A round of a serving node has its own journal last, and a report lists them in order.
+	slices.SortFunc(out.disk.Journals, func(x, y survey.Journal) int { return compareStreams(x.Stream, y.Stream) })
 	return out, r.mark(ctx, d.lost, own, out)
 }
 
