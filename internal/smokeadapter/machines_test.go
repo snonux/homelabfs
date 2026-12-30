@@ -19,8 +19,9 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/labrunner"
-	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
+	"git.buetow.org/homelabfs/internal/labrunner/treedigest"
 )
 
 // The commands of create and L10 run here for real, in one directory that stands for both
@@ -288,6 +289,7 @@ type fakeConfig struct {
 	// Of a node of three.
 	AllOrigin bool   `json:"all_origin"`
 	Authority string `json:"all_origin_authority"`
+	Cluster   string `json:"all_origin_cluster"`
 	LabListen string `json:"all_origin_nfs_lab_listen"`
 	LabLarge  bool   `json:"all_origin_nfs_lab_large"`
 }
@@ -319,6 +321,18 @@ func fakeDaemon(dir string, args []string) {
 		}
 		return
 	}
+	if args[0] == "tree-digest" { // EXPORT VOLUME SLOT
+		tree, err := exportedTree(args[1])
+		fail(err)
+		volume, err := fsapi.ParseUUID(args[2])
+		fail(err)
+		slot, err := strconv.ParseUint(args[3], 10, 64)
+		fail(err)
+		digest, err := treedigest.Digest(volume, slot, tree)
+		fail(err)
+		fmt.Println(digest)
+		return
+	}
 	if args[0] == "-version" {
 		fmt.Println("v1")
 		return
@@ -343,6 +357,7 @@ func fakeDaemon(dir string, args []string) {
 		raw, err := os.ReadFile(args[4])
 		fail(err)
 		fail(os.WriteFile(c.Authority, raw, 0o600))
+		fail(os.WriteFile(filepath.Join(c.Control, "cluster.json"), nil, 0o600))
 	case "replication-serve":
 		c.replicate(dir, ready)
 	case "volume-init":
@@ -351,12 +366,7 @@ func fakeDaemon(dir string, args []string) {
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "volume.json"), nil, 0o600))
 		if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
-			fail(nfsdev.Init(context.Background(), filepath.Join(dir, "mirror"), 0o755))
-			fail(publishMirror(dir, c))
-			v, err := nfsdev.Open(context.Background(), filepath.Join(dir, "mirror"))
-			fail(err)
-			fail(os.WriteFile(filepath.Join(dir, "root"), fmt.Append(nil, fileID(v.Info.Root)), 0o600))
-			fail(v.Close())
+			fail(newMirror(dir, c))
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
@@ -375,7 +385,11 @@ func fakeDaemon(dir string, args []string) {
 	default:
 		_, err := os.Stat(ready)
 		fail(err)
+		_, none := os.Stat(filepath.Join(dir, "is-b"))
 		if args[0] == "status" {
+			if none == nil {
+				fail(io.ErrUnexpectedEOF) // B shows no volume, and the command wants one
+			}
 			start, err := os.ReadFile(filepath.Join(dir, "restarted"))
 			if err != nil {
 				start = []byte("at-start")
@@ -399,6 +413,10 @@ func fakeDaemon(dir string, args []string) {
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
 		facts, _ := os.ReadFile(filepath.Join(dir, "facts")) // what an earlier daemon does not say
+		if none == nil {
+			fmt.Printf("{\"enabled\":false,\"listen\":%q,\"epoch\":0,\"serving\":false,\"domain_closed\":false,\"root_file_id\":0,\"logical_bytes\":%d,\"open_connections\":0%s}\n", c.Listen, c.Bytes, facts)
+			return
+		}
 		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q%s}\n", c.Listen, root, c.Bytes, connections, digest(string(program)), facts)
 	}
 }

@@ -27,7 +27,7 @@ func TestSavedOracleReviewIncompleteJSON(t *testing.T) {
 			if edited == string(data) || !json.Valid([]byte(edited)) {
 				t.Fatal("fixture edit failed")
 			}
-			if err := WriteJSON(smokeOraclePath(p, r.Volume), json.RawMessage(edited)); err != nil {
+			if err := WriteJSON(SmokeOraclePath(p, r.Volume), json.RawMessage(edited)); err != nil {
 				t.Fatal(err)
 			}
 			requireSavedOracleRefusal(t, p, "L08-0")
@@ -68,7 +68,7 @@ func TestSavedOracleReviewSecondVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(smokeOraclePath(p, prior.Volume), append(wrong, '\n'), 0600); err != nil {
+	if err := os.WriteFile(SmokeOraclePath(p, prior.Volume), append(wrong, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
 	requireSavedOracleRefusal(t, p, "L08-1")

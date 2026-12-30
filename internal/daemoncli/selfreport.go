@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -35,12 +34,12 @@ const lookPause = 100
 var daemonStart = time.Now()
 
 type selfReport struct {
-	service *fsservice.Service
-	bootID  string
-	fs      atomic.Pointer[aged[vfs.Space]]
-	disk    atomic.Pointer[aged[diskUse]]
-	cancel  context.CancelFunc
-	done    chan struct{}
+	used   func() (uint64, bool) // from memory; false: not known
+	bootID string
+	fs     atomic.Pointer[aged[vfs.Space]]
+	disk   atomic.Pointer[aged[diskUse]]
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // aged is an answer of the disk and when the question began, so the age is never understated.
@@ -51,17 +50,28 @@ type aged[T any] struct {
 
 type diskUse struct{ data, history uint64 }
 
-// startSelfReport begins to ask the disk of the open volume.
-func startSelfReport(c Config, l *localService) *selfReport {
+type (
+	askSpace func(context.Context) (vfs.Space, error)
+	askUse   func(context.Context) (diskUse, error)
+)
+
+// runSelfReport begins to ask the disk: space for the file system of the journal, and look
+// for what the volume takes there.
+func runSelfReport(used func() (uint64, bool), space askSpace, look askUse) *selfReport {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &selfReport{service: l.service, bootID: bootID(), cancel: cancel, done: make(chan struct{})}
-	go r.askDisk(ctx, l.roots[0].Space, newDiskLook(c, l).take) // the journal's root
+	r := &selfReport{used: used, bootID: bootID(), cancel: cancel, done: make(chan struct{})}
+	go r.askDisk(ctx, space, look)
 	return r
+}
+
+// startSelfReport is runSelfReport for the open volume of one node.
+func startSelfReport(c Config, l *localService) *selfReport {
+	return runSelfReport(l.service.UsedBytes, l.roots[0].Space, newDiskLook(c, l).take) // the journal's root
 }
 
 // askDisk asks until ctx ends, for the space and for the look apart: a look at a large volume
 // takes long. A question that failed leaves the last answer, which ages.
-func (r *selfReport) askDisk(ctx context.Context, space func(context.Context) (vfs.Space, error), look func(context.Context) (diskUse, error)) {
+func (r *selfReport) askDisk(ctx context.Context, space askSpace, look askUse) {
 	defer close(r.done)
 	looked := make(chan struct{})
 	go func() {
@@ -110,7 +120,7 @@ func (r *selfReport) usage() (u admin.Usage) {
 	if r == nil {
 		return u
 	}
-	if used, known := r.service.UsedBytes(); known {
+	if used, known := r.used(); known {
 		u.UsedBytes = &used
 	}
 	if d := r.disk.Load(); d != nil {
@@ -181,6 +191,19 @@ func (d *diskLook) take(ctx context.Context) (use diskUse, err error) {
 	}
 	use.history, err = diskBytes(ctx, d.history, "")
 	return use, err
+}
+
+// labLook is the look at what a node of a lab mount has on its disk: all of it is in the control
+// directory, and the history is the journals in there.
+func labLook(c Config) askUse {
+	history := filepath.Join(c.ControlDir, "normal-journal")
+	return func(ctx context.Context) (use diskUse, err error) {
+		if use.data, err = diskBytes(ctx, c.ControlDir, history); err != nil {
+			return use, err
+		}
+		use.history, err = diskBytes(ctx, history, "")
+		return use, err
+	}
 }
 
 // diskBytes adds up the blocks of everything in dir but except. What goes away meanwhile

@@ -185,7 +185,9 @@ is as before.
 
 - Until the authority is installed the socket names no volume, because `authority-first` takes only a node that has none. So the command `status` fails there as on B. `nfs-status` then has the addresses, the size, and `serving` false; B too says `enabled` true until it knows that it is B.
 - `source_position` is at C the newest slot that A named to it. At A the sequence is always 0; it does not mean an empty volume.
-- Used bytes and the facts of the host (`daemon_facts`) are not there.
+- `nfs-status` also has [the members on use and host](../spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host): `host` and the disk space on all three nodes, from the start on. `used_bytes` is
+  only at A, once its export has started: the size of the files in A's committed view, with their catalog and receipts, which is what A compares with `logical_bytes` before it
+  answers `NFS3ERR_NOSPC`. B and C do not know it and leave it out. The metrics of these daemons do not have these members.
 
 ## What a client sees of the other one
 

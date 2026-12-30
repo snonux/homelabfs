@@ -24,7 +24,7 @@ type adapter struct {
 	health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 }
 
-// Serve answers the one request on in with one receipt on out. Built are preflight and L01,
+// Serve answers the one request on in with one receipt on out. Built are preflight, L01 and collect,
 // which only read, create, the steps in which the probe writes and those that ask the replicas, if the plan switches them on,
 // L10 after a clean run and, if the plan switches it on, after a failed one; every other valid request gets a terminal failure and nothing
 // is sent. An invalid request, and a remote command whose end is unknown, get
@@ -45,7 +45,7 @@ func Serve(in io.Reader, out io.Writer) error {
 }
 
 func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrunner.SmokeReceipt, error) {
-	f := findings{needed: map[string][]string{}, observed: map[string]map[string]any{}, missing: map[string][]string{}}
+	f := newFindings()
 	receipt := labrunner.RefusedSmokeReceipt(req, "")
 	if a.health == nil && req.Plan.Live.DaemonFacts {
 		a.health = a.hostUnchanged
@@ -58,6 +58,8 @@ func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrun
 		perform = a.create
 	case "L01":
 		perform = a.inventory
+	case "collect":
+		perform = a.collect
 	case "L10":
 		if req.PreserveFailedData {
 			if !req.Plan.Live.FailedRun {

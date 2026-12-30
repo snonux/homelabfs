@@ -136,6 +136,9 @@ question scans the volume or waits for the worker or a disk.
   health or the rest of the host's memory. Compare two answers: the same `boot_id`
   and a grown uptime are the same run of host and daemon.
 - They are there under `nfs-serve`, and with `metrics` on; else nothing looks at the disk.
+- `replication-serve` has them in `nfs-status` with [a lab mount and `all_origin_admin`](../design/Lab-mount.md#what-a-node-says-of-its-export). There
+  `history_disk_bytes` is `normal-journal` in the control directory and `disk_bytes` the rest of that directory. `used_bytes` is only at node A, with
+  catalog and receipts, so it is no number of `df`. The reserve and the old workspaces are not there.
 
 ## Alert rules
 

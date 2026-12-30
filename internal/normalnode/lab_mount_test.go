@@ -325,3 +325,16 @@ func TestLabMountChangeInDoubt(t *testing.T) {
 		t.Fatalf("%v, failed %v", r.Code, w.mount.Failed())
 	}
 }
+
+// A call holds the relay for as long as C takes. A knows its used bytes all the same.
+func TestLabRelaySaysUsedBytesDuringACall(t *testing.T) {
+	w := newLabMount(t, 1)
+	w.relay.mu.Lock()
+	defer w.relay.mu.Unlock()
+	if n, known := w.relay.UsedBytes(); !known || n == 0 {
+		t.Errorf("%d, %v", n, known)
+	}
+	if n, known := (&LabRelay{}).UsedBytes(); known {
+		t.Errorf("a relay without a view says %d", n)
+	}
+}

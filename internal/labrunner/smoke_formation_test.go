@@ -42,13 +42,18 @@ func TestSmokeFormationKey(t *testing.T) {
 	if err := p.Validate(); err != nil || mustHash(p) == before {
 		t.Fatalf("another port: %v", err)
 	}
+	p, before = formedPlan(t), mustHash(formedPlan(t))
+	p.Live.DaemonFacts, p.Live.MinFreeBytes = true, 1<<30
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("daemon facts: %v", err)
+	}
 	for name, tc := range map[string]struct {
 		set  func(*Plan, *SmokeVolume)
 		want string
 	}{
 		"nothing ends its daemons": {func(p *Plan, _ *SmokeVolume) { p.Live.FailedRun = false }, "live.failed_run"},
 		"no way to the nodes":      {func(p *Plan, v *SmokeVolume) { p.Live.ReplicaInspect, v.ReplicaSSH = false, nil }, "live.replica_inspect"},
-		"daemon facts":             {func(p *Plan, _ *SmokeVolume) { p.Live.DaemonFacts = true }, "excludes live.daemon_facts"},
+		"facts, not preserved":     {func(p *Plan, _ *SmokeVolume) { p.Live.DaemonFacts, p.Live.FailedRun = true, false }, "live.failed_run"},
 		"two nodes": {func(_ *Plan, v *SmokeVolume) {
 			v.Replicas, v.ReplicaSSH, v.Formation.Addresses = v.Replicas[:2], v.ReplicaSSH[:2], v.Formation.Addresses[:2]
 		}, "three replicas"},

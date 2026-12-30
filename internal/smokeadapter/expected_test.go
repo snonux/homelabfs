@@ -19,9 +19,13 @@ import (
 // exported lists what is in the export of the test, with the root of a replicated volume.
 func (m *machines) exported(t *testing.T) []treedigest.Object {
 	t.Helper()
-	top := m.path("export")
-	var tree []treedigest.Object
-	must(t, filepath.WalkDir(top, func(at string, _ fs.DirEntry, err error) error {
+	tree, err := exportedTree(m.path("export"))
+	must(t, err)
+	return tree
+}
+
+func exportedTree(top string) (tree []treedigest.Object, err error) {
+	return tree, filepath.WalkDir(top, func(at string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -43,8 +47,7 @@ func (m *machines) exported(t *testing.T) []treedigest.Object {
 		}
 		tree = append(tree, o)
 		return nil
-	}))
-	return tree
+	})
 }
 
 // written is a lab after L02 to L06, each passed with the real probe's code and with a login

@@ -149,7 +149,7 @@ func RunSmokeStep(ctx context.Context, p Plan, id string, adapter SmokeAdapter) 
 		return receipt, &Error{Category: "assertion", Err: err}
 	}
 	if req.Operation == "L07" {
-		if err := WriteJSON(smokeOraclePath(p, req.Volume), receipt); err != nil {
+		if err := WriteJSON(SmokeOraclePath(p, req.Volume), receipt); err != nil {
 			return receipt, fmt.Errorf("persist external checkpoint oracle: %w", err)
 		}
 	}
@@ -176,7 +176,7 @@ func smokeRequest(p Plan, id string) (SmokeRequest, error) {
 	req := SmokeRequest{Protocol: smokeProtocol, PlanHash: h, Plan: p, Step: step, Operation: parts[1], Volume: parts[2]}
 	if req.Operation == "L08" {
 		var oracle SmokeReceipt
-		if err := readSavedOracle(smokeOraclePath(p, req.Volume), &oracle); err != nil {
+		if err := readSavedOracle(SmokeOraclePath(p, req.Volume), &oracle); err != nil {
 			return SmokeRequest{}, fmt.Errorf("read external checkpoint oracle: %w", err)
 		}
 		if err := validateSavedOracle(req, oracle); err != nil {
@@ -464,7 +464,8 @@ func validateSmokeCleanup(req SmokeRequest, r SmokeReceipt, v SmokeVolume) error
 	return nil
 }
 
-func smokeOraclePath(p Plan, volume string) string {
+// SmokeOraclePath is where the controller keeps the receipt of L07 of a volume.
+func SmokeOraclePath(p Plan, volume string) string {
 	return filepath.Join(p.StateDir, "smoke-oracle-"+volume+".json")
 }
 
