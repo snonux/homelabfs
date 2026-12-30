@@ -276,11 +276,12 @@ func (s *Store) sum(ctx context.Context, name string) (sum record.Hash, size int
 
 // pieces hands the bytes of the private file name to do, part by part.
 func (s *Store) pieces(ctx context.Context, name string, do func(p []byte, at int64) error) (retErr error) {
-	f, size, err := s.openPrivate(ctx, name)
+	f, info, err := s.openPrivate(ctx, name)
 	if err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	size := info.Size
 	if size > MaxArtifact {
 		return fmt.Errorf("%w: %s has %d bytes", ErrCorrupt, name, size)
 	}

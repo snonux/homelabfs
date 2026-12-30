@@ -150,11 +150,12 @@ func (s *Store) sweep(ctx context.Context) {
 
 // read returns the whole private file name, whose size lies in [lo, hi].
 func (s *Store) read(ctx context.Context, name string, lo, hi int64) (_ []byte, retErr error) {
-	f, size, err := s.openPrivate(ctx, name)
+	f, info, err := s.openPrivate(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	size := info.Size
 	if size < lo || size > hi {
 		return nil, fmt.Errorf("%w: %s has a wrong size", ErrCorrupt, name)
 	}
@@ -166,12 +167,12 @@ func (s *Store) read(ctx context.Context, name string, lo, hi int64) (_ []byte, 
 	return data, nil
 }
 
-// openPrivate opens the file name to read and returns its size. One that is not the
+// openPrivate opens the file name to read and returns what it is. One that is not the
 // store's kind of file is refused.
-func (s *Store) openPrivate(ctx context.Context, name string) (_ vfs.File, size int64, retErr error) {
+func (s *Store) openPrivate(ctx context.Context, name string) (_ vfs.File, _ vfs.Info, retErr error) {
 	f, err := s.b.Open(ctx, s.dir+"/"+name, os.O_RDONLY, 0)
 	if err != nil {
-		return nil, 0, err
+		return nil, vfs.Info{}, err
 	}
 	defer func() {
 		if retErr != nil {
@@ -180,19 +181,19 @@ func (s *Store) openPrivate(ctx context.Context, name string) (_ vfs.File, size 
 	}()
 	st, ok := f.(vfs.Statter)
 	if !ok {
-		return nil, 0, errors.New("closure store: the backend has no descriptor metadata")
+		return nil, vfs.Info{}, errors.New("closure store: the backend has no descriptor metadata")
 	}
 	info, err := st.Stat(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, vfs.Info{}, err
 	}
 	if info.Links != 1 { // none: another file has the name now; two: linkAside is at work
-		return nil, 0, fmt.Errorf("%w: %s has %d names: %w", ErrCorrupt, name, info.Links, errMeanwhile)
+		return nil, vfs.Info{}, fmt.Errorf("%w: %s has %d names: %w", ErrCorrupt, name, info.Links, errMeanwhile)
 	}
 	if !private(info) {
-		return nil, 0, fmt.Errorf("%w: %s has a wrong mode", ErrCorrupt, name)
+		return nil, vfs.Info{}, fmt.Errorf("%w: %s has a wrong mode", ErrCorrupt, name)
 	}
-	return f, info.Size, nil
+	return f, info, nil
 }
 
 func private(i vfs.Info) bool { return i.Mode == 0o600 && i.Links == 1 }
