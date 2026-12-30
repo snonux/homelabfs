@@ -133,9 +133,10 @@ func TestLabRestartGoesOnFromAnOpenWrite(t *testing.T) {
 		x.backServes(i+1, file, want)
 	}
 	x.turns(file, 6, 40)
-	if s := x.checkpoints(0); s.Err != nil || s.Kept != nil || s.ProvenCut < 200 {
-		t.Errorf("%+v", s)
-	}
+	x.await("a checkpoint of the last turns", func() bool { // ProvenCut is 0 between a checkpoint and its proof
+		s := x.checkpoints(0)
+		return s.Err == nil && s.Kept == nil && s.ProvenCut >= 200
+	})
 }
 
 // C's disk was set back to an earlier state of itself. Each frame there is whole, and node A

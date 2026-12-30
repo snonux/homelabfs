@@ -100,7 +100,7 @@ func (w *retireMount) returns(edit func(*record.ReportFloor)) *openSeal {
 		edit(&other)
 		scan.Floor = &other
 	}
-	o := &openSeal{c: w.labMountWorld.clientWorld, a: w.closureOfA(), s: clientSubmissionOf(t, w.labMountWorld.clientWorld, scan)}
+	o := &openSeal{c: w.clientWorld, a: w.closureOfA(), s: clientSubmissionOf(t, w.clientWorld, scan)}
 	o.x = serialExclusion{authority: w.authority, old: n.launch, successor: o.s.Successor, attempt: o.s.Attempt, exclusion: o.s.Exclusion, continuous: true}
 	o.ticket = &RestartSeal{sessions: sessions, prior: w.nodes[roleA].r.exclusion(next.Node), report: o.s.Reports[0].Ref, attestation: o.s.Attestation, exclusion: &o.x, proposal: o.s.Reports[0].Raw}
 	o.tail = recovery.LastFrames(scan.Frames)
