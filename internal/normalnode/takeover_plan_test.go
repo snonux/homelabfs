@@ -360,7 +360,7 @@ func TestPlanNextEpoch(t *testing.T) {
 func TestPlanWithoutAnAuthority(t *testing.T) {
 	f := planFacts{self: planLaunchOf(2, 12), held: &admin.NotInstalled{Reason: HeldNoAuthority, Needs: "x"}}
 	p := f.plan(time.Unix(0, 0))
-	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
+	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled, BlockRetirement}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
 		t.Fatalf("%+v", p)
 	}
 }

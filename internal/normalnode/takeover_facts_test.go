@@ -285,7 +285,7 @@ func TestOwnFactsAtADiskThatHangs(t *testing.T) {
 	ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer end()
 	f, err := n.ownFacts(ctx)
-	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs}) || f.Room || len(f.Members) != 0 {
+	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs, BlockRetirement}) || f.Room || len(f.Members) != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := n.ownFacts(t.Context()); !errors.Is(err, ErrPlanHangs) || !errors.Is(err, takeover.ErrLookRuns) {

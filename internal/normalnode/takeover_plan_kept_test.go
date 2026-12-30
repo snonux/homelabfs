@@ -24,7 +24,7 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// keptWorld has three journals that somebody writes, trims, cuts and replaces, and the looks at them.
+// keptWorld has four journals that somebody writes, trims, cuts and replaces, and the looks at them.
 type keptWorld struct {
 	t       *testing.T
 	r       *rand.Rand
@@ -54,8 +54,8 @@ func newKeptWorld(t *testing.T, seed uint64) *keptWorld {
 	w := &keptWorld{t: t, r: rand.New(rand.NewPCG(seed, 5)), disk: &reviewT3Disk{Backend: sim}, auth: f.authority, hash: f.hash, install: 1, now: time.Unix(1000, 0),
 		frames: map[record.OriginStream][][]byte{}, first: map[record.OriginStream]uint64{}}
 	w.kept.now, w.kept.span = func() time.Time { return w.now }, 3
-	// Two journals of A, as only those have transactions, and one of this node.
-	w.streams = []record.OriginStream{planStreamOf(f.authority, 1, 40), planStreamOf(f.authority, 2, 41), planStreamOf(f.authority, 1, 42)}
+	// Two journals of A, as only those have transactions, and two of this node.
+	w.streams = []record.OriginStream{planStreamOf(f.authority, 1, 40), planStreamOf(f.authority, 2, 41), planStreamOf(f.authority, 1, 42), planStreamOf(f.authority, 2, 44)}
 	w.opens()
 	return w
 }
@@ -88,7 +88,7 @@ func (w *keptWorld) opens() {
 
 // payload is a random one: of a slot of this or of another authority, of a transaction, of a word about a copy, or of nothing.
 func (w *keptWorld) payload(s record.OriginStream, n uint64, by record.Launch) any {
-	of := w.streams[w.r.IntN(3)]
+	of := w.streams[w.r.IntN(4)]
 	slot := record.OrderedSlot{Authority: w.hash, Sequencer: w.auth.Sequencer, Serial: 1 + w.r.Uint64N(50)}
 	if w.r.IntN(4) == 0 {
 		slot.Authority = record.Hash{9}
@@ -112,11 +112,12 @@ func (w *keptWorld) payload(s record.OriginStream, n uint64, by record.Launch) a
 		before := slot
 		slot.Serial++
 		return record.SlotSelection{Grant: grant, Slot: slot, Predecessor: &record.SelectedRef{Slot: before, Certificate: certificate}, Outcome: 2, Choice: ref(record.NormalChoiceKind), Acceptance: ref(record.NormalAcceptanceKind), Volumes: []record.UUID{s.Volume}}
-	case 3:
-		if s != w.streams[1] || of == s {
+	case 3, 6, 7:
+		if s.Origin != planID(2) || of.Origin == s.Origin {
 			break
 		}
 		last := ref(record.NormalSeal)
+		last.Sequence = 1 + last.Sequence%2 // so that several confirm the same one
 		return record.NormalFrontier{Stream: of, Received: last.Sequence, Durable: last.Sequence, Sources: []record.SourceCoverage{{Stream: of, Holder: by, Through: last.Sequence, Last: last}}}
 	case 4:
 		if by != w.auth.Sequencer {
@@ -144,11 +145,11 @@ func (w *keptWorld) payload(s record.OriginStream, n uint64, by record.Launch) a
 
 func (w *keptWorld) appends() {
 	w.t.Helper()
-	s := w.streams[w.r.IntN(3)]
+	s := w.streams[w.r.IntN(4)]
 	for range 1 + w.r.IntN(6) {
 		n := uint64(len(w.frames[s])) + 1
 		by := record.Launch{Node: s.Origin, Incarnation: planID(byte(80 + w.r.IntN(3)))}
-		if s != w.streams[1] {
+		if s.Origin != planID(2) {
 			by = w.auth.Sequencer
 		}
 		payload := w.payload(s, n, by)
@@ -170,13 +171,13 @@ func (w *keptWorld) unlink(s record.OriginStream, name string) {
 // trims releases one instance or more, as retention.Trim leaves it.
 func (w *keptWorld) trims() {
 	w.t.Helper()
-	s := w.streams[w.r.IntN(3)]
+	s := w.streams[w.r.IntN(4)]
 	sealed := slices.DeleteFunc(w.srcs[s].Instances(), func(i segment.OriginInstance) bool { return !i.Sealed })
 	if len(sealed) == 0 {
 		return
 	}
 	last := sealed[w.r.IntN(len(sealed))]
-	other := w.streams[(slices.Index(w.streams, s)+1)%3]
+	other := w.streams[(slices.Index(w.streams, s)+1)%4]
 	anchor, err := segment.EncodeOriginAnchor(segment.OriginAnchor{Index: uint64(last.Index) + 1, First: last.Last + 1, PreviousSeal: w.sealHash(s, last.Index), LastHash: sha256.Sum256(w.frames[s][last.Last-1]), Basis: segment.AnchorRelease,
 		Ref: record.NormalRef{Stream: other, Sequence: 1, Creator: record.Launch{Node: other.Origin, Incarnation: planID(80)}, Kind: record.NormalSourceReleaseKind, SHA256: record.Hash{1}}, Checkpoint: record.Hash{2}})
 	w.must(err)
@@ -207,7 +208,7 @@ func (w *keptWorld) sealHash(s record.OriginStream, index int) record.Hash {
 // cuts takes the last frame of an open instance, and the journals are opened again.
 func (w *keptWorld) cuts() {
 	w.t.Helper()
-	s := w.streams[w.r.IntN(3)]
+	s := w.streams[w.r.IntN(4)]
 	i := w.srcs[s].Instances()
 	if len(i) == 0 || i[len(i)-1].Sealed {
 		return
@@ -221,7 +222,7 @@ func (w *keptWorld) cuts() {
 // replaces puts another journal under the same name, with frames of its own.
 func (w *keptWorld) replaces() {
 	w.t.Helper()
-	s := w.streams[w.r.IntN(3)]
+	s := w.streams[w.r.IntN(4)]
 	dir, err := w.disk.OpenDir(w.t.Context(), segment.OriginDirectory(s))
 	w.must(err)
 	var names []string
@@ -453,6 +454,12 @@ func TestAKeptFrameThatRots(t *testing.T) {
 			t.Fatalf("%v", d.doubt())
 		}
 	}
+	// Nor if what is below it was read while it was not.
+	low := &w.kept.of(&planStream{stream: w.streams[1], src: w.srcs[w.streams[1]].OriginSource, own: true}).spans
+	*low = append(*low, keptFacts{first: 1, last: 2, read: w.now, frameFacts: frameFacts{work: 1 << 40}})
+	if d := w.looks(&w.kept, 0); d.all() || d.streams[1].facts.work != fresh.streams[1].facts.work {
+		t.Fatalf("%d of work", d.streams[1].facts.work)
+	}
 }
 
 // The facts of a span that names very much are not kept, and none is lost by it.
@@ -469,6 +476,29 @@ func TestKeptFactsStaySmall(t *testing.T) {
 	k.tell(&s)
 	if k.settle(); s.work != 3000 || s.unread != 0 || len(s.facts.launches) != 900 || len(k.spans) != 2 || k.spans[0].last != 2048 {
 		t.Fatalf("%d of work, %d spans", s.work, len(k.spans))
+	}
+}
+
+// Spans that come together are as old as the oldest of them, and a source that ends before what is kept has none of it.
+func TestKeptSpansThatJoin(t *testing.T) {
+	at := time.Unix(1000, 0)
+	for _, order := range [][2]uint64{{9, 8}, {8, 9}} {
+		k := keptStream{span: keptSpan}
+		k.add(order[0], frameFacts{}, at)
+		k.add(order[1], frameFacts{}, at.Add(keptFor/2))
+		if k.settle(); len(k.spans) != 1 || k.spans[0].first != 8 || k.spans[0].last != 9 {
+			t.Fatalf("%+v", k.spans)
+		}
+		if k.within(1, 10); len(k.spans) != 1 {
+			t.Fatal("dropped too soon")
+		}
+		short := keptStream{spans: slices.Clone(k.spans)}
+		if short.within(1, 9); len(short.spans) != 0 {
+			t.Fatal("the source ends at 8")
+		}
+		if k.forgetOld(at.Add(keptFor)); len(k.spans) != 0 {
+			t.Fatal("one of its frames is an hour old")
+		}
 	}
 }
 
@@ -535,7 +565,10 @@ func TestPlanAndFactsGoOnFromEachOther(t *testing.T) {
 	u := newUnopened(t)
 	opened := 0
 	u.disk.look = func(string) error { opened++; return nil }
-	u.facts(u.n)
+	told := u.facts(u.n).Message(planID(1))
+	if !slices.ContainsFunc(told.Blocks, func(b record.FactsBlock) bool { return b.Name == "MISSING(all_origin_retirement)" }) {
+		t.Fatalf("the other node does not hear that a successor could not be built here: %+v", told.Blocks)
+	}
 	first := opened
 	opened = 0
 	if p, err := u.n.TakeoverPlan(t.Context(), admin.TakeoverPlanRequest{}, PlanOptions{}); err != nil || !p.Found.Slots.All {
