@@ -102,21 +102,27 @@ func (l *wholeLab) again(guest byte) {
 	l.t.Helper()
 	l.stopOne(0)
 	if guest > 0 {
-		got, err := l.p.ctl.GetGrant(l.t.Context(), uuidN(7))
-		if err != nil {
-			l.t.Fatal(err)
-		}
-		h := got.Grant.History
-		members := []record.UUID{l.node(0), l.node(1), l.node(2)}
-		slices.SortFunc(members, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
-		l.mu.Lock()
-		l.rig.Fence(l.node(0), record.Authority{Volume: uuidN(7), Generation: h.Generation, Configuration: h.Configuration, Epoch: h.Epoch, Owner: l.node(1), Partner: l.node(2),
-			Members: members, CoordinatorTerm: h.CoordinatorTerm, OwnerIncarnation: uuidN(91), PartnerIncarnation: uuidN(92)})
-		l.rig.Boot(l.node(0), guest, true)
-		l.mu.Unlock()
-		l.boots(0, l.configs[0].AllOriginTakeoverGuestLaunch)
+		l.recorded(0, guest, l.node(1), l.node(2))
 	}
 	l.p.startsOnCopy(0)
+}
+
+// recorded is the broker that stops the guest of node m and records it, and the host that starts it again as guest.
+func (l *wholeLab) recorded(m int, guest byte, owner, partner record.UUID) {
+	l.t.Helper()
+	got, err := l.p.ctl.GetGrant(l.t.Context(), uuidN(7))
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	h := got.Grant.History
+	members := []record.UUID{l.node(0), l.node(1), l.node(2)}
+	slices.SortFunc(members, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	l.mu.Lock()
+	l.rig.Fence(l.node(m), record.Authority{Volume: uuidN(7), Generation: h.Generation, Configuration: h.Configuration, Epoch: h.Epoch, Owner: owner, Partner: partner,
+		Members: members, CoordinatorTerm: h.CoordinatorTerm, OwnerIncarnation: uuidN(91), PartnerIncarnation: uuidN(92)})
+	l.rig.Boot(l.node(m), guest, true)
+	l.mu.Unlock()
+	l.boots(m, l.configs[m].AllOriginTakeoverGuestLaunch)
 }
 
 // approvesEach writes each approval that the controller asks for, until it is past C3.
@@ -161,4 +167,38 @@ func (l *wholeLab) approvesEach(attempt string) {
 		}
 	}
 	l.t.Fatalf("%+v", l.controller(l.at))
+}
+
+// C dies as its takeover waits for a person, and starts again in a new guest. The new command there ends the takeover, and the pair serves: B
+// had a session with the launch of C before, and has to take the one that the successor names.
+func TestTheControllerStartsAgainInATakeover(t *testing.T) {
+	l := newWholeLab(t)
+	l.stopOne(0)
+	first := l.begins(2)
+	l.waitsForAPerson()
+	l.stopOne(2)
+	l.recorded(2, 10, l.node(0), l.node(1))
+	l.startOne(2, l.opts())
+	var attempt string
+	l.p.await("a command that is taken", func() bool { // behind a start C knows its journals only a moment later
+		r, _, err := l.give(2, "takeover-start", append(l.named(), "--stops-recorded", "--supersede", first)...)
+		attempt = r.Attempt
+		return err == nil && attempt != ""
+	})
+	l.approvesEach(attempt)
+	if c := l.isOver(); c.State != "FINISHED" {
+		t.Fatalf("%+v", c)
+	}
+	l.p.await("the pair READY", func() bool {
+		return l.serves[1].node.Replication().Ready() == nil && l.serves[2].node.Replication().Ready() == nil
+	})
+	l.p.await("a write at C", func() bool {
+		_, err := l.p.call(2, clientRoot, createCommand(l.p.root(2), "of the second authority"))
+		return err == nil || errors.Is(err, fsapi.Exists)
+	})
+	for _, name := range []string{"of1", "of2"} {
+		if _, err := l.p.call(2, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: l.p.root(2), Name: name, Unreferenced: true}); err != nil {
+			t.Errorf("%s at C: %v", name, err)
+		}
+	}
 }

@@ -73,7 +73,6 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 	t.Helper()
 	l := &wholeLab{commandLab: newCommandLab(t), at: 2}
 	l.lost = l.node(0)
-	l.settings = record.SettingsManifest(false)
 	l.retirement(true)
 	l.gated()
 	l.rig = exclusiontest.New(t, uuidN(1), l.node(0), l.node(1), l.node(2))
@@ -84,6 +83,7 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 			l.set(m, func(c *Config) { set(m, c) })
 		}
 	}
+	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
 	l.p.revision = livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
 	opts := l.opts()
