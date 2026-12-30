@@ -338,7 +338,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Started. Steps 1 to 3 and 7 of S01 pass in VMs with a real Linux client and real ZFS ([result](docs/lab/results/20261229-snapshot-s01-vm/README.md)), but for the end of a set after a crash of A.
-- Next: Waits. Step 4 of S01 and the set after a crash need `9d5` (and the latter `ad5`); step 5 and S02 need `ad5` and `9d5`.
+- Next: Waits. The end of a set after a crash of A needs a takeover beside the barrier, which the plan refuses today (`SNAPSHOT_HOLDER`). Step 4 of S01 needs a way back for a C with an older disk (`hb5`, `8r3`; the snapshot keys go with neither its restart nor `replica-resync`). Step 5 and S02 need the rollback steps `L1` to `L7` in the daemon and a restore of a set (`or3`).
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
