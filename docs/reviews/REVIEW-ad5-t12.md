@@ -239,3 +239,52 @@ By reading, against the author's tests, which I read and did not repeat.
 ## Not checked in the third part
 
 A real host, guest or broker; a real power cut; FreeBSD but for `go vet`, and there not the size of the memory; the soft limit under a report of full size; a second takeover. I did not repeat the author's tests or the three-daemon proofs. My test for H2 did not run with `-race`; the other three are red with it too. G1 to G5 and the daemon of A behind `I4` are cured elsewhere and were not looked at.
+
+# The cures of the second and third part
+
+2026-12-30, of `a18fc000b` to `bb36cdef0`: G1 to G5, `JOINS_CLOSED`, H1 to H4. My tests are `review_ad5_t12d*_test.go` in `internal/normalnode` and `internal/daemoncli`.
+
+**Verdict: PASS with conditions.** G1, G2, G4, G5, H1, H2 and H3 are cured. G3 is cured but for one way (J1). H4 is only text, as it says. No cure opened a way to lose an answered write, to two authorities, or to a right that `C3` does not see. A daemon without the keys does nothing else than before.
+
+| # | Finding | Severity | Due |
+| --- | --- | --- | --- |
+| J1 | A stop that was asked for by an attempt that was replaced still lies there, and who carries it stops the guest of A | medium | before the merge, as its test is red; else before the keys are used |
+| J2 | The look of H1 refuses for good a takeover that `C3` could finish, if only the broker knows of the stop | low now, **high** with a command that stops and records a guest | text now, cure before that command |
+
+**After the look:** J1 is cured as proposed (a start that gives another attempt, and the end of the daemon, clear the directory; its test is green). The sentence for J2 is in part 19.
+
+## J1: the stop of the attempt before
+
+`TestReviewT12dAStopOfAnAttemptThatWasReplaced`, **red**: the guest of A was stopped once, for an attempt that was over, while the next one waited for an approval of its own. Part 11 says that the end of an attempt removes all that lies there. `tell` and `takeover-end` do that. But `takeover-start --supersede` in the same daemon ends the old attempt in `closeOld`, which tells nobody. The next attempt clears the directory only with its first question, and that waits for a person first. So the request can lie for hours.
+
+It needs the command to come between two tries: a call that is cut off takes its ask away. That is up to 30 s of each 3.5 minutes. The same holds for an orderly end of the daemon, until it starts again. A stop needs an approval, and the volume is closed by then, so no data is in danger. But a person approved it for something else, and to give a new command is what the texts advise when a stop does not come through.
+
+**Cure:** behind a `turn.Start` that gives another attempt than the one before, call `asksNoMore` as `takeover-end` does; and once more in `takeoverControl.stop`, behind the end of the runner. An attempt that goes on at `I5` keeps its question.
+
+## J2: what only the broker knows
+
+`closable` counts each launch before the one that a guest is in as open, and asks no broker. If the broker did record that stop, `C3` gets it by its first question and comes to its end: I ran both on one bench, the look said `no-recorded-stop`, and `C3` finished. Before the cure of H1 such a takeover went through.
+
+Today only an attempt can order a stop, that is behind `D2`, and there the refusal does not count. So nobody meets it now. But part 11 tells a person to have an old B or C stopped by the broker **before** its guest starts again, "else each takeover waits for it". Whoever does so, once there is a command for it (finding 3 of T10), is refused by `CANNOT_FENCE` for good.
+
+**Now:** say that in part 19, beside `no-recorded-stop`. **With that command:** the look takes a recorded stop that a person hands in, or the command asks the broker's question before `D2`; it stops nothing.
+
+For the same day: with two open launches of one guest `prove` asks about the first one anew before `alone` gets its answer about the second one, and each question removes the other. A carrier that needs longer than the pause between two questions never brings the second answer. By reading. The proof of either has to be asked for until it is there.
+
+## What I attacked in the cures and what held
+
+- **An ask that lies for hours:** its answer counts by the digest of the very file, for the same bytes only. Another attempt, promise, floor or launch makes other bytes. An old "not stopped" can only lead to a stop that a person approved. Whether the guard stands is never taken from an old answer.
+- **A restart** clears the directory before anything is asked, and no question of before is asked again, as what is open is in memory alone. An answer to an ask that was removed is read by nobody.
+- **The nonce behind `ErrNotSent`:** only if no call of this launch ever gave these bytes a name. A failed rename or sync counts as sent, and a failed look for the old ask too.
+- **`JOINS_CLOSED` at the moment of `C1`:** launches of A joined without a pause while C promised, and whoever read right behind the promise had every record that was ever kept (`TestReviewT12dJoinsAtTheMomentOfThePromise`, also with `-race`). The promise is looked at under the lock of the readers.
+- **A promise that is only on the disk:** a C that was started again refuses A before it tried any install (`TestReviewT12dARestartedNodeKeepsJoinsClosed`). A second attempt names the same predecessor, so its promise closes the same authority. Behind a successor the kept activation does it.
+- **A launch of A with a right that `C3` does not read:** none. A right needs a record at B or C, and both refuse from `C1` on. The one exception is a launch that a node told of before. A look can have told it to a command that was refused, so the attempt need not know it. It ran in a guest that `C3` stops, or its record is seen at the looks before `I4` and at `I5`. It is a wait, and no right counts there: both have promised, and the etcd gate is shut.
+- **New launches of B and C behind `C3`:** they get a record, and no right: the own promise on the disk holds the node. The attempt ends by the other launch, and behind `I4` the activation names the launch before. Behind the kept activation they do not join any more either.
+- **`CANNOT_FENCE` and `discovery` until `D2`:** a log that cannot be read counts as "not reserved", an etcd that does not answer is a block, so neither passes unseen. Behind `D2` a refusal never holds: the own reservation or that of the attempt before lifts it. What comes between the last look of `D1` and `D2` is not seen; no look can close that. A launch that was told once and died without a record is kept by this controller until its daemon ends. That was so before; now it is refused with the volume open. The controller of the other node can still go on, if it never heard of it.
+- **The time of the look:** a look that still runs is an error of its own, never an older answer, so `C4` does not read what was true before `C1`.
+- **The first write:** it is dropped only if a slot of the authority is known here, and that is just what reads need, or if the authority is over. A client whose write ended in doubt leaves no slot, and then it is made. So reads do not stay `UNAVAILABLE` by that. `Dispatch` and `DispatchNumbered` queue the same job as before.
+- **`CANNOT_SERVE`** is in the facts of each launch and is left out by a controller that ends at `C4`. **`V1`** asks C again behind each answer of B. **The mark at the door** is taken back by its own hash only.
+
+## Not checked in the cures
+
+A disk that hangs under the broker's directory: `Clear` waits for it, and so does the end of an attempt. A real carrier, broker, host or guest; FreeBSD but for `go vet`. I ran my own tests, and the red ones of the parts before: all of those are green. I did not repeat the whole takeover of the author.

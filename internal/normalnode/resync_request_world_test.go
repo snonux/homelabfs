@@ -224,6 +224,12 @@ func framesFrom(t *testing.T, src CheckpointSource) (out [][]byte) {
 	return out
 }
 
+// retired says that node m's last run took the old stages away. A run that goes on writes that.
+func (w *resyncWorld) retired(m int) bool {
+	r := w.svc[m].current()
+	return r != nil && r.resync != nil && r.resync.over() && w.svc[m].follow.retired
+}
+
 // until is catchUpWorld.until, and tells what the services reported if it takes too long.
 func (w *resyncWorld) until(what string, cond func() bool) {
 	w.w.t.Helper()
