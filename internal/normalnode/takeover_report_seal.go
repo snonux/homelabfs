@@ -146,16 +146,27 @@ func (s reportSeals) keep(ctx context.Context, launch record.UUID, set survey.Se
 	if len(raw) > maxSealed {
 		return fmt.Errorf("%w: %d bytes in all", survey.ErrTooLarge, len(raw))
 	}
-	for _, d := range []struct{ parent, name string }{{".", sealDirectory}, {sealDirectory, s.dir()}} {
-		if err := s.root.Mkdir(ctx, d.name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		if err := s.root.SyncDir(ctx, d.parent); err != nil {
+	for _, dir := range []string{sealDirectory, s.dir()} {
+		if err := s.root.Mkdir(ctx, dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
 	}
+	if err := s.durable(ctx); err != nil {
+		return err
+	}
 	name := s.dir() + "/" + launch.String()
 	return vfs.PublishFile(ctx, s.root, name+".tmp", name+sealSuffix, raw, nil)
+}
+
+// durable syncs the names from the control directory down to the seals of the attempt. Their bytes were synced under
+// another name.
+func (s reportSeals) durable(ctx context.Context) error {
+	for _, dir := range []string{".", sealDirectory, s.dir()} {
+		if err := s.root.SyncDir(ctx, dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // all are the frames of each seal of the attempt, by the launch that made it.
