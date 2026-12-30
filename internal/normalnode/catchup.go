@@ -194,7 +194,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
 	}
 	journals := shared.Shared()
-	if o.Retention != nil && repl.roles.cfg.holds != nil {
+	if o.Retention != nil && repl.roles.cfg.holds != nil && !repl.roles.cfg.runs.trimsBelowStarts(o.Retention) {
 		return nil, errTrimAndRetirement
 	}
 	if t := o.Retention; t != nil && (t.Leases == nil || t.Interval < 0 || t.ReleaseTimeout < 0) {
@@ -407,7 +407,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.round = r
-	c.starts.Store(r.starts)
+	c.setStarts(r.starts)
 	return nil
 }
 
@@ -535,7 +535,7 @@ func (c *CatchUp) end() error {
 	c.mu.Lock()
 	r := c.round
 	c.round = nil
-	c.starts.Store(nil)
+	c.setStarts(nil)
 	c.mu.Unlock()
 	c.views.stop() // it reads the copies; a later one finds no round
 	if r == nil {
