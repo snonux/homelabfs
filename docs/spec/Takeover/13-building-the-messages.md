@@ -111,7 +111,7 @@ Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.R
 | 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
 | 5 store these frames | puts them into its copy | nothing |
 
-- **Who is heard:** the controller that etcd names for the reserved attempt, as with a step, and it is asked again when the work ends. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
+- **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
 - **Parts:** 512 KiB in one message, 256 MiB in one whole. Each part names the whole by digest and length, and the receiver checks the digest before it uses a byte. A node holds one whole that comes and one that goes; another ask takes their place, and the controller begins again. An ask that comes twice does nothing twice.
 - **States:** told, more, BUSY (ask again), REFUSED, not said (with the reason), too large, a person. The work goes on if the session ends, up to the end of the daemon, which waits for it.
