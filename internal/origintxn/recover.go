@@ -662,17 +662,21 @@ func blocked(blocks []selection.Block, quarantined bool) error {
 // digest is the Baseline of the next authority's chain: this chain's baseline
 // and every slot with its outcome. A later recovery computes it again, so
 // evidence that was lost, rolled back or added since is found.
+//
+// It is a chain with a link for each slot, so that the digest at a slot is all that one needs
+// to go on behind it (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 3).
 func (c *lineage) digest(baseline record.Hash) record.Hash {
-	h := sha256.New()
-	h.Write([]byte("homelabfs transaction lineage\x00"))
-	h.Write(baseline[:])
-	h.Write(c.hash[:])
-	for _, slot := range c.cut {
-		h.Write(binary.BigEndian.AppendUint64(nil, slot.Serial))
-		h.Write(slot.Grant.SHA256[:])
-		h.Write([]byte{byte(slot.Outcome)})
+	h := record.Hash(sha256.Sum256(slices.Concat([]byte("homelabfs transaction lineage 2\x00"), baseline[:], c.hash[:])))
+	return digestSlots(h, c.cut)
+}
+
+// digestSlots goes on from h, the digest at the slot before the first of cut.
+func digestSlots(h record.Hash, cut []selection.Slot) record.Hash {
+	for _, slot := range cut {
+		link := slices.Concat([]byte("homelabfs transaction slot\x00"), h[:], binary.BigEndian.AppendUint64(nil, slot.Serial), slot.Grant.SHA256[:], []byte{byte(slot.Outcome)})
+		h = sha256.Sum256(link)
 	}
-	return record.Hash(h.Sum(nil))
+	return h
 }
 
 // fold adds one later authority's cut to the history.

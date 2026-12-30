@@ -344,7 +344,8 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      No recovery proves the `Checkpoint` id, `Baseline`, `Catalog`, `Payload`, `Ledgers`,
      `Evidence` and the content of `Pins` of a checkpoint, nor the `Journal` id of a stream
      without a frame, inside an authority or at its end: a later trim must not trust them.
-     Not built: a producer, which needs these facts from a running A and not from a recovery.
+     Not built: a producer. It gets these facts from a prefix of A's streams
+     ([part 12](12-a-checkpoint-while-a-runs.md)).
    - *5d, the handoff:* item 5 for `ExportTransfer`.
      Built (2026-12-27, off, `sequencer/transfer_mixed.go`), in Go only and with no caller.
      After a run the export is cut at the last slot of the one order, ordinary or phase, and
