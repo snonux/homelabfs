@@ -223,6 +223,9 @@ func (c *lineage) over(s selection.Slot, before []record.SelectedRef) (certified
 		if x.Grant != s.Grant {
 			continue
 		}
+		if x.Ref.Stream != g.header.Origin { // of a later launch it may be, of another node not
+			return nil, fmt.Errorf("%w: the result of slot %d is not its origin's", ErrContradiction, s.Serial)
+		}
 		if !slices.Contains(certified, c.resultSelections[x.Ref]) {
 			return nil, fmt.Errorf("%w: the result of slot %d names another certificate", ErrContradiction, s.Serial)
 		}

@@ -35,7 +35,8 @@ rest is a plan.
    - *What it gives:* the history of a recovery behind an A that died at K: the facts of a
      checkpoint and the effects, with which `fsservice` can make the images. Checked by
      `TestThePrefixOfARunningAuthorityIsTheHistoryThere`: each history runs twice, once with A
-     dead at K and once going on. It may begin at a start itself.
+     dead at K and once going on. It may begin at a start itself, and then it gives the history
+     and the effects but no facts: those are version 0, which no capture takes, until 6b.
    - *What it does not give:* a start. `StartFacts` refuses it, since a start skips the whole of
      its authority today and the slots behind K would be lost. A prefix also does not know which
      nodes were alive under the authority (`Alive`): one that wrote nothing but holds copies has
@@ -96,7 +97,9 @@ rest is a plan.
      later one names: of a session its opening and its last floor, the copies of the affinity (a
      bind names them), and the results that a floor or a tombstone lists. The source cuts count as
      coverage for a dependency below them. A recovery then reads only the frames behind the
-     cuts. A frame there of a slot at or below K, such as a second result, is refused by name.
+     cuts. A grant, fragment, choice or result there of a slot at or below K, such as a
+     second result, is refused by name. An acceptance is not: A may have written it
+     behind the cut.
      `Alive` of the authority comes from each node's own disk and is marked as not final: a later
      seal adds to it. The next checkpoint names the start as its predecessor (item 5).
    - *6b2, handing on what lies before* (item 4), before any producer.
