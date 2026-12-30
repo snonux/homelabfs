@@ -101,3 +101,76 @@ Several at once do not add up at a node: there is one place at the door and one 
 ## Not checked
 
 FreeBSD and ZFS; the runs over real daemons and the author's tests, which I did not repeat; a node that lies about its own journal; `nextview` behind the pair; whether the findings of the two cures that run beside this review change `takeover_report*.go` in a way that matters here.
+
+# The cures
+
+Independent review of `59696f749`, `8ec9cec26`, `2bbc4326c` and `e355971ec`, made on 2026-12-30 in `ad5-rg` on the base `b2398e7dd`. No product code was changed. Tests: `review_ad5_t8bcures_test.go` in `recovery/survey`, `recovery/takeover` and `normalnode`. Those with `G` and a number in their name fail until that finding is cured.
+
+**Verdict: PASS with conditions.** F1 to F7 are cured. I found no way in which two different surveys have one digest, or an old answer counts as an agreement. What is left holds a volume that is healthy, or gives a loss the wrong name.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| G1 | An empty copy of a journal of A at one node only: `surveys-differ` for good | medium (availability; the chance is small) | T11 |
+| G5 | An end that `journal-repair-tail` set aside makes the report UNKNOWN for good. The plan and `D1` do not say it before `C1` | medium (availability) | before a daemon goes behind `C1` |
+| G3 | More work of C at B, below an earlier report of C: `S2` does not see it, and `S5` ends as `refused-by` | low (the name) | T11 |
+| G4 | The number of starts has no margin: one start behind `C1` can close the volume for good | low | before a daemon goes behind `C1` |
+| G2 | Two launches that report in one stream for one attempt: the whole report is not found behind a part of the first | low (no way there today) | before such a stream can be taken over |
+
+## Findings of the second part
+
+### G1: missing against empty
+
+`survey.shared` takes every copy of A's journals, also one without a frame. `Digest` then has its stream with a count of 0. `Receiver.load` makes the directory before the first frame is written, and `Receiver.Need` makes an empty copy on purpose. So one node can have it and the other not. `holdings` names only copies with a last frame, so `S2` brings nothing and each new attempt ends the same way. The test does it with `Need`, three times.
+
+The text is then wrong too: *"If it ends so again: keep both disks, one journal has two histories."* Neither disk lacks anything.
+
+**How likely:** the journal of A that has the slots has frames at one node at least, and `S2` brings those. It takes another journal of A of which nobody got a frame. I found no daemon that makes one often. The model of a node in `takeover/survey_test.go` (`paper.surveys`) leaves empty journals out, so no test of the controller can find this.
+
+**Cure:** `shared` leaves out a journal without frames, unless a report names it.
+
+### G5: a mark that is known before `C1`
+
+Part 18 tells the operator of a cut own journal to use `journal-repair-tail`. That sets the end aside, and `nodeReport.aside` then marks the disk: `report-unknown:<node>`, in this attempt and all later ones. `diskBlocks` has a line for the trace of a loss (`replica-lost`) for exactly this reason, and none for this mark. In the test the plan has the same lines before the cut and after the repair, and `S1` is UNKNOWN. `D1` and `D5` use the same lines. A C that lost its power within a write is enough. This is older than the four commits; I found it when I asked what is checked before anything closes.
+
+I did not run the whole way over a daemon: whether its start behind the repair writes `replica-lost-v3` as well, I did not check.
+
+**Cure:** the plan looks for the marks of `mark` (`aside`, `behindASeal`) and gives a block, as for the trace.
+
+### G3: the last frame is not enough
+
+`more` looks at the last frame of a copy. If B has C's work up to 10 and behind it a frame of an earlier report of C, and C was set back to 9, the last frame is of a recovery kind and passes. `S2` brings everything. At `S5` `Pair` at B finds *"frame 10 is work behind the seal"*, so nothing is chosen. But the end is `NEEDS_OPERATOR(refused-by:B)`, cut to 128 bytes, and not `QUARANTINED(conflict:<journal>)`. Part 19 promises the second.
+
+**Cure:** `ReportHoldings` has the last frame of **work** of each copy too, and `more` uses that. Or `S5` gives `ErrBroken` of the other node's journal the name of the conflict.
+
+### G4: no margin for starts
+
+Slots and bytes have a margin for what comes between the plan and the report. Starts have none, and part 13 says so. At 2,945 starts the plan is clean; if C is started once more behind `C1`, no attempt can report. **Cure:** the plan and `D1` stop at 2,945 less a margin (64 is plenty).
+
+### G2: see [below](#one-stream-with-several-launches).
+
+## The questions
+
+- **Does the digest cover all?** Yes, for what `Pair` gives. Every list has its length before it, every other field has a fixed size, and a frame counts by its hash, whole or as a name. A missing frame of a statement has a flag. The reports are in it by their frames, so a mark, `LostRAM`, the lifetimes and the promise are too. 150 random histories, each with four changes of A's copy at one node: that node refused, or the digest was another one, or the surveys were equal.
+- **What it does not cover, for T11:** `Decide` also takes `Base`, `Excluded`, `Equivalents` and `NoOwnWrites`. They come from the controller and are in no digest. T11 has to hand both nodes the same ones, or compare the cut and `View.Digest` before anything is activated.
+- **An error, an old answer, another attempt, a restart:** none counts as equal. An error is no digest. `Agree` begins again at both nodes with a new `Look`; tested with a lost second answer and a frame that came between. A report is under its promise, so another attempt has another digest. A later launch comes to the same digest from its disk, also behind a power cut.
+- **A frame behind `S5`:** of A's journals it changes the digest, and `SurveyedPair` refuses at that node. Of a journal of B or C it is behind the report: work is an error, and a recovery frame changes nothing. The other node does not hear of it. So T11 has to have both nodes agree before either of them acts.
+- **Who is held for good?** `surveys-differ`: G1. `conflict`: I found no healthy volume that ends so, as a copy gets only frames that its own node has on its disk. Copies that were trimmed at different places would differ too, and the text would be wrong again. A daemon with the takeover key trims nothing (`w1keys.go`, `errTrimAndRetirement`), so this counts only if that changes.
+- **Is a loss called a passing difference?** No. A frame that differs in the middle says first *"give the command again"*, and then what is true. A loss of a node's own frames is a conflict, or G3.
+- **The limits:** 2,945 starts in the plan, `D1`, `D5`, `S1` and `S2`, all from `record.MaxReportStarts`. 256 MiB in the plan, `D1` and `D5`; 288 MiB in `S1` and `S2`, which is the margin. `D1` and `D5` are one function and add up both nodes. All are checked before `C1`, and again before a frame is brought.
+- **Memory:** behind `S2` the controller has no frames of a report. Nothing in it uses them; a repeat asks again and compares the names. `-race` finds nothing. `Survey.Sets`, which `S4` hands to whoever proves an equivalent, are without frames then, and `Set.Confirm` on one would panic. Say so at the field.
+- **Known already:** `Pair` takes `LostRAM` of the disk from the first record ([F6 of the review without A's disk](REVIEW-ad5-lost-a.md)). The digest has it at both nodes alike.
+
+## One stream with several launches
+
+New on `main` (`05b1cec4c`, `internal/recovery/serial_returns.go`): C comes back, writes a `LifetimeReport` in the journal of the launch before it, A seals that launch, and C goes on in the same journal. My view:
+
+- **No daemon has both today.** The takeover key needs retention (`w1keys.go`). The return of C excludes it (`labrestart.go`), and its port excludes the takeover key (`restart_session.go`). So this is a condition for whoever joins the two, and none for this merge.
+- **The survey takes such a stream rightly.** It asks of each frame only that a start of the node names its writer; one that no start names makes the disk *not read whole*. The report has a record for each launch. The digest has each frame in its place, whoever wrote it. The selection goes by the launch in the grant and by A's seal, and not by who owns the journal. Tested with the disk of A lost: nothing left open, and one grant that the second launch declined. Both nodes come to one digest and one cut, and no answered write is missing.
+- **A report in the journal of the launch before** stands behind that one's work. A later launch and a later attempt in the same journal find it (tested at the node, over a power cut).
+- **G2.** `Find` begins a set at its first frame and ends it at the record of the reporter. If the first launch wrote a part, and the second one the whole report for the **same** attempt right behind it, `Find` takes both for one and says `ErrSet`: no report can be read then. With a journal for each launch that cannot happen. The controller ends an attempt if a node starts again, so nobody does it today. **Cure:** begin anew where the reporter changes.
+- **The order of the writers is not judged.** A COMMIT of the first launch behind the report of the second counts if A's seal is on no disk (tested). The replay of a replica refuses that stream. It loses nothing that was answered. But it is a stream that nobody can write, so I would refuse it: a writer that comes again after another one makes the disk one that was not read whole.
+- **A cut end that A settled** (by reading). A return can report a torn end (`LifetimeReport.Torn`), and A's seal takes it. If that end was set aside, `aside` still finds it and marks the disk for good, as in G5. Such a place should count as settled if a seal of A names it.
+
+## Not checked in this part
+
+FreeBSD and ZFS (only `go vet`); the memory figures of part 13; a whole daemon at the limits; the tests and the proof over daemons of the author, which I did not repeat; whether B or C can get a newer checkpoint between `S2` and `S5` (it would end the attempt, and the next one would be right); `nextview` over a stream with two launches; a stream in which the second launch writes the fragment too, which the codec refuses today.
