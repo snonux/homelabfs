@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -94,7 +95,8 @@ type Endpoint struct {
 	versions      *compat.Binder // one fixed protocol per endpoint, under mu
 	dials         map[*dialAttempt]bool
 	incarnations  map[fsapi.UUID]fsapi.UUID
-	returns       map[fsapi.UUID]fsapi.UUID // AnyLaunch: the node, and its launch that never comes again
+	returns       map[fsapi.UUID]bool         // AnyLaunch is for it
+	past          map[fsapi.UUID][]fsapi.UUID // launches of a peer that a takeover proved to be over
 	mu            sync.Mutex
 	cfg           Config
 	listener      net.Listener
@@ -140,7 +142,7 @@ func New(cfg Config) (*Endpoint, error) {
 		return nil, fmt.Errorf("takeover sessions need a normal endpoint and messages of 1 MiB")
 	}
 	networkCtx, cancelNetwork := context.WithCancel(context.Background())
-	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), returns: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), takeovers: make(map[takeoverKey]*Conn), accepted: make(chan *Conn, cfg.MaxConnections), takeoversIn: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
+	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), returns: make(map[fsapi.UUID]bool), past: make(map[fsapi.UUID][]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), takeovers: make(map[takeoverKey]*Conn), accepted: make(chan *Conn, cfg.MaxConnections), takeoversIn: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
 }
 
 // Listen binds only the configured address. Failed binds have no fallback.
@@ -312,11 +314,12 @@ func (e *Endpoint) ForgetIncarnation(c *Conn) {
 func (e *Endpoint) AnyLaunch(peer fsapi.UUID) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, had := e.returns[peer]; had || e.closed {
+	if e.returns[peer] || e.closed {
 		return
 	}
 	e.closePeerLocked(peer, false)
-	e.returns[peer] = e.incarnations[peer]
+	e.returns[peer] = true
+	e.past[peer] = append(e.past[peer], e.incarnations[peer])
 	delete(e.incarnations, peer)
 }
 
@@ -325,7 +328,7 @@ func (e *Endpoint) AnyLaunch(peer fsapi.UUID) {
 func (e *Endpoint) OnlyLaunch(peer, launch fsapi.UUID) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, had := e.returns[peer]; !had || e.closed || !launch.Valid() {
+	if !e.returns[peer] || e.closed || !launch.Valid() {
 		return
 	}
 	delete(e.returns, peer)
@@ -337,23 +340,24 @@ func (e *Endpoint) OnlyLaunch(peer, launch fsapi.UUID) {
 
 // NamesLaunch is for a peer with a role under the authority that this endpoint begins to serve, which names launch. It is OnlyLaunch, and it
 // also replaces another launch that was expected until now: such a peer was started again in the middle of the takeover, after a session
-// under the authority before.
+// under the authority before. That one never comes back. A peer that never greeted gets the expectation too, or an old launch could be first.
 func (e *Endpoint) NamesLaunch(peer, launch fsapi.UUID) {
 	e.OnlyLaunch(peer, launch)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if was := e.incarnations[peer]; !e.closed && launch.Valid() && was.Valid() && was != launch {
+	if was := e.incarnations[peer]; !e.closed && launch.Valid() && was != launch {
 		e.closePeerLocked(peer, false)
+		e.past[peer] = append(e.past[peer], was)
 		e.incarnations[peer] = launch
 	}
 }
 
 // expectsLocked says whether launch is one that peer may greet with.
 func (e *Endpoint) expectsLocked(peer, launch fsapi.UUID) bool {
-	if past, ok := e.returns[peer]; ok {
-		if past == launch {
-			return false
-		}
+	if slices.Contains(e.past[peer], launch) {
+		return false
+	}
+	if e.returns[peer] {
 		if e.endStoppedLocked(peer); e.sessions[peer] == nil {
 			return true
 		}

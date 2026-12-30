@@ -128,8 +128,8 @@ func TestNamesLaunch(t *testing.T) {
 	if live.stopped() {
 		t.Fatal("it ended the session")
 	}
-	a.NamesLaunch(uid(4), uid(44)) // nobody of that node greeted yet, so any launch may be first, as ever
-	if a.incarnations[uid(4)].Valid() {
-		t.Fatal("a node that never greeted has an expectation")
+	a.NamesLaunch(uid(4), uid(44)) // nobody of that node greeted yet, and an old launch may not be first
+	if a.incarnations[uid(4)] != uid(44) {
+		t.Fatal("a node that never greeted has no expectation")
 	}
 }
