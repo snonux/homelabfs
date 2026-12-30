@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
@@ -375,5 +376,55 @@ func TestEvidenceOfSomethingElse(t *testing.T) {
 	b.attempt(10)
 	if ok, err := b.exc.Verify(t.Context(), id(10), id(nodeA), ev); ok || err != nil {
 		t.Error("another attempt", ok, err)
+	}
+}
+
+// The guard went on, and the broker knows no stop of the launch: its records contradict each other. No other stop is asked
+// for beside the one that is open.
+func TestTheGuardWentOnAndNoStopIsKnown(t *testing.T) {
+	b := newBench(t)
+	c := b.attempt(9)
+	b.waits(c, 1, waitA, "is stored")
+	b.rig.After = func(call string, raw []byte, err error) ([]byte, error) {
+		switch call {
+		case "guard":
+			return nil, codec.ErrGuard
+		case "question":
+			return nil, exclusion.ErrNotStopped
+		}
+		return raw, err
+	}
+	b.waits(c, 3, waitA, "no completed stop")
+	if all, err := b.exc.StoredBytes(t.Context(), c.Attempt, id(nodeA)); err != nil || len(all) != 1 {
+		t.Fatal(all, err)
+	}
+	b.rig.After = nil
+	b.finish(c)
+}
+
+// C4's verifier takes an attestation only for a launch that a join record ties to it, for signed views, and while the attempt
+// goes on.
+func TestTheVerifierOfC4(t *testing.T) {
+	b := newBench(t)
+	c := b.attempt(9)
+	b.finish(c)
+	x := b.exc.Exclusion()
+	_, proofs, err := x.Proofs(t.Context(), c)
+	if err != nil || len(proofs) != 1 || x.Verifier.Verify(proofs[0]) != nil {
+		t.Fatal(proofs, err)
+	}
+	for what, change := range map[string]func(*fence.Attestation){
+		"another launch": func(a *fence.Attestation) { a.Launch = daemonC },
+		"a view":         func(a *fence.Attestation) { a.Views = []record.UUID{viewOne} },
+		"other bytes":    func(a *fence.Attestation) { a.Ref[0]++ },
+	} {
+		a := proofs[0]
+		if change(&a); x.Verifier.Verify(a) == nil {
+			t.Error(what)
+		}
+	}
+	b.end(9)
+	if x.Verifier.Verify(proofs[0]) == nil {
+		t.Error("the attempt is over")
 	}
 }
