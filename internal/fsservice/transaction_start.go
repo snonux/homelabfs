@@ -45,10 +45,10 @@ type TransactionPrefix struct {
 
 // RecoverTransactionPrefix is RecoverTransactions for the authority in.Evidence.Successor, which
 // still runs, up to p, see origintxn.RecoverPrefix. in.Images are those that the evidence begins
-// at. The images it makes are at that authority's epoch, their receipts too. Whoever replays the
-// same prefix from the same start gets the same bytes. They are not the running view's: its
-// receipts bind the operations as A published them. It decides nothing and keeps nothing, and
-// it proves no other checkpoint.
+// at. The images it makes are at that authority's epoch, and so are the receipts of the operations
+// above those images. Whoever replays the same prefix from the same start gets the same bytes.
+// They are not the running view's: its receipts bind the operations as A published them. It
+// decides nothing and keeps nothing, and it proves no other checkpoint.
 func RecoverTransactionPrefix(ctx context.Context, in TransactionRecovery, p origintxn.Prefix) (*TransactionPrefix, error) {
 	if in.Offered != nil || in.Captured != nil || in.Retain != nil || in.Accept != nil {
 		return nil, fmt.Errorf("%w: a prefix proves no images and keeps no evidence", fsapi.Invalid)

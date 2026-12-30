@@ -66,6 +66,14 @@ The rest is a plan.
      highest serials and in `Alive`. Two nodes of which one saw it have one history digest and
      two checkpoints.
 
+   And all of them must begin at the same start. The digests of the images take in the receipts,
+   and those of operations below a start keep their epoch (item 9). So two nodes that begin at
+   different starts find the same files and two checkpoints
+   (`TestReview6bImagesOfStartsOfEveryKindInARow`), and that would stop the trim for good.
+   Default: the producer names the start by its digest, and a node that missed a checkpoint
+   proves the missed ones first, in their order. It still can: nothing is trimmed below a
+   checkpoint before every such node has it, so each has what lies behind its own last start.
+
    With that
    - no node trusts a digest that another one made. A compares the digests before it trims, and
      two that differ stop the trim, by name;
@@ -187,11 +195,14 @@ The rest is a plan.
      these images and stands every check of item 8. A recovery refuses other images than the start
      names. No later recovery proves them, so a producer must have the images, the checkpoint and
      the start's digest durable before it trims anything.
+   - *Not every prefix makes a start.* The capture refuses a place that no transaction
+     of the same authority lies before, and one where a volume has no finished slot yet. A producer has to choose a later K then.
    - *What a prefix does not do.* It proves no other images and keeps no evidence for a later
      recovery, so it refuses `Offered`, `Captured`, `Retain` and `Accept`.
 
-   Checked by `TestServiceStartsInsideAnAuthority`: at every slot that a prefix takes, in a first
+   Checked by `TestServiceStartsInsideAnAuthority`: at every slot that gives a start, in a first
    authority and in one behind a takeover, the recovery from there with nothing left below has the
    files of the full replay, and the service that goes on from it answers an old request as
-   before. Over the disks of real nodes, with writes of C and of A's own on both sides of the place:
+   before. By `TestReview6bImages…` over random histories of two volumes and of real nodes, with
+   wrong images of every kind refused. Over the disks of real nodes, with writes of C and of A's own on both sides of the place:
    `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.

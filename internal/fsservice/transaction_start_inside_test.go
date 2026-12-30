@@ -253,7 +253,7 @@ func TestServiceStartsInsideAnAuthority(t *testing.T) {
 				if !errors.Is(err, fsapi.Unsupported) {
 					t.Fatalf("slot %d: %v", k, err)
 				}
-				continue // inside a run, or between the halves of the affinity
+				continue // inside a run, between the halves of the affinity, or a volume has no slot yet
 			}
 			if n := len(starts); n > 0 { // made from a start of the authority before
 				old := starts[int(k)%n] //nolint:gosec // small
