@@ -19,6 +19,7 @@ const (
 	OpTakeoverStart  = "takeover-start"
 	OpTakeoverEnd    = "takeover-end"
 	OpEtcdAccept     = "etcd-accept"
+	OpTakeoverBase   = "takeover-base"   // docs/spec/Takeover/21-a-node-that-comes-back.md, "The base"
 	OpTakeoverFloors = "takeover-floors" // docs/spec/Takeover/19-the-successor.md, "The keys of a whole takeover"
 )
 
@@ -55,6 +56,7 @@ type TakeoverReply struct {
 	Node       string              `json:"node"`
 	Attempt    string              `json:"attempt,omitempty"`
 	Refused    []PlanLine          `json:"refused,omitempty"`
+	Files      []string            `json:"files,omitempty"` // that takeover-base has for the node that comes back
 	Controller *TakeoverController `json:"controller,omitempty"`
 }
 
@@ -83,7 +85,7 @@ func (s *Server) serveTakeoverCommand(c *net.UnixConn, peer Peer, raw []byte) bo
 	var head struct {
 		Operation string `json:"operation"`
 	}
-	if s.config.TakeoverCommand == nil || json.Unmarshal(raw, &head) != nil || !slices.Contains([]string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors}, head.Operation) {
+	if s.config.TakeoverCommand == nil || json.Unmarshal(raw, &head) != nil || !slices.Contains([]string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors, OpTakeoverBase}, head.Operation) {
 		return false
 	}
 	if c.SetDeadline(time.Now().Add(TakeoverCommandTime)) != nil {
@@ -147,6 +149,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 		}
 	case OpTakeoverFloors:
 		exact = append(exact, "new_guests")
+	case OpTakeoverBase:
 	default:
 		exact, need = append(exact, "attempt"), append(need, r.Attempt)
 	}

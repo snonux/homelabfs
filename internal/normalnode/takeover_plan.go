@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // PlanReader is what a plan reads of etcd. TakeoverOptions.Attempts of a daemon is one.
@@ -54,6 +55,7 @@ type planFacts struct {
 	stopped   *admin.HeldAlso
 	barred    error
 	snapshots bool   // this node has the snapshot barrier's gate
+	noBase    bool   // the authority came of a takeover, and this node lacks what it began with
 	nameless  bool   // the key all_origin_nameless_end here
 	retires   bool   // the key all_origin_retirement here, which brings the permanent ledger
 	registry  uint64 // the revision of this node's registry
@@ -102,6 +104,7 @@ func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts 
 	if r := n.repl.roles; r != nil {
 		f.nameless, f.retires = r.cfg.NamelessEnd, r.cfg.Limits.Ledger > 0
 	}
+	f.noBase = f.known && !takeover.First(f.authority) && n.repl.roles.succeeds(f.hash) == nil
 	f.snapshots = n.repl.snapshot != nil
 	f.sessions, f.peers = n.repl.planSessions()
 	return f

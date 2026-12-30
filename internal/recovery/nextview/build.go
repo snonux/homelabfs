@@ -19,8 +19,8 @@ import (
 // ErrNotSelected: the survey has blocks, so there is no cut and nothing to build.
 var ErrNotSelected = errors.New("nextview: the history of the old authority is not selected")
 
-// Input is one authority with all that was found of it. Of Empty and Checkpoint exactly one
-// is given: the files before slot 1, or the state at Survey.Base.
+// Input is one authority with all that was found of it. Of Empty, Before and Checkpoint exactly one
+// is given: the files before slot 1, what the authority before Old left to it, or the state at Survey.Base.
 type Input struct {
 	Old         record.NormalAuthority
 	NamelessEnd bool // the key all_origin_nameless_end of this node
@@ -28,8 +28,9 @@ type Input struct {
 	// that A acknowledged may not fit, and then there is no view.
 	Limits     logicalview.Limits
 	Empty      *storage.Snapshot
+	Before     *View              // Old came of a takeover: its slot 1 follows the last one of Before
 	Checkpoint *baseline.Baseline // with the reader of its claims (ClaimsFrom)
-	// Verifier decides whether Empty or Checkpoint is that of Old, with Proof, as for every
+	// Verifier decides whether Empty, Before or Checkpoint is that of Old, with Proof, as for every
 	// other view. About the slots after it Survey and Grants decide.
 	Verifier logicalview.Verifier
 	Proof    []byte
@@ -71,7 +72,7 @@ func Build(ctx context.Context, in Input) (*View, error) {
 	if !d.Ready() {
 		return nil, fmt.Errorf("%w: %v", ErrNotSelected, d.Blocks)
 	}
-	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}, certificates: map[record.NormalRef]record.NormalRef{}}
+	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, before: in.Before, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}, certificates: map[record.NormalRef]record.NormalRef{}}
 	for _, s := range slices.Backward(in.Survey.Selections) { // the first one of each grant stays
 		b.certificates[s.Grant] = s.Ref
 	}
@@ -113,13 +114,22 @@ type builder struct {
 // start opens a private view at the base, which nobody else can use up or keep open.
 func (b *builder) start(ctx context.Context) error {
 	in := b.in
-	if (in.Empty == nil) == (in.Checkpoint == nil) || in.Verifier == nil || in.Grants == nil || len(in.Old.Volumes) != 1 {
+	starts := 0
+	for _, given := range []bool{in.Empty != nil, in.Before != nil, in.Checkpoint != nil} {
+		if given {
+			starts++
+		}
+	}
+	if starts != 1 || in.Verifier == nil || in.Grants == nil || len(in.Old.Volumes) != 1 {
 		return fmt.Errorf("nextview: %w: one volume, one start, its verifier and the grants are needed", fsapi.Invalid)
 	}
 	var says *bool
-	if in.Checkpoint != nil {
+	switch {
+	case in.Checkpoint != nil:
 		on := in.Checkpoint.NamelessEnd()
 		says = &on
+	case in.Before != nil:
+		says = &in.Before.inherited.NamelessEnd
 	}
 	err := CheckSetting(in.Old, says, in.NamelessEnd)
 	if err != nil {
@@ -133,9 +143,12 @@ func (b *builder) start(ctx context.Context) error {
 		return err
 	}
 	var v *logicalview.Store
-	if in.Checkpoint != nil {
+	switch {
+	case in.Checkpoint != nil:
 		v, err = b.atCheckpoint(ctx, c)
-	} else {
+	case in.Before != nil:
+		v, err = b.behind(ctx, c)
+	default:
 		v, err = b.atEmpty(ctx, c)
 	}
 	if err != nil {
@@ -157,6 +170,22 @@ func (b *builder) atEmpty(ctx context.Context, c logicalview.Config) (*logicalvi
 	}
 	c.Baseline = []storage.Snapshot{*b.in.Empty}
 	return logicalview.New(ctx, c)
+}
+
+// behind opens the view that Old itself began with. Each grant of Old names these files, in Old's epoch, so a Before of another
+// history ends at slot 1; if Old has no slot at all, only Verifier knows.
+func (b *builder) behind(ctx context.Context, c logicalview.Config) (*logicalview.Store, error) {
+	if b.in.Survey.Base != 0 {
+		return nil, fmt.Errorf("nextview: %w: the slots begin after slot %d, and no checkpoint is given", fsapi.Stale, b.in.Survey.Base)
+	}
+	files, err := b.in.Before.inherited.Baseline(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if b.baseline, err = logicalview.BaselineHash(files, c.Limits.WithDefaults().Storage); err != nil {
+		return nil, err
+	}
+	return b.in.Before.Succeed(ctx, c, b.in.Proof)
 }
 
 func (b *builder) atCheckpoint(ctx context.Context, c logicalview.Config) (*logicalview.Store, error) {

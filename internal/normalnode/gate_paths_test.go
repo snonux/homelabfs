@@ -364,6 +364,10 @@ func TestWhoShowsACut(t *testing.T) {
 			"takeover_choice.go nodeReport.makesOf: r.view",
 		},
 		"the roles of a successor at V1, which begin with what the old authority left: no reply, and reads of it pass the gates of the new authority": {
+			"successor_base.go Node.WriteBase: view.WriteBase",
+			"takeover_choice.go nodeReport.view: k.view",
+			"takeover_choice.go nodeReport.view: view.Digest",
+			"takeover_choice.go nodeReport.view: view.Inherited",
 			"successor_roles.go inheritedTrust.same: view.Digest",
 			"successor_roles.go inheritedTrust.same: view.Parts",
 			"successor_roles.go roleState.rootOf: view.Inherited",

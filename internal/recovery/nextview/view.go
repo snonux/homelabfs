@@ -16,6 +16,7 @@ import (
 // View is what one authority leaves behind. It is no right to serve and names no successor.
 type View struct {
 	old        record.NormalAuthority
+	before     *View // what old itself began with, nil for the empty volume or a checkpoint
 	inherited  logicalview.Inherited
 	through    uint64
 	cut        *record.SelectedRef
@@ -25,7 +26,7 @@ type View struct {
 	history    record.Hash            // the name of the slots and the files, without the ledger
 }
 
-// Answer is the outcome of an earlier call. A repeated ID gets Value and is not executed. That
+// Answer is the outcome of an earlier call. Slot counts in the authority of Grant. A repeated ID gets Value and is not executed. That
 // it is the same request, only the bytes of Grant show, which this does not keep.
 type Answer struct {
 	Slot      uint64
@@ -66,7 +67,7 @@ func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut
 // Inherited is what logicalview.Succeed takes. It must not be changed.
 func (v *View) Inherited() logicalview.Inherited { return v.inherited }
 
-// Digest names the whole view: B and C must have the same. It is made of the two Parts.
+// Digest names the whole view: B and C must have the same. Behind a second takeover it also binds the history before that. It is made of the two Parts.
 func (v *View) Digest() record.Hash { return DigestOf(v.Parts()) }
 
 // DigestOf is the Digest of a view with these Parts.
@@ -117,6 +118,9 @@ func (v *View) sum(old record.Hash) (record.Hash, error) {
 		_, _ = h.Write([]byte{1})
 	}
 	_, _ = h.Write(files[:])
+	if v.before != nil {
+		_, _ = h.Write(v.before.history[:])
+	}
 	return record.Hash(h.Sum(nil)), nil
 }
 
@@ -124,8 +128,13 @@ func (v *View) sum(old record.Hash) (record.Hash, error) {
 // no slot ever had the ID. Of a slot up to the checkpoint it is read from the claims.
 func (v *View) Answer(ctx context.Context, id record.UUID) (Answer, bool, error) {
 	a, ok := v.answers[id]
-	if ok || v.checkpoint == nil {
-		return a, ok, nil
+	switch {
+	case ok:
+		return a, true, nil
+	case v.before != nil:
+		return v.before.Answer(ctx, id)
+	case v.checkpoint == nil:
+		return a, false, nil
 	}
 	err := v.eachArchived(ctx, func(old Answer) {
 		if old.Operation == id {

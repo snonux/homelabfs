@@ -35,8 +35,10 @@ type labVMs struct {
 	flags     string // of replication-serve
 	etcd      *etcdMembers
 	export    func(c *Config, listen string)
-	user      string      // of the daemons and their commands; "" is root
-	prepared  func(m int) // called when VM m has its folder and node identity, or nil
+	user      string                                 // of the daemons and their commands; "" is root
+	prepared  func(m int)                            // called when VM m has its folder and node identity, or nil
+	keys      func(m int, c *Config, e *etcdMembers) // changes a configuration before it is written, or nil
+	daemon    string                                 // another program than homelabfs replication-serve, or ""
 }
 
 // vm is a command of tools/cloud/vm.sh.
@@ -206,6 +208,11 @@ func (v *labVMs) configure() *etcdMembers {
 		c.AllOriginEtcdEndpoints = []string{strings.Replace(e.endpoints[0], "127.0.0.1", hostFromVM, 1)}
 		c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = v.dir+"/ca.pem", v.dir+"/etcd.crt", v.dir+"/etcd.key"
 	}
+	for m := range v.configs {
+		if v.keys != nil {
+			v.keys(m, &v.configs[m], e)
+		}
+	}
 	for m, c := range v.configs {
 		raw, err := json.Marshal(c)
 		if err != nil {
@@ -227,7 +234,11 @@ func (v *labVMs) launch(m int) {
 	v.t.Helper()
 	v.starts++
 	log := v.dir + "/log" + itoa(v.starts)
-	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec "+v.program()+"replication-serve"+v.flags+" --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
+	daemon := v.daemon
+	if daemon == "" {
+		daemon = v.program() + "replication-serve"
+	}
+	v.track(m, v.vm(context.Background(), "ssh", v.names[m], "cd "+v.dir+" && echo $$ >pid && mkfifo "+log+".pipe && { tee "+log+" <"+log+".pipe & } && exec "+daemon+v.flags+" --config "+v.dir+"/config.json >"+log+".pipe 2>&1"))
 }
 
 func (v *labVMs) term(m int) {

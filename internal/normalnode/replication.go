@@ -185,6 +185,8 @@ type Replication struct {
 	wrongKey atomic.Pointer[keyRefusal]
 	closed   bool
 
+	copies atomic.Pointer[record.Hash] // the authority under which this node only keeps copies (FollowSuccessor), or nil
+
 	etcdGate *EtcdGate // P7's gate (startEtcdGate), or nil; set before the first install
 
 	lease authorityLease // excludes a retention pass; taken before mu

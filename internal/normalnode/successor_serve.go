@@ -162,7 +162,7 @@ func (v *successorServer) begins(s ActivatedSuccessor) (*serveRun, error) {
 			return r, nil
 		case running:
 			return nil, fmt.Errorf("%w: this node is at successor %x of attempt %s", ErrServeWaits, r.s.Hash[:6], r.s.Attempt)
-		case r.err == nil:
+		case r.err == nil && (s.Hash == r.s.Hash || s.Predecessor != r.s.Hash): // else it is the next takeover, and mine wants the promise of that
 			return nil, fmt.Errorf("%w: it serves %x of attempt %s, and was asked for something else", ErrNotSuccessor, r.s.Hash[:6], r.s.Attempt)
 		}
 	}
@@ -321,8 +321,11 @@ func (v *successorServer) activated(ctx context.Context, s ActivatedSuccessor) e
 	}
 	files := v.n.takeover.successors
 	old, oldHash, err := files.installed()
-	if err == nil && oldHash != s.Predecessor {
-		err = fmt.Errorf("%w: the authority file of this node is another one than the one before it", ErrNotSuccessor)
+	if err == nil && oldHash != s.Predecessor { // behind an earlier takeover: the file stays that of the first authority
+		var ok bool
+		if _, ok, err = files.load(s.Predecessor); err == nil && !ok {
+			err = fmt.Errorf("%w: this node has no file of the authority before it", ErrNotSuccessor)
+		}
 	}
 	if err == nil {
 		_, err = files.chooseSuccessor(old, oldHash, x)
@@ -447,6 +450,9 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	_, hash, generation, ok := n.repl.installedAt()
 	if !ok || hash != s.Hash {
 		return ErrStaleAuthority
+	}
+	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
+		n.endpoint.AnyLaunch(node)
 	}
 	if n.readiness == nil {
 		return nil
