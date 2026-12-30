@@ -22,7 +22,7 @@ import (
 // protected. A frame of B that is there counts by its own bytes. The bound of a graph's
 // nodes counts the absent ones as well.
 func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error {
-	decoded, err := decodeNormalGraph(recovery, frames)
+	decoded, err := decodeNormalGraph(recovery, frames, nil)
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte)
 	if _, err := marshal(recovery); err != nil { // complete, acyclic and in bounds
 		return err
 	}
-	if err := verifyDecodedGraph(recovery, decoded, nil); err != nil {
+	if err := verifyDecodedGraph(recovery, decoded, nil, nil); err != nil {
 		return err
 	}
 	x := newTxnIndex(decoded)

@@ -1,6 +1,9 @@
 package record
 
-import "reflect"
+import (
+	"reflect"
+	"slices"
+)
 
 // NormalFrameDependencies returns the references a recovery graph must
 // include for this frame, including an OriginFragment's embedded grant.
@@ -47,7 +50,24 @@ func normalDependencies(payload any) []NormalRef {
 	return refs
 }
 
-func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord) error {
+// GraphBase is how far each stream is left out of a graph: what lies at or below it was
+// proved before, and is not at hand (Takeover part 20). A frame may name one of those, but
+// every rule that needs a frame to decide something still demands it.
+type GraphBase map[OriginStream]uint64
+
+func (b GraphBase) below(ref NormalRef) bool { return ref.Sequence <= b[ref.Stream] }
+
+// Dependencies is NormalFrameDependencies without those that the base leaves out: below it,
+// and not in frames.
+func (b GraphBase) Dependencies(raw []byte, frames map[NormalRef][]byte) ([]NormalRef, error) {
+	refs, err := NormalFrameDependencies(raw)
+	return slices.DeleteFunc(refs, func(ref NormalRef) bool {
+		_, held := frames[ref]
+		return !held && b.below(ref)
+	}), err
+}
+
+func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord, base GraphBase) error {
 	var walk func(reflect.Value) error
 	walk = func(v reflect.Value) error {
 		if v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
@@ -59,7 +79,11 @@ func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord) er
 		switch v.Type() {
 		case reflect.TypeFor[SelectedRef]():
 			ref := v.Interface().(SelectedRef)
-			selected, ok := graph[ref.Certificate].Payload.(SlotSelection)
+			frame, held := graph[ref.Certificate]
+			if !held && base.below(ref.Certificate) {
+				return nil
+			}
+			selected, ok := frame.Payload.(SlotSelection)
 			if !ok || selected.Slot != ref.Slot {
 				return failure("normal selected reference differs from certificate slot")
 			}
