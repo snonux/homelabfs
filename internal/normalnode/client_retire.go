@@ -84,12 +84,15 @@ type retirement struct {
 	// pass. Also of slots that were retired before, and also frames that no claim names.
 	// The turn does not depend on them: one that is not read just stays.
 	old map[record.NormalRef]bool
+	// floor is where node C's return may start once these claims are gone, or nil.
+	floor *nextFloor
 }
 
 type leavingClaim struct {
-	claim  logicalview.Claim // shared with the view
-	answer *answer
-	grant  record.NormalRef
+	claim     logicalview.Claim // shared with the view
+	answer    *answer
+	grant     record.NormalRef
+	fragments []record.NormalRef
 }
 
 func (l leavingClaim) slot() uint64 { return l.claim.Stage.Slot.Serial }
@@ -121,6 +124,7 @@ func (p *checkpointer) leaving(cl *closure, cut record.SelectedRef) *retirement 
 		}
 		r.claims = append(r.claims, l)
 	}
+	r.floor = cl.floorAt(r, r.claims[len(r.claims)-1].fragments)
 	return r
 }
 
@@ -151,6 +155,7 @@ func (c *closure) behind(claim logicalview.Claim) (l leavingClaim, frames []reco
 	if err != nil || !ok {
 		return l, nil, kept("the choice of slot %d is not at hand: %w", l.slot(), errors.Join(err, fsapi.IO))
 	}
+	l.fragments = choice.Fragment
 	frames = append(slices.Clone(choice.Fragment), selection.Choice, result, // in the origin's stream
 		selection.Grant, selection.Acceptance, claim.Evidence.Selected.Certificate, a.accepted.ref()) // in A's
 	if choice.Prepared != nil {
@@ -316,7 +321,13 @@ func framedSlot(raw []byte) (serial uint64, ok bool) {
 
 // forgetFrames comes after the turn, which took every claim up to the cut. Who asks for one
 // of these frames now gets what Core-client-release.md lists ("The frames go").
+//
+// With a floor A forgets what lies below that, and only together with it (return_floor.go).
 func (r *retirement) forgetFrames() {
+	if r.cl.floor.on {
+		r.cl.moveFloor(r)
+		return
+	}
 	for ref, read := range r.old {
 		if read {
 			r.cl.frames.Forget(ref)

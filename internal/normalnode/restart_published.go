@@ -50,7 +50,7 @@ func (s RestartSessions) sealPublished(ctx context.Context, peer record.Launch, 
 	}
 	t := &RestartSeal{sessions: s, prior: restartPeer{prior, peer.Incarnation, h}, report: sub.Reports[0].Ref, attestation: bytes.Clone(proof),
 		exclusion: &x, proposal: bytes.Clone(raw)}
-	ctx, release, err := r.lease.take(ctx)
+	ctx, release, err := r.lease.takeOver(ctx)
 	if err != nil {
 		return nil, err
 	}

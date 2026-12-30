@@ -62,7 +62,7 @@ func verifyUnseen(cut SelectedRef, frames TxnFrames) (*SelectedRef, error) {
 	}
 	for ref := range s.exchanged {
 		r := s.graph[ref]
-		if err := verifyNormalTypedReferences(r.Payload, s.graph, nil); err != nil {
+		if err := verifyNormalTypedReferences(r.Payload, s.graph, nil, nil); err != nil {
 			return nil, err
 		}
 		if err := verifyNormalLinks(ref, r, s.graph); err != nil {

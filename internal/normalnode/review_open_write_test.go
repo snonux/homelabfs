@@ -93,6 +93,14 @@ func TestReviewOpenWriteOldDecline(t *testing.T) {
 func TestReviewOpenWriteHiddenFrames(t *testing.T) {
 	for _, tc := range []struct{ choices, results, hide int }{{1, 0, 1}, {1, 1, 1}, {1, 1, 2}, {1, 1, 3}, {0, 0, 1}} {
 		o := openSealWith(t, tc.choices, tc.results)
+		// On a busy machine the last message can have been C's word about its last frame. A was
+		// never told of that frame then, and may seal without it.
+		for told := false; !told; {
+			stated, _ := o.a.stated.last(o.ticket.report.Stream)
+			if told = tc.choices != 0 || stated.Sequence >= o.s.Reports[0].Payload.VerifiedThrough; !told {
+				o = openSealWith(t, tc.choices, tc.results)
+			}
+		}
 		next := o.a.serial.Next()
 		o.reviewReport(reviewHide(tc.hide))
 		if o.seal(o.tail) {

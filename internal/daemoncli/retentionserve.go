@@ -35,12 +35,18 @@ func serveConnections(c Config) int {
 
 // startCatchUp starts the service; without the key it returns nil and builds
 // nothing. Ordered restart keeps the rolling journals but reserves
-// their copies for inspection, even while waiting for exclusion.
+// their copies for inspection, even while waiting for exclusion. A lab mount's C has none, and
+// sends its journal again once it is back.
 func (s *replicationServe) startCatchUp(c Config) (*normalnode.CatchUp, error) {
-	if !c.AllOriginRetention || s.opts.orderLaunches && s.opts.restart {
+	if !c.AllOriginRetention || s.opts.orderLaunches && s.opts.restart && !s.returnsAbove() {
 		return nil, nil
 	}
-	return s.node.StartCatchUp(normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space})
+	o := normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space, Returns: s.returnsAbove()}
+	if s.opts.restart {
+		s.returned = make(chan struct{})
+		o.After = s.returned
+	}
+	return s.node.StartCatchUp(o)
 }
 
 // dialBulk opens a bulk connection to peer on their current session.

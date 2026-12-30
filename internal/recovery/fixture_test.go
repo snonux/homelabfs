@@ -86,6 +86,7 @@ type acceptance struct {
 // world is one closure with a real OriginSource for O on a crashable
 // simulated disk, a model of A's continuous ledger and A's real authorizer.
 type world struct {
+	floor          *record.ReportFloor // of a submission
 	t              testing.TB
 	ctx            context.Context
 	authority      record.NormalAuthority

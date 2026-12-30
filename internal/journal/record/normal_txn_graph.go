@@ -13,11 +13,11 @@ func VerifyTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error 
 	if _, err := marshal(recovery); err != nil {
 		return err
 	}
-	decoded, err := decodeNormalGraph(recovery, frames)
+	decoded, err := decodeNormalGraph(recovery, frames, nil)
 	if err != nil {
 		return err
 	}
-	if err := verifyDecodedGraph(recovery, decoded, nil); err != nil {
+	if err := verifyDecodedGraph(recovery, decoded, nil, nil); err != nil {
 		return err
 	}
 	return verifyTxnRules(newTxnIndex(decoded))

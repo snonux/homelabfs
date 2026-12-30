@@ -1,6 +1,8 @@
 package record
 
-import "math"
+import (
+	"math"
+)
 
 // normalMinor is the only minor version a frame of this magic and kind may
 // carry: 1 for the HFSNREC lifetime and transition kinds, 2 for the loss and
@@ -23,6 +25,25 @@ func normalMinor(magic string, kind uint16) uint16 {
 		return normalTxnMinor
 	}
 	return 0
+}
+
+// decodeFloored reads a report and the floor behind it, which has a fixed size.
+func decodeFloored(body []byte) (any, error) {
+	var p LifetimeReport
+	at := max(len(body)-ReportFloorSize, 0)
+	floor, err := DecodeReportFloor(body[at:])
+	if err != nil {
+		return nil, err
+	}
+	if err := unmarshal(body[:at], &p, false); err != nil {
+		return nil, err
+	}
+	p.Floor = &floor
+	return p, validateLifetimeReport(p)
+}
+
+func knownMinor(magic string, kind, minor uint16) bool {
+	return minor == normalMinor(magic, kind) || magic == "HFSNREC\x00" && kind == NormalLifetimeReportKind && minor == normalFloorMinor
 }
 
 // validateLifetimeReport checks the context-free report rules: one node, two
@@ -50,8 +71,11 @@ func validateLifetimeReport(v LifetimeReport) error {
 	}
 	for kind, refs := range map[uint16][]NormalRef{NormalFragmentKind: v.Fragments, NormalChoiceKind: v.Choices, NormalResultKind: v.Results} {
 		for _, ref := range refs {
-			valid = valid && ref.Kind == kind && ref.Creator == v.Old && ref.Sequence <= v.VerifiedThrough && same(ref.Stream)
+			valid = valid && ref.Kind == kind && ref.Creator == v.Old && ref.Sequence > v.Floor.At() && ref.Sequence <= v.VerifiedThrough && same(ref.Stream)
 		}
+	}
+	if f := v.Floor; f != nil {
+		valid = valid && f.Through < v.VerifiedThrough && f.Last.Sequence == f.Through && same(f.Last.Stream) && f.Last.Creator.Node == v.Old.Node
 	}
 	if !valid {
 		return failure("normal lifetime report launch/prefix/ref invariant")
@@ -102,6 +126,9 @@ func lifetimeContext(r NormalRecord) error {
 		if p.Torn != nil {
 			valid = valid && p.Torn.Stream == r.Stream
 		}
+		if p.Floor != nil {
+			valid = valid && p.Floor.Last.Stream == r.Stream
+		}
 		for _, refs := range [][]NormalRef{p.Fragments, p.Choices, p.Results} {
 			for _, ref := range refs {
 				valid = valid && ref.Stream == r.Stream
@@ -123,4 +150,22 @@ func containsRef(refs []NormalRef, ref NormalRef) bool {
 		}
 	}
 	return false
+}
+
+// ReportFloorSize is the exact encoded size of a ReportFloor: slot, place, reference, digest.
+const ReportFloorSize = 8 + 8 + NormalRefSize + 32
+
+// EncodeReportFloor returns the bytes of a valid floor, as they stand behind a report.
+func EncodeReportFloor(f ReportFloor) ([]byte, error) { return marshal(f) }
+
+// DecodeReportFloor decodes exactly one floor.
+func DecodeReportFloor(data []byte) (ReportFloor, error) {
+	var f ReportFloor
+	if len(data) != ReportFloorSize {
+		return ReportFloor{}, failure("normal lifetime report without its floor")
+	}
+	if err := unmarshal(data, &f, false); err != nil {
+		return ReportFloor{}, err
+	}
+	return f, nil
 }

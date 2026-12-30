@@ -44,7 +44,7 @@ func (s RestartSessions) SealReplica(ctx context.Context, peer record.Launch, pr
 	}
 	t := &RestartSeal{sessions: s, prior: restartPeer{prior, peer.Incarnation, h}, report: sub.Reports[0].Ref, attestation: bytes.Clone(attestation)}
 	r := s.Node.repl
-	ctx, release, err := r.lease.take(ctx)
+	ctx, release, err := r.lease.takeOver(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (t *RestartSeal) ActivateOpen(ctx context.Context, report record.Hash, adde
 	}
 	n := t.sessions.Node
 	r := n.repl
-	ctx, release, err := r.lease.take(ctx)
+	ctx, release, err := r.lease.takeOver(ctx)
 	if err != nil {
 		return err
 	}
@@ -158,6 +158,7 @@ func (t *RestartSeal) admitSuccessor(ctx context.Context, next record.Launch) er
 		return err
 	}
 	t.sessions.Node.Client().cameBack()
+	t.sessions.Node.repl.roles.producer.Load().cameBack()
 	return nil
 }
 

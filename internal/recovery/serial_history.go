@@ -43,6 +43,52 @@ type SerialHistory struct {
 	// Both exclude a Partner. See serial_returns.go.
 	Returns [][]byte
 	Before  map[record.NormalRef][]byte
+	// Base, if not nil: the history starts at the slot of a checkpoint. Excludes a Partner.
+	Base *HistoryBase
+	// Copies: A takes copies of other streams, so its own one has the checkpoints of its
+	// receivers. They belong to no slot.
+	Copies bool
+}
+
+// HistoryBase is where a history starts whose older part a checkpoint has proved (Takeover
+// part 20): Frames begin with the grant of Floor.Slot, right behind the position Own of A's
+// stream. Returns are those that A sealed behind it, and Before has the frames above Floor and
+// the reports of these returns.
+type HistoryBase struct {
+	Own   uint64
+	Floor record.ReportFloor
+}
+
+// Slots is how many slots lie before the history; 0 for a whole one.
+func (b *HistoryBase) Slots() uint64 {
+	if b == nil {
+		return 0
+	}
+	return b.Floor.Slot - 1
+}
+
+// At is how far the floor covers the origin's stream; 0 without one.
+func (b *HistoryBase) At() uint64 { return b.floor().At() }
+
+func (b *HistoryBase) own() uint64 {
+	if b == nil {
+		return 0
+	}
+	return b.Own
+}
+
+func (b *HistoryBase) floor() *record.ReportFloor {
+	if b == nil {
+		return nil
+	}
+	return &b.Floor
+}
+
+func (h SerialHistory) graphBase() record.GraphBase {
+	if h.Base == nil {
+		return nil
+	}
+	return record.GraphBase{h.Stream: h.Base.Own, h.Base.Floor.Last.Stream: h.Base.Floor.Through}
 }
 
 // Reconcile derives grant decisions from the bytes A would have to
@@ -60,7 +106,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	if len(a.Volumes) != 1 || h.Origin.Node == a.Sequencer.Node || h.Origin.Node == a.OwnerPartner.Node || !h.fits(s) {
 		return stop(Waiting, ReasonUnknownBoundary)
 	}
-	if h.Frontiers.Next != uint64(len(h.Frames))+1 {
+	if h.Frontiers.Next != h.Base.own()+uint64(len(h.Frames))+1 {
 		return stop(Quarantined, "ledger-end")
 	}
 	att, err := segment.DecodeExclusionAttestation(s.Attestation)
@@ -68,10 +114,13 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 		return stop(Quarantined, "ledger-exclusion")
 	}
 	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Settled: h.Settled && h.Partner == nil, Assertions: slices.Clone(h.Assertions),
-		RetainedFrames: make(map[record.NormalRef][]byte)}
-	b := serialBuilder{l: &l, partner: h.Partner, before: h.Before, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
+		RetainedFrames: make(map[record.NormalRef][]byte), Floor: h.Base.floor()}
+	b := serialBuilder{base: h.Base, below: h.graphBase(), copies: h.Copies, l: &l, partner: h.Partner, before: h.Before, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
 	if !b.launchesOf(h.Origin, h.Returns) || h.Partner != nil && len(h.Returns) != 0 {
 		return stop(Quarantined, "ledger-returns")
+	}
+	if h.Base != nil && (h.Partner != nil || !b.startAt(h.Frames)) {
+		return stop(Quarantined, "ledger-base")
 	}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {
 		if reason == "ledger-scope" {
@@ -147,6 +196,9 @@ func (h SerialHistory) fits(s Submission) bool {
 }
 
 type serialBuilder struct {
+	base      *HistoryBase
+	below     record.GraphBase
+	copies    bool
 	partner   []Frame
 	before    map[record.NormalRef][]byte
 	launches  []record.Launch    // of the origin, in order; the last one is l.Old
@@ -173,10 +225,25 @@ func sameSelected(a, b *record.SelectedRef) bool {
 	return a == b || a != nil && b != nil && *a == *b
 }
 
+// startAt begins right before the grant of the base's slot, whose predecessor is the cut there.
+func (b *serialBuilder) startAt(frames []Frame) bool {
+	if len(frames) == 0 || b.base.Own == 0 {
+		return false
+	}
+	r, err := record.DecodeNormal(frames[0].Raw)
+	g, ok := r.Payload.(record.NormalGrant)
+	slot := b.base.Floor.Slot
+	if err != nil || !ok || g.Slot.Serial != slot || slot < 2 || g.Predecessor == nil || g.Predecessor.Slot.Serial != slot-1 {
+		return false
+	}
+	b.l.IssuedThrough, b.published = slot-1, g.Predecessor
+	return true
+}
+
 func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string {
 	for i, f := range frames {
 		ref, err := record.NormalReference(f.Raw)
-		if err != nil || ref != f.Ref || ref.Stream != stream || ref.Sequence != uint64(i)+1 || ref.Creator != b.l.Authority.Sequencer {
+		if err != nil || ref != f.Ref || ref.Stream != stream || ref.Sequence != b.base.own()+uint64(i)+1 || ref.Creator != b.l.Authority.Sequencer {
 			return "ledger-frame"
 		}
 		r, err := record.DecodeNormal(f.Raw)
@@ -203,6 +270,10 @@ func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string 
 		case record.SlotSelection:
 			if !b.selectSlot(ref, r.Operation, p) {
 				return "ledger-selection"
+			}
+		case record.NormalFrontier:
+			if !b.copies {
+				return "ledger-scope"
 			}
 		default:
 			return "ledger-scope"
@@ -286,7 +357,9 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 	graph := record.NormalRecovery{Authority: b.l.Authority, IssuedThrough: b.l.IssuedThrough, Selected: b.published}
 	frames := make(map[record.NormalRef][]byte)
 	for _, f := range own {
-		frames[f.Ref] = f.Raw
+		if f.Ref.Kind != record.NormalFrontierKind {
+			frames[f.Ref] = f.Raw
+		}
 	}
 	for _, f := range b.partner {
 		frames[f.Ref] = f.Raw
@@ -298,7 +371,16 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 		// for the frames of Old. Even a single unlisted position needs a wider recovery path.
 		stream := maps.Clone(r.Frames)
 		maps.Copy(stream, b.before)
-		if uint64(len(stream)) != r.Payload.VerifiedThrough || len(stream) != len(r.Frames)+len(b.before) || !b.inOrder(stream, r.Stream) {
+		if len(stream) != len(r.Frames)+len(b.before) {
+			return false
+		}
+		for _, ref := range b.returns { // one below the floor is there for its seal alone
+			if ref.Sequence <= b.base.floor().At() {
+				frames[ref] = stream[ref]
+				delete(stream, ref)
+			}
+		}
+		if uint64(len(stream)) != r.Payload.VerifiedThrough-b.base.floor().At() || !b.inOrder(stream, r.Stream) {
 			return false
 		}
 		for ref, raw := range stream {
@@ -309,7 +391,7 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 		}
 	}
 	for ref, raw := range frames {
-		deps, err := record.NormalFrameDependencies(raw)
+		deps, err := b.below.Dependencies(raw, frames)
 		if err != nil {
 			return false
 		}
@@ -318,7 +400,7 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 	}
 	slices.SortFunc(graph.Graph, func(x, y record.RecoveryNode) int { return compareRef(x.Frame, y.Frame) })
 	authority, err := record.EncodeNormalAuthority(b.l.Authority)
-	return err == nil && record.VerifyNormalGraphAuthorities(graph, frames, [][]byte{authority}) == nil
+	return err == nil && record.VerifyNormalGraphAbove(graph, frames, [][]byte{authority}, b.below) == nil
 }
 
 // A result follows the origin's own choice, even before A emits its
@@ -415,7 +497,7 @@ func LastFrames(frames []Frame) (out [][]byte) {
 	return append(Returned(frames), out...)
 }
 
-// OnlySyncsBeside reports whether frames, a whole stream in order, hold three
+// OnlySyncsBeside reports whether frames, a whole stream in order or all of it above a floor, hold three
 // frames for each write that has a result and beside them only syncs, and the reports
 // that begin a later launch. A report names the frames of the writes alone, so only
 // its sender can look at the others.
@@ -423,6 +505,10 @@ func OnlySyncsBeside(frames []Frame, hash record.Hash, sequencer record.Launch) 
 	var last record.NormalRef
 	var cut record.SelectedRef
 	writes, others := 0, 0
+	first := uint64(1)
+	if len(frames) != 0 {
+		first = frames[0].Ref.Sequence
+	}
 	for i, f := range frames {
 		switch p := f.Record.Payload.(type) {
 		case record.NormalResult:
@@ -431,8 +517,8 @@ func OnlySyncsBeside(frames []Frame, hash record.Hash, sequencer record.Launch) 
 		case record.LifetimeReport:
 			others++
 		case record.NormalBarrier:
-			if !soleOriginSync(p, f.Ref, last, cut, hash, f.Ref.Creator, sequencer) || p.Sources[0].Through > uint64(i) ||
-				frames[p.Sources[0].Through-1].Ref != p.Sources[0].Last {
+			if !soleOriginSync(p, f.Ref, last, cut, hash, f.Ref.Creator, sequencer) || p.Sources[0].Through < first || p.Sources[0].Through-first >= uint64(i) ||
+				frames[p.Sources[0].Through-first].Ref != p.Sources[0].Last {
 				return false
 			}
 			others++

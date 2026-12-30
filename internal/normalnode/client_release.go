@@ -42,6 +42,7 @@ type holdsFunc func(ctx context.Context, frames []record.NormalRef) error
 type ownCopies struct {
 	self  record.Launch
 	holds holdsFunc
+	end   func(context.Context, record.OriginStream) (*record.NormalRef, error) // Node.copyEnd, or nil
 }
 
 func (o ownCopies) VerifyCoverage(c memory.Coverage) error {

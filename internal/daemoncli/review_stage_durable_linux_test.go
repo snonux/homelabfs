@@ -65,7 +65,7 @@ func TestReviewStageFragmentThatWasDurable(t *testing.T) {
 
 // The last change that the volume has room for never came to C's disk.
 func TestReviewStageWhenFull(t *testing.T) {
-	x, m, o, c := cutLab(t)
+	x, m, o, c := fullLab(t)
 	file := x.create(0, "file")
 	for i := range 60 {
 		if st := x.write(0, file, "n"+itoa(100+i)); st != 0 {

@@ -51,7 +51,7 @@ func BuildReports(s Scan, in ReportInput) ([]Report, error) {
 	last := s.Inspection.Last
 	for i, old := range olds {
 		p := record.LifetimeReport{Authority: in.Authority, Old: old, Successor: in.Successor, Attempt: in.Attempt,
-			VerifiedThrough: s.next() - 1 + uint64(i), Last: last, Exclusion: in.Exclusion}
+			VerifiedThrough: s.next() - 1 + uint64(i), Last: last, Exclusion: in.Exclusion, Floor: s.Floor}
 		if i == 0 {
 			p.Torn = s.Inspection.Torn
 		}
@@ -124,7 +124,8 @@ func closedLaunch(frames []Frame, l record.Launch) bool {
 
 // settled reports whether every listed fragment's grant has a durable choice
 // in the stream and a result (COMMIT or NO_EFFECT). A DECLINE without its
-// result keeps the launch open: A still has to complete NO_EFFECT for it.
+// result keeps the launch open: A still has to complete NO_EFFECT for it. Of a scan above a
+// floor a fragment below its first frame is settled: its slot is published (Takeover part 20).
 func settled(frames []Frame, fragments []record.NormalRef) bool {
 	choices, results := map[record.NormalRef]uint8{}, map[record.NormalRef]bool{}
 	for _, f := range frames {
@@ -136,6 +137,9 @@ func settled(frames []Frame, fragments []record.NormalRef) bool {
 		}
 	}
 	for _, ref := range fragments {
+		if ref.Sequence < frames[0].Ref.Sequence {
+			continue
+		}
 		grant, ok := grantOf(frames, ref)
 		if !ok {
 			return false

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"slices"
@@ -42,7 +43,21 @@ type restartDisk struct {
 	files          restartBudget
 	origins        []recovery.ReportPrefix
 	local          map[string]*restartEntry
+	floorOf        func() *record.ReportFloor // node A's floor for this return, or nil
+	floor          *record.ReportFloor        // as of the last list
+	scan           recovery.Scan              // the last one
+	first          *restartDisk               // of the first pass of this return, for a later one
 }
+
+// again is d for one more pass over the same journal. What lies up to the floor is read once
+// in a return, for a journal can be long. A later pass compares the metadata of these files.
+func (d *restartDisk) again() *restartDisk {
+	return &restartDisk{journal: d.journal, current: d.current, limits: d.limits, floorOf: d.floorOf, first: d}
+}
+
+// maxAbove is how many entries of a journal a return takes, or how many above the floor. Those
+// below it are only counted: node A has as many.
+const maxAbove = 4096
 
 func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p record.Launch) ([]record.OriginStream, error) {
 	d.pending = nil
@@ -58,7 +73,16 @@ func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p reco
 	}
 	d.pending = slices.Clone(streams)
 	d.copies = restartCopies{a: a, previous: p, claims: make(map[record.OriginStream][]restartClaim)}
-	d.files = restartBudget{Backend: d.journal, entries: 4096, bytes: 64 << 20, listed: make(map[string]*restartEntry)}
+	if d.floor = nil; d.floorOf != nil {
+		d.floor = d.floorOf()
+	}
+	if d.floor.At() > math.MaxInt32 || d.first != nil && !d.floor.Equal(d.first.floor) {
+		return nil, errRestartInventory
+	}
+	d.files = restartBudget{Backend: d.journal, entries: maxAbove + int(d.floor.At()), bytes: 64 << 20, listed: make(map[string]*restartEntry), floor: d.floor.At()}
+	if d.first != nil && d.floor != nil {
+		d.files.known = d.first.files.listed
+	}
 	return streams, nil
 }
 
@@ -68,7 +92,16 @@ func (d *restartDisk) Scan(ctx context.Context, s record.OriginStream) (recovery
 		d.local = nil
 		return recovery.Scan{}, errors.New("restart: stream outside the current inventory")
 	}
-	scan, err := recovery.ScanStream(ctx, &d.files, s, d.limits)
+	var scan recovery.Scan
+	var err error
+	if d.files.known != nil {
+		if d.first.scan.Stream != s {
+			return recovery.Scan{}, errRestartInventory
+		}
+		scan, err = d.first.scan.Again(ctx, &d.files, d.limits)
+	} else {
+		scan, err = recovery.ScanStreamAbove(ctx, &d.files, s, d.limits, d.floor)
+	}
 	if err == nil {
 		err = d.copies.remember(scan)
 	}
@@ -81,6 +114,7 @@ func (d *restartDisk) Scan(ctx context.Context, s record.OriginStream) (recovery
 		d.local = nil
 		return recovery.Scan{}, err
 	}
+	d.scan = scan
 	d.origins = append(d.origins, scan.Prefix())
 	d.pending = d.pending[1:]
 	return scan, nil
@@ -95,6 +129,9 @@ type restartBudget struct {
 	bytes       int64
 	listed      map[string]*restartEntry
 	opened      map[string]vfs.Info
+	// Frames up to floor cost no bytes: nothing keeps them. Those of a pass before are known.
+	floor uint64
+	known map[string]*restartEntry
 }
 
 type restartDir struct {
@@ -132,15 +169,31 @@ func (d restartDir) ReadDir(ctx context.Context, n int) ([]vfs.Entry, error) {
 		if b.directories {
 			continue
 		}
-		if _, frame := segment.FrameNumber(e.Name); !frame {
+		n, frame := segment.FrameNumber(e.Name)
+		if !frame {
 			if _, seal := segment.SealNumber(e.Name); !seal {
 				return nil, errors.New("restart: only untrimmed streams are supported")
 			}
 		}
+		name := path.Join(d.dir, e.Name)
+		if frame && n <= b.floor {
+			if e.Info.Size < 0 || b.listed[name] != nil {
+				return nil, segment.ErrCorrupt
+			}
+			entry := &restartEntry{info: e.Info}
+			if b.known != nil {
+				old := b.known[name]
+				if old == nil || !old.read || old.info != e.Info {
+					return nil, errRestartInventory
+				}
+				*entry = *old
+			}
+			b.listed[name] = entry
+			continue
+		}
 		if e.Info.Size < 0 || e.Info.Size > b.bytes {
 			return nil, segment.ErrLimit
 		}
-		name := path.Join(d.dir, e.Name)
 		if b.listed[name] != nil {
 			return nil, segment.ErrCorrupt
 		}

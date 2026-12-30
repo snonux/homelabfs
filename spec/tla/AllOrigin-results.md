@@ -1,8 +1,8 @@
 # All-origin bounded model verification (`dz3`)
 
 > **What:** The recorded runs of the all-origin TLA+ model (dz3), its RC06
-> rerun and the X restarts with an unstaged grant. **When:** When citing or
-> rerunning the all-origin model checks. **Sections:** X restart twice (2026-12-30), X restart with an unstaged
+> rerun, the X restarts with an unstaged grant and the return above a floor. **When:** When citing or
+> rerunning the all-origin model checks. **Sections:** return above a floor and X restart twice (2026-12-30), X restart with an unstaged
 > grant (2026-12-29) and RC06 rerun (kz4, 2026-12-12), both unpinned TLC,
 > development evidence; dz3 record (31 October 2026). This summary is not
 > normative; the text below decides.
@@ -12,6 +12,31 @@ This file records the finite scopes in
 its atomic complete-fragment/cache/dependency assumptions and explicitly seeded
 recovery component graphs. It does not prove full ordinary-to-recovery
 composition, runtime refinement, arbitrary bounds or distributed readiness.
+
+## Return above a floor (2026-12-30): unpinned TLC, development evidence
+
+[Scope and limits](models/06-transport-and-all-origin.md#return-above-a-floor-returnfloortla-2026-12-30).
+Another module, `ReturnFloor.tla`, SHA-256
+`078d8dd3773d5ad6ec6533ca02c60e03f2f70ed8ddd5b0a3679ef443dd81fee0`; same jar and settings as the section below.
+**Verdict: no violation in this finite scope; each rule that a mutation leaves out is needed.**
+
+| Profile | Result | Generated | Distinct | Queued | Depth |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ReturnFloorFault | complete, no violation | 7,922 | 4,865 | 0 | 29 |
+| ReturnFloorTwice | complete, no violation | 785,669 | 318,930 | 0 | 46 |
+| ReturnFloorTwiceFault | complete, no violation | 994,200 | 550,080 | 0 | 41 |
+| ReturnFloorNegativeCopyEnd | `CopyFits` broken, as expected | 253 | 198 | 94 | 8 |
+| ReturnFloorNegativeDigest | `NothingLost` broken, as expected | 26,229 | 18,494 | 3,354 | 20 |
+| ReturnFloorNegativeFloorOfC | `NothingLost` broken, as expected | 27,987 | 18,494 | 3,354 | 20 |
+| ReturnFloorNegativeNoCopy | `FloorHeld` broken, as expected | 343 | 214 | 57 | 11 |
+| ReturnFloorNegativeStated | `NothingLost` broken, as expected | 213 | 151 | 59 | 8 |
+| ReturnFloorNegativeStatedAbove | `NoFalseRefusal` broken, as expected | 6,935 | 3,683 | 593 | 19 |
+| ReturnFloorNegativeThaw | `NothingLost` broken, as expected | 26,303 | 18,559 | 3,401 | 20 |
+| ReturnFloorWitnessAgain, Floor, Open, Refused | reached, as expected | 20,627 to 25,349 | 15,143 to 18,493 | 3,041 to 3,354 | 19 to 20 |
+
+An earlier form of the module let C write one slot again and again before A heard of its result. It had no end, so
+its runs of 50 minutes proved nothing. It also took what a return wrote for something that C had called durable,
+which hid the fault that `StatedAbove` shows now; the independent review found that one in the code.
 
 ## X restart twice (2026-12-30): unpinned TLC, development evidence
 

@@ -333,8 +333,8 @@ default). Everything else waits as before.
    and every slot of the launches before it is published (2026-12-30; *before:* only O's
    first return). A knows it by its own seals and reports of those returns, and O's
    stream has one report for each, by the launch that came, about the one right before it.
-   No other node can hold frames of O's stream (no copies, no
-   checkpoints). Otherwise the closure is `WAITING(origin-grant-not-durable)`.
+   No node but A can hold frames of O's stream (no copies elsewhere; A's own and its
+   checkpoints: [part 20](20-return-above-a-floor.md)). Otherwise the closure is `WAITING(origin-grant-not-durable)`.
 2. A is continuous. It has the exact grant frame, of kind 3, durable in its own
    stream below the seal. g is not selected. If A is not continuous, this is `er3`.
 3. A holds no CHOICE or RESULT acceptance for g. One of them with a report that
@@ -418,7 +418,7 @@ O finished, in these forms (`replication/verify/successor.go`):
 - `staged`: the DECLINE and the result are of S.
 - `pending`, `decline`: the COMMIT or DECLINE is of `Old`, the result of S.
 - `staged` without the grant on O's disk: the fragment, the DECLINE and the
-  result are of S. No checkpoint takes such a slot (`closure`), so none lies behind a cut.
+  result are of S. A checkpoint takes such a slot only with A's seal between grant and selection (`closure.stagedByRight`).
 
 O is neither A's nor B's node. All of the following must hold, or the slot is refused:
 

@@ -92,7 +92,7 @@ func ScanOriginSource(ctx context.Context, backend Backend, stream record.Origin
 	if err != nil {
 		return err
 	}
-	in, err := s.inspect(ctx)
+	in, err := s.inspect(ctx, 0)
 	if errors.Is(err, ErrAnchoredInspection) {
 		return nil
 	}
