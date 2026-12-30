@@ -60,7 +60,7 @@ func checkSources(m record.ClosureCheckpoint, in Inputs) (sourceIndex, error) {
 // covered. A selection's predecessor always has the same authority and
 // sequencer (validPredecessor), so every slot of a chain ending at K is
 // written by K's sequencer; VerifyFrames binds this to the selection bytes.
-func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *record.ClosureCheckpoint) error {
+func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *predecessor) error {
 	start, err := firstSerial(m, pred)
 	if err != nil {
 		return err
@@ -99,7 +99,7 @@ func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *record.Closu
 // firstSerial is 1 from genesis or when the predecessor's K is of another
 // authority or sequencer lifetime, otherwise one past the predecessor's K;
 // a named predecessor must be supplied and match the digest exactly.
-func firstSerial(m record.ClosureCheckpoint, pred *record.ClosureCheckpoint) (uint64, error) {
+func firstSerial(m record.ClosureCheckpoint, pred *predecessor) (uint64, error) {
 	if m.Predecessor == nil {
 		if pred != nil {
 			return 0, refuse(RuleSlots, "predecessor supplied but not named")
@@ -109,7 +109,7 @@ func firstSerial(m record.ClosureCheckpoint, pred *record.ClosureCheckpoint) (ui
 	if pred == nil {
 		return 0, refuse(RuleSlots, "named predecessor not supplied")
 	}
-	d, err := record.ClosureCheckpointDigest(*pred)
+	d, err := pred.digest()
 	if err != nil || d != *m.Predecessor || pred.Closure != m.Closure || pred.Cluster != m.Cluster {
 		return 0, refuse(RuleSlots, "predecessor digest or closure differs")
 	}

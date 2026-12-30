@@ -171,10 +171,13 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if (c.Client.Barriers || c.Client.Numbered) && c.Roles != nil && c.Roles.runs != nil {
 		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs")
 	}
-	if (c.Client.Numbered || c.Client.LabRestart) && (c.Client.Retirement || c.Client.Checkpoints != nil) {
-		// A repeated number is answered from what nothing may retire, and A checks the journal
-		// of a node that comes back against every frame of the run (serial_returns.go).
-		return c, fmt.Errorf("numbered requests and a restart with data exclude retirement and checkpoints")
+	if c.Client.Numbered && (c.Client.Retirement || c.Client.Checkpoints != nil) {
+		return c, fmt.Errorf("numbered requests exclude retirement and checkpoints") // a repeated number is answered from what nothing may retire
+	}
+	// A checks the journal of a node that comes back against its memory. Retirement moves the
+	// place where that starts (return_floor.go); checkpoints alone never would.
+	if c.Client.LabRestart && c.Client.Checkpoints != nil && !c.Client.Retirement {
+		return c, fmt.Errorf("a restart with data beside checkpoints needs retirement")
 	}
 	// Beside retirement it is for the mount, whose syncs each come behind a change: the frames
 	// of others would stay at A, since only a newer cut takes them.
@@ -233,6 +236,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }
 	if c.Client.Retirement {
 		roles.holds = n.holds
+		if c.Client.LabRestart {
+			roles.floors, roles.copyEnd = true, n.copyEnd
+		}
 	}
 	c.Roles, c.Carrier = &roles, &CarrierOptions{Planner: k.plan, Observe: k.replies.observe}
 	n.client = k

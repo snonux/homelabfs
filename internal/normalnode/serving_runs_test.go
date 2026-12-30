@@ -612,9 +612,9 @@ func TestWhoRunsTheService(t *testing.T) {
 		"A checks ordinary B frames held in its own ledger under Sequence, without calling B's service": {
 			"published_install.go RestartSeal.publishedTip: h.Partner",
 			"published_seal.go closure.publishedEvidence: h.Partner",
+			"published_seal.go onlyPublished: h.Partner",
 			"published_seal.go closure.retainedReport: h.Partner",
 			"serial_seal.go closure.retainedHistory: h.Partner",
-			"serial_seal.go closure.serialSeal: h.Partner",
 		},
 		"Restart compares the partner launch in coordination records without opening a service": {
 			"restart_hint.go activationHint: Partner.Node",

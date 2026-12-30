@@ -191,7 +191,7 @@ func recoveryError(err error) error {
 // has no predecessor: its base is its own.
 func successorImages(ctx context.Context, in TransactionRecovery, began int) ([]storage.Snapshot, error) {
 	first, next := in.Evidence.Successor, in.Evidence.Successor
-	if len(in.Evidence.Predecessors) > 0 {
+	if n := len(in.Evidence.Predecessors); n > 0 && began <= n { // or the start is inside the successor
 		first = in.Evidence.Predecessors[max(began, 1)-1]
 	}
 	if len(in.Images) != len(first.Volumes) {

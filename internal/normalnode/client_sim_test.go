@@ -55,7 +55,7 @@ func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, lim
 		}
 		rc.Committed = EmptyBaseline{Limits: storeLimits, MaxBytes: 1 << 20, Shared: true}
 		n := &Node{repl: carrier.repl, carrier: carrier}
-		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &options})
+		cfg, err := n.prepareClient(ReplicationConfig{OrderedReplica: options.LabRestart, Roles: rc, Carrier: &CarrierOptions{}, Client: &options})
 		if err != nil {
 			t.Fatal(err)
 		}

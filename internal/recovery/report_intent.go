@@ -32,16 +32,25 @@ type ReportPrefix struct {
 // Prefix hashes a sequence of fixed-size frame hashes in journal order.
 func (s Scan) Prefix() ReportPrefix {
 	p := ReportPrefix{Stream: s.Stream, Through: s.Inspection.VerifiedThrough}
-	h := sha256.New()
+	sums := slices.Clone(s.Below)
 	for _, f := range s.Frames {
-		sum := sha256.Sum256(f.Raw)
-		h.Write(sum[:])
+		sums = append(sums, sha256.Sum256(f.Raw))
 	}
-	copy(p.Digest[:], h.Sum(nil))
+	p.Digest = PrefixDigest(sums)
 	if s.Inspection.Torn != nil {
 		p.Torn = *s.Inspection.Torn
 	}
 	return p
+}
+
+// PrefixDigest is the SHA-256 over sums, the SHA-256 of each frame of a stream in order.
+func PrefixDigest(sums []record.Hash) (out record.Hash) {
+	h := sha256.New()
+	for _, sum := range sums {
+		h.Write(sum[:])
+	}
+	copy(out[:], h.Sum(nil))
+	return out
 }
 
 func (m *Machine) prepareReports(ctx context.Context) ([]record.Launch, error) {

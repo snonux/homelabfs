@@ -9,7 +9,7 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 func verifyTxnClaims(x txnIndex) error {
 	claims := map[RequestID]NormalRef{}
 	return each(x, func(ref NormalRef, _ NormalRecord, c TxnClaim) error {
-		s := payloadOf[TxnSession](x, c.Session)
+		s := x.session(c.Session)
 		if s.State != TxnSessionOpen || txnSessionID(s) != c.ID.Request.Session {
 			return failure("normal transaction claim names a foreign session")
 		}
@@ -61,7 +61,7 @@ func txnFloorOf(x txnIndex, ref NormalRef) (fsapi.SessionID, uint64) {
 	case TxnSession:
 		return txnSessionID(p), p.Floor
 	case TxnFloor:
-		return txnSessionID(payloadOf[TxnSession](x, p.Session)), p.NewFloor
+		return txnSessionID(x.session(p.Session)), p.NewFloor
 	}
 	return fsapi.SessionID{}, 0
 }
@@ -71,8 +71,11 @@ func txnFloorOf(x txnIndex, ref NormalRef) (fsapi.SessionID, uint64) {
 // result per claimed number it retires.
 func verifyTxnSessions(x txnIndex) error {
 	if err := each(x, func(_ NormalRef, _ NormalRecord, f TxnFloor) error {
-		open := payloadOf[TxnSession](x, f.Session)
+		open := x.session(f.Session)
 		id, previous := txnFloorOf(x, f.Previous)
+		if x.from.has(f.Previous) {
+			id, previous = x.from.floor(txnSessionID(open), f.PreviousFloor)
+		}
 		if open.State != TxnSessionOpen || id != txnSessionID(open) || previous != f.PreviousFloor {
 			return failure("normal transaction session floor chain")
 		}
@@ -84,7 +87,11 @@ func verifyTxnSessions(x txnIndex) error {
 		if s.State != TxnSessionClosed {
 			return nil
 		}
-		if id, floor := txnFloorOf(x, *s.Previous); id != txnSessionID(s) || floor != s.Floor {
+		id, floor := txnFloorOf(x, *s.Previous)
+		if x.from.has(*s.Previous) {
+			id, floor = x.from.floor(txnSessionID(s), s.Floor)
+		}
+		if id != txnSessionID(s) || floor != s.Floor {
 			return failure("normal transaction CLOSED session does not repeat the latest floor")
 		}
 		return nil
@@ -93,7 +100,13 @@ func verifyTxnSessions(x txnIndex) error {
 
 func txnFloorTerminal(x txnIndex, f TxnFloor, id fsapi.SessionID) error {
 	numbers := map[uint64]NormalRef{}
+	if err := x.from.terminal(f, id, numbers); err != nil {
+		return err
+	}
 	for _, ref := range f.Terminal {
+		if x.from.has(ref) {
+			continue
+		}
 		r := payloadOf[TxnResult](x, ref)
 		n := r.ID.Request.Number
 		if r.ID.Request.Session != id || n <= f.PreviousFloor || n > f.NewFloor || numbers[n] != (NormalRef{}) {
@@ -159,8 +172,11 @@ func verifyTxnBinds(x txnIndex) error {
 		return err
 	}
 	return each(x, func(_ NormalRef, _ NormalRecord, b TxnBind) error {
-		a := payloadOf[TxnAffinity](x, b.Affinity)
+		a := x.affinity(b.Affinity)
 		for _, member := range a.Members {
+			if x.from.has(b.Affinity) { // the start names only whole ones
+				break
+			}
 			if !txnAffinityProtected(x, a, member) {
 				return failure("normal transaction bind requires the affinity on every member")
 			}
@@ -176,7 +192,7 @@ func verifyTxnBindRoles(x txnIndex) error {
 		if !x.protected(b.Claim) {
 			return failure("normal transaction bind requires a protected claim")
 		}
-		a := payloadOf[TxnAffinity](x, b.Affinity)
+		a := x.affinity(b.Affinity)
 		if len(a.Members) == 0 || b.Coordinator != a.Members[0] {
 			return failure("normal transaction coordinator is not the lowest affinity member")
 		}

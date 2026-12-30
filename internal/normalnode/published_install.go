@@ -30,7 +30,7 @@ func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, rea
 		return ErrNotReady
 	}
 	r := t.sessions.Node.repl
-	ctx, release, err := r.lease.take(ctx)
+	ctx, release, err := r.lease.takeOver(ctx)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (t *RestartSeal) publishedTip(ctx context.Context, cl *closure, j *SharedJo
 	if err != nil {
 		return zero, err
 	}
-	if !cl.publishedEvidence(&h, &sub.Reports[0], x) {
+	if !cl.copiedEvidence(ctx, &h, &sub.Reports[0], x) {
 		return zero, ErrNotReady
 	}
 	out, err := cl.replayTip(ctx, h, sub)
@@ -97,7 +97,7 @@ func (t *RestartSeal) publishedTip(ctx context.Context, cl *closure, j *SharedJo
 	}
 	f, err := record.DecodeNormal(out.Seal)
 	p, ok := f.Payload.(record.LifetimeSeal)
-	earlier := int(p.IssuedThrough) - len(p.Grants) - len(h.Partner)/3 // serialSeal has counted them
+	earlier := int(p.IssuedThrough-h.Base.Slots()) - len(p.Grants) - len(h.Partner)/3 // serialSeal has counted them
 	if err != nil || !ok || p.State != 2 && len(h.Returns) == 0 || len(p.Reports) != 1 || p.Reports[0] != t.report || len(p.Grants) == 0 && len(h.Returns) == 0 ||
 		!x.unfinished && (len(p.Unresolved) != 0 || len(p.Retained) != 3*len(p.Grants)) || earlier < 0 || earlier != 0 && len(h.Returns) == 0 {
 		return zero, ErrNotReady

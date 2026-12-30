@@ -8,10 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"git.buetow.org/homelabfs/internal/coord"
-	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 const orderedPortFlag = " --ordered-restart-port 7641"
@@ -26,40 +22,30 @@ func (v *labVMs) formationDirs() string {
 	return orderedPortFlag + " --ordered-formation-dir " + dir
 }
 
-// formOrdered does by hand what docs/spec/Replication-protocol-W1-config.md,
-// "Ordered first launch", asks of the operator, and activates the authority as the
-// coordinator, which has no program yet.
+// ordered reports whether the daemons begin with an ordered first launch.
+func (v *labVMs) ordered() bool { return v.configs[0].AllOriginNFSLabRestart }
+
+// register is authority-register on A's VM. The certificate of the operator is there meanwhile.
+func (v *labVMs) register() {
+	v.t.Helper()
+	cert, key := v.etcd.pki.identity(v.t, "first", false)
+	v.putFile(0, "exchange/first.crt", cert)
+	v.putFile(0, "exchange/first.key", key)
+	x := v.dir + "/exchange/"
+	v.homelabfs(0, "authority-register --config "+v.dir+"/config.json --authority "+x+"source --cluster "+uuidN(1).String()+" --etcd-cert "+x+"first.crt --etcd-key "+x+"first.key")
+	v.on(0, nil, "rm "+x+"first.crt "+x+"first.key")
+}
+
+// formOrdered makes the authority with the commands that an operator uses, and carries the
+// records of the first launch from node to node (docs/spec/Static-cluster.md, "The first
+// authority of an ordered formation").
 func (v *labVMs) formOrdered() {
 	v.t.Helper()
-	var launches [3]record.Launch
-	for m := range v.configs {
-		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
-		name := strings.TrimSpace(string(v.on(m, nil, "ls "+v.dir+"/control/launch-order-v1")))
-		_, id, ok := strings.Cut(strings.TrimSuffix(name, ".json"), "-")
-		incarnation, err := fsapi.ParseUUID(id)
-		if !ok || err != nil {
-			v.t.Fatalf("first launch %q: %v", name, err)
-		}
-		launches[m] = record.Launch{Node: nodeOf(v.t, v.configs[m]), Incarnation: incarnation}
-	}
-	a := activateOrdered(v.t, v.etcd.client(coord.Controller), v.policy, launches)
-	source, err := os.Open(writeSource(v.t, a, nil))
-	if err != nil {
-		v.t.Fatal(err)
-	}
-	defer func() { _ = source.Close() }()
-	for m := range v.configs {
-		if _, err := source.Seek(0, 0); err != nil {
-			v.t.Fatal(err)
-		}
-		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange")
-		v.put(m, "exchange/source", source)
-		v.homelabfs(m, "authority-install --config "+v.dir+"/config.json --authority "+v.dir+"/exchange/source --cluster "+a.Cluster.String())
-	}
+	v.form()
 	dir := uuidN(101).String()
 	for _, kind := range []string{"attestation", "receipt"} {
 		for m := range v.configs {
-			name := filepath.Join(dir, formationFile(launches[m].Node, kind))
+			name := filepath.Join(dir, formationFile(nodeOf(v.t, v.configs[m]), kind))
 			path := v.dir + "/" + name
 			raw := v.on(m, nil, "for i in $(jot 120); do test -s "+path+" && test -z \"$(tail -c 1 "+path+")\" && exec cat "+path+"; sleep 1; done; exit 1")
 			for to := range v.configs {
@@ -152,8 +138,14 @@ func TestLabRestartLargeVolumeThreeVMs(t *testing.T) {
 	cutUnderLoad(t, 60, 2, 110, 2048, withLabLarge)
 }
 
+// The same on a volume that goes on: 200 writes and as many syncs, three times what A's view
+// has room for. Each return begins at A's floor, and checkpoints and retirement go on between.
+func TestLabRestartGoesOnThreeVMs(t *testing.T) {
+	cutUnderLoad(t, 40, 3, 100, 128, withLabGoesOn)
+}
+
 // cutUnderLoad cuts C's power for the first time once the program at A has count writes confirmed. The volume
-// takes 63 changes, or 255 withLabLarge: two files, twice that many writes and what the mounts need.
+// takes 63 changes, or 255 withLabLarge, or more withLabGoesOn: two files, twice that many writes and what the mounts need.
 func cutUnderLoad(t *testing.T, count, cuts, writes, size int, more ...func(*Config)) {
 	v := startLabVMs(t, func(c *Config, listen string) {
 		withLabRestart(c, listen)

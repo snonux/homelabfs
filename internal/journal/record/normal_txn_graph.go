@@ -13,11 +13,11 @@ func VerifyTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error 
 	if _, err := marshal(recovery); err != nil {
 		return err
 	}
-	decoded, err := decodeNormalGraph(recovery, frames)
+	decoded, err := decodeNormalGraph(recovery, frames, nil)
 	if err != nil {
 		return err
 	}
-	if err := verifyDecodedGraph(recovery, decoded, nil); err != nil {
+	if err := verifyDecodedGraph(recovery, decoded, nil, nil); err != nil {
 		return err
 	}
 	return verifyTxnRules(newTxnIndex(decoded))
@@ -57,10 +57,11 @@ type txnIndex struct {
 	selection map[NormalRef]NormalRef
 	result    map[NormalRef]NormalRef
 	accepted  map[NormalRef]bool
+	from      *txnBelow // what lies below a start, nil for a whole graph
 }
 
 func newTxnIndex(graph map[NormalRef]NormalRecord) txnIndex {
-	x := txnIndex{graph, map[NormalRef]NormalRef{}, map[NormalRef]NormalRef{}, map[NormalRef]bool{}}
+	x := txnIndex{graph: graph, selection: map[NormalRef]NormalRef{}, result: map[NormalRef]NormalRef{}, accepted: map[NormalRef]bool{}}
 	for ref, r := range graph {
 		switch p := r.Payload.(type) {
 		case SlotSelection:

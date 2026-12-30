@@ -53,7 +53,8 @@ type closure struct {
 	early          earlyDurable
 	stated         statedDurable
 	returns        returns // completed, under serial.Sequence
-	clients        bool    // the client path: REQUESTs reach the Machine
+	floor          returnFloor
+	clients        bool // the client path: REQUESTs reach the Machine
 	isolateRetries bool
 	syncRoute      *syncRoute // optional, under the stream lock
 	ended          endedSessions
@@ -109,6 +110,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	}
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.resumes()}
 	c.hold.boundRoomWait = s.cfg.boundRoomWait
+	c.floor.on = s.cfg.floors
 	c.isolateRetries = s.cfg.isolateRetries && s.cfg.runs == nil
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	if s.cfg.runs != nil {
@@ -264,7 +266,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 		m.OneOrder = c.runs.order
 	}
 	if s.cfg.holds != nil {
-		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds}
+		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds, end: s.cfg.copyEnd}
 		m.Coverage = c.copies
 	}
 	c.recipient, err = memory.New(m)

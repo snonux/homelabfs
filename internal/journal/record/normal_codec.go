@@ -24,7 +24,7 @@ type normalHeader struct {
 // 3.1 for the lifetime and transition kinds, 3.2 for the RC05
 // release/policy kinds and the RC04 loss recovery kind 19, 3.3 for the
 // EM20 placement kinds 28/29 and the SN21 transaction kinds 40-53, or 3.4 for
-// the snapshot kinds 24-26.
+// the snapshot kinds 24-26, or 3.6 for a lifetime report with a floor.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -42,10 +42,18 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return normalEnvelope("HFSNREC\x00", kind, append(header, payload...))
+	body := append(header, payload...)
+	if p, ok := r.Payload.(LifetimeReport); ok && p.Floor != nil {
+		floor, err := marshal(*p.Floor)
+		if err != nil {
+			return nil, err
+		}
+		return envelope("HFSNREC\x00", kind, normalFloorMinor, append(body, floor...))
+	}
+	return normalEnvelope("HFSNREC\x00", kind, body)
 }
 
-// DecodeNormal validates one exact normal 3.0 to 3.4 frame and owns decoded slices.
+// DecodeNormal validates one exact normal 3.0 to 3.4 or 3.6 frame and owns decoded slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
 	var r NormalRecord
@@ -64,11 +72,19 @@ func DecodeNormal(data []byte) (NormalRecord, error) {
 	if err := unmarshal(body[:normalHeaderBytes], &h, false); err != nil {
 		return r, err
 	}
-	v := reflect.New(reflect.TypeOf(p))
-	if err := unmarshal(body[normalHeaderBytes:], v.Interface(), false); err != nil {
-		return r, err
+	var payload any
+	if binary.BigEndian.Uint16(data[10:]) == normalFloorMinor {
+		if payload, err = decodeFloored(body[normalHeaderBytes:]); err != nil {
+			return r, err
+		}
+	} else {
+		v := reflect.New(reflect.TypeOf(p))
+		if err := unmarshal(body[normalHeaderBytes:], v.Interface(), false); err != nil {
+			return r, err
+		}
+		payload = v.Elem().Interface()
 	}
-	r = NormalRecord{h.Stream, h.Sequence, h.Operation, h.Creator, h.Observed, v.Elem().Interface()}
+	r = NormalRecord{h.Stream, h.Sequence, h.Operation, h.Creator, h.Observed, payload}
 	if err := normalRecordContext(r); err != nil {
 		return NormalRecord{}, err
 	}
@@ -133,26 +149,26 @@ func NormalReference(data []byte) (NormalRef, error) {
 // It proves byte presence, not storage sync, authenticated assertions or retention.
 // A graph holding a LifetimeSeal needs VerifyNormalGraphAuthorities.
 func VerifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error {
-	return verifyNormalGraph(recovery, frames, nil)
+	return verifyNormalGraph(recovery, frames, nil, nil)
 }
 
-func verifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, installed map[Hash]NormalAuthority) error {
+func verifyNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, installed map[Hash]NormalAuthority, base GraphBase) error {
 	if _, err := marshal(recovery); err != nil {
 		return err
 	}
 	if txnGraph(recovery) {
 		return &Error{Unsupported, "normal graph holds transaction kinds; use VerifyTxnGraph"}
 	}
-	decoded, err := decodeNormalGraph(recovery, frames)
+	decoded, err := decodeNormalGraph(recovery, frames, base)
 	if err != nil {
 		return err
 	}
-	return verifyDecodedGraph(recovery, decoded, installed)
+	return verifyDecodedGraph(recovery, decoded, installed, base)
 }
 
 // decodeNormalGraph decodes every graph node from its exact creator bytes and
 // requires each typed dependency to be declared.
-func decodeNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) (map[NormalRef]NormalRecord, error) {
+func decodeNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, base GraphBase) (map[NormalRef]NormalRecord, error) {
 	decoded := make(map[NormalRef]NormalRecord, len(recovery.Graph))
 	for _, node := range recovery.Graph {
 		data, ok := frames[node.Frame]
@@ -176,7 +192,7 @@ func decodeNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) (ma
 			for _, dependency := range node.Dependencies {
 				found = found || dependency == required
 			}
-			if !found {
+			if _, held := frames[required]; !found && (held || !base.below(required)) {
 				return nil, failure("normal graph omitted typed dependency")
 			}
 		}
@@ -186,12 +202,18 @@ func decodeNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte) (ma
 
 // verifyDecodedGraph applies the shared typed-reference, link and uniqueness
 // rules and the lifetime seals.
-func verifyDecodedGraph(recovery NormalRecovery, decoded map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority) error {
-	if err := verifyNormalTypedReferences(recovery, decoded); err != nil {
+func verifyDecodedGraph(recovery NormalRecovery, decoded map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority, base GraphBase) error {
+	return verifyDecodedGraphBehind(recovery, decoded, installed, nil, base)
+}
+
+// verifyDecodedGraphBehind is verifyDecodedGraph for frames that lie behind a start. The start
+// answers for what is below it; a base only leaves it out.
+func verifyDecodedGraphBehind(recovery NormalRecovery, decoded map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority, from *txnBelow, base GraphBase) error {
+	if err := verifyNormalTypedReferences(recovery, decoded, from, nil); err != nil {
 		return err
 	}
 	for ref, r := range decoded {
-		if err := verifyNormalTypedReferences(r.Payload, decoded); err != nil {
+		if err := verifyNormalTypedReferences(r.Payload, decoded, from, base); err != nil {
 			return err
 		}
 		if err := verifyNormalLinks(ref, r, decoded); err != nil {
@@ -201,17 +223,21 @@ func verifyDecodedGraph(recovery NormalRecovery, decoded map[NormalRef]NormalRec
 	if err := verifyNormalUniqueness(decoded); err != nil {
 		return err
 	}
-	return verifyLifetimeSeals(decoded, installed)
+	return verifyLifetimeSeals(decoded, installed, base)
 }
 
 func normalEnvelope(magic string, kind uint16, body []byte) ([]byte, error) {
+	return envelope(magic, kind, normalMinor(magic, kind), body)
+}
+
+func envelope(magic string, kind, minor uint16, body []byte) ([]byte, error) {
 	if len(body) > MaxFrame-28 {
 		return nil, failure("normal frame size")
 	}
 	b := make([]byte, 24, 28+len(body))
 	copy(b, magic)
 	binary.BigEndian.PutUint16(b[8:], NormalMajor)
-	binary.BigEndian.PutUint16(b[10:], normalMinor(magic, kind))
+	binary.BigEndian.PutUint16(b[10:], minor)
 	binary.BigEndian.PutUint16(b[12:], kind)
 	binary.BigEndian.PutUint32(b[16:], uint32(28+len(body)))
 	binary.BigEndian.PutUint32(b[20:], uint32(len(body)))
@@ -226,7 +252,7 @@ func normalBody(data []byte, magic string) (uint16, []byte, error) {
 	if !bytes.Equal(data[:8], []byte(magic)) {
 		return 0, nil, failure("normal magic")
 	}
-	if binary.BigEndian.Uint16(data[8:]) != NormalMajor || binary.BigEndian.Uint16(data[10:]) != normalMinor(magic, binary.BigEndian.Uint16(data[12:])) {
+	if binary.BigEndian.Uint16(data[8:]) != NormalMajor || !knownMinor(magic, binary.BigEndian.Uint16(data[12:]), binary.BigEndian.Uint16(data[10:])) {
 		return 0, nil, &Error{Unsupported, "normal version"}
 	}
 	if binary.BigEndian.Uint16(data[14:]) != 0 {

@@ -50,6 +50,10 @@ func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
 	p.report = report
 	for failures := 0; p.rest(ctx, p.o.Interval<<min(failures, checkpointBackoff)); {
 		err := p.timed(ctx)
+		if errors.Is(err, errReturning) {
+			failures, p.diskFailed = 0, false
+			continue
+		}
 		p.diskFailed = err != nil && (p.began || errors.Is(err, errNotProven))
 		if ctx.Err() != nil {
 			return // stopped, which is no failure
@@ -118,6 +122,7 @@ func (p *checkpointer) roomLow() bool {
 func (p *checkpointer) timed(ctx context.Context) error {
 	p.mu.Lock()
 	p.obs.Since = time.Now()
+	returns := p.returns
 	p.mu.Unlock()
 	ended := make(chan struct{})
 	defer close(ended)
@@ -130,7 +135,7 @@ func (p *checkpointer) timed(ctx context.Context) error {
 	p.obs.Since = time.Time{}
 	p.mu.Unlock()
 	if ctx.Err() == nil {
-		p.passed(err)
+		p.passed(err, returns)
 		p.tell(err)
 	}
 	return err

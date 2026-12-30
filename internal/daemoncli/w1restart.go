@@ -61,6 +61,9 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	case err != nil:
 		s.log.Warn("restart driver failed (fail closed)", "error", err.Error(), "phase", st.Phase.String(), "hold", int(st.Hold), "reason", st.Reason)
 	default:
+		if st.Phase == recovery.Serving && s.returned != nil {
+			close(s.returned)
+		}
 		s.log.Info("restart driver stopped", "phase", st.Phase.String(), "hold", int(st.Hold), "reason", st.Reason)
 	}
 }
@@ -79,6 +82,7 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 	cfg.Activations = s.restartReader()
 	if peer, ok := cfg.Excluder.(*restartExchange); ok && cfg.Activations != nil && s.node.Promises() != nil {
 		d := &installReplica{restartDisk: cfg.Disk.(*restartDisk), exchange: peer, reader: cfg.Activations}
+		d.floorOf = func() *record.ReportFloor { return peer.floor }
 		cfg.Sequencer, cfg.Disk, cfg.InstallReplica = d, d, d.activate
 	}
 	return cfg

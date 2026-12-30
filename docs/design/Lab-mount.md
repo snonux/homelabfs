@@ -2,7 +2,7 @@
 
 Built 2026-12-27 for task `9d5`, off by default, for disposable data only. A stock
 Rocky kernel mounts one volume of three nodes at A and at C, in VMs. Never on the lab.
-Node C can come back with its data (once since 2026-12-29, again and again since 2026-12-30) ([below](#node-c-comes-back)).
+Node C can come back with its data (once since 2026-12-29, again and again since 2026-12-30, also on a volume that goes on) ([below](#node-c-comes-back)).
 
 It extends [M1](Core-client-io.md#m1-for-one-disposable-volume), whose export takes
 only the project's own test client.
@@ -23,7 +23,8 @@ one client address, a node that ran before does not start again. The log says
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none
 ```
 
-`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabMountGoesOnThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
+`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabMountGoesOnThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`,
+`TestLabRestartGoesOnThreeVMs`, and
 `TestSnapshotThreeVMs` with snapshots).
 
 ## How a call travels
@@ -103,7 +104,7 @@ space back; set it on all three nodes or on none.
 - **B may be away,** once A has a copy of its stream. Before that no checkpoint is made.
 - **What it costs.** With the larger volume A reserves 73 MiB more, and 20 MiB more for its recovery. Three daemons in one process went up and down between 80 and 126 MiB of heap
   from the 1,600th of 2,400 changes on.
-- **Not with** `all_origin_nfs_lab_restart` ([why](#why-not-with-a-volume-that-goes-on)), `all_origin_takeover`, the snapshot keys or trim.
+- **Node C can come back** beside this ([how](#on-a-volume-that-goes-on)). **Not with** `all_origin_takeover`, the snapshot keys or trim.
   The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md). `authority-first` refuses
   nodes of which only some have `all_origin_retirement` or `all_origin_nameless_end`.
 
@@ -115,10 +116,10 @@ and B run on, and a client that mounts A waits meanwhile and then goes on.
 
 **Setup.** The key needs the mount's keys, `all_origin_readiness`, `all_origin_promises`
 and the etcd keys, and every start of every node has the same
-`--ordered-restart-port PORT`. It excludes `all_origin_retention`, and so the snapshot keys, and `all_origin_replica_inspect`. The first start is the
+`--ordered-restart-port PORT`. It takes `all_origin_retention`, `all_origin_checkpoints` and `all_origin_retirement` [together or not at all](#on-a-volume-that-goes-on), and excludes the snapshot keys, `all_origin_replica_inspect` and `all_origin_replica_resync`. The first start is the
 [ordered first launch](../spec/Replication-protocol-W1-config.md#ordered-first-launch),
 with the file of [`authority-first --ordered`](../spec/Static-cluster.md#the-first-authority-of-an-ordered-formation)
-and `authority-register`. `TestLabRestartThreeVMs` still activates one by its own code.
+and `authority-register`, as the VM tests do.
 
 **What happens.** The machinery is the ordered restart
 ([restart driver](../spec/Replication-protocol-W1-config.md#restart-driver-355)). C proves
@@ -190,8 +191,8 @@ After a power cut A can take up to 30 s to notice that the old session is gone, 
   after a disk that lies about a sync, or if its last frame has the full length and wrong bytes. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
-- No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops
-  while C is away, nothing serves the volume again.
+- No copies, unless the volume goes on: a confirmed change is then on C's disk and in A's memory only. If A stops
+  while C is away, nothing serves the volume again, with copies or without.
 - The room for changes is that of the whole run, all launches of C together.
 - A directory listing that was under way starts again (`BAD_COOKIE`).
 - A client can send a call again that the old launch answered, when it did not get that
@@ -199,26 +200,30 @@ After a power cut A can take up to 30 s to notice that the old session is gone, 
   repeated REMOVE says that there is no such file.
 - A and B do not come back.
 
-### Why not with a volume that goes on
+### On a volume that goes on
 
-A lets C back only if it knows every frame in C's journal. It compares them with its memory, from the
-first change of the run on, and [retirement](#a-volume-that-goes-on) takes them out of that memory. So the keys exclude
-each other, in the configuration and once more in `prepareClient`. Nothing of this is built; both together need:
+Since 2026-12-30, off by default: `all_origin_retention`, `all_origin_checkpoints` and `all_origin_retirement` beside the key, all
+three and on all nodes, or none. The rules are in [Takeover part 20](../spec/Takeover/20-return-above-a-floor.md); in short:
 
-1. **Copies beside the return.** Retirement rests on A's own copy of C's stream (`all_origin_retention`), and `retainedReport`
-   refuses a closure with copies. A copy must go on over the change of C's launch, over a frame that was cut off and over one that C lost.
-2. **A history that starts at a checkpoint.** `firstHistory` reads A's stream from its first frame, 4,096 at most, and proves
-   512 changes at most. It must start at A's proven checkpoint, as a [recovery](../spec/Transactions/11-start-at-a-checkpoint.md) can,
-   and the counts of `retainedReport` and `publishedEvidence` with it.
-3. **A report with a floor.** C names every fragment, choice and result of its journal in one message of 1 MiB at most. It must
-   name those above the floor only, and prove those below with something that A checks against its own copy. The floor has to
-   be A's word: with one that C chooses, C could hide a loss.
-4. **The returns before.** A keeps the frames of all earlier launches of C and each report (`returns`, `before`). They
-   must go below the floor too.
-5. **What must not get weaker.** A refuses a report that ends below what C once called durable (`statedDurable`), and
-   knows the frame of a dropped sync (`finishLeft`). Both must hold for retired frames as well.
+- **The floor.** A forgets the frames that its checkpoint covers. It keeps one place in C's journal instead: right before the
+  first change that it still has, with the hash of all frames up to there, made from A's own copy on its disk. A returning C
+  gets that place with A's first answer. It reads its whole journal, compares, and reports only what lies above.
+  If its disk lost or changed something below, also as a whole and tidy older state, it stays out.
+- **While C is away** A's floor stands still from that answer on. The volume does not go on then: each change needs C.
+- **C only sends.** Its stream goes to A, which has the only copy. C keeps no copy of others and B none of C's, so there is
+  no session between B and C.
+- **A checkpoint and a return do not wait for each other.** A step of the return interrupts a checkpoint that is being written.
+  The next one covers the same. A checkpoint that failed while C was away does not make clients see a full disk after the return.
+- **What C declined.** A checkpoint takes a change that C's new launch wrote down and declined, with A's seal as proof.
+- **How long it takes.** C reads its journal twice, from the first frame on: before its start counts, and after A's first answer. A waits
+  one minute for the second. That is about 75 µs for each frame on a memory disk (measured 2026-12-30), and a synced change
+  has four frames. The most that the volume can take, about 75,000 frames, is then 6 s; a disk that needs over
+  0.8 ms for each would be too slow for a journal of that length, and C stays out for good.
+- **The keys** have to be the same on all nodes. `authority-first` checks it once. A C whose keys were changed later
+  refuses A's floor only after its start has counted.
+- **Not** with a takeover, and not after a stop of A or B.
 
-Points 2 to 4 change what is sealed, so the text of the spec and a model come first.
+Tests: `TestLabRestartGoesOn*` with real daemons, `TestLabRestartGoesOnThreeVMs` with power cuts in VMs, `TestReturnAboveAFloor` with every message of a write.
 
 ## What a node says of its export
 

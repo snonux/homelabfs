@@ -21,6 +21,15 @@ const RuleDecisions Rule = "decisions"
 type TxnGraph struct {
 	Recovery record.NormalRecovery
 	Frames   map[record.NormalRef][]byte
+	// Start is the start inside the authority that all Frames lie behind, nil for whole journals.
+	Start *record.MixedClosureCheckpoint
+}
+
+func (g TxnGraph) verify() error {
+	if g.Start != nil {
+		return record.VerifyJournalTxnGraphBehind(g.Recovery, g.Frames, *g.Start)
+	}
+	return record.VerifyJournalTxnGraph(g.Recovery, g.Frames)
 }
 
 // txnIdentity returns the request a per-transaction phase belongs to (kinds
@@ -125,7 +134,7 @@ func checkTransactions(m record.ClosureCheckpoint, cuts sourceIndex, g *TxnGraph
 	if h, err := record.NormalAuthorityHash(g.Recovery.Authority); err != nil || h != m.Authority {
 		return refuse(RuleDecisions, "typed graph is not of the manifest's authority")
 	}
-	if err := record.VerifyJournalTxnGraph(g.Recovery, g.Frames); err != nil {
+	if err := g.verify(); err != nil {
 		return refuse(RuleDecisions, "typed graph: %v", err)
 	}
 	for _, r := range refs {

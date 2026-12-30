@@ -13,26 +13,34 @@ import (
 )
 
 // Reserve A's lease once the seal is synced. C must still append and
-// read back the report, but A cannot install under somebody else's lease.
+// read back the report, but A cannot install under somebody else's lease: it
+// interrupts the holder and waits for its end, as long as the step may take.
 func reviewPublishedPending(t *testing.T, seed uint64) (*clientWorld, *publishedPeer) {
 	t.Helper()
 	c, p, n := publishedAttempt(t, seed)
 	r := c.nodes[roleA].r
 	m := p.machine(t, n)
 	var release func()
+	step, end := context.WithCancel(t.Context())
+	defer end()
 	report := func(_ record.Hash, st recovery.Status) error {
 		if st.Phase == recovery.Installing && release == nil {
-			var err error
-			_, release, err = r.lease.take(t.Context())
+			held, done, err := r.lease.take(t.Context())
 			if err != nil {
 				return err
 			}
+			release = done
+			context.AfterFunc(held, func() { // interrupted, and it does not give way
+				if errors.Is(context.Cause(held), errReturning) {
+					end()
+				}
+			})
 			t.Cleanup(release)
 		}
 		return nil
 	}
-	st, err := RunRecovery(t.Context(), report, p.a.hash, m)
-	if !errors.Is(err, errAuthorityLeased) || release == nil || !r.lease.taken() || p.installed ||
+	st, err := RunRecovery(step, report, p.a.hash, m)
+	if !errors.Is(err, errAuthorityLeased) || !errors.Is(err, context.Canceled) || release == nil || !r.lease.taken() || p.installed ||
 		st.Phase != recovery.Installing || st.Readiness().ServingReady || p.readback == nil || p.a.firstReceipt == nil {
 		t.Fatalf("wanted held installation after readback: %+v %v", st, err)
 	}

@@ -252,7 +252,7 @@ func (s *txnSpan) surroundings(claim NormalRef) error {
 func (s *txnSpan) verify() error {
 	for ref := range s.exchanged {
 		r := s.graph[ref]
-		if err := verifyNormalTypedReferences(r.Payload, s.graph); err != nil {
+		if err := verifyNormalTypedReferences(r.Payload, s.graph, nil, nil); err != nil {
 			return err
 		}
 		if err := verifyNormalLinks(ref, r, s.graph); err != nil {

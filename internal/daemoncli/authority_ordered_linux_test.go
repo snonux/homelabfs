@@ -122,8 +122,15 @@ func (x *orderedFirst) form() {
 
 // From three fresh daemons to a client's write by the operator's commands alone: identities,
 // the file, authority-register, the installs, SERVING.
-func TestOrderedFirstToAWrite(t *testing.T) {
-	x := newOrderedFirst(t, plainFirst)
+func TestOrderedFirstToAWrite(t *testing.T) { orderedFirstToAWrite(t, plainFirst) }
+
+// The same for a volume that goes on, with node C's return.
+func TestOrderedFirstGoesOn(t *testing.T) {
+	orderedFirstToAWrite(t, func(_ int, c *Config, _ *serveOptions) { withLabGoesOn(c) })
+}
+
+func orderedFirstToAWrite(t *testing.T, edit func(int, *Config, *serveOptions)) {
+	x := newOrderedFirst(t, edit)
 	for m, c := range x.configs {
 		x.must(ordered(identify(configName(c), x.files[m])))
 	}

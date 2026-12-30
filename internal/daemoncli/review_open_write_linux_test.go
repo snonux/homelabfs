@@ -230,7 +230,7 @@ func TestReviewOpenWriteUnderLoad(t *testing.T) {
 // The last change that the volume has room for is open when C stops.
 // With the mode of the root and the CREATE it is the 63rd slot.
 func TestReviewOpenWriteWhenFull(t *testing.T) {
-	x, m, o, c := cutLab(t)
+	x, m, o, c := fullLab(t)
 	file := x.create(0, "file")
 	for i := range 60 {
 		if st := x.write(0, file, "n"+itoa(100+i)); st != 0 {

@@ -53,6 +53,8 @@ type Meta struct {
 	// History is the digest of the history at K, which a 5c checkpoint carries
 	// and a recovery that starts at it cannot compute (part 10, item 5).
 	History record.Hash
+	// Start is the start inside the view's authority that CaptureMixed goes on from (behind.go).
+	Start *record.MixedClosureCheckpoint
 }
 
 // Frames indexes every frame of the view that is in memory by its exact ref.
@@ -77,6 +79,7 @@ type index struct {
 	results    map[record.NormalRef]record.NormalRef // selection certificate -> result
 	order      []record.NormalRef                    // grants in stream order
 	mixed      bool
+	start      *record.MixedClosureCheckpoint // all of the above lies behind it
 }
 
 func newIndex(v View, allowMixed bool) (*index, error) {
@@ -158,9 +161,18 @@ func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
 }
 
 func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, error) {
+	pred, err := before(meta.Predecessor, meta.Start)
+	if err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
 	ix, err := newIndex(v, allowMixed)
 	if err != nil {
 		return record.ClosureCheckpoint{}, err
+	}
+	if meta.Start != nil {
+		if err := ix.behind(*meta.Start); err != nil {
+			return record.ClosureCheckpoint{}, err
+		}
 	}
 	h, err := record.NormalAuthorityHash(v.Authority)
 	if err != nil {
@@ -169,17 +181,17 @@ func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, erro
 	m := record.ClosureCheckpoint{Checkpoint: meta.Checkpoint, Cluster: v.Authority.Cluster, Closure: v.Authority.Closure, Authority: h,
 		Promise: meta.Promise, Cut: v.Cut, Baseline: meta.Baseline, Catalog: meta.Catalog, Payload: meta.Payload, Ledgers: meta.Ledgers,
 		Pins: meta.Pins, Evidence: meta.Evidence}
-	if meta.Predecessor != nil {
-		d, err := record.ClosureCheckpointDigest(*meta.Predecessor)
+	if pred != nil {
+		d, err := pred.digest()
 		if err != nil {
 			return record.ClosureCheckpoint{}, err
 		}
 		m.Predecessor = &d
 	}
-	if m.Slots, err = ix.chain(m, meta.Predecessor); err != nil {
+	if m.Slots, err = ix.chain(m, pred); err != nil {
 		return record.ClosureCheckpoint{}, err
 	}
-	if m.Volumes, err = volumeCuts(v.Authority, ix, m.Slots, meta.Predecessor); err != nil {
+	if m.Volumes, err = volumeCuts(v.Authority, ix, m.Slots, pred); err != nil {
 		return record.ClosureCheckpoint{}, err
 	}
 	if m.Sources, err = sourceCuts(v.Streams, meta.Anchors); err != nil {
@@ -198,11 +210,11 @@ func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, erro
 			return record.ClosureCheckpoint{}, err
 		}
 	}
-	return m, verifyCaptured(m, v, ix, meta.Predecessor)
+	return m, verifyCaptured(m, v, ix, meta)
 }
 
-func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.ClosureCheckpoint) error {
-	in := Inputs{Authority: v.Authority, Predecessor: pred, Promise: m.Promise}
+func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, meta Meta) error {
+	in := Inputs{Authority: v.Authority, Predecessor: meta.Predecessor, Start: meta.Start, Promise: m.Promise}
 	for _, s := range v.Streams {
 		in.Required = append(in.Required, s.Stream)
 	}
@@ -216,13 +228,17 @@ func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.
 	if err := Verify(m, in); err != nil {
 		return err
 	}
-	return VerifyFrames(m, ix.frames, pred)
+	pred, err := before(meta.Predecessor, meta.Start)
+	if err != nil {
+		return err
+	}
+	return verifyFrames(m, ix.frames, pred)
 }
 
 // chain walks the selection certificates from K back to the predecessor's
 // K (or serial 1) and maps each slot to its grant, choice, fragment and
 // result. A certificate missing from the durable view fails the capture.
-func (ix *index) chain(m record.ClosureCheckpoint, pred *record.ClosureCheckpoint) ([]record.SlotMapping, error) {
+func (ix *index) chain(m record.ClosureCheckpoint, pred *predecessor) ([]record.SlotMapping, error) {
 	// Keep the predecessor digest across a transition. Only a predecessor
 	// in this same lineage contributes a serial to the new chain.
 	start, err := firstSerial(m, pred)
@@ -265,8 +281,11 @@ func (ix *index) slot(cert record.NormalRef, sel record.SlotSelection) (record.S
 			continue
 		}
 		if r, err := record.DecodeNormal(raw); err == nil {
-			if frag, isFragment := r.Payload.(record.OriginFragment); isFragment && sha256.Sum256(frag.GrantBytes) == sel.Grant.SHA256 && ofGrantedLaunch(f, frag) {
+			if frag, isFragment := r.Payload.(record.OriginFragment); isFragment && sha256.Sum256(frag.GrantBytes) == sel.Grant.SHA256 {
 				s.Fragment = f
+				if !stagedByRight(s, sel.Slot, choice, frag, ix.frames) {
+					s.Fragment = record.NormalRef{}
+				}
 			}
 		}
 	}
@@ -281,7 +300,7 @@ func (ix *index) slot(cert record.NormalRef, sel record.SlotSelection) (record.S
 
 // volumeCuts takes, per member volume, the newest captured selection that
 // affects it, else the predecessor's cut for it.
-func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping, pred *record.ClosureCheckpoint) ([]record.VolumeCut, error) {
+func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping, pred *predecessor) ([]record.VolumeCut, error) {
 	var out []record.VolumeCut
 	for _, member := range a.Volumes {
 		cut := record.VolumeCut{Volume: member.Volume, Generation: member.Generation}
