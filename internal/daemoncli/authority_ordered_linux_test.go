@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,6 +28,9 @@ type orderedFirst struct {
 	opts  serveOptions
 	dst   string
 	files [3]string
+	other int       // this daemon runs in a process of its own; -1 is none
+	dirs  [3]string // the formation directories
+	child *exec.Cmd
 }
 
 func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions)) *orderedFirst {
@@ -40,7 +44,7 @@ func unstartedFirst(t *testing.T) *orderedFirst {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	x := &orderedFirst{serveCluster: newServeCluster(t), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions}
+	x := &orderedFirst{serveCluster: newServeCluster(t), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions, other: -1}
 	x.published = true // the export's open handles
 	x.opts.tick, x.opts.timeout, x.opts.restartPort = 20*time.Millisecond, 4*time.Second, freePort(t)
 	x.opts.replicaBoot = func() string { return strings.Repeat("0", 31) + "7" }
@@ -65,7 +69,12 @@ func (x *orderedFirst) startAll(edit func(m int, c *Config, o *serveOptions)) {
 		c.AllOriginAdmin = true
 		edit(m, c, &o)
 		writeAllOrigin(t, configName(*c), *c)
-		x.startOne(m, o)
+		x.dirs[m] = o.formationDir
+		if m == x.other {
+			x.child = startTakeoverFirstChild(t, *c, o.formationDir)
+		} else {
+			x.startOne(m, o)
+		}
 		x.files[m] = filepath.Join(filepath.Dir(x.dst), "node"+itoa(m))
 	}
 }

@@ -29,7 +29,14 @@ type takeoverFirst struct {
 
 func newTakeoverFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions)) *takeoverFirst {
 	t.Helper()
+	return newTakeoverFirstBut(t, -1, edit)
+}
+
+// newTakeoverFirstBut starts daemon other in a process of its own, which a test can kill.
+func newTakeoverFirstBut(t *testing.T, other int, edit func(m int, c *Config, o *serveOptions)) *takeoverFirst {
+	t.Helper()
 	x := &takeoverFirst{orderedFirst: unstartedFirst(t)}
+	x.other = other
 	x.etcd.withRoles(t)
 	x.startAll(func(m int, c *Config, o *serveOptions) {
 		noLab(c)
@@ -256,4 +263,48 @@ func behindAnotherAttempt(t *testing.T, steps []string, what string) {
 	if nodes := x.serving(); len(nodes) != 0 {
 		t.Fatalf("daemons %v tell SERVING", nodes)
 	}
+}
+
+// Only the formation directory is lifted for a daemon with all_origin_takeover: the ordered port, which lets A replace a launch
+// of C beside the steps of a takeover, stays refused, with --restart and without it. So does a restart that forms.
+func TestTakeoverFirstWithoutTheOrderedPort(t *testing.T) {
+	c, err := loadTakeover(t, func(c *Config) { c.AllOriginCluster, c.AllOriginPort = "/cluster", 1 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := freshFormationDir(t)
+	if err := (&serveOptions{formationDir: dir}).checkStart(c); err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]serveOptions{
+		"port":              {restartPort: 2},
+		"port, directory":   {restartPort: 2, formationDir: dir},
+		"restart":           {restartPort: 2, restart: true},
+		"restart directory": {restart: true, formationDir: dir},
+		"version gate":      {formationDir: dir, versionGate: true},
+	} {
+		if err := o.checkStart(c); err == nil {
+			t.Errorf("%s is taken", name)
+		}
+	}
+}
+
+// authority-install beside an ordered launch installs only what etcd names now.
+func TestInstallAsksEtcdFirst(t *testing.T) {
+	x := newTakeoverFirst(t, func(int, *Config, *serveOptions) {})
+	x.build()
+	refused := func(why, src string) {
+		t.Helper()
+		c := x.configs[1]
+		if err := Run(t.Context(), install(configName(c), src), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), why) || present(c.AllOriginAuthority) {
+			t.Fatalf("wanted %q, got %v", why, err)
+		}
+	}
+	refused("Run authority-register first", x.dst)
+	x.registers()
+	other := x.auth()
+	other.FenceLineage = []record.Hash{{9}}
+	refused("etcd names authority", writeSource(t, other, nil))
+	x.etcd.stop(0)
+	refused("etcd did not say", x.dst)
 }
