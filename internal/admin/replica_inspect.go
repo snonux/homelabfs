@@ -20,9 +20,9 @@ import (
 const OpReplicaInspect = "replica-inspect"
 
 // inspectTimeout replaces ioTimeout for the hook, which reads the whole volume and its
-// history from the disk. The lab's volume has 64 KiB and 64 changes, so this is far more
-// than it needs, and still bounds a disk that hangs.
-const inspectTimeout = 30 * time.Second
+// history from the disk. The larger lab volume has 512 KiB and 255 changes, which took 3 to 5 s,
+// so this is far more than it needs, and still bounds a disk that hangs.
+const inspectTimeout = inspectSlowdown * 30 * time.Second
 
 // maxInspectError bounds the text of a failure. In JSON a byte can take six.
 const maxInspectError = 2 << 10

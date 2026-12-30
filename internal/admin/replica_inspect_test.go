@@ -246,7 +246,7 @@ func TestReplicaInspectLongerThanOthers(t *testing.T) {
 }
 
 // The hook gets exactly its time limit. The clock is that of the bubble, so the socket is
-// made outside it and serveInspect is called directly.
+// made outside it and serveInspect is called directly. The limit of a real daemon is 30 s.
 func TestReplicaInspectTimeLimit(t *testing.T) {
 	dir := testConfig(t).SocketPath
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: dir, Net: "unix"})
@@ -263,7 +263,7 @@ func TestReplicaInspectTimeLimit(t *testing.T) {
 		c := Config{InspectReplica: func(ctx context.Context, _ string, _ uint64) (ReplicaInspection, error) {
 			begin := time.Now()
 			<-ctx.Done()
-			if d := time.Since(begin); d != 30*time.Second {
+			if d := time.Since(begin); d != inspectSlowdown*30*time.Second {
 				t.Errorf("the hook had %v", d)
 			}
 			return ReplicaInspection{}, ctx.Err()

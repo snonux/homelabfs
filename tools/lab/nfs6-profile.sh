@@ -137,6 +137,7 @@ EOF
 start_server() {
 	local i
 	[ ! -e "$RUN/deadline" ] || return 1
+	: >"$VOL/server.out" || return 1 # here, not only in the new process: the look below may come first and see the last start's line
 	"$BIN" nfs-serve --config "$VOL/config.json" --disposable-validation >"$VOL/server.out" 2>>"$VOL/server.err" &
 	SERVER_PID=$!
 	nfs_guard_server "$SERVER_PID"

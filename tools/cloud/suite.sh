@@ -16,7 +16,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 export HFS_CL5_LONG=1 HFS_ALL_KILLS=1
 WIDTH=${WIDTH:-$((($(nproc) + 3) / 4))}
 L=$(mktemp -d "${TMPDIR:-/tmp}/suite.XXXX")
-LARGE='internal/(fsservice|normalnode|daemoncli|powercut|storage/storagecrash)$'
+LARGE='internal/(fsservice|normalnode|daemoncli|powercut|storage/storagecrash|replication/sequencer)$'
 bad=0
 
 # step NAME COMMAND...: output to a file of its own, the exit to NAME.exit
@@ -35,7 +35,7 @@ together() { if [ "$(nproc)" -ge 16 ]; then "$@" & else "$@"; fi; }
 
 echo "suite of $(git rev-parse HEAD), width $WIDTH, logs $L"
 together step packages rest
-for p in fsservice normalnode daemoncli powercut storage/storagecrash; do
+for p in fsservice normalnode daemoncli powercut storage/storagecrash replication/sequencer; do
 	together step "$(basename "$p")" bash "$here/parts.sh" "internal/$p" "$WIDTH" -race
 done
 wait
