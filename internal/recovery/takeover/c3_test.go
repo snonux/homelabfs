@@ -132,11 +132,12 @@ func TestARealC3BringsTheAttemptToC4(t *testing.T) {
 	}
 }
 
-// A launch that a node told of holds the attempt until C3 covers it, and it does once its join record is there.
+// A launch that a node told of behind D1 holds the attempt until C3 covers it, and it does once its join record is there. One that was
+// told before is held against the records by the command: with the volume open that is no wait but a refusal.
 func TestC3CoversALaunchThatWasTold(t *testing.T) {
 	w := newWhole(t)
 	later := LaunchOf(NodeA, 40)
-	w.Tells(IDOf(NodeC), later)
+	w.TellsBehindD1(IDOf(NodeC), later)
 	s := w.Sit(LaunchOf(NodeB, LifeB), NewStageDisk(t, 2))
 	a, err := s.Begin()
 	if err != nil {
@@ -154,6 +155,67 @@ func TestC3CoversALaunchThatWasTold(t *testing.T) {
 	if f := s.Fenced(t, a); len(f) != 4 || !f[later] || !f[LaunchOf(NodeA, LifeA)] {
 		t.Fatal(f)
 	}
+}
+
+// The same launch told before the command: refused as long as its record is not there, and no node is stopped. Then all of it goes on.
+func TestALaunchThatWasToldBeforeTheCommand(t *testing.T) {
+	w := newWhole(t)
+	later := LaunchOf(NodeA, 40)
+	w.Tells(IDOf(NodeC), later)
+	s := w.Sit(LaunchOf(NodeB, LifeB), NewStageDisk(t, 2))
+	for range 2 {
+		_, err := s.Begin()
+		if got := refusals(err); !slices.Equal(got, []string{BlockDiscovery}) || w.Stopped() != 0 {
+			t.Fatal(got, err, w.Stopped())
+		}
+	}
+	w.runs = append(w.runs, exclusion.Run{Daemon: later, Guest: w.runs[0].Guest, Generations: []record.UUID{IDOf(70)}})
+	a, err := s.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Run(a); got != AtC4 {
+		t.Fatal(got)
+	}
+	w.stops(1, 0, 0)
+	if f := s.Fenced(t, a); len(f) != 4 || !f[later] {
+		t.Fatal(f)
+	}
+}
+
+// Behind D2 every node is closed, and such a launch refuses no command any more: the next attempt waits for its record as this one did.
+func TestALaunchWithoutARecordBehindTheReservation(t *testing.T) {
+	w := newWhole(t)
+	later := LaunchOf(NodeA, 40)
+	w.TellsBehindD1(IDOf(NodeC), later)
+	s := w.Sit(LaunchOf(NodeC, LifeC), NewStageDisk(t, 2))
+	a, err := s.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Waits(a); got != "WAITING(discovery)" || w.Stopped() != 2 {
+		t.Fatal(got, w.Stopped())
+	}
+	b, err := s.Begin(a.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Waits(b); got != "WAITING(discovery)" {
+		t.Fatal(got)
+	}
+	w.runs = append(w.runs, exclusion.Run{Daemon: later, Guest: w.runs[0].Guest})
+	if got := s.Run(b); got != AtC4 {
+		t.Fatal(got)
+	}
+}
+
+func refusals(err error) (out []string) {
+	if r := new(Refused); errors.As(err, &r) {
+		for _, l := range r.Lines {
+			out = append(out, l.Name)
+		}
+	}
+	return out
 }
 
 // While the broker is away the attempt waits by the name of the node. No time and no other command brings it further.

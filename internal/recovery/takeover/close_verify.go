@@ -32,6 +32,9 @@ const NewCommand = "new-command:"
 // FloorUnknown is a wait of C3 for a node that does not say its floor now.
 const FloorUnknown = "floor-unknown:"
 
+// NoRecordedStop is what the look of C3 says of a node with a launch that only a recorded stop can close, and nobody here knows of one.
+const NoRecordedStop = "no-recorded-stop:"
+
 // WaitsForApproval is a wait of C3 for a person who lets the broker stop a guest of the node.
 const WaitsForApproval = "approval:"
 
@@ -51,7 +54,8 @@ type Exclusion struct {
 	Proofs func(context.Context, Case) ([]fence.Reply, []fence.Attestation, error)
 	// Verifier looks at each attestation again. C4 takes none that it refuses.
 	Verifier fence.Verifier
-	// Look says why C3 could never come to its end with this pair, as an error of WaitFor. It asks no broker. Nil says nothing.
+	// Look says why C3 could never come to its end with this pair, as an error of WaitFor. It asks no broker. NoRecordedStop counts
+	// only before D2 (fences). Nil says nothing, and then no launch is held against the join records.
 	Look func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error
 }
 

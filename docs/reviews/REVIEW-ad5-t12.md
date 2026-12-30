@@ -180,6 +180,8 @@ Part 19 says: "What cannot be fenced is refused before a node is stopped." `Excl
 
 `TestReviewT12cAGuestThatWasStartedAgain` (1 and 2) and `TestReviewT12cAKnownLaunchWithoutARecord` (3), **red**. That such a launch cannot be proven is known (finding 3 of the [review of T10](REVIEW-ad5-t10.md)). New is that the command does not say so, although all of it is in what `D1` reads.
 
+**Cured** 2026-12-30, without the plan, which still says nothing of it: 1 and 2 are `CANNOT_FENCE`, 3 is `WAITING(discovery)`, and both refuse the command. They count until `D2` and not until `C2`: the reservation ends the etcd gate of every node, so nothing is lost behind it, and the next attempt may go on. A recorded stop in the log of an attempt came behind `D2` as well, so it needs no exception of its own (`TestALookBeforeAnybodyIsStopped`, `TestALaunchThatWasToldBeforeTheCommand`, `TestALaunchWithoutARecordBehindTheReservation`).
+
 **Cure:** in the look, a guest with more than one open launch, or an old launch of B or C in an earlier launch of its guest, is `CANNOT_FENCE`, unless the log of the asks has a recorded stop of it. Each launch of `Facts.Launches` and of `begun` has to be in the records, else `discovery`, which at `D1` refuses. An attempt that takes the place of one that has already closed B and C may go on, since nothing is lost by that (`TestC3AfterAPowerCut` needs it). `TestC3CoversALaunchThatWasTold` begins with case 3, so it has to be told of the launch behind `D1`. The same lines belong into the plan. Until then part 19 has to say what the look does not see.
 
 A related gap stays by design: a broker that is away, or whose key is not that of the allowlist, shows only at `C3`.
