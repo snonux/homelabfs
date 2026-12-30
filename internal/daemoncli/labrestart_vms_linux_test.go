@@ -130,8 +130,8 @@ func TestLabRestartThreeVMs(t *testing.T) {
 	v.term(0)
 }
 
-// Node C loses its power while two programs write, one through A and one through C, each
-// write synced before the next. Both go on once C is back, and no byte is missing or old.
+// Node C loses its power three times while two programs write, one through A and one through
+// C, each write synced before the next. Both go on each time C is back, and no byte is missing or old.
 // HFS_M1_CUTS is the number of rounds, each with three empty nodes and at another moment.
 func TestLabRestartUnderLoadThreeVMs(t *testing.T) {
 	rounds := 1
@@ -142,13 +142,13 @@ func TestLabRestartUnderLoadThreeVMs(t *testing.T) {
 		}
 	}
 	for i := range rounds {
-		t.Run(strconv.Itoa(i), func(t *testing.T) { cutUnderLoad(t, 3+7*i%17) })
+		t.Run(strconv.Itoa(i), func(t *testing.T) { cutUnderLoad(t, 3+7*i%17, 3) })
 	}
 }
 
-// cutUnderLoad cuts C's power once the program at A has count writes confirmed. The volume
+// cutUnderLoad cuts C's power for the first time once the program at A has count writes confirmed. The volume
 // takes 63 changes: two files, twice 28 writes and what the mounts need.
-func cutUnderLoad(t *testing.T, count int) {
+func cutUnderLoad(t *testing.T, count, cuts int) {
 	v := startLabVMs(t, withLabRestart)
 	v.formOrdered()
 	v.logged(0, labReady)
@@ -170,21 +170,23 @@ func cutUnderLoad(t *testing.T, count int) {
 			" bs=512 skip=$i seek=$i count=1 conv=notrunc oflag=dsync status=none || exit 1; echo $i >>/run/hfs-acked-"+m+
 			"; done; echo done >>/run/hfs-acked-"+m+"' </dev/null >/run/hfs-load-"+m+".log 2>&1 &")
 	}
-	v.on(3, nil, "for i in $(seq 600); do test $(wc -l </run/hfs-acked-a) -ge "+strconv.Itoa(count)+" && exit 0; sleep 0.1; done; exit 1")
-	v.host("cut", 2)
-	<-v.exits[2] //nolint:errcheck // the ssh of a VM that is gone
-	v.daemons[2] = nil
-	v.logged(0, "node C is gone")
-	t.Logf("confirmed at the cut: %s", v.on(3, nil, "wc -l /run/hfs-acked-a /run/hfs-acked-c"))
-	v.host("start", 2)
-	v.on(2, nil, "rm "+v.dir+"/control/"+serveAdminSocket) // the operator's part after a power cut
-	v.flags = orderedPortFlag + " --restart"
-	v.launch(2)
-	v.logged(0, "node C is back")
-	v.logged(2, labReady)
-	for _, line := range strings.Split(v.logs[2].String(), "\n") {
-		if strings.Contains(line, "the write that was open") {
-			t.Log(line)
+	for i := range cuts { // C comes back after each, and the last one leaves writes to do
+		v.on(3, nil, "for i in $(seq 1200); do test $(wc -l </run/hfs-acked-a) -ge "+strconv.Itoa(count+i*(28-count)/cuts)+" && exit 0; sleep 0.1; done; exit 1")
+		v.host("cut", 2)
+		<-v.exits[2] //nolint:errcheck // the ssh of a VM that is gone
+		v.daemons[2] = nil
+		v.loggedTimes(0, "node C is gone", i+1)
+		t.Logf("confirmed at cut %d: %s", i+1, v.on(3, nil, "wc -l /run/hfs-acked-a /run/hfs-acked-c"))
+		v.host("start", 2)
+		v.on(2, nil, "rm "+v.dir+"/control/"+serveAdminSocket) // the operator's part after a power cut
+		v.flags = orderedPortFlag + " --restart"
+		v.launch(2)
+		v.loggedTimes(0, "node C is back", i+1)
+		v.logged(2, labReady)
+		for _, line := range strings.Split(v.logs[2].String(), "\n") {
+			if strings.Contains(line, "the write that was open") {
+				t.Log(line)
+			}
 		}
 	}
 	for m := range mounts {
