@@ -55,6 +55,9 @@ var ofANode = map[string]bool{
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
 const planThere = "make a takeover-plan at that node: it says what helps there. " + RestartCost
 
+// notInstalledThere: an answer has the reason and no advice, and one of these reasons is a wait of moments.
+const notInstalledThere = "if the reason is JOIN_RECORD without JOINS_CLOSED, one other node of the authority that runs: then it passes by itself. Else " + planThere
+
 // needsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
 const needsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
 
@@ -89,18 +92,27 @@ func (f Facts) bounded() Facts {
 	}
 	for i, b := range blocks {
 		blocks[i].Reason = reasonText(b.Reason)
-		if b.Needs == "" && b.Name == BlockAttemptLog {
-			blocks[i].Needs = "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
-		} else if b.Needs == "" && b.Name == BlockAskLog {
-			blocks[i].Needs = NeedsAsksMoved("that the reason names")
-		} else if b.Needs == "" && b.Name == BlockCannotServe {
-			blocks[i].Needs = needsServer
-		} else if b.Needs == "" {
-			blocks[i].Needs = planThere
+		if b.Needs == "" {
+			blocks[i].Needs = needsThere(b.Name)
 		}
 	}
 	f.Blocks = blocks
 	return f
+}
+
+// needsThere is the Needs of a block that came without one.
+func needsThere(name string) string {
+	switch name {
+	case BlockAttemptLog:
+		return "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
+	case BlockAskLog:
+		return NeedsAsksMoved("that the reason names")
+	case BlockCannotServe:
+		return needsServer
+	case BlockNotInstalled:
+		return notInstalledThere
+	}
+	return planThere
 }
 
 // Distinct has each launch once, in the order that a message needs.
