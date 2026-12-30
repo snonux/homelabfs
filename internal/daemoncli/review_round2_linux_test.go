@@ -88,11 +88,11 @@ func TestReview2AGivesUpWithoutSayingBack(t *testing.T) {
 	o.grants, o.activations, o.restart = d, r, true
 	o.replicaBoot = func() string { return strings.Repeat("0", 31) + "8" }
 	x.startOne(2, o)
-	// The stop waits for that look, longer than A waits for the return. In a real stop C is gone at once.
+	// C is silent for longer than A waits for the return.
 	x.await("C between A's answer and its report", r.slept.Load)
-	x.stopOne(2)
 	x.limit = 8 * o.timeout
 	x.await("the end at A", func() bool { return strings.Contains(x.logs[0].String(), labOver) })
+	x.stopOne(2)
 	if _, said, _ := strings.Cut(x.logs[0].String(), "node C is gone"); strings.Contains(said, "node C is back") {
 		t.Errorf("A says that C is back, and it is not: %s", said)
 	}
