@@ -10,22 +10,22 @@ import (
 	"time"
 )
 
-// rests has both clients stop, and waits until nothing is under way. *Open:* a journal that a power cut ends in half a frame holds a cold
-// start for good, so these tests do not cut the power under a write yet.
-func (x *takeoverVMs) rests() {
-	x.t.Helper()
+// underWrites says how many writes had begun and were not confirmed when the power went. The clients go on until then, so a journal may end
+// in half a frame, and a write that nobody confirmed may be there or not.
+func (x *takeoverVMs) underWrites() {
 	for _, m := range []int{1, 2} {
-		x.on(m, nil, "touch "+x.client(m)+"/hold")
-	}
-	last := -1
-	x.until("clients at rest", func() error {
-		n := len(x.writes(1, "sent")) + len(x.writes(2, "sent")) + len(x.writes(1, "done")) + len(x.writes(2, "done"))
-		was := last
-		if last = n; n != was {
-			return fmt.Errorf("%d words, and %d before", n, was)
+		done := map[int]bool{}
+		for _, w := range x.writes(m, "done") {
+			done[w] = true
 		}
-		return nil
-	})
+		open := 0
+		for _, w := range x.writes(m, "sent") {
+			if !done[w] {
+				open++
+			}
+		}
+		x.t.Logf("%s: %d writes confirmed, %d under way at the cut", x.names[m], len(done), open)
+	}
 }
 
 // startsCold starts B and C again, holds that nobody serves by itself, and gives the command at C. No guest may be stopped for it: A does not
@@ -69,12 +69,12 @@ func (x *takeoverVMs) startsCold() {
 func TestLabTakeoverColdThreeVMs(t *testing.T) {
 	x := newTakeoverVMs(t)
 	x.ready()
-	x.rests()
 	for m := range x.configs {
 		t.Logf("%s loses its power", x.names[m])
 		x.gone[m] = true
 		x.host("cut", m)
 	}
+	x.underWrites()
 	for m := range x.configs {
 		x.brokerStops(m)
 	}
@@ -85,10 +85,10 @@ func TestLabTakeoverColdThreeVMs(t *testing.T) {
 func TestLabTakeoverHostCutThreeVMs(t *testing.T) {
 	x := newTakeoverVMs(t)
 	x.ready()
-	x.rests()
 	x.gone = [3]bool{true, true, true}
 	if err := x.fences.PowerCut(); err != nil {
 		t.Fatal(err)
 	}
+	x.underWrites()
 	x.startsCold()
 }
