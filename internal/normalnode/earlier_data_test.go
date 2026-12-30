@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -23,14 +24,16 @@ import (
 // Task 9d5, slice 6a: no new authority over earlier data. Here the disks are
 // simulated; daemoncli/earlierdata_test.go has three daemons.
 
-// diskFiles reads every file of a disk, by name.
+// diskFiles reads every file of a disk, by name. A node that runs can remove one during the walk: then it is not there.
 func diskFiles(t *testing.T, disk segment.Backend) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	var walk func(string)
 	walk = func(dir string) {
 		entries, err := readEntries(t.Context(), disk, dir)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range entries {
@@ -41,7 +44,9 @@ func diskFiles(t *testing.T, disk segment.Backend) map[string]string {
 				continue
 			}
 			f, err := disk.Open(t.Context(), name, os.O_RDONLY, 0)
-			if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			raw := make([]byte, e.Info.Size)
