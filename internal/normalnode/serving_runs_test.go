@@ -622,7 +622,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"restart_hint.go sameVector: x.Partner",
 			"restart_hint.go sameVector: y.Partner",
 		},
-		"The choice of a successor compares the partner's launch with etcd and opens no service": {
+		"The choice of a successor compares the partner's launch with etcd, or with the kept activation, and opens no service": {
+			"successor_activated.go sameActivation: x.Partner",
+			"successor_activated.go sameActivation: y.Partner",
 			"successor_choice.go SuccessorFiles.Choose: x.Partner",
 		},
 		"The manifest of a takeover names the partner's launch, and an ask of I2 or I3 says whether to write; both open no service": {
