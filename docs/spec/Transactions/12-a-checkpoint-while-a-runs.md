@@ -9,9 +9,9 @@
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
 > 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover;
 > 12 the table of operations; 13 the store of proven starts; 14 how a node makes and proves one;
-> 15 how the nodes agree on them.
+> 15 how the nodes agree on them; 16 the recovery that begins at one.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 15 are built, off by default, in Go only. No daemon sets them.
+Status: 2026-12-30. Items 2, 3 and 8 to 16 are built, off by default, in Go only. No daemon sets them.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -482,3 +482,28 @@ The rest is a plan.
     `TestANodeThatDoesNotAnswerHoldsAAtOneStart`, `TestAnotherDigestEndsTheStartsOfAnAuthority`,
     `TestStartsOverABoundedPartOfTheStreams`. The notes by `TestAPowerCutLeavesTheNoteOfBeforeOrTheNewOne`
     and `TestADamagedNoteOrALostAgreedStartIsRefused`. Attacks: `TestReview6d2…`.
+
+16. **The recovery that begins at an agreed start** (6e1, `run_begin_start.go`). It comes before the trim:
+    once a journal is trimmed, no other recovery can read it. `runEvidence.Starts` are the stores of the starts of all
+    nodes whose disks are handed in. Without one the recovery begins at the first baseline, as before.
+    - *Which start.* The last agreed one over all stores: by the order of the authorities, then by slot.
+      Each node trims only below the agreed start that it knows, and that is never a later one, so no
+      journal is trimmed above the chosen one. A start that is kept and not agreed is passed over. Two agreed
+      starts at one slot, or one of an authority that the control root does not name, refuse the recovery (`STALE`).
+    - *From whom.* From any node that has it whole. Its digest vouches for it and for its images.
+    - *What may be missing.* Everything below the frame at the cut in the journals of the start's
+      authority; all journals of the authorities before that one. A journal that begins above the cut, or
+      that is trimmed without a start, refuses the recovery with `WAITING(start)`. It is no sign of a loss, and is not
+      reported as one. A disk that ends below the cut makes it wait, as in item 8.
+    - *Copies.* In a copy the frames below a release anchor are left out: a power cut within the trim leaves some
+      of them, in no order. An anchor of a resync is not one of these.
+    - *Serials.* The successor counts on from the highest serial of each authority. What the journals do not say
+      any more, the start does (`Highest`).
+    - *A second try* takes the start that the kept takeover names (item 11), though the nodes agreed on a later one since.
+    - *For the trim (6e2):* a recovery hands on, for the memory holders, what a journal has below the cut too. Two tries
+      with a trim in between would hand on other bytes, and a store refuses those. So a node
+      trims nothing between its seal and the end of the takeover.
+
+    Checked over real nodes by `TestARecoveryBeginsAtTheAgreedStart` (two takeovers in a row, each trimmed, also with the
+    power cut within the trim, against the full replay), `TestATakeoverGoesOnFromTheStartItBeganAt` and
+    `TestTheLastAgreedStartOfAllNodes`. No daemon hands in a store of starts.
