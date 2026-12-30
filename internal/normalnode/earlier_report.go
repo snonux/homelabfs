@@ -24,12 +24,20 @@ const (
 	earlierRuleClients   uint8 = 1 // the client path
 	earlierRuleSnapshots uint8 = 2 // the gated producer over the catch-up's copies
 	// Both together are 3.
+
+	// earlierRulePhaseSlots goes beside them. The node has noted durably, before it said so, that
+	// its journals may hold phase slots (Node.markPhaseSlots): a build that cannot know them will
+	// not start there. An A with runs counts no node without it, and any other A passes over it.
+	earlierRulePhaseSlots uint8 = 4
 )
 
-// earlierRule is the rule of this node.
+// earlierRule is what this node says of itself.
 func (r *Replication) earlierRule() uint8 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.phaseSlots {
+		return r.earlierRuleLocked() | earlierRulePhaseSlots
+	}
 	return r.earlierRuleLocked()
 }
 
@@ -68,7 +76,8 @@ func (r *Replication) peerChecked(id fsapi.UUID, rule uint8) error {
 	if err != nil {
 		return err
 	}
-	s.checked = rule == r.earlierRuleLocked()
+	s.checked = rule&^earlierRulePhaseSlots == r.earlierRuleLocked() &&
+		(rule&earlierRulePhaseSlots != 0 || r.roles == nil || r.roles.cfg.runs == nil)
 	r.confirmLocked(s)
 	return nil
 }
@@ -131,7 +140,7 @@ func (r *Replication) FirstWriteWait() error {
 	}
 	var why []string
 	if len(silent) > 0 {
-		why = append(why, fmt.Sprintf("connected, but did not say that they looked under A's key: %v (that key, all_origin_client_io or all_origin_snapshot_checkpoints, is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
+		why = append(why, fmt.Sprintf("connected, but did not say that they looked under A's key: %v (that key, all_origin_client_io or all_origin_snapshot_checkpoints, is off there, or the software is older, or A runs transactions and the node has not noted that its journals may hold them; a node that is restarted to change that needs a new authority too)", silent))
 	}
 	if len(absent) > 0 {
 		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority because it holds data; A cannot tell which, only the log of that node does)", absent))

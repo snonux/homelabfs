@@ -68,7 +68,7 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S24 | Coordination `Policy` format 1 | Coordination l.63–69; code `coord/policy.go:13` | `coord` client | format 1 | `unsupported policy format`; malformed stored fields fail closed (l.68–69) |
 | S25 | Coordination grant, attempt, reservation, activation (format 1) | Coordination l.142–144; code `coord/client.go:248`, `coord/closure.go:203, 226` | `coord` client | format 1 | Value refused |
 | S26 | Static cluster config `format_version` 1 | Static-cluster l.12, l.24–31; code `cluster/config.go:80` | `cluster.Load` | 1 | `unsupported static cluster format` (l.27) |
-| S27 | Control binding `cluster.json` and incarnation file (version 1) | Static-cluster l.118–122; code `cluster/binding.go`, `cluster/lifetime.go` | `cluster.Start` | 1, matching cluster and node | Corrupt or foreign binding refused and preserved; an unfinished one of a first start is finished (Static-cluster, task 7d5) |
+| S27 | Control binding `cluster.json` (version 1; 2: phase slots may be in the journals) and incarnation file (version 1) | Static-cluster l.118–122; code `cluster/binding.go`, `cluster/lifetime.go` | `cluster.Start` | 1 (`cluster.json` also 2), matching cluster and node | Corrupt or foreign binding refused and preserved; an unfinished one of a first start is finished (Static-cluster, task 7d5) |
 | S28 | Coordination `PolicyV2` format 2 (EM20) | Coordination "Policy format 2 (EM20 addendum)"; code `coord/policy_v2.go` | `coord.DecodePolicyV2` (not yet read by the client) | format 2 | Value refused: `unsupported policy format`, or an earlier strict-decode or canonical-JSON error for format-1 bytes; the format-1 reader refuses format-2 bytes and the reverse |
 | S29 | Static cluster config `format_version` 2 (EM20) | Static-cluster "Configuration version 2"; code `cluster/config_v2.go` | `cluster.JSONFileV2.LoadV2` (not loaded at start) | 2 | `unsupported static cluster format`; a `volumes` key is an unknown field |
 
@@ -481,6 +481,8 @@ newer unit is kept, not deleted.
 (`participant-v2` and later) bars the way back as soon as it was **started once**, also if it never answered. The
 older build then refuses the store by name, and only the newer build may be started on that node
 ([why](Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5)). Never remove the directory to get back.
+The same holds for a node that was started once with transactions (no daemon can yet): its `cluster.json` has version 2, and an
+older build says that the directory "belongs to another cluster/node" ([Static cluster](Static-cluster.md)).
 
 ## Foreign identity
 

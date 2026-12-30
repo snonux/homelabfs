@@ -382,7 +382,7 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	a := r.nodes[roleA].r
 	a.selfChecked(a.hash)
 	for _, role := range []int{roleB, roleC} {
-		if err := a.peerChecked(r.net.open(roleA, role), earlierRuleClients); err != nil {
+		if err := a.peerChecked(r.net.open(roleA, role), earlierRuleClients|earlierRulePhaseSlots); err != nil {
 			t.Fatal(err)
 		}
 	}

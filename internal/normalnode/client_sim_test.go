@@ -69,6 +69,7 @@ func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, lim
 	c.install()
 	for i, n := range c.hosts {
 		n.journal = c.disks[i]
+		n.repl.phaseSlots = n.repl.roles.cfg.runs != nil                      // as Node.markPhaseSlots
 		if err := n.refuseEarlierData(t.Context(), c.authority); err != nil { // as before an install
 			t.Fatal(err)
 		}
