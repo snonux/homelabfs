@@ -51,7 +51,7 @@ func TestReviewHb5N6aWhatARestoreHolds(t *testing.T) {
 	if err != nil {
 		t.Logf("the restore: %v", err)
 	} else {
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 	}
 	runtime.KeepAlive(b) // as the claims of a ranged one do
 	if h.held == 0 {
