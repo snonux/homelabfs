@@ -44,7 +44,7 @@ func TestReviewHB5Part5ADamagedInstalledCheckpointIsReplaced(t *testing.T) {
 			t.Parallel()
 			w := newResyncWorld(t, 6310+uint64(i)).opened()
 			w.asked()
-			w.until("the first one", func() bool { return len(w.chain()) == 2 && w.svc[roleB].follow.retired })
+			w.until("the first one", func() bool { return len(w.chain()) == 2 && w.retired(roleB) })
 			<-w.svc[roleB].current().resync.done
 			if w.reviewDamage("root-"+w.reviewStage(0)+"/") == 0 {
 				t.Fatal("nothing was damaged")

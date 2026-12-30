@@ -21,15 +21,15 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
 **Race run of `internal/normalnode` and `internal/daemoncli` only**, 30 December, all on the one
-commit `c3bde9261` (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,298 tests 3,240 passed, 46
-were skipped and 12 failed. Ten failed for short time limits on a busy machine or for races in the
-tests, one (`TestReviewLargeReturnManyLinks`) also for a limit that is not exact to the byte.
-`TestReview2AGivesUpWithoutSayingBack` failed always, and the test was wrong: it stopped C before that had
-asked A for its return, and for such a C A waits on purpose. Repaired: two takeover tests by
-PR 72, `TestADamagedCopyIsKeptAndLostUntilItsFramesAreBack` and `TestLabLargeThreeDaemons` by the
-change with this note, the seven tests of node C's return with its floor (`9d5`). With its task:
-`TestReviewT9c2AWordAboutANodeThatLeftIsNoWait` (`ad5`). The run before, on `a017c5062`, had 3 red of
-2,939, repaired by PR 52. The other packages: "Suite runs since the handoff" below.
+commit `7c24ddaf1`, main after PR 86 (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,523 tests 3,469
+passed, 51 were skipped and 3 failed, for faults of the tests or a time limit.
+`TestReviewGoesOnReturnsWithoutB` looked once, between a checkpoint and its proof, and
+`TestAReplicaMendsItsInstalledCheckpoint` had a data race of its own: both repaired by the change with
+this note. `TestTakeoverKeepsEveryWrite` was refused in 6 of 8 cases, since the first look of a takeover
+has a fixed 12 s and starts again from zero; PR 91 (`ad5`) lets it go on, and all 8 pass there. PR 91 also
+ends the data race in `TestReviewT9c2AWordAboutANodeThatLeftIsNoWait`. The run before, on `c3bde9261`, had 12
+red of 3,298, all of the tests themselves and repaired by PRs 72, 76, 80 and 81, but for that one.
+The other packages: "Suite runs since the handoff" below.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since

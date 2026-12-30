@@ -192,9 +192,10 @@ owner's delegation, and the owner may override.
      `PIN_FULL` (part 9, item 4, P4). Task 4m5 requires `RoleConfig.runs` and a matching capacity
      policy for the installed authority. No daemon supplies them. The connection needs no
      larger messages for it: a chunk travels in pieces, so the daemon's limits do
-     (`TestReplicaCheckpointAcrossBulk`). That is the resync only: the format allows one
-     phase frame of up to 8 MiB, the daemon's message is 1 MiB, and what bounds such a frame below
-     that is to be shown before the key. The resync that an operator
+     (`TestReplicaCheckpointAcrossBulk`). A single phase
+     frame fits too: the format allows 8 MiB, but with all that its producers can put in it has at
+     most 334,722 bytes (`TestTheLargestPhaseFrameFitsTheDaemonsMessage`), and the certificates
+     are cut below 1 MiB. The resync that an operator
      asks for (`all_origin_replica_resync`) does not meet this: it excludes runs, and A writes no
      checkpoint of a chain with phase slots yet (`errCutRuns`).
      Two more from the review of that pin, before the key:
