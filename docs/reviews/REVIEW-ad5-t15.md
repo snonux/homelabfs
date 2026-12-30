@@ -129,3 +129,4 @@ Independent review of 2026-12-30: commits f6eed35d1 to 88bb6dad2, at the merge 3
 
 **What ran:** the tests named here, plain; those outside of `daemoncli` also with `-race`; the list tests, `go vet` for FreeBSD too, the linter, the checks of the docs. Not repeated: the runs of the author.
 **Not checked:** power that really goes, ZFS or UFS, two builds together, a report near its limits, a cut end beside a trim or a checkpoint in a running daemon, whole packages.
+**Since:** 13 is cured (row S3).

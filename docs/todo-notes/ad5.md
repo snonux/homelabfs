@@ -166,4 +166,19 @@ Before anybody uses it on a volume that is needed:
 - **2026-12-30** A mounted volume over a takeover: key `all_origin_nfs_lab_takeover`, off by default ([Over a takeover](../design/Lab-mount.md#over-a-takeover)). In one process real NFS calls at C go on over a takeover without an error, and none is lost or done twice; behind a second takeover a client mounts at A. DECIDED (safest default): a change in doubt has no answer until its outcome is known, a sync is asked for again inside the daemon, B passes no calls on, and the key excludes a restart with data and the larger volume. Reviewed ([report](../reviews/REVIEW-ad5-mount.md)).
 - Open of it: one test of `^TestLab|^TestReviewLab|^Test(Who|Nobody|Every)` in `normalnode` was red once beside three daemon tests and three VMs; its name was not kept, and 25 more runs under load passed. C or B restarted under the first authority stays out, as with every lab mount; A's clients mount anew at C.
 
-Next: T15 (cold start).
+- **2026-12-30** T15, the cold start ([part 21](../spec/Takeover/21-a-node-that-comes-back.md), [report](../reviews/REVIEW-ad5-t15.md)): `takeover-start --cold` at C when all three nodes were down, also under a successor. Three FreeBSD VMs with a real broker, every write compared that a client was told of, clients at rest at the cut: the host lost its power and nothing was recorded but the starts (`FINISHED` after 13 min 31 s); all three guests cut and their stops recorded (14 min 13 s). Not yet in VMs: a cut in the middle of writes.
+- **2026-12-30** A power cut of the host is a proof of its own ([report](../reviews/REVIEW-ad5-hostboot.md)): the guard notes the machine and its boot with each start, permits live in memory only, and with `--cold` the broker may sign that a guest of an earlier boot is gone. On f3 later: a tmpfs line for the permits, the machine file, a new install of the helper. An older `hfs-fence` refuses a store with such a record.
+- **2026-12-30** A daemon removes the dead sockets of its earlier run at its start ([report](../reviews/REVIEW-dead-sockets.md)).
+- **2026-12-30** The cut end of an own journal ([part 13](../spec/Takeover/13-building-the-messages.md), report `HFSNREC` minor 7): a frame that a power cut left half written was never sent, and passes as never written if no witness on either disk knows of it.
+
+Open of T15:
+
+- Finding 11, before T16: the beginning of a frame in a copy proves that its origin had it, but the takeover drops it. A write is lost only if a disk lost what it had synced. Cure: name each cut end of a copy in the report, also one that was set aside, and turn the last two cases of `TestReviewT15ShowsACutCopyThatDeniesNothing` and `TestAColdStartBehindACutCopy/at` round.
+- Finding 12, before transactions over a takeover: `cutEndMark` and `atOrigin` of the transaction recovery can wait for good on a disk that a takeover accepted.
+- A cut frame directly behind a trimmed one waits for good. No real power loss of a disk was tried.
+- The end of B or C between I4 and the first write of the successor closes the volume for good; so does an A that never comes back, for its copies (RC16). A's disk is not asked in a cold start (finding 6).
+- Host boot: a record that no start followed (finding 5) goes with the slice that hands over the launch. `--cold` is refused while a node has an older build (finding 3).
+- Dead sockets: a kill between `bind` and `chmod` leaves a socket that the next start refuses (finding 1); the operator removes it.
+- `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
+
+Next: finding 11, then T16.
