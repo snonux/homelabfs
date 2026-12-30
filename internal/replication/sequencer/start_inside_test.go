@@ -539,6 +539,12 @@ func TestAStartInsideAnAuthorityWithCopies(t *testing.T) {
 							t.Fatalf("%s, authority %d, slot %d: another copy than the full replay hands on", name, at, k)
 						}
 					}
+					for _, e := range whole.Equivalents { // and those for the authorities before, as they were given
+						below := slices.ContainsFunc(s.Checkpoint.Mixed.Start.Alive, func(x record.MixedAlive) bool { return x.Authority == e.Authority })
+						if below && e.Authority != p.Cut.Slot.Authority && !slices.ContainsFunc(got.Volatile(), func(v origintxn.Equivalent) bool { return reflect.DeepEqual(v, e) }) {
+							t.Fatalf("%s, authority %d, slot %d: a copy of an authority before is not handed on as it was given", name, at, k)
+						}
+					}
 					starts++
 				}
 			}
