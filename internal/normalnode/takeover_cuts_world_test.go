@@ -111,6 +111,25 @@ func (f *writeFile) Sync(ctx context.Context) error {
 	return f.File.Sync(ctx)
 }
 
+// losesTheLast cuts the last frame of an own journal, whose append had returned.
+func (r *reported) losesTheLast() (kind uint16) {
+	r.t.Helper()
+	own, err := EarlierStreams(r.t.Context(), r.disk, r.auth, r.starts[0].Node, record.UUID{})
+	if err != nil || len(own) != 1 {
+		r.t.Fatal(own, err)
+	}
+	src, _, err := segment.LookAtOriginSource(r.t.Context(), r.disk, own[0], r.limits)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	last, err := src.LastFrame(r.t.Context())
+	if err != nil || last == nil {
+		r.t.Fatal(last, err)
+	}
+	(&small{reported: r}).cutTo(segment.OriginDirectory(own[0])+"/"+segment.FrameName(last.Sequence), 60)
+	return last.Kind
+}
+
 // beganAnother puts the beginning of one more frame at the end of an own journal, as a confirmation that this node was writing at that
 // moment: no client waits for one. It is false for a node without a frame.
 func (r *reported) beganAnother(eighths int) bool {
@@ -146,7 +165,12 @@ func (power *cutWrites) survivesTheCut(t *testing.T, seed uint64, both bool) (cu
 	w.works(4)
 	b, c := w.reported()
 	b.cuts, c.cuts = true, true
-	if power.gone {
+	if power.at == 0 {
+		want = 1
+		if kind := []*reported{b, c}[power.role-1].losesTheLast(); kind != record.NormalResultKind {
+			t.Fatalf("the last frame is of kind %d", kind)
+		}
+	} else if power.gone {
 		want = 1
 		if other := []*reported{b, c}[2-power.role]; both && other.beganAnother(power.eighths) {
 			want = 2
@@ -212,5 +236,18 @@ func TestTheSuccessorBehindACutInEachWrite(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The disk of C, or of B, loses the one frame that was synced last, the result of a write that a client was told of. That is outside of
+// what a disk may do, and still it costs nobody a write: the commit before it was synced first, and the survey takes that up.
+func TestALastResultThatADiskLost(t *testing.T) {
+	for _, role := range []int{roleB, roleC} {
+		for seed := range uint64(4) {
+			power := &cutWrites{role: role}
+			if cuts, want := power.survivesTheCut(t, 1700+seed, false); cuts != want {
+				t.Fatalf("%d cut ends, want %d", cuts, want)
+			}
+		}
 	}
 }
