@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -32,9 +33,26 @@ func (c *CatchUp) transportHolder(a record.NormalAuthority) receiver.StageSource
 func (h *bulkHolder) Fetch(ctx context.Context, req receiver.StageRequest) ([]receiver.StageChunk, error) {
 	p, err := h.c.transport.connect(ctx, h.peer, false)
 	if err != nil {
+		h.c.follow.away.Store(true)
 		return nil, fmt.Errorf("normalnode: no bulk connection to the holder: %w", err)
 	}
-	return p.fetch(ctx, h.c, req)
+	got, err := p.fetch(ctx, h.c, req)
+	h.c.follow.away.Store(errors.Is(err, errHolderClosed) || errors.Is(err, errStageRole))
+	return got, err
+}
+
+// reachHolder connects to A as Fetch does, if A is the only holder.
+func (c *CatchUp) reachHolder(ctx context.Context, a record.NormalAuthority) error {
+	h, ok := c.transportHolder(a).(*bulkHolder)
+	if !ok || len(c.holders) > 0 {
+		return nil
+	}
+	_, err := c.transport.connect(ctx, h.peer, false)
+	c.follow.away.Store(err != nil)
+	if err != nil {
+		return fmt.Errorf("%w: no bulk connection to it: %w", receiver.ErrNoHolder, err)
+	}
+	return nil
 }
 
 func sendStage(ctx context.Context, conn *transport.Conn, header record.ControlHeader, payload any) error {

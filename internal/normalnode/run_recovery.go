@@ -214,6 +214,7 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads, r.confirmed = nil, nil, nil
+	r.serving.Store(0)
 	r.auth.Uninstall()
 	r.resetRolesLocked(record.Hash{})
 	look := runLook{generation: r.generation} // behind the release: nothing writes from here on

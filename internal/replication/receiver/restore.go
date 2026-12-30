@@ -89,7 +89,7 @@ func (r *Receiver) checkRestoreRoot(ctx context.Context, d record.Hash, ref reco
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.pendingRoot != nil || r.installed == nil || r.installed.d != d || r.installed.policy != ref {
+	if r.pendingRoot != nil || r.broken != nil || r.installed == nil || r.installed.d != d || r.installed.policy != ref {
 		return fmt.Errorf("receiver: no matching adopted checkpoint: %w", ErrStagingBlocked)
 	}
 	root, err := r.readPointer(ctx)

@@ -62,6 +62,7 @@ func (r *Replication) AttachReads(source ReadSource) error {
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads = nil, nil
+	r.serving.Store(0)
 	r.auth.Uninstall()
 	installed := r.onInstall
 	r.mu.Unlock()

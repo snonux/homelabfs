@@ -180,17 +180,17 @@ are further keys allowed only with `all_origin:true` and read only by
   Set it on every node or on none, all of this version: A grants nothing while a node has another key, and older software closes the session. `checkpoint producer` in the log names a failed pass; `WAITING(slot-holder)` a node that keeps a write open. Nothing deletes a checkpoint.
 - `all_origin_retention` (bool, needs `all_origin_promises` and
   `all_origin_admin`): rolling journals, delivery of every node's stream to every
-  replica, copies there, and `replication-lag` on the admin socket
+  replica, copies there, and `replication-lag`
   ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
   journals and copies only grow. Set it on every node: one without it gets no
   copies and the others wait for it. Nodes may be restarted one by one. A node
   that writes nothing itself stops confirming new frames after about 150,000
-  checkpoints per lifetime, or 20 hours beside two busy nodes, as nothing is trimmed
+  checkpoints per lifetime, or 20 hours beside two busy nodes
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, beside
-  `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core,
-  slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). Only the lab
-  exports below call it. Set it on every node or on none, all of this version.
+  `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core
+  ([design](../design/Core-client-io.md)). Only the lab
+  exports call it. Set it on every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
   (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
@@ -204,8 +204,8 @@ are further keys allowed only with `all_origin:true` and read only by
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
-  **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
-  directory only grows. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  **Nothing deletes them yet**, and a restart does not use them.
+  It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
   of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
   notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
@@ -223,7 +223,8 @@ are further keys allowed only with `all_origin:true` and read only by
   A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
-- `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells the digest of this node's own replica ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
+- `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells its replica's digest ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
+- `all_origin_replica_resync` (bool, needs `all_origin_retirement`): lets A [send a replica a checkpoint](Checkpoints.md#ask-a-replica-to-resync).
 - `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume at this node for good: set the key only on a volume that may be lost, and read [its rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover) first.**
 
 ### What a full disk does

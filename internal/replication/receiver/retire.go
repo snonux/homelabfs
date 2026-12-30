@@ -51,7 +51,10 @@ const installPrefix = "root-"
 // is read at every open, and so does every stage under an equal or higher
 // serial. Without a pointer only spool files go.
 //
-// Nothing calls it by itself. The caller must be the only one on the backend
+// Serials count within the chain of one authority. So a stage under the installed authority also
+// stays while the pointer names one of an earlier authority, whatever their serials are.
+//
+// RoleConfig.Resync of the normal node calls it. The caller must be the only one on the backend
 // to install resyncs: a second receiver with an install running could lose a
 // spool file and would have to repeat it. An error leaves what a later call
 // finishes; a stage in Kept is no error.
@@ -61,7 +64,7 @@ func (r *Receiver) RetireResync(ctx context.Context) (RetiredResync, error) {
 	var out RetiredResync
 	n, spoolErr := r.retireTemps(ctx, segment.OriginSpool)
 	out.Spooled = n
-	installed, serial, err := r.installedSerial(ctx)
+	installed, top, err := r.installedPolicy(ctx)
 	if err != nil || installed == nil {
 		return out, errors.Join(spoolErr, err)
 	}
@@ -78,7 +81,7 @@ func (r *Receiver) RetireResync(ctx context.Context) (RetiredResync, error) {
 		if d == *installed {
 			continue
 		}
-		done, temps, err := r.retireStage(ctx, d, serial)
+		done, temps, err := r.retireStage(ctx, d, top)
 		out.Temps += temps
 		switch {
 		case errors.Is(err, ErrStagingBlocked):
@@ -92,28 +95,29 @@ func (r *Receiver) RetireResync(ctx context.Context) (RetiredResync, error) {
 	return out, errors.Join(errs...)
 }
 
-// installedSerial returns the checkpoint the root pointer names and its
-// policy's serial, nil without a pointer. It makes the pointer durable first:
+// installedPolicy returns the checkpoint the root pointer names and its
+// policy, nil without a pointer. It makes the pointer durable first:
 // an install whose last directory sync failed left it visible only, and a
 // crash would bring back the older pointer, whose stage must then exist.
-func (r *Receiver) installedSerial(ctx context.Context) (*record.Hash, uint64, error) {
+func (r *Receiver) installedPolicy(ctx context.Context) (*record.Hash, record.ReplicaPolicy, error) {
+	var none record.ReplicaPolicy
 	if err := r.cfg.Backend.SyncDir(ctx, r.gatedDir()); errors.Is(err, fs.ErrNotExist) {
-		return nil, 0, nil
+		return nil, none, nil
 	} else if err != nil {
-		return nil, 0, err
+		return nil, none, err
 	}
 	root, err := r.readPointer(ctx)
 	if err != nil || root == nil {
-		return nil, 0, err
+		return nil, none, err
 	}
 	p, ref, err := r.stagePolicy(ctx, root.d)
 	if err != nil {
-		return nil, 0, err
+		return nil, none, err
 	}
 	if ref != root.policy {
-		return nil, 0, fmt.Errorf("receiver: the root pointer and its stage intent name different policies: %w", ErrStagingBlocked)
+		return nil, none, fmt.Errorf("receiver: the root pointer and its stage intent name different policies: %w", ErrStagingBlocked)
 	}
-	return &root.d, p.Serial, nil
+	return &root.d, p, nil
 }
 
 // stageDigests are the checkpoints that have a stage or an install root.
@@ -174,16 +178,26 @@ type retireStep struct {
 	rmdir bool
 }
 
-// retireStage removes the stage and install root of d if its serial is below
+// superseded reports whether a stage under p may go beside the installed policy top. current is
+// the installed authority.
+func superseded(p, top record.ReplicaPolicy, current record.Hash) bool {
+	return p.Serial < top.Serial && (p.Authority != current || top.Authority == current)
+}
+
+// retireStage removes the stage and install root of d if its policy is superseded by
 // the installed one. It returns whether it did, and how many tmp-* files went.
-func (r *Receiver) retireStage(ctx context.Context, d record.Hash, installed uint64) (bool, int, error) {
+func (r *Receiver) retireStage(ctx context.Context, d record.Hash, top record.ReplicaPolicy) (bool, int, error) {
 	present, err := exists(ctx, r.cfg.Backend, r.stageDir(d)+"/"+intentName)
 	if err != nil {
 		return false, 0, err
 	}
 	if present {
 		p, _, err := r.stagePolicy(ctx, d)
-		if err != nil || p.Serial >= installed {
+		if err != nil {
+			return false, 0, err
+		}
+		current, err := record.NormalAuthorityHash(r.cfg.Authority)
+		if err != nil || !superseded(p, top, current) {
 			return false, 0, err
 		}
 	}

@@ -15,14 +15,16 @@ import (
 
 // The checkpoints that this node serves to replicas. A transfer is many requests, so
 // what they share stays here between them: the manifest and the chunk tables, but no
-// artifact (receiver.StageFiles). A checkpoint gets here only while CURRENT or the
-// installed pointer names it. From then on its transfer goes on without the pointer,
-// as long as the files are there: a new checkpoint comes more often than a large
-// transfer ends.
+// artifact (receiver.StageFiles). A checkpoint gets here only while CURRENT, the
+// installed pointer or an outstanding request (stage_requested.go) names it. From then
+// on its transfer goes on without that, as long as the files are there: a new checkpoint
+// comes more often than a large transfer ends.
 
 const (
 	// maxShelf is how many checkpoints are kept: two replicas may be at different ones.
-	// The one that nobody asked for longest goes first.
+	// The one that nobody asked for longest goes first. Those that a request names are kept
+	// beside them, one for each other replica at most: replicas that fetch different ones
+	// must not displace each other's tables.
 	maxShelf = 2
 	// shelfIdle is after how many idle limits of a connection without a request they are
 	// all dropped, 5 minutes in the daemon. A fetcher that gave up and comes again finds
@@ -40,7 +42,8 @@ const (
 
 // stageShelf is guarded by the transport's staging slot. The zero value is ready.
 type stageShelf struct {
-	held  []*heldStage // the last used one first
+	held  []*heldStage  // the last used one first
+	named []record.Hash // what requests name, as of the last look for a checkpoint
 	timer *time.Timer
 	idle  time.Duration // what the timer was set to last (keepShelf)
 	late  bool          // it ran out once, and only unfinished scans are left
@@ -84,9 +87,24 @@ func (s *stageShelf) add(h *heldStage) {
 		h.files.Share(o.files)
 	}
 	s.held = slices.Insert(s.held, 0, h)
-	if len(s.held) > maxShelf {
-		s.held = slices.Delete(s.held, maxShelf, len(s.held))
-	}
+	s.bound()
+}
+
+// bound drops what is too many, the last used ones last.
+func (s *stageShelf) bound() {
+	room := maxShelf
+	s.held = slices.DeleteFunc(s.held, func(h *heldStage) bool {
+		if slices.Contains(s.named, h.files.Checkpoint()) {
+			return false
+		}
+		room--
+		return room < 0
+	})
+}
+
+// holds reports whether checkpoint d itself is kept.
+func (s *stageShelf) holds(authority, d record.Hash) bool {
+	return slices.ContainsFunc(s.held, func(h *heldStage) bool { return h.authority == authority && h.files.Checkpoint() == d })
 }
 
 // keepShelf drops the shelf after idle without a call, and checkpoints with an unfinished
@@ -132,9 +150,16 @@ func (t *catchUpTransport) dropShelf() {
 	t.shelf.held = nil
 }
 
-// stageFor returns the checkpoint that serves d, nil if there is none here. Only one
-// that is asked for is kept, so a wrong digest displaces nothing.
-func (t *catchUpTransport) stageFor(ctx context.Context, b segment.Backend, a record.NormalAuthority, authority, d record.Hash) *heldStage {
+// stageFor returns the checkpoint that serves d, nil if there is none here. Only one that is
+// asked for is kept, here or by a policy, so a wrong digest displaces nothing. named are the
+// checkpoints that requests name. One of them comes first: the current one may serve it as
+// its predecessor, which is only the manifest.
+func (t *catchUpTransport) stageFor(ctx context.Context, b segment.Backend, a record.NormalAuthority, authority, d record.Hash, named []record.Hash) *heldStage {
+	t.shelf.named = named
+	t.shelf.bound()
+	if slices.Contains(named, d) {
+		t.openRequested(ctx, b, a, authority, []record.Hash{d})
+	}
 	if h := t.shelf.find(authority, d); h != nil {
 		return h
 	}
@@ -143,7 +168,8 @@ func (t *catchUpTransport) stageFor(ctx context.Context, b segment.Backend, a re
 		t.tell("stage checkpoint", err)
 	}
 	if err != nil || h == nil || h.files.Checkpoint() != d && !h.precedes(d) {
-		return nil
+		t.openRequested(ctx, b, a, authority, named) // d may be the predecessor of one
+		return t.shelf.find(authority, d)
 	}
 	h.authority = authority
 	t.shelf.add(h)
@@ -151,8 +177,9 @@ func (t *catchUpTransport) stageFor(ctx context.Context, b segment.Backend, a re
 }
 
 // damagedPart is req for the memory of damage. An artifact is named by its hash, so a
-// part of it is the same one under every checkpoint, and so is the manifest of the
-// predecessor for this purpose: once CURRENT moved, nobody can ask for the older one.
+// part of it is the same one under every checkpoint. The manifest of a predecessor is
+// one part here, whichever it is: nobody may ask again for the one that was damaged. With
+// two requests there may be two at a time, and then the end can be told too early.
 func damagedPart(req receiver.StageRequest) receiver.StageRequest {
 	req.Checkpoint, req.Count = record.Hash{}, 0
 	return req
@@ -204,17 +231,7 @@ func selectedStage(ctx context.Context, b segment.Backend, a record.NormalAuthor
 		}
 		return &heldStage{files: files}, nil
 	}
-	files, err := receiver.NewStageFiles(b, c.Digest, c.Object, func(ref record.ArtifactRef) string {
-		return storeFile(a, "artifact", ref.SHA256)
-	})
-	if err != nil {
-		return nil, err
-	}
-	h := &heldStage{files: files}
-	if p := c.Manifest.Predecessor; p != nil {
-		h.previous = storeFile(a, "manifest", *p)
-	}
-	return h, nil
+	return storeStage(b, a, c.Digest, c.Object)
 }
 
 // storeFile is the path of a file of the closure store that is named by its hash.

@@ -176,7 +176,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 				continue
 			}
 		}
-		if !c.due(behind) || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
+		if !c.due(behind) || !r.founded(c) || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
 			continue
 		}
 		needed := trimmed(own.state) && (behind || c.awaited(r.cfg.Self))
