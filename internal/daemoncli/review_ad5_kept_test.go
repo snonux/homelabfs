@@ -11,6 +11,7 @@ func TestReviewNoTakeoverWithoutClientIO(t *testing.T) {
 		func(c *Config, on bool) { c.AllOriginRetention = on },
 		func(c *Config, on bool) { c.AllOriginReadiness = on },
 		func(c *Config, on bool) { c.AllOriginNFSLabRestart = on },
+		func(c *Config, on bool) { c.AllOriginNFSLabTakeover = on },
 		func(c *Config, on bool) { c.AllOriginNFSLab, c.AllOriginNFSLabMount = on, on },
 		func(c *Config, on bool) { c.AllOriginSnapshotCheckpoints = on },
 	}

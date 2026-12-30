@@ -2,6 +2,7 @@ package authz
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -58,6 +59,17 @@ func orderCases(t *testing.T) (out []orderCase) {
 	certificates(nodeB, nodeA, false, "B to A")
 	certificates(nodeA, nodeC, false, "A to C")
 	certificates(nodeC, nodeB, false, "C to B")
+	start := func(sender, receiver record.Launch, asks, says bool, name string) {
+		for payload, ok := range map[any]bool{record.OrderStart{Serial: 1, Digest: record.Hash{1}}: asks, record.OrderStartProven{Serial: 1, Digest: record.Hash{1}}: says} {
+			out = append(out, orderCase{fmt.Sprintf("%T %s", payload, name), sender, receiver, func(s record.UUID) transport.Frame { return transactionFrame(t, sender, receiver, s, payload) }, ok})
+		}
+	}
+	start(nodeA, nodeB, true, false, "A to B")
+	start(nodeA, nodeC, true, false, "A to C")
+	start(nodeB, nodeA, false, true, "B to A")
+	start(nodeC, nodeA, false, true, "C to A")
+	start(nodeB, nodeC, false, false, "B to C")
+	start(nodeC, nodeB, false, false, "C to B")
 	grant := func(name string, a record.NormalAuthority, origin, recipient, receiver record.Launch, ok bool) {
 		r := phaseRecord(t, a, origin, recipient)
 		out = append(out, orderCase{"phase grant " + name, nodeA, receiver, func(s record.UUID) transport.Frame {
@@ -75,7 +87,7 @@ func orderCases(t *testing.T) (out []orderCase) {
 }
 
 // Only A and B speak of their order, and only A gives phase grants, to the origin or to B
-// as the memory of its own; all of it only on a READY session of features 15.
+// as the memory of its own. A alone names a start, and only A is told of its proof. All of it only on a READY session of features 15.
 func TestOrderRules(t *testing.T) {
 	session := id(0xda)
 	for _, features := range []uint64{3, 7, 15} {

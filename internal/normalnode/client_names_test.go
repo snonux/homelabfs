@@ -697,7 +697,7 @@ func TestClientNameRequestRepeated(t *testing.T) {
 				command := of(c, root)
 				command.Mount = c.authority.Volumes[0].Volume
 				k := c.clients[roleC]
-				call := clientCall{fsapi.NewRequest(fsapi.Cred{}), command}
+				call := clientCall{request: fsapi.NewRequest(fsapi.Cred{}), command: command}
 				seen, code := k.look(call)
 				if code != fsapi.OK || seen.object != old[command.Name] {
 					t.Fatal(code, seen)

@@ -48,6 +48,9 @@ func TestOrderControlRoundTrip(t *testing.T) {
 		{f.oa, OrderKnown{Order: fixtureUUID(0xe7), Lost: true}},
 		{f.ao, OrderCertificates{Certificates: row[:1]}},
 		{f.ao, OrderCertificates{Certificates: row}},
+		{f.ao, OrderStart{Serial: 1, Digest: Hash{7}}},
+		{f.ao, OrderStart{Serial: 9, Base: &Hash{7}, Digest: Hash{8}}},
+		{f.oa, OrderStartProven{Serial: 9, Digest: Hash{8}}},
 	} {
 		b, err := EncodeControl(c)
 		if err != nil {
@@ -90,7 +93,7 @@ func orderEnvelope(kind byte, header ControlHeader, body ...[]byte) []byte {
 	return b
 }
 
-// The vectors of the two kinds: their bytes, built from the format's text.
+// The vectors of the four kinds: their bytes, built from the format's text.
 func TestOrderControlVectors(t *testing.T) {
 	u := func(b byte) []byte { return bytes.Repeat([]byte{b}, 16) }
 	h := ControlHeader{Closure: fixtureUUID(11), Sender: Launch{fixtureUUID(5), fixtureUUID(8)}, Receiver: Launch{fixtureUUID(9), fixtureUUID(10)}, Session: fixtureUUID(12)}
@@ -104,6 +107,7 @@ func TestOrderControlVectors(t *testing.T) {
 	}
 	slot := bytes.Join([][]byte{bytes.Repeat([]byte{0xa1}, 32), u(9), u(10), {0, 0, 0, 0, 0, 0, 0, 3}}, nil)
 	certificate := bytes.Join([][]byte{u(1), u(2), u(3), u(4), {0, 0, 0, 0, 0, 0, 0, 7}, u(9), u(6), {0, 0, 0, 0, 0, 0, 0, 5}, u(9), u(10), {0, byte(NormalSelectionKind)}, bytes.Repeat([]byte{0xf1}, 32)}, nil)
+	serial, digest, base := []byte{0, 0, 0, 0, 0, 0, 0, 3}, bytes.Repeat([]byte{0xd1}, 32), Hash(bytes.Repeat([]byte{0xb1}, 32))
 	f := newControlFixture(t)
 	row, _ := f.orderRow(t, 7, 2)
 	length := func(b []byte) []byte { return binary.BigEndian.AppendUint32(nil, uint32(len(b))) }
@@ -117,6 +121,9 @@ func TestOrderControlVectors(t *testing.T) {
 		{"answer", NormalControl{h, OrderKnown{Order: fixtureUUID(0xe7), Last: &last}}, orderEnvelope(47, h, u(0xe7), []byte{1}, slot, certificate, []byte{0}), "0b61366afd1bf943b32a743f86cdf04caf49e73971beef5fa0af9677cdb84ba9"},
 		{"lost", NormalControl{h, OrderKnown{Order: fixtureUUID(0xe7), Lost: true}}, orderEnvelope(47, h, u(0xe7), []byte{0, 1}), "63f40a9ffbd49145f48c05f551bbeea77b607b093b5ddf27fcf5f0b478ac0590"},
 		{"certificates", NormalControl{f.ao, OrderCertificates{Certificates: row}}, orderEnvelope(48, f.ao, []byte{0, 0, 0, 2}, length(row[0]), row[0], length(row[1]), row[1]), "fc4a8cb7b1553376bb4758885aa838bbabaa97785e5d714d5a17a1264eaa9307"},
+		{"first start", NormalControl{h, OrderStart{Serial: 3, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{0}, digest), "003864340a933ca5eadb156ef0d745f8629c42a0f0e7564112ba52bb5d0c4026"},
+		{"next start", NormalControl{h, OrderStart{Serial: 3, Base: &base, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{1}, base[:], digest), "7066bddebaa4e092fd7895abeb55df37a7d4cad5c1c6b7a2584373d95cda8a3f"},
+		{"proven", NormalControl{h, OrderStartProven{Serial: 3, Digest: Hash(digest)}}, orderEnvelope(59, h, serial, digest), "d7565095d08392d0095175e79dc05669e54c47609607b487ec45dcbb428edf83"},
 	} {
 		sum := sha256.Sum256(c.wire)
 		if got := hex.EncodeToString(sum[:]); got != c.sum {
@@ -151,6 +158,8 @@ func TestOrderControlRefusals(t *testing.T) {
 		"another authority":      {f.oa, last(func(c *SelectedRef) { c.Slot.Authority[0]++ })},
 		"slot zero":              {f.oa, last(func(c *SelectedRef) { c.Slot.Serial = 0 })},
 		"no certificate":         {f.ao, OrderCertificates{}},
+		"a start at no slot":     {f.ao, OrderStart{Digest: Hash{1}}},
+		"a proof of no slot":     {f.oa, OrderStartProven{Digest: Hash{1}}},
 		"an empty certificate":   {f.ao, OrderCertificates{Certificates: [][]byte{{}}}},
 		"a gap":                  {f.ao, OrderCertificates{Certificates: [][]byte{row[0], row[2]}}},
 		"newest first":           {f.ao, OrderCertificates{Certificates: [][]byte{row[1], row[0]}}},

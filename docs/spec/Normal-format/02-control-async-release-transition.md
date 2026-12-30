@@ -227,13 +227,16 @@ down without the codec: 253 bytes, SHA-256
 Status: codec, session gate, Authorizer and the carrier's hook implemented by r15 slice 4d-2,
 2026-12-24; **no key offers them**. What they are for is in
 [Transactions, part 6](../Transactions/06-one-order-joining.md). *Decided 2026-12-24 under the
-owner's delegation; the owner may override.* Both speak of the authority in the control
-header, and only the installed A and B exchange them.
+owner's delegation; the owner may override.* All speak of the authority in the control
+header. Only the installed A and B exchange 47 and 48. Kinds 58 and 59 came on 2026-12-30, before any
+key offers the feature ([Transactions, part 12](../Transactions/12-a-checkpoint-while-a-runs.md), item 15).
 
 | Kind | Body after `ControlHeader` |
 | ---: | --- |
 | 47 `OrderKnown` | `Order uuid`; `Last *SelectedRef`; `Lost bool`. B to A. `Last` names a slot of the header's authority and receiver, and is absent if `Lost` |
 | 48 `OrderCertificates` | `Certificates []bytes` (min 1, max 256): exact `SlotSelection` records of the header's authority and sender, each one naming the one before it as its predecessor. A to B |
+| 58 `OrderStart` | `Serial u64` (min 1); `Base *hash`; `Digest hash`. A to every other node: it made the start of a recovery at that slot. `Base` is the start that it was made from, which every node keeps; absent: the first baseline |
+| 59 `OrderStartProven` | `Serial u64` (min 1); `Digest hash`: what the sender found for that slot. If it is A's digest, the sender keeps the start durably. To A |
 
 - **Feature.** They need `HFSNCAP` feature bit 3, so `features` = 15. On any other session
   neither side sends one, and one that arrives ends the session.
@@ -241,7 +244,7 @@ header, and only the installed A and B exchange them.
   envelopes, for a daemon's connection takes no message above 1 MiB), checked before any
   field is read. A row that needs more goes out as several bodies.
 - **Vectors.** `TestOrderControlVectors` builds the frames of a word, an answer, a lost word
-  and two certificates without the codec, and pins their SHA-256.
+  two certificates, two starts and a proof without the codec, and pins their SHA-256.
 
 ## The messages to a takeover participant (T6)
 

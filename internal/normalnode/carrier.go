@@ -17,6 +17,9 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
+// takeStart takes one OrderStart or OrderStartProven (SessionCarrier.starts).
+type takeStart func(from record.UUID, authority record.Hash, payload any)
+
 // takeProgress takes one PROGRESS frame of a session (SessionCarrier.progress).
 type takeProgress func(from record.Launch, session record.UUID, frame []byte) error
 
@@ -70,6 +73,9 @@ type SessionCarrier struct {
 	// starts the service after the node), so the worker loads it: a PROGRESS
 	// that comes before closes its session, one that comes after is taken.
 	progress atomic.Pointer[takeProgress]
+	// starts takes what A and another node say of a start (run_starts.go), under the rules of
+	// progress. Without it such a message is dropped.
+	starts atomic.Pointer[takeStart]
 	// Only one worker dispatches. A socket close can drop its session
 	// while that worker still holds an admitted ordinary message.
 	dispatching atomic.Pointer[carrierLink]

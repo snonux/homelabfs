@@ -34,7 +34,7 @@ func TestReview6dALaggingNodeMakesTheSameStartOrWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := p[0].evidence(t.Context(), w.authority, hash, record.Hash{})
+	in, _, err := p[0].evidence(t.Context(), w.authority, hash, record.Hash{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +108,11 @@ func TestReview6dOrdinaryWritesBeforeTheFirstTransaction(t *testing.T) {
 	if !w.work(1) {
 		t.Fatal("dark")
 	}
-	if _, _, err := p.make(t.Context(), w.authority); err != nil {
+	if _, _, err := p.makeNext(t.Context(), w.authority); err != nil {
 		t.Errorf("no start for good: %v", err)
 	}
 	p.slots = 0
-	if _, _, err := p.make(t.Context(), w.authority); err != nil {
+	if _, _, err := p.makeNext(t.Context(), w.authority); err != nil {
 		t.Fatalf("with room for all slots: %v", err)
 	}
 }
@@ -126,13 +126,14 @@ func TestReview6dMakeSaysThatAFrameIsMissing(t *testing.T) {
 		t.Fatal("dark")
 	}
 	p := w.provers(newTakeoverDisks(w))[0]
-	first, _, err := p.make(t.Context(), w.authority)
+	first, _, err := p.makeNext(t.Context(), w.authority)
 	if err != nil || !w.work(2) {
 		t.Fatal(err)
 	}
 	full, gone := p.frames, 0
-	p.frames = func(ctx context.Context, a record.NormalAuthority) ([]origintxn.Journal, error) {
-		own, err := full(ctx, a)
+	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
+		all, err := full(ctx, a, start)
+		own := all.journals
 		for i := range own {
 			own[i].Frames = slices.DeleteFunc(own[i].Frames, func(raw []byte) bool {
 				r, err := record.DecodeNormal(raw)
@@ -146,9 +147,9 @@ func TestReview6dMakeSaysThatAFrameIsMissing(t *testing.T) {
 				return ok
 			})
 		}
-		return own, err
+		return all, err
 	}
-	if m, short, err := p.make(t.Context(), w.authority); gone != 1 || !errors.Is(short, fsapi.Unavailable) || !strings.Contains(short.Error(), fmt.Sprintf("slot %d:", first.Serial+2)) {
+	if m, short, err := p.makeNext(t.Context(), w.authority); gone != 1 || !errors.Is(short, fsapi.Unavailable) || !strings.Contains(short.Error(), fmt.Sprintf("slot %d:", first.Serial+2)) {
 		t.Errorf("%d frames are gone, the next start is at slot %d: %v, %v", gone, m.Serial, short, err)
 	}
 }

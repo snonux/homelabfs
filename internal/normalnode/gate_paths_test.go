@@ -385,7 +385,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"takeover_plan_disk.go Node.planMemory: view.Through",
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
-			"successor_roles.go Node.EarlierAnswer: view.Answer",
+			"successor_roles.go Replication.earlierAnswer: view.Answer",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",
@@ -503,6 +503,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client_calls.go Client.send: c.sendID",
 			"client_numbered.go Client.numbered: c.sendID",
 			"client_calls.go Client.sendOnce: c.settle",
+			"lab_mount_takeover.go LabMount.becameOf: c.settle", // the same write, on the next session with the same A
 			"client_names.go Client.mutateNames: c.send",
 		},
 		"an attested barrier, after the read": {
@@ -524,7 +525,7 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client.go Client.dispatch: c.admit",
 			"client.go finish: r.Completion",
 			"lab_origin.go LabOrigin.run: r.Completion",
-			"lab_mount.go LabMount.run: r.Completion",
+			"lab_mount.go LabMount.once: r.Completion",
 			"lab_mount.go LabMount.Dispatch: r.Completion",
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",

@@ -93,18 +93,43 @@ func TestOnlyLaunch(t *testing.T) {
 	refused(launch(uid(34)), "a launch without the role came")
 }
 
-// A successor names a launch of a peer that ran on beside another one: the endpoint that saw the old one has to be told.
-func TestHoldsTo(t *testing.T) {
-	a, b, _, _ := pair(t)
+// A takeover was begun anew after the node was started again: the authority names a launch that is not the one of the session before, and
+// nothing gave the node up in between.
+func TestNamesLaunch(t *testing.T) {
+	a, b, c, _ := pair(t)
+	launch := func(inc fsapi.UUID) *Endpoint {
+		cfg := config(t, 3)
+		cfg.Identity.Incarnation = inc
+		return endpoint(t, cfg)
+	}
+	refused := func(e *Endpoint, why string) {
+		t.Helper()
+		addr, _ := e.Address()
+		if c, err := a.Dial(context.Background(), uid(3), addr, Control); err == nil {
+			_ = c.Close()
+			t.Fatal(why)
+		}
+	}
 	first := b.cfg.Identity.Incarnation
-	if !a.HoldsTo(uid(3), first) || a.HoldsTo(uid(3), uid(33)) || a.HoldsTo(uid(4), uid(33)) || a.HoldsTo(uid(4), fsapi.UUID{}) {
-		t.Fatal("it does not say what it expects")
+	a.NamesLaunch(uid(3), fsapi.UUID{})
+	a.NamesLaunch(uid(3), first)
+	if c.stopped() || a.incarnations[uid(3)] != first {
+		t.Fatal("the launch with the role lost its session")
 	}
+	a.NamesLaunch(uid(3), uid(33))
+	if !c.stopped() {
+		t.Fatal("a session of a launch without the role lives on")
+	}
+	refused(b, "the launch before came again")
 	_ = b.Close()
-	if err := a.ExpectIncarnation(uid(3), uid(33)); err != nil || !a.HoldsTo(uid(3), uid(33)) {
-		t.Fatal(err)
+	second := launch(uid(33))
+	live, _ := connect(t, a, second, Control)
+	refused(launch(uid(34)), "a launch without the role came")
+	if live.stopped() {
+		t.Fatal("it ended the session")
 	}
-	cfg := config(t, 3)
-	cfg.Identity.Incarnation = uid(33)
-	connect(t, a, endpoint(t, cfg), Control)
+	a.NamesLaunch(uid(4), uid(44)) // nobody of that node greeted yet, and an old launch may not be first
+	if a.incarnations[uid(4)] != uid(44) {
+		t.Fatal("a node that never greeted has no expectation")
+	}
 }

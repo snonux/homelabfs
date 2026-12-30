@@ -36,8 +36,9 @@ func TestReview6dStartsOfOrdinaryWritesInARow(t *testing.T) {
 		}
 		p := w.provers(newTakeoverDisks(w))
 		full := p[1].frames
-		p[1].frames = func(ctx context.Context, a record.NormalAuthority) ([]origintxn.Journal, error) { // trimmed at its last start
-			own, err := full(ctx, a)
+		p[1].frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) { // trimmed at its last start
+			all, err := full(ctx, a, start)
+			own := all.journals
 			s, _, ok, errL := p[1].starts.Load(ctx)
 			if ok && s.Checkpoint.Manifest.Authority == review6bHash(t, a) {
 				for i := range own {
@@ -47,7 +48,7 @@ func TestReview6dStartsOfOrdinaryWritesInARow(t *testing.T) {
 					})
 				}
 			}
-			return own, errors.Join(err, errL)
+			return all, errors.Join(err, errL)
 		}
 		type made struct {
 			madeStart
@@ -73,7 +74,7 @@ func TestReview6dStartsOfOrdinaryWritesInARow(t *testing.T) {
 					if session < 3 {
 						p[0].slots += 10 // over a transaction
 					}
-					m, short, err := p[0].make(t.Context(), w.authority)
+					m, short, err := p[0].makeNext(t.Context(), w.authority)
 					if errors.Is(err, startproof.ErrNoPlace) && short == nil {
 						break
 					}

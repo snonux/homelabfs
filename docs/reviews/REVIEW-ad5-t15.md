@@ -25,7 +25,7 @@ On branch `ad5-cold`, 2026-12-30, each with the test named above unless it says 
 
 | # | State | Commit |
 | --- | --- | --- |
-| 1 | **Cured.** `Node.meets`: each of the pair holds the other one to the launch that the authority names, but leaves a session that already has it | `f0e029e1f` |
+| 1 | **Cured.** `Endpoint.NamesLaunch` of the other thread took the place of `Node.meets` at the merge: each of the pair holds the other one to the launch that the authority names, but leaves a session that already has it | `f0e029e1f` |
 | 2 | **Cured.** `heldMost` tells the first reason that does not pass | `e67cc0e73` |
 | 3 | **Text done.** The way on ends at `I4` in both warnings, `NeedsCold` and part 21. Since the last commit it opens again with the first write of the successor (`TestAColdStartOfASuccessor`); between the two it stays closed for good (`TestReviewT15DownBehindEachStep/I4-3`) | `9105ae119`, `0023b6a92` |
 | 4 | **Cured.** `proveNext`: the present launch gets a recorded stop of its own, with an approval. The test is `TestReviewT15AIsBack` now. On the way: an approval counted only at the next question to the broker | `0ad723a89`, `060b0cfc3` |

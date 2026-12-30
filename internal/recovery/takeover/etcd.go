@@ -186,7 +186,7 @@ func sameNodes(a, b []record.UUID) bool {
 
 // First reports whether the authority can be one that nothing came before.
 func First(a record.NormalAuthority) bool {
-	return a.ManifestVersion == 1 && !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Epoch != 1 })
+	return record.FirstAuthority(a)
 }
 
 // succeeded: etcd has an authority activated that a takeover made of the one of this hash. No later attempt can end that again.

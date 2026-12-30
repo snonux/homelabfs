@@ -566,7 +566,7 @@ func (e *checkpointEvidence) streams() []CheckpointStream {
 // complete requires a stream of every admitted node, and every stream of the
 // current checkpoint again: one that went missing is not one that ended. A node that a
 // takeover gave up may never come back, and has no change under the successor if it does. So nobody waits
-// for its stream; one that is there counts.
+// for its stream; one that is there counts. Without its producer p an inventory knows of no takeover.
 func (e *checkpointEvidence) complete() error {
 	nodes := map[record.UUID]bool{}
 	for _, s := range e.streams() {
@@ -576,7 +576,7 @@ func (e *checkpointEvidence) complete() error {
 		nodes[s.Stream.Origin] = true
 	}
 	for _, node := range e.a.Admitted {
-		if !nodes[node] && !e.p.r.gaveUp(node) {
+		if !nodes[node] && (e.p == nil || !e.p.r.gaveUp(node)) {
 			return fmt.Errorf("normalnode: the inventory has no stream of admitted node %s", node)
 		}
 	}
@@ -707,7 +707,12 @@ func firstOf(s CheckpointStream) uint64 {
 
 // eachFrame hands the durable frames of s to do, until it says false or they end.
 func eachFrame(ctx context.Context, s CheckpointStream, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
-	cursor, err := s.Source.Cursor(ctx, nil)
+	return eachFrameBehind(ctx, s.Source, nil, do)
+}
+
+// eachFrameBehind is eachFrame behind the frame after, or from the first one if that is nil.
+func eachFrameBehind(ctx context.Context, src CheckpointSource, after *record.NormalRef, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
+	cursor, err := src.Cursor(ctx, after)
 	if err != nil {
 		return err
 	}

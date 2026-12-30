@@ -20,6 +20,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 )
@@ -132,7 +133,7 @@ until [ -e $d/up ]; do sleep 0.01; done
 		names = append(names, vm)
 		members = append(members, Member{Node: n, Roles: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: volume}}})
 	}
-	r.Host, err = New(Config{Dir: t.TempDir(), VMs: r.vms, Script: script, Names: names, Clock: &ahead{}, Call: 300 * time.Millisecond, Say: t.Logf})
+	r.Host, err = New(Config{Dir: t.TempDir(), VMs: r.vms, Script: script, Names: names, Clock: &ahead{}, Call: 300 * time.Millisecond, Say: t.Logf, Open: filestore.OpenCopiedUnprivileged})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +411,7 @@ func TestRealVM(t *testing.T) {
 	if vms == "" {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
-	h, err := New(Config{Dir: t.TempDir(), VMs: vms, Script: "../../../../tools/cloud/vm.sh", Names: []string{name}, Say: t.Logf})
+	h, err := New(Config{Dir: t.TempDir(), VMs: vms, Script: "../../../../tools/cloud/vm.sh", Names: []string{name}, Say: t.Logf, Open: filestore.OpenCopiedUnprivileged})
 	if err != nil {
 		t.Fatal(err)
 	}
