@@ -150,7 +150,7 @@ func (x *takeoverVMs) rowsHold(at int, others ...int) {
 	if err := json.Unmarshal(x.on(at, nil, "for i in $(jot 150); do test -s "+dir+"/rows-shown && exec cat "+dir+"/rows-shown; sleep 1; done; exit 1"), &got); err != nil || got.Error != "" {
 		x.t.Fatalf("%v %s", err, got.Error)
 	}
-	if len(said) < 2 {
+	if len(said) != 2 {
 		x.t.Errorf("%d clients wrote records", len(said))
 	}
 	for client, r := range said {
