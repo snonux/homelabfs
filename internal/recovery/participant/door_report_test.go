@@ -3,6 +3,8 @@ package participant
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,4 +132,42 @@ func TestAReportThatHangsHoldsTheEnd(t *testing.T) {
 	if err := door.End(); !errors.Is(err, ErrHangs) {
 		t.Fatalf("%v", err)
 	}
+}
+
+// A refused ask is in the log with its asker, as a refused step is, and a report that runs is among what the status shows.
+// A controller that is told BUSY while its report runs fills no log.
+func TestAReportIsNoticed(t *testing.T) {
+	_, _, door := behindDoor(t, noEmergency)
+	door.limit = 200 * time.Millisecond
+	s, w := sessionsOf(t, door)
+	leave := make(chan bool)
+	s.Reports(func(context.Context, ReportRequest) record.ReportPart { <-leave; return aPart() })
+	steps := door.Asked()
+	stranger := record.Launch{Node: id(0x77), Incarnation: id(0x66)}
+	o := dialled(t, s, stranger)
+	if a := o.part(t, o.report(record.ReportStore)); a.State != record.ReportRefused {
+		t.Fatalf("%+v", a)
+	}
+	if said := strings.Join(w.lines(), "\n"); !strings.Contains(said, "an ask is refused") || !strings.Contains(said, stranger.Node.String()) || !strings.Contains(said, "step=50") {
+		t.Fatalf("the log has %q", said)
+	}
+	if got := door.Asked(); !reflect.DeepEqual(got, steps) {
+		t.Fatalf("a stranger left a trace in the status: %+v", got)
+	}
+	before := strings.Join(w.lines(), "\n")
+	c := dialled(t, s, controller)
+	q := c.report(record.ReportSeal)
+	for range 2 {
+		if a := c.part(t, q); a.State != record.ReportBusy {
+			t.Fatalf("%+v", a)
+		}
+	}
+	attempt := q.Payload.(record.ReportAsk).Attempt
+	if got, ok := door.Asked()[attempt]; !ok || got.Refused != nil || !got.Last.After(steps[attempt].Last) {
+		t.Fatalf("while it runs the status has %+v, %t", got, ok)
+	}
+	if said := strings.Join(w.lines(), "\n"); said != before {
+		t.Fatalf("BUSY is in the log: %q", strings.TrimPrefix(said, before))
+	}
+	leave <- true
 }

@@ -5,6 +5,7 @@ package normalnode
 // has its own copy. Both come over the messages of S2 and go into the copies of the receiver, by its rules.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -91,7 +92,7 @@ func (r *nodeReport) readFrames(ctx context.Context, stream record.OriginStream,
 	if err != nil {
 		return nil, err
 	}
-	for size := 0; size < frameBatch; {
+	for size, most := 0, cmp.Or(r.batch, frameBatch); size < most; {
 		raw, ref, err := at.Next(ctx)
 		if errors.Is(err, io.EOF) || err == nil && ref.Sequence > through {
 			break

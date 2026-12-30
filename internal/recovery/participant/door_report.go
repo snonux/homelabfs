@@ -13,10 +13,11 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
-// codeS1 and codeS2 say in an error of the door what runs there.
+// They say in an error of the door what runs there.
 const (
 	codeS1 uint16 = 49
 	codeS2 uint16 = 50
+	codeS5 uint16 = 53
 )
 
 // ReportRequest is an ask of kind 54 with what its header says. From is the launch that sent it.
@@ -37,6 +38,12 @@ func (s *Sessions) Reports(r Reporter) { s.reports = r }
 // Report answers q by work, for this launch, self. It returns within the time of one ask. If work takes longer it goes on
 // by itself, keeps its place, and the answer is BUSY: a repeat is then answered from what it left.
 func (d *Door) Report(ctx context.Context, self record.Launch, q ReportRequest, work Reporter) record.ReportPart {
+	out, _ := d.reported(ctx, self, q, work)
+	return out
+}
+
+// reported is Report, with why nobody worked on q.
+func (d *Door) reported(ctx context.Context, self record.Launch, q ReportRequest, work Reporter) (record.ReportPart, error) {
 	ctx, end := context.WithTimeout(ctx, d.limit-d.last())
 	defer end()
 	defer context.AfterFunc(d.life.over, end)()
@@ -45,20 +52,30 @@ func (d *Door) Report(ctx context.Context, self record.Launch, q ReportRequest, 
 		out = reportRefusal(err)
 	}
 	out.Ask, out.By = q.Ask.Ask, self
-	return out
+	return out, err
+}
+
+// stepOf is the step that q is for.
+func stepOf(q record.ReportAsk) uint16 {
+	switch q.What {
+	case record.ReportSeal:
+		return codeS1
+	case record.ReportSurvey:
+		return codeS5
+	}
+	return codeS2
 }
 
 func (d *Door) report(ctx context.Context, q ReportRequest, work Reporter) (record.ReportPart, error) {
 	if err := d.askers.right(ctx, q.From, q.Ask.Attempt); err != nil {
 		return record.ReportPart{}, err
 	}
-	code := codeS2
-	if q.Ask.What == record.ReportSeal {
-		code = codeS1
-	}
-	k := transition.Key{Attempt: q.Ask.Attempt, Code: code, Instance: q.Ask.To.Node}
-	ended, err := d.begin(Request{Key: k})
+	k := transition.Key{Attempt: q.Ask.Attempt, Code: stepOf(q.Ask), Instance: q.Ask.To.Node}
+	r := Request{Key: k, Closes: []Close{{Predecessor: q.Authority}}}
+	noted := d.ask(r) // as a step: the status shows that somebody asks here
+	ended, err := d.begin(r)
 	if err != nil {
+		noted(err)
 		return record.ReportPart{}, err
 	}
 	type result struct {
@@ -68,6 +85,7 @@ func (d *Door) report(ctx context.Context, q ReportRequest, work Reporter) (reco
 	came := make(chan result, 1)
 	go func() {
 		part, err := d.works(k, q, work)
+		noted(err)
 		ended() // before anybody hears of it
 		came <- result{part, err}
 	}()
@@ -109,5 +127,12 @@ func (v *session) report(ctx context.Context, h record.ControlHeader, ask record
 	if v.reports == nil {
 		return record.ReportPart{Ask: ask.Ask, State: record.ReportNotSaid, By: v.Self, Detail: "this node makes no reports"}
 	}
-	return v.door.Report(ctx, v.Self, ReportRequest{From: h.Sender, Authority: h.Authority, Closure: h.Closure, Ask: ask}, v.reports)
+	out, err := v.door.reported(ctx, v.Self, ReportRequest{From: h.Sender, Authority: h.Authority, Closure: h.Closure, Ask: ask}, v.reports)
+	if err != nil && out.State != record.ReportBusy { // a controller hears BUSY again and again while a report runs
+		step := record.StepAsk{Attempt: ask.Attempt, Step: stepOf(ask), Closes: []record.StepClose{{Predecessor: h.Authority}}}
+		if told, ok := (Refused{Err: err}).Reply(step); ok {
+			v.say(h.Sender, step, told, err)
+		}
+	}
+	return out
 }

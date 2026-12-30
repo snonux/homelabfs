@@ -32,6 +32,7 @@ type surveying struct {
 	raw      []byte
 	sent     int // asks, also those that a fault repeats
 	pair     [3]record.Launch
+	agreed   record.Hash // of the survey at S5
 	late     takeover.ReportCall
 	// before may lose an ask, and after an answer. Nil changes nothing.
 	before, after func(q takeover.ReportCall) error
@@ -94,11 +95,12 @@ func (x *surveying) asks(ctx context.Context, q takeover.ReportCall) (record.Rep
 	return part, err
 }
 
-// exchange is S1 and S2 at both nodes.
+// exchange is S1 and S2 at both nodes, and S5.
 func (x *surveying) exchange() (sets [3]survey.Set, err error) {
 	ctx, cancel := context.WithTimeout(x.t.Context(), proofPatience)
 	defer cancel()
 	way := x.courier()
+	var says [3]record.ReportSaid
 	for _, m := range []int{1, 2} {
 		if sets[m], err = way.Report(ctx, x.auth, x.promise, x.pair[m]); err != nil {
 			return sets, err
@@ -106,13 +108,14 @@ func (x *surveying) exchange() (sets [3]survey.Set, err error) {
 	}
 	for _, m := range []int{1, 2} {
 		if _, err = way.Keep(ctx, sets[3-m], x.pair[m]); err == nil {
-			err = way.Bring(ctx, sets[3-m], x.pair[3-m], x.pair[m])
+			says[3-m], err = way.Bring(ctx, sets[3-m], x.pair[3-m], x.pair[m])
 		}
 		if err != nil {
 			return sets, err
 		}
 	}
-	return sets, nil
+	x.agreed, err = way.Agree(ctx, [2]record.Launch(x.pair[1:]), [2]record.ReportSaid(says[1:]))
+	return sets, err
 }
 
 // passes repeats the exchange while nothing but messages goes wrong.
@@ -130,12 +133,12 @@ func (x *surveying) passes() [3]survey.Set {
 	}
 }
 
-// same: each of the nodes in this process has the survey of both from its own disk, and it is the same one.
+// same: each of the nodes in this process has the survey of both from its own disk, and it is the one of S5.
 func (x *surveying) same(nodes ...int) (disks []survey.Disk, reports []survey.Report) {
 	x.t.Helper()
 	var first [][]record.NormalRef
 	for i, m := range nodes {
-		d, r, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.promise, survey.Said{})
+		d, r, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.promise, x.agreed)
 		if err != nil {
 			x.t.Fatalf("daemon %d: %v", m, err)
 		}

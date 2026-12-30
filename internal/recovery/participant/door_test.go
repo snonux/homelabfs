@@ -170,8 +170,10 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "stopped_gates.go beforeInstall: door.ShutOwn",
 		node + "stopped_gates.go bringSteps: door.Next",
 		node + "stopped_gates.go held: participant.Look",
-		node + "takeover_report_serve.go AskReport: door.Report", // as AskSelf, for the asks of S1 and S2: the door asks who it is, and looks for an emergency
-		node + "takeover_self.go AskSelf: door.Ask",              // the controller at its own node, without a session
+		node + "takeover_report_pair.go SurveyedPair: reportFor",  // looks for an emergency, and asks nobody who it is: T11 puts it behind the door, and until then nobody calls it
+		node + "takeover_report_serve.go AskReport: door.Report",  // as AskSelf, for the asks of S1 and S2: the door asks who it is, and looks for an emergency
+		node + "takeover_report_serve.go answerReport: reportFor", // what the door calls
+		node + "takeover_self.go AskSelf: door.Ask",               // the controller at its own node, without a session
 		node + "takeover_serve.go ServeTakeovers: door",
 		node + "takeover_serve.go ServeTakeovers: participant.NewSessions", // for the sessions of its own transport only
 		node + "takeover_start.go EndSteps: door.End",
@@ -185,8 +187,9 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
 		node + "transition_participant.go Install: installChanging",
-		"internal/recovery/participant/door_report.go report: Report", // for a session, as the next one
-		"internal/recovery/participant/session.go reply: Ask",         // for a session, which only ServeTakeovers serves; AskSelf asks the door of its node
+		"internal/recovery/participant/door_report.go Report: reported", // for AskReport
+		"internal/recovery/participant/door_report.go report: reported", // for a session, as the next one
+		"internal/recovery/participant/session.go reply: Ask",           // for a session, which only ServeTakeovers serves; AskSelf asks the door of its node
 		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
 		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",
 		sim + "participant.NewDoor",
@@ -254,7 +257,7 @@ func doorUsers(name, path string) ([]string, error) {
 				if c, ok := x.(*ast.CallExpr); ok {
 					switch f := c.Fun.(type) {
 					case *ast.SelectorExpr:
-						if f.Sel.Name == "Ask" || f.Sel.Name == "Report" || f.Sel.Name == "Serve" {
+						if f.Sel.Name == "Ask" || f.Sel.Name == "Report" || f.Sel.Name == "reported" || f.Sel.Name == "Serve" {
 							users = append(users, name+" "+in+": "+f.Sel.Name)
 						}
 					case *ast.Ident:
@@ -289,13 +292,15 @@ func doorUsers(name, path string) ([]string, error) {
 				if what != "Door" || in != "a declaration" { // the field of a node
 					add("participant." + what)
 				}
+			case what == "SurveyedPair": // of any package
+				add(what)
 			case what == "Install" && strings.Contains(strings.ToLower(from), "auth"):
 				add("Install of " + from)
 			case !inNode:
 			case from == "door":
 				add("door." + what)
 				return false
-			case what == "door", what == "installChanging", what == "replaceLocked":
+			case what == "door", what == "installChanging", what == "replaceLocked", what == "reportFor":
 				add(what)
 			case what == "before" && (from == "r" || from == "repl") && !strings.HasSuffix(name, "/client_checkpoint_streams.go"): // where r is a reader
 				add("before of " + from)
