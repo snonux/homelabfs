@@ -199,7 +199,7 @@ func TestReplicaHandoverStartsAtTheLastSlotOfTheJournal(t *testing.T) {
 		if err != nil || !pos.grant(next, last.Stream) {
 			t.Fatal(name, err)
 		}
-		if h := pos.moved[last.Stream]; h.Since.Sequence != tc.want || h.Old != last.Creator || h.Next != next || h.Last != 5 {
+		if h := pos.moved[last.Stream]; h.Since.Sequence != tc.want || h.Old != last.Creator || h.Next != next || h.Last != 5 || h.Late != (name == "unknown") {
 			t.Errorf("%s: %+v", name, h)
 		}
 	}

@@ -15,6 +15,9 @@ import (
 // start from the cut, or from nothing, and advance with each publication.
 type positions struct {
 	ends map[record.OriginStream]uint64
+	// last has the frame at the end of each stream, and prior that of an origin's
+	// journal before the present publication.
+	last, prior map[record.OriginStream]record.NormalRef
 	// since has for each journal of an origin the certificate of its last known
 	// slot. The launch that wrote the result behind it ended later, so A's seal of
 	// that end lies behind it too. If no slot is known, it is the cut's (from).
@@ -79,12 +82,16 @@ func cutPositions(m record.ClosureCheckpoint, retired logicalview.RetiredClaims)
 		if sc.Last != nil && sc.Stream == pos.from.Stream {
 			pos.later = *sc.Last
 		}
+		if sc.Last != nil {
+			pos.last[sc.Stream] = *sc.Last
+		}
 	}
 	return pos, nil
 }
 
 func newPositions(l lifetimes) positions {
 	return positions{ends: make(map[record.OriginStream]uint64), since: make(map[record.OriginStream]record.NormalRef),
+		last: make(map[record.OriginStream]record.NormalRef), prior: make(map[record.OriginStream]record.NormalRef),
 		moved: make(map[record.OriginStream]verify.Handover), lifetimes: l}
 }
 
@@ -112,7 +119,7 @@ func (p positions) finish(ref record.NormalRef) bool {
 		return false
 	}
 	p.writers[ref.Stream] = ref.Creator
-	p.ends[ref.Stream] = ref.Sequence
+	p.ends[ref.Stream], p.last[ref.Stream] = ref.Sequence, ref
 	return true
 }
 
@@ -120,10 +127,15 @@ func (p positions) finish(ref record.NormalRef) bool {
 // its node, and that is its journal, also if it wrote nothing for the slot. If
 // another launch wrote last there, the caller must have verify prove the change.
 func (p positions) grant(launch record.Launch, journal record.OriginStream) bool {
+	last, ok := p.last[journal]
+	if !ok {
+		last = record.NormalRef{Stream: journal, Sequence: p.ends[journal]}
+	}
+	p.prior[journal] = last
 	if w, ok := p.writers[journal]; ok && w != launch {
-		h := verify.Handover{Old: w, Next: launch, Last: p.ends[journal], Since: p.from, Later: p.later}
+		h := verify.Handover{Old: w, Next: launch, Last: p.ends[journal], Since: p.from, Later: p.later, Late: true}
 		if cert, ok := p.since[journal]; ok {
-			h.Since = cert
+			h.Since, h.Late = cert, false
 		}
 		p.moved[journal] = h
 		p.writers[journal] = launch
@@ -136,7 +148,7 @@ func (p positions) take(ref record.NormalRef) bool {
 	if ref.Sequence <= p.ends[ref.Stream] || !p.write(ref) {
 		return false
 	}
-	p.ends[ref.Stream] = ref.Sequence
+	p.ends[ref.Stream], p.last[ref.Stream] = ref.Sequence, ref
 	return true
 }
 
@@ -175,7 +187,9 @@ func newLifetimes(sequencer record.Launch) lifetimes {
 //
 // A journal that ends in a choice or result of an older slot than those does
 // not say whose it is. Then the grants of all earlier slots do, which the
-// retired claims of the checkpoint have.
+// retired claims of the checkpoint have. They are read for every journal without
+// a listed slot whose launch may have a successor, for the certificate of its last
+// slot (since): a sync or a report at its end says nothing about that.
 func cutLifetimes(m record.ClosureCheckpoint, retired logicalview.RetiredClaims, since map[record.OriginStream]record.NormalRef) (lifetimes, error) {
 	l := newLifetimes(m.Cut.Certificate.Creator)
 	slots := make(map[record.OriginStream]owners)
@@ -194,7 +208,7 @@ func cutLifetimes(m record.ClosureCheckpoint, retired logicalview.RetiredClaims,
 		if sc.Last == nil {
 			continue
 		}
-		if origins == nil && slots[sc.Stream] == nil && endsSlot(sc.Last.Kind) {
+		if origins == nil && slots[sc.Stream] == nil && (endsSlot(sc.Last.Kind) || sc.Last.Creator.Node != l.sequencer.Node) {
 			var err error
 			if origins, err = journalOrigins(retired, since); err != nil {
 				return lifetimes{}, err
