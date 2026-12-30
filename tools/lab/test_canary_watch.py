@@ -1895,9 +1895,14 @@ class Real(unittest.TestCase):
     def test_a_limit_ends_at_once(self):
         self.started()
         time.sleep(1)
+        # Until the signal the watcher rests once (1 s) and asks nfs7-serve.sh three times: 3 s, or more where one question takes long.
+        began = time.time()
+        self.assertEqual(self.r.run('status', '--run', RUN, '--name', NAME).returncode, 0)
+        ask = time.time() - began
         (self.r.fake / 'used').write_text('%d\n' % (3 << 30))
-        took = self.failed_within(3)
-        self.assertIsNotNone(took, 'no SIGUSR1 for a dataset over its limit')
+        took = self.failed_within(max(3, 1 + 10 * ask))
+        self.assertIsNotNone(took, 'no SIGUSR1 for a dataset over its limit; one question took %.1f s: %s' % (ask, self.why()))
+        self.assertRegex((self.w / 'watcher.log').read_text(), r'(?s)END dataset .*WATCHDOG SIGUSR1 to nfs-serve PID', 'the watcher was not the one that sent it')
 
     def test_two_watchers(self):
         pid = self.started()
