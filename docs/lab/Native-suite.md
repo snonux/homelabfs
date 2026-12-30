@@ -1,30 +1,32 @@
 # Native suite on three nodes (task 205)
 
-> **Summary (not normative; the text below decides).** What: which part of F01, F02,
-> F04, R01-R10, D04 and D05 ([matrix](../Integration-tests.md)) runs on three storage
-> nodes, how, and what each row waits for. When: before running or changing the suite.
-> Sections: the answer first, a hard node loss, the rows, how a row gets shown later,
-> evidence and verdicts, how to run it, windows.
+> **Summary (not normative; the text below decides).** What: which part of F01-F04,
+> R01-R10, D04 and D05 ([matrix](../Integration-tests.md)) runs on three storage
+> nodes, how, and what each row waits for. When: before running or changing the suite, or
+> the rows in VMs. Sections: the answer first, a hard node loss, the rows, how a row gets
+> shown later, evidence and verdicts, how to run it, windows, rows in VMs (since 2026-12-30:
+> clients that write while a node, its links or etcd fail).
 
-Status, 2026-12-27: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). **Nothing has run on the lab**, and f3
+Status, 2026-12-30: window 1 is built and rehearsed with real daemons, on one Linux
+machine and on three FreeBSD VMs (section 6). Since then ten rows have tests with writing
+clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
 
 ## 1. The answer first
 
-**No row can PASS with what is on main.** The suite tests named parts of the rows. Its
-report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`, and each row
-`ROW NOT SHOWN: reason`. What the rows still need:
+**No row can PASS yet: a row passes on the lab alone.** There are two sets of tests:
 
-- **Client I/O that outlives a fault.** Since M1 a client reads and writes through A and C
-  with `all_origin_nfs_lab` (`tools/cloud/three-nodes.sh`), but only on an empty volume, with
-  one A, and no node may start twice. The suite's parts restart daemons, so they run without it.
-- **No takeover** (`ad5`): nothing selects a successor, promotes, or asks for a fence.
-- **No resync** (`hb5`): nothing is trimmed in a daemon by default, so no receiver is ever
-  really behind.
-- **A restart of A or B needs a new authority on all.**
+- **The suite of window 1** (sections 3 to 7) tests named parts of the rows with `cmd/hfs-native`, without
+  a client and without a takeover. Its report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`,
+  and each row `ROW NOT SHOWN: reason`. That stays so: its judge knows nothing of the other set.
+- **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
+  and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-The streams need frames. `seed` writes synthetic ones as an earlier journal while the
+What no test here has yet: a node that returns after a takeover, which only the takeover's own `TestLabTakeoverTwiceThreeVMs` has
+(`ad5`, T14), and the start of all nodes (T15), so R03, R05, R06, R07, R09 and F05 have
+no more than their part of window 1, if any.
+
+In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
 daemon is stopped, as the loopback tests do. They are valid frames, **not client
 writes**; no part may call them acknowledged data.
 
@@ -48,7 +50,7 @@ if it does not hold there, `partition` is not run. Undo: `route delete`; a reboo
 
 ## 3. The rows
 
-"Today": the part that can run on main. Keys: **B** = `all_origin`, `_authority`,
+"Today": the part that window 1 has. What runs with clients in VMs is in [section 8](#8-rows-in-vms). Keys: **B** = `all_origin`, `_authority`,
 `_cluster`, `_port`; **P** = `_promises`, `_promise_generation`, `_etcd_*`;
 **R** = `_admin`, `_retention`; **G** = `_readiness`. Every part uses B, P and R. G only
 where `--restart` needs it: with G no daemon ever gets READY today, which would hide faults.
@@ -189,3 +191,25 @@ does not stop is a STOP with everything left as it is.
 used; etcd below `/var/tmp/hfs-run-RUN`, 64 MiB; f3, and by zrepl f2, at most 2 GiB per
 window. The received sink is not touched. All of it stays for the review. **Undo:** routes
 and second addresses go, our daemons end by their supervisor; f3's settings stay as they are.
+
+## 8. Rows in VMs
+
+`tools/cloud/rows.sh [NAME...]` runs `TestLabRow<NAME>ThreeVMs` of `internal/daemoncli` on the FreeBSD VMs `n0` (A), `n1` (B) and `n2` (C)
+of this machine; nothing of it is a run on the lab. The VMs, the takeover and its fence host are those of
+[`takeover.sh`](../Cloud-handoff.md) (`ad5`). At B and C two clients call the core inside the daemon and write all the time. The second one
+writes each place of a file twice, with other text, and gives another file one name after the other. Its judge (`rowsSaid.judge`)
+takes a call without an answer as done or not done, and never as done in part. Such a call may also come late, over a
+later one that was confirmed; that looks like a loss of the later one, so the log names each such place.
+
+| Test | Row | What it shows | What it does not |
+|---|---|---|---|
+| `LaggingSuccessor` | R04, R01, R02 | C is cut off while its clients have no call open, and lacks A's newest frames, B's disk is slow. A loses its power with calls of B's client open. C takes over with B, confirms nothing before the last step (as looked at every 2 seconds), and has every confirmed call then. Open ones count once or not at all | a C that is cut off with a write open: it keeps its slot, and A refuses every other write (`WAITING(slot-holder)`); a call that was repeated with nothing behind it (it leaves no trace); R01 where A itself writes, as A serves no clients; that B had the last frames in its memory: only that A had no word that they were on B's disk |
+| `PausedOwner` | F02 | A's guest hangs, and C begins a takeover. A goes on once and finds its authority ended for good. Then it hangs as the broker presses its power button: the takeover waits, however long. As the guest goes on it stops, and C serves | a client at A that reads or has files open |
+| `EtcdAndLinks` | F04, F03 | the leader of three etcd members dies hard: writes go on. Without a majority nothing is confirmed. A without etcd, and A with etcd but without the other nodes: nothing is confirmed. After each the same authority goes on, and nobody reserved a takeover | the request for a fence: a takeover starts only by a person here |
+| `LostHistory` | R08 | A and B lose their power, B comes back without its memory: no takeover begins at B or C, nothing is confirmed | the way out by accepted loss |
+| `PartnerDies` | R10 | B loses its power during a takeover: the attempt ends by the name of B's new launch, the volume stays closed | the other participants: the controller is in `TestLabTakeoverControllerDiesThreeVMs` |
+| `ResyncInterrupted` | D04 | B is ordered to fetch A's checkpoint while C is out of its reach, and the link is cut in the middle of the fetch again and again. The checkpoint is one chunk, so the fetch begins it anew each time. B gives no view before all is there, and then the same digest as A. Clients write through the NFS mounts of A and C meanwhile | a journal that was trimmed: no daemon trims here. The order also reaches B only behind all frames of A before it |
+| `SlowReplica` | D05 | C's disk is slow and C falls behind; B's client goes on, and C has all afterwards | the bound of a queue, and the reserve of the retention |
+
+F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R03, R05 and R07 (a node that comes back after a takeover; `TestLabTakeoverTwiceThreeVMs` has a part of it), R09 and
+F05 (all nodes start again, T15), and R06 (several volumes on three nodes).

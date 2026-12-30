@@ -119,8 +119,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)). Its 8 parts held on three FreeBSD VMs (`tools/cloud/native-suite.sh`). No row of the matrix is shown yet: the rows need client I/O over a restart, takeover and resync.
-- Next: The parts for the rows that `9d5`, `ad5` and `hb5` open. The last step is the lab, once Paul decides how lab work goes on.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, ten rows have tests that run in VMs (`tools/cloud/rows.sh`): R01, R02, R04, R08, R10, F02, F03, F04, D04, D05, each within the limits that the run sheet names.
+- Next: R05 and R07 with a node that comes back after a takeover (`ad5`, T14); R03, R09 and F05 once all nodes can start again (T15); R06. The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
 

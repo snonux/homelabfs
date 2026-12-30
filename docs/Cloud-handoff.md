@@ -101,6 +101,7 @@ tools/cloud/vm.sh ssh n0 'zpool list'
   (2026-12-27).
 - `tools/cloud/takeover.sh` starts the same `n0` to `n2` under a fence host and proves a
   takeover: A dies under load, C goes on with B (`TestLabTakeoverThreeVMs`).
+- `tools/cloud/rows.sh` runs [failure rows](lab/Native-suite.md#8-rows-in-vms) on them with clients that write (task 205).
 - FreeBSD programs: `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/homelabfs`.
 
 ## What only Paul's lab can do
