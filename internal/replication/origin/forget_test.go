@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -371,4 +372,36 @@ func TestOriginKeepsWhatIsInDoubt(t *testing.T) {
 			t.Fatalf("the last frame is %T", r.Payload)
 		}
 	})
+}
+
+// A barrier is forgotten once A attested or refused it. One that has no answer stays, since A
+// may hold its cut, and one that is blocked stays until A ends it.
+func TestForgetBarriers(t *testing.T) {
+	w := newWorld(t)
+	done, refused, open := uid(0xb1), uid(0xb2), uid(0xb3)
+	_, ref := w.syncedBarrier(done)
+	if n := w.o.ForgetBarriers(); n != 1 {
+		t.Fatalf("%d barriers, want the one without an answer", n)
+	}
+	if err := w.o.HandleBarrierDone(ctx, done, &ref, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.o.SubmitBarrier(ctx, refused, FileSync); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.o.HandleBarrierDone(ctx, refused, nil, fsapi.Busy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.o.SubmitBarrier(ctx, open, FileSync); err != nil {
+		t.Fatal(err)
+	}
+	n := w.o.ForgetBarriers()
+	if _, known := w.o.BarrierStatus(open); !known || n != 1 {
+		t.Fatalf("%d barriers, the open one known: %t", n, known)
+	}
+	w.o.Away(w.o.cfg.Session)
+	w.o.ForgetBarriers()
+	if st, known := w.o.BarrierStatus(open); !known || st.State != BarrierBlocked {
+		t.Fatalf("after the session: %+v, known %t", st, known)
+	}
 }

@@ -117,7 +117,7 @@ type Client struct {
 	restarts     bool // ClientOptions.LabRestart
 	returned     bool // and this launch is not the node's first
 	barrierLimit int
-	syncs        int           // run only, one call at a time
+	syncs        int           // run only, one call at a time: the barriers that the origin holds
 	gateWait     time.Duration // client_gate.go; zero without the snapshot gate
 	until        time.Time     // run only: when the wait of its call ends
 	replies      clientReplies
@@ -168,8 +168,16 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabRestart && (!c.Client.LabMount || !c.OrderedReplica) {
 		return c, fmt.Errorf("a restart with data needs the lab mount and ordered launches")
 	}
-	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
-		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
+	if (c.Client.Barriers || c.Client.Numbered) && c.Roles != nil && c.Roles.runs != nil {
+		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs")
+	}
+	if (c.Client.Numbered || c.Client.LabRestart) && (c.Client.Retirement || c.Client.Checkpoints != nil) {
+		// A repeated number is answered from what nothing may retire, and A checks the journal
+		// of a node that comes back against every frame of the run (serial_returns.go).
+		return c, fmt.Errorf("numbered requests and a restart with data exclude retirement and checkpoints")
+	}
+	if c.Client.Barriers && c.Client.Checkpoints != nil && !c.Client.Retirement {
+		return c, fmt.Errorf("client Sync beside checkpoints needs retirement")
 	}
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer")
@@ -463,6 +471,7 @@ func (c *Client) forget() {
 	}
 	if o, err := c.repl.Origin(); err == nil {
 		o.ForgetAnswered()
+		c.syncs = o.ForgetBarriers()
 	}
 }
 

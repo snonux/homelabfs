@@ -293,12 +293,25 @@ func (c *closure) framesBelow(k record.OrderedSlot) map[record.NormalRef]bool {
 	old := map[record.NormalRef]bool{}
 	for _, ref := range c.frames.Refs() {
 		raw, _ := c.frames.Frame(ref)
-		slot, err := originSlot(raw) // of A's frames as well
-		if err == nil && slot.Serial < k.Serial {
+		if serial, ok := framedSlot(raw); ok && serial < k.Serial {
 			old[ref] = false
 		}
 	}
 	return old
+}
+
+// framedSlot is the slot of a frame of A or of an origin. That of a sync is the one it cuts
+// at: a later one says all that it says.
+func framedSlot(raw []byte) (serial uint64, ok bool) {
+	if slot, err := originSlot(raw); err == nil {
+		return slot.Serial, true
+	}
+	r, err := record.DecodeNormal(raw)
+	b, is := r.Payload.(record.NormalBarrier)
+	if err != nil || !is || len(b.Cuts) != 1 { // a closure has one volume
+		return 0, false
+	}
+	return b.Cuts[0].Selected.Slot.Serial, true
 }
 
 // forgetFrames comes after the turn, which took every claim up to the cut. Who asks for one

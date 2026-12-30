@@ -2,9 +2,11 @@ package memory
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/admission"
@@ -141,26 +143,36 @@ func (r *Recipient) Barrier(ref record.NormalRef) ([]byte, bool) {
 	return bytes.Clone(h.frame), true
 }
 
-// ReleaseBarrier retires a retained barrier on verified equivalent durable
-// coverage of O's stream through the barrier frame, held by an admitted node
-// other than O. The verifier sees Coverage with Grant naming the barrier and
-// a zero Slot. Reply, disconnect and timeout never release it.
-func (r *Recipient) ReleaseBarrier(ref record.NormalRef, c record.SourceCoverage) error {
+// HeldBarriers lists the barriers that M retains, which ReleaseBarrier may be asked for,
+// in the order of their streams.
+func (r *Recipient) HeldBarriers() []record.NormalRef {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	out := slices.Collect(maps.Keys(r.barriers))
+	slices.SortFunc(out, func(a, b record.NormalRef) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	return out
+}
+
+// ReleaseBarrier retires a retained barrier on verified equivalent durable
+// coverage of O's stream through the barrier frame, held by an admitted node
+// other than O. The verifier sees Coverage with Grant naming the barrier, the
+// barrier as its one frame and a zero Slot. Reply, disconnect and timeout never
+// release it. The verifier may read a disk, so nobody waits for it here: M goes
+// on, as in Release.
+func (r *Recipient) ReleaseBarrier(ref record.NormalRef, c record.SourceCoverage) error {
+	r.mu.Lock()
 	h := r.barriers[ref]
+	r.mu.Unlock()
 	if h == nil {
 		return ErrState
 	}
-	tail := c.Last.Stream == c.Stream && c.Last.Sequence == c.Through && (c.Through > ref.Sequence || c.Last == ref)
-	if c.Stream != h.origin || !tail || c.Through < ref.Sequence || c.Holder.Node == h.origin.Origin || !slices.Contains(r.cfg.Authority.Admitted, c.Holder.Node) {
-		return fmt.Errorf("%w: coverage does not span the barrier on another holder", ErrCoverage)
+	if err := r.checkBarrierCoverage(h, ref, c); err != nil {
+		return err
 	}
-	if r.cfg.Coverage == nil {
-		return fmt.Errorf("%w: no coverage verifier configured", ErrCoverage)
-	}
-	if err := r.cfg.Coverage.VerifyCoverage(Coverage{Grant: ref, Source: c}); err != nil {
-		return fmt.Errorf("%w: %w", ErrCoverage, err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.barriers[ref] != h {
+		return ErrState // released meanwhile
 	}
 	key := barrierObligation(ref)
 	evidence := fmt.Sprintf("coverage:%s:%d", hex.EncodeToString(c.Holder.Node[:]), c.Through)
@@ -170,5 +182,20 @@ func (r *Recipient) ReleaseBarrier(ref record.NormalRef, c record.SourceCoverage
 		return err
 	}
 	delete(r.barriers, ref)
+	return nil
+}
+
+// checkBarrierCoverage needs a retained barrier; r.mu is not held. A holding never changes.
+func (r *Recipient) checkBarrierCoverage(h *barrierHolding, ref record.NormalRef, c record.SourceCoverage) error {
+	tail := c.Last.Stream == c.Stream && c.Last.Sequence == c.Through && (c.Through > ref.Sequence || c.Last == ref)
+	if c.Stream != h.origin || !tail || c.Through < ref.Sequence || c.Holder.Node == h.origin.Origin || !slices.Contains(r.cfg.Authority.Admitted, c.Holder.Node) {
+		return fmt.Errorf("%w: coverage does not span the barrier on another holder", ErrCoverage)
+	}
+	if r.cfg.Coverage == nil {
+		return fmt.Errorf("%w: no coverage verifier configured", ErrCoverage)
+	}
+	if err := r.cfg.Coverage.VerifyCoverage(Coverage{Grant: ref, Source: c, Frames: []record.NormalRef{ref}}); err != nil {
+		return fmt.Errorf("%w: %w", ErrCoverage, err)
+	}
 	return nil
 }
