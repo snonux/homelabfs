@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -220,8 +221,19 @@ func (r *Replication) markLocked(id fsapi.UUID, s *session) error {
 		return err
 	}
 	s.ready = true
+	if a := r.authority; a != nil && (s.peer.Node == a.Sequencer.Node || s.peer.Node == a.OwnerPartner.Node) && !slices.Contains(r.pairReady, r.hash) {
+		r.pairReady = append(r.pairReady, r.hash)
+	}
 	r.confirmLocked(s)
 	return nil
+}
+
+// PairWasReady: under this authority a session with the sequencer or the partner was READY here once. At one of these two it is the
+// other one, so both were ready for each other. It stays true when the session ends, and as another authority follows.
+func (r *Replication) PairWasReady(authority record.Hash) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.pairReady, authority)
 }
 
 // buildOriginLocked builds this node's origin when s is its first READY

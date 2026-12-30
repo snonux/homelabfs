@@ -132,7 +132,7 @@
 - **At the node** both asks hold all of it against its own disk, as the look of `I4` does (recovery, manifest, stored authority), and keep the activation before the server is called, whichever ask comes first. The node has the activation from the controller; it does not read etcd here. **Whoever builds the server reads the grant and the activation itself before it serves,** and compares the view that it built with the digest in the ask, which is the controller's word from `M4`.
 - **A lost answer.** Once the server was asked, the node can run under the successor, and its disk goes on. So a repeat of ask 12 or 13 is answered from what this launch was given, only for the same attempt and promise. Any other ask of the attempt is refused.
 - **`ServeSuccessor` is called while the node's place for a report is taken.** So it must not go through the door of the node to install: that would find the place taken.
-- **The end:** `FINISHED`. Nobody has to look, nothing is shown as stopped or reserved, and the volume has no attempt any more.
+- **The end:** `FINISHED`; the status says `WAITING(session)` until both nodes were READY for each other. The volume has no attempt then.
 - **Who goes on.** The same launch of the controller does: `takeover-start` in it, while etcd has the activation of its attempt, goes on with that attempt at `I5` or `V1`, also after an emergency or `takeover-end`. Not after `serve-not-built`, which only another build cures. Any other command is refused by `SUCCESSOR_ACTIVE`, and one more name says what to do:
 
 | Beside `SUCCESSOR_ACTIVE` | Why |

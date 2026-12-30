@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,4 +212,29 @@ func TestTheStatusOfAController(t *testing.T) {
 			t.Errorf("%s:\n%+v, want\n%+v", what, got, x.want)
 		}
 	}
+}
+
+// A finished attempt is shown as one that waits until both nodes were READY for each other, and only if this launch brought it to its end.
+func TestAFinishedAttemptWaitsForThePair(t *testing.T) {
+	var ready []record.Hash
+	control := &takeoverControl{log: slog.New(slog.DiscardHandler), fence: nil,
+		installed: func() (record.UUID, record.Hash, bool) { return uuidN(1), record.Hash{2}, true },
+		paired:    func(h record.Hash) bool { return slices.Contains(ready, h) }}
+	at := takeover.At{Stand: takeover.Stand{Attempt: uuidN(60), Step: "V1", Finished: true, Over: true}}
+	says := func(what, state string, over bool) {
+		t.Helper()
+		out := shownController(at)
+		if control.waitsForThePair(out, at); out.State != state || out.Over != over {
+			t.Errorf("%s: %+v", what, out)
+		}
+	}
+	says("of an earlier launch", "FINISHED", true)
+	control.tell(at.Stand)
+	says("before the session", waitsForPair, false)
+	ready = append(ready, record.Hash{1})
+	says("another authority", waitsForPair, false)
+	ready = append(ready, record.Hash{2})
+	says("both are ready", "FINISHED", true)
+	at.Stand.Attempt, ready = uuidN(61), nil
+	says("another attempt", "FINISHED", true)
 }

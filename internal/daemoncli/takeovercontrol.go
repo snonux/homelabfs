@@ -52,6 +52,16 @@ type takeoverControl struct {
 	reports  *takeover.ReportSessions             // nil without the fence and before the first command
 	last     record.UUID                          // the attempt of the last start, only for who has the turn
 	told     string                               // what the log had last, only for the one Run
+	// installed is the authority of this node, and paired whether it was READY with the other node of the pair under one.
+	installed func() (record.UUID, record.Hash, bool)
+	paired    func(record.Hash) bool
+	finished  atomic.Pointer[finishedAttempt]
+}
+
+// finishedAttempt is one that this launch brought to its end, and the successor that both nodes serve since.
+type finishedAttempt struct {
+	attempt   record.UUID
+	successor record.Hash
 }
 
 // takeoverLogs has the control for whoever does not run after its opening. The node is there before it.
@@ -91,6 +101,7 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if t.root, err = vfs.NewOS(ctx, c.ControlDir); err != nil {
 		return nil, err
 	}
+	t.installed, t.paired = s.node.Replication().InstalledAuthority, s.node.Replication().PairWasReady
 	t.disk = t.root
 	if seam := s.opts.takeoverSeams.disk; seam != nil {
 		t.disk = seam(t.root)
@@ -176,6 +187,14 @@ func (t *takeoverControl) tell(at takeover.Stand) {
 		return
 	}
 	t.told = now
+	if at.Finished {
+		if _, hash, ok := t.installed(); ok {
+			t.finished.Store(&finishedAttempt{at.Attempt, hash})
+		}
+		t.log.Info("takeover: the attempt is finished, and both nodes serve the successor", "attempt", at.Attempt.String())
+		t.asksNoMore()
+		return
+	}
 	if at.Over {
 		t.log.Warn("takeover: the attempt goes no further", "attempt", at.Attempt.String(), "step", at.Step, "state", at.Name(), "needs", at.Needs())
 		t.asksNoMore()
@@ -420,9 +439,24 @@ func (t *takeoverControl) status() *admin.TakeoverController {
 	}
 	at := t.runner.At()
 	out := shownController(at)
+	t.waitsForThePair(out, at)
 	out.Approval = t.fence.approval(at)
 	return out
 }
+
+// waitsForThePair shows a finished attempt of this launch as one that waits, until both nodes of the pair were READY for each other: before
+// that nobody can write. Only the status waits. The attempt has its end in the log, as nothing of it is left to do, and a loss of the other
+// node now must find no open attempt. Behind a start of this daemon nothing is known of the session of before, and it says FINISHED.
+func (t *takeoverControl) waitsForThePair(out *admin.TakeoverController, at takeover.At) {
+	if f := t.finished.Load(); f != nil && at.Stand.Finished && at.Stand.Attempt == f.attempt && !t.paired(f.successor) {
+		out.State, out.Over = waitsForPair, false
+		out.Detail = "both nodes serve the successor, and were not READY for each other yet, so no change is confirmed"
+		out.Needs = "nothing at first: the two connect by themselves. If it stays so, the logs of both nodes say why one refuses the other. The takeover itself is over: takeover-end has nothing to give up"
+	}
+}
+
+// waitsForPair is shown in place of FINISHED meanwhile.
+const waitsForPair = "WAITING(session)"
 
 func shownController(at takeover.At) *admin.TakeoverController {
 	s := at.Stand
