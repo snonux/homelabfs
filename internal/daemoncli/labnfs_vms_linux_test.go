@@ -32,12 +32,14 @@ type labVMs struct {
 	addresses [4]string
 	dir       string // this run's folder, on every VM; kept
 	starts    int    // of all daemons
+	members   int    // of etcd; 0 is one
 	flags     string // of replication-serve
 	etcd      *etcdMembers
 	export    func(c *Config, listen string)
 	user      string                                 // of the daemons and their commands; "" is root
 	prepared  func(m int)                            // called when VM m has its folder and node identity, or nil
 	keys      func(m int, c *Config, e *etcdMembers) // changes a configuration before it is written, or nil
+	tags      string                                 // of the build
 	daemon    string                                 // another program than homelabfs replication-serve, or ""
 }
 
@@ -171,7 +173,7 @@ func (v *labVMs) build() {
 	v.t.Helper()
 	v.bin = v.t.TempDir()
 	for command, system := range map[string]string{"homelabfs": "freebsd", "hfs-m1-client": "linux"} {
-		c := exec.CommandContext(v.t.Context(), "go", "build", "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
+		c := exec.CommandContext(v.t.Context(), "go", "build", "-tags="+v.tags, "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
 		c.Dir, c.Env = "../..", append(os.Environ(), "GOOS="+system, "GOARCH=amd64", "CGO_ENABLED=0")
 		if out, err := c.CombinedOutput(); err != nil {
 			v.t.Fatalf("build %s: %v\n%s", command, err, out)
@@ -198,14 +200,16 @@ func (v *labVMs) prepare(m int) {
 // configure starts the etcd and gives each VM its configuration.
 func (v *labVMs) configure() *etcdMembers {
 	v.t.Helper()
-	e := startEtcdMembers(v.t, 1)
+	e := startEtcdMembers(v.t, max(1, v.members))
 	ca, cert, key := e.pki.client(v.t)
 	for m := range v.configs {
 		c := &v.configs[m]
 		v.export(c, v.addresses[m]+":20490")
 		c.AllOriginNFSLabClient = v.addresses[3]
 		c.AllOrigin, c.AllOriginAuthority, c.AllOriginCluster, c.AllOriginPort = true, filepath.Join(c.ControlDir, "authority"), v.dir+"/cluster.json", 7640
-		c.AllOriginEtcdEndpoints = []string{strings.Replace(e.endpoints[0], "127.0.0.1", hostFromVM, 1)}
+		for _, endpoint := range e.endpoints {
+			c.AllOriginEtcdEndpoints = append(c.AllOriginEtcdEndpoints, strings.Replace(endpoint, "127.0.0.1", hostFromVM, 1))
+		}
 		c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = v.dir+"/ca.pem", v.dir+"/etcd.crt", v.dir+"/etcd.key"
 	}
 	for m := range v.configs {

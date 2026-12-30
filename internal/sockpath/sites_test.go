@@ -41,7 +41,7 @@ var sites = map[string]struct {
 	"internal/nativesuite/layout.go":                       {2, "names only: Check in StartDaemon and Start"},
 	"internal/nativesuite/daemon.go":                       {1, "StartDaemon: Check first"},
 	"internal/nativesuite/supervise.go":                    {2, "Start: Check before the supervisor binds; ask dials what was bound"},
-	"internal/recovery/exclusion/fencehost/guest_linux.go": {2, "the monitor of a test VM, which QEMU binds and this dials; with a path too long QEMU does not start"},
+	"internal/recovery/exclusion/fencehost/guest_linux.go": {2, "the monitor of a local test VM, which QEMU binds beside the VM's disk and tell dials; with a path too long QEMU does not start"},
 	"internal/smokeadapter/formation.go":                   {1, "a name that a script on the lab host waits for, binds and dials nothing"},
 	"tools/lab/canary-pair-vm.sh":                          {1, "dials the monitor of a local VM, which QEMU binds beside the VM's disk; with a path too long QEMU does not start"},
 }

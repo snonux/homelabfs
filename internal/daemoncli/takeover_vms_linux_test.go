@@ -46,9 +46,11 @@ type takeoverVMs struct {
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
 	// at is the node whose controller works and which has the client afterwards, lost the one that is replaced, and next the third one.
 	at, lost, next int
-	runs           byte      // of the broker, so far
-	again          [3]bool   // the daemon was started again
-	earlier        [3]string // what the launches of the daemon before the present one said: the writes of their clients count for good
+	runs           byte                             // of the broker, so far
+	again          [3]bool                          // the daemon was started again
+	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
+	said           syncBuffer                       // by the fence host
+	sees           func(step string, confirmed int) // each look at the attempt: its step, and what x.at had confirmed before
 }
 
 // withVMTakeover are the keys of a node that can be taken over, without an export: none goes with them.
@@ -59,15 +61,18 @@ func withVMTakeover(c *Config, _ string) {
 }
 
 // newTakeoverVMs starts the three VMs, which must be off, and forms the volume with the commands of an operator.
-func newTakeoverVMs(t *testing.T) *takeoverVMs {
+func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Helper()
-	return newTakeoverVMsWith(t, withVMTakeover, true)
+	return newTakeoverVMsWith(t, withVMTakeover, true, changes...)
 }
 
 // newTakeoverVMsWith is newTakeoverVMs with other keys, and perhaps with no clients inside the daemons.
-func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool) *takeoverVMs {
+func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Helper()
 	x := &takeoverVMs{labVMs: newLabVMs(t, export), at: 2, lost: 0, next: 1}
+	for _, change := range changes {
+		change(x)
+	}
 	var all sync.WaitGroup
 	all.Go(func() { x.build(); x.buildDaemon() }) // while the VMs start
 	x.starts3()
@@ -187,7 +192,7 @@ func (x *takeoverVMs) starts3() {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
 	var err error
-	if x.fences, err = fencehost.New(fencehost.Config{Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: x.t.Logf, Open: filestore.OpenCopiedUnprivileged}); err != nil {
+	if x.fences, err = fencehost.New(fencehost.Config{Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
 	x.t.Cleanup(func() { // off, for the next run needs them so; what is on their disks stays
@@ -657,6 +662,10 @@ func (x *takeoverVMs) comesTo(attempt, what string, is func(*admin.TakeoverContr
 	said := ""
 	for done := false; !done; {
 		x.until(what, func() error {
+			confirmed := 0
+			if x.sees != nil {
+				confirmed = x.confirmed(x.at)
+			}
 			lag, err := x.lag(x.at)
 			if err != nil {
 				return err
@@ -667,6 +676,9 @@ func (x *takeoverVMs) comesTo(attempt, what string, is func(*admin.TakeoverContr
 			}
 			if c.Over && c.State != "FINISHED" {
 				x.t.Fatalf("%s: %+v", what, c)
+			}
+			if x.sees != nil {
+				x.sees(c.Step, confirmed)
 			}
 			now := c.Step + " " + c.State
 			if done = is(c); !done && now == said {
