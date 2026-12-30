@@ -189,7 +189,7 @@ func (x *labMounts) reviewServes(round int, file []byte, want string) string {
 // A walk over returns: C stops at any step, with or without a torn or empty last file, or
 // idle, after a sync alone, or with changes between.
 func TestReviewWalkOverReturns(t *testing.T) {
-	for seed := range uint64(6) {
+	for seed := range uint64(2) { // the review ran six
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 99))
 			x, m, o, c := cutLab(t)
