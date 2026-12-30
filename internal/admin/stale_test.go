@@ -123,8 +123,8 @@ func TestEntranceOverADeadSocket(t *testing.T) {
 	starts(recoveryLock)
 	must(t, lock.Close())
 	must(t, os.Chmod(path, 0o600)) // killed before it had set the mode
-	starts("with mode 0660")
-	must(t, os.Chmod(path, 0o660))
+	starts("")
+	deadSocket(t, path, 0o660)
 	must(t, os.Chmod(filepath.Join(dir, recoveryLock), 0o640))
 	starts("not a file of the daemon uid")
 	must(t, os.Chmod(filepath.Join(dir, recoveryLock), 0o600))
