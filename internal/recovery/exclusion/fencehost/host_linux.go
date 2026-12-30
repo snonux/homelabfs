@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
@@ -51,8 +52,8 @@ type Config struct {
 type Host struct {
 	cfg       Config
 	key       ed25519.PrivateKey
-	boot      record.UUID // of this machine
 	allowlist []byte
+	kernel    atomic.Pointer[fencebroker.Kernel] // the machine and its boot: at first the true one, and one that is drawn behind each PowerCut
 	guests    []*guest
 
 	mu       sync.Mutex // of what follows
@@ -87,10 +88,13 @@ func New(cfg Config) (*Host, error) {
 	if len(cfg.Names) == 0 || len(cfg.Names) > len(codec.EnrolledNames) {
 		return nil, fmt.Errorf("fencehost: %d VMs", len(cfg.Names))
 	}
-	var err error
-	if h.boot, err = hostBoot(); err != nil {
+	boot, err := hostBoot()
+	if err != nil {
 		return nil, err
 	}
+	// The machine gets a name of this run: a host of tests need not have one in its firmware.
+	name := draw()
+	h.kernel.Store(&fencebroker.Kernel{Host: sha256.Sum256(name[:]), Boot: boot})
 	for _, name := range cfg.Names {
 		g := &guest{name: name, dir: filepath.Join(cfg.VMs, name), id: draw()}
 		if running, err := g.processes(); err != nil || len(running) != 0 {
@@ -101,7 +105,8 @@ func New(cfg Config) (*Host, error) {
 	return h, nil
 }
 
-// Enrol says who lives in the VMs, in their order. It makes the key, the allowlist and the store of the broker, once.
+// Enrol says who lives in the VMs, in their order. It makes the key, the allowlist and the store of the broker, once. The VMs that run
+// were started by this host in this boot, and only now has their node a name, so the record of their starts comes here.
 func (h *Host) Enrol(cluster record.UUID, members ...Member) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -135,7 +140,45 @@ func (h *Host) Enrol(cluster record.UUID, members ...Member) error {
 		}
 	}
 	h.key = key
+	for _, g := range h.guests {
+		g.mu.Lock()
+		runs, t := g.over != nil && !g.isOver(), g.target()
+		g.mu.Unlock()
+		if !runs {
+			continue
+		}
+		if err := h.recordStart(t); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// recordStart records a start as the launch guard of the lab does. h.mu is held, and no broker has the store.
+func (h *Host) recordStart(t codec.Target) error {
+	s, err := h.open()
+	if err != nil {
+		return err
+	}
+	return errors.Join(fencebroker.RecordStart(s, t.VM, t.Launch, *h.kernel.Load()), s.Close())
+}
+
+// PowerCut is the power cut of the host: all VMs lose their power at once, and the host and its broker start again. Nobody saw how a
+// VM ended, so no stop of these launches is ever proven. That the host started again is what proves their end.
+func (h *Host) PowerCut() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, g := range h.guests {
+		if err := g.loses(); err != nil {
+			return err
+		}
+	}
+	h.kernel.Store(&fencebroker.Kernel{Host: h.kernel.Load().Host, Boot: draw()})
+	h.cfg.Say("fence host: the power was cut, and this is boot %v", h.kernel.Load().Boot)
+	if h.store == nil {
+		return nil
+	}
+	return h.restart()
 }
 
 // Allowlist are the bytes that the nodes get.
@@ -176,24 +219,28 @@ func (h *Host) restart() error {
 		}
 		h.store, h.broker = nil, nil
 	}
-	open := func() (*filestore.Copied, error) {
-		return h.cfg.Open(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
-	}
-	s, err := open()
-	// A program that this process starts at the same moment has a copy of the lock's file until its exec.
-	for until := time.Now().Add(5 * time.Second); errors.Is(err, filestore.ErrLocked) && time.Now().Before(until); s, err = open() {
-		time.Sleep(10 * time.Millisecond)
-	}
+	s, err := h.open()
 	if err != nil {
 		return err
 	}
+	k := *h.kernel.Load()
 	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: executor{h}, Collateral: inventory{h}, Authorizer: authorizer{h},
-		Clock: h.cfg.Clock, Key: h.key, HostBoot: h.boot, Boot: draw(), Plans: h.plans})
+		Clock: h.cfg.Clock, Key: h.key, HostBoot: k.Boot, Kernel: func() (fencebroker.Kernel, error) { return k, nil }, Boot: draw(), Plans: h.plans})
 	if err != nil {
 		return errors.Join(err, s.Close())
 	}
 	h.store, h.broker = s, b
 	return nil
+}
+
+func (h *Host) open() (s *filestore.Copied, err error) {
+	// A program that this process starts at the same moment has a copy of the lock's file until its exec.
+	for until := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		s, err = h.cfg.Open(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
+		if !errors.Is(err, filestore.ErrLocked) || !time.Now().Before(until) {
+			return s, err
+		}
+	}
 }
 
 // Broker is the broker process that runs now, or an error before the first plan.
@@ -261,13 +308,22 @@ func (h *Host) Start(ctx context.Context, name string) (codec.Target, error) {
 	return g.target(), nil
 }
 
-// permit is what the launch guard asks of the broker.
+// permit is what the launch guard asks of the broker. Only nil permits the start, and then the start is recorded.
 func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) error {
-	b, err := h.Broker()
-	if err != nil {
-		return nil //nolint:nilerr // no run was approved, so nothing was fenced
+	h.mu.Lock()
+	b := h.broker
+	if b == nil { // no run was approved, so nothing was fenced
+		defer h.mu.Unlock()
+		if h.key == nil {
+			return nil // Enrol records it
+		}
+		return h.recordStart(codec.Target{VM: g.id, Launch: l})
 	}
-	err = b.CheckLaunch(g.id, l)
+	h.mu.Unlock()
+	err := b.CheckLaunch(g.id, l)
+	if err == nil {
+		return b.RecordStart(g.id, l)
+	}
 	if !errors.Is(err, fencebroker.ErrInhibited) {
 		return err
 	}
@@ -275,7 +331,7 @@ func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) error {
 	if err := b.AuthorizeRecoveryLaunch(ctx, g.id, l, grant); err != nil {
 		return err
 	}
-	return b.CheckLaunch(g.id, l)
+	return b.RecordStart(g.id, l)
 }
 
 // Target is the launch of a VM, the last one if it ended.

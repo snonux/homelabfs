@@ -58,6 +58,7 @@ type Sequencer struct {
 	issued         []record.NormalRef
 	finished       map[record.NormalRef]bool
 	accepted       map[record.NormalRef]record.NormalRef // grant to its RESULT_ACCEPT
+	before         map[record.NormalRef]bool             // certificates of the slots before its own (Before)
 	cur            *slot
 	holder         work
 	sessions       map[fsapi.SessionID]record.NormalRef
@@ -101,7 +102,7 @@ func NewSequencer(cfg Config) (*Sequencer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sequencer{cfg: cfg, hash: hash, authorityBytes: len(authority), frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
+	return &Sequencer{cfg: cfg, hash: hash, authorityBytes: len(authority), frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{}, before: map[record.NormalRef]bool{},
 		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, opening: map[fsapi.SessionID]bool{}, retired: map[fsapi.SessionID]*retirement{}, txns: map[record.RequestID]*txn{}}, nil
 }
 
@@ -210,6 +211,9 @@ func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build 
 	s.serial = place.Serial
 	s.frames[g.ref] = raw
 	s.issued = append(s.issued, g.ref)
+	if p := h.Predecessor; p != nil {
+		s.before[p.Certificate] = true
+	}
 	s.cur = &slot{grant: g, done: done}
 	self := s.cfg.Authority.Sequencer
 	if g.header.Recipient == s.cfg.Authority.OwnerPartner {

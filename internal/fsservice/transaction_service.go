@@ -882,6 +882,13 @@ func refusedCode(err error) fsapi.TransactionCode {
 // so under TransactionConfig.Lock.
 func (s *TransactionService) Frames() record.TxnFrames { return s.seq }
 
+// Before is origintxn.Sequencer.Before.
+func (s *TransactionService) Before(certificate record.NormalRef) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seq.Before(certificate)
+}
+
 // Advance goes on after the Order moved: a run got its turn or was refused.
 func (s *TransactionService) Advance() {
 	s.mu.Lock()

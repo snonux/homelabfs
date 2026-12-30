@@ -598,6 +598,7 @@ func TestWhoRunsTheService(t *testing.T) {
 			"serving_runs.go closureRuns.watchRights: service.Recheck",
 		},
 		"ends it, or tells": {
+			"run_retire.go CatchUp.takeBelow: service.Before", // reads its memory
 			"run_roles.go closureRuns.Frame: r.service",
 			"run_roles.go closureRuns.Frame: service.Frames",
 			"run_roles.go closureRuns.ResultAcceptance: r.service",
