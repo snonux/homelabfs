@@ -144,7 +144,7 @@ func TestFirstIdentityFile(t *testing.T) {
 	}
 	delete(got, "registry_sha256")
 	want := map[string]any{"format_version": 1., "cluster_id": uuidN(1).String(), "registry_revision": 1., "volume_id": uuidN(7).String(), "promise_generation": uuidN(11).String(),
-		"replication_port": float64(s.configs[1].AllOriginPort), "all_origin_nfs_lab": false, "node_id": id.Node.String(), "incarnation_id": id.Incarnation.String()}
+		"replication_port": float64(s.configs[1].AllOriginPort), "all_origin_nfs_lab": false, "all_origin_nfs_lab_large": false, "node_id": id.Node.String(), "incarnation_id": id.Incarnation.String()}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("file %v, want %v", got, want)
 	}
@@ -153,6 +153,12 @@ func TestFirstIdentityFile(t *testing.T) {
 	writeAllOrigin(t, configName(lab), lab)
 	if x, err := identifyFirst(t.Context(), configName(lab), files[1]+".lab"); err != nil || !x.NFSLab {
 		t.Fatalf("with all_origin_nfs_lab: %+v, %v", x, err)
+	}
+	withLabMount(&lab, "127.0.0.1:20490")
+	lab.AllOriginNFSLabLarge = true
+	writeAllOrigin(t, configName(lab), lab)
+	if x, err := identifyFirst(t.Context(), configName(lab), files[1]+".large"); err != nil || !x.NFSLab || !x.Large {
+		t.Fatalf("with all_origin_nfs_lab_large: %+v, %v", x, err)
 	}
 	writeAllOrigin(t, configName(lab), s.configs[1])
 	if info, err := os.Lstat(files[1]); err != nil || info.Mode() != 0o600 {
@@ -253,6 +259,7 @@ func TestFromIdentitiesMustAgree(t *testing.T) {
 		"another promise":          {func(x *firstIdentity) { x.Promise = uuidN(32).String() }, "common volume"},
 		"another port":             {func(x *firstIdentity) { x.Port++ }, "common volume"},
 		"no NFS there":             {func(x *firstIdentity) { x.NFSLab = false }, "all_origin_nfs_lab on every node"},
+		"more room there":          {func(x *firstIdentity) { x.Large = true }, "all_origin_nfs_lab_large on every node"},
 		"the node of A":            {func(x *firstIdentity) { x.Node = ids[0].Node }, "three distinct nodes"},
 		"the launch of A":          {func(x *firstIdentity) { x.Incarnation = ids[0].Incarnation }, "ambiguous first launch"},
 		"a format to come":         {func(x *firstIdentity) { x.Version = 2 }, "unsupported format"},
