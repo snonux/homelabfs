@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -46,7 +47,7 @@ func (s *catchUpCluster) call(m int, cred fsapi.Cred, c fsapi.Command) (fsapi.Re
 	if err := s.serves[m].node.Client().Dispatch(s.t.Context(), request, c); err != nil {
 		return fsapi.Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(s.t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.t.Context(), cmp.Or(s.limit, 30*time.Second))
 	defer cancel()
 	r, err := request.Completion().Wait(ctx)
 	if err != nil {

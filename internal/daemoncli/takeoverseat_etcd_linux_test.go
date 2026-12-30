@@ -108,7 +108,7 @@ func TestTakeoverControllerKilledAtEtcd(t *testing.T) {
 				}
 				s = newSeat(t, seatPlan{m: m, point: nowhere, etcd: hears})
 				s.stopOne(0)
-				if r, _, err := s.start(m); err != nil && !errors.Is(err, admin.ErrTakeoverUnknown) {
+				if r, err := s.begins(m); err != nil && !errors.Is(err, admin.ErrTakeoverUnknown) {
 					t.Fatal(r, err)
 				}
 				s.dies("D2")
@@ -143,7 +143,7 @@ func TestTakeoverEtcdAnswerLost(t *testing.T) {
 			t.Parallel()
 			s := newSeat(t, seatPlan{m: 2, point: nowhere, etcd: hears()})
 			s.stopOne(0)
-			r, _, err := s.start(2)
+			r, err := s.begins(2)
 			if err != nil {
 				t.Fatal(r, err)
 			}
@@ -275,7 +275,7 @@ func TestTakeoverEtcdKilled(t *testing.T) {
 				s := newSeat(t, seatPlan{m: 2, point: nowhere})
 				s.stopOne(0)
 				etcd := s.etcdAlone(when)
-				r, _, err := s.start(2)
+				r, err := s.begins(2)
 				if err != nil {
 					t.Fatal(r, err)
 				}
@@ -419,7 +419,7 @@ func (s *seat) notGone(m int, attempts [3]string) {
 	if r := s.refused(1, gone[:2]...); !slices.Equal(planNamesOf(r.Refused), []string{takeover.BlockOtherNode}) {
 		s.t.Fatalf("B, and nobody said that C is gone: %+v", r)
 	}
-	r, _, err := s.start(1, gone...)
+	r, err := s.begins(1, gone...)
 	if err != nil {
 		s.t.Fatalf("B, and C is gone: %+v, %v", r, err)
 	}

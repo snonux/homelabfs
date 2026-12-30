@@ -40,6 +40,7 @@ type planLab struct {
 func newPlanLab(t *testing.T, set func(m int, c *Config)) *planLab {
 	t.Helper()
 	l := &planLab{e: startEtcdMembers(t, 1), catchUpCluster: newClientCluster(t)}
+	l.limit = livePatience
 	for m := range l.configs {
 		l.set(m, takeoverKeys(t, l.e.pki, l.e.endpoints...))
 		if set != nil {

@@ -6,9 +6,11 @@ package daemoncli
 // of every node ends at the reservation.
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -79,7 +81,9 @@ func TestTakeoverKeepsEveryWrite(t *testing.T) {
 				s.keepsEveryWrite()
 				return
 			}
-			_, _, _ = s.start(x.m) // it ends in the middle, or was quicker
+			if r, err := s.begins(x.m); err != nil && !errors.Is(err, admin.ErrTakeoverUnknown) { // it ends in the middle, or was quicker
+				t.Fatal(r, err)
+			}
 			s.dies(x.point)
 			if x.quiet {
 				s.servesNobody()

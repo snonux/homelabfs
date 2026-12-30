@@ -39,7 +39,7 @@ type serveCluster struct {
 	// published: an A that published closes with Busy, as its view still
 	// retains published claims (normalnode.Replication.Close).
 	published bool
-	limit     time.Duration // of await, 0: 30 s
+	limit     time.Duration // of await and call, 0: 30 s
 }
 
 // syncBuffer is a log sink safe for the serve loops.
