@@ -1,6 +1,6 @@
 # Ownership, fencing and takeover, part 21: a node that comes back
 
-Task `ad5`, T14 and T15 ([the cold start](#the-cold-start)), 2026-12-30, behind [the successor of part 19](19-the-successor.md). A
+Task `ad5`, T14 and T15 ([the cold start](#the-cold-start), also [of a successor](#the-cold-start-of-a-successor)), 2026-12-30, behind [the successor of part 19](19-the-successor.md). A
 daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-keys-of-a-whole-takeover). *Decided under the owner's delegation; the owner may override.*
 
 ## The return
@@ -17,7 +17,7 @@ daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-
 - **No false loss.** Its last checkpoint, of the old authority, covers copies that no receiver opens any more. They are no loss, and that checkpoint counts for no later report.
 - **It keeps copies and nothing else.** A client there gets `UNSUPPORTED` (`ErrKeepsCopies`), and B refuses a request of it. *Why:* its disk may have frames that no survey saw. They have no effect, as nobody was told of them (`S4`). They stay where they are, and nothing here reads them.
 - **B and C take each new launch of it, one at a time,** but never the one that the takeover stopped (`Endpoint.AnyLaunch`). Once a later authority names it as sequencer or partner, they hold it to that launch again (`OnlyLaunch`). Elsewhere a node expects the first launch that it saw, because an origin may hold a grant. This one never gets one.
-- **B and C cannot come back so:** the authority names their launches (`ErrSuccessorLaunch`). For the volume that is the next takeover: B is lost, C leads, and the node that came back is its partner.
+- **B and C come back so too, and serve nobody:** the authority names their earlier launches, and only those have a right. The volume serves again behind the next takeover: B is lost, C's node and the one that came back are the pair ([the cold start of a successor](#the-cold-start-of-a-successor)).
 
 **Shown by** `TestProofAComesBack`: A comes back twice, C writes meanwhile, and A has the frames of both. `TestNobodyWhoIsGivenUpAsks`, `TestAnyLaunch`.
 
@@ -25,7 +25,7 @@ daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-
 
 The first slot of a successor follows the last one of the authority before. So the next takeover needs that view, and a report has the journals of one epoch only.
 
-- **B and C have it in memory** since `V1`, as long as they run, and as a file beside the authority, synced before they install it (`saveBase`). A node that cannot write it does not serve, and `V1` waits; nothing looks for that room before `I4` (*open*). A base of an earlier successor stays and is never read again. *Why:* no journal of the new epoch says what it began with, so with both nodes down it would be gone. Whoever was started again is no part of the pair for another reason (its launch).
+- **B and C have it in memory** since `V1`, as long as they run, and as a file beside the authority, synced before they install it (`saveBase`). A node that cannot write it does not serve, and `V1` waits; nothing looks for that room before `I4` (*open*). A base of an earlier successor stays and is never read again. *Why:* no journal of the new epoch says what it began with, so with both nodes down it would be gone.
 - **The node that came back gets it as a file,** `<authority file>.base-<hash of the successor>`: copied from B or C (`takeover-base` writes it there again and names it). It has the files, the ledger, the last slot, each earlier answer and the name of the history before. Both write the same bytes. *Instead of:* the journals of the epoch before, from which it would have to make the view. Its own ones can have frames that the survey of the first takeover did not know, and it was at no survey.
 - **It is held against itself and then against the other node.** The reader makes the digest of the view again and compares it with the one in the file. A base of another history has another digest behind `L1` than that of the other node, and the grants of the epoch name the files (`BaselineHash`). The answers alone are guarded only by the sum of the file.
 - **From there all is as in the first takeover:** the survey, the choice, the manifest and the activation. The kept activation has the whole lineage, and the controller compares what etcd has of it, the nearest one.
@@ -61,9 +61,24 @@ T15, 2026-12-30 (`takeover/cold.go`). All three nodes were down and start again.
 9. **etcd** has to be there with the grant and the activation of the old authority. The gates change nothing here: no node has a right to withdraw.
 10. **A cold start may follow a cold start** that did not finish (`--supersede`). The guests that went down meanwhile need their proofs too.
 
+### The cold start of a successor
+
+Nodes go down behind a takeover, and start again. B's node was the sequencer there, so it is the lost one, and C's node and A's are the pair. If C runs on in the launch that the successor names, it is the takeover as ever; else `--cold` says so.
+
+- **A restarted node of the pair follows as A does** (`FollowSuccessor`): join record, base, kept activation, and copies without a right. Only the launch that the authority names is held to `V1` (`ErrServesByV1`). Its report says that its RAM is lost.
+- **If A was away until now,** give `takeover-base` at the restarted B or C, and bring A back as [above](#the-return).
+- **A missing copy of a journal is no doubt if A's node is its origin, or lacks it** (`onlyCopiesUnder`). *Why:* the sessions of launches that the authority does not name do not open, so the copy would never come. A's node has no right under the successor: it writes no change, and no word to a client rests on its disk. C's disk is always in the pair, and still has to have everything as before.
+- **A's node opens its journal at once,** with one frame, so that `C2` can name one ([C5](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)). B's and C's nodes do not: without a frame of theirs the disk is not trusted.
+- **What was selected before the successor counts** for `no-selected-slot`, as far as the node has the base.
+- **A report names the launches with a join record under the present authority only,** at each node. What earlier ones had ended with the authority before. Without that no takeover behind a cold start came past `S3`.
+
+**Shown by** `TestAColdStartOfASuccessor` (all three down, C alone, B alone, B and C; led by C or by A), `TestAColdStartWithAnAThatWasAway`, `TestATakeoverBehindAColdStart`: real daemons and a real etcd, every acknowledged write, and new ones.
+
 **Not covered:**
 
-- **A cold start of a successor.** B and C keep [the base](#the-base) on their disks since `V1`, but `FollowSuccessor` refuses a launch of theirs that the successor does not name (`ErrSuccessorLaunch`). So from the commit (`I4`) on the end of **one** of the two closes the volume for good, also before `V1`; up to there the next cold start takes over. The warning of the command says it. It needs that install without a right. If A never came back, it also needs the former sequencer as B', which the rules exclude today.
+- **An end between the commit and the first write of a successor.** From `I4` until C has made its first write, a moment behind `V1`, the end of **one** of the two closes the volume for good; up to `I4` the next cold start takes over. The base lies on their disks only since `V1`, and no journal has a frame of the new epoch, which looks like a disk that lost them. The warning of the command says it. *What a cure needs:* the base before the commit (`I3`), and a proof that no launch named by the authority ever joined under it.
+
+- **An A that never comes back.** The next pair of a successor is C's node and A's. Without A it would need the former sequencer as B', which [RC16](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b) excludes. So bring A's node back as soon as it can.
 
 - **An own journal with a cut end.** A guest that is stopped, or loses its power, in the middle of a write can leave the beginning of a frame. Then the command waits with `discovery` for good: the node does not know all that it confirmed, and no copy there opens. `journal-repair-tail` sets the end aside, and that is a mark which nothing clears (`end-set-aside`), so do not use it for this. **End the daemons of B and C cleanly before the broker stops their guests,** wherever they still answer. *Decided: no cure here.* The write never returned, so nobody was told of it, as long as the disk keeps what it synced. But [rule 3 of T2](01-recovery-unit-and-restart.md#t2-short-seal) takes no end without a seal that names it ([G-04](02-r17-streams-reconciliation.md#old-journal-stream-continuation-and-torn-tails-g-04-stream-route)), and the look, the open of the copies, `C3`'s list of the creators, the report and its repeat each have to know that end. *What a cure needs:* a report that names journal, frame, length and hash of the end; the survey, which finds no statement on either disk at or above that frame; and only then no mark. It is due before a real use (T16).
 

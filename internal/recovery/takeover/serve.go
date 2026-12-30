@@ -276,8 +276,8 @@ func (c *Controller) behindASuccessor(ctx context.Context, l *lines, s seen) {
 		for _, runs := range s.launches {
 			if runs.Node == named.Node && runs != named {
 				over = true
-				l.add(BlockSuccessorOver, "none yet: only a takeover of the successor replaces a launch in it, and that is not built (T14). The files are on both nodes; remove nothing. "+RestartCost,
-					"the activation of attempt %s names launch %s of node %s, and that node runs as %s: it can never serve the successor", x.Attempt, named.Incarnation, named.Node, runs.Incarnation)
+				l.add(BlockSuccessorOver, "a takeover of the successor, with the node of the old A back: name that authority and node "+x.Sequencer.Node.String()+" as the lost one. The files are on both nodes; remove nothing. "+RestartCost,
+					"the activation of attempt %s names launch %s of node %s, and that node runs as %s: it can never serve the successor %s", x.Attempt, named.Incarnation, named.Node, runs.Incarnation, x.Authority)
 			}
 		}
 	}

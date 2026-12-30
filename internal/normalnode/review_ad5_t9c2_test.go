@@ -62,7 +62,7 @@ func (u *unopened) opened() (through map[record.OriginStream]uint64, doubt error
 	for _, s := range rcv.Copies() {
 		through[s], seen[s.Origin] = rcv.Status(s).Through, true
 	}
-	for _, l := range withoutCopy(u.auth, seen) {
+	for _, l := range withoutCopy(u.auth, id(2), seen) {
 		doubt = errors.Join(doubt, l.err)
 	}
 	return through, doubt

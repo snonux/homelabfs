@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
@@ -122,7 +124,7 @@ func TestReviewT15BesideACThatLives(t *testing.T) {
 }
 
 // Everything goes down once more behind each step of a cold start. A ran in the first one and stays down in the second. Up to the commit the
-// next cold start finishes. Behind it nothing helps, as part 21 says of a successor.
+// next cold start finishes. Behind it, and before the first write of the successor, nothing helps, as part 21 says.
 func TestReviewT15DownBehindEachStep(t *testing.T) {
 	for _, x := range []struct {
 		step   string
@@ -167,18 +169,7 @@ func TestReviewT15DownBehindEachStep(t *testing.T) {
 			l.rises(1, 51)
 			l.rises(2, 52)
 			if x.closed {
-				var r admin.TakeoverReply
-				l.p.await("a refusal by etcd", func() bool {
-					r, _, _ = l.give(2, "takeover-start", append(l.named(), "--cold", "--supersede", first)...)
-					for _, line := range r.Refused {
-						if strings.Contains(line.Name, "SUCCE") {
-							return true
-						}
-					}
-					return false
-				})
-				l.noneServes(1, 2)
-				t.Logf("closed for good: %+v", r.Refused)
+				l.behindTheCommit()
 				return
 			}
 			l.joined2(1, 2)
@@ -189,6 +180,32 @@ func TestReviewT15DownBehindEachStep(t *testing.T) {
 			l.servesAgain()
 		})
 	}
+}
+
+// behindTheCommit: B and C were started again between the commit of the successor and its first write. They come up under it, and no cold
+// start of it begins: neither disk has what it began with, nor a frame of its epoch, which looks like a disk that lost them.
+func (l *coldLab) behindTheCommit() {
+	l.t.Helper()
+	again := &coldAgain{coldLab: l}
+	l.p.await("daemon 2 under the successor", func() (ok bool) {
+		_, again.second, ok = l.serves[2].node.Replication().InstalledAuthority()
+		return ok
+	})
+	again.settled2(1, 2)
+	l.lost = l.node(1)
+	var blocks []string
+	l.p.await("what the disk of C lacks", func() bool {
+		blocks = planNamesOf(l.plan(2, again.named2()...).Blocks)
+		return slices.Contains(blocks, takeover.BlockNoBase)
+	})
+	if r, _, err := l.give(2, "takeover-start", append(again.named2(), "--cold")...); err == nil {
+		l.t.Fatalf("%+v", r)
+	}
+	if r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID); err == nil {
+		l.t.Fatalf("%+v", r)
+	}
+	l.noneServes(1, 2)
+	l.t.Logf("closed for good: %v", blocks)
 }
 
 // joined2 is joined, also for a node that nothing closed yet.

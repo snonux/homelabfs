@@ -99,7 +99,7 @@ func (f planFacts) discover() transition.Outcome {
 	out := transition.Discover(f.disk.discovery(f.authority))
 	switch _, err := f.pair(); {
 	case out.Hold != transition.Running:
-	case f.disk.selected == 0 && f.disk.base() == 0:
+	case f.disk.selected == 0 && f.disk.base() == 0 && f.disk.began == 0:
 		return transition.Outcome{Hold: transition.NeedsOperator, Reason: noSelectedSlot}
 	case err != nil:
 		return transition.Outcome{Hold: transition.Waiting, Reason: "partner-unavailable"}

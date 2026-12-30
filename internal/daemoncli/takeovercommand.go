@@ -46,7 +46,8 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
              has must be named.
 --node-gone  a node of which you know that no controller runs there any more.
 --cold       B was started again too, as all nodes were down. Give it on B's node or C's, once both
-             run. The fence broker has to prove the end of each earlier guest launch: by the record of
+             run; behind a takeover the two are the node that served clients, and the old A's, back again.
+             The fence broker has to prove the end of each earlier guest launch: by the record of
              a stop, made before that guest started again, or by a restart of the host since. For one
              without it the attempt waits, with the volume closed. If only the daemon was started
              again, have the broker stop the guest first. End a daemon that still answers cleanly before
@@ -69,10 +70,10 @@ const takeoverWarning = `takeover-start: before it begins, know this:
     launch of B has the RAM of the old authority. Without it only a cold start (--cold) can finish.
 ` + takeoverPair + takeoverWarns
 
-// takeoverPair is about both nodes of the pair: no takeover goes on from a successor whose launches are over
+// takeoverPair is about both nodes of the pair: a successor that nobody wrote under is taken over by nothing
 // (docs/spec/Takeover/21-a-node-that-comes-back.md, "Not covered").
-const takeoverPair = `    That holds up to the commit, step I4. From I4 on not one of the two may end, also before they
-    serve: the authority names their present launches, and the volume stays closed for good.
+const takeoverPair = `    That holds up to the commit, step I4. From I4 until the first write of the new authority, a moment
+    behind FINISHED, not one of the two may end: the volume would stay closed for good.
 `
 
 const takeoverWarns = `  - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node
