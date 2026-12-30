@@ -4,7 +4,8 @@
 # of three-nodes.sh: TestLabTakeoverThreeVMs, TestLabTakeoverCutOffThreeVMs with an A that is
 # only cut off and a slow disk at B, and TestLabTakeoverTwiceThreeVMs, in which A comes back and
 # then B is lost, and TestLabTakeoverControllerDiesThreeVMs, and TestLabTakeoverMountThreeVMs, in which
-# the Rocky VM r0 has the volume mounted at C. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
+# the Rocky VM r0 has the volume mounted at C, and TestLabTakeoverColdThreeVMs and TestLabTakeoverHostCutThreeVMs, in which
+# all three nodes were down and B and C start again. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
 # so it outlives A. The fence host of the test (internal/recovery/exclusion/fencehost) has to start
 # the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
 # and are off afterwards. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
@@ -40,6 +41,6 @@ fi
 $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 200m -v -run '^TestLabTakeover(CutOff|Twice|ControllerDies|Mount)?ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLabTakeover(CutOff|Twice|ControllerDies|Mount)?ThreeVMs' "$log")" = 5 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 280m -v -run '^TestLabTakeover(CutOff|Twice|ControllerDies|Mount|Cold|HostCut)?ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -cE '^--- PASS: TestLabTakeover(CutOff|Twice|ControllerDies|Mount|Cold|HostCut)?ThreeVMs' "$log")" = 7 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

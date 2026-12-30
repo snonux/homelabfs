@@ -417,12 +417,19 @@ func TestLabTakeoverControllerDiesThreeVMs(t *testing.T) {
 	x.gone[2] = true
 	x.host("cut", 2)
 	x.brokerStops(2)
-	if _, err := x.fences.Start(t.Context(), x.names[2]); err != nil {
-		t.Fatal(err)
-	}
-	x.saysLaunch(2)
-	x.relaunches(2)
+	x.rises(2)
 	x.ends(x.begins(" --supersede "+first), nil)
+}
+
+// rises starts VM m again, under a grant if the broker has a stop of it, and the daemon in it.
+func (x *takeoverVMs) rises(m int) {
+	x.t.Helper()
+	if _, err := x.fences.Start(x.t.Context(), x.names[m]); err != nil {
+		x.t.Error(err)
+		return
+	}
+	x.saysLaunch(m)
+	x.relaunches(m)
 }
 
 // brokerStops is a person who has the broker prove and record that the guest of VM m has ended, for no takeover.
@@ -452,11 +459,10 @@ func (x *takeoverVMs) brokerStops(m int) {
 	x.t.Logf("the broker recorded that %s has ended", x.names[m])
 }
 
-// relaunches starts the daemon of VM m, which lost its power and runs again, with a client.
+// relaunches starts the daemon of VM m, which lost its power and runs again, with a client. The daemon clears the socket that the dead one left.
 func (x *takeoverVMs) relaunches(m int) {
 	x.t.Helper()
-	x.flags = ""                                                                  // the first launch alone forms
-	x.on(m, nil, "ls -l "+x.dir+"/control/*.sock && rm "+x.dir+"/control/*.sock") // of the daemon that lost its power, as after any such end
+	x.flags = "" // the first launch alone forms
 	x.earlier[m] += x.logs[m].String() + "\n"
 	x.again[m] = true
 	x.on(m, nil, "mkdir -p -m 700 "+x.client(m)) // it is there at the second time
