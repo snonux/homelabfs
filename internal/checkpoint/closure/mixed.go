@@ -57,7 +57,7 @@ func (ix *index) txnGraph(v View) (*TxnGraph, error) {
 		issued = max(issued, g.Slot.Serial)
 	}
 	cut := v.Cut
-	return &TxnGraph{Recovery: record.NormalRecovery{Authority: v.Authority, IssuedThrough: issued, Selected: &cut, Graph: graph}, Frames: ix.frames}, nil
+	return &TxnGraph{Recovery: record.NormalRecovery{Authority: v.Authority, IssuedThrough: issued, Selected: &cut, Graph: graph}, Frames: ix.frames, Start: ix.start}, nil
 }
 
 func typedDeps(payload any) []record.NormalRef {
@@ -95,9 +95,15 @@ func typedDeps(payload any) []record.NormalRef {
 // Capture, and what item 5 says it carries beside the image of today.
 // facts is the recovered history at K; History in facts or meta must match. The highest
 // serials of earlier authorities are in no stream of v and come from facts.
+// With meta.Start it is the next checkpoint in an authority behind a start inside of it: v has
+// each stream from the frame at the start's source cut on, and the manifest has the slots after
+// the start and names it as its predecessor.
 func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosureCheckpoint, error) {
 	if facts.Version == 3 && facts.Place != v.Cut { // no recovery proves this one later
 		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a start inside an authority at another slot than its facts are of")
+	}
+	if meta.Start != nil && facts.Version != 3 {
+		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a checkpoint behind a start inside an authority that is no such start itself")
 	}
 	m, err := capture(v, meta, true)
 	if err != nil {
@@ -107,7 +113,7 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 	for _, s := range m.Slots {
 		phase = phase || s.Grant.Kind != record.NormalGrantKind
 	}
-	if !phase {
+	if !phase && meta.Start == nil {
 		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a mixed checkpoint needs a phase slot")
 	}
 	if facts.Version < 1 || facts.Version > 3 {

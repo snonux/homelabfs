@@ -53,12 +53,15 @@ func refuse(rule Rule, format string, args ...any) error {
 // lineage); the verifier compares, it never consults a promise store.
 // Transactions is the typed transaction graph of the committed view; a
 // manifest may name transaction frames (kinds 40-53) only when it is set.
+// Start is the start inside the same authority that a mixed manifest goes on from
+// (behind.go). It is the predecessor then, and Predecessor is absent.
 type Inputs struct {
 	Authority    record.NormalAuthority
 	Required     []record.OriginStream
 	Predecessor  *record.ClosureCheckpoint
 	Promise      *record.NormalRef
 	Transactions *TxnGraph
+	Start        *record.MixedClosureCheckpoint
 }
 
 // VerifyObject decodes one HFSNOBJ closure checkpoint, requires its payload
@@ -91,8 +94,15 @@ func Verify(m record.ClosureCheckpoint, in Inputs) error {
 	if err != nil {
 		return err
 	}
+	pred, err := before(in.Predecessor, in.Start)
+	if err != nil {
+		return err
+	}
+	if err := goesOn(m, cuts, in.Start); err != nil {
+		return err
+	}
 	for _, check := range []func(record.ClosureCheckpoint, sourceIndex) error{
-		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkSlots(m, s, in.Predecessor) },
+		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkSlots(m, s, pred) },
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkPromise(m, s, in.Promise) },
 		checkIssued, checkResults, checkGraph, checkArchive, checkPins, checkPolicies,
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkTransactions(m, s, in.Transactions) },

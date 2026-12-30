@@ -203,11 +203,17 @@ func decodeNormalGraph(recovery NormalRecovery, frames map[NormalRef][]byte, bas
 // verifyDecodedGraph applies the shared typed-reference, link and uniqueness
 // rules and the lifetime seals.
 func verifyDecodedGraph(recovery NormalRecovery, decoded map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority, base GraphBase) error {
-	if err := verifyNormalTypedReferences(recovery, decoded, nil); err != nil {
+	return verifyDecodedGraphBehind(recovery, decoded, installed, nil, base)
+}
+
+// verifyDecodedGraphBehind is verifyDecodedGraph for frames that lie behind a start. The start
+// answers for what is below it; a base only leaves it out.
+func verifyDecodedGraphBehind(recovery NormalRecovery, decoded map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority, from *txnBelow, base GraphBase) error {
+	if err := verifyNormalTypedReferences(recovery, decoded, from, nil); err != nil {
 		return err
 	}
 	for ref, r := range decoded {
-		if err := verifyNormalTypedReferences(r.Payload, decoded, base); err != nil {
+		if err := verifyNormalTypedReferences(r.Payload, decoded, from, base); err != nil {
 			return err
 		}
 		if err := verifyNormalLinks(ref, r, decoded); err != nil {

@@ -236,7 +236,8 @@ type Recovered struct {
 	checkpointAt      int                      // the predecessor that it is of
 	highest           []record.AuthoritySerial // of each predecessor, chosen or not
 	alive             []record.MixedAlive      // the nodes with a trace under each predecessor
-	below             *record.MixedChain       // RecoverInput.Start
+	below             *record.MixedChain       // what RecoverInput.Start says
+	start             *Start                   // RecoverInput.Start
 }
 
 // Transactions lists every claimed transaction in the closure's order.

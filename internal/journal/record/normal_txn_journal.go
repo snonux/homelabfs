@@ -22,8 +22,19 @@ import (
 // protected. A frame of B that is there counts by its own bytes. The bound of a graph's
 // nodes counts the absent ones as well.
 func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte) error {
+	return verifyJournalTxnGraph(recovery, frames, nil)
+}
+
+// verifyJournalTxnGraph is VerifyJournalTxnGraph behind a start, nil for the whole journals.
+func verifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte, from *txnBelow) error {
 	decoded, err := decodeNormalGraph(recovery, frames, nil)
 	if err != nil {
+		return err
+	}
+	if err := from.outside(decoded); err != nil {
+		return err
+	}
+	if err := from.fresh(decoded); err != nil {
 		return err
 	}
 	absent, err := impliedAcceptances(recovery.Authority, decoded)
@@ -37,7 +48,7 @@ func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte)
 	}) {
 		return failure("unsorted set key") // the sort below must not mend it
 	}
-	recovery.Graph = slices.Clone(recovery.Graph)
+	recovery.Graph = from.without(recovery.Graph)
 	for ref, r := range absent {
 		decoded[ref] = r
 		recovery.Graph = append(recovery.Graph, RecoveryNode{Frame: ref, Dependencies: r.Payload.(MemoryAcceptance).Dependencies})
@@ -46,10 +57,11 @@ func VerifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte)
 	if _, err := marshal(recovery); err != nil { // complete, acyclic and in bounds
 		return err
 	}
-	if err := verifyDecodedGraph(recovery, decoded, nil, nil); err != nil {
+	if err := verifyDecodedGraphBehind(recovery, decoded, nil, from, nil); err != nil {
 		return err
 	}
 	x := newTxnIndex(decoded)
+	x.from = from
 	if err := x.acceptedBefore(recovery.Authority); err != nil {
 		return err
 	}

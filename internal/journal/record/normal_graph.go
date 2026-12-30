@@ -67,7 +67,7 @@ func (b GraphBase) Dependencies(raw []byte, frames map[NormalRef][]byte) ([]Norm
 	}), err
 }
 
-func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord, base GraphBase) error {
+func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord, from *txnBelow, base GraphBase) error {
 	var walk func(reflect.Value) error
 	walk = func(v reflect.Value) error {
 		if v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
@@ -79,6 +79,9 @@ func verifyNormalTypedReferences(value any, graph map[NormalRef]NormalRecord, ba
 		switch v.Type() {
 		case reflect.TypeFor[SelectedRef]():
 			ref := v.Interface().(SelectedRef)
+			if from.has(ref.Certificate) {
+				return from.selected(ref)
+			}
 			frame, held := graph[ref.Certificate]
 			if !held && base.below(ref.Certificate) {
 				return nil
