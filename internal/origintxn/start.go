@@ -125,6 +125,10 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 		return bytes.Compare(a.Origin.Incarnation[:], b.Origin.Incarnation[:])
 	})
 	m.Identities = slices.Compact(m.Identities) // facts names the answered ones of below too
+	var err error
+	if m.Start.Operations, err = record.OperationsOf(m.Identities); err != nil {
+		return record.MixedChain{}, fmt.Errorf("%w: a start: %v", ErrUnsupported, err)
+	}
 	return m, nil
 }
 
@@ -205,6 +209,9 @@ func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	cp, m := in.Start.Checkpoint, in.Start.Checkpoint.Mixed
 	if m.Version != 2 && m.Version != 3 || m.Start == nil || (m.Inside != nil) != (m.Version == 3) {
 		return in, fmt.Errorf("%w: a checkpoint that no recovery can start at", ErrUnsupported)
+	}
+	if !m.HasOperations() {
+		return in, fmt.Errorf("%w: the start's table of operations is not there", ErrWaiting)
 	}
 	if d, err := record.MixedClosureCheckpointDigest(cp); err != nil || d != in.Start.Digest {
 		return in, fmt.Errorf("%w: the start is not the checkpoint that was proven", ErrContradiction)

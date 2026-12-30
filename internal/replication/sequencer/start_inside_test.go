@@ -247,14 +247,7 @@ func TestRefusedStartsInsideAnAuthority(t *testing.T) {
 		}
 		sameStart(t, "the good one", start, got, full, false)
 		changed := func(edit func(*record.MixedClosureCheckpoint)) *origintxn.Start {
-			raw, err := record.EncodeMixedClosureCheckpoint(start.Checkpoint)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c, err := record.DecodeMixedClosureCheckpoint(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			c := storedStart(t, start.Checkpoint)
 			edit(&c)
 			d, err := record.MixedClosureCheckpointDigest(c)
 			if err != nil {
