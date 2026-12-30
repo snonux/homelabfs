@@ -46,8 +46,12 @@ const (
 	ReportServe                      // V1: serve that authority, and say what is served (ReportServing)
 )
 
-// ReportLast is the highest of them. Each node says it before anything is closed (TakeoverFacts.Asks).
+// ReportLast is the highest of them.
 const ReportLast = ReportServe
+
+// AsksLast is what a node of this build says before anything is closed (TakeoverFacts.Asks). Behind the asks of kind 54 it counts
+// those of kind 56 as one more. Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
+const AsksLast = ReportLast + 1
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
