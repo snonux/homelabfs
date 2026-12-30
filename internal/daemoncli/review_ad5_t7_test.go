@@ -14,7 +14,7 @@ import (
 // The setting is a term of the volume like the promise generation: nodes that differ in it
 // cannot serve one authority, so no file is built of them.
 func TestReviewT7FirstTermsHaveTheSetting(t *testing.T) {
-	if err := firstTermsOf(Config{AllOriginNamelessEnd: true}).agree(firstTermsOf(Config{})); err == nil || !strings.Contains(err.Error(), "all_origin_nameless_end on every node or on none") {
+	if err := firstTermsOf(Config{AllOriginNamelessEnd: true}).agree(firstTermsOf(Config{})); err == nil || !strings.Contains(err.Error(), "all_origin_nameless_end each on every node or on none") {
 		t.Error(err)
 	}
 }
