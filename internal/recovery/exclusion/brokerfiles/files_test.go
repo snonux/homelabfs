@@ -168,7 +168,7 @@ func TestWhatIsNoAnswer(t *testing.T) {
 func TestThePlace(t *testing.T) {
 	_, dir := client(t)
 	bad := filepath.Join(dir, askDir, "submit-"+strings.Repeat("0", 32))
-	if err := os.WriteFile(bad, []byte(`{"version":1,"kind":"current"}`), 0o600); err != nil {
+	if err := os.WriteFile(bad, []byte(`{"version":2,"kind":"current"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, askDir, ".new-1"), nil, 0o600); err != nil {
@@ -190,6 +190,132 @@ func TestThePlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Serve(t.Context(), dir, &word{}); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+}
+
+// A question and a request stay when the time of the call is over, and the next call takes the answer that came meanwhile, to the very file
+// that the host saw. Asked anew behind an answer, or behind other bytes, each has a new name.
+func TestAnAnswerThatComesLate(t *testing.T) {
+	c, dir := client(t)
+	for kind, call := range map[string]func(context.Context) error{
+		kindRecorded: func(ctx context.Context) error { _, err := c.RecordedStop(ctx, question()); return err },
+		kindSubmit:   func(ctx context.Context) error { _, err := c.Submit(ctx, []byte("request")); return err },
+	} {
+		short := func() error {
+			ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer stop()
+			return call(ctx)
+		}
+		lies := func() string {
+			all, err := names(t.Context(), filepath.Join(dir, askDir))
+			if err != nil || len(all) != 1 {
+				t.Fatal(all, err)
+			}
+			return all[0]
+		}
+		late := func(err error) bool {
+			return errors.Is(err, exclusion.ErrStillAsked) && errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, exclusion.ErrNotSent)
+		}
+		if err := short(); !late(err) {
+			t.Fatal(kind, err)
+		}
+		first := lies()
+		if err := short(); !late(err) || lies() != first {
+			t.Fatal(kind, err, lies())
+		}
+		w := &word{signed: []byte("s"), result: exclusion.Result{Attestation: []byte("a")}}
+		if n, err := Serve(t.Context(), dir, w); n != 1 || err != nil {
+			t.Fatal(n, err)
+		}
+		if err := short(); err != nil {
+			t.Fatal(kind, err)
+		}
+		if err := short(); !late(err) || lies() == first {
+			t.Fatal(kind, "one answer counts twice", err)
+		}
+		// The host says that it could not: that is no answer to the same call later.
+		if _, err := Serve(t.Context(), dir, &word{err: errors.New("busy")}); err != nil {
+			t.Fatal(err)
+		}
+		if err := short(); err == nil || late(err) {
+			t.Fatal(kind, err)
+		}
+		if err := short(); !late(err) {
+			t.Fatal(kind, err)
+		}
+	}
+}
+
+// What nobody wants any more does not lie there: behind a caller that left, another ask, the end of the attempt, and a new launch. A word
+// about the guard is of its own call alone.
+func TestAnAskThatNobodyWants(t *testing.T) {
+	c, dir := client(t)
+	lie := func(call func(context.Context) error, left int) {
+		t.Helper()
+		ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer stop()
+		if err := call(ctx); err == nil {
+			t.Fatal("answered")
+		}
+		if all, err := names(t.Context(), filepath.Join(dir, askDir)); err != nil || len(all) != left {
+			t.Fatal(all, err)
+		}
+	}
+	ask := func(ctx context.Context) error { _, err := c.RecordedStop(ctx, question()); return err }
+	submit := func(ctx context.Context) error { _, err := c.Submit(ctx, []byte("request")); return err }
+	guard := func(ctx context.Context) error {
+		err := c.Current(ctx, id(3), codec.NodeLaunch{Node: id(4), Incarnation: id(5), Launch: id(6)}, codec.GuardBinding{Guard: id(8), Revision: 4, SHA256: record.Hash{3}})
+		if errors.Is(err, exclusion.ErrStillAsked) {
+			t.Error("a word about the guard is waited for")
+		}
+		return err
+	}
+	gone := func(ctx context.Context) error {
+		ctx, leave := context.WithCancel(ctx)
+		time.AfterFunc(5*time.Millisecond, leave)
+		err := submit(ctx)
+		if errors.Is(err, exclusion.ErrStillAsked) || errors.Is(err, exclusion.ErrNotSent) {
+			t.Error(err)
+		}
+		return err
+	}
+	lie(ask, 1)
+	lie(submit, 1)
+	lie(guard, 1)
+	lie(gone, 0)
+	lie(guard, 0)
+	lie(submit, 1)
+	if err := c.Clear(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	lie(guard, 0)
+	lie(submit, 1)
+	if _, err := NewClient(t.Context(), dir, transport.WallClock()); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := names(t.Context(), filepath.Join(dir, askDir)); err != nil || len(all) != 0 {
+		t.Fatal(all, err)
+	}
+}
+
+// Behind an ask that a carrier could have seen nothing says any more that these bytes never left, also if they cannot be written again.
+func TestNotSentIsOfAllCalls(t *testing.T) {
+	c, dir := client(t)
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer stop()
+	if _, err := c.RecordedStop(ctx, question()); !errors.Is(err, exclusion.ErrStillAsked) {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, askDir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RecordedStop(t.Context(), question()); err == nil || errors.Is(err, exclusion.ErrNotSent) {
+		t.Fatal(err)
+	}
+	other := question()
+	other.Nonce[1]++
+	if _, err := c.RecordedStop(t.Context(), other); !errors.Is(err, exclusion.ErrNotSent) {
 		t.Fatal(err)
 	}
 }

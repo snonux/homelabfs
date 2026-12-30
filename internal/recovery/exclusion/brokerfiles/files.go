@@ -1,10 +1,11 @@
 // Package brokerfiles carries the calls of exclusion.Broker as files. The broker has no socket and no network (Takeover, part 11),
 // so a person or a script brings each ask to its host and the answer back.
 //
-//	<dir>/ask/<kind>-<32 hex>     a call that waits for its answer; the node removes it once it waits no more
+//	<dir>/ask/<kind>-<32 hex>     what waits for its answer; the node removes it once it waits no more
 //	<dir>/answer/<the same name>  the answer
 //
-// Each call has a name of its own. The name is in the ask, and the answer names the digest of the ask: so no answer counts
+// A question or a request stays until its answer comes, so a carrier may take any time, and the node takes what comes late. Whether a
+// guard still stands is asked anew by each call. The name is in the ask, and the answer names the digest of the ask: so no answer counts
 // for another ask, also if that has the same question. A file is complete once it has its name.
 //
 // The directory belongs to the user of the daemon alone. An attestation and a recorded stop are signed; the word that a guard
@@ -98,6 +99,10 @@ func (a answer) check(kind string, sent []byte) error {
 		return fmt.Errorf("%w: the answer is to another ask", ErrInvalid)
 	}
 	return nil
+}
+
+func digestOf(kind string, body []byte) record.Hash {
+	return sha256.Sum256(append([]byte(kind+"\x00"), body...))
 }
 
 func digest(b []byte) string { h := record.Hash(sha256.Sum256(b)); return hex.EncodeToString(h[:]) }

@@ -3,6 +3,7 @@ package daemoncli
 // The two keys of the fence broker (task ad5, T12): what they need, and what they name.
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -10,12 +11,15 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion/brokerfiles"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 func TestTheFenceKeysNeeds(t *testing.T) {
@@ -124,6 +128,27 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 		}
 		if f, err := s.openTakeoverFence(t.Context(), c); err == nil || f != nil || !strings.HasPrefix(err.Error(), x.field+": ") {
 			t.Errorf("%s: %+v, %v", what, f, err)
+		}
+	}
+}
+
+// Behind the end of an attempt nothing lies there any more that a person could still carry to the broker. Before it, all does.
+func TestTheEndOfAnAttemptTakesItsAsksAway(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "fence")
+	files, err := brokerfiles.NewClient(t.Context(), dir, transport.WallClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer stop()
+	if _, err := files.Submit(ctx, []byte("a stop")); !errors.Is(err, exclusion.ErrStillAsked) {
+		t.Fatal(err)
+	}
+	c := &takeoverControl{log: slog.New(slog.DiscardHandler), fence: &takeoverFence{broker: files}}
+	for _, over := range []bool{false, true} {
+		c.tell(takeover.Stand{Step: "C3", Over: over})
+		if left, err := os.ReadDir(filepath.Join(dir, "ask")); err != nil || (len(left) == 0) != over {
+			t.Fatalf("over %t: %v, %v", over, left, err)
 		}
 	}
 }

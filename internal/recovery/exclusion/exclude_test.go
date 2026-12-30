@@ -135,12 +135,12 @@ func TestALostReply(t *testing.T) {
 
 // While the broker is away nothing goes on, whatever kind of silence it is and wherever it begins.
 func TestTheBrokerIsAway(t *testing.T) {
-	for _, silence := range []error{errAway, exclusion.ErrNotSent} {
+	for _, silence := range []error{errAway, exclusion.ErrNotSent, exclusion.ErrStillAsked} {
 		b := newBench(t)
 		c := b.attempt(9)
 		b.rig.Before = func(string, any) error { return silence }
 		b.waits(c, 5, waitA, "gave no recorded stop")
-		if all, err := b.asks.Exchanges(c.Attempt); err != nil || (len(all) == 1) != errors.Is(silence, exclusion.ErrNotSent) {
+		if all, err := b.asks.Exchanges(c.Attempt); err != nil || (len(all) == 1) != (silence != errAway) {
 			t.Fatalf("%d questions stored for %v, %v", len(all), silence, err)
 		}
 		b.counts(0, 0, 0)

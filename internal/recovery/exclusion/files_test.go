@@ -39,3 +39,44 @@ func TestC3OverFiles(t *testing.T) {
 	}
 	b.counts(2, 1, 1)
 }
+
+// hasty ends each call at the broker long before a person could carry anything.
+type hasty struct{ transport.Clock }
+
+func (h hasty) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, 10*time.Millisecond)
+}
+
+// A person carries the files, and every answer comes when nobody waits in a call: at C3 and at I5 it counts all the same. Each thing is asked
+// once, and the guest is stopped once.
+func TestC3OverASlowCarrier(t *testing.T) {
+	b, dir := newBench(t), t.TempDir()+"/fence"
+	files, err := brokerfiles.NewClient(t.Context(), dir, transport.WallClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.attach = func(c *exclusion.Config) { c.Broker, c.Clock = files, hasty{c.Clock} }
+	b.open()
+	c := b.attempt(9)
+	carried := func(step func() error) {
+		t.Helper()
+		var err error
+		for range 12 {
+			if err = step(); err == nil {
+				return
+			}
+			b.rig.Clock.Advance(time.Hour)
+			if _, err := brokerfiles.Serve(t.Context(), dir, b.rig.Client()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Fatal(err)
+	}
+	carried(func() error { _, err := b.step(c); return err })
+	b.counts(2, 1, 1) // nobody heard in time that the guard stands, so the recorded stop is asked for behind the stop
+	if len(b.closed(c)) == 0 {
+		t.Fatal("not closed")
+	}
+	carried(func() error { _, err := b.again(c); return err })
+	b.counts(3, 1, 1)
+}

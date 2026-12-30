@@ -113,6 +113,8 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 
 The package says that "a person or a script" brings each file. `exclusion.question` gives its call one minute (`shortTime`), and `submit` gives three to `Submit` **and** `Current` together. `Client.call` removes the ask when that time is over, and each try has a new name; a question has a new nonce too. So an answer that comes later is thrown away. A carrier that needs more than a minute never brings a recorded stop. One that needs more than 90 s for each way never gets an attestation taken, although the guest of A is stopped, since the attestation is stored only behind `Current`. The pauses between questions grow to one hour, so after a day without a carrier an ask is there for one minute of each hour. At `I5` the volume is closed meanwhile. By reading. It fails closed.
 
+**Cured** 2026-12-30: [the calls as files](../spec/Takeover/11-broker-process.md#the-calls-as-files), `TestC3OverASlowCarrier`. The names stay random: behind an answer *the host could not* the same bytes need another one.
+
 **Cure:** let the ask lie as long as its question or request is open, under a name that is made of its bytes, and take the answer at a later call. Both are signed, and a question has its nonce. Only `Current` needs a fresh ask each time. Or say in the text that only a script with a round trip of some seconds works.
 
 ## G4: an old word about the guard
@@ -125,7 +127,7 @@ The package says that "a person or a script" brings each file. `exclusion.questi
 
 ## G5: small ones
 
-- Behind `I4` the attempt has 1024 questions (`maxQuestions`), and then asks for "a new command". A new command goes on with the same attempt, so it can never ask again. That takes more than a month.
+- Behind `I4` the attempt has 1024 questions (`maxQuestions`), and then asks for "a new command". A new command goes on with the same attempt, so it can never ask again. That takes more than a month. **Cured:** `I5` has no last question.
 - If a try of `enters` left its mark at the door and the next one ends with another error, nobody takes the mark back (`GiveUp`). Every ask is `BUSY` until the mark is too old, two pauses of the node. A wait, no more.
 - `serves` in the spec is shown by a proof that asks the server itself. The way through the door was not run anywhere; my test does it now.
 
