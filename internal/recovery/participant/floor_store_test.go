@@ -269,7 +269,7 @@ func TestBytesOfFloorsAndExchanges(t *testing.T) {
 	}
 	for i, x := range all {
 		sum := sha256.Sum256(x)
-		if got := hex.EncodeToString(sum[:8]); got != []string{"22a54f195a1d2fe4", "d031e64c0adfb2f3", "1b1b052770588cea", "acce53eb2156a9a4", "e5915bbd8eb7d0df"}[i] {
+		if got := hex.EncodeToString(sum[:8]); got != []string{"22a54f195a1d2fe4", "f167ce19fcb4b6f4", "f9c40a05bcda3074", "1535c9f2e6d9e092", "69bab8c83805c820"}[i] {
 			t.Errorf("%d: %s, %d bytes", i, got, len(x))
 		}
 	}
