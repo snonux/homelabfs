@@ -146,9 +146,10 @@ func TestLabRestartUnderLoadThreeVMs(t *testing.T) {
 	}
 }
 
-// The same with the larger volume, nearly filled: 240 writes of 2 KiB.
+// The same with the larger volume, nearly filled: 220 writes of 2 KiB. Every write costs a
+// record besides its data: the 238th gets NO_SPACE, also without a restart.
 func TestLabRestartLargeVolumeThreeVMs(t *testing.T) {
-	cutUnderLoad(t, 60, 2, 120, 2048, withLabLarge)
+	cutUnderLoad(t, 60, 2, 110, 2048, withLabLarge)
 }
 
 // cutUnderLoad cuts C's power for the first time once the program at A has count writes confirmed. The volume
