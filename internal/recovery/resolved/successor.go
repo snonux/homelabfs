@@ -61,8 +61,11 @@ func CheckSuccessor(old, next record.NormalAuthority, p record.TransitionPromise
 	}
 	x, err := record.NormalAuthorityHash(want)
 	y, also := record.NormalAuthorityHash(next)
-	if err = errors.Join(err, also); err == nil && x != y {
-		err = fmt.Errorf("%w: it changes what a takeover does not change", ErrSuccessor)
+	if err = errors.Join(err, also); err != nil {
+		return fmt.Errorf("%w: %w", ErrSuccessor, err)
 	}
-	return err
+	if x != y {
+		return fmt.Errorf("%w: it changes what a takeover does not change", ErrSuccessor)
+	}
+	return nil
 }

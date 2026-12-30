@@ -119,14 +119,15 @@ func eventually(t *testing.T, what string, is func() error) {
 
 // controller is the asker of one attempt.
 type controller struct {
-	t       *testing.T
-	s       *serveCluster
-	me      record.Launch
-	peer    *transport.Endpoint
-	auth    record.NormalAuthority
-	hash    record.Hash
-	attempt coord.Attempt
-	asks    byte
+	t        *testing.T
+	s        *serveCluster
+	me       record.Launch
+	peer     *transport.Endpoint
+	auth     record.NormalAuthority
+	hash     record.Hash
+	attempt  coord.Attempt
+	asks     byte
+	selected *record.NormalRef // the certificate that a promise lists, nil for one that nobody has
 }
 
 func nodeOf(t *testing.T, c Config) fsapi.UUID {
@@ -231,9 +232,13 @@ func (c *controller) request(step uint16, to record.Launch) participant.Request 
 	closes := participant.Close{Predecessor: c.hash}
 	if step == participant.StepPromise || step == participant.StepRights {
 		h, v := c.attempt.Reserved[0].History, c.auth.Volumes[0]
-		raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: c.attempt.Attempt, PredecessorAuthority: c.hash, RegistryRevision: c.auth.RegistryRevision, Epoch: h.Epoch, Term: h.CoordinatorTerm,
+		p := record.TransitionPromise{Transition: c.attempt.Attempt, PredecessorAuthority: c.hash, RegistryRevision: c.auth.RegistryRevision, Epoch: h.Epoch, Term: h.CoordinatorTerm,
 			Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: c.auth.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: c.auth.Sequencer.Node, Journal: uuidN(6)},
-				Sequence: 1, Creator: record.Launch{Node: c.auth.Sequencer.Node, Incarnation: uuidN(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}})
+				Sequence: 1, Creator: record.Launch{Node: c.auth.Sequencer.Node, Incarnation: uuidN(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}}
+		if c.selected != nil {
+			p.Exclusions = []record.NormalRef{*c.selected}
+		}
+		raw, err := record.EncodeTransitionPromise(p)
 		if err != nil {
 			c.t.Fatal(err)
 		}
