@@ -44,6 +44,7 @@ type successorServer struct {
 	etcd ActivationReader
 	ctx  context.Context // until the end of the node
 	stop context.CancelFunc
+	work func(context.Context, *serveRun) (Served, error) // serves, but in a test
 
 	mu   sync.Mutex
 	last *serveRun
@@ -83,6 +84,7 @@ func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 	defer t.mu.Unlock()
 	if t.serves == nil {
 		t.serves = &successorServer{n: n, etcd: etcd}
+		t.serves.work = t.serves.serves
 		t.serves.ctx, t.serves.stop = context.WithCancel(context.Background())
 	}
 	return t.serves, nil
@@ -136,7 +138,7 @@ func (v *successorServer) begins(s ActivatedSuccessor) (*serveRun, error) {
 	v.last = r
 	go func() {
 		defer close(r.done)
-		r.served, r.err = v.serves(v.ctx, r)
+		r.served, r.err = v.work(v.ctx, r)
 	}()
 	return r, nil
 }
