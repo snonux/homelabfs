@@ -123,7 +123,7 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 func shared(all []Journal, sets ...Set) (out []Journal, err error) {
 	for _, j := range all {
 		i := slices.IndexFunc(sets, func(s Set) bool { return s.Reporter().Node == j.Stream.Origin })
-		named := true
+		var named bool
 		if i >= 0 {
 			if j, named, err = sets[i].cut(j); err != nil {
 				return nil, err
