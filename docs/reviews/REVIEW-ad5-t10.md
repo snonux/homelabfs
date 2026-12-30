@@ -89,6 +89,15 @@ settles from one node and names the other as gone, on the record; and an order f
 - **9.** Part 11 says that a floor directory put back is unseen *at both nodes of the pair*. If B and C have the floor, C is put back, and the next pair is A and C, that one node is enough (`TestReviewShowsOneFloorPutBackIsEnough`). Text: *at every node of the next pair that had it*.
 - **10.** `C3` compares approvals within one attempt, and the broker compares none (by reading). The log has the requests of earlier attempts. Harm: a stop of A that nobody approved this time. The `Authorizer` has to bind an approval to attempt and nonce, or remember it.
 
+## Cures (author, 2026-12-30)
+
+One line per finding. The tests of 1, 5 and 7 were turned round and lost the word *Shows*. The rest waits for its due date, now also in part 11.
+
+- **1**, `340199cae`: an attestation that does not raise the floor is followed by the question for the recorded stop, with the same floor. `TestReviewAProofIsTakenAfterUnknown`, `TestReviewAnAttestationBelowAnAnswerOfItsRevision`; in `TestReviewStorm` one command is enough for all 60 seeds.
+- **5**, `340199cae`: `C4` waits with `open-after-C3:<node>` and names the launch. It does not end the attempt, as a record that is put right can still complete it. `TestReviewAStartsAgainBeforeC4`.
+- **7**, `340199cae`: a request whose launch is proven is not open. `TestReviewAnOpenRequestBesideAProofForbidsNothing`, `TestAProvenLaunchHasNoOpenRequest`.
+- **9**, `340199cae`: text in part 11; `TestReviewShowsOneFloorPutBackIsEnough` stays, as the limit does.
+
 ## What blocks for good: each case of the author
 
 | Case | My judgement |

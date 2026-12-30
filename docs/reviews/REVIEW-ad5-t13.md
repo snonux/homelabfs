@@ -127,3 +127,12 @@ way in which `etcd-accept` or the formation lets two authorities serve or loses 
 My tests, plain and with `-race`, on a loaded machine; `go vet` for Linux and FreeBSD; the linter. Not run: the author's tests,
 whole packages, FreeBSD, three hosts, an older build over a log of version 1.1, a restore by `etcdctl` (I only read that the copy is one of the data
 directory), etcd of several members of which one is of the old cluster. Not judged: T7, T8a and T10, which came in with the same merge.
+
+### Cures of C1 to C6 (author, 2026-12-30)
+
+- **C1**, `7bb218c0a`: the builder compares the key and format 2 carries it; a `warning` if all three are without; `NO_ETCD_GATE` says that no start helps. `TestReviewR3AClusterThatNoTakeoverTakesIsNotFormed`, `TestTakeoverFirstSaysWhatNoGateCosts`, `TestReviewP10AnIdentityCarriesTheSetting`.
+- **C2**, `7bb218c0a`: the ID is in format 2 and compared, on one host too; a formation that ended or formed is refused. `TestReviewR3TwoFormationsGetNoFile`, `TestReviewR3AFormationThatEndedGetsNoFile`.
+- **C3**, `7bb218c0a`: `mayBeReserved` needs a find. `TestReviewR3AnAttemptThatOnlyBeganIsNotCalledReserved`.
+- **C4**, `c3e5923b4`: an open gate refuses before each of the two looks. `TestReviewR3AcceptAtAnOpenGateDoesNotLook`, `TestReviewR3AcceptAtAnOpenGateSkipsNoRecord`, `TestReviewR3AcceptBehindAnOpening`; `TestReviewR3AcceptInAnyOrder` gives the command at an open gate too.
+- **C5**, `c3e5923b4`: `WAITING(other-look)`, one node after the other. `TestANodeThatLooksForSomebodyElse`.
+- **C6**, `c3e5923b4`: a sentence in part 08. Text only.
