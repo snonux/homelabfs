@@ -272,13 +272,14 @@ The rest is a plan.
       write A asks that no authority before can be installed on its node any more, as before it
       keeps a copy (part 10, W1).
     - *What it gives.* `Takeover.Evidence` is the input of the same recovery. `OwnWrites` and
-      `OthersWrites` are not in it: they are the reader's own, and one that lacks them refuses.
+      `OthersWrites` are not in it: they are the reader's own, and one that lacks them refuses, or finds the
+      same history if there is no such write.
       `Takeover.Running` is that of a prefix of the successor: a node adds the successor's own
       frames from its own disk and nothing else. A frame of an earlier authority from its disk is
       refused, since the set is one for all.
     - *A list that lacks an authority.* The journals show it only once a later authority has a
-      chosen grant, which names the history that it began from. The records show it always: of two takeovers of
-      one closure the later one has the earlier successor in its list, behind exactly that one's
+      chosen grant, which names the history that it began from. The records show it once one of them has
+      the authority, and the first short list is kept unnoticed: of two takeovers of one closure the later one has the earlier successor in its list, behind exactly that one's
       own list. A store refuses a record that does not fit all it has. So the list must have every
       authority that the control root ever decided, also one that no node ever installed. **A
       list that lacked one and is in a record refuses the right list too, for good,** also for

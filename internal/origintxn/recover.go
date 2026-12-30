@@ -87,8 +87,8 @@ type Equivalent struct {
 }
 
 // RecoverInput is the evidence for one closure. Predecessors are all
-// authorities ever installed for it since Baseline, oldest first, from the
-// control root: missing journals cannot show that an authority existed, so a
+// authorities that the control root ever decided for it since Baseline, oldest
+// first, also one that no node ever installed: missing journals cannot show that an authority existed, so a
 // list taken from the journals would turn lost history into an empty one.
 // Baseline is the hash the first of them was installed with.
 //
