@@ -298,15 +298,14 @@ The rest is a plan.
     - *What it is not.* No proof: whoever takes it over trusts the leading A for having read the
       disks as they were, and for nothing else. An error in the reading is the same on all nodes, and
       the comparison of the digests of item 4 does not find it.
-    - *Its size.* Without a start each record has the whole history again, and nothing removes
-      one. The store takes 1 GiB by default and then refuses, and with it the takeover, by name.
+    - *Its size.* Without a start each record has the whole history again. The store takes 1 GiB by default and then refuses, and with it the takeover, by name.
       A record was 2.2 times as large as the journals in it on a small history of real nodes, since it
       has the grants of A twice and a reference for each frame. So a history of 50 MB fills the
       store after about 9 takeovers without a start, and one takeover over 480 MB of journals does
       not fit at all, though the recovery reads up to 256 MiB from each disk. `Keep` and `Load`
       also hold the bytes in RAM beside the evidence. That is to be settled before a daemon sets it.
-      Once a producer makes starts, a takeover begins at the last one and is short. When an old record may go
-      is for 6e: not before every such node has a checkpoint of its successor or of a later one.
+      Once a producer makes starts, a takeover begins at the last one and is short. Old records
+      go once the nodes agree on a start of a later authority ([part 13](13-what-goes-behind-a-start.md)).
 
     Checked by `TestTheEvidenceOfATakeoverIsHandedOn` and `TestAPrefixFromHandedOnEvidence` over
     simulated histories, from the first baseline, from starts, and with a copy in place of a disk;
@@ -357,8 +356,8 @@ The rest is a plan.
       numbered file for each start, with the start's digest and the hash of its frame.
     - *The order.* All parts are durable before the digest is written, and the digest is the commit. A
       power cut leaves the starts of before, or the new one as well and whole. Parts that no digest
-      names are left from a `Keep` that was cut, and the next one removes them. Nothing else is
-      removed; that is for 6e.
+      names are left from a `Keep` that was cut, and the next one removes them. Old starts go
+      by [part 13](13-what-goes-behind-a-start.md).
     - *Each start goes on from the last one* of its authority: it names that one as its `Predecessor`
       and lies behind it, else `ErrNotNext`. The first start of an authority names any kept one of the
       authorities before, or none. The A of the new authority may have had one less than this node, and
@@ -499,7 +498,7 @@ The rest is a plan.
     - *Copies.* In a copy the frames below a release anchor are left out: a power cut within the trim leaves some
       of them, in no order. That is so without a start too: a copy only adds to what the own journals say. An anchor
       of a resync is not one of these, so a copy with older frames below it has a gap, and the recovery waits. A
-      damaged frame in a copy blocks it too, also in one of an authority before the start.
+      damaged frame in a copy blocks it too. Of the authorities before the start's nothing is read ([part 13](13-what-goes-behind-a-start.md), item 5).
     - *The cut end of a copy* (`run_recovery_cut_copy.go`). A power cut can leave the last frame of a copy half written.
       The receiver sets that aside when it opens the copy, but nobody opens the copies of an authority that is over.
       So the recovery leaves it out itself, by the same rules (`segment.FindOwnCutEnd`), if no receiver checkpoint in
@@ -537,13 +536,13 @@ The rest is a plan.
       has each answer that a client may ask for again. The other categories need a survey, or nothing goes.
     - *Two passes, one start.* A release is written in one pass and carried out in a later one, and both must
       name the same evidence. A busy A gets a new start agreed in between. So a pass goes on under the start that this node's
-      latest release names, as long as frames of that release are here.
+      latest release names, as long as frames of that release are here. It keeps the name alone and rests on the start of now.
     - *B's pin* ends at the last agreed start too: no recovery asks for a slot below it. That has no effect beside a trim yet,
       since `newCatchUp` refuses a trim together with the release of B's slots. Whoever lifts that has to pin what B's
       role still holds in its RAM as well: once those frames are trimmed, B can never release the slot.
     - *While a takeover runs* a node trims nothing: a pass needs an installed authority, and a sealed or promised
       node has none. A start of an earlier authority lets nothing go under the next one.
-    - *Left:* journals of an authority that is over, old starts and old records of takeovers (6e3); a start for a node
+    - *What else goes behind a start* (6e3): [part 13](13-what-goes-behind-a-start.md). *Left:* a start for a node
       with a new store, and a handoff behind a start (6e4). A closure checkpoint must not trim on a node with
       transactions, since a recovery there reads only starts: whoever adds the key sees to that.
 

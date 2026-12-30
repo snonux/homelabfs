@@ -17,7 +17,7 @@ import (
 //
 // A takeover has the whole history since the first baseline or since the start that it began at, so
 // without starts each is larger than the one before. Bytes is 1 GiB by default here. ErrFull
-// refuses more, and the takeover with it. Nothing is removed yet.
+// refuses more, and the takeover with it. DropOld removes those of authorities that are over.
 //
 // It is of one closure. It is the only user of its directory until Close, and that is not the
 // directory of a Store.
@@ -38,6 +38,7 @@ func OpenTakeovers(ctx context.Context, b Backend, dir string, limits Limits) (*
 		limits.Bytes = 1 << 30
 	}
 	s := &Takeovers{}
+	s.drops = true
 	if err := s.open(ctx, b, dir, limits, func(raw []byte) error {
 		t, err := decodeTakeover(raw)
 		if err != nil {
@@ -71,6 +72,9 @@ func (s *Takeovers) Keep(ctx context.Context, t origintxn.Takeover) error {
 	k, err := s.fits(t, raw)
 	if err != nil {
 		return fmt.Errorf("keepstore: %w", err)
+	}
+	if s.first > 1 && s.of(k.successor) < 0 && slices.ContainsFunc(s.kept, func(x keptTakeover) bool { return x.behind(k) }) {
+		return fmt.Errorf("keepstore: takeover by %x: %w", k.successor[:4], ErrOver)
 	}
 	before := len(s.names)
 	if err := s.put(ctx, [][]byte{raw}); err != nil {

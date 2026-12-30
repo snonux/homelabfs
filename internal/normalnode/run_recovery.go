@@ -604,6 +604,7 @@ func (l *diskLook) walk(ctx context.Context) error {
 			name := path.Join(dir, e.Name)
 			switch {
 			case scan.foreign(name):
+			case e.Info.Mode.IsDir() && l.passes(name, hashes):
 			case e.Info.Mode.IsDir():
 				if err := directory(name); err != nil {
 					return err
@@ -643,10 +644,51 @@ func (l *diskLook) skips(hash record.Hash) bool {
 	return l.start != nil && at(hash) < at(l.start.Checkpoint.Manifest.Authority)
 }
 
+// passes reports whether dir has a journal or a copy of an authority that the recovery skips, or what was set aside of
+// one. It is not read at all: what is damaged or missing there, also behind a cut removal, says nothing
+// of what lies behind the start, and it does not count against maxHistory.
+func (l *diskLook) passes(dir string, hashes []record.Hash) bool {
+	if l.start == nil {
+		return false
+	}
+	tree, rest, ok := strings.Cut(dir, "/")
+	if !ok || tree != "origin-v3" && tree != "replica-v3" {
+		return false
+	}
+	if aside, below, _ := strings.Cut(rest, "/"); aside == "torn-evidence" || aside == "divergent-evidence" {
+		rest = below
+	}
+	_, hash, found := l.own(rest, hashes)
+	if tree == "replica-v3" {
+		_, hash, found = l.copyIn(tree+"/"+rest, hashes)
+	}
+	return found && l.skips(hash)
+}
+
 func (l *diskLook) doubt(name string, err error) {
 	if l.unread == "" {
 		l.unread = fmt.Sprintf("%s: %v", name, err)
 	}
+}
+
+// foreignMark reports whether all volumes of a mark are foreign. One that does not say so is not.
+func (l *diskLook) foreignMark(ctx context.Context, scan *earlierScan, name string, info vfs.Info) (bool, error) {
+	var volumes []record.UUID
+	if info.Mode.IsRegular() && info.Size <= record.MaxFrame {
+		raw, err := scan.read(ctx, name, info.Size)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if err == nil {
+			volumes = endedVolumes(name, raw)
+		}
+	}
+	ours := func(id record.UUID) bool {
+		return slices.ContainsFunc(l.authorities, func(a record.NormalAuthority) bool {
+			return slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Volume == id })
+		})
+	}
+	return len(volumes) > 0 && !slices.ContainsFunc(volumes, ours), nil
 }
 
 func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, info vfs.Info, hashes []record.Hash) error {
@@ -654,6 +696,19 @@ func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, inf
 	case segment.OriginSpool: // a frame that never got its name
 		return nil
 	case reclaimDirectory: // what a trim was about to unlink: the anchors say what is gone
+		if !strings.HasPrefix(name, segment.EndedMark) {
+			return nil
+		}
+		i := slices.IndexFunc(hashes, func(hash record.Hash) bool { return name == markOfEnded(hash) })
+		if i < 0 {
+			foreign, err := l.foreignMark(ctx, scan, name, info)
+			if err == nil && !foreign && l.unknown == "" {
+				l.unknown = name // as a journal of it would be
+			}
+			return err
+		} else if !l.skips(hashes[i]) {
+			return fmt.Errorf("%w: this node removed the journals of authority %x behind a start of a later one", errNoStart, hashes[i][:4])
+		}
 		return nil
 	case "origin-v3":
 		aside, below, _ := strings.Cut(rest, "/")

@@ -56,6 +56,26 @@ type startsConfig struct {
 	frames uint64
 	pause  time.Duration
 	bytes  int
+	// old is this node's own store of takeovers (keepstore.Takeovers). Nil: what is over stays there.
+	old interface {
+		DropOld(ctx context.Context, successor record.Hash) error
+	}
+}
+
+// dropOld removes the starts and the evidence of takeovers that nobody asks for any more, once this node noted that all
+// agree on a start of the authority hash (docs/spec/Transactions/13-what-goes-behind-a-start.md).
+func (c *startsConfig) dropOld(ctx context.Context, hash record.Hash) error {
+	if at, ok := c.store.Agreed(); !ok || at.Authority != hash {
+		return nil
+	}
+	err := c.store.DropOld(ctx)
+	if c.old != nil {
+		err = errors.Join(err, c.old.DropOld(ctx, hash))
+	}
+	if err != nil {
+		return fmt.Errorf("the removal of old starts: %w", err)
+	}
+	return nil
 }
 
 // startRound is what one round of the catch-up knows of the starts.
@@ -165,6 +185,9 @@ func (c *CatchUp) proveStart(ctx context.Context, r *catchUpRound, a record.Norm
 		} else if err != nil {
 			return err
 		}
+		if err := c.roles.runs.starts.dropOld(ctx, hash); err != nil {
+			return err
+		}
 	}
 	own, err := p.prove(ctx, a, m)
 	if err != nil && (own == (record.Hash{}) || own == want.Digest) {
@@ -193,7 +216,10 @@ func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.Nor
 		}
 	}
 	if len(silent) == 0 {
-		return cfg.store.Agree(ctx, last.Digest)
+		if err := cfg.store.Agree(ctx, last.Digest); err != nil {
+			return err
+		}
+		return cfg.dropOld(ctx, last.Authority)
 	}
 	ask := record.OrderStart{Serial: last.Serial, Digest: last.Digest}
 	if last.Predecessor != (record.Hash{}) {
@@ -283,7 +309,8 @@ func (c *CatchUp) startProver(ctx context.Context, r *catchUpRound, a record.Nor
 	if ok && len(t.Predecessors) > 0 {
 		first = t.Predecessors[0]
 	}
-	if ok && t.Start != (record.Hash{}) {
+	at, _ := p.starts.Agreed()
+	if ok && t.Start != (record.Hash{}) && at.Authority != r.starts.hash { // else all agree on a later one, and this one may be removed
 		// It was agreed, or the recovery had not begun there. This node may not have heard that yet, and what lies between
 		// the start that it knows and this one may be trimmed everywhere.
 		if err := p.starts.Agree(ctx, t.Start); errors.Is(err, keepstore.ErrNotKept) {
