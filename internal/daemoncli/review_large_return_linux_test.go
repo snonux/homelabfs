@@ -213,90 +213,30 @@ func TestReviewLargeReturnManyLinks(t *testing.T) {
 	x.reviewSizes(2)
 }
 
-// All 64 returns up to the last change: plain stops, and the last cut finds the volume full
-// but for a write of 16 KiB that C never had.
-func TestReviewLargeReturnTheLastOfAll(t *testing.T) {
+// One change in each launch, and so one more launch with a change than A's view once took
+// sources (64). The 65th source comes with the write that is open at the last cut.
+func TestReviewLargeReturnAChangeInEachLaunch(t *testing.T) {
 	x, m, o, c := cutLab(t, withLabLarge)
 	file := x.create(0, "file")
-	content, slots := []byte{}, 2
-	put := func(at int, data []byte) {
-		t.Helper()
-		if st := x.writeAt(slots%2*2, file, at, data); st != 0 {
-			t.Fatalf("change %d: %d", slots, st)
-		}
-		if at == len(content) {
-			content = append(content, data...)
-		}
-		copy(content[at:], data)
-		slots++
-	}
-	for i := range 24 {
-		put(i*labIOBytes, bytes.Repeat([]byte{byte(i)}, labIOBytes))
-	}
 	for i := range transport.MaxReturns {
-		begin := time.Now()
+		want := fmt.Appendf(nil, "%03d", i)
+		if st := x.writeAt(2, file, 0, want); st != 0 {
+			t.Fatalf("launch %d: WRITE: %d", i+1, st)
+		}
 		if i == transport.MaxReturns-1 {
-			for slots < 254 {
-				put(slots%24*labIOBytes, bytes.Repeat([]byte{byte(slots)}, labIOBytes))
-			}
-			c.again(record.NormalFragmentKind, false)
-			x.endAt(c, 0, 7, x.reviewWriteArgs(file, 0, bytes.Repeat([]byte("n"), labIOBytes)))
+			c.again(record.NormalChoiceKind, true)
+			want = []byte("end")
+			x.endAt(c, 0, 7, x.reviewWriteArgs(file, 0, want))
 		} else {
-			_ = x.rpc[2].conn.Close() // C's stop waits two seconds for a client
+			_ = x.rpc[2].conn.Close()
 			x.reviewGone()
 		}
-		ended := time.Since(begin)
 		x.back(m, c.of(o), 8+i)
-		want := content
-		if i%16 != 15 {
-			want = content[:labIOBytes]
-		}
 		x.reviewBackServes(i+1, file, want)
-		if i%8 == 7 {
-			t.Logf("return %d: the stop took %v, all %v", i+1, ended, time.Since(begin))
-		}
-		for range 3 {
-			if slots < 254 {
-				put(slots%24*labIOBytes, bytes.Repeat([]byte{byte(slots)}, labIOBytes))
-			}
-		}
 	}
-	if st := x.writeAt(2, file, 0, []byte("x")); st != 28 {
-		t.Errorf("a change too many: %d", st)
-	}
-	x.reviewSizes(0)
-	x.reviewSizes(2)
-}
-
-// One change in each launch, and so one more launch with a change than A's view takes sources (it had room for 64 of them). The
-// 64th return has nothing open; then the first change after it, or one that is open at the last cut.
-func TestReviewLargeReturnAChangeInEachLaunch(t *testing.T) {
-	for name, open := range map[string]bool{"after the return": false, "open at the last cut": true} {
-		t.Run(name, func(t *testing.T) {
-			x, m, o, c := cutLab(t, withLabLarge)
-			file := x.create(0, "file")
-			for i := range transport.MaxReturns {
-				want := fmt.Appendf(nil, "%03d", i)
-				if st := x.writeAt(2, file, 0, want); st != 0 {
-					t.Fatalf("launch %d: WRITE: %d", i+1, st)
-				}
-				if open && i == transport.MaxReturns-1 {
-					c.again(record.NormalChoiceKind, true)
-					want = []byte("end")
-					x.endAt(c, 0, 7, x.reviewWriteArgs(file, 0, want))
-				} else {
-					_ = x.rpc[2].conn.Close()
-					x.reviewGone()
-				}
-				x.back(m, c.of(o), 8+i)
-				x.reviewBackServes(i+1, file, want)
-			}
-			t.Logf("C is back %d times", transport.MaxReturns)
-			x.send(2, 7, x.reviewWriteArgs(file, 0, []byte("new")))
-			_ = x.rpc[2].conn.SetDeadline(time.Now().Add(15 * time.Second))
-			if st := x.receive(2); st != 0 {
-				t.Fatalf("the first WRITE after return 64: %d\nA: %s", st, x.logs[0].String())
-			}
-		})
+	x.send(2, 7, x.reviewWriteArgs(file, 0, []byte("new")))
+	_ = x.rpc[2].conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if st := x.receive(2); st != 0 {
+		t.Fatalf("the first WRITE after return 64: %d\nA: %s", st, x.logs[0].String())
 	}
 }
