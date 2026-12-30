@@ -164,6 +164,32 @@ func InstalledManifest(ctx context.Context, b segment.Backend, a record.NormalAu
 	return root.d, m, err == nil, err
 }
 
+// Root is what the gated root pointer names: a checkpoint, and the frame with the policy by which
+// it was installed.
+type Root struct {
+	Checkpoint record.Hash
+	Manifest   record.ClosureCheckpoint
+	Policy     record.NormalRef
+}
+
+// InstalledRoot returns what the gated root pointer names, nil if no pointer was published. It
+// reads the pointer and the manifest only, so it says nothing of the other files.
+func InstalledRoot(ctx context.Context, b segment.Backend, a record.NormalAuthority) (*Root, error) {
+	if len(a.Volumes) != 1 {
+		return nil, fmt.Errorf("receiver: installed root of %d volumes, not one", len(a.Volumes))
+	}
+	r := &Receiver{cfg: Config{Backend: b, Authority: a}, vol: a.Volumes[0]}
+	d, policy, present, err := r.readPointerFile(ctx)
+	if err != nil || !present {
+		return nil, err
+	}
+	m, err := r.readManifest(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	return &Root{Checkpoint: d, Manifest: m, Policy: policy}, nil
+}
+
 // InstalledFiles is the checkpoint that the gated root pointer names, to be served
 // from its files, or nil if no pointer was published. Unlike InstalledManifest it
 // reads only the pointer and the manifest: StageFiles checks an artifact when it

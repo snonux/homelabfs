@@ -186,7 +186,7 @@ func TestReview2NoAnswerWithAWrongByte(t *testing.T) {
 			raw := files[f.name]
 			for _, at := range []int{0, 9 + n%7, len(raw) / 3, len(raw) - 1} {
 				write(f.name, at, raw[at]^0x20)
-				_, _, err := v.svc[i].certified(t.Context(), v.svc[i].current(), cut)
+				_, _, err := v.svc[i].certified(t.Context(), v.svc[i].current(), cut, nil)
 				write(f.name, at, raw[at])
 				if err == nil {
 					t.Errorf("node %d: byte %d of frame %d (kind %d) of %s", i, at, f.ref.Sequence, f.ref.Kind, f.name)

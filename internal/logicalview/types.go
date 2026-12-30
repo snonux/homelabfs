@@ -214,7 +214,7 @@ type Store struct {
 	shown             atomic.Pointer[record.SelectedRef] // frontiers.Visible, for Shown
 	used              atomic.Int64                       // visible.bytes and 1, for UsedBytes; 0 is unknown
 	closed            bool
-	replayed          bool // by ReplayGenesis: takes no write
+	replayed          bool // by ReplayGenesis, or ToLookAt: takes no write
 }
 
 // Observation pins one atomic visible closure cut. All planning, metadata,

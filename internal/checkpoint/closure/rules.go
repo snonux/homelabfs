@@ -60,7 +60,15 @@ func checkSources(m record.ClosureCheckpoint, in Inputs) (sourceIndex, error) {
 // covered. A selection's predecessor always has the same authority and
 // sequencer (validPredecessor), so every slot of a chain ending at K is
 // written by K's sequencer; VerifyFrames binds this to the selection bytes.
-func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *predecessor) error {
+//
+// With followed and without the named predecessor the mapping begins where it begins.
+func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *predecessor, followed bool) error {
+	if followed && pred == nil && m.Predecessor != nil {
+		if len(m.Slots) == 0 {
+			return nil // K is the predecessor's
+		}
+		return checkMapping(m, cuts, m.Slots[0].Serial)
+	}
 	start, err := firstSerial(m, pred)
 	if err != nil {
 		return err
@@ -71,6 +79,11 @@ func checkSlots(m record.ClosureCheckpoint, cuts sourceIndex, pred *predecessor)
 		}
 		return nil
 	}
+	return checkMapping(m, cuts, start)
+}
+
+// checkMapping wants the slots from start through K.
+func checkMapping(m record.ClosureCheckpoint, cuts sourceIndex, start uint64) error {
 	for i, s := range m.Slots {
 		if s.Serial != start+uint64(i) {
 			return refuse(RuleSlots, "slot serial %d, want %d", s.Serial, start+uint64(i))

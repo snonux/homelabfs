@@ -56,9 +56,13 @@ func refuse(rule Rule, format string, args ...any) error {
 // Start is the start inside the same authority that a mixed manifest goes on from
 // (behind.go). It is the predecessor then, and Predecessor is absent.
 type Inputs struct {
-	Authority    record.NormalAuthority
-	Required     []record.OriginStream
-	Predecessor  *record.ClosureCheckpoint
+	Authority   record.NormalAuthority
+	Required    []record.OriginStream
+	Predecessor *record.ClosureCheckpoint
+	// Followed says that this manifest, by its digest, was verified beside its predecessor before
+	// (as each one is before its install). A named predecessor may be absent then, and that the
+	// first slot follows its cut is not looked at again.
+	Followed     bool
 	Promise      *record.NormalRef
 	Transactions *TxnGraph
 	Start        *record.MixedClosureCheckpoint
@@ -102,7 +106,7 @@ func Verify(m record.ClosureCheckpoint, in Inputs) error {
 		return err
 	}
 	for _, check := range []func(record.ClosureCheckpoint, sourceIndex) error{
-		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkSlots(m, s, pred) },
+		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkSlots(m, s, pred, in.Followed) },
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkPromise(m, s, in.Promise) },
 		checkIssued, checkResults, checkGraph, checkArchive, checkPins, checkPolicies,
 		func(m record.ClosureCheckpoint, s sourceIndex) error { return checkTransactions(m, s, in.Transactions) },

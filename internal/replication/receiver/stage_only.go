@@ -3,6 +3,7 @@ package receiver
 import (
 	"context"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -18,7 +19,9 @@ func (r *Receiver) Volume() record.UUID { return r.vol.Volume }
 // (an earlier AdvanceResync installed it) it changes nothing and returns
 // PhaseReplaying.
 func (r *Receiver) StageResync(ctx context.Context, rs Resync) (Phase, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return r.failedPhase(err)
+	}
 	defer r.resyncMu.Unlock()
 	p, err := r.plan(ctx, rs, true)
 	if err != nil {

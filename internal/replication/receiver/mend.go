@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -184,7 +185,9 @@ func (r *Receiver) InstalledBroken() (record.Hash, bool) {
 // (FinishResync can, if a copy names the stage), the manifest or a chunk; a later checkpoint
 // replaces those. room is Resync.Room.
 func (r *Receiver) MendInstalled(ctx context.Context, room func(context.Context, uint64) error) (bool, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return false, err
+	}
 	defer r.resyncMu.Unlock()
 	if r.broken == nil {
 		return false, nil

@@ -73,7 +73,6 @@ With an error it prints nothing and nothing was ordered, unless the text says `o
 **The key.** `all_origin_replica_resync` (bool) needs `all_origin_retirement` and `all_origin_admin`.
 Set it on every node or on none: a node without it does not follow an order. It excludes:
 
-- `all_origin_replica_inspect`, which reads every journal from its first frame;
 - `all_origin_readiness`, and with it a restart pass, `all_origin_transition` and `all_origin_takeover`:
   they judge the frames on a replica's disk, and nobody has shown that they judge one right that gave frames up;
 - `all_origin_emergency` and `all_origin_accept_loss`, for the same reason;
