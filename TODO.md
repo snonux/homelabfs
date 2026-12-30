@@ -226,8 +226,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/pr3.md) · needs `o15`
 
-- State: Not started.
-- Next: With `o15`.
+- State: Each row compared with its tests on 2026-12-29, what was missing for the wired daemon added ([map](docs/Security.md#sec-coverage-map-em22)). `all_origin_replication_interface` ties replication to the [WireGuard interface](docs/Security.md#the-interface-of-the-replication), off by default.
+- Next: What is open waits for others: a removal without a restart for `nr3`, SEC05 in a daemon for `lr3`, `mr3` and `e65`, the real hosts for a lab step.
 
 ### rw3: Emergency mode: record formats
 

@@ -32,7 +32,7 @@ import (
 
 type options struct {
 	root, part, name, build, run, out, homelabfs, want, incarnationA, incarnationB, lifetime string
-	from, to                                                                                 string
+	from, to, iface                                                                          string
 	a, b, peer, number                                                                       int
 	frames                                                                                   uint64
 	within                                                                                   time.Duration
@@ -53,7 +53,10 @@ func answered(err error) error {
 }
 
 var guestCommands = map[string]command{
-	"prepare":     func(_ context.Context, g nativesuite.Guest, o options) error { return g.Prepare(o.part) },
+	"prepare": func(_ context.Context, g nativesuite.Guest, o options) error {
+		g.Interface = o.iface
+		return g.Prepare(o.part)
+	},
 	"seed":        seed,
 	"start":       start,
 	"incarnation": incarnation,
@@ -149,6 +152,7 @@ func parse(name string, args []string) (options, error) {
 	f.StringVar(&o.incarnationB, "incarnation-b", "", "of the daemon that is B")
 	f.StringVar(&o.from, "from", "", "source address of a knock")
 	f.StringVar(&o.to, "to", "", "address that a knock asks")
+	f.StringVar(&o.iface, "interface", "", "prepare: that the daemon's replication keeps to")
 	f.IntVar(&o.a, "a", 0, "the node that is A")
 	f.IntVar(&o.b, "b", 1, "the node that is B")
 	f.IntVar(&o.peer, "peer", -1, "the other node, or the one that a knock claims to be")

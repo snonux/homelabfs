@@ -59,7 +59,7 @@ func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 		latched = func() { s.node.Client().ReturnWithin(s.returnLimit() + 2*s.opts.timeout) }
 	}
 	e, err := transport.New(transport.Config{
-		Identity: id, Registry: s.registry, Local: local, Network: transport.TCP{}, Normal: true,
+		Identity: id, Registry: s.registry, Local: local, Network: s.network, Normal: true,
 		Authorizer: normalnode.RestartSessions{Node: s.node, Latched: latched}, Timeout: s.returnSilence(), MaxConnections: 8,
 		Limits: transport.Limits{Message: 1 << 20, Queue: 4, Bytes: 2 << 20, Operations: 4},
 	})

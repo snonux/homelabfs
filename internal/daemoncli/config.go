@@ -162,6 +162,10 @@ type Config struct {
 	// takes it, and a removed name leave no trace (tg5; docs/spec/Configuration.md); needs
 	// AllOriginRetirement. It is fixed when the volume begins. Absent, both stay.
 	AllOriginNamelessEnd bool `json:"all_origin_nameless_end,omitempty"`
+	// AllOriginReplicationInterface names the interface that the replication has to go by, that of
+	// WireGuard: no connection by another way, and an open one ends when its way changes (pr3,
+	// internal/transport/pinned.go; docs/Security.md). Absent, the host's routes and filter decide.
+	AllOriginReplicationInterface string `json:"all_origin_replication_interface,omitempty"`
 	// AllOriginSecurityLog says in the log which connections, handshakes and messages of others
 	// this node refused, in bounded lines (o15, securitylog.go; docs/Security.md). It decides
 	// nothing. AllOriginTakeover brings the same log. Absent, both, a refusal is silent.
@@ -504,7 +508,7 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_admin_recovery_dir", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_snapshot_checkpoints", "all_origin_retention", "all_origin_client_io", "all_origin_nfs_lab", "all_origin_nfs_lab_mount", "all_origin_nfs_lab_restart", "all_origin_nfs_lab_large", "all_origin_nfs_lab_listen", "all_origin_nfs_lab_client", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_replica_inspect", "all_origin_security_log", "all_origin_takeover", "all_origin_takeover_etcd_cert", "all_origin_takeover_etcd_key", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_admin_recovery_dir", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_snapshot_checkpoints", "all_origin_retention", "all_origin_client_io", "all_origin_nfs_lab", "all_origin_nfs_lab_mount", "all_origin_nfs_lab_restart", "all_origin_nfs_lab_large", "all_origin_nfs_lab_listen", "all_origin_nfs_lab_client", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_replica_inspect", "all_origin_replication_interface", "all_origin_security_log", "all_origin_takeover", "all_origin_takeover_etcd_cert", "all_origin_takeover_etcd_key", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_views", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
 			"metrics", "trim", "remove_old_workspaces"}, nil
 	case *csiFile:

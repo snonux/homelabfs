@@ -156,12 +156,10 @@ func (c *Conn) checkStep(f Frame, d Direction) error {
 	return nil
 }
 
-// tellsOfTakeover emits the event for a message that ends a takeover session here, before whoever serves it can
-// see it (C82). A normal session has none, as before.
-func (e *Endpoint) tellsOfTakeover(c *Conn, k Kind) {
-	if c.place == placeTakeover {
-		e.cfg.SecurityEvents.Emit(e.securityEvent(secevent.TransportStreamDenied, c, k, Incoming))
-	}
+// tellsOfMessage emits the event for a message that ends a session here before whoever serves it can see it: of a
+// takeover (C82) and of a normal session (SEC02, SEC07).
+func (e *Endpoint) tellsOfMessage(c *Conn, k Kind) {
+	e.cfg.SecurityEvents.Emit(e.securityEvent(secevent.TransportStreamDenied, c, k, Incoming))
 }
 
 // TakeoverSession is an open takeover session. It is no Conn, so that nothing which opens
