@@ -54,13 +54,15 @@ func TestReviewP10AnIdentityCarriesTheSetting(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		var ids [3]string
 		for i := range ids {
-			ids[i] = write("same"+strconv.FormatBool(on), i, firstNode{namelessEnd: on, takeover: true})
+			ids[i] = write("same"+strconv.FormatBool(on), i, firstNode{namelessEnd: on, takeover: true, gate: on, formation: uuidN(101).String()})
 		}
 		got, err := identifiedAuthority(ids, true)
 		if err != nil || got.ManifestSHA256 != record.SettingsManifest(on) {
 			t.Fatal(on, got.ManifestSHA256, err)
 		}
-		for what, x := range map[string]firstNode{"all_origin_nameless_end": {namelessEnd: !on, takeover: true}, "all_origin_takeover": {namelessEnd: on}} {
+		for what, x := range map[string]firstNode{"all_origin_nameless_end": {namelessEnd: !on, takeover: true, gate: on}, "all_origin_takeover": {namelessEnd: on, gate: on},
+			"all_origin_etcd_gate": {namelessEnd: on, takeover: true, gate: !on}} {
+			x.formation = uuidN(101).String()
 			other := ids
 			other[1] = write(what+strconv.FormatBool(on), 1, x)
 			if _, err := identifiedAuthority(other, true); err == nil || !strings.Contains(err.Error(), what+" on every node or on none") {

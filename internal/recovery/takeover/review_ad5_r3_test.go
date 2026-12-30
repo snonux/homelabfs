@@ -13,9 +13,9 @@ import (
 )
 
 // D1 was told of a launch and a line stood against the attempt in the same look, so its log of the asks only began: that log
-// takes no reservation, and etcd has none. All the same the stand says that the volume serves nothing until a later attempt
-// finishes, also after a restart, though every gate is open.
-func TestReviewR3ShowsAnAttemptThatOnlyBeganIsCalledReserved(t *testing.T) {
+// takes no reservation, and etcd has none. So the stand does not say that the volume serves nothing until a later attempt
+// finishes, also not after a restart: every gate is open.
+func TestReviewR3AnAttemptThatOnlyBeganIsNotCalledReserved(t *testing.T) {
 	w, _ := fenced(t)
 	s, later, looks := w.atC(), launch(nodeA, 77), 0
 	x := w.nodes[id(nodeB)]
@@ -40,8 +40,8 @@ func TestReviewR3ShowsAnAttemptThatOnlyBeganIsCalledReserved(t *testing.T) {
 	}
 	check := func(when string, at Stand, err error) {
 		t.Helper()
-		if err != nil || !at.Over || !at.Reserved || !strings.Contains(at.Needs(), NeedsReserved) {
-			t.Fatalf("%s: cured? %v; %s; %v", when, at, at.Needs(), err)
+		if err != nil || !at.Over || at.Reserved || strings.Contains(at.Needs(), NeedsReserved) {
+			t.Fatalf("%s: %v; %s; %v", when, at, at.Needs(), err)
 		}
 	}
 	at, _, err := s.Last(t.Context(), id(volume))

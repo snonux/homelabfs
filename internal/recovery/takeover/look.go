@@ -206,7 +206,7 @@ func (l *lines) node(cmd Command, f Facts) {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
 	}
 	if !f.Gate {
-		l.add(BlockNoGate, "all_origin_etcd_gate on every node, from their next planned start on. "+RestartCost, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
+		l.add(BlockNoGate, NeedsGate, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
 	}
 	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
 	if !f.Room && !hangs {

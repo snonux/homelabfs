@@ -261,13 +261,14 @@ The daemons of an [ordered first launch](Replication-protocol-W1-config.md#order
 
 Instead of the keys for a client path the flag requires readiness, promises, the etcd keys, no trim, and what a
 daemon requires of its keys to start in this way. It also requires the record that this one launch is an ordered one, and that
-its status names a formation that has not ended: a daemon without the directory never serves, and the file then costs the
-cluster ID. All else is refused as without the flag: a populated volume, an
+its status names a formation that still waits, the same one on every node: a daemon without the directory, with one of another
+name or whose formation ended never serves, and the file then costs the cluster ID. All else is refused as without the flag: a populated volume, an
 installed authority, a journal that is more than a fresh birth record, or the birth of another node or launch, a second launch, a daemon that does
 not run, a registry with other nodes or volumes.
 
 An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Format 2 also
-says `all_origin_nameless_end` and `all_origin_takeover`. All three nodes need the same of both, and the authority says the first
+says `all_origin_nameless_end`, `all_origin_takeover`, `all_origin_etcd_gate` and the ID of the formation. All three nodes need the
+same of each, and the authority says the first
 ([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file of format 2 without them, of a build that was
 never released, says nothing of the setting and is refused: write it again. Format 1 needs no such field, as its writer refuses
 each node that could have the key.
@@ -278,7 +279,9 @@ With `all_origin_takeover` a daemon takes `--ordered-formation-dir` alone. `--or
 [return of C](Replication-protocol-W1-config.md#restart-driver-355), which replaces a launch beside the steps of a takeover. So such
 a cluster forms once, and a node that starts again is no member any more. Client I/O, checkpoints and retention may be on. Each step
 of the formation also looks for an attempt that has reserved the volume and for a promise of this node. With either no node
-goes on, and it says why. With `all_origin_etcd_gate` turn on etcd's access control
+goes on, and it says why. **`all_origin_etcd_gate` has to be there from the first start,** on every node: without it no takeover
+begins (`NO_ETCD_GATE`), and no later start brings it. `authority-first` refuses three nodes that differ in it. If none has it the
+file is built, and the output says so (`warning`), while only the launches are lost. With the key turn on etcd's access control
 before clients write: the gate stays closed without it.
 
 ### The first authority in etcd

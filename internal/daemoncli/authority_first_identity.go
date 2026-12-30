@@ -92,12 +92,12 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 	if err != nil {
 		return zero, err
 	}
-	launch, err := firstLaunch(ctx, c, m, ordered)
+	launch, formation, err := firstLaunch(ctx, c, m, ordered)
 	if err != nil {
 		return zero, fmt.Errorf("authority-first-identity node %s: %w", c.NodeID, err)
 	}
 	t := firstTermsOf(c)
-	return firstNode{namelessEnd: t.namelessEnd, takeover: t.takeover, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
+	return firstNode{namelessEnd: t.namelessEnd, takeover: t.takeover, gate: t.gate, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
 		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}}, nil
 }
 
@@ -165,9 +165,12 @@ func (x firstNode) agree(first firstNode) error {
 	if x.Cluster != first.Cluster || x.Revision != first.Revision || x.Registry != first.Registry {
 		return errFirstRegistry
 	}
-	return x.terms().agree(first.terms())
+	if err := x.terms().agree(first.terms()); err != nil {
+		return err
+	}
+	return oneFormation(x.formation, first.formation)
 }
 
 func (x firstNode) terms() firstTerms {
-	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, namelessEnd: x.namelessEnd, takeover: x.takeover}
+	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, namelessEnd: x.namelessEnd, takeover: x.takeover, gate: x.gate}
 }

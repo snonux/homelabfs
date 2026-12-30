@@ -35,6 +35,9 @@ type firstFormation struct {
 	said      atomic.Pointer[string] // for the status, empty once committed
 }
 
+// formationEnded begins what the status says of a launch that never forms.
+const formationEnded = "it ended, and this launch never forms: "
+
 // waits is what the status says from now on.
 func (f *firstFormation) waits(what string) { f.said.Store(&what) }
 
@@ -152,7 +155,7 @@ func (f *firstFormation) step(ctx context.Context, s *replicationServe) {
 	if err != nil {
 		s.report("formation", record.UUID{}, err)
 		f.finished = true
-		f.waits("it ended, and this launch never forms: " + cutError(err))
+		f.waits(formationEnded + cutError(err))
 		return
 	}
 	f.finished = done

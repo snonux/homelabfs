@@ -18,10 +18,9 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 )
 
-// B's directory has the name of another formation. The status of each daemon says its own, and the builder reads that very
-// status, but it compares nothing: identities, file, etcd and installs all pass, and only then no node takes the records of
-// the others. The cluster ID and the three launches are spent.
-func TestReviewR3ShowsTwoFormationsGetOneFile(t *testing.T) {
+// B's directory has the name of another formation. The status of each daemon says its own, and the builder compares them, on one
+// host and over identity files: three that differ never form, and would spend the cluster ID and three launches.
+func TestReviewR3TwoFormationsGetNoFile(t *testing.T) {
 	x := newTakeoverFirst(t, func(m int, _ *Config, o *serveOptions) {
 		if m == 1 {
 			o.formationDir = filepath.Join(filepath.Dir(o.formationDir), uuidN(102).String())
@@ -33,29 +32,49 @@ func TestReviewR3ShowsTwoFormationsGetOneFile(t *testing.T) {
 	if a, b := x.says(0), x.says(1); a.ID == b.ID {
 		t.Fatal("the test tests nothing")
 	}
-	x.build()
-	x.registers()
-	installFirst(t, x.serveCluster, x.dst)
-	carryOrderedRecords(t, x.serveCluster, "attestation")
-	x.saysAll("this launch never forms: changed or foreign formation record", 0, 1, 2)
-	if nodes := x.serving(); len(nodes) != 0 {
-		t.Fatalf("daemons %v tell SERVING", nodes)
+	const why = "the daemons wait for different formations"
+	x.refused(ordered(x.fromConfigs()), why)
+	for m, c := range x.configs {
+		x.must(ordered(identify(configName(c), x.files[m])))
+	}
+	x.refused(ordered(fromIdentities(x.files, x.dst)), why)
+}
+
+// A daemon whose formation is over, one way or the other, waits for no authority: no file is built for it.
+func TestReviewR3AFormationThatEndedGetsNoFile(t *testing.T) {
+	x := newTakeoverFirst(t, func(int, *Config, *serveOptions) {})
+	for _, said := range []string{formationEnded + "a record was changed", ""} {
+		x.serves[1].formation.waits(said)
+		x.refused(ordered(x.fromConfigs()), "waits for no authority any more")
+		x.refused(ordered(identify(configName(x.configs[1]), x.files[1])), "waits for no authority any more")
 	}
 }
 
-// C alone has no all_origin_etcd_gate. The builder takes the three, they form and serve. No takeover can ever begin
-// (NO_ETCD_GATE), and the way that the refusal names, the key from the next start on, is none: a node that starts again is no
-// member of such a cluster any more.
-func TestReviewR3ShowsAClusterThatNoTakeoverTakesIsFormed(t *testing.T) {
+// C alone has no all_origin_etcd_gate. No takeover could ever begin in a cluster of the three (NO_ETCD_GATE), and no later start
+// brings the key, as a node that starts again is no member any more. So no file is built. If none of them has the key it is, as
+// that is what they were given, and the output says what it costs.
+func TestReviewR3AClusterThatNoTakeoverTakesIsNotFormed(t *testing.T) {
 	x := newTakeoverFirst(t, func(m int, c *Config, _ *serveOptions) { c.AllOriginEtcdGate = m != 2 })
-	x.build()
-	x.registers()
-	installFirst(t, x.serveCluster, x.dst)
-	carryOrderedRecords(t, x.serveCluster, "attestation")
-	carryOrderedRecords(t, x.serveCluster, "receipt")
-	x.await("the ordered formation", func() bool { return x.allReady() && len(x.serving()) == 3 })
-	if x.serves[2].etcdGate != nil {
-		t.Fatal("C has the gate")
+	const why = "all_origin_etcd_gate on every node or on none"
+	x.refused(ordered(x.fromConfigs()), why)
+	for m, c := range x.configs {
+		x.must(ordered(identify(configName(c), x.files[m])))
+	}
+	x.refused(ordered(fromIdentities(x.files, x.dst)), why)
+}
+
+func TestTakeoverFirstSaysWhatNoGateCosts(t *testing.T) {
+	for _, gate := range []bool{false, true} {
+		x := newTakeoverFirst(t, func(_ int, c *Config, _ *serveOptions) { c.AllOriginEtcdGate = gate })
+		for m, c := range x.configs {
+			x.must(ordered(identify(configName(c), x.files[m])))
+		}
+		for _, args := range [][]string{ordered(x.fromConfigs()), ordered(fromIdentities(x.files, x.dst+".2"))} {
+			said, _ := x.must(args)["warning"].(string)
+			if strings.Contains(said, "no takeover can ever begin") == gate {
+				t.Errorf("gate %v: %q", gate, said)
+			}
+		}
 	}
 }
 
@@ -121,7 +140,7 @@ func TestReviewR3ThreePeopleAcceptAtOnce(t *testing.T) {
 	if took := time.Since(since); took > 40*time.Second {
 		t.Fatalf("the commands waited for each other: %v", took)
 	}
-	for m := range l.serves { // two that meet refuse each other (NODE_DID_NOT_SAY), so one after the other now
+	for m := range l.serves { // two that meet refuse each other (WAITING(other-look)), so one after the other now
 		l.await("daemon "+itoa(m)+" to accept", func() bool { return strings.Contains(accept(m), etcdgate.NotWaiting) })
 	}
 	l.all(etcdgate.Open)

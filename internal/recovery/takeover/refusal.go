@@ -114,6 +114,10 @@ var (
 // RestartCost is said wherever somebody could think of a restart, or could need one.
 const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
 
+// NeedsGate is for a node without the etcd gate. The key takes effect at a start, and there is no second one in a cluster of
+// daemons that can be taken over.
+const NeedsGate = "nothing in this cluster: a daemon with all_origin_takeover that is started again, to get all_origin_etcd_gate, is no member of it any more. The next cluster needs the key on every node from its first start on. " + RestartCost
+
 // NeedsNoPair is for an attempt log of a build that did not write the pair.
 const NeedsNoPair = "a person: a launch that this attempt began with can be unknown. It passes only if the log of the asks of this node has the attempt, or, with no command at work, once the directory that is named, and no other, was moved out of the control root and kept. Then nobody here knows that launch any more, so look first for what the operators noted of that attempt. " + RestartCost
 
@@ -350,10 +354,11 @@ func (s Stand) complete(asked []participant.AskedAttempt, counts func(participan
 	return s
 }
 
-// mayBeReserved is false only for an attempt that lost before it had the volume. The log has no word of a transaction whose answer
-// did not come, so every other end counts.
+// mayBeReserved is false only for an attempt that lost before it had the volume, or whose D1 found nothing: its log takes no
+// reservation, as D2 comes after the find is synced. The log has no word of a transaction whose answer did not come, so every
+// other end counts.
 func mayBeReserved(a participant.AskedAttempt) bool {
-	return a.Reserved != nil || len(a.Stops) > 0 || a.End == nil || a.End.Action != participant.AskSuperseded
+	return a.Finds() && (a.Reserved != nil || len(a.Stops) > 0 || a.End == nil || a.End.Action != participant.AskSuperseded)
 }
 
 // under is every attempt that was to end the authority.

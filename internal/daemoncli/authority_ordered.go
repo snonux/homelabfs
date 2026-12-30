@@ -11,10 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -48,22 +50,56 @@ func checkFirstMode(c Config, ordered bool) error {
 }
 
 // checkFirstOrder refuses a daemon that started without the flag of an ordered formation, and one that waits for none. It
-// would never serve, and once the file is in etcd the cluster ID takes no other.
-func checkFirstOrder(ctx context.Context, c Config, m cluster.Config, l record.Launch, says *admin.OrderedFormation, ordered bool) error {
+// would never serve, and once the file is in etcd the cluster ID takes no other. It gives the ID of the formation.
+func checkFirstOrder(ctx context.Context, c Config, m cluster.Config, l record.Launch, says *admin.OrderedFormation, ordered bool) (string, error) {
 	if !ordered {
-		return nil
+		return "", nil
 	}
 	flag := "--ordered-restart-port"
 	if c.AllOriginTakeover {
 		flag = formationFlag
 	}
 	if err := cluster.OnlyOrdered(ctx, c.ControlDir, cluster.Identity{Cluster: m.Cluster, Node: l.Node, Incarnation: l.Incarnation}); err != nil {
-		return fmt.Errorf("the daemon was not started with %s: %w", flag, err)
+		return "", fmt.Errorf("the daemon was not started with %s: %w", flag, err)
 	}
-	if says == nil {
-		return errors.New("the status of the daemon has no formation that waits: it was not started with " + formationFlag)
+	switch {
+	case says == nil:
+		return "", errors.New("the status of the daemon has no formation that waits: it was not started with " + formationFlag)
+	case says.Formed || strings.HasPrefix(says.Waits, formationEnded):
+		return "", fmt.Errorf("the formation %s of the daemon waits for no authority any more: formed %t, %s", says.ID, says.Formed, says.Waits)
+	}
+	return says.ID, nil
+}
+
+// oneFormation: each node takes only records of the formation that its directory names, so three that differ never form.
+func oneFormation(id, first string) error {
+	if id != first {
+		return fmt.Errorf("the daemons wait for different formations, %s and %s: the directory of %s has the same UUID as its name on every node", first, id, formationFlag)
 	}
 	return nil
+}
+
+// gateNote is of three nodes that a takeover will never take. They agree by now, so the first one speaks for all.
+func gateNote(ctx context.Context, o firstArgs) (string, error) {
+	var t firstTerms
+	if o.identities {
+		x, err := readFirstIdentity(o.nodes[0], o.ordered)
+		if err != nil {
+			return "", err
+		}
+		t = x.terms()
+	} else {
+		c, err := loadStatusConfig(ctx, o.nodes[0])
+		if err != nil {
+			return "", err
+		}
+		t = firstTermsOf(c)
+	}
+	if !t.takeover || t.gate {
+		return "", nil
+	}
+	return "no takeover can ever begin in this cluster: the three daemons have all_origin_takeover without all_origin_etcd_gate, and one that is started again to get the key is no member any more. " +
+		"Until authority-register has run, nothing is spent but the three launches: begin again with the key on all three", nil
 }
 
 const formationFlag = "--ordered-formation-dir"
@@ -108,12 +144,13 @@ func firstFormat(ordered bool) uint64 {
 	return 1
 }
 
-// firstNode is what a file of either format says. Format 1 has no place for the two settings, and both are off in it: its
+// firstNode is what a file of either format says. Format 1 has no place for the three settings, and all are off in it: its
 // writer refuses readiness and checkpoints (checkFirstKeys), without which no config has them. So it means "off", and is no
 // "not known".
 type firstNode struct {
 	firstIdentity
-	namelessEnd, takeover bool
+	namelessEnd, takeover, gate bool
+	formation                   string // empty in format 1, which is for no ordered formation
 }
 
 // orderedIdentity is format 2. A file without one of its fields is refused, not read as "off".
@@ -129,6 +166,8 @@ type orderedIdentity struct {
 	Large       bool   `json:"all_origin_nfs_lab_large"`
 	NamelessEnd bool   `json:"all_origin_nameless_end"`
 	Takeover    bool   `json:"all_origin_takeover"`
+	Gate        bool   `json:"all_origin_etcd_gate"`
+	Formation   string `json:"formation_id"`
 	Node        string `json:"node_id"`
 	Incarnation string `json:"incarnation_id"`
 }
@@ -139,7 +178,7 @@ func (x firstNode) file() any {
 		return x.firstIdentity
 	}
 	return orderedIdentity{Version: x.Version, Cluster: x.Cluster, Revision: x.Revision, Registry: x.Registry, Volume: x.Volume, Promise: x.Promise, Port: x.Port,
-		NFSLab: x.NFSLab, Large: x.Large, NamelessEnd: x.namelessEnd, Takeover: x.takeover, Node: x.Node, Incarnation: x.Incarnation}
+		NFSLab: x.NFSLab, Large: x.Large, NamelessEnd: x.namelessEnd, Takeover: x.takeover, Gate: x.gate, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
 }
 
 func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
@@ -159,9 +198,12 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	}
 	var file orderedIdentity
 	if err := cluster.DecodeStrict(raw, &file); err != nil {
-		return x, fmt.Errorf("format 2, with all_origin_nameless_end and all_origin_takeover: %w", err)
+		return x, fmt.Errorf("format 2, with all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate and formation_id: %w", err)
 	}
-	x.namelessEnd, x.takeover = file.NamelessEnd, file.Takeover
+	if _, err := fsapi.ParseUUID(file.Formation); err != nil {
+		return x, fmt.Errorf("formation_id: %w", err)
+	}
+	x.namelessEnd, x.takeover, x.gate, x.formation = file.NamelessEnd, file.Takeover, file.Gate, file.Formation
 	err = json.Unmarshal(raw, &x.firstIdentity) // the fields that both formats have
 	return x, err
 }
