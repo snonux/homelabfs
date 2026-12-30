@@ -335,6 +335,63 @@ func TestAVMThatDoesNotFollow(t *testing.T) {
 	}
 }
 
+// byBoot asks the broker for the end of a launch and takes a restart of the host for one too.
+func (r *rig) byBoot(t codec.Target) (codec.RecordedStop, error) {
+	r.t.Helper()
+	r.stops++
+	raw, err := r.Client().RecordedStop(r.t.Context(), codec.StopQuestion{Run: id(20), Attempt: id(21), Promise: record.Hash{8}, Target: t, Nonce: record.Hash{6, r.stops}, HostBoot: true})
+	if err != nil {
+		return codec.RecordedStop{}, err
+	}
+	allow, err := codec.DecodeAllowlist(r.Allowlist())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return codec.OpenRecordedStop(raw, ed25519.PublicKey(allow.AttestationKey[:]))
+}
+
+// The host loses its power under three VMs. No stop of them can be proven any more, but the restart of the host proves their end. What was
+// started behind it runs. A second cut proves the end of that too.
+func TestPowerCutOfTheHost(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	first := []codec.Target{r.target(0), r.target(1), r.target(2)}
+	for _, a := range first {
+		if s, err := r.byBoot(a); !errors.Is(err, exclusion.ErrNotStopped) {
+			t.Fatal("a VM that runs is over:", s, err)
+		}
+	}
+	if err := r.PowerCut(); err != nil {
+		t.Fatal(err)
+	}
+	for m, g := range r.guests {
+		if pids, err := g.processes(); err != nil || len(pids) != 0 || r.pressed(m) != 0 {
+			t.Fatal(g.name, pids, err, r.pressed(m))
+		}
+	}
+	if res, err := r.submit(r.request(first[0], true)); err == nil && !res.Unknown {
+		t.Error("a stop that nobody saw is proven:", res)
+	}
+	next := r.start(1) // without a grant, as nothing was fenced
+	for _, a := range first[1:] {
+		if err := r.recorded(a); !errors.Is(err, exclusion.ErrNotStopped) {
+			t.Error("without the word of the host's boot:", err)
+		}
+		if s, err := r.byBoot(a); err != nil || s.Succession == (codec.Succession{}) {
+			t.Error(s, err)
+		}
+	}
+	if s, err := r.byBoot(next); !errors.Is(err, exclusion.ErrNotStopped) {
+		t.Error("a VM that runs behind the cut is over:", s, err)
+	}
+	if err := r.PowerCut(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.byBoot(next); err != nil {
+		t.Error("behind the second cut:", err)
+	}
+}
+
 // Somebody starts the disk of the stopped VM again, round the guard.
 func TestNoProofBesideAnotherProcess(t *testing.T) {
 	t.Parallel()
