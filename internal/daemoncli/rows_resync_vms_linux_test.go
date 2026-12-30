@@ -18,6 +18,7 @@ import (
 const (
 	rowBase = 192 << 10        // bytes of the file "base". The volume has room for 512 KiB, and what a rename replaced keeps its room
 	rowPipe = "400Kbit/s"      // to the replica, so that the fetch takes long enough to be cut
+	rowPart = 32 << 10         // bytes that reach the replica between two cuts, so that the fetch went on
 	rowCuts = 6                // of the fetch
 	rowSlot = 10 * time.Minute // until B has a slot
 )
@@ -83,8 +84,10 @@ func (v *labVMs) stage() string {
 	return string(v.on(1, nil, "find "+v.dir+" -path '*/replica-gated-v3/*' -type f | xargs ls -l | awk 'NF > 5 {sub(\".*/\", \"\", $NF); print $5, $NF}'"))
 }
 
-// B falls behind what A keeps, and is ordered to fetch A's checkpoint over a slow link, which is cut again and again on the way. It never
-// has a view before all is there. Clients write through both mounts while B is cut off and while it fetches, and in the end B has the same files as A.
+// B falls behind and is ordered to fetch A's checkpoint over a slow link, which is cut again and again on the way. It never has a view
+// before all is there. Nothing trims a journal here, so C, whose own journal B lacks too, stays out of B's reach until then: else B gets
+// every frame after all and has no need of the checkpoint. Clients write through both mounts before, between and behind the cuts, and in
+// the end B has the same files as A.
 func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 	v := newLabVMs(t, func(c *Config, listen string) { withLabMount(c, listen); withLabResync(c); withLabLarge(c) })
 	v.startsAll()
@@ -130,33 +133,49 @@ func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("A has slot %d and ordered %+v", at, order)
-	v.on(1, nil, "ipfw -q add 50 pipe 1 ip from 10.77.0.0/24 to me in")
+	// Rules behind that of the cut: C is away, and what comes from A takes its time and is counted.
+	v.on(1, nil, "ipfw -q add 110 deny ip from any to "+v.addresses[2]+" && ipfw -q add 110 deny ip from "+v.addresses[2]+" to any && ipfw -q add 150 pipe 1 ip from "+v.addresses[0]+" to me in")
+	came := func() (bytes int) {
+		t.Helper()
+		if _, err := fmt.Sscan(string(v.on(1, nil, "ipfw show 150 | awk '{print $3}'")), &bytes); err != nil {
+			t.Fatal(err)
+		}
+		return bytes
+	}
+	const installed = " ROOT\n"
 	halves := 0
 	for n := range rowCuts {
+		before := came()
 		heal()
-		for end := time.Now().Add(time.Minute); !strings.Contains(v.stage(), "INTENT") && time.Now().Before(end); time.Sleep(time.Second) {
+		for end := time.Now().Add(2 * time.Minute); time.Now().Before(end) && (came() < before+rowPart || !strings.Contains(v.stage(), "INTENT")); time.Sleep(500 * time.Millisecond) {
 		}
-		time.Sleep(time.Duration(2+2*n) * time.Second)
 		cut()
-		has := v.stage()
-		t.Logf("cut %d, B has of the checkpoint:\n%s", n+1, has)
-		if strings.Contains(has, "STAGED") {
+		has, bytes := v.stage(), came()-before
+		t.Logf("cut %d, after %d bytes. B has of the checkpoint:\n%s", n+1, bytes, has)
+		if got, err := v.inspects(1, at); err == nil {
+			t.Fatalf("B has a view and lacks frames of C: %+v", got)
+		}
+		if strings.Contains(has, "STAGED") || strings.Contains(has, installed) {
 			break
 		}
-		if strings.Contains(has, "INTENT") {
+		if strings.Contains(has, "INTENT") && bytes >= rowPart {
 			halves++
-		}
-		if got, err := v.inspects(1, at); err == nil {
-			t.Fatalf("B has a view of a part of the checkpoint: %+v", got)
 		}
 		saves(1)
 	}
 	if halves < 3 {
-		t.Errorf("only %d cuts met the fetch", halves)
+		t.Errorf("only %d cuts met a fetch that went on", halves)
 	}
-	v.on(1, nil, "ipfw -q delete 50")
+	v.on(1, nil, "ipfw -q delete 150")
 	heal()
 	saves(4)
+	for end := time.Now().Add(rowSlot); !strings.Contains(v.stage(), installed); time.Sleep(2 * time.Second) {
+		if time.Now().After(end) {
+			t.Fatalf("B never installed the checkpoint: %s", v.stage())
+		}
+	}
+	t.Logf("B has installed the checkpoint:\n%s", v.stage())
+	v.on(1, nil, "ipfw -q delete 110")
 	got := v.agrees(1, at, want)
 	if got.Checkpoint.SHA256 != order.Checkpoint {
 		t.Errorf("B's view began at %+v, and A ordered %+v", got.Checkpoint, order)

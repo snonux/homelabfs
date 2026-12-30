@@ -1,30 +1,31 @@
 # Native suite on three nodes (task 205)
 
-> **Summary (not normative; the text below decides).** What: which part of F01, F02,
-> F04, R01-R10, D04 and D05 ([matrix](../Integration-tests.md)) runs on three storage
-> nodes, how, and what each row waits for. When: before running or changing the suite.
-> Sections: the answer first, a hard node loss, the rows, how a row gets shown later,
-> evidence and verdicts, how to run it, windows.
+> **Summary (not normative; the text below decides).** What: which part of F01-F04,
+> R01-R10, D04 and D05 ([matrix](../Integration-tests.md)) runs on three storage
+> nodes, how, and what each row waits for. When: before running or changing the suite, or
+> the rows in VMs. Sections: the answer first, a hard node loss, the rows, how a row gets
+> shown later, evidence and verdicts, how to run it, windows, rows in VMs (since 2026-12-30:
+> clients that write while a node, its links or etcd fail).
 
-Status, 2026-12-27: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). **Nothing has run on the lab**, and f3
+Status, 2026-12-30: window 1 is built and rehearsed with real daemons, on one Linux
+machine and on three FreeBSD VMs (section 6). Since then nine rows have tests with writing
+clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
 
 ## 1. The answer first
 
-**No row can PASS with what is on main.** The suite tests named parts of the rows. Its
-report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`, and each row
-`ROW NOT SHOWN: reason`. What the rows still need:
+**No row can PASS yet: a row passes on the lab alone.** There are two sets of tests:
 
-- **Client I/O that outlives a fault.** Since M1 a client reads and writes through A and C
-  with `all_origin_nfs_lab` (`tools/cloud/three-nodes.sh`), but only on an empty volume, with
-  one A, and no node may start twice. The suite's parts restart daemons, so they run without it.
-- **No takeover** (`ad5`): nothing selects a successor, promotes, or asks for a fence.
-- **No resync** (`hb5`): nothing is trimmed in a daemon by default, so no receiver is ever
-  really behind.
-- **A restart of A or B needs a new authority on all.**
+- **The suite of window 1** (sections 3 to 7) tests named parts of the rows with `cmd/hfs-native`, without
+  a client and without a takeover. Its report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`,
+  and each row `ROW NOT SHOWN: reason`. That stays so: its judge knows nothing of the other set.
+- **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
+  and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-The streams need frames. `seed` writes synthetic ones as an earlier journal while the
+What no test has yet: a node that returns after a takeover (`ad5`, T14 and T15), so R03, R05, R06, R07, R09 and F05 have
+no more than their part of window 1.
+
+In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
 daemon is stopped, as the loopback tests do. They are valid frames, **not client
 writes**; no part may call them acknowledged data.
 
