@@ -6,6 +6,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 // lifetimeRef is frame seq of node's journal, written by its launch.
@@ -174,6 +175,32 @@ func TestReplicaLifetimesRefuseCut(t *testing.T) {
 	} {
 		if _, err := cutPositions(m, nil); !errors.Is(err, fsapi.Unsupported) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The search for A's seal of a journal's last writer starts at the certificate of the
+// journal's last slot, listed or retired, and not at the cut, which may lie behind it.
+func TestReplicaHandoverStartsAtTheLastSlotOfTheJournal(t *testing.T) {
+	cert := func(seq uint64) record.NormalRef { return lifetimeRef(1, 1, 1, seq, record.NormalSelectionKind) }
+	last := lifetimeRef(3, 1, 1, 5, kindResult)
+	listed := lifetimeCut(last)
+	listed.Slots = []record.SlotMapping{{Serial: 1, Selection: cert(3), Grant: lifetimeRef(1, 1, 1, 1, kindGrant), Fragment: lifetimeRef(3, 1, 1, 3, kindPart)}}
+	retired := func(visit func(logicalview.Claim) error) error {
+		return visit(logicalview.Claim{Stage: logicalview.Stage{Origin: last.Stream, OriginLaunch: last.Creator}, Evidence: &logicalview.Evidence{Selected: record.SelectedRef{Certificate: cert(2)}}})
+	}
+	for name, tc := range map[string]struct {
+		m       record.ClosureCheckpoint
+		retired logicalview.RetiredClaims
+		want    uint64
+	}{"listed": {listed, nil, 3}, "retired": {lifetimeCut(last), retired, 2}, "unknown": {lifetimeCut(last), nil, 9}} {
+		pos, err := cutPositions(tc.m, tc.retired)
+		next := record.Launch{Node: last.Creator.Node, Incarnation: record.UUID{3, 2}}
+		if err != nil || !pos.grant(next, last.Stream) {
+			t.Fatal(name, err)
+		}
+		if h := pos.moved[last.Stream]; h.Since.Sequence != tc.want || h.Old != last.Creator || h.Next != next || h.Last != 5 {
+			t.Errorf("%s: %+v", name, h)
 		}
 	}
 }

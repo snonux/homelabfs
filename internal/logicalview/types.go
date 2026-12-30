@@ -213,12 +213,7 @@ type Store struct {
 	shown             atomic.Pointer[record.SelectedRef] // frontiers.Visible, for Shown
 	closed            bool
 	replayed          bool // by ReplayGenesis: takes no write
-	adopted           atomic.Pointer[record.Adoption]
 }
-
-// Adopt lets the successor of a restarted origin prove its stream for the slot that a
-// names. The Verifier checks the frames themselves.
-func (s *Store) Adopt(a *record.Adoption) { s.adopted.Store(a) }
 
 // Observation pins one atomic visible closure cut. All planning, metadata,
 // authorization and reads use these same images. Close ends the old-generation

@@ -39,6 +39,7 @@ type finishedSlot struct {
 	outcome     uint8
 	resultValue *record.GrantResult // instead of the grant's
 	published   bool
+	trimmed     fsservice.ReplicaHistory      // what a check behind a cut reads, or nil for all
 	ledger      func(*recovery.Ledger)        // changes A's word on what it knows, or nil
 	later       map[uint64]record.NormalGrant // of the slots behind it, as A gave them to old
 }

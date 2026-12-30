@@ -341,7 +341,6 @@ func TestWhoShowsACut(t *testing.T) {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
-			"restart_finish.go closure.finishLeft: view.Adopt",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

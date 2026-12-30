@@ -88,76 +88,172 @@ type succession struct {
 
 // succession proves that A let next follow old, by the only seal of their node
 // in A's stream between the frames from and to, and that the report of stream
-// agrees with it.
-func (v *Verifier) succession(lookup func(record.NormalRef) ([]byte, bool), from, to record.NormalRef, old, next record.Launch, stream record.OriginStream) (l succession, err error) {
-	if l.seal, err = v.onlySeal(from, to, old.Node); err != nil {
+// agrees with it. A second seal means that the successor ended too, or never began.
+func (v *Verifier) succession(lookup func(record.NormalRef) ([]byte, bool), from, to record.NormalRef, old, next record.Launch, stream record.OriginStream) (succession, error) {
+	seals, err := v.sealsBetween(from, to, old.Node)
+	switch {
+	case err != nil:
+		return succession{}, err
+	case len(seals) == 0:
+		return succession{}, errNoSeal
+	case len(seals) != 1:
+		return succession{}, errSecondSeal
+	}
+	l, err := v.sealed(lookup, seals[0])
+	if err != nil {
 		return l, err
 	}
+	if l.s.Old != old || l.s.Successor != next {
+		return l, errOtherLaunches
+	}
+	return l, l.reported(lookup, stream)
+}
+
+var (
+	errNoSeal        = reject(fsapi.Invalid, "frames of another launch without a lifetime seal before what A built on them")
+	errSecondSeal    = reject(fsapi.Invalid, "a second lifetime seal of the node in between")
+	errOtherLaunches = reject(fsapi.Invalid, "the lifetime seal names other launches than these frames")
+)
+
+// sealed reads a seal. It must be A's, of this authority.
+func (v *Verifier) sealed(lookup func(record.NormalRef) ([]byte, bool), ref record.NormalRef) (succession, error) {
+	l := succession{seal: ref}
 	// Apart from the facts of a slot: these frames belong to no operation of a client.
 	aside := &facts{lookup: lookup, loaded: map[record.NormalRef]record.NormalRecord{}}
-	if err := aside.decode(l.seal, &l.s); err != nil {
+	if err := aside.decode(ref, &l.s); err != nil {
 		return l, err
 	}
-	s := l.s
-	if l.seal.Creator != v.authority.Sequencer || s.Authority != v.hash || s.Old != old || s.Successor != next {
-		return l, reject(fsapi.Invalid, "the lifetime seal names other launches than these frames")
-	}
-	at := slices.IndexFunc(s.Reports, func(r record.NormalRef) bool { return r.Stream == stream })
-	if at < 0 {
-		return l, reject(fsapi.Invalid, "the lifetime seal has no report of the origin's stream")
-	}
-	l.report = s.Reports[at]
-	if err := aside.decode(l.report, &l.r); err != nil {
-		return l, err
-	}
-	if r := l.r; r.Old != old || r.Successor != next || r.Attempt != s.Attempt || r.Authority != s.Authority || r.Exclusion != s.Exclusion {
-		return l, reject(fsapi.Invalid, "the lifetime report differs from its seal")
+	if ref.Creator != v.authority.Sequencer || l.s.Authority != v.hash {
+		return l, errOtherLaunches
 	}
 	return l, nil
 }
 
-// Handover is a journal of an origin in which the launch Next goes on with its
-// own writes behind those of Old, which left no slot open.
-type Handover struct {
-	Old, Next record.Launch
-	// Last is the last position of Old in the journal that is known to be used.
-	Last uint64
-	// Since is a frame of A from before Old's end was sealed.
-	Since record.NormalRef
-}
-
-// CheckHandover proves h for the slot of grant, the first one that Next staged
-// in the journal, with the frame first. The seal must lie between Since and
-// the grant, the report between Last and first.
-func (v *Verifier) CheckHandover(h Handover, serial uint64, grant, first record.NormalRef) error {
-	if first.Creator != h.Next || h.Old == h.Next || h.Old.Node != h.Next.Node || !v.restartable(h.Next.Node) {
-		return reject(fsapi.Invalid, "another writer within a journal")
+// reported reads the report of stream that the seal lists. The two must agree.
+func (l *succession) reported(lookup func(record.NormalRef) ([]byte, bool), stream record.OriginStream) error {
+	s := l.s
+	at := slices.IndexFunc(s.Reports, func(r record.NormalRef) bool { return r.Stream == stream })
+	if at < 0 {
+		return reject(fsapi.Invalid, "the lifetime seal has no report of the origin's stream")
 	}
-	l, err := v.succession(v.frames.Frame, h.Since, grant, h.Old, h.Next, first.Stream)
-	if err != nil {
+	l.report = s.Reports[at]
+	aside := &facts{lookup: lookup, loaded: map[record.NormalRef]record.NormalRecord{}}
+	if err := aside.decode(l.report, &l.r); err != nil {
 		return err
 	}
-	if len(l.s.Unresolved) != 0 || l.s.IssuedThrough >= serial {
-		return reject(fsapi.Invalid, "the lifetime seal leaves a slot open before the successor's own")
+	r := l.r
+	if r.Old != s.Old || r.Successor != s.Successor || r.Attempt != s.Attempt || r.Authority != s.Authority || r.Exclusion != s.Exclusion {
+		return reject(fsapi.Invalid, "the lifetime report differs from its seal")
 	}
-	if l.report.Sequence <= h.Last || l.report.Sequence >= first.Sequence {
-		return reject(fsapi.Invalid, "the lifetime report is not between the frames of the two launches")
-	}
-	for _, refs := range [][]record.NormalRef{l.r.Fragments, l.r.Choices, l.r.Results} {
-		if slices.ContainsFunc(refs, func(ref record.NormalRef) bool { return ref.Sequence > h.Last }) {
-			return reject(fsapi.Invalid, "the lifetime report lists a write that was never published")
+	return nil
+}
+
+// whole: if the report says that the journal ends in a frame of a write, it must
+// list that frame. Else it hides one.
+func (l *succession) whole() error {
+	if r := l.r; r.Last != nil {
+		listed := map[uint16][]record.NormalRef{record.NormalFragmentKind: r.Fragments, record.NormalChoiceKind: r.Choices, record.NormalResultKind: r.Results}
+		if refs, write := listed[r.Last.Kind]; write && !slices.Contains(refs, *r.Last) {
+			return reject(fsapi.Invalid, "the lifetime report does not list the write that it ends in")
 		}
 	}
 	return nil
 }
 
-// onlySeal finds the one seal of node between two frames of A's stream, which are
-// the grant and the receipt if the successor finished a slot. A second one means
-// that the successor ended too, or never began.
-func (v *Verifier) onlySeal(from, to record.NormalRef, node record.UUID) (record.NormalRef, error) {
-	var seal *record.NormalRef
+// Handover is a journal of an origin that Old wrote last, and in which A gave the
+// launch Next a slot. Old left no slot open. Launches between the two may have
+// come and gone without a write there.
+type Handover struct {
+	Old, Next record.Launch
+	// Last is the last position in the journal that is known to be used.
+	Last uint64
+	// Since is a frame of A from before Old's end was sealed. If this node does
+	// not hold it any more, the search starts at Later, a frame of A in the cut.
+	Since, Later record.NormalRef
+}
+
+// CheckHandover proves h for the slot of grant, whose first frame in the journal
+// is first. Between Since and the grant A's stream must have the seals that lead
+// from Old to Next, each from the successor of the one before, and the journal
+// their reports, in the same order, between Last and first. No other seal of the
+// node may be there but those that led to Old.
+func (v *Verifier) CheckHandover(h Handover, serial uint64, grant, first record.NormalRef) error {
+	if h.Old == h.Next || h.Old.Node != h.Next.Node || !v.restartable(h.Next.Node) {
+		return reject(fsapi.Invalid, "another writer within a journal")
+	}
+	since := h.Since
+	if _, held := v.frames.Frame(since); !held && h.Later != (record.NormalRef{}) {
+		since = h.Later
+	}
+	refs, err := v.sealsBetween(since, grant, h.Old.Node)
+	if err != nil {
+		return err
+	}
+	links, err := v.leads(refs, h.Old, h.Next)
+	if err != nil {
+		return err
+	}
+	at := h.Last
+	for _, l := range links {
+		if err := l.reported(v.frames.Frame, first.Stream); err != nil {
+			return err
+		}
+		if len(l.s.Unresolved) != 0 || l.s.IssuedThrough >= serial {
+			return reject(fsapi.Invalid, "the lifetime seal leaves a slot open before the successor's own")
+		}
+		if l.report.Sequence <= at || l.report.Sequence >= first.Sequence {
+			return reject(fsapi.Invalid, "the lifetime report is not between the frames of the two launches")
+		}
+		at = l.report.Sequence
+		// The launch that ended wrote the last frame, if only a report or a sync.
+		// Else one wrote there that these seals do not name.
+		if l.r.Last == nil || l.r.Last.Creator != l.s.Old {
+			return reject(fsapi.Invalid, "the lifetime report ends in a frame of another launch")
+		}
+		for _, refs := range [][]record.NormalRef{l.r.Fragments, l.r.Choices, l.r.Results} {
+			if highest(refs) > h.Last {
+				return reject(fsapi.Invalid, "the lifetime report lists a write that was never published")
+			}
+		}
+		if err := l.whole(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// leads returns the seals of refs that lead from old to next. All of refs must
+// follow each other, and the last one name next.
+func (v *Verifier) leads(refs []record.NormalRef, old, next record.Launch) ([]*succession, error) {
+	var links []*succession
+	var before *record.LifetimeSeal
+	for _, ref := range refs {
+		l, err := v.sealed(v.frames.Frame, ref)
+		if err != nil {
+			return nil, err
+		}
+		if before != nil && l.s.Old != before.Successor {
+			return nil, errSecondSeal
+		}
+		before = &l.s
+		if len(links) != 0 || l.s.Old == old {
+			links = append(links, &l)
+		}
+	}
+	switch {
+	case len(links) == 0 && (before == nil || before.Successor == old):
+		return nil, errNoSeal
+	case len(links) == 0 || before.Successor != next:
+		return nil, errOtherLaunches
+	}
+	return links, nil
+}
+
+// sealsBetween finds the seals of node between two frames of A's stream, which must
+// be held without a gap.
+func (v *Verifier) sealsBetween(from, to record.NormalRef, node record.UUID) (seals []record.NormalRef, err error) {
 	if to.Stream != from.Stream || to.Sequence <= from.Sequence {
-		return record.NormalRef{}, reject(fsapi.Invalid, "frames of A for a successor do not follow each other in one stream")
+		return nil, reject(fsapi.Invalid, "frames of A for a successor do not follow each other in one stream")
 	}
 	for at := from; ; {
 		next, gap := at.Sequence, false
@@ -168,23 +264,19 @@ func (v *Verifier) onlySeal(from, to record.NormalRef, node record.UUID) (record
 			return gap || next >= to.Sequence || seals && s.Old.Node == node
 		})
 		if !ok || gap {
-			return record.NormalRef{}, reject(fsapi.Unavailable, "missing frames of A where the lifetime seal of a successor must be")
+			return nil, reject(fsapi.Unavailable, "missing frames of A where the lifetime seal of a successor must be")
 		}
 		ref, err := record.NormalReference(raw)
 		if err != nil || ref.Stream != from.Stream || ref.Sequence != next {
-			return record.NormalRef{}, reject(fsapi.Invalid, "frames of A do not decode or do not follow each other")
+			return nil, reject(fsapi.Invalid, "frames of A do not decode or do not follow each other")
 		}
-		switch {
-		case ref == to && seal != nil:
-			return *seal, nil
-		case ref == to:
-			return record.NormalRef{}, reject(fsapi.Invalid, "frames of another launch without a lifetime seal before what A built on them")
-		case ref.Sequence >= to.Sequence:
-			return record.NormalRef{}, reject(fsapi.Invalid, "another frame of A in the place of the one that rests on the successor")
-		case seal != nil:
-			return record.NormalRef{}, reject(fsapi.Invalid, "a second lifetime seal of the node in between")
+		if ref == to {
+			return seals, nil
 		}
-		seal, at = &ref, ref
+		if ref.Sequence >= to.Sequence {
+			return nil, reject(fsapi.Invalid, "another frame of A in the place of the one that rests on the successor")
+		}
+		seals, at = append(seals, ref), ref
 	}
 }
 
@@ -197,7 +289,7 @@ func (v *Verifier) onlySeal(from, to record.NormalRef, node record.UUID) (record
 // behind the report, and declined it. Then every write in the report has its
 // result.
 func (l succession) ends(f *facts, work record.NormalRef, declined bool) error {
-	if work.Sequence <= l.report.Sequence {
+	if work.Sequence <= l.report.Sequence || declined && f.selection.Choice.Sequence <= l.report.Sequence {
 		return reject(fsapi.Invalid, "a successor finished a slot before its report")
 	}
 	staged := uint64(0)
@@ -225,7 +317,7 @@ func (l succession) ends(f *facts, work record.NormalRef, declined bool) error {
 	if !slices.Equal(behind(l.r.Choices), want) || len(behind(l.r.Results)) != 0 {
 		return reject(fsapi.Invalid, "the lifetime report lists another end of this slot")
 	}
-	return nil
+	return l.whole()
 }
 
 func highest(refs []record.NormalRef) (n uint64) {

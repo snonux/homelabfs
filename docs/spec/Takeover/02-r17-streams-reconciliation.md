@@ -413,7 +413,7 @@ O finished, in these forms (`replication/verify/successor.go`):
 - `staged`: the DECLINE and the result are of S.
 - `pending`, `decline`: the COMMIT or DECLINE is of `Old`, the result of S.
 - `staged` without the grant on O's disk: the fragment, the DECLINE and the
-  result are of S. The frame codec must take such a fragment first.
+  result are of S. No checkpoint takes such a slot (`closure`), so none lies behind a cut.
 
 O is neither A's nor B's node. All of the following must hold, or the slot is
 refused:
@@ -429,8 +429,8 @@ refused:
 3. The report that the seal lists for O's stream is held and agrees with the
    seal. It lists the fragment, and behind it as `Choices` exactly the selected
    choice of `Old`, or none if S declined, and no result. If the fragment is of
-   S, the report lists none without a result instead. It lies before every
-   frame of S for this slot.
+   S, the report lists none without a result instead. A write frame that it
+   names as `Last` is listed. It lies before every frame of S for this slot.
 4. The result is the grant's fixed value for the certificate's outcome.
 
 Decisions (fail closed): a second seal for O within one slot is refused, so
@@ -441,14 +441,14 @@ O's stream, as A's own does: S through the result. S speaks for the frames of
 `Old` too. A view takes any launch of O's node there and leaves the proof to the
 verifier. `verify.Config.Journals` is nil at A's sequencer, which takes none of this.
 
-**Own writes of S** go into a new journal, or on in this one. Behind a slot that
-S finished here that needs nothing more. If `Old` left none open, the first slot
-of S here needs seal and report too (`verify.CheckHandover`): exactly one seal for
-O in A's stream from the grant of the last slot of `Old` (or A's last frame in the
-checkpoint) to the grant of S, `Unresolved` empty and `IssuedThrough` below the
-slot; the report between the frames of `Old` and S, without an unpublished write.
-A checkpoint that ends in the report, or lists a slot of S here, is A's word for
-the change. Any other writer within a journal is refused.
+**Own writes of S** go into a new journal, or on in this one. A slot granted here to
+another launch than the last writer W, whoever ends it, needs the change proved
+(`verify.CheckHandover`). From the certificate of the journal's last slot (or, if
+not held, A's last frame in the cut) to the grant, A's seals for O must lead from W
+to that launch without a break. Each has `Unresolved` empty and `IssuedThrough`
+below the slot; its report lies behind W's frames, in order, `Last` is of the launch
+that ended, and no write is unpublished. A cut that ends in S's report or lists its
+slot here is A's word for the change. Any other writer within a journal is refused.
 
 A journal belongs to the launches that A's grants name in it, not to who wrote
 its last frame. A checkpoint shows that by its slots, and for older slots by

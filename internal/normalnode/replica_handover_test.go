@@ -215,7 +215,11 @@ func (h *finishedSlot) checksBehind(m record.ClosureCheckpoint, retired logicalv
 	if err != nil {
 		t.Fatal(err)
 	}
-	check, err := fsservice.CheckReplicaPublications(m, retired, h.authority, h)
+	held := fsservice.ReplicaHistory(h)
+	if h.trimmed != nil {
+		held = h.trimmed
+	}
+	check, err := fsservice.CheckReplicaPublications(m, retired, h.authority, held)
 	if err != nil {
 		return err
 	}
@@ -346,5 +350,81 @@ func (h *finishedSlot) granted(launches ...record.Launch) logicalview.RetiredCla
 			}
 		}
 		return nil
+	}
+}
+
+// trimmedHistory is a node that holds nothing of one journal before a position.
+type trimmedHistory struct {
+	*finishedSlot
+	first record.NormalRef
+}
+
+func (h trimmedHistory) Frame(ref record.NormalRef) ([]byte, bool) {
+	if ref.Stream == h.first.Stream && ref.Sequence < h.first.Sequence {
+		return nil, false
+	}
+	return h.finishedSlot.Frame(ref)
+}
+
+func (h trimmedHistory) After(ref record.NormalRef, match func(record.NormalRecord) bool) ([]byte, bool) {
+	if _, ok := h.Frame(ref); !ok {
+		return nil, false
+	}
+	return h.finishedSlot.After(ref, match)
+}
+
+// Seals that do not lead from the last writer of the journal to the next one.
+func TestReplicaRefusesABrokenChainOfSeals(t *testing.T) {
+	v := successorWorld(t, 7688)
+	next, third := reviewN2Launches(v)
+	other := record.Launch{Node: next.Node, Incarnation: id(221)}
+	for name, tc := range map[string]struct {
+		build func(h *finishedSlot)
+		want  error
+		why   string
+	}{
+		"a link is missing": {func(h *finishedSlot) {
+			h.reviewN2Links(h.old, next, 91)
+			h.reviewN2Links(other, third, 92)
+		}, fsapi.Invalid, "second lifetime seal"},
+		"sealed again for another": {func(h *finishedSlot) {
+			h.reviewN2Links(h.old, next, 91)
+			h.reviewN2Links(h.old, third, 92)
+		}, fsapi.Invalid, "second lifetime seal"},
+		"the last link is missing":  {func(h *finishedSlot) { h.reviewN2Links(h.old, next, 91) }, fsapi.Invalid, "names other launches"},
+		"the first link is missing": {func(h *finishedSlot) { h.reviewN2Links(next, third, 92) }, fsapi.Invalid, "names other launches"},
+		"the first report is not here": {func(h *finishedSlot) {
+			h.reviewN2Links(h.old, next, 91)
+			delete(h.frames, h.last(h.c))
+			h.reviewN2Links(next, third, 92)
+		}, fsapi.Unavailable, "missing creator bytes"},
+	} {
+		h := publishedSlot(t, v, 1)
+		tc.build(h)
+		h.goesOn(third, h.c.Journal)
+		h.refused(v, name, tc.want, tc.why)
+	}
+}
+
+// Behind a cut the node may have lost A's frames before A's last one there. It then
+// starts at that one, and the reports show whether a seal before it is missing.
+func TestReplicaHandoverBehindATrimmedCut(t *testing.T) {
+	v := successorWorld(t, 7689)
+	next, third := reviewN2Launches(v)
+	for hidden, why := range map[bool]string{false: "", true: "ends in a frame of another launch"} {
+		h := publishedSlot(t, v, 1)
+		slot, last := h.mapping(), h.last(h.c)
+		if hidden {
+			h.reviewN2Links(h.old, next, 91)
+		}
+		m := h.cuts(slot)
+		m.Sources[1].Last, m.Sources[1].Through = &last, last.Sequence
+		h.trimmed = trimmedHistory{h, h.last(h.a)}
+		h.reviewN2Links(h.old, third, 92)
+		h.goesOn(third, h.c.Journal)
+		err := h.checksBehind(m, nil)
+		if hidden != errors.Is(err, fsapi.Invalid) || err != nil && !strings.Contains(err.Error(), why) || !hidden && err != nil {
+			t.Errorf("hidden %v: %v", hidden, err)
+		}
 	}
 }

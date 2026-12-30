@@ -75,8 +75,8 @@ func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, fr
 	}, nil
 }
 
-// checkHandover has v prove that the origin of c may go on in the journal of
-// another launch, if c is its first own slot there. It notes the slot for the next.
+// checkHandover has v prove that A could give the slot of c in a journal which
+// another launch wrote last (grant). It notes the slot for the next.
 func checkHandover(v *verify.Verifier, c logicalview.Claim, frames verify.Frames, pos positions) error {
 	_, p, err := heldPayload[record.SlotSelection](frames, c.Evidence.Selected.Certificate)
 	if err != nil {
@@ -93,7 +93,7 @@ func checkHandover(v *verify.Verifier, c logicalview.Claim, frames verify.Frames
 		}
 		delete(pos.moved, origin)
 	}
-	pos.since[origin] = p.Grant
+	pos.since[origin] = c.Evidence.Selected.Certificate
 	return nil
 }
 
@@ -225,7 +225,7 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 		return false
 	}
 	refs := earlyPositions(frames, p, g)
-	if refs == nil {
+	if refs == nil || !pos.grant(g.OriginLaunch, g.Origin) {
 		return false
 	}
 	for _, ref := range append(refs, p.Choice, p.Acceptance, cert, result, last) {
@@ -235,11 +235,8 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 			return false
 		}
 		use := pos.take
-		switch {
-		case ref.Stream == g.Origin && ref.Creator != g.OriginLaunch:
+		if ref.Stream == g.Origin && ref.Creator != g.OriginLaunch {
 			use = pos.finish
-		case ref == refs[1] && pos.handedOver(ref):
-			use = pos.handOver
 		}
 		if !use(ref) {
 			return false
@@ -249,9 +246,9 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 }
 
 // The choice names two earlier phases that a selection does not name
-// directly; the fragment is the second of the returned. A valid single-slot
-// graph cannot establish that their positions are still free after the
-// preceding publication. A prepared receipt must also be the recipient's own receipt for this grant.
+// directly. A valid single-slot graph cannot establish that their positions are
+// still free after the preceding publication. A prepared receipt must also be
+// the recipient's own receipt for this grant.
 // An ordinary DECLINE has none, so nothing more is required then.
 func earlyPositions(frames verify.Frames, p record.SlotSelection, g logicalview.Stage) []record.NormalRef {
 	f, ok := exactFrame(frames, p.Choice)

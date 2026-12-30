@@ -15,11 +15,12 @@ import (
 // start from the cut, or from nothing, and advance with each publication.
 type positions struct {
 	ends map[record.OriginStream]uint64
-	// since has for each journal of an origin the grant of its last slot, a
-	// frame of A from before the end of the launch that wrote it. For a journal
-	// without a slot after the cut, A's last frame in the cut (from) is one.
+	// since has for each journal of an origin the certificate of its last known
+	// slot. The launch that wrote the result behind it ended later, so A's seal of
+	// that end lies behind it too. If no slot is known, it is the cut's (from).
 	since map[record.OriginStream]record.NormalRef
 	from  record.NormalRef
+	later record.NormalRef // A's last frame in the cut, if this node has no older one
 	// moved has the changes of the present publication that verify must prove.
 	moved map[record.OriginStream]verify.Handover
 	// genesis: the history starts with slot 1, the only slot that has none before it.
@@ -27,33 +28,56 @@ type positions struct {
 	lifetimes
 }
 
-// journalOrigins names for each journal the launches that A gave grants to there,
-// in their order. A successor's choice or result in it changes nothing about that.
-func journalOrigins(retired logicalview.RetiredClaims) (map[record.OriginStream][]record.Launch, error) {
-	out := make(map[record.OriginStream][]record.Launch)
+// owners are the launches of the slots in one journal, in their order.
+type owners []record.Launch
+
+func (o owners) add(l record.Launch) owners {
+	if n := len(o); n != 0 && o[n-1] == l {
+		return o
+	}
+	return append(o, l)
+}
+
+// endWith says that l may have written the last slot's end: it is the last owner,
+// or a launch that finished that slot and owns none. One before the last had ended.
+func (o owners) endWith(l record.Launch) bool {
+	i := slices.Index(o, l)
+	return i < 0 || i == len(o)-1
+}
+
+// journalOrigins names for each journal the launches that A gave grants to there.
+// A successor's choice or result in it changes nothing about that. It notes the
+// certificate of each journal's last slot in since.
+func journalOrigins(retired logicalview.RetiredClaims, since map[record.OriginStream]record.NormalRef) (map[record.OriginStream]owners, error) {
+	out := make(map[record.OriginStream]owners)
 	if retired == nil {
 		return out, nil
 	}
 	return out, retired(func(c logicalview.Claim) error {
-		at := out[c.Stage.Origin]
-		if n := len(at); n == 0 || at[n-1] != c.Stage.OriginLaunch {
-			out[c.Stage.Origin] = append(at, c.Stage.OriginLaunch)
+		origin := c.Stage.Origin
+		out[origin] = out[origin].add(c.Stage.OriginLaunch)
+		if c.Evidence != nil {
+			since[origin] = c.Evidence.Selected.Certificate
 		}
 		return nil
 	})
 }
 
 func cutPositions(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (positions, error) {
-	l, err := cutLifetimes(m, retired)
+	since := make(map[record.OriginStream]record.NormalRef)
+	l, err := cutLifetimes(m, retired, since)
 	if err != nil {
 		return positions{}, err
 	}
 	pos := newPositions(l)
-	pos.from = m.Cut.Certificate
+	pos.since, pos.from = since, m.Cut.Certificate
+	for _, s := range m.Slots {
+		since[s.Fragment.Stream] = s.Selection
+	}
 	for _, sc := range m.Sources {
 		pos.ends[sc.Stream] = sc.Through
 		if sc.Last != nil && sc.Stream == pos.from.Stream {
-			pos.from = *sc.Last
+			pos.later = *sc.Last
 		}
 	}
 	return pos, nil
@@ -92,24 +116,19 @@ func (p positions) finish(ref record.NormalRef) bool {
 	return true
 }
 
-// handedOver says that part, the first frame of a slot of its writer, stands in
-// a journal that another launch of the same node wrote last.
-func (p positions) handedOver(part record.NormalRef) bool {
-	w, ok := p.writers[part.Stream]
-	return ok && w != part.Creator && w.Node == part.Creator.Node
-}
-
-// handOver is take for such a frame. The caller must have verify prove it.
-func (p positions) handOver(part record.NormalRef) bool {
-	h := verify.Handover{Old: p.writers[part.Stream], Next: part.Creator, Last: p.ends[part.Stream], Since: p.from}
-	if grant, ok := p.since[part.Stream]; ok {
-		h.Since = grant
+// grant notes the launch that A gave a slot in journal. It is the present one of
+// its node, and that is its journal, also if it wrote nothing for the slot. If
+// another launch wrote last there, the caller must have verify prove the change.
+func (p positions) grant(launch record.Launch, journal record.OriginStream) bool {
+	if w, ok := p.writers[journal]; ok && w != launch {
+		h := verify.Handover{Old: w, Next: launch, Last: p.ends[journal], Since: p.from, Later: p.later}
+		if cert, ok := p.since[journal]; ok {
+			h.Since = cert
+		}
+		p.moved[journal] = h
+		p.writers[journal] = launch
 	}
-	if !p.finish(part) { // the choice behind it binds the writer to the journal
-		return false
-	}
-	p.moved[part.Stream] = h
-	return true
+	return p.begin(launch) && p.own(journalUse{launch: launch}, journal.Journal)
 }
 
 // take uses one position for a frame of a publication.
@@ -123,9 +142,10 @@ func (p positions) take(ref record.NormalRef) bool {
 
 // lifetimes binds each launch to its one journal. The daemon opens a new
 // journal at every start (serveRoles), or goes on in the one of the launch
-// before it, behind its LifetimeReport. One lifetime never has two journals: a second one would start with
-// no earlier cut and could reuse a position. The launches of a node follow
-// each other, so a publication of one ends all others known by then.
+// before it, behind its LifetimeReport. One lifetime never has two journals: a
+// second one would start with no earlier cut and could reuse a position. The
+// launches of a node follow each other, so a publication of one ends all others
+// known by then.
 type lifetimes struct {
 	sequencer record.Launch
 	journals  map[journalUse]record.UUID
@@ -156,27 +176,27 @@ func newLifetimes(sequencer record.Launch) lifetimes {
 // A journal that ends in a choice or result of an older slot than those does
 // not say whose it is. Then the grants of all earlier slots do, which the
 // retired claims of the checkpoint have.
-func cutLifetimes(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (lifetimes, error) {
+func cutLifetimes(m record.ClosureCheckpoint, retired logicalview.RetiredClaims, since map[record.OriginStream]record.NormalRef) (lifetimes, error) {
 	l := newLifetimes(m.Cut.Certificate.Creator)
-	slots := make(map[record.OriginStream]bool)
+	slots := make(map[record.OriginStream]owners)
 	for _, s := range m.Slots {
 		if !l.slot(s) {
 			return lifetimes{}, fsapi.Unsupported
 		}
-		slots[s.Fragment.Stream] = true
+		slots[s.Fragment.Stream] = slots[s.Fragment.Stream].add(s.Fragment.Creator)
 	}
 	if !l.publish(m.Cut.Certificate) {
 		return lifetimes{}, fsapi.Unsupported
 	}
 	present := maps.Clone(l.known) // by the slots alone
-	var origins map[record.OriginStream][]record.Launch
+	var origins map[record.OriginStream]owners
 	for _, sc := range m.Sources {
 		if sc.Last == nil {
 			continue
 		}
-		if origins == nil && !slots[sc.Stream] && endsSlot(sc.Last.Kind) {
+		if origins == nil && slots[sc.Stream] == nil && endsSlot(sc.Last.Kind) {
 			var err error
-			if origins, err = journalOrigins(retired); err != nil {
+			if origins, err = journalOrigins(retired, since); err != nil {
 				return lifetimes{}, err
 			}
 		}
@@ -210,16 +230,17 @@ func endsSlot(kind uint16) bool {
 	return kind == record.NormalChoiceKind || kind == record.NormalResultKind
 }
 
-// source takes the last frame of a journal in the cut. slots says that the
-// cut has slots of this journal, present who wrote the latest slots.
+// source takes the last frame of a journal in the cut. slots are the owners of
+// the cut's slots in this journal, present is who wrote the latest slots.
 //
 // A choice or result ends a slot. If the cut has slots of the journal, they
 // name its owner, and this frame may be a successor's. If not, its slot is
 // older than the cut's: a launch with later slots there followed this one.
 // Its owner is then the last launch in origins, and those before it ended.
 // Without one there it counts as the writer's own journal, which refuses the
-// cut if the writer has another.
-func (l lifetimes) source(last record.NormalRef, slots bool, origins map[record.OriginStream][]record.Launch, present map[record.UUID][]record.Launch) bool {
+// cut if the writer has another. A last frame of an owner that a later one
+// followed contradicts the slots.
+func (l lifetimes) source(last record.NormalRef, slots owners, origins map[record.OriginStream]owners, present map[record.UUID][]record.Launch) bool {
 	launch := last.Creator
 	l.writers[last.Stream] = launch
 	if !slices.Contains(l.known[launch.Node], launch) {
@@ -229,13 +250,16 @@ func (l lifetimes) source(last record.NormalRef, slots bool, origins map[record.
 		return true
 	}
 	if endsSlot(last.Kind) {
-		if slots {
-			return true
+		if slots != nil {
+			return slots.endWith(launch)
 		}
 		if now := present[launch.Node]; len(now) != 0 && !slices.Contains(now, launch) {
 			l.ended[launch] = true
 		}
 		owners := origins[last.Stream]
+		if !owners.endWith(launch) {
+			return false
+		}
 		for _, origin := range owners {
 			if origin != launch { // launch finished its last slot, or followed it
 				l.ended[origin] = true
@@ -281,7 +305,7 @@ func (l lifetimes) publish(ref record.NormalRef) bool {
 
 // write is publish for an exact frame after the cut. Another launch than
 // the last known writer needs a report in that stream first, which finish and
-// handOver leave to verify. Any other change of writer within a stream is refused.
+// grant leave to verify. Any other change of writer within a stream is refused.
 func (l lifetimes) write(ref record.NormalRef) bool {
 	if w, ok := l.writers[ref.Stream]; ok && w != ref.Creator || !l.publish(ref) {
 		return false
