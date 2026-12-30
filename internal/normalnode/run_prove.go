@@ -73,8 +73,8 @@ type streamFrames struct {
 // short names the lowest slot above the start, or above the last one if err is ErrNoPlace, that is not
 // whole on this disk (fsapi.Unavailable). At a slot that A is still in that is as it should be. If it
 // stays the same while the slots go on, a frame is missing here for good, and no start behind it will
-// ever be made. It is also there if no more slots than those that were looked at are read at once, and
-// none of them gives a start: that does not change by itself either.
+// ever be made. It is also there if none of the slots that are read at once gives a start, and
+// there are later ones: that does not change by itself either.
 func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base record.Hash) (out madeStart, short, err error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -97,8 +97,12 @@ func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base r
 	for top > below+1 && own.tooFar(in.Evidence, top, cmp.Or(p.frameLimit, maxStartFrames)) {
 		top = below + (top-below)/2
 	}
+	more := top < newest // there are slots that this call does not look at
+	for stream := range own.ends {
+		more = more || stream.Origin == a.Sequencer.Node
+	}
 	defer func() {
-		if errors.Is(err, startproof.ErrNoPlace) && short == nil && (top < newest || len(own.ends) > 0) {
+		if errors.Is(err, startproof.ErrNoPlace) && short == nil && more {
 			short = fmt.Errorf("no place for a start from slot %d to %d, and more is not read at once", below+1, max(top, below+1))
 		}
 	}()

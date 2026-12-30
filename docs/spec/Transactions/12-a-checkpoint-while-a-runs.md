@@ -470,7 +470,8 @@ The rest is a plan.
       read at once gives a start; and a node without an answer after a minute (`WAITING(start)`), until it has
       answered. A node that could not make A's start tries again after a second, and then after twice the time
       each, up to a minute. All this work, the sending too, runs beside the steps of the catch-up and ends
-      with its round.
+      with its round. A hanging connection to one node holds the questions to the others until its send
+      times out.
     - *What it does not do.* Nothing is trimmed, B's pin does not look at starts, and no recovery begins
       at one in a daemon. The evidence of a takeover (item 11) has no way to a third node yet: that
       node waits by name (`WAITING(takeover)`), and so does A. A takeover in a daemon refuses a node with
