@@ -83,24 +83,44 @@ func (r *Receiver) named(ctx context.Context) *installedRoot {
 	return root
 }
 
-// reads notes that the installed checkpoint root reads whole, or that there is none. A copy that
-// was opened without all of its cuts is opened again. The caller holds both locks.
+// namedLate looks again whether the root pointer names a checkpoint, if none was known when the
+// damage was found. Then only the copies that it covers may go on without the others. The caller
+// holds resyncMu.
+func (r *Receiver) namedLate(ctx context.Context) {
+	if r.broken == nil || r.installed != nil {
+		return
+	}
+	root := r.named(ctx)
+	if root == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.installed = root
+	r.reopenResynced(ctx)
+}
+
+// reads notes that the installed checkpoint root reads whole, or that there is none. Every copy
+// that rests on it is opened again: until now it was not known which of them it covers. The caller
+// holds both locks.
 func (r *Receiver) reads(ctx context.Context, root *installedRoot) {
 	broken := r.broken
 	r.installed, r.broken = root, nil
-	if broken == nil {
-		return
+	if broken != nil {
+		r.reopenResynced(ctx)
 	}
+}
+
+func (r *Receiver) reopenResynced(ctx context.Context) {
 	for s, c := range r.streams {
 		again := c.coveredErr != nil // it was refused for want of this checkpoint's word
 		if c.src != nil {
-			again = c.resynced() && (root == nil || c.gated || c.last.Sequence != c.through)
+			again = c.resynced()
 		}
-		if !again {
-			continue
+		if again {
+			c.reset()
+			_, _ = r.loadUntil(ctx, s) // as in Open, a failure stays with the copy
 		}
-		c.reset()
-		_, _ = r.loadUntil(ctx, s) // as in Open, a failure stays with the copy
 	}
 }
 
@@ -210,8 +230,8 @@ func (r *Receiver) setFileAside(ctx context.Context, name string, a record.Artif
 	return r.cfg.Backend.SyncDir(ctx, r.gatedDir())
 }
 
-// keepPointer keeps the bytes of a root pointer that is none, before an install replaces it.
-func (r *Receiver) keepPointer(ctx context.Context) error {
+// keepPointer keeps the bytes of a root pointer that is none, before the install of p replaces it.
+func (r *Receiver) keepPointer(ctx context.Context, p *stagePlan) error {
 	if !r.cfg.Mends {
 		return nil
 	}
@@ -228,7 +248,10 @@ func (r *Receiver) keepPointer(ctx context.Context) error {
 		}
 		return r.cfg.Backend.SyncDir(ctx, r.gatedDir())
 	}
-	if _, _, err := decodePointer(raw); err == nil {
+	if d, _, err := decodePointer(raw); err == nil {
+		if p.noPointer && r.broken != nil && d != p.d {
+			return fmt.Errorf("receiver: the root pointer reads again and names checkpoint %x: %w", d, ErrStagingBlocked)
+		}
 		return nil
 	}
 	_, err = preserve(ctx, r.cfg.Backend, r.gatedDir(), damagedPrefix+pointerName, raw)

@@ -358,9 +358,12 @@ override**):
     It ends in one of two ways. (1) A later D is installed; of the damaged one only the pointer
     is read. (2) Without that r writes each bad file again from the chunks of the stage,
     checked, through a synced tmp file and a rename (`MendInstalled`); a bad root pointer is
-    published again from the stage that the anchors of the copies name. Then all is read whole, and the
+    published again from the newest stage that the anchors of the copies name; an older one may be
+    retired. If the pointer reads again meanwhile, r goes by it: what it does not cover is held
+    until its install ends. Then all is read whole, and the
     checkpoints that waited are written. The damaged bytes stay as `damaged-*` beside the stages. A bad
-    chunk or manifest is not mended, and only a later D helps.
+    chunk or manifest is not mended, and only a later D helps. A may refuse to order one until r
+    restarts, since the word that this launch of r gave before still stands.
   - *A damaged copy* (`receiver/badcopy.go`) does not stop an install that covers its stream. The
     install moves the directory of the copy to `replica-v3/divergent-evidence/`, changed in
     nothing, and begins an empty copy with a RESYNC anchor at `Through+1`. It does so only if

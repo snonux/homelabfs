@@ -54,7 +54,9 @@ the replica still has of it, or replaced by the next one that you order. Until t
 confirms nothing that rests on it. A damaged copy of another node's journal is replaced too. The
 damaged files stay on the disk, in `replica-gated-v3/.../damaged-*` and `replica-v3/divergent-evidence/`, and
 the disk keeps the note of a loss (`replica-lost-v3`). If the damaged copy is that of A's journal, the
-replica does not see the order. [E5](Checkpoints/02-rc05-policy-grants-resync-layout.md) has the rules.
+replica does not see the order. If the replica cannot repair the checkpoint, A may refuse a new
+order with "needs no resync": what the replica confirmed before, in the same run, still counts. Restart
+the replica, then ask again. [E5](Checkpoints/02-rc05-policy-grants-resync-layout.md) has the rules.
 
 **The answer** is one JSON object:
 

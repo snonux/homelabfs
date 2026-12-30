@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -32,6 +33,7 @@ func (r *Receiver) FinishResync(ctx context.Context, room func(context.Context, 
 			return true, nil
 		}
 	}
+	r.namedLate(ctx)
 	anchors, err := r.gatedAnchors(ctx)
 	if err != nil || len(anchors) == 0 {
 		return false, err
@@ -40,7 +42,7 @@ func (r *Receiver) FinishResync(ctx context.Context, room func(context.Context, 
 	if err != nil {
 		return false, fmt.Errorf("receiver: an install that is not finished: %w", err)
 	}
-	p.room = room
+	p.room, p.noPointer = room, r.installed == nil
 	if err := r.install(ctx, p); err != nil {
 		return false, err
 	}
@@ -73,21 +75,32 @@ func (r *Receiver) gatedAnchors(ctx context.Context) ([]segment.OriginAnchor, er
 }
 
 // unfinished is the plan of the newest stage that anchors name, whole and verified. A later
-// stage covers what an earlier one does.
+// stage covers what an earlier one does. So without a root pointer that reads, a stage that is
+// gone is no hindrance if its policy is older than that of the newest: it was retired.
 func (r *Receiver) unfinished(ctx context.Context, anchors []segment.OriginAnchor) (*stagePlan, error) {
 	var out *stagePlan
 	var errs []error
+	var gone []segment.OriginAnchor
 	for _, a := range anchors {
 		if out != nil && out.d == a.Checkpoint && out.basis == a.Ref {
 			continue
 		}
 		pol, err := r.intentPolicy(ctx, a)
+		if r.installed == nil && errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, a)
+			continue
+		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		if out == nil || pol.Serial > out.policy.Serial {
 			out = &stagePlan{d: a.Checkpoint, dir: r.stageDir(a.Checkpoint), policy: pol, basis: a.Ref, tables: map[string][]byte{}}
+		}
+	}
+	for _, a := range gone {
+		if out == nil || a.Ref.Stream != out.basis.Stream || a.Ref.Sequence >= out.basis.Sequence {
+			errs = append(errs, fmt.Errorf("receiver: the stage of checkpoint %x, which a copy names, is gone: %w", a.Checkpoint, fs.ErrNotExist))
 		}
 	}
 	if out == nil || len(errs) > 0 {

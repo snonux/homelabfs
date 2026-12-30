@@ -84,6 +84,8 @@ type stagePlan struct {
 	fail     failFunc
 	room     func(context.Context, uint64) error
 	manifest []byte // verified during admission of a new stage
+	// noPointer: chosen without a root pointer that reads (FinishResync).
+	noPointer bool
 }
 
 // errMissing is a part not yet staged on a call that does not fetch.
@@ -650,7 +652,7 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := p.checkPointerRoom(ctx); err != nil {
 		return err
 	}
-	if err := r.keepPointer(ctx); err != nil {
+	if err := r.keepPointer(ctx, p); err != nil {
 		return err
 	}
 	r.mu.Lock()

@@ -26,7 +26,7 @@ import (
 //   - the note of the loss is durable;
 //   - this node confirmed no other frame at the cut than the checkpoint names.
 func (r *Receiver) replaceable(ctx context.Context, c *copyState, cut record.SourceCut, damage error) error {
-	if ctx.Err() != nil || !r.cfg.Mends || r.cfg.EarlierUnknown || c.src != nil || !r.noted[c.stream] || r.spared(ctx, c, damage) {
+	if ctx.Err() != nil || !r.cfg.Mends || r.cfg.EarlierUnknown || c.src != nil || c.moved || !r.noted[c.stream] || r.spared(ctx, c, damage) {
 		return damage
 	}
 	for _, word := range slices.Concat(c.words(), c.closure) {
@@ -68,12 +68,8 @@ func (r *Receiver) setCopyAside(ctx context.Context, c *copyState) error {
 	if err := r.cfg.Backend.Rename(ctx, from, to); err != nil {
 		return err
 	}
-	for _, dir := range []string{path.Dir(to), path.Dir(from)} {
-		if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
-			return err
-		}
-	}
 	c.reset()
+	c.moved = true // load syncs both directories, also if a sync fails now and it is called again
 	_, err := r.load(ctx, c.stream)
 	return err
 }
