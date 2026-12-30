@@ -113,7 +113,7 @@ One line per finding. The tests with `F` in their name pass now.
 
 Independent review of 2026-12-30 of the last cures (`05f5b4783`, `c708d3c1e`, `efc056bc2`, `b5799f6d3`, `11c8c0dc8`, `dcfce939c`, `9538de4ad`, `e3b39a05c`, `609a3b8ee`, `b2a5d6fa4`, `feffcaa60`) and of the merge `b2398e7dd` in `internal/logicalview`, read in `ad5-rh`. No product code was changed. Tests: `internal/normalnode/review_ad5_before_merge_test.go`; both are red until H1 and H2 are cured.
 
-**Verdict: PASS with conditions.** I found no way to lose an answered write, to get two views, or to call something fine that nobody knows. F1 to F7 and G1 to G4 are cured, G5 only in part (H1). H2 is older than these commits; it was found on the way, and it weighs most. No daemon has the controller, so neither holds the merge back by itself. But both tests are red: cure them first, or merge without this branch.
+**Verdict: PASS with conditions.** I found no way to lose an answered write, to get two views, or to call something fine that nobody knows. F1 to F7 and G1 to G4 are cured, G5 only in part (H1). H2 is older than these commits; it was found on the way, and it weighs most. The controller of a daemon stops behind `D5` (`Config.Close` is nil), so neither holds the merge back by itself. But both tests are red: cure them first, or merge without this branch.
 
 | | Finding | Severity | Due |
 |---|---|---|---|
