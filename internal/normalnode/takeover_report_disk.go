@@ -22,7 +22,7 @@ import (
 // but not more frames of work than a report reads (survey.ErrTooLarge).
 var ErrReportDisk = errors.New("normalnode: no report is made of this node's disk")
 
-// errAllReleased: only the checkpoint knows what they said, and a report on that base is of T8b.
+// errAllReleased: only the checkpoint knows what they said. A report on that base is not built.
 var errAllReleased = errors.New("it had frames, and every one was released")
 
 // reportDisk is one look. whole are the reports that are on it, torn the ends of own journals that a cut left, and seals
