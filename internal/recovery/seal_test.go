@@ -24,7 +24,7 @@ func (w *world) submission(revokers ...record.Launch) recovery.Submission {
 		w.t.Fatal(err)
 	}
 	h, _ := segment.ExclusionAttestationHash(att)
-	scan, err := recovery.ScanStream(w.ctx, w.disk, w.stream, segment.OriginLimits{})
+	scan, err := recovery.ScanStreamAbove(w.ctx, w.disk, w.stream, segment.OriginLimits{}, w.floor)
 	if err != nil {
 		w.t.Fatal(err)
 	}
