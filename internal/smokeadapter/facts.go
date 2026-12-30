@@ -142,10 +142,18 @@ type headroom struct {
 	FreeMemoryBytes int64  `json:"free_memory_bytes"`
 	Filesystem      string `json:"filesystem"` // of labrunner.SmokeHostRoot
 	FreeDiskBytes   int64  `json:"free_disk_bytes"`
+	// Journals is the same of labrunner.SmokeFormedRoot, which can be a file system of its own,
+	// for a volume on three nodes.
+	Journals *diskRoom `json:"journals,omitempty"`
+}
+
+type diskRoom struct {
+	Filesystem string `json:"filesystem"`
+	FreeBytes  int64  `json:"free_bytes"`
 }
 
 // floor is what must be left when the run has used all that its budget allows, or 0.
-func (t *Transport) headroom(ctx context.Context, m Machine, want labrunner.Budget, floor int64) (headroom, error) {
+func (t *Transport) headroom(ctx context.Context, m Machine, want labrunner.Budget, floor int64, formed bool) (headroom, error) {
 	var h headroom
 	out, err := t.read(ctx, m, "memory", "sysctl -n hw.pagesize vm.stats.vm.v_free_count")
 	if err != nil {
@@ -156,29 +164,50 @@ func (t *Transport) headroom(ctx context.Context, m Machine, want labrunner.Budg
 		return h, refused("memory of the %s: %w", m, err)
 	}
 	h.FreeMemoryBytes = n[0] * n[1]
-	out, err = t.read(ctx, m, "disk", "df -Pk "+labrunner.SmokeHostRoot)
+	disk, err := t.room(ctx, m, "df -Pk ", labrunner.SmokeHostRoot, 0)
+	h.Filesystem, h.FreeDiskBytes = disk.Filesystem, disk.FreeBytes
 	if err != nil {
 		return h, err
 	}
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	fields := strings.Fields(lines[len(lines)-1])
-	if len(lines) != 2 || len(fields) != 6 {
-		return h, refused("disk of the %s: %.300q", m, out)
+	free := h.FreeDiskBytes
+	if formed {
+		journals, err := t.room(ctx, m, placeQuery, labrunner.SmokeFormedRoot, 1)
+		h.Journals = &journals
+		if err != nil {
+			return h, err
+		}
+		free = min(free, journals.FreeBytes)
 	}
-	if n, err = numbers(fields[3:4], 1); err != nil {
-		return h, refused("disk of the %s: %w", m, err)
+	if h.FreeMemoryBytes < want.HostHeadroomBytes || free < want.DiskBytes {
+		return h, refused("the %s has %d bytes of memory and %d of disk free, the plan needs %d and %d", m, h.FreeMemoryBytes, free, want.HostHeadroomBytes, want.DiskBytes)
 	}
-	h.Filesystem, h.FreeDiskBytes = fields[0], n[0]<<10
-	if h.Filesystem == "tmpfs" || strings.HasPrefix(h.Filesystem, "/dev/md") {
-		return h, refused("%s of the %s is on a memory disk: %s", labrunner.SmokeHostRoot, m, h.Filesystem)
-	}
-	if h.FreeMemoryBytes < want.HostHeadroomBytes || h.FreeDiskBytes < want.DiskBytes {
-		return h, refused("the %s has %d bytes of memory and %d of disk free, the plan needs %d and %d", m, h.FreeMemoryBytes, h.FreeDiskBytes, want.HostHeadroomBytes, want.DiskBytes)
-	}
-	if h.FreeDiskBytes-want.DiskBytes < floor {
-		return h, refused("the %s has %d bytes of disk free; after the plan's %d it could not keep live.min_free_bytes, %d", m, h.FreeDiskBytes, want.DiskBytes, floor)
+	if free-want.DiskBytes < floor {
+		return h, refused("the %s has %d bytes of disk free; after the plan's %d it could not keep live.min_free_bytes, %d", m, free, want.DiskBytes, floor)
 	}
 	return h, nil
+}
+
+// room asks for the file system of dir with a df that prints more columns before the sizes than
+// df -Pk does.
+func (t *Transport) room(ctx context.Context, m Machine, query, dir string, more int) (d diskRoom, err error) {
+	out, err := t.read(ctx, m, "disk", query+dir)
+	if err != nil {
+		return d, err
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	fields := strings.Fields(lines[len(lines)-1])
+	if len(lines) != 2 || len(fields) != 6+more {
+		return d, refused("disk of the %s: %.300q", m, out)
+	}
+	n, err := numbers(fields[3+more:4+more], 1)
+	if err != nil {
+		return d, refused("disk of the %s: %w", m, err)
+	}
+	d = diskRoom{fields[0], n[0] << 10}
+	if d.Filesystem == "tmpfs" || strings.HasPrefix(d.Filesystem, "/dev/md") {
+		return d, refused("%s of the %s is on a memory disk: %s", dir, m, d.Filesystem)
+	}
+	return d, nil
 }
 
 // numbers reads want plain decimal numbers, each small enough that a product of two or

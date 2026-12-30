@@ -90,7 +90,7 @@ func TestOwnerLogOfThreeDaemons(t *testing.T) {
 		yet    bool
 		want   string
 	}{
-		"no frames":              {nil, nil, true, "slot 2 of 4"},
+		"no frames":              {nil, nil, true, "slot 1, the one before"},
 		"no choice yet":          {cut(kindAt(choice)), nil, true, "slot 4 of 4"},
 		"no result yet":          {cut(kindAt(result)), nil, true, "slot 4 of 4"},
 		"half a frame":           {append(cut(kindAt(result)-1), frames[kindAt(result)-1][:40]), nil, true, "ends within"},

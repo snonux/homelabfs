@@ -152,12 +152,15 @@ func (l *log) of(at record.OrderedSlot, grant record.NormalRef) (*slot, error) {
 
 func (l *log) changes() ([]record.Mutation, error) {
 	var out []record.Mutation
+	if before := l.slots[l.want.From]; l.want.From != 0 && (before == nil || before.result == nil) {
+		return nil, fmt.Errorf("%w: slot %d, the one before the first, has no result", ErrNotYet, l.want.From)
+	}
 	for n := l.want.From + 1; n <= l.want.To; n++ {
 		s := l.slots[n]
 		if s == nil || s.choice == 0 || s.result == nil {
 			return nil, fmt.Errorf("%w: slot %d of %d has no grant to this node, no choice or no result", ErrNotYet, n, l.want.To)
 		}
-		if before := l.slots[n-1]; before != nil && before.result != nil && (s.grant.Predecessor == nil || *s.grant.Predecessor != before.result.Selected) {
+		if before := l.slots[n-1]; before != nil && (s.grant.Predecessor == nil || *s.grant.Predecessor != before.result.Selected) {
 			return nil, fmt.Errorf("slot %d does not follow the one before it", n)
 		}
 		if s.choice == 2 {

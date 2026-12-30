@@ -84,9 +84,12 @@ func (c fakeConfig) replicate(dir, ready string) {
 			_ = os.Remove(ready)
 			fail(socket.Close())
 			if _, err := os.Stat(filepath.Join(dir, "is-a")); err != nil { // A's last calls fail
-				fail(os.WriteFile(filepath.Join(c.Control, "journal-ends-v1"), nil, 0o600))
+				fail(os.WriteFile(filepath.Join(c.Control, endsNote), nil, 0o600))
+				fmt.Println("closed")
+				return
 			}
 			fmt.Println("closed")
+			fmt.Print(endOfA)
 			return
 		case <-time.After(20 * time.Millisecond):
 		}

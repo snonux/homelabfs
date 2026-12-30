@@ -16,7 +16,7 @@ const journalName = "journal.json"
 
 // cleaning are L10's own commands. Before their end nothing is lost, so one that was in use
 // or not sent may be tried again.
-var cleaning = []string{"unmount", "stop", "remove", "mount-point"}
+var cleaning = []string{"unmount", "stop", "stop-a", "stop-b", "remove", "remove-a", "remove-b", "mount-point"}
 
 // cleanRun says why the records on the controller are not those of a run without a failure, or
 // nothing. The request only repeats what the runner or a person made of them, and a clean L10

@@ -45,6 +45,20 @@ func (c commandEnds) any(command string, is func(endedRecord) bool) bool {
 	return false
 }
 
+// removals are the ends of all removals that were sent, one on each node.
+func (c commandEnds) removals() map[string]string {
+	said := map[string]string{}
+	for _, name := range []string{"remove-a", "remove-b", "remove"} {
+		if c.any(name, wasSent) {
+			said[name] = "not done"
+		}
+		if c.any(name, did) {
+			said[name] = "done"
+		}
+	}
+	return said
+}
+
 func wasSent(e endedRecord) bool { return e.Sent }
 
 // did is for an end after which the work of the command is done.
@@ -99,8 +113,8 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 		return f.note("clients-stopped", "commands", nil, err)
 	}
 	commands := commandEnds(ended)
-	if commands.any("remove", wasSent) {
-		return f.note("failed-data-preserved", v.Owner, nil, refused("a removal of this volume was sent already; nothing more is sent"))
+	if removals := commands.removals(); len(removals) != 0 {
+		return f.note("failed-data-preserved", v.Owner, removals, refused("a removal of this volume was sent already; nothing more is sent: %v", removals))
 	}
 	m, err := readMade(req)
 	sent := slices.ContainsFunc(slices.Collect(maps.Values(ended)), wasSent)

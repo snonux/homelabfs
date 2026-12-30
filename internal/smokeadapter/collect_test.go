@@ -172,7 +172,7 @@ func TestCollect(t *testing.T) {
 		"a record of another plan":  {edited("smoke-operation."+id+".L04-0.json", hash, hash+"0"), []string{"checksums", "operation-history"}, id + " L04: the record of L04 is of another step"},
 		"another probe":             {edited("smoke-operation."+id+".L04-0.json", `"probe_sha256": "`, `"probe_sha256": "0`), []string{"checksums"}, id + " L04: the record names another probe"},
 		"an old receipt of L07":     {edited("smoke-oracle-"+id+".json", hash, hash+"0"), []string{"checksums"}, id + " L07 receipt: the receipt of L07 is of another step"},
-		"another tree in L07":       {edited("smoke-oracle-"+id+".json", `"oracle_digest": "`, `"oracle_digest": "0`), []string{"checksums"}, "the records give the digest"},
+		"another tree in L07":       {edited("smoke-oracle-"+id+".json", `"oracle_digest": "`, `"oracle_digest": "0`), []string{"checksums", "replication-positions"}, "the records give the digest"},
 		"a command of another plan": {edited("smoke-sent."+id+".L05-0.probe.json", hash, hash+"0"), []string{"checksums"}, id + " L05-0.probe: the record is of another plan"},
 		"a command by another name": {edited("smoke-sent."+id+".L05-0.probe.json", `"attempt": 1`, `"attempt": 2`), []string{"checksums"}, id + " L05-0.probe: the record is of another plan"},
 		"another volume's record":   {foreign("smoke-operation.hfs-smoke-run-f7.L02-0.json"), []string{"checksums"}, "smoke-operation.hfs-smoke-run-f7.L02-0.json: a record of no step of this plan"},

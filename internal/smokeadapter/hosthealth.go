@@ -22,8 +22,9 @@ const (
 	placeQuery = `sh -c 'd=$1; until [ -e "${d:-/}" ]; do d=${d%/*}; done; df -PkT "${d:-/}"' hfs-smoke `
 	// poolQuery prints two lines: name and state, and the words for a pool without any fault. With
 	// a fault, a device error or a known data error, zpool gives a report instead of those words.
-	// The pool comes after it.
-	poolQuery = `sh -c 'zpool list -H -o name,health "$1" && zpool status -x "$1"' hfs-smoke `
+	// A disk with larger sectors than the pool was made for is no fault, but zpool-status(8)
+	// reports it as one unless it is told not to. The pool comes after it.
+	poolQuery = `sh -c 'zpool list -H -o name,health "$1" && ZPOOL_STATUS_NON_NATIVE_ASHIFT_IGNORE=1 zpool status -x "$1"' hfs-smoke `
 )
 
 // unknownBefore goes into the evidence of every look: a pass says nothing of these.

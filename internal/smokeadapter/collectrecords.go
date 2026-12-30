@@ -121,7 +121,7 @@ func (g *gathered) oracle() error {
 	if r.PlanHash != g.req.PlanHash || r.Volume != g.req.Volume || r.Step != step.Step.ID || !r.Terminal || !r.Success || r.Checkpoint == 0 {
 		return refused("the receipt of L07 is of another step, or not of one that passed")
 	}
-	g.checkpoint = r.Checkpoint
+	g.checkpoint, g.oracleDigest = r.Checkpoint, r.OracleDigest
 	want, err := expectedOf(g.req, treeSteps)
 	if err != nil {
 		return err
@@ -211,8 +211,17 @@ func (g *gathered) whole() {
 			g.f.lacks(check, why)
 		}
 	}
-	if !g.ledger.ends.any("mount", did) {
-		g.f.lacks(check, "create has no mount on record that was done")
+	for _, name := range createCommands(g.v) {
+		if !g.ledger.ends.any(name, did) && !slices.ContainsFunc(g.ledger.open, func(key string) bool { return strings.HasSuffix(attemptOf(key), "."+name) }) {
+			g.f.lacks(check, "create has no "+name+" on record that was done")
+		}
+	}
+	for key := range g.ledger.ends {
+		if before := attemptBefore(key); before != "" && !slices.Contains(g.ledger.open, before) {
+			if _, ok := g.ledger.ends[before]; !ok {
+				g.f.lacks(check, key+" is on record without "+before)
+			}
+		}
 	}
 	recorded := map[string]bool{}
 	for _, o := range steps {
@@ -227,6 +236,37 @@ func (g *gathered) whole() {
 			g.f.lacks(check, cmp.Or(id, name)+" has no record, or no probe that was done")
 		}
 	}
+}
+
+// createCommands are the commands of create that change something, all of which a whole run did.
+func createCommands(v labrunner.SmokeVolume) []string {
+	if v.Formation == nil {
+		return []string{"host-dir", "node-init", "config", "volume-init", "serve", "mount"}
+	}
+	names := []string{"authority", "mount"}
+	for _, n := range formedNodes(v) {
+		names = append(names, "join-"+n.role)
+		for _, each := range []string{"host-dir", "node-init", "cluster", "config", "serve", "identity", "install"} {
+			names = append(names, n.command(each))
+		}
+		if n.role != "a" { // which made it
+			names = append(names, n.command("authority-copy"))
+		}
+	}
+	return names
+}
+
+// attemptBefore is the key of the attempt before that of key, or nothing for a first one.
+func attemptBefore(key string) string {
+	first := attemptOf(key)
+	n, err := strconv.Atoi(strings.TrimPrefix(key, first+"."))
+	switch {
+	case err != nil || n < 2:
+		return ""
+	case n == 2:
+		return first
+	}
+	return first + "." + strconv.Itoa(n-1)
 }
 
 // keyOf is STEP.COMMAND, with .NUMBER from the second attempt on, of a file of the ledger for
@@ -271,7 +311,11 @@ func foreignRecords(req labrunner.SmokeRequest, f findings) {
 			if strings.HasSuffix(s.Contract, ":"+v.ID) {
 				one.Step = s
 				steps[v.ID+"."+s.ID] = true
-				single[filepath.Base(operationPath(one))], single[filepath.Base(seenPath(one))] = true, true
+				if slices.Contains(writeSteps, s.Test) {
+					one.Operation = s.Test
+					single[filepath.Base(operationPath(one))] = true
+					single[filepath.Base(seenPath(one))] = len(operationOf(one, nil, 0).Unpredicted) != 0
+				}
 			}
 		}
 	}
@@ -300,5 +344,14 @@ func journalSteps(req labrunner.SmokeRequest) (map[string]string, error) {
 			states[r.ID] = r.Status
 		}
 	}
-	return states, cleanJournal(req)
+	err := cleanJournal(req)
+	for _, step := range req.Plan.Steps {
+		if step.ID == req.Step.ID {
+			break
+		}
+		if err == nil && states[step.ID] != "passed" {
+			err = refused("the runner has step %s as %q, not as passed", step.ID, states[step.ID])
+		}
+	}
+	return states, err
 }

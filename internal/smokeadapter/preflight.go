@@ -204,7 +204,7 @@ func (t *Transport) preflightHost(ctx context.Context, m Machine, name string, l
 	if err := f.note("versions", name, host, err); err != nil {
 		return err
 	}
-	free, err := t.headroom(ctx, m, p.Budget, p.Live.MinFreeBytes)
+	free, err := t.headroom(ctx, m, p.Budget, p.Live.MinFreeBytes, len(placesOn(p, name)) > 1)
 	if err == nil && p.Live.DaemonFacts && p.Live.MinFreeBytes <= 0 {
 		err = refused("%s", noFloor)
 	}

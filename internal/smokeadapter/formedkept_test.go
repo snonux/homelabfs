@@ -11,9 +11,8 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/admin"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/labrunner/treedigest"
+	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
 // formedWriting is a lab with a volume on three nodes and a plan that lets the probe write.
@@ -37,25 +36,18 @@ func (m *machines) position(t *testing.T) *admin.Position {
 	return &p
 }
 
-// nodesHave makes every node answer for all slots up to the owner's newest one, with the digest
-// of what is in the export at that slot. first is shell as in answers.
+// nodesHave makes every node answer for all slots up to the owner's newest one, and for that one
+// with the digest of what is in the export. first is shell as in answers.
 func (m *machines) nodesHave(t *testing.T, first string) {
 	t.Helper()
-	slot := m.position(t).Sequence
-	record, err := readMade(m.req)
-	must(t, err)
-	volume, err := fsapi.ParseUUID(record.VolumeID)
-	must(t, err)
-	digest, err := treedigest.Digest(volume, slot, m.exported(t))
-	must(t, err)
 	for name, at := range nodeAt {
 		m.file(t, at+"replica", fmt.Sprintf(`no() { echo "homelabfs: replica inspection: normalnode: $*" >&2; exit 1; }
-newest=$(sed 's/.*"sequence":\([0-9]*\).*/\1/' %s)
-[ $3 = %d ] && digest=%s || digest=%s
-%s
+newest=$(sed 's/.*"sequence":\([0-9]*\).*/\1/' '%[1]s/position')
+[ $3 = $newest ] && digest=$('%[1]s/bin/homelabfs' tree-digest '%[1]s/export' $2 $3) || digest=%[2]s
+%[3]s
 [ $3 -le $newest ] || no "A has not published this slot as far as it told this node: slot $3, and A is at $newest"
-echo '{"node":"%s","volume":"'$2'","slot":'$3',"certificate":{"stream_origin":"o","stream_journal":"j","sequence":900,"sha256":"s"},"received":'$3',"durable":'$3',"applied":'$3',"journal_received":901,"journal_durable":900,"digest":"'$digest'","objects":12,"bytes":9}'
-`, m.path("position"), slot, digest, strings.Repeat("e", 64), first, nodeIDs[name]))
+echo '{"node":"%[4]s","volume":"'$2'","slot":'$3',"certificate":{"stream_origin":"o","stream_journal":"j","sequence":900,"sha256":"s"},"received":'$3',"durable":'$3',"applied":'$3',"journal_received":901,"journal_durable":900,"digest":"'$digest'","objects":12,"bytes":9}'
+`, m.dir, strings.Repeat("e", 64), first, nodeIDs[name]))
 	}
 }
 
@@ -64,6 +56,7 @@ echo '{"node":"%s","volume":"'$2'","slot":'$3',"certificate":{"stream_origin":"o
 func TestStepsOnThreeNodes(t *testing.T) {
 	m := formedWriting(t, "")
 	m.hosts(t)
+	m.req.Plan.Steps = labrunner.SmokeSteps(m.req.Plan, 60)
 	m.nodesHave(t, "")
 	for _, operation := range []string{"L01", "L02", "L03", "L04", "L05", "L06", "L09"} {
 		r, err := m.step(t, operation)
@@ -89,14 +82,20 @@ func TestStepsOnThreeNodes(t *testing.T) {
 func TestNodesThatAreNotReady(t *testing.T) {
 	const silent = `[ $1 = f2 ] && no "replication not READY: slot $3 is selected in frame 9"`
 	m := formedWriting(t, "")
+	m.req.Plan.Steps = labrunner.SmokeSteps(m.req.Plan, 60)
 	m.adapter.pause = 0
 	for name, tc := range map[string]struct{ first, want string }{
-		"another tree at B": {`[ $1 = f2 ] && digest=` + strings.Repeat("d", 64), "f2: at slot 1 it has not the tree"},
+		"another tree at B": {`[ $1 = f2 ] && digest=` + strings.Repeat("d", 64), "f2: at slot 1 it has not the expected tree"},
 		"another volume":    {`[ $1 = f1 ] && set -- $1 ` + nodeIDs["f0"] + ` $3`, "f1: not an answer to the question"},
 	} {
 		m.nodesHave(t, tc.first)
 		if r, err := m.step(t, "L01"); err != nil || r.Success || slices.Contains(r.Checks, "replicas-ready") || !strings.Contains(r.Message, "not proven: replicas-ready (") || !strings.Contains(r.Message, tc.want) {
 			t.Errorf("%s: %q, %v", name, r.Message, err)
+		}
+	}
+	for _, operation := range treeSteps { // L09 wants their records
+		if r, err := m.step(t, operation); err != nil || !r.Success {
+			t.Fatalf("%s: %q, %v", operation, r.Message, err)
 		}
 	}
 	m.nodesHave(t, silent)

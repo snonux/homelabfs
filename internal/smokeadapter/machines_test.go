@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/labrunner/treedigest"
 )
 
 // The commands of create and L10 run here for real, in one directory that stands for both
@@ -317,6 +319,18 @@ func fakeDaemon(dir string, args []string) {
 		if err := c.Run(); err != nil {
 			os.Exit(c.ProcessState.ExitCode())
 		}
+		return
+	}
+	if args[0] == "tree-digest" { // EXPORT VOLUME SLOT
+		tree, err := exportedTree(args[1])
+		fail(err)
+		volume, err := fsapi.ParseUUID(args[2])
+		fail(err)
+		slot, err := strconv.ParseUint(args[3], 10, 64)
+		fail(err)
+		digest, err := treedigest.Digest(volume, slot, tree)
+		fail(err)
+		fmt.Println(digest)
 		return
 	}
 	if args[0] == "-version" {

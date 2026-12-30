@@ -8,10 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// The independent review of the removal of a volume on three nodes. At 7919eec1 R1 to R4 fail:
-// they are its findings. R5 and R6 pass.
+// The independent review of the removal of a volume on three nodes. R1 to R4 were its findings.
 
 // ownPrograms gives the node at its own programs, so that one of them can be another there.
 func (m *machines) ownPrograms(t *testing.T, at string) {
@@ -100,7 +101,12 @@ func TestReviewACrashAtTheStopKeepsAll(t *testing.T) {
 // and no later step looks at the content again before L10 removes all.
 func TestReviewAnotherTreeInL09(t *testing.T) {
 	m := formedWriting(t, "")
-	m.hosts(t)
+	m.req.Plan.Steps = labrunner.SmokeSteps(m.req.Plan, 60)
+	for _, operation := range treeSteps {
+		if r, err := m.step(t, operation); err != nil || !r.Success {
+			t.Fatalf("%s: %q, %v", operation, r.Message, err)
+		}
+	}
 	m.nodesHave(t, `[ $1 = f2 ] && digest=`+strings.Repeat("d", 64))
 	r, err := m.step(t, "L09")
 	if err != nil || slices.Contains(r.Checks, "bounded-lag") {

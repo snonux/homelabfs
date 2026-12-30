@@ -10,9 +10,9 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// Attacks of the independent review that collect and preflight did not withstand.
+// Attacks of the independent review that collect and preflight did not withstand at first.
 
-func TestRedCollect(t *testing.T) {
+func TestReviewCollect(t *testing.T) {
 	t.Parallel()
 	m := collected(t)
 	const id = "hfs-smoke-run-f0"
@@ -91,7 +91,7 @@ func TestRedCollect(t *testing.T) {
 
 // The journals of a volume on three nodes are below /var/db/hfs-smoke. If that is a file system
 // of its own without room, the run cannot have disk_bytes there.
-func TestRedHeadroomWhereTheJournalsGo(t *testing.T) {
+func TestReviewHeadroomWhereTheJournalsGo(t *testing.T) {
 	m := threeNodes(t).hosts(t)
 	must(t, os.Mkdir(m.path("nodes/f2/formed"), 0o700))
 	old := m.text(t, "bin/df")
@@ -108,7 +108,7 @@ case "$d" in */formed*) [ "$1" = -PkT ] && t=" zfs" h=" Type"; echo "Filesystem$
 // What zpool status -x says of a pool without any fault whose disk has larger sectors than the
 // pool was made with, as in a guest whose disk is a volume of the host's pool. The query must
 // ask zpool to leave that out: ZPOOL_STATUS_NON_NATIVE_ASHIFT_IGNORE, see zpool-status(8).
-func TestRedAPoolWithLargerSectorsIsHealthy(t *testing.T) {
+func TestReviewAPoolWithLargerSectorsIsHealthy(t *testing.T) {
 	m := threeNodes(t).hosts(t)
 	old := m.text(t, "bin/zpool")
 	must(t, writeProgram(m.path("bin/zpool"), strings.Replace(old, "#!/bin/sh\n", `#!/bin/sh

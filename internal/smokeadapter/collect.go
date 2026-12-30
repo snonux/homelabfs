@@ -24,6 +24,8 @@ type gathered struct {
 	ledger ledgerView
 	// checkpoint is the slot that L07 found, or 0.
 	checkpoint uint64
+	// oracleDigest is what L07 had there.
+	oracleDigest string
 	// asks are the nodes that have the candidate installed: only that program is started.
 	asks map[string]bool
 	// serves is true if the owner's daemon answered and is the recorded one.
@@ -184,6 +186,8 @@ func (a adapter) newestOf(ctx context.Context, g *gathered, m made) (admin.Repli
 		if shown.Slot == 0 && g.checkpoint != 0 {
 			if shown, err = g.t.inspect(ctx, g.v, m, g.v.Owner, g.checkpoint); err != nil {
 				shown = admin.ReplicaInspection{} // it can be about another slot
+			} else if shown.Digest != g.oracleDigest {
+				return shown, refused("at L07's checkpoint %d it has the digest %s now, L07 had %s", shown.Slot, shown.Digest, g.oracleDigest)
 			}
 		}
 		if err == nil || notThere(err, 0) { // behind the checkpoint: then from the first slot
