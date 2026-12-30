@@ -128,7 +128,7 @@ The package says that "a person or a script" brings each file. `exclusion.questi
 ## G5: small ones
 
 - Behind `I4` the attempt has 1024 questions (`maxQuestions`), and then asks for "a new command". A new command goes on with the same attempt, so it can never ask again. That takes more than a month. **Cured:** `I5` has no last question.
-- If a try of `enters` left its mark at the door and the next one ends with another error, nobody takes the mark back (`GiveUp`). Every ask is `BUSY` until the mark is too old, two pauses of the node. A wait, no more.
+- If a try of `enters` left its mark at the door and the next one ends with another error, nobody takes the mark back (`GiveUp`). Every ask is `BUSY` until the mark is too old, two pauses of the node. A wait, no more. **Cured:** a try that ends takes it back.
 - `serves` in the spec is shown by a proof that asks the server itself. The way through the door was not run anywhere; my test does it now.
 
 ## What I attacked and what held

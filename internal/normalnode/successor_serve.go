@@ -240,18 +240,32 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	if err != nil {
 		return Served{}, err
 	}
+	if err := v.untilFree(ctx, r, func() error { return v.enters(ctx, s, k) }); err != nil {
+		return Served{}, err
+	}
+	if v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
+		v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
+	}
+	return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, nil
+}
+
+// untilFree tries again while somebody else has the place that the install needs. Such a try left a mark that lets no ask in before it. If
+// it comes to nothing the mark goes, or every ask would be BUSY until it is too old.
+func (v *successorServer) untilFree(ctx context.Context, r *serveRun, enters func() error) error {
 	for {
-		err := v.enters(ctx, s, k)
+		err := enters()
+		if err == nil {
+			return nil
+		}
 		if !errors.Is(err, participant.ErrAsked) && !errors.Is(err, participant.ErrOtherInstall) {
-			if err == nil && v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
-				v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
-			}
-			return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, err
+			v.n.takeover.door.GiveUp(r.s.Hash)
+			return err
 		}
 		r.waitsNow()
 		select {
 		case <-ctx.Done():
-			return Served{}, ctx.Err()
+			v.n.takeover.door.GiveUp(r.s.Hash)
+			return ctx.Err()
 		case <-time.After(servePause):
 		}
 	}
