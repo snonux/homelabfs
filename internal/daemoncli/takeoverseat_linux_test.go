@@ -228,9 +228,9 @@ func newSeat(t *testing.T, plan seatPlan) *seat {
 	s.p = &proof{catchUpCluster: s.catchUpCluster, e: s.e, stop: make(chan struct{})}
 	policy := livePolicy(t, s.e.client(coord.Operator), s.serveCluster)
 	t.Cleanup(s.stop)
-	s.serve(plan)
+	s.gated()
+	s.serve(plan, policy)
 	s.checkpointOfA()
-	s.register(policy)
 	for _, i := range []int{1, 2} {
 		s.copyCheckpoint(i)
 	}
@@ -238,17 +238,17 @@ func newSeat(t *testing.T, plan seatPlan) *seat {
 	for _, i := range []int{1, 2} {
 		s.becomes("no block", i)
 	}
-	s.e.withRoles(t)
 	if plan.etcd != nil { // from now on it hears every call
 		s.e.stop(0)
 		s.e.configs[0].GRPCAdditionalServerOptions = []grpc.ServerOption{grpc.ChainUnaryInterceptor(plan.etcd)}
 		s.e.start(0)
+		s.areOpen()
 	}
 	return s
 }
 
-// serve starts the daemons and clients, and waits until the volume serves.
-func (s *seat) serve(plan seatPlan) {
+// serve starts the daemons and clients, and waits until the volume serves: its authority is registered, and the gates are open.
+func (s *seat) serve(plan seatPlan, policy int64) {
 	s.t.Helper()
 	for i := range s.configs {
 		if i == s.m {
@@ -270,6 +270,8 @@ func (s *seat) serve(plan seatPlan) {
 		}
 	}
 	s.await("the first write", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
+	s.register(policy)
+	s.opens()
 	if plan.writes {
 		s.p.write(3 - s.m)
 	}

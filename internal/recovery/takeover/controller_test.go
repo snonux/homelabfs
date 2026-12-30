@@ -95,6 +95,8 @@ func everyLine() []against {
 		{"C ties two volumes", fact(nodeC, func(f *Facts) { f.Members = append(f.Members, id(9)) }), BlockVolumes, false},
 		{"no room at C", fact(nodeC, func(f *Facts) { f.Room = false }), BlockRoom, false},
 		{"no room here", fact(nodeB, func(f *Facts) { f.Room = false }), BlockRoom, false},
+		{"C runs without the etcd gate", fact(nodeC, func(f *Facts) { f.Gate = false }), BlockNoGate, false},
+		{"this node runs without the etcd gate", fact(nodeB, func(f *Facts) { f.Gate = false }), BlockNoGate, false},
 		{"C has a block", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "TRANSACTION"}} }), "TRANSACTION", false},
 		{"C has no slot", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "NEEDS_OPERATOR(no-selected-slot)"}} }), "NEEDS_OPERATOR(no-selected-slot)", false},
 		{"C has a slow disk", fact(nodeC, func(f *Facts) { f.Blocks, f.Room, f.Members = []Line{{Name: BlockDiskHangs}}, false, nil }), BlockDiskHangs, true},

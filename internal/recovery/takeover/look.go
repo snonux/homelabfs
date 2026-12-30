@@ -194,6 +194,9 @@ func (l *lines) node(cmd Command, f Facts) {
 	default:
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
 	}
+	if !f.Gate {
+		l.add(BlockNoGate, "all_origin_etcd_gate on every node, from their next planned start on. "+RestartCost, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
+	}
 	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
 	if !f.Room && !hangs {
 		l.add(BlockRoom, "a person: one can go only if etcd does not name it and no attempt goes on that may still activate it", "node %s has no room for one more successor authority", at)
