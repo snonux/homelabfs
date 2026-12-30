@@ -34,7 +34,8 @@ type RestoreInput struct {
 	// ToLookAt is logicalview.RangedReplay's. It needs Published.
 	ToLookAt bool
 	// MaxPart bounds the length of the baseline and of each claim artifact, which are read into
-	// memory one at a time that no budget of the view counts. 0: 64 MiB, the most of a stage.
+	// memory that no budget of the view counts: one claim artifact at a time, beside the decoded
+	// baseline. 0: 64 MiB, the most of a stage.
 	MaxPart uint64
 }
 

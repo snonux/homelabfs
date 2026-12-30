@@ -303,7 +303,7 @@ func TestReviewHb5N6aALostCopyBehindTheCheckpoint(t *testing.T) {
 	if err := w.svc[roleB].end(); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.hook[roleB].Simulator.Rename(t.Context(), dir, dir+"-gone"); err != nil {
+	if err := w.hook[roleB].Rename(t.Context(), dir, dir+"-gone"); err != nil {
 		t.Fatal(err)
 	}
 	w.svc[roleB].journals.installed = receiver.InstalledReadback{}

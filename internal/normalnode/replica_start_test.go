@@ -361,11 +361,47 @@ func TestReplicaViewFromTheEmptyVolumeEndsWithAnInstall(t *testing.T) {
 			}
 		})
 	})
-	if s, _, err := w.svc[roleB].replicaView(t.Context(), 3); s != nil || err == nil {
-		t.Fatal("a view across an install")
+	if s, _, err := w.svc[roleB].replicaView(t.Context(), 3); s != nil || !errors.Is(err, ErrNotReady) {
+		t.Fatal("a view across an install", err)
 	}
 	w.unused(roleB)
 	w.begun(roleB, 3, &first)
+}
+
+// A checkpoint is installed behind the rebuild, before the look at the journals, and cuts B's copy
+// of C's. That is no fault of the disk: B is not ready, and the next try has the new start.
+func TestReplicaViewReplacedBeforeTheJournalsAreRead(t *testing.T) {
+	for _, before := range []bool{false, true} { // B began at a checkpoint, or at the empty volume
+		w := newStartWorld(t, 7706)
+		w.slots(roleC, roleB, roleC)
+		if before {
+			w.resynced(w.published())
+		}
+		w.fed(roleB)
+		w.slots(roleC, roleB)
+		second := w.published()
+		order := w.ordered()
+		b := w.svc[roleB]
+		s, cut, from, err := b.replicaViewFrom(t.Context(), 3)
+		if err != nil || (from != nil) != before {
+			t.Fatal(from, err)
+		}
+		// Without an install the same error stays what it is.
+		if err := b.unlessReplaced(t.Context(), b.current(), from, errViewStart); !errors.Is(err, errViewStart) {
+			t.Error(err)
+		}
+		if err := w.installs(t.Context(), order); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := b.certified(t.Context(), b.current(), cut, from); !errors.Is(err, ErrNotReady) || errors.Is(err, errViewStart) || !strings.Contains(err.Error(), "another checkpoint was installed") {
+			t.Errorf("before %v: %v", before, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		w.unused(roleB)
+		w.begun(roleB, 5, &second)
+	}
 }
 
 // A publishes another checkpoint while it reads the one before, and the files of that one go. It
