@@ -15,7 +15,8 @@ import (
 // BlockNotCold: a cold start is named, and the B of the authority lives.
 const BlockNotCold = "NOT_A_COLD_START"
 
-const needsCold = "a person: that B has lost its RAM. If the guests of all earlier launches were stopped by the fence broker, give the command with --cold: it wants the record of each such stop. Else have the broker stop the guest first, and start it again under its grant"
+// NeedsCold is the way on for a B that was started again.
+const NeedsCold = "a person: that B has lost its RAM. If the guests of all earlier launches were stopped by the fence broker, give the command with --cold: it wants the record of each such stop. Else have the broker stop the guest first, and start it again under its grant"
 
 // trigger is what the attempt is for everybody who hears of it. Etcd, both logs, each request and the manifest have it.
 func (c Command) trigger() transition.Trigger {

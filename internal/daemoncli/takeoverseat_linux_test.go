@@ -502,7 +502,7 @@ func (s *seat) noWayOn(live ...string) {
 	for m, name := range map[int]string{1: takeover.BlockOwnLaunch, 2: takeover.BlockOtherLaunch} {
 		r := s.refused(m, append(named, "--node-gone", s.configs[1].NodeID)...)
 		i := slices.IndexFunc(r.Refused, func(l admin.PlanLine) bool { return l.Name == name })
-		if i < 0 || !strings.Contains(r.Refused[i].Needs, "the first version has no way for that") {
+		if i < 0 || !strings.Contains(r.Refused[i].Needs, "--cold") {
 			s.t.Errorf("daemon %d: %+v", m, r.Refused)
 		}
 		if p := s.plan(m, s.named()...); p.Verdict != admin.PlanBlocked {

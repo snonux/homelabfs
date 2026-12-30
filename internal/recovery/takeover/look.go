@@ -184,7 +184,7 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 // prospective pair"): B, in the launch that has the RAM of the old authority, and the third node.
 func (l *lines) launches(s *seen, here, there Facts) {
 	b := s.authority.OwnerPartner
-	const over = needsCold
+	const over = NeedsCold
 	switch {
 	case here.By == b:
 		s.pair = [2]record.Launch{here.By, there.By}

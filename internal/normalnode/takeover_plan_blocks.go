@@ -217,11 +217,10 @@ func (f planFacts) other() (record.UUID, bool) {
 	return rest[0], true
 }
 
-// launchBlocks: a takeover needs both nodes that are not A, and B in the launch that has the RAM.
+// launchBlocks: a takeover needs both nodes that are not A, and B in the launch that has the RAM, or a cold start.
 func (f planFacts) launchBlocks(l *planLines) {
-	const over = "a person: a B that was restarted has lost its RAM, and the first version has no way for that"
 	if err := earlierLaunch(f.authority, f.self); err != nil && f.self.Node != f.authority.Sequencer.Node {
-		l.add(BlockOwnLaunch, over, "%v", err)
+		l.add(BlockOwnLaunch, takeover.NeedsCold, "%v", err)
 	}
 	other, ok := f.other()
 	if !ok {
@@ -233,7 +232,7 @@ func (f planFacts) launchBlocks(l *planLines) {
 	case !seen || !f.ready(other):
 		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s has no session with this one that is ready, and there is no pair without it", other)
 	case earlierLaunch(f.authority, launch) != nil:
-		l.add(BlockOtherLaunch, over, "node %s runs as launch %s, but the authority names launch %s as B", other, launch.Incarnation, f.authority.OwnerPartner.Incarnation)
+		l.add(BlockOtherLaunch, takeover.NeedsCold, "node %s runs as launch %s, but the authority names launch %s as B", other, launch.Incarnation, f.authority.OwnerPartner.Incarnation)
 	}
 }
 
