@@ -88,8 +88,8 @@ func TestReviewBootstrapCommitThenDecline(t *testing.T) {
 	in.Frames = reviewDeclinedFrames(t, in.Frames, last)
 	in.Published.Through = last.Selected
 	checked := 0
-	in.CheckPublished = func(m record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
-		check, err := fsservice.CheckReplicaPublications(m, in.View.Authority, in.Frames)
+	in.CheckPublished = func(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (logicalview.CheckPublication, error) {
+		check, err := fsservice.CheckReplicaPublications(m, retired, in.View.Authority, in.Frames)
 		if err != nil {
 			return nil, err
 		}

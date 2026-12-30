@@ -108,6 +108,13 @@ type RoleConfig struct {
 	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
 	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
 	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+	// Resync lets this node take part in a resync that an operator asks for
+	// (CatchUp.RequestResync; Checkpoints E3 and E5, "Policy driver"): A writes the policies, every
+	// replica serves the checkpoint that it has, and a replica that A's policy names fetches and
+	// installs it. false, the default: no policy, no reply and no dial. Not together with runs,
+	// whose capacity policy drives the same machine without anybody asking.
+	Resync bool
+
 	// runs joins phase slots and ordinary writes in one order (run_roles.go). Nil, always
 	// but in tests: none of that is built, and every byte and its order are as without it.
 	// No daemon may set it before the conditions of the key are met
@@ -175,6 +182,9 @@ type Carrier interface {
 func (c RoleConfig) check() error {
 	if c.Committed == nil || c.Journals == nil || !c.Journal.Valid() || !c.PermissionView.Valid() || c.Budget == nil || c.Limits == (logicalview.Limits{}) {
 		return fmt.Errorf("normalnode: incomplete role configuration")
+	}
+	if c.Resync && c.runs != nil {
+		return fmt.Errorf("normalnode: a resync on request and runs exclude each other: %w", fsapi.Invalid)
 	}
 	return c.runs.check(c.Carrier)
 }

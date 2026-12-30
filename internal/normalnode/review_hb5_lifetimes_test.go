@@ -33,7 +33,7 @@ func TestReviewHb5RestartBeforeThePredecessorCheckpoint(t *testing.T) {
 		t.Fatal("wanted a manifest without a slot of the ended lifetime")
 	}
 	w.net.settle()
-	check, err := fsservice.CheckReplicaPublications(m, w.authority, w.closureOfA().frames)
+	check, err := fsservice.CheckReplicaPublications(m, nil, w.authority, w.closureOfA().frames)
 	if err != nil {
 		t.Fatal("the checkpoint after a restart is refused:", err)
 	}
@@ -130,7 +130,7 @@ func TestReviewHb5ReceiptsOfBAreNotInItsJournal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m.Sources = sources
-			check, err := fsservice.CheckReplicaPublications(m, r.authority, cl.frames)
+			check, err := fsservice.CheckReplicaPublications(m, nil, r.authority, cl.frames)
 			if err != nil {
 				t.Fatal(err)
 			}

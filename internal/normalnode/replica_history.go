@@ -145,7 +145,11 @@ func (h *replicaHistory) behind(ref record.NormalRef) (func() ([]byte, error), e
 	if err != nil {
 		return nil, err
 	}
-	cur, err := src.Cursor(h.ctx, &ref)
+	after := &ref
+	if ref.Sequence == 0 {
+		after = nil // from the first frame here
+	}
+	cur, err := src.Cursor(h.ctx, after)
 	if err != nil {
 		return nil, err
 	}

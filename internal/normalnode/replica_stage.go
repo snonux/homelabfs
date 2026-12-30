@@ -2,7 +2,7 @@ package normalnode
 
 import (
 	"context"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,118 +14,46 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Holders of a published closure checkpoint (task 4m5) that have it whole and
-// verified in memory: for a policy that A writes, and as a source on the same
-// disk. A in its store; a replica that installed D in its gated root. Requests
-// of other nodes are served from the files (stage_shelf.go).
+// The published closure checkpoint on this node's own disk (task 4m5): read whole before A writes
+// a policy that names it, and as a source for a stage on the same disk. An artifact can have a GiB
+// and a guest has two, so both go through the files in pieces of 4 MiB and keep no artifact.
+// Requests of other nodes are served in the same way (stage_shelf.go).
 
-func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthority) (*receiver.StageHolder, record.ClosureCheckpoint, error) {
-	m, raw, err := closurestore.ReadCurrent(ctx, b, a.Cluster, a.Closure)
-	if err != nil || raw == nil {
-		return nil, m, err
+// wholeStored reads every byte of the checkpoint at, which CURRENT named. Then it reads CURRENT and
+// the manifest once more, since the files of one that was replaced meanwhile can go. false: it was
+// replaced.
+func wholeStored(ctx context.Context, b segment.Backend, a record.NormalAuthority, at closurestore.Checkpoint) (bool, error) {
+	bad := receiver.CheckFiles(ctx, b, at.Manifest, func(ref record.ArtifactRef) string { return storeFile(a, "artifact", ref.SHA256) })
+	now, still, err := closurestore.ReadCurrentManifest(ctx, b, a.Cluster, a.Closure)
+	same := still && now.Digest == at.Digest
+	if err != nil || same && bad != nil {
+		return false, errors.Join(bad, err)
 	}
-	d, err := record.ClosureCheckpointDigest(m)
-	if err != nil {
-		return nil, m, err
-	}
-	dir := closurestore.Root + "/" + a.Cluster.String() + "/" + a.Closure.String()
-	manifest, err := readDiskFile(ctx, b, dir+"/manifest-"+hex.EncodeToString(d[:]), record.MaxFrame)
-	if err != nil {
-		return nil, m, err
-	}
-	arts, err := readHolderFiles(ctx, b, m, raw, func(a record.ArtifactRef) string {
-		return dir + "/artifact-" + hex.EncodeToString(a.SHA256[:])
-	})
-	if err != nil {
-		return nil, m, err
-	}
-	h, err := pointedHolder(d, manifest, arts)
-	if err != nil || m.Predecessor == nil {
-		return h, m, err
-	}
-	// The store keeps the current checkpoint's predecessor, for a replica that
-	// missed it. If it is gone or damaged, this checkpoint is whole all the
-	// same and is served without it.
-	if prev, err := readDiskFile(ctx, b, dir+"/manifest-"+hex.EncodeToString(m.Predecessor[:]), record.MaxFrame); err == nil {
-		_ = h.KeepPredecessor(prev) // refuses other bytes and then keeps none
-	}
-	return h, m, nil
+	return same, nil
 }
 
-// CURRENT or the installed pointer already selected d. A second valid
-// manifest may describe all the same artifacts under a different identity.
-// Never offer its bytes or use its digest with the first manifest's cuts.
-func pointedHolder(d record.Hash, manifest []byte, arts map[string][]byte) (*receiver.StageHolder, error) {
-	h, err := receiver.NewStageHolder(manifest, arts)
+// localStage is a source of the checkpoint that this node's own disk has: the one of its store, else
+// the installed one. It checks each piece when it is asked for.
+type localStage struct {
+	disk segment.Backend
+	*heldStage
+}
+
+func (h localStage) Fetch(ctx context.Context, req receiver.StageRequest) ([]receiver.StageChunk, error) {
+	c, err := h.piece(ctx, h.disk, req, func() bool { return true })
 	if err != nil {
 		return nil, err
 	}
-	if h.Checkpoint() != d {
-		return nil, fmt.Errorf("normalnode: holder manifest differs from selected checkpoint: %w", segment.ErrCorrupt)
-	}
-	return h, nil
+	return []receiver.StageChunk{c}, nil
 }
 
-func readHolderFiles(ctx context.Context, b segment.Backend, m record.ClosureCheckpoint, raw []byte, path func(record.ArtifactRef) string) (map[string][]byte, error) {
-	refs, err := receiver.StageArtifacts(m, raw)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]byte{m.Baseline.Name: raw}
-	for _, ref := range refs[1:] {
-		data, err := readDiskFile(ctx, b, path(ref), int64(ref.Length))
-		if err != nil {
-			return nil, err
-		}
-		out[ref.Name] = data
-	}
-	return out, nil
-}
-
-func archiveArts(m record.ClosureCheckpoint) []record.ArtifactRef {
-	var out []record.ArtifactRef
-	for _, a := range m.Archive {
-		out = append(out, a.Artifact)
-	}
-	return out
-}
-
-func gatedHolder(ctx context.Context, b segment.Backend, a record.NormalAuthority) (*receiver.StageHolder, record.ClosureCheckpoint, error) {
-	d, m, ok, err := receiver.InstalledManifest(ctx, b, a)
-	if err != nil || !ok {
-		return nil, m, err
-	}
-	dir := receiver.StageDirectory(a.Cluster, a.Volumes[0].Volume, a.Volumes[0].Generation, d)
-	manifest, err := readDiskFile(ctx, b, dir+"/manifest", 64<<20)
-	if err != nil {
-		return nil, m, err
-	}
-	root := fmt.Sprintf("%s/root-%x", receiver.GatedDirectory(a.Cluster, a.Volumes[0].Volume, a.Volumes[0].Generation), d)
-	raw, err := readDiskFile(ctx, b, root+"/"+m.Baseline.Name, int64(m.Baseline.Length))
-	if err != nil {
-		return nil, m, err
-	}
-	arts, err := readHolderFiles(ctx, b, m, raw, func(a record.ArtifactRef) string { return root + "/" + a.Name })
-	if err != nil {
-		return nil, m, err
-	}
-	h, err := pointedHolder(d, manifest, arts)
-	return h, m, err
-}
-
-func localHolder(ctx context.Context, b segment.Backend, a record.NormalAuthority) (receiver.StageSource, record.ClosureCheckpoint, error) {
-	h, m, err := storeHolder(ctx, b, a)
-	if err != nil {
-		return nil, m, err
-	}
-	if h != nil {
-		return h, m, nil
-	}
-	h, m, err = gatedHolder(ctx, b, a)
+// localSource is the localStage of this disk, nil if it has no checkpoint.
+func localSource(ctx context.Context, b segment.Backend, a record.NormalAuthority) (receiver.StageSource, error) {
+	h, err := selectedStage(ctx, b, a)
 	if err != nil || h == nil {
-		return nil, m, err
+		return nil, err
 	}
-	return h, m, nil
+	return localStage{b, h}, nil
 }
 
 func readDiskFile(ctx context.Context, b segment.Backend, name string, limit int64) (_ []byte, retErr error) {

@@ -302,6 +302,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		"beside the roles, without a right: it grants, accepts, selects and publishes nothing": { // C50
 			"catchup.go catchUpRound.flush: own.Exclusive",          // checkpoints of the receiver
 			"replica_resync.go writeReplicaPolicies: own.Exclusive", // ReplicaPolicy of a published checkpoint
+			"resync_request.go CatchUp.appendPolicy: own.Exclusive", // the same, for an operator, and its completion
 			"retention.go Node.startRetention: o.Exclusive",
 			"retention.go gcTrim.run: o.Exclusive",             // the trim and its release
 			"retention_cleanup.go gcTrim.compact: o.Exclusive", // its cleaning
@@ -341,7 +342,6 @@ func TestWhoShowsACut(t *testing.T) {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
-			"restart_finish.go closure.finishLeft: view.Adopt",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

@@ -93,7 +93,6 @@ func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r re
 	}
 	c.recipient.Adopt(a)
 	c.verifier.Adopt(a)
-	c.view.Adopt(a)
 	if err := c.endWrite(ctx, w, decline, left.Selected); err != nil {
 		return nil, err
 	}

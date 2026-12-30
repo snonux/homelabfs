@@ -83,6 +83,7 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 		txn + "choose: OriginFragment",
 		txn + "selected: NormalResult",
 		"internal/recovery/machine_install.go declineFrame: OriginChoice", // under the successor
+		"internal/recovery/machine_install.go stageFrame: OriginFragment", // of a grant that the launch before it never saved, before its DECLINE
 		"internal/replication/allorigin/adapter.go Submit: Submit",        // hands the Status on; the daemon uses the adapter for reads
 		own + "barrier.go barrierRoom: NormalBarrier",                     // for its size; HandleBarrier writes the one that A made
 		own + "handlers.go HandleSelection: NormalResult",

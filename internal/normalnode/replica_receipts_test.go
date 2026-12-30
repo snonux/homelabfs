@@ -78,7 +78,7 @@ func (w *releasedWorld) suffixFromB(t *testing.T, before storage.Image) {
 	if !reflect.DeepEqual(got.Evidence.Acceptances, want.Evidence.Acceptances) || string(got.Evidence.Result) != string(want.Evidence.Result) || !reflect.DeepEqual(got.Stage.Operations, want.Stage.Operations) {
 		t.Fatalf("the claim differs from A's:\n%+v\n%+v", got, want)
 	}
-	check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, w.authority, h)
+	check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, nil, w.authority, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestReplicaSuffixWithoutTheReceiptOfTheFragment(t *testing.T) {
 		"another receipt": {withoutFrame{h, prepared, raw}, fsapi.Stale},
 	} {
 		t.Run(name, func(t *testing.T) {
-			check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, w.authority, test.h)
+			check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, nil, w.authority, test.h)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +180,7 @@ func TestAnotherChoiceInAHeldPlaceIsStale(t *testing.T) {
 			if e.Selected.Certificate, err = record.NormalReference(e.Proof); err != nil {
 				t.Fatal(err)
 			}
-			check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, w.authority, h)
+			check, err := fsservice.CheckReplicaPublications(record.ClosureCheckpoint{Cut: *want.Stage.Previous, IssuedThrough: want.Stage.Previous.Slot.Serial}, nil, w.authority, h)
 			if err != nil {
 				t.Fatal(err)
 			}

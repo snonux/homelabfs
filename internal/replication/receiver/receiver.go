@@ -86,6 +86,10 @@ type Config struct {
 	// Permitted is asked before each frame that r appends to Own, and before a resync install
 	// changes the copies; nil means always. It must not call r.
 	Permitted func() bool
+	// MayInstall is asked beside Permitted before a resync install changes the first copy, and at
+	// no other place; nil means always. The node says no once it installs another authority: no
+	// promise needs to come before that. It is asked under the locks of r and must not call r.
+	MayInstall func() bool
 	// OwnRoom is asked before each checkpoint; nil means always. awaited: a trim waits for it
 	// (keep.go). One without room stays pending as CHECKPOINT_BLOCKED, and the pass goes on to
 	// the others. It must not call r.
@@ -109,6 +113,10 @@ type Config struct {
 	// Readback is what is known of the installed checkpoint on Backend, shared with the other
 	// readers of that disk (InstalledCutsWithin); nil: r has one of its own.
 	Readback *InstalledReadback
+	// Mends: the caller repairs an installed checkpoint that does not read (MendInstalled, or a
+	// resync to a later one). Open goes on without it then, and nothing rests on it (mend.go).
+	// Off: Open refuses.
+	Mends bool
 }
 
 // Reply is the PROGRESS content for one stream: the current copy length, the
@@ -162,7 +170,9 @@ type copyState struct {
 	trimWaits CopyFrame
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
 	gated bool
-	ck    *checkpointInfo
+	// movedTo is the directory that got the damaged copy, until that is synced (badcopy.go).
+	movedTo string
+	ck      *checkpointInfo
 	// highest is the last frame of the highest checkpoint that any launch of r wrote, or each
 	// different one if there are several; ck can be a lower one since a loss. closure is what the closure checkpoint covers, if it was
 	// asked. missing are those that the open copy does not have, held the cut frame behind
@@ -187,6 +197,7 @@ type Receiver struct {
 	resyncMu    sync.Mutex
 	pendingRoot *pendingInstall // guarded by resyncMu, from publication until adoption
 	installed   *installedRoot
+	broken      error // why the installed checkpoint does not read (mend.go); written under both locks
 	cfg         Config
 	copies      replicaBackend
 	vol         record.NormalVolume
@@ -222,8 +233,7 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err := r.scanEarlier(ctx); err != nil {
 		return nil, err
 	}
-	// A corrupt root pointer fails closed: it is written atomically.
-	if r.installed, err = r.readPointer(ctx); err != nil {
+	if err := r.openInstalled(ctx); err != nil {
 		return nil, err
 	}
 	found, err := r.discover(ctx)
@@ -335,7 +345,11 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	if c.src != nil || c.err != nil {
 		return c, c.err
 	}
-	if err := mkdirAll(ctx, r.cfg.Backend, replicaDirectory(s)); err != nil {
+	if c.movedTo != "" {
+		if err := r.beginAgain(ctx, c); err != nil {
+			return c, err // the next load tries again
+		}
+	} else if err := mkdirAll(ctx, r.cfg.Backend, replicaDirectory(s)); err != nil {
 		c.state, c.err = StateFailed, err
 		return c, err
 	}
@@ -445,7 +459,7 @@ func (r *Receiver) resyncBase(c *copyState) (uint64, bool, bool) {
 		sc, covered = root.cuts[c.stream]
 		covered = covered && sc.Through >= base
 	}
-	if !covered {
+	if !covered && !r.wasPublished(top) {
 		c.through, c.last = preInstallThrough(anchors, c.src.LowerInstances()), record.NormalRef{}
 		return base, false, true
 	}

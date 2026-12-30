@@ -50,7 +50,7 @@ func (f *facts) decode(ref record.NormalRef, out any) error {
 }
 
 // verifyGraph collects the transitive typed closure of roots and checks it
-// with record.VerifyNormalGraph. It is used only for a slot without
+// with record.VerifyNormalGraphAuthorities. It is used only for a slot without
 // predecessor, whose closure is bounded; a missing frame leaves the evidence
 // unknown.
 func (v *Verifier) verifyGraph(lookup func(record.NormalRef) ([]byte, bool), roots []record.NormalRef, selected record.SelectedRef) error {
@@ -80,7 +80,11 @@ func (v *Verifier) verifyGraph(lookup func(record.NormalRef) ([]byte, bool), roo
 	}
 	slices.SortFunc(graph, func(a, b record.RecoveryNode) int { return compareRefs(a.Frame, b.Frame) })
 	recovery := record.NormalRecovery{Authority: v.authority, Selected: &selected, Graph: graph}
-	if err := record.VerifyNormalGraph(recovery, frames); err != nil {
+	installed, err := record.EncodeNormalAuthority(v.authority) // a lifetime seal is checked against it
+	if err != nil {
+		return err
+	}
+	if err := record.VerifyNormalGraphAuthorities(recovery, frames, [][]byte{installed}); err != nil {
 		return reject(fsapi.Invalid, "evidence graph: "+err.Error())
 	}
 	return nil
