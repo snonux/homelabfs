@@ -151,7 +151,7 @@ private mode 0700 directory owned by the effective daemon UID; the socket is mod
 0600 and owned by that UID. Ancestor symlinks are refused. A daemon that was killed or lost its power leaves its
 socket, and the next start removes it by itself, if all of this holds: it has the lock that every daemon with this socket keeps until
 it has closed it (`volume.json` of the volume and the socket's audit log; for `replication-serve` `normal-journal`, exclusively);
-the path is a socket of the daemon's UID with exactly mode 0600, in that private directory; a connection to it is refused. Else it
+the path is a socket of the daemon's UID, of any mode (it is set behind the bind), in that private directory; a connection to it is refused. Else it
 stays and the start is refused (`existing admin socket path preserved`, with the reason, or `another process has the audit`): confirm
 that no daemon owns it before you remove it. The socket's path, as
 written, may have at most 103 bytes on FreeBSD and 107 on Linux; a longer one is

@@ -27,7 +27,7 @@ const reasonAsksDamaged = "ask-log-damaged"
 // the controller has to ask for it: a daemon does only with the keys of the fence broker.
 type CloseConfig struct {
 	// Selected gives the selection certificate of the last selected slot of a volume of which this node
-	// durably holds a verified copy, and false if it has none. The promise lists it (part 7, P1e). It proves
+	// durably holds a verified copy, and false if it has none. Under a successor without a slot it can be the first frame of a journal. The promise lists it (part 7, P1e). It proves
 	// no close, and it is no end of the selected cut.
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
@@ -158,7 +158,7 @@ func (a *Attempt) promises(ctx context.Context) ([]participant.Close, error) {
 		if err != nil {
 			return nil, &passing{"discovery", err}
 		}
-		if ref.Kind != record.NormalSelectionKind || ref.Stream.Cluster != a.c.cfg.Ask.Cluster || ref.Stream.Volume != v.Volume {
+		if ref.Kind != record.NormalSelectionKind && (ref.Kind != record.NormalOpen || First(a.seen.authority)) || ref.Stream.Cluster != a.c.cfg.Ask.Cluster || ref.Stream.Volume != v.Volume {
 			return nil, fmt.Errorf("takeover: %+v is no certificate of a selection in volume %s", ref, v.Volume)
 		}
 		p.Exclusions = append(p.Exclusions, ref)

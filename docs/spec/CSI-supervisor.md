@@ -268,7 +268,7 @@ the daemon, as the daemon does itself, only if all of this holds:
 
 1. it has the records' lock and the volume's lifecycle lock (`volume.json`), which every
    process that makes this socket holds until it has closed it;
-2. the path is a socket of the daemon's uid with mode 0600, and a connection to it is refused.
+2. the path is a socket of the daemon's uid, and a connection to it is refused.
 
 Otherwise the socket stays and the supervisor refuses.
 

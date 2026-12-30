@@ -330,6 +330,11 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		"after every right has ended: the reports of a takeover and its recovery, and nothing else": {
 			"takeover_report.go nodeReport.write: j.Exclusive",
 		},
+		// I3, in the same report and behind the same end of all writers. The journal is the one of the successor, which has no authority
+		// before I4: one frame, OriginOpen, which no other node gets before V1 and which changes no file.
+		"before the commit of a successor: the first frame of the journal that this launch will have under it": {
+			"successor_prepare.go SharedJournals.begin: j.Exclusive",
+		},
 		"A's own origin, under OriginChoice": {
 			"serving_gate.go ownerStream.Place: alloc.Place",
 		},
@@ -378,13 +383,15 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
 			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply
-			"successor_serve.go nodeReport.inherits: r.view",
+			"successor_serve.go nodeReport.viewUnder: r.view",
 			"successor_serve.go nodeReport.inherits: view.Digest",
 			"successor_serve.go nodeReport.inherits: view.Through",
 		},
 		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
 			"takeover_plan_disk.go Node.planMemory: k.view",
-			"takeover_plan_disk.go Node.planMemory: view.Through",
+			"takeover_plan_disk.go Node.planMemory: view.Began",
+			"takeover_selected.go Node.beganWith: k.view",
+			"takeover_selected.go Node.beganWith: view.Began",
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Replication.earlierAnswer: view.Answer",

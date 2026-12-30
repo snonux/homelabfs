@@ -13,18 +13,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Finding 1. The supervisor removed a dead socket of the daemon's user with any mode before. Now one of a daemon that died between its bind and its
-// chmod stays, and nobody but a person brings the volume back.
-func TestReviewSocketsShowsASupervisorThatRefuses(t *testing.T) {
+// Finding 1, cured. The supervisor removes a dead socket of the daemon's user with any mode, also one of a daemon that died between its bind and its
+// chmod.
+func TestReviewSocketsASupervisorBehindADeathBeforeTheMode(t *testing.T) {
 	c, _ := nfsFixture(t, loopbackNFS(t, "127.0.0.1"))
-	dead := deadSocket(t, socketPath(c))
+	deadSocket(t, socketPath(c))
 	if err := os.Chmod(socketPath(c), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeStaleSocket(c); err == nil || !strings.Contains(err.Error(), "with mode 0600") {
-		t.Fatalf("finding 1 is cured, turn this round: %v", err)
+	if err := removeStaleSocket(c); err != nil {
+		t.Fatal(err)
 	}
-	staysSocket(t, socketPath(c), dead)
+	if _, err := os.Lstat(socketPath(c)); !os.IsNotExist(err) {
+		t.Fatal("it stays:", err)
+	}
 }
 
 // A daemon that has closed its listener and still waits for a request keeps its locks: a start beside it is refused, by a link to the control

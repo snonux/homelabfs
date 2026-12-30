@@ -76,7 +76,7 @@ func openEntrance(c RecoveryEntrance) (_ *entrance, retErr error) {
 			retErr = errors.Join(retErr, lock.Close())
 		}
 	}()
-	if err := removeStale("recovery", path, 0o660); err != nil {
+	if err := removeStale("recovery", path); err != nil {
 		return nil, err
 	}
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
