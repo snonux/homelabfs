@@ -6,12 +6,14 @@ package daemoncli
 // takeoverwhole_linux_test.go: a real etcd, the real state machine of the broker, and a host that only pretends to have guests.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
@@ -149,6 +151,18 @@ func (l *coldLab) settled(nodes ...int) {
 	l.noneServes(nodes...)
 }
 
+// joined: another node has the join record of each of these launches. Behind the close of an attempt no launch is under the old authority any
+// more, so settled would wait for good, and a command that comes before the record is refused.
+func (l *coldLab) joined(nodes ...int) {
+	l.t.Helper()
+	for _, m := range nodes {
+		l.p.await("the join record of daemon "+itoa(m), func() bool {
+			h := l.serves[m].node.AdminNotInstalled()
+			return h != nil && h.Reason == normalnode.HeldClosed && !slices.ContainsFunc(h.Also, func(a admin.HeldAlso) bool { return a.Reason == normalnode.HeldJoin })
+		})
+	}
+}
+
 // theRun is the first approval. It names the run of the broker, and stops nothing.
 func (l *coldLab) theRun(attempt string) {
 	l.t.Helper()
@@ -274,6 +288,7 @@ func TestAColdStartBehindAColdStart(t *testing.T) {
 	l.goesDown(1)
 	l.rises(2, 43)
 	l.rises(1, 44)
+	l.joined(1, 2)
 	second := l.cold(2, "--supersede", first)
 	l.theRun(second)
 	if c := l.isOver(); c.State != "FINISHED" || c.Attempt != second {
