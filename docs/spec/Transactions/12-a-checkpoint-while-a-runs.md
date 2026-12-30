@@ -6,9 +6,10 @@
 > `record.MixedChain`), the history digest, the producer of a 3.5 checkpoint, or anything that
 > trims a chain with phase slots.
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
-> hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority.
+> hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
+> 9 its images.
 
-Status: 2026-12-30. Items 2, 3 and 8 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3, 8 and 9 are built, off by default, in Go only and with no caller.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -65,6 +66,14 @@ The rest is a plan.
      highest serials and in `Alive`. Two nodes of which one saw it have one history digest and
      two checkpoints.
 
+   And all of them must begin at the same start. The digests of the images take in the receipts,
+   and those of operations below a start keep their epoch (item 9). So two nodes that begin at
+   different starts find the same files and two checkpoints
+   (`TestReview6bImagesOfStartsOfEveryKindInARow`), and that would stop the trim for good.
+   Default: the producer names the start by its digest, and a node that missed a checkpoint
+   proves the missed ones first, in their order. It still can: nothing is trimmed below a
+   checkpoint before every such node has it, so each has what lies behind its own last start.
+
    With that
    - no node trusts a digest that another one made. A compares the digests before it trims, and
      two that differ stop the trim, by name;
@@ -93,9 +102,8 @@ The rest is a plan.
 
 6. **The steps,** each off by default and with its review:
    - *6a:* the prefix and the digest as a chain. Built.
-   - *6b, a start inside an authority.* Built, item 8. Open: its images
-     (`fsservice.RecoverTransactions` refuses such a start), and the next checkpoint of the same
-     authority, which names the start as its predecessor and lists only what comes after it
+   - *6b, a start inside an authority.* Built, item 8, with its images, item 9.
+     Open: the next checkpoint of the same authority, which names the start as its predecessor and lists only what comes after it
      (item 5). The graph of that one must also take references to frames below the start: the
      copies of the affinity that a bind names, and the results that a floor or a tombstone lists.
      A recovery reads neither of them.
@@ -170,3 +178,31 @@ The rest is a plan.
    start to the byte. By `TestReview6bRandomEvidence` over disks, copies and ends that are lost,
    and by `TestReview6bAChainOfStarts`. Refusals: `TestRefusedStartsInsideAnAuthority`,
    `TestStartInsideHoldsTheCheckpointAgainstThePrefix`.
+
+9. **The images of a start inside** (6b). `fsservice.RecoverTransactionPrefix` replays the effects
+   of the prefix over the images that its evidence begins at, as a successor does.
+   - *At which epoch.* That of P, the authority that runs, for the image and for the receipt of
+     each operation above the base. A start behind an ended authority is different: its images are
+     the successor's, and their receipts are in the successor's epoch. The recovery that begins
+     inside P then moves the images to its own epoch.
+   - *Not the view that A shows.* That one has the same files, but it binds the operations as A
+     published them, and its receipts of older operations are in another epoch. So a producer must
+     not take its running view for them. It replays, and so does each node that proves (item 4):
+     the same prefix from the same start gives the same bytes. From another start the receipts of
+     the operations below it keep their epoch, as in part 11.
+   - *What holds the pair together.* `StartFacts` puts the digests of the images into the
+     checkpoint. `TransactionPrefix.StartInside` gives a start only for a checkpoint that names
+     these images and stands every check of item 8. A recovery refuses other images than the start
+     names. No later recovery proves them, so a producer must have the images, the checkpoint and
+     the start's digest durable before it trims anything.
+   - *Not every prefix makes a start.* The capture refuses a place that no transaction
+     of the same authority lies before, and one where a volume has no finished slot yet. A producer has to choose a later K then.
+   - *What a prefix does not do.* It proves no other images and keeps no evidence for a later
+     recovery, so it refuses `Offered`, `Captured`, `Retain` and `Accept`.
+
+   Checked by `TestServiceStartsInsideAnAuthority`: at every slot that gives a start, in a first
+   authority and in one behind a takeover, the recovery from there with nothing left below has the
+   files of the full replay, and the service that goes on from it answers an old request as
+   before. By `TestReview6bImages…` over random histories of two volumes and of real nodes, with
+   wrong images of every kind refused. Over the disks of real nodes, with writes of C and of A's own on both sides of the place:
+   `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.
