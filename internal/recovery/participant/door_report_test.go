@@ -77,11 +77,11 @@ func TestWhoGetsAReport(t *testing.T) {
 	}
 }
 
-// The asks of L1 to M4 make nobody work who is not the controller of the attempt, as those before them, and the status shows each by
+// The asks of L1 to I3 make nobody work who is not the controller of the attempt, as those before them, and the status shows each by
 // its step.
 func TestWhoGetsAChoice(t *testing.T) {
 	stranger := record.Launch{Node: id(0x77), Incarnation: id(0x66)}
-	for what, step := range map[uint8]uint16{record.ReportSelect: codeL1, record.ReportRecover: codeM2, record.ReportView: codeM4} {
+	for what, step := range map[uint8]uint16{record.ReportSelect: codeL1, record.ReportRecover: codeM2, record.ReportView: codeM4, record.ReportManifest: codeI2, record.ReportStored: codeI3} {
 		for _, who := range []record.Launch{controller, stranger} {
 			_, _, door := behindDoor(t, noEmergency)
 			s, _ := sessionsOf(t, door)

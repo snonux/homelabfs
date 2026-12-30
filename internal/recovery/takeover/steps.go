@@ -348,7 +348,7 @@ func (a *Attempt) unchanged(ctx context.Context) (out transition.Outcome, ok boo
 	case err != nil:
 		out, err = a.unread(ctx, err)
 		return out, false, err
-	case o.Activation != nil && o.Activation.Activation.Attempt == a.id: // a late I4 of this process, which the next try reads
+	case a.began(codeI4) && o.Activation != nil && o.Activation.Activation.Attempt == a.id: // a late I4 of this process, which the next try reads
 		return out, false, WaitFor(BlockEtcdChanged, errors.New("the activation of this attempt came now"))
 	case o.Store != was.Store || o.Grant == nil || o.Activation == nil || o.Grant.Revision < was.Grant.Revision || o.Activation.Revision < was.Activation.Revision:
 		return stop(participant.AskNeedsOperator, reasonRestored)

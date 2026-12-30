@@ -46,7 +46,7 @@ func reportPart(state uint8) ReportPart {
 func TestTakeoverReportRoundTrip(t *testing.T) {
 	there, back := stepHeader()
 	var all []NormalControl
-	for what := ReportSeal; what <= ReportView; what++ {
+	for what := ReportSeal; what <= ReportStored; what++ {
 		all = append(all, NormalControl{there, reportAsk(what)})
 	}
 	for state := ReportTold; state <= ReportPerson; state++ {
@@ -84,7 +84,7 @@ func TestTakeoverReportLimits(t *testing.T) {
 		edit  func(*ReportAsk)
 	}{
 		{"What", ReportSeal, func(q *ReportAsk) { q.What = 0 }},
-		{"What", ReportSeal, func(q *ReportAsk) { q.What = 10 }},
+		{"What", ReportSeal, func(q *ReportAsk) { q.What = 12 }},
 		{"Ask", ReportSeal, func(q *ReportAsk) { q.Ask = UUID{} }},
 		{"Attempt", ReportSeal, func(q *ReportAsk) { q.Attempt = UUID{} }},
 		{"Promise", ReportSeal, func(q *ReportAsk) { q.Promise = Hash{} }},

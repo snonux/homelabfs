@@ -274,7 +274,8 @@ func TestProofSurvey(t *testing.T) {
 }
 
 // Behind S5 both daemons choose the same cut, write the same recovery and build the same view, while each ask of it fails in
-// turn, and a repeat writes nothing. Every write that a client was told of is in that cut.
+// turn, and a repeat writes nothing. Every write that a client was told of is in that cut. Then
+// both store the successor, and etcd activates it.
 func TestProofChoice(t *testing.T) {
 	p := newProof(t, startEtcdMembers(t, 1), "", func(c *catchUpCluster) {
 		c.settings = record.SettingsManifest(false)
@@ -287,7 +288,7 @@ func TestProofChoice(t *testing.T) {
 	}
 	l.everyStep()
 	x := l.surveys(l.result(participant.StepRights, 1).Promise)
-	x.passes()
+	sets := x.passes()
 	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{{0xc3}}) // of what C3 would show
 	if err != nil {
 		t.Fatal(err)
@@ -314,6 +315,8 @@ func TestProofChoice(t *testing.T) {
 		t.Error("the survey is for whoever asks")
 	}
 	t.Logf("the recoveries are frames %d and %d", first[1].At.Sequence, first[2].At.Sequence)
+	x.installs(sets, next, first)
+	p.moreAfter()
 }
 
 // firstCertificate is the first one of A, which every copy of its journal has.
