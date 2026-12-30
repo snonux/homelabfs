@@ -81,6 +81,11 @@ func (c fakeConfig) replicate(dir, ready string) {
 		}
 		_, never := os.Stat(filepath.Join(dir, "no-export"))
 		if _, err := os.Stat(c.Authority); err == nil && never != nil {
+			if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
+				if _, err := os.Stat(filepath.Join(dir, "mirror")); err != nil {
+					fail(newMirror(dir, c))
+				}
+			}
 			fail(os.WriteFile(ready, nil, 0o600))
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -75,6 +76,37 @@ func (c *client) touchEarlier() {
 	c.do(fsapi.Command{Operation: fsapi.Setattr, Object: file.Attr.Object, Attributes: fsapi.Attributes{Mode: &mode}})
 }
 
+// newMirror makes the mirror for a new volume. One of three nodes has a change from the start,
+// as the real one: its first slot.
+func newMirror(dir string, c fakeConfig) error {
+	at := filepath.Join(dir, "mirror")
+	if err := nfsdev.Init(context.Background(), at, 0o755); err != nil {
+		return err
+	}
+	v, err := nfsdev.Open(context.Background(), at)
+	if err != nil {
+		return err
+	}
+	k := &client{Volume: v}
+	if c.AllOrigin {
+		mode := uint16(0o755)
+		k.do(fsapi.Command{Operation: fsapi.Setattr, Object: v.Info.Root, Attributes: fsapi.Attributes{Mode: &mode}})
+	}
+	err = os.WriteFile(filepath.Join(dir, "root"), fmt.Append(nil, fileID(v.Info.Root)), 0o600)
+	if err := errors.Join(k.err, err, v.Close()); err != nil {
+		return err
+	}
+	return c.publish(dir)
+}
+
+// publish writes the mirror's journal where the volume's owner has its own.
+func (c fakeConfig) publish(dir string) error {
+	if c.AllOrigin {
+		return publishFormed(dir, c)
+	}
+	return publishMirror(dir, c)
+}
+
 // mirror takes over the directories that are new in the export. A file "keeps" in dir holds
 // what the owner keeps instead of a file's content.
 func mirror(dir string) (err error) {
@@ -134,7 +166,7 @@ func mirror(dir string) (err error) {
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return err
 	}
-	return publishMirror(dir, config)
+	return config.publish(dir)
 }
 
 // publishMirror writes the mirror's journal as that of the fake daemon's volume, and the

@@ -12,9 +12,9 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// noReplicas is the reason for the checks that no command can prove today, listed in
-// docs/Live-smoke-runner.md; none is filled in here.
-const noReplicas = "nothing asks the replicas about this check yet"
+// noReplicas is the reason for the checks that nothing proves of a volume without
+// live.volumes[].formation, listed in docs/Live-smoke-runner.md; none is filled in here.
+const noReplicas = "only a volume that create made on three nodes has replicas to ask"
 
 const authorizationSchema = "hfs-smoke-authorization-v1"
 

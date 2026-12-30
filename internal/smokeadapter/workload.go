@@ -166,7 +166,11 @@ func (a adapter) workloadNeeds(req labrunner.SmokeRequest, v labrunner.SmokeVolu
 	f.needs(checks[0], v.Owner, v.Owner+" after")
 	f.needs(contentCheck[operation], v.Owner+" journal")
 	if operation == "L09" {
-		f.lacks("bounded-lag", noReplicas)
+		if v.Formation == nil {
+			f.lacks("bounded-lag", noReplicas)
+		} else {
+			f.needs("bounded-lag", v.Replicas...)
+		}
 		if !req.Plan.Live.DaemonFacts {
 			f.lacks("bounded-resources", noUsedBytes)
 		}
@@ -226,8 +230,13 @@ func (a adapter) afterProbe(ctx context.Context, t *Transport, v labrunner.Smoke
 	if err := f.note(probeChecks[t.req.Operation][0], v.Owner+" after", after, err); err != nil {
 		return err
 	}
+	if err == nil && t.req.Operation == "L09" && v.Formation != nil {
+		if err := a.lag(ctx, t, v, m, after, f); err != nil {
+			return err
+		}
+	}
 	if err == nil && !f.open(contentCheck[t.req.Operation]) {
-		kept, err := a.keptByOwner(ctx, t, v, before.Status.Volumes[0].SourcePosition, to, planned, ask)
+		kept, err := a.keptByOwner(ctx, t, v, m, before.Status.Volumes[0].SourcePosition, to, planned, ask)
 		if err == nil && len(planned.seen) != 0 {
 			err = labrunner.WriteJSON(seenPath(t.req), seenFiles{t.req.PlanHash, t.req.Step.ID, v.ID, planned.seen})
 		}

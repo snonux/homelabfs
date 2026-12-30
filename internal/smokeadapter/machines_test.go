@@ -20,7 +20,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
-	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
 // The commands of create and L10 run here for real, in one directory that stands for both
@@ -288,6 +287,7 @@ type fakeConfig struct {
 	// Of a node of three.
 	AllOrigin bool   `json:"all_origin"`
 	Authority string `json:"all_origin_authority"`
+	Cluster   string `json:"all_origin_cluster"`
 	LabListen string `json:"all_origin_nfs_lab_listen"`
 	LabLarge  bool   `json:"all_origin_nfs_lab_large"`
 }
@@ -351,12 +351,7 @@ func fakeDaemon(dir string, args []string) {
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "volume.json"), nil, 0o600))
 		if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
-			fail(nfsdev.Init(context.Background(), filepath.Join(dir, "mirror"), 0o755))
-			fail(publishMirror(dir, c))
-			v, err := nfsdev.Open(context.Background(), filepath.Join(dir, "mirror"))
-			fail(err)
-			fail(os.WriteFile(filepath.Join(dir, "root"), fmt.Append(nil, fileID(v.Info.Root)), 0o600))
-			fail(v.Close())
+			fail(newMirror(dir, c))
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough

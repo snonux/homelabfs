@@ -47,6 +47,17 @@ if __name__ == "__main__":`, mount, m.path("export"), more)
 func writing(t *testing.T, more string) *machines {
 	t.Helper()
 	m := fakeMachinesWithAgent(t)
+	m.letWrite(t, more)
+	m.mustCreate(t)
+	// Steps can fail here and nobody writes that down, so the lab does not say that none did.
+	must(t, os.Remove(filepath.Join(m.req.Plan.StateDir, journalName)))
+	return m
+}
+
+// letWrite is for a lab without a volume: the plan lets the probe write, and the volume gets a
+// mirror.
+func (m *machines) letWrite(t *testing.T, more string) {
+	t.Helper()
 	p := &m.req.Plan
 	p.Budget.IOBytes, p.Live.MaxOperations, p.Live.GuestWrites = 16<<20, 1000, true
 	p.Live.UID, p.Live.GID, p.Live.DeniedUID = 21001, 21001, 21002
@@ -55,10 +66,6 @@ func writing(t *testing.T, more string) *machines {
 	}
 	m.realProbe(t, more)
 	m.file(t, "mirrors", "")
-	m.mustCreate(t)
-	// Steps can fail here and nobody writes that down, so the lab does not say that none did.
-	must(t, os.Remove(filepath.Join(m.req.Plan.StateDir, journalName)))
-	return m
 }
 
 // ranClean writes the journal of a runner that saw no step fail.
