@@ -25,7 +25,7 @@ var (
 
 // mostBytes is the bound of one record.
 func mostBytes(magic string) int {
-	if magic == askMagic {
+	if magic == askMagic || magic == floorMagic {
 		return maxAskBytes
 	}
 	return maxRecordBytes

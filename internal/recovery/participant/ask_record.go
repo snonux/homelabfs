@@ -40,6 +40,9 @@ const (
 	askPromises                    // the exact bytes of every promise, before the INTENT of C1
 	askClosed                      // FENCE_COMPLETED: one domain of an old launch is closed
 	askTold                        // launches under the authority that a node told of, before C4 relies on them
+	askSent                        // a request or a question to the fence broker, before it is sent
+	askProof                       // what the broker signed, and this node accepted as the answer to one of those
+	askUnknown                     // the broker's word that a request ended UNKNOWN
 )
 
 // AskFound is what D1 found, synced before D2 reserves anything. Activations are the revisions of
@@ -84,6 +87,7 @@ type askRecord struct {
 	Promises         []Close
 	Closed           fence.Completion
 	Told             []record.Launch
+	Exchange         Exchange
 	At               time.Time
 	Response         Response
 	End              AskEnd
@@ -132,8 +136,37 @@ func encodeAsk(r askRecord) ([]byte, error) {
 		for _, l := range r.Told {
 			b = appendLaunch(b, l)
 		}
+	case askSent, askProof, askUnknown:
+		b = r.appendExchange(b)
 	}
 	return seal(askMagic, b)
+}
+
+func (r askRecord) appendExchange(b []byte) []byte {
+	x := r.Exchange
+	switch r.Kind {
+	case askSent:
+		kind := byte(1)
+		if x.Question {
+			kind = 2
+		}
+		return appendBytes(append(appendTarget(append(b, kind), x.Target), x.Nonce[:]...), x.Sent)
+	case askProof:
+		return appendBytes(append(b, x.Nonce[:]...), x.Proof)
+	}
+	return appendBytes(append(b, x.Nonce[:]...), []byte(x.Unknown))
+}
+
+func (r *reader) exchange(kind askKind) (x Exchange) {
+	switch kind {
+	case askSent:
+		what := r.u8()
+		r.bad = r.bad || what != 1 && what != 2
+		return Exchange{Question: what == 2, Target: r.target(), Nonce: r.hash(), Sent: r.bytes()}
+	case askProof:
+		return Exchange{Nonce: r.hash(), Proof: r.bytes()}
+	}
+	return Exchange{Nonce: r.hash(), Unknown: string(r.bytes())}
 }
 
 func (f AskFound) append(b []byte) []byte {
@@ -202,6 +235,8 @@ func readAsk(r *reader) askRecord {
 		for range r.count(32) {
 			a.Told = append(a.Told, r.launch())
 		}
+	case askSent, askProof, askUnknown:
+		a.Exchange = r.exchange(a.Kind)
 	}
 	return a
 }
@@ -232,7 +267,7 @@ func (r askRecord) check() error {
 	switch {
 	case !r.Cluster.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || (r.Ordinal == 1) != (r.Previous == record.Hash{}):
 		return corrupt("ask identity")
-	case r.Kind < askFound || r.Kind > askTold || (r.Ordinal == 1) != (r.Kind == askFound):
+	case r.Kind < askFound || r.Kind > askUnknown || (r.Ordinal == 1) != (r.Kind == askFound):
 		return corrupt("ask kind")
 	case r.Kind.keyed() && (!isStep(r.Step) || !r.Node.Valid()) && !r.ofNoReply():
 		return corrupt("ask key")
@@ -265,6 +300,13 @@ func (r askRecord) check() error {
 	case askTold:
 		if len(r.Told) == 0 || len(r.Told) > maxAskTold || slices.ContainsFunc(r.Told, func(l record.Launch) bool { return !validLaunch(l) }) {
 			return corrupt("ask launches")
+		}
+	case askSent:
+		return checkSent(r.Attempt, r.Exchange)
+	case askProof, askUnknown:
+		x := r.Exchange
+		if x.Nonce == (record.Hash{}) || (r.Kind == askProof) != (len(x.Proof) != 0) || (r.Kind == askUnknown) != (x.Unknown != "") || x.Unknown != askProblem(x.Unknown) {
+			return corrupt("answer of the broker")
 		}
 	}
 	return nil

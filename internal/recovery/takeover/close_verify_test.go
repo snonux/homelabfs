@@ -32,8 +32,8 @@ type broker struct {
 	onAsk   func()
 }
 
-func (b *broker) Participants(context.Context, transition.Request) ([]record.UUID, error) {
-	return []record.UUID{id(nodeA)}, nil
+func (b *broker) StoredBytes(context.Context, record.UUID, record.UUID) ([]record.Hash, error) {
+	return nil, nil
 }
 
 func (b *broker) tells(context.Context, record.NormalAuthority) ([]fence.Domain, error) {
@@ -54,14 +54,14 @@ func (b *broker) evidence() []transition.Evidence {
 	return []transition.Evidence{{Class: transition.ClassAcknowledge, Digest: record.Hash{3}, Locator: make([]byte, 32)}}
 }
 
-func (b *broker) Perform(context.Context, transition.Request) (transition.Outcome, error) {
+func (b *broker) Exclude(context.Context, Case, record.UUID) (transition.Outcome, error) {
 	if b.asked++; b.onAsk != nil {
 		b.onAsk()
 	}
 	return transition.Outcome{Evidence: b.evidence()}, nil
 }
 
-func (b *broker) Verify(context.Context, transition.Request, []transition.Evidence) (bool, error) {
+func (b *broker) Verify(context.Context, record.UUID, record.UUID, []transition.Evidence) (bool, error) {
 	return true, nil
 }
 
@@ -85,7 +85,7 @@ func fenced(t *testing.T) (*world, *broker) {
 	b := &broker{w: w, proofs: []fence.Attestation{proof(launch(nodeA, lifeA), 1)}, refused: map[record.Hash]bool{}}
 	w.close.Exclusion = &Exclusion{Step: b, Verifier: attests{b},
 		Domains: b.tells,
-		Proofs: func(context.Context, record.UUID) ([]fence.Reply, []fence.Attestation, error) {
+		Proofs: func(context.Context, Case) ([]fence.Reply, []fence.Attestation, error) {
 			return b.replies, b.proofs, nil
 		}}
 	return w, b
