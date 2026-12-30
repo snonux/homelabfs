@@ -157,7 +157,7 @@ func TestFirstIdentityFile(t *testing.T) {
 	withLabMount(&lab, "127.0.0.1:20490")
 	lab.AllOriginNFSLabLarge = true
 	writeAllOrigin(t, configName(lab), lab)
-	if x, err := identifyFirst(t.Context(), configName(lab), files[1]+".large"); err != nil || !x.NFSLab || !x.Large {
+	if x, err := identifyFirst(t.Context(), configName(lab), files[1]+".large", false); err != nil || !x.NFSLab || !x.Large {
 		t.Fatalf("with all_origin_nfs_lab_large: %+v, %v", x, err)
 	}
 	writeAllOrigin(t, configName(lab), s.configs[1])

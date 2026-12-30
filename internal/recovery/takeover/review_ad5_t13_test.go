@@ -11,8 +11,8 @@ import (
 )
 
 // A takeover went well. A second attempt began at this node, it may have stopped nodes, and a person moved its logs away; only the log
-// of the volume still names it. The controller knows that it does not know (unsure), and says that there is nothing.
-func TestReviewT13ShowsAFinishedAttemptHidesAnUnknownOne(t *testing.T) {
+// of the volume still names it. The controller knows that it does not know (unsure), and says so.
+func TestReviewT13AFinishedAttemptHidesNoUnknownOne(t *testing.T) {
 	w, disk := newWorld(t), newDisk(t, 1, vfs.Keep, vfs.Keep)
 	s := w.sit(launch(nodeC, lifeC), disk)
 	first := s.start(w.command())
@@ -53,7 +53,7 @@ func TestReviewT13ShowsAFinishedAttemptHidesAnUnknownOne(t *testing.T) {
 	if !next.unsure {
 		t.Fatal("the controller does not know that it does not know")
 	}
-	if ok {
-		t.Fatalf("cured: %+v", last)
+	if !ok || last.Reason != reasonUnknownAttempt || !last.Unsure {
+		t.Fatalf("%v, %+v", ok, last)
 	}
 }

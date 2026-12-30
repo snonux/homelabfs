@@ -264,17 +264,23 @@ func (c *Controller) last(ctx context.Context, volume record.UUID) (Stand, bool,
 			return Stand{}, false, err
 		}
 		old = h.Predecessors[0]
-	} else if i := lastReserved(all, volume); i >= 0 {
-		// One that finished left the volume to its successor authority, and nothing stopped is left of it.
-		if done, err := c.cfg.Attempts.Finished(ctx, all[i].Attempt); done || err != nil {
+	} else {
+		i := lastReserved(all, volume)
+		done := i < 0
+		if !done { // one that finished left the volume to its successor authority, and nothing stopped is left of it
+			done, err = c.cfg.Attempts.Finished(ctx, all[i].Attempt)
+		}
+		if damage := new(transition.DamagedLog); errors.As(err, &damage) {
+			return c.unreadable(volume, damage.Dir)
+		}
+		switch {
+		case err != nil || done && !c.unsure:
 			return Stand{}, false, err
+		case done: // both logs of an attempt can be gone, also of one after that which finished, and whom it stopped stays stopped
+			s := Stand{Hold: transition.NeedsOperator, Reason: reasonUnknownAttempt, Over: true}
+			return c.complete(s, all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
 		}
 		id, old = all[i].Attempt, all[i].Found.Predecessors[0]
-	} else if c.unsure { // both logs of an attempt can be gone, and whom it stopped stays stopped
-		s := Stand{Hold: transition.NeedsOperator, Reason: reasonUnknownAttempt, Over: true}
-		return c.complete(s, all, func(f participant.AskFound) bool { return slices.Contains(f.Members, volume) }), true, nil
-	} else {
-		return Stand{}, false, nil
 	}
 	s := Stand{Attempt: id, Hold: transition.NeedsOperator, Reason: reasonRestarted, Over: true}
 	i := slices.IndexFunc(all, func(a participant.AskedAttempt) bool { return a.Attempt == id })
