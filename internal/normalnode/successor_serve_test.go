@@ -132,6 +132,16 @@ func TestWhoCanServeNoSuccessorSaysSo(t *testing.T) {
 		if _, err := n.SuccessorServer(etcd); !errors.Is(err, ErrServeNotBuilt) {
 			t.Errorf("%s: %v", name, err)
 		}
+		n = whole()
+		if err := n.cannotServe(); !errors.Is(err, ErrServeNotBuilt) {
+			t.Errorf("nobody made a server: %v", err)
+		}
+		if _, err := n.SuccessorServer(etcd); err != nil || n.cannotServe() != nil {
+			t.Fatal(err, n.cannotServe())
+		}
+		if edit(n); !errors.Is(n.cannotServe(), ErrServeNotBuilt) { // as a mount that came since
+			t.Errorf("%s: the facts say that it can", name)
+		}
 	}
 }
 

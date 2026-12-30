@@ -34,6 +34,7 @@ const (
 
 	// Of the facts alone.
 	BlockAnswerUnread = "ANSWER_UNREADABLE"
+	BlockCannotServe  = "CANNOT_SERVE"
 	BlockKeptUnread   = "KEPT_ACTIVATION_UNREADABLE"
 	BlockAnswers      = "TOO_MANY_ANSWERED"
 	BlockLaunches     = "TOO_MANY_LAUNCHES"
@@ -47,11 +48,14 @@ var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
-	BlockAnswerUnread: true, BlockKeptUnread: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
+	BlockAnswerUnread: true, BlockKeptUnread: true, BlockCannotServe: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }
 
 // planThere is the Needs of a block that came without one: what helps is known at the node itself.
 const planThere = "make a takeover-plan at that node: it says what helps there. " + RestartCost
+
+// needsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
+const needsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
 
 // bounded has only known names, plain text, and no more than a message takes. What is left out is a block.
 func (f Facts) bounded() Facts {
@@ -88,6 +92,8 @@ func (f Facts) bounded() Facts {
 			blocks[i].Needs = "a person: with no command at work at that node, move the directory that the reason names, and no other, out of its control root and keep it. " + RestartCost
 		} else if b.Needs == "" && b.Name == BlockAskLog {
 			blocks[i].Needs = NeedsAsksMoved("that the reason names")
+		} else if b.Needs == "" && b.Name == BlockCannotServe {
+			blocks[i].Needs = needsServer
 		} else if b.Needs == "" {
 			blocks[i].Needs = planThere
 		}

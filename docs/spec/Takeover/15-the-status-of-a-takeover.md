@@ -162,6 +162,7 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `OTHER_GRANT`, `OTHER_ACTIVATION`, `GRANT_WITHOUT_ITS_ACTIVATION`, `EPOCH_NOT_ABOVE`, `ATTEMPT_LIVE` | grant (with its owner and launch) and activation are for exactly this authority and of one write; the next epoch is above; no attempt has the volume that is not the active one |
 | `SUCCESSOR_ACTIVE` | etcd has no successor of this authority activated. Else a takeover of it is done, and no other can be made: go on with the authority that the line names. `SUCCESSOR_LAUNCH_OVER` or `SUCCESSOR_OF_ANOTHER_NODE` beside it say [who can](19-the-successor.md#i5-and-v1) |
 | `NEEDS_OPERATOR(etcd-restored)`, `KEPT_ACTIVATION_UNREADABLE` | only for a takeover, not in the plan: etcd lacks [an activation that a node keeps](19-the-successor.md#the-kept-activation), or that cannot be read |
+| `CANNOT_SERVE` | only for a takeover with the [keys of a whole one](19-the-successor.md#the-keys-of-a-whole-takeover), not in the plan: a node of the pair has nothing that serves a successor |
 
 **`not_known` is never empty.** Always in it: slots and transactions that only A has, A's disk, whether A runs, the broker with its guard and proof, the other node, front ends elsewhere, the controller's rights in etcd. An unread frame is unknown, never none, and always a block; if only the time was too short (12 s), `FRAMES_NOT_READ_HERE` stands here too, with how many are left at least. `slots.at_least` is what this node knows, never the number of all.
 

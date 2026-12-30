@@ -121,7 +121,7 @@
 
 ## `I5` and `V1`
 
-**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which a daemon has only with [its keys](#the-keys-of-a-whole-takeover). At a node without it an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
+**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which a daemon has only with [its keys](#the-keys-of-a-whole-takeover). A node without it says `CANNOT_SERVE` in its facts, so the looks of `D1`, `D5` and before `I4` refuse it. At `V1` it would be `WAITING(serve-not-built)`. *Decided under the owner's delegation; the owner may override.*
 
 | Step | What happens | Evidence |
 | --- | --- | --- |
@@ -147,7 +147,7 @@
 | `NEEDS_OPERATOR(activation-other:<node>)`, `(activation-file:<node>)`, `(successor-other:<node>)` | the node keeps [another activation](#the-kept-activation), or reads another one in etcd before it serves; it cannot read what it keeps; or it serves another successor already |
 | `NEEDS_OPERATOR(serve-differs:<node>)`, `(serve-invalid:<node>)` | it serves something else than it was asked for; what it said is refused |
 | `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. `discovery` also if a launch of A came up behind `C4` that nobody closed |
-| `WAITING(serve-not-built)` | the end of this build |
+| `WAITING(serve-not-built)` | nothing serves there. `CANNOT_SERVE` comes before it |
 
 **Open:** which authority a node starts with; a launch of the activation that is over, a second takeover (T14); `authority-register` over a successor (T14); [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) that are about the server.
 

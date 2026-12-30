@@ -126,6 +126,9 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	shut := n.factsShut(f)
 	out.Answered = n.factsAnswered(&l)
 	n.factsOfNode(&l, f, shut.unless(out.Answered))
+	if err := n.cannotServe(); err != nil {
+		l.add(takeover.BlockCannotServe, "", "%v", err)
+	}
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}

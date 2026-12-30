@@ -69,19 +69,11 @@ type serveRun struct {
 // may do so (daemoncli/takeoverfence.go), and nothing changes before the first ServeSuccessor.
 func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 	t := n.takeover
-	switch {
-	case t == nil:
+	if t == nil {
 		return nil, ErrNoTakeover
-	case etcd == nil || n.grants == nil:
-		return nil, fmt.Errorf("%w: no client for etcd", ErrServeNotBuilt)
-	case n.repl.etcdGate == nil:
-		return nil, fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
-	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
-		return nil, fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
-	case n.client.reserved():
-		return nil, fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
-	case t.successors == nil:
-		return nil, fmt.Errorf("%w: %w", ErrServeNotBuilt, t.noSuccessor)
+	}
+	if err := n.lacksForServing(etcd); err != nil {
+		return nil, err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -92,6 +84,35 @@ func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 		t.server = t.serves
 	}
 	return t.serves, nil
+}
+
+// lacksForServing is why this node could serve no successor, nil if it can.
+func (n *Node) lacksForServing(etcd ActivationReader) error {
+	switch {
+	case etcd == nil || n.grants == nil:
+		return fmt.Errorf("%w: no client for etcd", ErrServeNotBuilt)
+	case n.repl.etcdGate == nil:
+		return fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
+	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
+		return fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
+	case n.client.reserved():
+		return fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
+	case n.takeover.successors == nil:
+		return fmt.Errorf("%w: %w", ErrServeNotBuilt, n.takeover.noSuccessor)
+	}
+	return nil
+}
+
+// cannotServe is why this launch would say serve-not-built at V1, as its facts have to say before anything is closed. A mount can
+// have come since the server was made.
+func (n *Node) cannotServe() error {
+	switch v := n.takeover.serving().(type) {
+	case nil:
+		return ErrServeNotBuilt
+	case *successorServer:
+		return n.lacksForServing(v.etcd)
+	}
+	return nil
 }
 
 // serving is what V1 asks: nil as long as nobody called Node.SuccessorServer.

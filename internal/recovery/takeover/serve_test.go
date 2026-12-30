@@ -126,6 +126,40 @@ func TestNothingServesHere(t *testing.T) {
 	}
 }
 
+// A node that can serve no successor is found out while an end does no harm yet: at the command, and at the look before the transaction of
+// I4. A controller that goes no further than C4 does not ask for it.
+func TestWhoCannotServeIsRefusedBeforeTheCommit(t *testing.T) {
+	cannot := Line{Name: BlockCannotServe, Reason: "a mount"}
+	for _, n := range []byte{nodeB, nodeC} {
+		d := serving(t)
+		d.nodes[id(n)].facts.Blocks = []Line{cannot}
+		if _, err := d.atC().Start(t.Context(), d.command()); !slices.Equal(names(err), []string{BlockCannotServe}) || len(d.asked) != 0 {
+			t.Fatalf("node %d: %v", n, err)
+		}
+		d.close.Survey = nil
+		s := d.atC()
+		if got := s.run(s.start(d.command())); !strings.Contains(got, surveyNotBuilt) {
+			t.Fatalf("node %d, up to C4: %s", n, got)
+		}
+
+		d = serving(t)
+		s = d.atC()
+		a := s.start(d.command())
+		d.after = func(q ReportCall, _ *record.ReportPart) error {
+			if q.Ask.What == record.ReportStored {
+				d.nodes[id(n)].facts.Blocks = []Line{cannot}
+			}
+			return nil
+		}
+		if got := s.run(a); got != "NEEDS_OPERATOR("+BlockCannotServe+")" || len(d.order) != 0 {
+			t.Fatalf("node %d behind I3: %s, %v", n, got, d.order)
+		}
+		if by, _ := d.activated(); by == a.ID() {
+			t.Fatalf("node %d: activated", n)
+		}
+	}
+}
+
 // Each ask of I5 and V1, and its answer, is lost once; and etcd is away at each call. One takeover comes of it, in the same order.
 func TestAWordIsLostBehindTheCommit(t *testing.T) {
 	for _, lost := range []string{"ask", "answer", "etcd"} {

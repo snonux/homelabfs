@@ -97,6 +97,8 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 
 `Node.SuccessorServer` refuses a node with transactions, with a lab mount, without shared journals, or without a client for etcd. Its answer comes at the start of the daemon. The facts do not have it: `ownFacts` always says `Asks: record.ReportLast` (`takeover_facts.go`), and neither `D1` nor the look before `I4` asks for more. So such a node goes through `C1` and `I4`, and says `serve-not-built` at `V1`. `goesOn` refuses to go on after that, and another build or setting needs a new start, whose launch is not in the activation. The volume is closed for good, until T14. `TestNothingServesHere` of the author shows the way. By reading for a real daemon.
 
+**Cured** 2026-12-30: `CANNOT_SERVE` in the facts, asked at `D1`, `D5` and before `I4` (`TestWhoCannotServeIsRefusedBeforeTheCommit`).
+
 **Cure:** the facts say whether this launch has a server. `D1` refuses by a name of its own, and the look before `I4` asks once more, where an end does no harm yet.
 
 ## G2: `FINISHED` without C
