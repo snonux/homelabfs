@@ -153,30 +153,54 @@ func (l *coldLab) copyAt(m int, dir string) string {
 	return copied
 }
 
-// The power went at B in two writes at once: in one to its own journal, and in one to its copy of the journal of C, which has the frame
-// or not. The cut end of the copy is set aside, as at each start: no own word has it, or the frame comes again from C.
+// The power went at B in two writes at once: in one to its own journal, and in one to its copy of the journal of C. The cut end of the
+// copy is set aside, as at each start, and the frame comes again from C.
 func TestAColdStartBehindACutCopy(t *testing.T) {
-	for name, more := range map[string]bool{"at": false, "own": true} {
-		t.Run(name, func(t *testing.T) {
-			l := newColdLab(t)
-			l.allDown()
-			dirs := l.ownJournals(2)
-			copied := l.copyAt(1, dirs[len(dirs)-1])
-			last, n := l.lastFrame(copied)
-			if err := os.WriteFile(filepath.Join(copied, segment.FrameName(n+1)), l.nextFrame(last)[:200], 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if more {
-				l.cutsNext(1, 100)
-			}
-			l.powerWent(1)
-			l.rises(1, 41)
-			l.rises(2, 42)
-			l.settled(1, 2)
-			l.finishes(2)
-			l.servesAgain()
-		})
+	l := newColdLab(t)
+	l.allDown()
+	dirs := l.ownJournals(2)
+	own := dirs[len(dirs)-1]
+	copied := l.copyAt(1, own)
+	_, n := l.lastFrame(copied)
+	raw, err := os.ReadFile(filepath.Join(own, segment.FrameName(n+1)))
+	if err != nil { // as C goes down behind B, it has some that B has not
+		_, has := l.lastFrame(own)
+		t.Fatalf("B has %d frames of %d: %v", n, has, err)
 	}
+	if err := os.WriteFile(filepath.Join(copied, segment.FrameName(n+1)), raw[:200], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l.cutsNext(1, 100)
+	l.rises(1, 41)
+	l.rises(2, 42)
+	l.settled(1, 2)
+	l.finishes(2)
+	l.servesAgain()
+}
+
+// The same with a copy at B that has the beginning of a frame that C has not. C sends no frame before it is on its disk, so that disk lost
+// it, and nobody passes over that.
+func TestABeginningInACopyIsAWord(t *testing.T) {
+	l := newColdLab(t)
+	l.allDown()
+	dirs := l.ownJournals(2)
+	own := dirs[len(dirs)-1]
+	copied := l.copyAt(1, own)
+	last, n := l.lastFrame(copied)
+	if err := os.WriteFile(filepath.Join(copied, segment.FrameName(n+1)), l.nextFrame(last)[:200], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, has := l.lastFrame(own); has > n; name, has = l.lastFrame(own) {
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.powerWent(1)
+	l.powerWent(2)
+	l.rises(1, 41)
+	l.rises(2, 42)
+	l.settled(1, 2)
+	l.neverFinishes(2)
 }
 
 // C told a client of a write, and its disk lost the end of what it had synced. It looks like a write that was cut, and B has a copy of it:
@@ -208,11 +232,18 @@ func TestAnEndThatACopyHasIsNoCut(t *testing.T) {
 	l.rises(1, 41)
 	l.rises(2, 42)
 	l.settled(1, 2)
-	l.leads(2)
+	l.neverFinishes(2)
+}
+
+// neverFinishes gives the command at node c until an attempt begins, and wants it to end without a successor.
+func (l *coldLab) neverFinishes(c int) {
+	t := l.t
+	t.Helper()
+	l.leads(c)
 	var r admin.TakeoverReply
 	for range 100 {
 		var err error
-		if r, _, err = l.give(2, "takeover-start", append(l.named(), "--cold")...); err == nil {
+		if r, _, err = l.give(c, "takeover-start", append(l.named(), "--cold")...); err == nil {
 			if c := l.goesThroughIt(r.Attempt); c.State == "FINISHED" {
 				t.Fatalf("%+v", c)
 			} else {

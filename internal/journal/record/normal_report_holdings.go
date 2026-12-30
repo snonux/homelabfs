@@ -1,5 +1,7 @@
 package record
 
+import "encoding/binary"
+
 // JournalWork is how much one disk has of a journal, counted as for MaxReportWork, without what a recovery wrote.
 type JournalWork struct {
 	Stream OriginStream
@@ -20,6 +22,28 @@ type ReportHoldings struct {
 	Most uint64
 	// WorkEnds is the last frame of work of each copy. A report of an earlier attempt can stand behind it.
 	WorkEnds []NormalRef `wire:"max=4096"`
+	// Began is of each copy the last frame of which only the beginning came, at its end or set aside since.
+	Began []BegunFrame `wire:"max=8192"`
+}
+
+// BegunFrame is a frame of which a power cut left the beginning in a copy. Its creator had it on its disk, or it would not have sent it.
+// Kind is 0 if the beginning is too short to have one.
+type BegunFrame struct {
+	Stream   OriginStream
+	Sequence uint64 `wire:"min=1"`
+	Kind     uint16
+}
+
+// frameKindAt is where a frame of this format has its kind.
+const frameKindAt = 12
+
+// Begun gives the frame that starts with data, the file of a copy at that place.
+func Begun(stream OriginStream, sequence uint64, data []byte) BegunFrame {
+	out := BegunFrame{Stream: stream, Sequence: sequence}
+	if len(data) >= frameKindAt+2 {
+		out.Kind = binary.BigEndian.Uint16(data[frameKindAt:])
+	}
+	return out
 }
 
 // EncodeReportHoldings gives the canonical bytes of h.

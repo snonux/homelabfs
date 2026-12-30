@@ -34,6 +34,7 @@ const (
 	temporary = "unfinished.tmp"
 	suffix    = ".kept"
 	digits    = 8
+	maxNumber = 1e8 - 1
 )
 
 // files are records of one kind, each a file named by its number and the hash of its bytes, in
@@ -45,7 +46,11 @@ type files struct {
 	limits Limits
 	lock   io.Closer
 	names  []string // in the order of their numbers
+	sizes  []int64  // of names
 	bytes  int64
+	drops  bool     // this kind of store may remove its first records (drop.go)
+	first  int      // the number of the first record that belongs to the store; those before it were removed
+	stale  []string // files of removed records that a cut left
 	err    error
 }
 
@@ -59,7 +64,7 @@ func (s *files) open(ctx context.Context, b Backend, dir string, limits Limits, 
 	if limits.Bytes == 0 {
 		limits.Bytes = 256 << 20
 	}
-	if limits.Records < 0 || limits.Records > 1e8-1 || limits.Bytes < 0 {
+	if limits.Records < 0 || limits.Records > maxNumber || limits.Bytes < 0 {
 		return errors.New("keepstore: invalid limits")
 	}
 	if err := makeDir(ctx, b, dir); err != nil {
@@ -145,13 +150,17 @@ func (s *files) put(ctx context.Context, records [][]byte) error {
 		if err := ctx.Err(); err != nil {
 			return err // what is written so far is a beginning, and is durable
 		}
-		name := fmt.Sprintf("%0*d-%s%s", digits, len(s.names)+1, f.digest, suffix)
+		number := s.first + len(s.names)
+		if number > maxNumber {
+			return fmt.Errorf("keepstore: %w: record %d", ErrFull, number)
+		}
+		name := fmt.Sprintf("%0*d-%s%s", digits, number, f.digest, suffix)
 		// A publication is not cut by ctx: between its steps a sound store would become uncertain.
 		if err := vfs.PublishFile(context.WithoutCancel(ctx), s.b, path.Join(s.dir, temporary), path.Join(s.dir, name), f.raw, nil); err != nil {
 			s.err = fmt.Errorf("keepstore: %w: %w", ErrUncertain, err)
 			return s.err
 		}
-		s.names, s.bytes = append(s.names, name), s.bytes+int64(len(f.raw))
+		s.names, s.sizes, s.bytes = append(s.names, name), append(s.sizes, int64(len(f.raw))), s.bytes+int64(len(f.raw))
 	}
 	return nil
 }
@@ -159,7 +168,7 @@ func (s *files) put(ctx context.Context, records [][]byte) error {
 func digestOf(name string) string { return strings.TrimSuffix(name[digits+1:], suffix) }
 
 // list reads the names. A gap in the numbers is a record that is gone, because each was
-// durable before the next.
+// durable before the next. The numbers begin at one, or where the store says that it begins (drop).
 func (s *files) list(ctx context.Context) (retErr error) {
 	d, err := s.b.OpenDir(ctx, s.dir)
 	if err != nil {
@@ -169,7 +178,7 @@ func (s *files) list(ctx context.Context) (retErr error) {
 	for {
 		entries, err := d.ReadDir(ctx, 256)
 		for _, e := range entries {
-			if e.Name == temporary {
+			if e.Name == temporary || s.drops && e.Name == beginning {
 				continue // of a write that was cut: never read, and the next write replaces it
 			}
 			if _, ok := numberOf(e.Name); !ok {
@@ -185,9 +194,20 @@ func (s *files) list(ctx context.Context) (retErr error) {
 		}
 	}
 	slices.Sort(s.names)
+	if s.first, err = s.begins(ctx); err != nil {
+		return err
+	}
+	before := slices.IndexFunc(s.names, func(name string) bool { n, _ := numberOf(name); return n >= s.first })
+	if before < 0 {
+		before = len(s.names)
+	}
+	s.stale, s.names = s.names[:before:before], s.names[before:]
+	if s.first > 1 && len(s.names) == 0 {
+		return fmt.Errorf("%w: record %d, the first one behind those that were removed, is gone", ErrCorrupt, s.first)
+	}
 	for i, name := range s.names {
-		if n, _ := numberOf(name); n != i+1 {
-			return fmt.Errorf("%w: %s is where record %d belongs", ErrCorrupt, name, i+1)
+		if n, _ := numberOf(name); n != s.first+i {
+			return fmt.Errorf("%w: %s is where record %d belongs", ErrCorrupt, name, s.first+i)
 		}
 	}
 	return nil
@@ -203,12 +223,14 @@ func numberOf(name string) (int, bool) {
 
 // each reads and verifies every record, hands it to use, and returns the size of all.
 func (s *files) each(ctx context.Context, use func([]byte) error) (total int64, err error) {
+	s.sizes = nil
 	for _, name := range s.names {
 		raw, err := s.one(ctx, name, s.limits.Bytes-total)
 		if err != nil {
 			return 0, err
 		}
 		total += int64(len(raw))
+		s.sizes = append(s.sizes, int64(len(raw)))
 		if err := use(raw); err != nil {
 			return 0, fmt.Errorf("%w: %s: %w", ErrCorrupt, name, err)
 		}

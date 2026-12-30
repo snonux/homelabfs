@@ -161,7 +161,7 @@ Before anybody uses it on a volume that is needed:
 - **2026-12-30** A Linux client in VMs over a takeover (`TestLabTakeoverMountThreeVMs`, 13 min): a hard mount at C, a program that writes, renames and removes all the time. A lost its power, the takeover was `FINISHED` 6 min 21 s after the command, the round under way waited 397 s, no call failed, none was done twice.
 - Open of T14: B1 and B2 of the report, and a start of a daemon in the guest where the pair lives.
 
-- **2026-12-30** A run in VMs in which C, the controller, loses its power in the middle of a takeover found a fault. The new attempt came to `FINISHED`, but B went on expecting the launch of C that it had a session with before, and refused the new one, so nobody served. Cured (`Endpoint.NamesLaunch`), shown in one process by `TestTheControllerStartsAgainInATakeover`. Reviewed: two small findings, both cured (a peer that never greeted gets the expectation too; every launch that a takeover stopped stays out, not only the last). The run in VMs passed with the cure (`TestLabTakeoverControllerDiesThreeVMs`, 25 min): the second attempt was `FINISHED` 17 min after its command, and C had every confirmed write.
+- **2026-12-30** A run in VMs in which C, the controller, loses its power in the middle of a takeover found a fault. The new attempt came to `FINISHED`, but B went on expecting the launch of C that it had a session with before, and refused the new one, so nobody served. Cured (`Endpoint.NamesLaunch`), shown in one process by `TestTheControllerStartsAgainInATakeover`. Reviewed: two small findings, both cured (a peer that never greeted gets the expectation too; every launch that a takeover stopped stays out, not only the last). The run in VMs passed with the cure (`TestLabTakeoverControllerDiesThreeVMs`, 25 min): the second attempt was `FINISHED` 17 min after its command. That run did not compare what C's own client had been told before the power cut, as the test lost it with the log of that launch. Cured and repeated: PASS, `FINISHED` after 16 min, and C had every confirmed write of both nodes.
 - `FINISHED` says that both nodes entered the successor, not that they are READY for each other. The status could wait for that too: open.
 - **2026-12-30** A mounted volume over a takeover: key `all_origin_nfs_lab_takeover`, off by default ([Over a takeover](../design/Lab-mount.md#over-a-takeover)). In one process real NFS calls at C go on over a takeover without an error, and none is lost or done twice; behind a second takeover a client mounts at A. DECIDED (safest default): a change in doubt has no answer until its outcome is known, a sync is asked for again inside the daemon, B passes no calls on, and the key excludes a restart with data and the larger volume. Reviewed ([report](../reviews/REVIEW-ad5-mount.md)).
 - Open of it: one test of `^TestLab|^TestReviewLab|^Test(Who|Nobody|Every)` in `normalnode` was red once beside three daemon tests and three VMs; its name was not kept, and 25 more runs under load passed. C or B restarted under the first authority stays out, as with every lab mount; A's clients mount anew at C.
@@ -173,7 +173,9 @@ Before anybody uses it on a volume that is needed:
 
 Open of T15:
 
-- Finding 11, before T16: the beginning of a frame in a copy proves that its origin had it, but the takeover drops it. A write is lost only if a disk lost what it had synced. Cure: name each cut end of a copy in the report, also one that was set aside, and turn the last two cases of `TestReviewT15ShowsACutCopyThatDeniesNothing` and `TestAColdStartBehindACutCopy/at` round.
+- Findings 14 and 15, before a real use: a seal at the end of a copy proves the next frame too and is not asked, and a journal that a report names only by its cut end counts as not named. Both need a disk that lost what it had synced.
+- Finding 16, before two builds run together: an older C beside a newer B closes and then waits for the new build.
+- One third of the tests of `normalnode` was once killed for lack of memory (9 GB) beside two others. The same binary with the same tests stayed below 3 GB when run again: cause not found.
 - Finding 12, before transactions over a takeover: `cutEndMark` and `atOrigin` of the transaction recovery can wait for good on a disk that a takeover accepted.
 - A cut frame directly behind a trimmed one waits for good. No real power loss of a disk was tried.
 - The end of B or C between I4 and the first write of the successor closes the volume for good; so does an A that never comes back, for its copies (RC16). A's disk is not asked in a cold start (finding 6).
@@ -181,4 +183,4 @@ Open of T15:
 - Dead sockets: a kill between `bind` and `chmod` leaves a socket that the next start refuses (finding 1); the operator removes it.
 - `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
 
-Next: finding 11, then T16.
+Next: T16.

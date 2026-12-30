@@ -45,6 +45,15 @@ func RetireIntents(ctx context.Context, fsys segment.Backend, dir string, stream
 		return in.Last.Stream == stream && in.Last.Sequence < top.First &&
 			in.Release.Stream == top.Ref.Stream && in.Release.Sequence < top.Ref.Sequence
 	}
+	return retireIntents(ctx, fsys, dir, old)
+}
+
+// RetireIntentsOf unlinks the intents of the streams that gone accepts, whose journals were removed as a whole.
+func RetireIntentsOf(ctx context.Context, fsys segment.Backend, dir string, gone func(record.OriginStream) bool) (int, error) {
+	return retireIntents(ctx, fsys, dir, func(in ReclaimIntent) bool { return gone(in.Last.Stream) })
+}
+
+func retireIntents(ctx context.Context, fsys segment.Backend, dir string, old func(ReclaimIntent) bool) (int, error) {
 	return retire(ctx, fsys, dir, func(name string) (bool, error) {
 		if !strings.HasPrefix(name, intentPrefix) {
 			return false, nil
