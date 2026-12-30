@@ -195,7 +195,7 @@ func recoveryRefused(earlier, why error) error {
 	case errors.Is(why, errUnproved):
 		do = "Hand in the evidence and install again: every earlier authority from the control root, the sealed disk of every admitted node, and what B sealed of its RAM. Only a test can hand it in yet, so until then the volume stays refused"
 	case errors.Is(why, errNoStart):
-		do = "Hand in the stores of the starts of every admitted node with their disks and install again. What the journals or an earlier try miss is in a start on which the nodes agreed, and nothing was lost by that"
+		do = "Hand in the stores of the starts of every admitted node with their disks and install again. What the journals or an earlier try lack is in a start on which the nodes agreed. That is no sign of a loss"
 	case errors.Is(why, fsapi.Unsupported):
 		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
 	case errors.Is(why, fsapi.Stale):
