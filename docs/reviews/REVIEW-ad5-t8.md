@@ -86,3 +86,44 @@ Measured: 5 opens of each own frame in `SealReport`, in its repeat, and in each 
 
 - My tests once without and once with `-race` (the cost test and the one in `daemoncli` without only): the attacks above pass, F1 to F4 fail as described, no race. `go vet`, also for FreeBSD, and the linter on my files: clean.
 - **Not checked:** FreeBSD and ZFS at run time; a real power cut; a disk near 256 MiB; a report of a node with hundreds of starts, where an UNKNOWN one repeats every frontier in every record and grows with the square; the author's tests again; T7, T13 and the cures, which others read; the phases of transactions behind C61, which I took from part 14.
+
+# The cures
+
+Independent safety review of 2026-12-30 of `b72b87d60`, `6fd8f0a82`, `20df45896` and `e24fa1c1c`, which cure F1 to F6 above and 1, 2, 3, 5 and 6 of [T7's review](REVIEW-ad5-t7.md), as merged at `7519c10d6`. No product code was changed.
+Tests: `review_ad5_cures8_test.go` in `internal/normalnode`. The two with `C1` and `C2` in their name **fail until that finding is cured**.
+
+**Verdict: PASS with conditions.** Each finding is cured, and nothing holds up the merge. The only cure that a daemon runs today, that of F1, forgets no promise as long as etcd is not an old copy. C1 to C3 are due before T8b, or before anything sends `C1` if that is earlier.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| C1 | A seal whose last sync failed is taken for durable by a second try in the same launch. A power cut then makes every later report UNKNOWN | medium | T8b |
+| C2 | Reports have no bound at all any more, and a look holds them all in memory | low, medium with hundreds of starts | T8b |
+| C3 | `REPORT_TOO_LARGE` has no margin for what is written between the plan and `C1` | low | before anything sends `C1` |
+| C4 | Text: the cure of F1 rests on an etcd that forgot nothing, and part 13 does not say so | low | with T8b |
+
+**C1.** `PublishFile` renames the seal and then syncs the directory. If that sync fails, or the 20 s of the ask end just there, the seal is visible and perhaps not durable. The next try finds it, and `sealAnew` goes on to the frames without a sync. If the power goes within a frame, the seal can be gone and the cut frame there: *"the last write was cut off at frame 3"*, UNKNOWN for good, and no work is lost. Part 13 promises that the seal is synced before the first frame. It was so before the cures; the first review missed it. No report that was given is lost. **Cure:** `sealAnew` syncs the directory of the seal, and that above it, before it takes one that is there.
+
+**C2.** Opened by the cure of F5. Before it, the 256 MiB counted every frame. Now `RecoveryKind` frames count nowhere: not the own reports, not the kept ones, not those in a copy, whose bytes another node chose. The seals have 256 MiB for each attempt and nothing over all of them. A report grows with the starts that wrote times the journals, 458 bytes each: by calculation 18 MB at 200 starts and 115 MB at 500. The plan lets one through up to 256 MiB, and a node keeps three for each attempt and reads all of them again. In the test 12 attempts leave 0.8 MB behind a bound of 4 KiB. A node with 2 GiB ends there without memory, and again at each try. **Cure:** a second bound for the bytes of reports and seals together, with an error of its own; the plan counts three reports for a node; a look keeps the references of report frames of other attempts and not their bytes.
+
+**C3.** By reading. The plan takes exactly what the report takes. Without the etcd gate the old authority serves up to `C1`, so a volume just below 256 MiB passes `D1` and one more write makes S1 impossible, behind `C1`. `TOO_MANY_SLOTS` has the same edge. **Cure:** both block some way below the bound.
+
+**C4.** If the control directory was set back, the journal with the report is damaged and etcd is a copy from before the reservation, the floor completes and the authority is open again (in the test). With a whole journal the floor is quarantined. Three things have to go wrong, and part 7 says that a restored etcd needs a new generation. But part 13 says "none is ever deleted" without this exception. **Cure:** one sentence.
+
+## Each cure
+
+| Finding | Result |
+|---|---|
+| T8 F1 | **Cured.** The journals are read before etcd is asked, and only this launch could promise after that, so no promise falls between. With the attempt or a later one in etcd, or etcd away, the floor stays incomplete over repeated tries, also if every own frame is damaged. No client for etcd is no answer. The price stays: after any attempt that was begun, such a node is out until a person or a successor helps. It could make no report either |
+| T8 F2 | **Cured.** A frame that is gone behind the seals of two attempts: refused for the attempt that has a report, a mark for the next one |
+| T8 F3, F4 | **Cured.** A place counts as no work only from the first frame of a seal in the same journal, or in a journal that the whole report does not name. No launch writes work behind its seal. The repair reads the seals, and what they name still stands against it |
+| T8 F5, F6 | **Cured,** with C2. An append that ended uncertainly still refuses before the disk is read, so "synced once" hides none |
+| T7 1 | **Cured.** The survey names its authority, and `Build` compares it and the admitted nodes |
+| T7 2 | **Cured,** with C3. No code reads `Retained` of a close report. The 512 bytes of the plan for a frontier are enough (458) |
+| T7 3 | **Cured.** The union is the same from both sides and a second time, retires every ID, changes no answer, and refuses an object with two makers, one of an unknown ID, and zeros. A successor starts from it |
+| T7 5 | **Cured.** A forged seal needs a frame by A's launch, and no journal of another node can hold one. A seal for another launch, or one without the report before the DECLINE, allows nothing. A second return is refused, so there are no two seals for one grant. A COMMIT of the earlier launch beside a seal that calls the grant open is now a contradiction. That is right: A gave the say away |
+| T7 6 | **Cured** in the text |
+
+**Without the key** (by reading): `promiseStartup` is as before; the selection without adoptions and a view without `Adopted` decide as before; the repair reads one more directory, which such a node does not have.
+
+**Ran:** my tests with and without `-race`; the tests of the authors and of the first reviews for these findings once, also in `daemoncli`: green; `go vet`, also for FreeBSD, and the linter on my file.
+**Not checked:** a real etcd, disk or power cut; memory at 256 MiB of work; a report of hundreds of starts; FreeBSD at run time; T10 and the rest of the merge.
