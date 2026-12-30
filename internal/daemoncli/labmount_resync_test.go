@@ -22,10 +22,10 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// withLabResync adds to a mount that goes on what a resync on request needs.
+// withLabResync adds to a mount that goes on what a resync on request needs, and the inspection.
 func withLabResync(c *Config) {
 	withLabRetirement(c)
-	c.AllOriginNamelessEnd, c.AllOriginReplicaResync = false, true
+	c.AllOriginNamelessEnd, c.AllOriginReplicaResync, c.AllOriginReplicaInspect = false, true, true
 }
 
 // bulkCut ends the bulk connections to one daemon and refuses new ones while it is on, so that
@@ -88,6 +88,7 @@ type labWriter struct {
 	file    []byte
 	content []byte
 	n       int
+	limit   int // of the writes in until, 0 for none
 }
 
 func (w *labWriter) write() {
@@ -105,6 +106,10 @@ func (w *labWriter) until(what string, done func() bool) {
 		if time.Since(began) > 40*time.Second {
 			w.x.t.Fatalf("no %s after %d changes: %+v\nA: %s\nB: %s\nC: %s", what, w.n, w.x.checkpoints(0), w.x.logs[0], w.x.logs[1], w.x.logs[2])
 		}
+		if w.limit != 0 && w.n >= w.limit {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
 		for range 5 {
 			w.write()
 		}
@@ -112,13 +117,17 @@ func (w *labWriter) until(what string, done func() bool) {
 }
 
 // A replica that gets no frames falls behind, and then takes the newest checkpoint, while clients
-// write through both mounts, more than the view has room for before and behind it. No call fails,
-// and both mounts have every byte. C has the larger volume.
+// write through both mounts, at C more than the view has room for. No call fails, and both mounts
+// have every byte. Each replica, asked for one slot, has the same files.
+//
+// The third node has no checkpoint, so its view begins with the empty volume. All three can answer
+// only within the first 255 slots of the larger volume.
 func TestLabMountResync(t *testing.T) {
-	for m, more := range map[int][]func(*Config){1: nil, 2: {withLabLarge}} {
-		t.Run(map[int]string{1: "B", 2: "C"}[m], func(t *testing.T) {
-			x, cut, end := resyncMounts(t, m, more...)
-			w := &labWriter{x: x, file: x.create(0, "file"), content: make([]byte, 4096)}
+	for m, name := range map[int]string{1: "B", 2: "C"} {
+		t.Run(name, func(t *testing.T) {
+			x, cut, end := resyncMounts(t, m, withLabLarge)
+			w := &labWriter{x: x, file: x.create(0, "file"), content: make([]byte, 4096), limit: 230}
+			const before = 3 // C's own first change, the CREATE and the first WRITE
 			if st := x.write(0, w.file, string(w.content)); st != 0 {
 				t.Fatal(st)
 			}
@@ -128,10 +137,16 @@ func TestLabMountResync(t *testing.T) {
 				t.Fatalf("daemon %d is not behind: it has %d of A's %d frames", m, has, end)
 			}
 			x.orderedWhile(m, w, cut, end)
-			before, goal := x.checkpoints(0), w.n+100
+			x.inspectedAt(m, uint64(before+w.n), 2)
+			for range 10 {
+				w.write()
+			}
+			x.inspectedAt(m, uint64(before+w.n), 2)
+			w.limit = 0
+			inspected := uint64(before + w.n)
 			w.until("checkpoint behind the order", func() bool {
 				o := x.checkpoints(0)
-				return w.n >= goal && o.ProvenCut >= before.ProvenCut+64 && o.Kept == nil && o.Err == nil
+				return (m == 1 || w.n > 260) && o.ProvenCut > inspected && o.Kept == nil && o.Err == nil
 			})
 			for _, at := range []int{0, 2} {
 				if st, got := x.read(at, w.file); st != 0 || got != string(w.content) {
@@ -166,7 +181,7 @@ func (x *labMounts) endOfA() (n uint64) {
 func (x *labMounts) fallsBehind(w *labWriter, cut *bulkCut) {
 	x.t.Helper()
 	cut.set(true)
-	goal := uint64(w.n + 70)
+	goal := uint64(w.n + 40)
 	w.until("checkpoint that the replica needs", func() bool { o := x.checkpoints(0); return o.ProvenCut >= goal && o.Kept == nil })
 }
 
