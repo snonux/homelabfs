@@ -46,8 +46,8 @@ type desk struct {
 	after  func(ReportCall, *record.ReportPart) error
 	asks4  [][]record.Launch // what S4 had to prove
 	proves bool
-	most   uint64        // what a report reads
-	looks  []record.UUID // of S5
+	most   uint64              // what a report reads
+	said   []record.ReportSaid // to the nodes at S5
 }
 
 func streamOf(l record.Launch) record.OriginStream { return frame(l, 1, 1).Stream }
@@ -247,7 +247,7 @@ func (p *paper) surveys(d *desk, q record.ReportAsk) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.looks = append(d.looks, said.Look)
+	d.said = append(d.said, said)
 	var all []string
 	for s, frames := range p.frames {
 		if s.Origin == p.self.Node {
@@ -427,7 +427,8 @@ func TestS4WaitsForTheReportOfA(t *testing.T) {
 }
 
 // The rule for a lost A in S4. A partner that kept its RAM stands for A's own clients. One that did not leaves the attempt
-// waiting by the name of these, until it is known that A never had any.
+// waiting by the name of these. The word that A never had any is a contradiction beside it: that B lives, and says that its
+// RAM is lost only if it accepted one.
 func TestS4WithoutTheSequencer(t *testing.T) {
 	for _, noRAM := range []bool{false, true} {
 		d := surveyed3(t)
@@ -439,15 +440,45 @@ func TestS4WithoutTheSequencer(t *testing.T) {
 			if got := s.waits(a); got != "WAITING(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
 				t.Fatal(got)
 			}
-			d.close.Survey.Equivalents = WithoutSequencer(true)
+			d.close.Survey.Equivalents = WithoutSequencer(true) // B lives and knows better
+			if got := s.stops(a); got != "QUARANTINED(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
+				t.Fatal(got)
+			}
+			continue
 		}
 		if got := s.run(a); got != atS5 {
-			t.Fatalf("B without its RAM %v: %s", noRAM, got)
+			t.Fatal(got)
 		}
+		d.gaveUp(a, selection.OwnUnaccepted)
 	}
 	s := Survey{Authority: record.NormalAuthority{Sequencer: launch(nodeA, lifeA)}, Missing: []record.Launch{launch(nodeC, lifeC)}}
 	if proven, err := WithoutSequencer(true)(t.Context(), s); !errors.Is(err, survey.ErrNotProven) || WaitReason(err) != "" || proven != nil {
 		t.Fatalf("C is missing: %v, %v", proven, err)
+	}
+}
+
+// gaveUp: the log has which launch S4 gave up and why, and both nodes were told the same at S5.
+func (d *desk) gaveUp(a *Attempt, own selection.OwnWrites) {
+	d.t.Helper()
+	gone, evidence := launch(nodeA, lifeA), 0
+	for _, r := range a.log.Records() {
+		if r.Type != transition.TypeComplete || r.Step != codeS4 {
+			continue
+		}
+		at := slices.Concat(gone.Node[:], gone.Incarnation[:])
+		want := transition.Evidence{Class: transition.ClassAcknowledge, Digest: sha256.Sum256(slices.Concat([]byte(givenUpName), []byte{byte(own)}, at)), Locator: at}
+		if len(r.Evidence) != 1 || !sameEvidence(r.Evidence[0], want) {
+			d.t.Fatalf("the evidence of S4 is %+v", r.Evidence)
+		}
+		evidence++
+	}
+	if evidence == 0 || len(d.said) < 2 {
+		d.t.Fatalf("%d records of S4, %d asks of S5", evidence, len(d.said))
+	}
+	for _, said := range d.said {
+		if !slices.Equal(said.GivenUp, []record.Launch{gone}) || said.Own != uint8(own) || len(said.Copies) != 1 {
+			d.t.Fatalf("a node was told %+v", said)
+		}
 	}
 }
 

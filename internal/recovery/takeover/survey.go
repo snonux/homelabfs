@@ -53,7 +53,6 @@ type Survey struct {
 type surveyed struct {
 	sets map[record.UUID]survey.Set
 	kept map[record.UUID][]record.NormalRef // where a node keeps the report of the other one
-	says map[record.UUID]record.ReportSaid  // of the checkpoint of a node, once the other one has all its frames
 }
 
 // surveyor is the action of S1 to S5.
@@ -84,7 +83,7 @@ func (s surveyor) Perform(ctx context.Context, r transition.Request) (out transi
 	case codeS3:
 		ev, err = a.excluded(ctx)
 	case codeS4:
-		err = a.equivalents(ctx)
+		ev, err = a.givenUp(ctx)
 	case codeS5:
 		ev, err = a.surveyCloses(ctx)
 	default:
@@ -108,7 +107,7 @@ func (s surveyor) Verify(ctx context.Context, r transition.Request, ev []transit
 	case codeS3:
 		now, err = s.a.excluded(ctx)
 	case codeS4:
-		err = s.a.equivalents(ctx)
+		now, err = s.a.givenUp(ctx)
 	case codeS5:
 		now, err = s.a.surveyCloses(ctx)
 	}
@@ -178,7 +177,6 @@ func asks(node record.UUID, launch record.Launch, err error) error {
 func (s *surveyed) forget(node record.UUID) {
 	delete(s.sets, node)
 	clear(s.kept)
-	clear(s.says)
 }
 
 // courier is the way to the nodes under the promise of the attempt.
@@ -274,14 +272,13 @@ func (a *Attempt) keptAt(ctx context.Context, node record.UUID) ([]transition.Ev
 	if err != nil {
 		return nil, err
 	}
-	said, err := way.Bring(ctx, s, other, it)
-	if err != nil {
+	if err := way.Bring(ctx, s, other, it); err != nil {
 		return nil, err
 	}
 	if a.survey.kept == nil {
-		a.survey.kept, a.survey.says = map[record.UUID][]record.NormalRef{}, map[record.UUID]record.ReportSaid{}
+		a.survey.kept = map[record.UUID][]record.NormalRef{}
 	}
-	a.survey.kept[node], a.survey.says[other.Node] = refs, said
+	a.survey.kept[node] = refs
 	a.survey.lighten(other.Node)
 	return frameEvidence(refs)
 }
@@ -380,49 +377,74 @@ func (a *Attempt) surveyNow(ctx context.Context) (s Survey, err error) {
 
 // equivalents is S4. Without a proof for each launch that is missing the attempt waits for its report. A person can bring
 // the disk back, or end the attempt.
-func (a *Attempt) equivalents(ctx context.Context) error {
+func (a *Attempt) equivalents(ctx context.Context) (basis survey.Basis, err error) {
 	s, err := a.surveyNow(ctx)
 	if err != nil || len(s.Missing) == 0 {
-		return err
+		return basis, err
 	}
 	var proven []selection.Equivalent
 	if by := a.c.cfg.Close.Survey.Equivalents; by != nil {
-		if proven, err = by(ctx, s); err != nil && WaitReason(err) != "" {
-			return err
+		if proven, err = by(ctx, s); err != nil && (WaitReason(err) != "" || errors.As(err, new(*surveyEnd))) {
+			return basis, err
 		}
 	}
+	var stands []selection.Equivalent
 	for _, l := range s.Missing {
-		if err != nil || !slices.ContainsFunc(proven, func(e selection.Equivalent) bool { return e.Missing == l && e.Proof != selection.FrontierUnproven }) {
-			return &passing{"report:" + l.Incarnation.String(), errors.Join(fmt.Errorf("nobody has a report of launch %s of node %s, and nothing proves what it did", l.Incarnation, l.Node), err)}
+		i := slices.IndexFunc(proven, func(e selection.Equivalent) bool { return e.Missing == l && e.Proof != selection.FrontierUnproven })
+		if err != nil || i < 0 {
+			return basis, &passing{"report:" + l.Incarnation.String(), errors.Join(fmt.Errorf("nobody has a report of launch %s of node %s, and nothing proves what it did", l.Incarnation, l.Node), err)}
 		}
+		stands = append(stands, proven[i])
 	}
-	return nil
+	return survey.BasisOf(stands), nil
+}
+
+// givenUpName begins what the evidence of S4 is a digest of.
+const givenUpName = "HOMELABFS-GIVEN-UP/1\x00"
+
+// givenUp is S4 with its evidence: each launch that was given up, and on what its own clients rest. Nothing else in the log says
+// afterwards why a sequencer without a report was no reason to wait.
+func (a *Attempt) givenUp(ctx context.Context) (out []transition.Evidence, err error) {
+	basis, err := a.equivalents(ctx)
+	for _, l := range basis.GivenUp {
+		at := slices.Concat(l.Node[:], l.Incarnation[:])
+		out = append(out, transition.Evidence{Class: transition.ClassAcknowledge, Digest: sha256.Sum256(slices.Concat([]byte(givenUpName), []byte{byte(basis.Own)}, at)), Locator: at})
+	}
+	return out, err
 }
 
 // surveyCloses is S5: S4 again, both reports are where S2 put them, and both disks make the same survey. The evidence is the
 // last frame of each report, which ends it, and the digest of the survey, which stands once for both nodes. T11 hands
 // that to each of them, and neither uses another survey.
 func (a *Attempt) surveyCloses(ctx context.Context) ([]transition.Evidence, error) {
-	if err := a.equivalents(ctx); err != nil {
+	basis, err := a.equivalents(ctx)
+	if err != nil {
 		return nil, err
 	}
+	var sets [2]survey.Set
 	var ends []record.NormalRef
-	for _, l := range a.seen.pair {
+	pair := a.seen.pair
+	for i, l := range pair {
 		if _, err := a.keptAt(ctx, l.Node); err != nil {
 			return nil, err
 		}
-		s, err := a.setOf(ctx, l.Node)
-		if err != nil {
+		if sets[i], err = a.setOf(ctx, l.Node); err != nil {
 			return nil, err
 		}
-		ends = append(ends, s.Refs[len(s.Refs)-1])
+		ends = append(ends, sets[i].Refs[len(sets[i].Refs)-1])
 	}
-	pair := a.seen.pair
 	way, _, err := a.courier()
 	if err != nil {
 		return nil, err
 	}
-	digest, err := way.Agree(ctx, pair, [2]record.ReportSaid{a.survey.says[pair[0].Node], a.survey.says[pair[1].Node]})
+	var says [2]record.ReportSaid
+	for i, l := range pair { // each node decides by what S4 proved, and by no word that somebody gives it later
+		if says[i], err = way.Says(ctx, sets[1-i], l); err != nil {
+			return nil, err
+		}
+		says[i].GivenUp, says[i].Own = basis.GivenUp, uint8(basis.Own)
+	}
+	digest, err := way.Agree(ctx, pair, says)
 	if err != nil {
 		return nil, err
 	}

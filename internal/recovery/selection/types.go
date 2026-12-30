@@ -154,6 +154,7 @@ type Equivalent struct {
 	Missing       record.Launch
 	IssuedThrough uint64
 	Proof         FrontierBasis
+	Own           OwnWrites // with FrontierLostSequencer: on what its own clients rest
 	Sources       []record.SourceCoverage
 }
 

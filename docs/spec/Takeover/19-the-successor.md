@@ -10,7 +10,7 @@
 
 - **`S1`, each node of the pair:** its report, over the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2). **`S2`, each:** it keeps the report of the other one, and has every frame that the other has: the journals of that node up to its report, and each copy of anybody else's. So both have the longest copy of A's journal. The evidence is the frames themselves. Before a frame is brought it looks for two things: a copy or a checkpoint that has **more** of a journal than its own node reports is a conflict, since that node confirmed the frame once and its disk was set back; and what both nodes have together, of each journal the longer copy, has to fit a report, or no later attempt could report.
 - **`S3`:** every launch that a report tells of is closed by `C4`. A fence stands for no report.
-- **`S4`:** each old launch without a report needs an equivalent, which an interface proves. For a lost A the rule is [below](#without-the-disk-of-a) (`takeover.WithoutSequencer`). It has to be handed in; without it the attempt waits.
+- **`S4`:** each old launch without a report needs an equivalent, which an interface proves. For a lost A the rule is [below](#without-the-disk-of-a) (`takeover.WithoutSequencer`). It has to be handed in; without it the attempt waits. The evidence is each launch that was given up, with the class of the word about its own clients.
 - **`S5`:** `S4` once more, both reports are where `S2` put them, and **both nodes make the same survey**: each makes it from its own disk and answers with [one digest](#one-digest-at-s5). Behind it the attempt ends: `WAITING(selection-not-built)`.
 - **Repeat and crash:** every step can be done again and writes nothing twice. A failed write of the controller goes on with the same attempt. A controller or a node that is started again ends it, and the next attempt seals both disks anew.
 
@@ -21,6 +21,7 @@
 | `NEEDS_OPERATOR(report-too-large:<launch>)`, `(report-invalid:<node>)`, `(refused-by:<node>)` | what the node said; the first also if both nodes together have too much, and then nothing was brought |
 | `NEEDS_OPERATOR(surveys-differ)` | the two disks do not make the same survey. Give the command again: the next attempt brings a frame of A that came late to one node. If it ends so again, a journal has two histories in the middle: keep both disks, a person has to look |
 | `QUARANTINED(conflict:<journal>)` | the two nodes have different last frames of one journal, or one has more of it than its own node: that disk was set back, and a write that a client was told of can be missing there. Keep both disks. A difference found while frames move is `refused-by` |
+| `QUARANTINED(own-writes:<launch>)` | A is said to have had no clients, and B, which lives, says that it accepted a write of one: the word is wrong |
 | `WAITING(report:<launch>)` | no report and no equivalent, or the node cannot say it now |
 | `WAITING(own-writes:<launch>)` | A is lost, and its own clients can have been told of a write that only its disk has |
 | `WAITING(frames:<node>)`, `(exclusion:<launch>)`, `(discovery)`, no answer | goes on by itself once that is there |
@@ -29,10 +30,11 @@
 
 ### One digest at `S5`
 
-- **What it names** (`survey.Digest`): the authority; the launch, the lifetimes and the RAM of each node; the frames of both reports; what the checkpoint of each node says (its slot, and how far it covers which journal); and of each journal in the survey every frame in its order. One that is kept by its name alone counts as if it were whole.
-- **Ask 6** of the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2) brings a node what the other one's checkpoint says, which no report has. The node makes the survey, writes that word beside its seals (`<attempt>/<launch>.said`), and then answers with the digest. So a later launch comes to the same one. Another word for the same attempt is refused. Each ask has a new name (`Look`), so no node answers with what it had made for an earlier one.
+- **What it names** (`survey.Digest`): the authority; the launch, the lifetimes and the RAM of each node; the frames of both reports; what each node says beside its report: its checkpoint (the slot, and how far it covers which journal), and where its copies of the other one's journals end; what `S4` proved, which is the launches that are given up and the word about A's own clients; and of each journal in the survey every frame in its order. One that is kept by its name alone counts as if it were whole.
+- **Ask 6** of the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2) brings a node what the other one says beside its report, asked again behind `S2`, and what `S4` proved (`record.ReportSaid`). The node holds the second against the reports. Then it makes the survey, writes that word beside its seals (`<attempt>/<launch>.said`), and then answers with the digest. So a later launch comes to the same one. Another word for the same attempt is refused. Each ask has a new name (`Look`), so no node answers with what it had made for an earlier one.
 - **The controller goes on only if both digests are there and equal.** It keeps the digest once, for both, in the evidence of `S5` (class `ACKNOWLEDGE`, with the first launch of the pair).
 - **`Node.SurveyedPair` gives nothing without that digest,** and compares first (`ErrOtherSurvey`). `T11` hands it to both nodes. So a frame that comes in behind `S5` stops the node that got it, and the two never choose from two surveys.
+- **Nobody decides by a word of his own:** `SurveyedPair` gives the basis of `S4` with the disks, and `survey.Both.Attempt` is what T7 and `T11` decide by. So one node cannot have a view while the other waits.
 - **What it does not show:** that the survey is right. A frame that both nodes lack is in neither digest.
 
 **Open, before `T11`:** `SurveyedPair` asks no door who wants it. `T11` puts it behind one; a test lists who calls it, which is nobody.
@@ -45,7 +47,8 @@ To lose A for good is the main case of a takeover. **Built** 2026-12-30 as a lib
 
 1. Every launch of A's node that has no report is excluded for good (`C3`, `S3`), and no disk of that node is in the survey.
 2. Every other admitted node has a whole report without a mark, under this promise.
-3. For A's own clients one of these: **B's launch in the authority still lives and says that it never accepted a step of a write of A's own**, or **it is proven that A never had clients of its own** under this authority (`Attempt.NoOwnWrites`, off by default).
+3. For A's own clients one of these: **B's launch in the authority still lives and says that it never accepted a step of a write of A's own**, or **it is proven that A never had clients of its own** under this authority (`Attempt.NoOwnWrites`, off by default): no client at A, and no transaction, whose phase slots have A as origin also if the client is elsewhere. A B that lives and says that it accepted one is stronger than that word: a contradiction.
+4. **Neither node has more of the other's journal than that one reports.** Else that disk was set back, and a write that a client was told of can be missing there. In the pair of the node that lost it nothing else shows that. `S2` looks for it, and with the ends of the copies beside the reports each pair says it by itself. `S4` cannot know it. So **its yes counts only behind `S5`**, where *both* nodes have to give the digest: an error of one is never "no digest yet, go on with the other". T7 and `T11` compare the digest again before they use their pair.
 
 **Why no acknowledged write is lost, for the clients of B and C.** Take a grant to origin O, which is not A.
 
@@ -62,7 +65,8 @@ To lose A for good is the main case of a takeover. **Built** 2026-12-30 as a lib
 | A never had clients (today: its client path refuses every call) | a cut, also if B was started again |
 | B lives and accepted no own write of A | a cut |
 | B was started again, or accepted one, and nothing proves that A had no clients | `own-writes-unknown`: `WAITING(own-writes:<launch>)`. A's disk ends it, or a person by [accept-loss](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
-| an own write of A against B's word or that proof | `QUARANTINED`: the word is wrong, so another one can be missing |
+| an own write of A against B's word or that proof, on a disk or in the word of a B that lives | `QUARANTINED`: the word is wrong, so another one can be missing |
+| B accepted none, reported so, was started again, and the attempt is a new one | as *started again*: the word ends with its attempt. The report of the first attempt stays true and may count one day; today a node that was started again ends `D1` anyway |
 | B or C has no whole report | as before: the attempt waits for it |
 | A's disk is there, but with a mark | a mark stops the cut. Whoever leaves that disk out gives A up |
 

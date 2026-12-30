@@ -90,6 +90,7 @@ func TestReviewLostDiskWhatAReaderSawIsThere(t *testing.T) {
 		if _, err := p.exchange(b, c); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		p.givesUpA(w.authority)
 		agreed, err := p.agrees(b, c)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)

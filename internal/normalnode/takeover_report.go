@@ -116,8 +116,10 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
 	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before
-	// it could do (survey.LostSequencer).
-	r.lostRAM = !served || len(r.lifetimes) > 1 && self != a.OwnerPartner
+	// it could do, nor it without a right. So it says that its RAM is lost only if it accepted one: beside the word that A had
+	// no clients that is a contradiction (survey.LostSequencer).
+	partner := self == a.OwnerPartner
+	r.lostRAM = !partner && (!served || len(r.lifetimes) > 1)
 	r.copies = func(ctx context.Context) (ingester, error) {
 		if _, still := c.still(); still { // also at a node that served, if no round of its catch-up has them open: none begins any more
 			return r.openCopies(ctx)
@@ -127,7 +129,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	r.room = func(size int, frame receiver.CopyFrame) bool {
 		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 	}
-	if !r.lostRAM {
+	if served && !r.lostRAM {
 		_, ram, err := n.ledgerFor(a, self).Preserve(ctx)
 		if err != nil {
 			return nil, err

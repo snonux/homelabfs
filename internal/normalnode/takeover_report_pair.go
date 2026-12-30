@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -22,34 +23,35 @@ var (
 	// ErrOtherSurvey: since S5 a journal here got a frame or lost one, or something beside the journals changed. The other
 	// node would choose from something else.
 	ErrOtherSurvey = errors.New("normalnode: this disk does not make the survey any more that both nodes had at S5")
-	errSaidDamaged = errors.New("normalnode: what this node keeps of the other one's checkpoint is damaged")
+	errSaidDamaged = errors.New("normalnode: what this node keeps from beside the other one's report is damaged")
 )
 
-// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone, and
-// only if they are what S5 found at both nodes. agreed is the digest in the evidence of S5. It asks no door who wants
+// SurveyedPair gives the disks and reports of both nodes of the pair under p, read from the disk of this node alone, with what
+// S4 proved, and only if that is what S5 found at both nodes. Whoever decides from it (T7, T11) decides by Both.Attempt, and by
+// no word of his own. agreed is the digest in the evidence of S5. It asks no door who wants
 // it: T11 calls it behind one.
-func (n *Node) SurveyedPair(ctx context.Context, p record.TransitionPromise, agreed record.Hash) ([]survey.Disk, []survey.Report, error) {
+func (n *Node) SurveyedPair(ctx context.Context, p record.TransitionPromise, agreed record.Hash) (survey.Both, error) {
 	r, done, err := n.reportFor(ctx, p)
 	if err != nil {
-		return nil, nil, err
+		return survey.Both{}, err
 	}
 	defer done()
 	return r.pair(ctx, agreed)
 }
 
-func (r *nodeReport) pair(ctx context.Context, agreed record.Hash) ([]survey.Disk, []survey.Report, error) {
+func (r *nodeReport) pair(ctx context.Context, agreed record.Hash) (survey.Both, error) {
 	b, err := r.both(ctx, func(other record.Launch) (record.ReportSaid, error) { return r.seals.said(ctx, other.Incarnation) })
 	if err == nil && b.digest != agreed {
 		err = fmt.Errorf("%w: it is %x, and it was %x", ErrOtherSurvey, b.digest[:8], agreed[:8])
 	}
 	if err != nil {
-		return nil, nil, err
+		return survey.Both{}, err
 	}
-	return b.disks, b.reports, nil
+	return b.Both, nil
 }
 
-// surveyOf is S5 at this node: the digest of the survey that its disk makes. said is what the checkpoint of the other
-// node says. That is kept before anybody hears of the digest, as a later launch has to come to the same one.
+// surveyOf is S5 at this node: the digest of the survey that its disk makes. said is what the other node says beside its report,
+// and what S4 proved. That is kept before anybody hears of the digest, as a later launch has to come to the same one.
 func (r *nodeReport) surveyOf(ctx context.Context, said record.ReportSaid) (none record.Hash, err error) {
 	b, err := r.both(ctx, func(record.Launch) (record.ReportSaid, error) { return said, nil })
 	if err == nil {
@@ -63,10 +65,9 @@ func (r *nodeReport) surveyOf(ctx context.Context, said record.ReportSaid) (none
 
 // bothDisks is the survey of the two nodes. other is the launch whose report this node keeps.
 type bothDisks struct {
-	disks   []survey.Disk
-	reports []survey.Report
-	digest  record.Hash
-	other   record.Launch
+	survey.Both
+	digest record.Hash
+	other  record.Launch
 }
 
 func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (record.ReportSaid, error)) (out bothDisks, err error) {
@@ -83,15 +84,18 @@ func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (r
 	if err != nil {
 		return out, err
 	}
-	if out.disks, out.reports, err = survey.Pair(r.authority, d.disk, own.Set, other, survey.SaidOf(says)); err != nil {
+	if out.Disks, out.Reports, err = survey.Pair(r.authority, d.disk, own.Set, other, survey.SaidOf(says)); err != nil {
 		return out, err
 	}
-	out.digest, err = survey.Digest(r.authority, out.disks, own.Set, other)
+	out.Basis = survey.Basis{GivenUp: says.GivenUp, Own: selection.OwnWrites(says.Own)}
+	if err = out.Check(r.authority, r.promise); err != nil {
+		return out, err
+	}
+	out.digest, err = survey.Digest(r.authority, out.Both, own.Set, other)
 	return out, err
 }
 
-// saidSuffix is of the file beside the seals of an attempt that keeps what the checkpoint of the other node says. No
-// report has that, as it is in no journal.
+// saidSuffix is of the file beside the seals of an attempt that keeps a record.ReportSaid: no report has what is in it.
 const saidSuffix = ".said"
 
 // keepSaid makes said durable. There is one word for each attempt: no node installs a checkpoint once it has stopped.
@@ -107,7 +111,7 @@ func (s reportSeals) keepSaid(ctx context.Context, of record.UUID, said record.R
 	case err != nil:
 		return err
 	case !bytes.Equal(had, raw):
-		return fmt.Errorf("%w: launch %s says something else of its checkpoint than before", ErrOtherReport, of)
+		return fmt.Errorf("%w: launch %s says something else beside its report than before", ErrOtherReport, of)
 	default:
 		return s.durable(ctx) // the sync behind the rename can have failed
 	}

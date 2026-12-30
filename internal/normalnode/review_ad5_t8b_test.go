@@ -111,7 +111,7 @@ func TestReviewT8bF2AShorterCopyOfAIsASurvey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.pair(t.Context(), before.digest); !errors.Is(err, ErrReportEarly) {
+	if _, err := r.pair(t.Context(), before.digest); !errors.Is(err, ErrReportEarly) {
 		t.Fatalf("nobody agreed on it: %v", err)
 	}
 	if _, err := p.exchange(b, c); err != nil {
@@ -121,15 +121,15 @@ func TestReviewT8bF2AShorterCopyOfAIsASurvey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, _, err := r.pair(t.Context(), agreed)
+	after, err := r.pair(t.Context(), agreed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if few, all := framesOfNode(before.disks, nodes[roleA]), framesOfNode(after, nodes[roleA]); few != 3 || all != 5 || before.digest == agreed {
+	if few, all := framesOfNode(before.Disks, nodes[roleA]), framesOfNode(after.Disks, nodes[roleA]); few != 3 || all != 5 || before.digest == agreed {
 		t.Fatalf("%d and %d frames of A, and the same digest: %t", few, all, before.digest == agreed)
 	}
 	// The other way round: a node with the shorter disk that is told what both agreed on.
-	if _, _, err := r.pair(t.Context(), before.digest); !errors.Is(err, ErrOtherSurvey) {
+	if _, err := r.pair(t.Context(), before.digest); !errors.Is(err, ErrOtherSurvey) {
 		t.Fatalf("a survey of another disk is used: %v", err)
 	}
 }
@@ -207,10 +207,10 @@ func TestReviewT8bF2AFrameBehindS5(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.copiesOf(nodes[roleA], b, 5)
-	if _, _, err := p.nodes[b.starts[0].Node].pair(t.Context(), agreed); !errors.Is(err, ErrOtherSurvey) {
+	if _, err := p.nodes[b.starts[0].Node].pair(t.Context(), agreed); !errors.Is(err, ErrOtherSurvey) {
 		t.Fatalf("B: %v", err)
 	}
-	if _, _, err := p.nodes[c.starts[0].Node].pair(t.Context(), agreed); err != nil {
+	if _, err := p.nodes[c.starts[0].Node].pair(t.Context(), agreed); err != nil {
 		t.Fatalf("C: %v", err)
 	}
 }

@@ -111,7 +111,13 @@ func TestTheEvidenceOfS5(t *testing.T) {
 	if len(digest) != 1 || digest[0].Digest == (record.Hash{}) {
 		t.Fatalf("%+v", digest)
 	}
-	first := slices.Clone(d.looks)
+	looks := func() (out []record.UUID) {
+		for _, said := range d.said {
+			out = append(out, said.Look)
+		}
+		return out
+	}
+	first := looks()
 	if len(first)%2 != 0 || first[0] != first[1] {
 		t.Fatalf("the two nodes were asked under %v", first)
 	}
@@ -119,8 +125,8 @@ func TestTheEvidenceOfS5(t *testing.T) {
 	if err != nil || !slices.ContainsFunc(again, func(e transition.Evidence) bool { return sameEvidence(e, digest[0]) }) {
 		t.Fatal(again, err)
 	}
-	if n := len(d.looks); n != len(first)+2 || d.looks[n-1] != d.looks[n-2] || slices.Contains(first, d.looks[n-1]) {
-		t.Fatalf("asked again under %v", d.looks)
+	if all := looks(); len(all) != len(first)+2 || all[len(all)-1] != all[len(all)-2] || slices.Contains(first, all[len(all)-1]) {
+		t.Fatalf("asked again under %v", all)
 	}
 }
 

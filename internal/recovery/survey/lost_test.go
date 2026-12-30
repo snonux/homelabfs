@@ -52,6 +52,9 @@ func (w *lostWorld) does(origin, steps int) {
 	}
 }
 
+// laterB is B's launch after a restart. It makes the report then, and that of the authority is excluded.
+var laterB = record.Launch{Node: launchOf(nB).Node, Incarnation: uid(0x68)}
+
 // without is the attempt that gives A up.
 func (w *lostWorld) without() (Attempt, []Report) {
 	w.t.Helper()
@@ -61,7 +64,11 @@ func (w *lostWorld) without() (Attempt, []Report) {
 	var out []Report
 	for n := nB; n < nodes; n++ {
 		d := w.disk(n)
-		d.LostRAM = n != nB || !w.bLives || w.accepted
+		d.LostRAM = n != nB || w.accepted
+		if n == nB && !w.bLives {
+			d.Reporter, d.LostRAM = laterB, true
+			d.Lifetimes, a.Excluded = append(d.Lifetimes, laterB), append(a.Excluded, launchOf(nB))
+		}
 		r, err := Seal(w.auth, w.promise(), d)
 		if err != nil || r.Disk.Unread != "" {
 			w.t.Fatal(err, r.Disk.Unread)
@@ -236,13 +243,20 @@ func TestWhatGivesASequencerUp(t *testing.T) {
 		w := newLostWorld(t, 3, nC, 2, 0, true)
 		return w.without()
 	}
+	restarted := func(a *Attempt, r *[]Report) {
+		*a, *r = newLostWorld(t, 3, nC, 2, 0, false).without()
+	}
 	for name, c := range map[string]struct {
 		change func(*Attempt, *[]Report)
 		want   error
 	}{
-		"B lives":                 {func(*Attempt, *[]Report) {}, nil},
-		"B was started again":     {func(_ *Attempt, r *[]Report) { (*r)[0].Records[0].LostRAM = true }, ErrOwnWrites},
-		"and A never had clients": {func(a *Attempt, r *[]Report) { (*r)[0].Records[0].LostRAM, a.NoOwnWrites = true, true }, nil},
+		"B lives":                  {func(*Attempt, *[]Report) {}, nil},
+		"B was started again":      {restarted, ErrOwnWrites},
+		"and A never had clients":  {func(a *Attempt, r *[]Report) { restarted(a, r); a.NoOwnWrites = true }, nil},
+		"B lives and accepted one": {func(_ *Attempt, r *[]Report) { (*r)[0].Records[0].LostRAM = true }, ErrOwnWrites},
+		"and somebody says that A never had clients": {func(a *Attempt, r *[]Report) {
+			(*r)[0].Records[0].LostRAM, a.NoOwnWrites = true, true
+		}, ErrOwnDenied},
 		"only C kept its RAM": {func(_ *Attempt, r *[]Report) {
 			(*r)[0].Records[0].LostRAM, (*r)[1].Records[0].LostRAM = true, false
 		}, ErrOwnWrites},

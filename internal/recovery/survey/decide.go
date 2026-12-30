@@ -18,8 +18,8 @@ type Attempt struct {
 	// Equivalents replace the reports of nodes that have none. Whoever hands them in has
 	// verified their proof (S4). Those of LostSequencer are held against the reports again.
 	Equivalents []selection.Equivalent
-	// NoOwnWrites: it is proven that the sequencer never had clients of its own under this authority. No disk but its own
-	// can show that. Without it only a partner that kept its RAM can stand for a lost sequencer.
+	// NoOwnWrites: it is proven that the sequencer never had a client of its own nor ran a transaction under this authority: the
+	// phase slots of one have the sequencer as their origin too. No disk but its own can show that. Without it only a partner that kept its RAM can stand for a lost sequencer.
 	NoOwnWrites bool
 }
 

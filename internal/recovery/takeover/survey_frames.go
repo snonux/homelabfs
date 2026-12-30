@@ -18,15 +18,14 @@ import (
 const mostFrames = 4<<20 + record.MaxFrame + 4
 
 // Bring gives the node of to every frame that the one of from has under the authority: those of its own journals up to
-// the ends in its report s, and those of its copies of anybody else's. It returns once that node says that it has them, with
-// what the checkpoint of the one of from says. Nothing is brought if the two disks show that one lost a frame, or if
+// the ends in its report s, and those of its copies of anybody else's. It returns once that node says that it has them.
+// Nothing is brought if the two disks show that one lost a frame, or if
 // both together are more than a report reads.
-func (c Courier) Bring(ctx context.Context, s survey.Set, from, to record.Launch) (said record.ReportSaid, err error) {
+func (c Courier) Bring(ctx context.Context, s survey.Set, from, to record.Launch) error {
 	there, err := c.holdings(ctx, from)
 	if err != nil {
-		return said, err
+		return err
 	}
-	said.Selected, said.Checkpoint = there.Selected, there.Checkpoint
 	want := endsOf(s)
 	for _, last := range there.Copies {
 		if last.Stream.Origin != to.Node && last.Stream.Origin != from.Node {
@@ -39,21 +38,34 @@ func (c Courier) Bring(ctx context.Context, s survey.Set, from, to record.Launch
 			err = errors.Join(more(s, here), fits(to, there, here))
 		}
 		if err != nil {
-			return said, err
+			return err
 		}
 		lacks, err := lacking(want, here)
 		if err != nil || len(lacks) == 0 {
-			return said, err
+			return err
 		}
 		if again {
-			return said, &passing{"frames:" + to.Node.String(), fmt.Errorf("%d journals are still not whole at node %s", len(lacks), to.Node)}
+			return &passing{"frames:" + to.Node.String(), fmt.Errorf("%d journals are still not whole at node %s", len(lacks), to.Node)}
 		}
 		for _, l := range lacks {
 			if err := c.carry(ctx, l, from, to); err != nil {
-				return said, err
+				return err
 			}
 		}
 	}
+}
+
+// Says is what the node at says beside its report, for the other one of the pair, whose report is keeper. It is asked behind S2,
+// so that its copies of the journals of the keeper are whole. One that has more is a conflict here too.
+func (c Courier) Says(ctx context.Context, keeper survey.Set, at record.Launch) (said record.ReportSaid, err error) {
+	has, err := c.holdings(ctx, at)
+	if err == nil {
+		err = more(keeper, has)
+	}
+	if err != nil {
+		return said, err
+	}
+	return record.ReportSaid{Selected: has.Selected, Checkpoint: has.Checkpoint, Copies: survey.EndsOfCopies(keeper, has.Copies)}, nil
 }
 
 // more finds what a node has of the reporter's own journals behind the ends in its report s. That node confirmed those frames
@@ -193,7 +205,7 @@ func moves(node record.UUID, err error) error {
 const surveysDiffer = "surveys-differ"
 
 // Agree is S5 at both nodes: each makes the survey of the two from its own disk, and gives one digest of it. says is what
-// the checkpoint of each says, which the other one keeps. There is a digest only if both gave the same.
+// each says beside its report (Says), with what S4 proved; the other one keeps it. There is a digest only if both gave the same.
 func (c Courier) Agree(ctx context.Context, pair [2]record.Launch, says [2]record.ReportSaid) (record.Hash, error) {
 	var got [2]record.Hash
 	look, err := c.NewID()

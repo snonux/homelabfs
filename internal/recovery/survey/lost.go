@@ -15,6 +15,8 @@ var (
 	ErrNotProven = errors.New("survey: what the lost sequencer did last is not proven")
 	// ErrOwnWrites means that only its own clients are in the way: they can have been told of a write that no other disk has.
 	ErrOwnWrites = fmt.Errorf("%w: its own clients can have been told of a write that only its disk has", ErrNotProven)
+	// ErrOwnDenied means that Attempt.NoOwnWrites is wrong. Whatever else rests on that word can be wrong too.
+	ErrOwnDenied = errors.New("survey: the lost sequencer is said to have had no clients of its own, and its owner partner lives and holds a step of a write of one")
 )
 
 // LostSequencer proves what stands for the reports of the missing launches when the sequencer's disk never comes back (S4;
@@ -36,6 +38,9 @@ func LostSequencer(a Attempt, missing []record.Launch, said []record.OriginClose
 	if own == selection.OwnUnknown {
 		return nil, ErrOwnWrites
 	}
+	for i := range out {
+		out[i].Own = own
+	}
 	return out, nil
 }
 
@@ -54,7 +59,7 @@ func (a Attempt) lost(said []record.OriginCloseReport) (selection.OwnWrites, err
 		}
 	}
 	whole := map[record.UUID]bool{}
-	own := selection.OwnUnknown
+	own, denied := selection.OwnUnknown, false
 	for _, r := range said {
 		switch {
 		case r.Origin.Node == gone.Node:
@@ -63,9 +68,12 @@ func (a Attempt) lost(said []record.OriginCloseReport) (selection.OwnWrites, err
 			return 0, fmt.Errorf("%w: the report of node %s does not count", ErrNotProven, r.Origin.Node)
 		}
 		whole[r.Origin.Node] = true
-		// Only this launch could accept a step of the sequencer's own writes, and it did so in its RAM.
-		if r.Origin == a.Authority.OwnerPartner && r.Reporter == r.Origin && !r.LostRAM {
-			own = selection.OwnUnaccepted
+		// Only this launch could accept a step of the sequencer's own writes, and it did so in its RAM. If it still lives, it
+		// says that its RAM is lost only because it did.
+		if r.Origin == a.Authority.OwnerPartner && r.Reporter == r.Origin {
+			if denied = r.LostRAM; !denied {
+				own = selection.OwnUnaccepted
+			}
 		}
 	}
 	for _, n := range a.Authority.Admitted {
@@ -73,7 +81,10 @@ func (a Attempt) lost(said []record.OriginCloseReport) (selection.OwnWrites, err
 			return 0, fmt.Errorf("%w: node %s has no report", ErrNotProven, n)
 		}
 	}
-	if a.NoOwnWrites {
+	switch {
+	case a.NoOwnWrites && denied:
+		return selection.OwnDenied, ErrOwnDenied
+	case a.NoOwnWrites:
 		own = selection.OwnNone
 	}
 	return own, nil
@@ -90,7 +101,7 @@ func (a Attempt) withoutSequencer(in *selection.Input, reports []Report) {
 		said = append(said, r.Records...)
 	}
 	own, err := a.lost(said)
-	if err != nil {
+	if err != nil && own != selection.OwnDenied {
 		return
 	}
 	in.Frontier.Basis = selection.FrontierLostSequencer

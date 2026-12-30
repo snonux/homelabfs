@@ -5,7 +5,6 @@ package normalnode
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -18,34 +17,32 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// lostA is the survey without the disk of A, as S4 proves it. No client was at A, whose client path refuses each call; B lost
-// its RAM with its power, so without that word there is no cut.
-func lostA(a survey.Attempt, reports []survey.Report) (selection.Input, error) {
-	a.Excluded, a.NoOwnWrites = append(slices.Clone(a.Excluded), a.Authority.Sequencer), true
-	var said []record.OriginCloseReport
-	for _, r := range reports {
-		said = append(said, r.Records...)
+// givesUpA is S4 for a lost A. No client was at A, whose client path refuses each call; B lost its RAM with its power, so without
+// that word there is no proof.
+func (p *pairOf) givesUpA(authority record.NormalAuthority) {
+	p.t.Helper()
+	gone := authority.Sequencer
+	a := survey.Attempt{Authority: authority, Promise: p.promise, Excluded: []record.Launch{gone}}
+	said := slices.Concat(p.sets[0].Records, p.sets[1].Records)
+	if _, err := survey.LostSequencer(a, []record.Launch{gone}, said); !errors.Is(err, survey.ErrOwnWrites) {
+		p.t.Fatalf("without a word about A's own clients: %v", err)
 	}
-	var err error
-	if a.Equivalents, err = survey.LostSequencer(a, []record.Launch{a.Authority.Sequencer}, said); err != nil {
-		return selection.Input{}, err
+	a.NoOwnWrites = true
+	proven, err := survey.LostSequencer(a, []record.Launch{gone}, said)
+	if err != nil {
+		p.t.Fatal(err)
 	}
-	without := a
-	without.NoOwnWrites = false
-	d, err := survey.Decide(without, reports)
-	if err != nil || !slices.ContainsFunc(d.Blocks, func(b selection.Block) bool { return b.Reason == selection.ReasonOwnWrites }) {
-		return selection.Input{}, fmt.Errorf("without a word about A's own clients: %v, %v", d.Blocks, err)
-	}
-	return survey.InputOf(a, reports)
+	p.basis = survey.BasisOf(proven)
 }
 
 // view is what node r builds from its own disk, which has to be what both had at S5.
 func (w *lastWorld) view(r *nodeReport, promise record.TransitionPromise, agreed record.Hash) (*nextview.View, nextview.Input) {
 	w.t.Helper()
-	disks, reports, err := r.pair(w.t.Context(), agreed)
+	both, err := r.pair(w.t.Context(), agreed)
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	disks := both.Disks
 	if len(disks) != 2 || disks[0].Reporter.Node == w.nodes[roleA].launch.Node || disks[1].Reporter.Node == w.nodes[roleA].launch.Node {
 		w.t.Fatalf("%d disks", len(disks))
 	}
@@ -56,15 +53,8 @@ func (w *lastWorld) view(r *nodeReport, promise record.TransitionPromise, agreed
 		w.t.Fatal(err)
 	}
 	in.Empty = &empty
-	a := survey.Attempt{Authority: w.authority, Promise: promise}
-	for _, d := range disks {
-		for _, l := range d.Lifetimes {
-			if l != d.Reporter {
-				a.Excluded = append(a.Excluded, l)
-			}
-		}
-	}
-	if in.Survey, err = lostA(a, reports); err == nil {
+	// What S4 proved comes with the survey, and nobody here is asked for it again.
+	if in.Survey, err = survey.InputOf(both.Attempt(w.authority, promise), both.Reports); err == nil {
 		in.Grants, err = nextview.FromDisks(disks)
 	}
 	if err != nil {
@@ -103,6 +93,7 @@ func TestTheSuccessorWithoutTheDiskOfA(t *testing.T) {
 		if _, err := p.exchange(b, c); err != nil {
 			t.Fatal(err)
 		}
+		p.givesUpA(w.authority)
 		agreed, err := p.agrees(b, c)
 		if err != nil {
 			t.Fatal(err)
@@ -170,14 +161,14 @@ func TestNoPairBeforeS2(t *testing.T) {
 	if _, _, err := made(t.Context(), atB); !errors.Is(err, survey.ErrPair) {
 		t.Fatalf("with the report and without the frames: %v", err)
 	}
-	if _, err := way.Bring(t.Context(), ofC, p.self(c), p.self(b)); err != nil {
+	if err := way.Bring(t.Context(), ofC, p.self(c), p.self(b)); err != nil {
 		t.Fatal(err)
 	}
 	disks, _, err := made(t.Context(), atB)
 	if err != nil || len(disks) != 2 {
 		t.Fatal(len(disks), err)
 	}
-	if _, _, err := atB.pair(t.Context(), record.Hash{1}); !errors.Is(err, ErrReportEarly) {
+	if _, err := atB.pair(t.Context(), record.Hash{1}); !errors.Is(err, ErrReportEarly) {
 		t.Fatalf("before S5: %v", err)
 	}
 }
@@ -221,10 +212,11 @@ func TestThePairAfterACut(t *testing.T) {
 			var disks [2][]survey.Disk
 			for i, n := range pair {
 				n.crash()
-				var err error
-				if disks[i], _, err = n.launch(nil).pair(t.Context(), agreed); err != nil {
+				both, err := n.launch(nil).pair(t.Context(), agreed)
+				if err != nil {
 					t.Fatalf("node %d, sync %d: %v", victim, at, err)
 				}
+				disks[i] = both.Disks
 			}
 			if !reflect.DeepEqual(disks[0], disks[1]) {
 				t.Fatalf("node %d, sync %d: the nodes have two surveys", victim, at)

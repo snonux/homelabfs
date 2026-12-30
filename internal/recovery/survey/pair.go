@@ -9,31 +9,69 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
 // ErrPair: this disk does not have yet what the two nodes of a takeover have in common behind S2.
 var ErrPair = errors.New("survey: this disk does not have the survey of both nodes")
 
-// Said is what the disk of a node says outside of its journals. Its report does not have it, so the controller brings
-// it (record.ReportHoldings).
+// Said is what the disk of a node says outside of its report. The controller brings it (record.ReportHoldings).
 type Said struct {
 	Statements []selection.Statement
 	Selected   uint64
 }
 
-// SaidOf is what the other node keeps of a checkpoint, as its own disk would give it.
+// SaidOf is what the other node keeps of it, as its own disk would give it.
 func SaidOf(s record.ReportSaid) Said {
 	out := Said{Selected: s.Selected}
 	for _, c := range s.Checkpoint {
 		out.Statements = append(out.Statements, selection.Statement{Stream: c.Stream, Through: c.Through, Frame: c.Last})
 	}
+	return Said{append(out.Statements, statementsOf(s.Copies)...), out.Selected}
+}
+
+func statementsOf(ends []record.NormalRef) (out []selection.Statement) {
+	for _, last := range ends {
+		out = append(out, selection.Statement{Stream: last.Stream, Through: last.Sequence, Frame: &last})
+	}
 	return out
+}
+
+// EndsOfCopies are those of last, the ends of the copies at one node, that are of the journals of the other one, whose report is
+// of. With them the pair at that other node says by itself that its disk was set back: no frame there does. What only a
+// recovery wrote behind the report is no such word, and comes at any time, so that end is the one of the report.
+func EndsOfCopies(of Set, last []record.NormalRef) (out []record.NormalRef) {
+	ends := map[record.OriginStream]record.NormalRef{}
+	for _, r := range of.Records {
+		for _, f := range r.Frontiers {
+			for _, c := range f.Sources {
+				ends[f.Stream] = c.Last
+			}
+		}
+	}
+	for _, ref := range last {
+		if ref.Stream.Origin != of.Reporter().Node {
+			continue
+		}
+		if end := ends[ref.Stream]; ref.Sequence > end.Sequence && segment.RecoveryKind(ref.Kind) {
+			if ref = end; end.Sequence == 0 {
+				continue
+			}
+		}
+		out = append(out, ref)
+	}
+	slices.SortFunc(out, func(x, y record.NormalRef) int { return compareStream(x.Stream, y.Stream) })
+	return out
+}
+
+func compareStream(x, y record.OriginStream) int {
+	return cmp.Or(compareID(x.Origin, y.Origin), compareID(x.Journal, y.Journal), compareID(x.Volume, y.Volume))
 }
 
 // Pair gives the disks of both nodes of a takeover as either of them has them behind S2 (task ad5, T8b): from d, its own
 // disk, with its own report and the one that it keeps of the other node, and what the other disk says beside its
-// journals. Both nodes get the same, in the order of their IDs. Both reports are sealed again from what is here, so a
+// report. Both nodes get the same, in the order of their IDs. Both reports are sealed again from what is here, so a
 // copy that is not what the other node reported is an error. That says nothing of A's journals, of which no report has the
 // end, nor of a frame in the middle of any: for these both nodes have to have one Digest.
 func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []Disk, reports []Report, err error) {
@@ -47,10 +85,21 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 	if err != nil {
 		return nil, nil, err
 	}
+	var copies []record.NormalRef
+	for _, j := range d.Journals {
+		last, err := j.Last()
+		if err != nil {
+			return nil, nil, err
+		}
+		if last != nil {
+			copies = append(copies, *last)
+		}
+	}
+	mine := slices.Concat(d.Statements, statementsOf(EndsOfCopies(other, copies)))
 	for _, x := range []struct {
 		set  Set
 		said Said
-	}{{own, Said{d.Statements, d.Selected}}, {other, said}} {
+	}{{own, Said{mine, d.Selected}}, {other, said}} {
 		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.lostRAM(), Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected}
 		for _, r := range x.set.Records {
 			it.Lifetimes = append(it.Lifetimes, r.Origin)
@@ -92,26 +141,80 @@ func shared(all []Journal, sets ...Set) (out []Journal, err error) {
 			}
 		}
 	}
-	slices.SortFunc(out, func(x, y Journal) int {
-		return cmp.Or(compareID(x.Stream.Origin, y.Stream.Origin), compareID(x.Stream.Journal, y.Stream.Journal), compareID(x.Stream.Volume, y.Stream.Volume))
-	})
+	slices.SortFunc(out, func(x, y Journal) int { return compareStream(x.Stream, y.Stream) })
 	return out, nil
 }
 
 func compareID(x, y record.UUID) int { return slices.Compare(x[:], y[:]) }
 
-// digestName begins what Digest is made of.
-const digestName = "HOMELABFS-SURVEY/1\x00"
+// Basis is what S4 proved of the launches without a report, whose disk is given up. No report has it, and a decision at each
+// node of the pair needs the same.
+type Basis struct {
+	GivenUp []record.Launch
+	Own     selection.OwnWrites
+}
 
-// Digest names all that Pair gave: every frame of each journal in its order, both reports, and what each disk says beside
-// its journals. sets are the two reports. The successor is chosen at two nodes, each from its own disk. They choose the
-// same only if they begin with the same, and no single end of a journal shows that.
-func Digest(a record.NormalAuthority, disks []Disk, sets ...Set) (out record.Hash, err error) {
+// BasisOf is that of proven. Another proof than that of LostSequencer is not in it, and no node can decide by it.
+func BasisOf(proven []selection.Equivalent) (out Basis) {
+	for _, e := range proven {
+		if e.Proof == selection.FrontierLostSequencer {
+			out.GivenUp, out.Own = append(out.GivenUp, e.Missing), e.Own
+		}
+	}
+	slices.SortFunc(out.GivenUp, func(x, y record.Launch) int { return compareID(x.Incarnation, y.Incarnation) })
+	return out
+}
+
+// Both is the survey of the two nodes of a takeover, at either of them.
+type Both struct {
+	Disks   []Disk
+	Reports []Report
+	Basis   Basis
+}
+
+// Attempt is what a decision over b is held against, with what S3 and S4 proved: every launch that does not report is over.
+func (b Both) Attempt(a record.NormalAuthority, p record.TransitionPromise) Attempt {
+	out := Attempt{Authority: a, Promise: p, Excluded: slices.Clone(b.Basis.GivenUp), NoOwnWrites: b.Basis.Own == selection.OwnNone}
+	for _, d := range b.Disks {
+		for _, l := range d.Lifetimes {
+			if l != d.Reporter {
+				out.Excluded = append(out.Excluded, l)
+			}
+		}
+	}
+	for _, l := range b.Basis.GivenUp {
+		out.Equivalents = append(out.Equivalents, selection.Equivalent{Missing: l, Proof: selection.FrontierLostSequencer, Own: b.Basis.Own})
+	}
+	return out
+}
+
+// Check holds the basis against the reports, as far as these say anything of it.
+func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error {
+	if len(b.Basis.GivenUp) == 0 && b.Basis.Own == selection.OwnUnknown {
+		return nil
+	}
+	var said []record.OriginCloseReport
+	for _, r := range b.Reports {
+		said = append(said, r.Records...)
+	}
+	if own, err := b.Attempt(a, p).lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
+		return fmt.Errorf("%w: what is said to be proven of the lost sequencer is not so by the reports: %w", ErrPair, errors.Join(err, ErrNotProven))
+	}
+	return nil
+}
+
+// digestName begins what Digest is made of.
+const digestName = "HOMELABFS-SURVEY/2\x00"
+
+// Digest names all that Pair gave: every frame of each journal in its order, both reports, what each disk says beside
+// its report, and what S4 proved. sets are the two reports. The successor is chosen at two nodes, each from its own disk. They
+// choose the same only if they begin with the same, and no single end of a journal shows that.
+func Digest(a record.NormalAuthority, b Both, sets ...Set) (out record.Hash, err error) {
 	hash, err := record.NormalAuthorityHash(a)
-	if err != nil || len(disks) != 2 || len(sets) != 2 {
+	if err != nil || len(b.Disks) != 2 || len(sets) != 2 {
 		return out, errors.Join(ErrInput, err)
 	}
-	if disks[0].Reporter.Node != sets[0].Reporter().Node {
+	if b.Disks[0].Reporter.Node != sets[0].Reporter().Node {
 		sets = []Set{sets[1], sets[0]}
 	}
 	h := sha256.New()
@@ -120,8 +223,8 @@ func Digest(a record.NormalAuthority, disks []Disk, sets ...Set) (out record.Has
 			err = errors.Join(err, binary.Write(h, binary.BigEndian, v))
 		}
 	}
-	put([]byte(digestName), hash)
-	for i, d := range disks {
+	put([]byte(digestName), hash, uint8(b.Basis.Own), uint64(len(b.Basis.GivenUp)), b.Basis.GivenUp)
+	for i, d := range b.Disks {
 		put(d.Reporter, d.LostRAM, uint64(len(d.Lifetimes)), d.Lifetimes, d.Selected, uint64(len(d.Statements)))
 		for _, s := range d.Statements {
 			if put(s.Stream, s.Through, s.Frame != nil); s.Frame != nil {
@@ -130,7 +233,13 @@ func Digest(a record.NormalAuthority, disks []Disk, sets ...Set) (out record.Has
 		}
 		put(uint64(len(sets[i].Refs)), sets[i].Refs)
 	}
-	for _, j := range disks[0].Journals { // Pair gives both the same
+	putJournals(put, b.Disks[0].Journals) // Pair gives both the same
+	h.Sum(out[:0])
+	return out, err
+}
+
+func putJournals(put func(...any), journals []Journal) {
+	for _, j := range journals {
 		all := j.inOrder()
 		put(j.Stream, uint64(len(all)))
 		for _, f := range all {
@@ -141,6 +250,4 @@ func Digest(a record.NormalAuthority, disks []Disk, sets ...Set) (out record.Has
 			}
 		}
 	}
-	h.Sum(out[:0])
-	return out, err
 }

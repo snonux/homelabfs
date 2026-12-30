@@ -2,6 +2,7 @@ package survey
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"testing"
 
@@ -47,7 +48,7 @@ func TestTheDigestOfASurvey(t *testing.T) {
 	digest := func(change func(disks []Disk, sets []Set)) record.Hash {
 		a, disks, sets := twoOf(t, 5)
 		change(disks, sets)
-		out, err := Digest(a, disks, sets...)
+		out, err := Digest(a, Both{Disks: disks}, sets...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,12 +84,85 @@ func TestTheDigestOfASurvey(t *testing.T) {
 		}
 		seen[got] = name
 	}
+	for name, basis := range map[string]Basis{
+		"A is given up":                      {GivenUp: []record.Launch{launchOf(nA)}, Own: selection.OwnNone},
+		"with another proof":                 {GivenUp: []record.Launch{launchOf(nA)}, Own: selection.OwnUnaccepted},
+		"another launch of A, and the first": {GivenUp: []record.Launch{launchOf(nA), launchOf(nO)}, Own: selection.OwnNone},
+	} {
+		a, disks, sets := twoOf(t, 5)
+		got, err := Digest(a, Both{Disks: disks, Basis: basis}, sets...)
+		if as, ok := seen[got]; ok || err != nil {
+			t.Errorf("%s changes no more than %s: %v", name, as, err)
+		}
+		seen[got] = name
+	}
+}
+
+// Of the copies only the ends of the keeper's own journals are said. What a recovery wrote behind its report comes at any time
+// and is no word; work there is one.
+func TestTheEndsOfCopies(t *testing.T) {
+	h := threeNodes(t, 1)
+	h.write(nC, true, 5)
+	d, set := h.sealedDisk(nC)
+	own := ownOf(&d, streamOf(nC)).Frames
+	at := func(raw []byte) record.NormalRef {
+		_, ref, err := decode(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	through, _ := set.Through(streamOf(nC))
+	end, report := at(own[through-1]), at(own[through])
+	work := end
+	work.Sequence += 4
+	other := end
+	other.Stream.Origin = launchOf(nA).Node
+	empty := report
+	empty.Stream.Journal = uid(0x99)
+	for name, x := range map[string]struct{ last, want []record.NormalRef }{
+		"the end of the report":     {[]record.NormalRef{end, other}, []record.NormalRef{end}},
+		"a shorter copy":            {[]record.NormalRef{at(own[0])}, []record.NormalRef{at(own[0])}},
+		"the report behind it":      {[]record.NormalRef{report}, []record.NormalRef{end}},
+		"work behind it":            {[]record.NormalRef{work}, []record.NormalRef{work}},
+		"a report in a later start": {[]record.NormalRef{empty}, nil},
+	} {
+		if got := EndsOfCopies(set, x.last); !slices.Equal(got, x.want) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// What is said to be proven of a lost A is held against the reports: a node takes no word that these deny, and gives no other.
+func TestTheBasisIsHeldAgainstTheReports(t *testing.T) {
+	for name, x := range map[string]struct {
+		lives, accepted bool
+		basis           Basis
+		want            error
+	}{
+		"nobody is given up":          {true, false, Basis{}, nil},
+		"B lives and accepted none":   {true, false, Basis{[]record.Launch{launchOf(nA)}, selection.OwnUnaccepted}, nil},
+		"A had no clients":            {false, false, Basis{[]record.Launch{launchOf(nA)}, selection.OwnNone}, nil},
+		"B was started again":         {false, false, Basis{[]record.Launch{launchOf(nA)}, selection.OwnUnaccepted}, ErrPair},
+		"B lives and accepted one":    {true, true, Basis{[]record.Launch{launchOf(nA)}, selection.OwnNone}, ErrOwnDenied},
+		"C is given up":               {true, false, Basis{[]record.Launch{launchOf(nC)}, selection.OwnUnaccepted}, ErrPair},
+		"a proof of nobody":           {true, false, Basis{nil, selection.OwnNone}, ErrPair},
+		"given up without its reason": {false, false, Basis{[]record.Launch{launchOf(nA)}, selection.OwnUnknown}, ErrPair},
+	} {
+		w := newLostWorld(t, 3, nC, 2, 0, x.lives)
+		w.accepted = x.accepted
+		_, reports := w.without()
+		b := Both{Reports: reports, Basis: x.basis}
+		if err := b.Check(w.auth, w.promise()); !errors.Is(err, x.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // A frame of another attempt's report is kept by its name alone. That is the same frame.
 func TestTheDigestOfFramesThatAreLeft(t *testing.T) {
 	a, disks, sets := twoOf(t, 6)
-	whole, err := Digest(a, disks, sets...)
+	whole, err := Digest(a, Both{Disks: disks}, sets...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +173,7 @@ func TestTheDigestOfFramesThatAreLeft(t *testing.T) {
 	}
 	j.Left, j.Frames = []Left{{Ref: ref}}, slices.Delete(slices.Clone(j.Frames), 3, 4)
 	disks[0].Journals[0] = j
-	if got, err := Digest(a, disks, sets...); err != nil || got != whole {
+	if got, err := Digest(a, Both{Disks: disks}, sets...); err != nil || got != whole {
 		t.Fatal(got, whole, err)
 	}
 }

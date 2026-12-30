@@ -52,10 +52,11 @@ func TestTheCheckpointOfTheOtherNodeIsKept(t *testing.T) {
 		t.Fatal("the digest does not have it", err)
 	}
 	b.crash()
-	disks, _, err := b.launchAgain().pair(t.Context(), with)
+	both, err := b.launchAgain().pair(t.Context(), with)
 	if err != nil {
 		t.Fatal(err)
 	}
+	disks := both.Disks
 	i := slices.IndexFunc(disks, func(d survey.Disk) bool { return d.Reporter.Node == c.starts[0].Node })
 	if d := disks[i]; d.Selected != 1 || len(d.Statements) != 1 || d.Statements[0].Through != last.Sequence || *d.Statements[0].Frame != last {
 		t.Fatalf("%+v", d.Statements)
@@ -100,7 +101,7 @@ func TestTheFileOfTheOtherCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.pair(t.Context(), agreed); !errors.Is(err, errSaidDamaged) || reportFailure(err).State != record.ReportPerson {
+	if _, err := r.pair(t.Context(), agreed); !errors.Is(err, errSaidDamaged) || reportFailure(err).State != record.ReportPerson {
 		t.Fatal(err)
 	}
 }

@@ -108,11 +108,24 @@ func (x *surveying) exchange() (sets [3]survey.Set, err error) {
 	}
 	for _, m := range []int{1, 2} {
 		if _, err = way.Keep(ctx, sets[3-m], x.pair[m]); err == nil {
-			says[3-m], err = way.Bring(ctx, sets[3-m], x.pair[3-m], x.pair[m])
+			err = way.Bring(ctx, sets[3-m], x.pair[3-m], x.pair[m])
 		}
 		if err != nil {
 			return sets, err
 		}
+	}
+	gone := x.auth.Sequencer // S4: no client was at A
+	proven, err := survey.LostSequencer(survey.Attempt{Authority: x.auth, Promise: x.promise, Excluded: []record.Launch{gone}, NoOwnWrites: true},
+		[]record.Launch{gone}, slices.Concat(sets[1].Records, sets[2].Records))
+	if err != nil {
+		return sets, err
+	}
+	basis := survey.BasisOf(proven)
+	for _, m := range []int{1, 2} {
+		if says[m], err = way.Says(ctx, sets[3-m], x.pair[m]); err != nil {
+			return sets, err
+		}
+		says[m].GivenUp, says[m].Own = basis.GivenUp, uint8(basis.Own)
 	}
 	x.agreed, err = way.Agree(ctx, [2]record.Launch(x.pair[1:]), [2]record.ReportSaid(says[1:]))
 	return sets, err
@@ -134,22 +147,22 @@ func (x *surveying) passes() [3]survey.Set {
 }
 
 // same: each of the nodes in this process has the survey of both from its own disk, and it is the one of S5.
-func (x *surveying) same(nodes ...int) (disks []survey.Disk, reports []survey.Report) {
+func (x *surveying) same(nodes ...int) (out survey.Both) {
 	x.t.Helper()
 	var first [][]record.NormalRef
 	for i, m := range nodes {
-		d, r, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.promise, x.agreed)
+		both, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.promise, x.agreed)
 		if err != nil {
 			x.t.Fatalf("daemon %d: %v", m, err)
 		}
-		refs := refsOf(x.t, d)
+		refs := refsOf(x.t, both.Disks)
 		if i == 0 {
-			disks, reports, first = d, r, refs
+			out, first = both, refs
 		} else if !slices.EqualFunc(first, refs, slices.Equal[[]record.NormalRef]) {
 			x.t.Fatalf("daemon %d has another survey than daemon %d", m, nodes[0])
 		}
 	}
-	return disks, reports
+	return out
 }
 
 func refsOf(t *testing.T, disks []survey.Disk) (out [][]record.NormalRef) {
@@ -172,25 +185,9 @@ func refsOf(t *testing.T, disks []survey.Disk) (out [][]record.NormalRef) {
 
 // cut wants each write that a client was told of in the cut that these two disks give, without A's (survey.LostSequencer). No
 // client was at A. There is always a cut: a grant that A's death left open has no effect.
-func (x *surveying) cut(disks []survey.Disk, reports []survey.Report) {
+func (x *surveying) cut(both survey.Both) {
 	x.t.Helper()
-	gone := x.auth.Sequencer
-	a := survey.Attempt{Authority: x.auth, Promise: x.promise, Excluded: []record.Launch{gone}, NoOwnWrites: true}
-	for _, d := range disks {
-		for _, l := range d.Lifetimes {
-			if l != d.Reporter {
-				a.Excluded = append(a.Excluded, l)
-			}
-		}
-	}
-	var said []record.OriginCloseReport
-	for _, r := range reports {
-		said = append(said, r.Records...)
-	}
-	var err error
-	if a.Equivalents, err = survey.LostSequencer(a, []record.Launch{gone}, said); err != nil {
-		x.t.Fatal(err)
-	}
+	a, disks, reports := both.Attempt(x.auth, x.promise), both.Disks, both.Reports
 	d, err := survey.Decide(a, reports)
 	if err != nil || !d.Ready() {
 		x.t.Fatalf("no cut: %v, %+v", err, d.Blocks)

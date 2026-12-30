@@ -31,12 +31,18 @@ func DecodeReportHoldings(data []byte) (h ReportHoldings, err error) {
 	return h, nil
 }
 
-// ReportSaid is what the checkpoint of one node of the pair says, as the other one keeps it (ReportSurvey). Look is new for
-// each time that the controller wants the survey, so that no node answers with what its disk made earlier.
+// ReportSaid is what one node of the pair keeps for the survey beside the two reports (ReportSurvey): what the other one says
+// outside of its report, and what S4 proved. Look is new for each time that the controller wants the survey, so that no node
+// answers with what its disk made earlier.
 type ReportSaid struct {
 	Look       UUID
 	Selected   uint64
 	Checkpoint []SourceCut `wire:"max=4096"`
+	Copies     []NormalRef `wire:"max=4096"` // the ends of the other node's copies of the journals of the one that keeps this
+	// GivenUp are the launches that have no report and never will, and Own what is proven of the own clients of such a sequencer
+	// (selection.OwnWrites). Both nodes get the same.
+	GivenUp []Launch `wire:"max=4096"`
+	Own     uint8    `wire:"enum=0:2"`
 }
 
 // EncodeReportSaid gives the canonical bytes of s.

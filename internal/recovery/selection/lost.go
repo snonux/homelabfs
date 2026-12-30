@@ -18,6 +18,7 @@ const (
 	OwnUnknown    OwnWrites = iota // nothing: the closure waits
 	OwnNone                        // it never had clients of its own
 	OwnUnaccepted                  // its owner partner lives, and never accepted a step of one: none was selected
+	OwnDenied                      // somebody proved OwnNone, and the owner partner lives and knows of a step of one
 )
 
 // LostSequencer is the basis of FrontierLostSequencer.
@@ -38,7 +39,11 @@ func (s *state) checkLost() {
 		return
 	}
 	node := record.Launch{Node: l.Node}
-	if l.Own != OwnNone && l.Own != OwnUnaccepted {
+	switch l.Own {
+	case OwnNone, OwnUnaccepted:
+	case OwnDenied:
+		s.block(ReasonContradiction, 0, node, "it is said to have had no clients of its own, and its owner partner holds a step of a write of one")
+	default:
 		s.block(ReasonOwnWrites, 0, node, "its own clients can have been told of a write that only its disk has")
 	}
 	if _, read := s.disks[l.Node]; read {

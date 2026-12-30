@@ -193,7 +193,7 @@ func TestCheckReport(t *testing.T) {
 func TestReportSaidAndHoldings(t *testing.T) {
 	last := *reportAsk(ReportRead).After
 	cuts := []SourceCut{{Stream: reportStream(), Anchor: 1, Through: 3, Last: &last}}
-	said := ReportSaid{Look: fixtureUUID(1), Selected: 4, Checkpoint: cuts}
+	said := ReportSaid{Look: fixtureUUID(1), Selected: 4, Checkpoint: cuts, Copies: []NormalRef{*cuts[0].Last}, GivenUp: []Launch{{Node: fixtureUUID(2), Incarnation: fixtureUUID(3)}}, Own: 2}
 	raw, err := EncodeReportSaid(said)
 	if err != nil {
 		t.Fatal(err)

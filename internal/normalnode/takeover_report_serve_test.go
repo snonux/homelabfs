@@ -27,7 +27,8 @@ type pairOf struct {
 	nodes   map[record.UUID]*nodeReport
 	promise record.TransitionPromise
 	sent    int
-	says    [2]record.ReportSaid // of the checkpoints of the two nodes, from S2
+	sets    [2]survey.Set // of S1
+	basis   survey.Basis  // of S4
 	// before may change or lose an ask, and after an answer. Nil changes nothing.
 	before func(*record.ReportAsk) error
 	after  func(record.ReportAsk, *record.ReportPart) error
@@ -92,13 +93,22 @@ func (p *pairOf) self(n *reported) record.Launch { return p.nodes[n.starts[0].No
 
 // agrees is S5: both nodes make the survey of their disks, and the controller holds the two against each other.
 func (p *pairOf) agrees(b, c *reported) (record.Hash, error) {
-	return p.courier().Agree(p.t.Context(), [2]record.Launch{p.self(b), p.self(c)}, p.says)
+	way, pair := p.courier(), [2]record.Launch{p.self(b), p.self(c)}
+	var says [2]record.ReportSaid
+	for i, at := range pair {
+		var err error
+		if says[i], err = way.Says(p.t.Context(), p.sets[1-i], at); err != nil {
+			return record.Hash{}, err
+		}
+		says[i].GivenUp, says[i].Own = p.basis.GivenUp, uint8(p.basis.Own)
+	}
+	return way.Agree(p.t.Context(), pair, says)
 }
 
 // made is the survey that the disk of a node makes now, before anybody agreed on it.
 func made(ctx context.Context, r *nodeReport) ([]survey.Disk, []survey.Report, error) {
 	b, err := r.both(ctx, func(record.Launch) (record.ReportSaid, error) { return record.ReportSaid{}, nil })
-	return b.disks, b.reports, err
+	return b.Disks, b.Reports, err
 }
 
 // exchange is S1 at both nodes and S2 at both.
@@ -108,11 +118,12 @@ func (p *pairOf) exchange(b, c *reported) (sets [2]survey.Set, err error) {
 		if sets[i], err = way.Report(p.t.Context(), n.auth, p.promise, p.self(n)); err != nil {
 			return sets, err
 		}
+		p.sets[i] = sets[i]
 	}
 	for i, n := range []*reported{b, c} {
 		other := []*reported{b, c}[1-i]
 		if _, err = way.Keep(p.t.Context(), sets[1-i], p.self(n)); err == nil {
-			p.says[1-i], err = way.Bring(p.t.Context(), sets[1-i], p.self(other), p.self(n))
+			err = way.Bring(p.t.Context(), sets[1-i], p.self(other), p.self(n))
 		}
 		if err != nil {
 			return sets, err

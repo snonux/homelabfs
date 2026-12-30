@@ -420,6 +420,23 @@ func TestThePartnerThatLivesKeptItsRAM(t *testing.T) {
 	}
 }
 
+// A partner that never had a right accepted nothing. To call its RAM lost would be a word against A that nothing stands for.
+func TestAPartnerThatNeverServedLostNoRAM(t *testing.T) {
+	u := newUnopened(t)
+	u.opens(65)
+	p := u.promiseBody(u.promise(5))
+	for _, partner := range []bool{false, true} {
+		a := u.auth
+		if a.OwnerPartner = u.auth.Sequencer; partner {
+			a.OwnerPartner = u.n.repl.local
+		}
+		r, err := u.n.newReport(t.Context(), a, p, false)
+		if err != nil || r.lostRAM == partner {
+			t.Fatalf("partner %t: %+v, %v", partner, r, err)
+		}
+	}
+}
+
 // The promise alone stops nothing that began before: a right that no step stopped holds the report back, and then the
 // work that still runs under it.
 func TestAReportWaitsForWhatRuns(t *testing.T) {

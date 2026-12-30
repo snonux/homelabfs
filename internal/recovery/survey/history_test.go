@@ -306,10 +306,11 @@ func (h *history) promise() record.TransitionPromise {
 		Exclusions: []record.NormalRef{{Stream: streamOf(nB), Sequence: 1, Creator: launchOf(nB), Kind: record.NormalPromiseKind}}}
 }
 
-// disk is n's disk as its reader hands it in.
+// disk is n's disk as its reader hands it in. B lives: the histories in which A had clients of its own say it by themselves
+// (lostWorld).
 func (h *history) disk(n int) Disk {
 	d := h.nodes[n]
-	out := Disk{Reporter: launchOf(n), Lifetimes: []record.Launch{launchOf(n)}, LostRAM: true, Mark: d.mark}
+	out := Disk{Reporter: launchOf(n), Lifetimes: []record.Launch{launchOf(n)}, LostRAM: n != nB, Mark: d.mark}
 	for from, frames := range append(slices.Clone(d.copies[:]), d.journal) {
 		if from == nodes {
 			from = n
