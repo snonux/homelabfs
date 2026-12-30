@@ -49,12 +49,23 @@ func TestFirstSerialHistoryFromClientJournals(t *testing.T) {
 
 func clientSerialSubmission(t *testing.T, c *clientWorld) recovery.Submission {
 	t.Helper()
-	n, a := c.nodes[roleC], c.authority
-	stream := originStream(a, n.launch.Node, n.r.roles.cfg.Journal)
+	return clientSubmissionOf(t, c, scanOfC(t, c))
+}
+
+func scanOfC(t *testing.T, c *clientWorld) recovery.Scan {
+	t.Helper()
+	n := c.nodes[roleC]
+	stream := originStream(c.authority, n.launch.Node, n.r.roles.cfg.Journal)
 	scan, err := recovery.ScanStream(t.Context(), c.disks[roleC], stream, segment.OriginLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return scan
+}
+
+func clientSubmissionOf(t *testing.T, c *clientWorld, scan recovery.Scan) recovery.Submission {
+	t.Helper()
+	n, a := c.nodes[roleC], c.authority
 	next := record.Launch{Node: n.launch.Node, Incarnation: record.UUID{0x61}}
 	att := segment.ExclusionAttestation{Cluster: a.Cluster, Old: n.launch, Successor: next, Boot: record.UUID{0x62},
 		LocalCache: segment.CacheBootChanged, Clients: segment.ClientsNone, Revocations: []record.Launch{a.Sequencer}}

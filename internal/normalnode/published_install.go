@@ -18,13 +18,13 @@ func (t *RestartSeal) installPublished(ctx context.Context, x serialExclusion, r
 
 // Only a ticket from this session can finish the transport handoff after
 // C acknowledges an exact durable readback of the proposed report.
-func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, readback, decline []byte, activate bool) error {
+func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, readback []byte, added [][]byte, activate bool) error {
 	h, err := record.NormalAuthorityHash(x.authority)
 	if err != nil || h != t.prior.hash || !x.continuous || x.emptyOnly || t.prior.old != x.old.Incarnation ||
 		t.prior.next != x.successor.Incarnation || t.report.Stream.Origin != x.old.Node || t.report.Creator != x.successor {
 		return ErrNotReady
 	}
-	sub, ok := publishedSubmission(t.attestation, readback)
+	sub, ok := publishedSubmission(t.attestation, readback, x.unfinished)
 	if !ok || sub.Reports[0].Ref != t.report || sub.Old != x.old || sub.Successor != x.successor ||
 		sub.Attempt != x.attempt || sub.Exclusion != x.exclusion {
 		return ErrNotReady
@@ -59,13 +59,13 @@ func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, rea
 		if err := recovery.Install(r.auth, []record.LifetimeSeal{p}, t.attestation, true); err != nil || !x.unfinished {
 			return err
 		}
-		if t.last = t.report; decline != nil {
-			if t.last, err = record.NormalReference(decline); err != nil {
+		if t.last = t.report; len(added) != 0 {
+			if t.last, err = record.NormalReference(added[len(added)-1]); err != nil {
 				return err
 			}
 		}
 		t.adopted = cl
-		t.certificate, err = cl.finishLeft(ctx, p, sub.Reports[0], decline)
+		t.certificate, err = cl.finishLeft(ctx, p, sub.Reports[0], added)
 		return err
 	})
 	if err != nil || !activate || t.certificate != nil { // with a certificate Finish admits it

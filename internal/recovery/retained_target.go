@@ -44,9 +44,12 @@ func checkRetained(l Ledger, s Submission, o observed, hash record.Hash) ([]segm
 			wait = ReasonUnknownBoundary
 			continue
 		}
-		// PREPARED can be emitted before the fragment reaches disk.
+		// PREPARED can be emitted before the fragment reaches disk. It names the grant
+		// alone and says nothing about O's disk, so stage-then-DECLINE keeps it.
 		if _, staged := o.staged[a.Grant]; !staged && a.Phase == 1 {
-			wait = ReasonGrantNotDurable
+			if !l.FirstReturn {
+				wait = ReasonGrantNotDurable
+			}
 			continue
 		}
 		if !matchesAcceptance(r, o.staged[a.Grant], frame, a, hash) {

@@ -80,6 +80,9 @@ type Sealed struct {
 	Seal    []byte
 	Durable bool
 	Resend  []record.NormalRef
+	// Grant is A's exact frame of the one unresolved grant that Old's disk never had, or
+	// nil. The Machine stages it and declines it (Takeover part 2, stage-then-DECLINE).
+	Grant []byte
 }
 
 // Sequencer carries submissions to A, which runs Reconcile against its ledger,
@@ -164,6 +167,7 @@ type Machine struct {
 type sealed struct {
 	ref        record.NormalRef
 	unresolved map[record.NormalRef]Frame
+	unstaged   []byte // Sealed.Grant; its fragment is still to be written
 	raw        []byte
 	payload    record.LifetimeSeal
 }

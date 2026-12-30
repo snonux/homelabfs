@@ -49,7 +49,12 @@ func (m *Machine) planInstall(ctx context.Context) error {
 		for _, raw := range appendices[scan.Stream] {
 			h := sha256.Sum256(raw)
 			declines.Write(h[:])
-			p.Declines++
+			// A fragment in front of its DECLINE is part of that one, and of the digest.
+			if ref, err := record.NormalReference(raw); err != nil {
+				return err
+			} else if ref.Kind == record.NormalChoiceKind {
+				p.Declines++
+			}
 		}
 	}
 	copy(p.SealDigest[:], seals.Sum(nil))

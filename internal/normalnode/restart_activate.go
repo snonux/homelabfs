@@ -23,6 +23,7 @@ type RestartSeal struct {
 	proposal         []byte
 	// Of an open write (restart_finish.go): the certificate that its result needs, A's
 	// closure, and the successor's last frame before that result.
+	unstaged    []byte // the grant that the successor has to stage, or nil
 	certificate []byte
 	adopted     *closure
 	last        record.NormalRef
@@ -110,16 +111,20 @@ func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
 	return t.ActivateOpen(ctx, report, nil)
 }
 
-// ActivateOpen is Activate with the successor's DECLINE for a write that the seal has as
-// unresolved, or nil. If Certificate is not nil afterwards, only Finish admits the successor.
-func (t *RestartSeal) ActivateOpen(ctx context.Context, report record.Hash, decline []byte) error {
+// Unstaged is A's exact grant of an open write that never came to the earlier launch's
+// disk, or nil. The successor stages it and declines it.
+func (t *RestartSeal) Unstaged() []byte { return bytes.Clone(t.unstaged) }
+
+// ActivateOpen is Activate with what the successor wrote behind its report: its DECLINE for
+// a write that the seal has as unresolved, before that its fragment if Unstaged. If Certificate is not nil afterwards, only Finish admits the successor.
+func (t *RestartSeal) ActivateOpen(ctx context.Context, report record.Hash, added [][]byte) error {
 	if t.report.SHA256 != report {
 		return ErrNotReady
 	}
 	if t.exclusion != nil {
-		return t.applyPublished(ctx, *t.exclusion, t.proposal, decline, true)
+		return t.applyPublished(ctx, *t.exclusion, t.proposal, added, true)
 	}
-	if decline != nil {
+	if len(added) != 0 {
 		return ErrNotReady
 	}
 	n := t.sessions.Node
