@@ -12,12 +12,9 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// Reasons for the checks that no command can prove today, listed in
-// docs/Live-smoke-runner.md; none is filled in here.
-const (
-	noHostHealth = "no operation reports the health of a host before it has a volume"
-	noReplicas   = "nothing asks the replicas about this check yet"
-)
+// noReplicas is the reason for the checks that nothing proves of a volume without
+// live.volumes[].formation, listed in docs/Live-smoke-runner.md; none is filled in here.
+const noReplicas = "only a volume that create made on three nodes has replicas to ask"
 
 const authorizationSchema = "hfs-smoke-authorization-v1"
 
@@ -135,24 +132,30 @@ func (a adapter) authorize(req labrunner.SmokeRequest, f findings) bool {
 	return len(f.missing[stage1])+len(f.missing[record]) == 0
 }
 
-// preflight reads both machines of every volume.
+// preflight reads the guest and every storage host of every volume. A host that keeps several
+// volumes is looked at once.
 func (a adapter) preflight(ctx context.Context, req labrunner.SmokeRequest, f findings, _ *labrunner.SmokeReceipt) error {
-	f.lacks("health-before", noHostHealth)
+	looked := map[string]bool{}
 	for _, v := range req.Plan.Live.Volumes {
 		f.needs("pinned-ssh", v.Guest, v.Owner)
 		f.needs("versions", v.Guest, v.Owner)
 		f.needs("headroom", v.Owner)
-		f.needs("health-before", v.Guest)
+		f.needs("health-before", v.Guest, v.Owner)
+		for name := range otherReplicas(v) {
+			for _, check := range []string{"pinned-ssh", "versions", "headroom", "health-before"} {
+				f.needs(check, name)
+			}
+		}
 	}
 	for i, v := range req.Plan.Live.Volumes {
-		if err := a.preflightVolume(ctx, req, v, req.Plan.Targets[i], f); err != nil {
+		if err := a.preflightVolume(ctx, req, v, req.Plan.Targets[i], looked, f); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (a adapter) preflightVolume(ctx context.Context, req labrunner.SmokeRequest, v labrunner.SmokeVolume, target labrunner.Target, f findings) error {
+func (a adapter) preflightVolume(ctx context.Context, req labrunner.SmokeRequest, v labrunner.SmokeVolume, target labrunner.Target, looked map[string]bool, f findings) error {
 	t, err := a.connect(ctx, req, v, "pinned-ssh", f)
 	if t == nil {
 		return err
@@ -162,22 +165,54 @@ func (a adapter) preflightVolume(ctx context.Context, req labrunner.SmokeRequest
 	if err := f.note("versions", v.Guest, guest, err); err != nil {
 		return err
 	}
-	host, err := t.hostVersions(ctx, candidate(req.Plan))
-	if err := f.note("versions", v.Owner, host, err); err != nil {
-		return err
-	}
-	free, err := t.headroom(ctx, req.Plan.Budget, req.Plan.Live.MinFreeBytes)
-	if err == nil && req.Plan.Live.DaemonFacts && req.Plan.Live.MinFreeBytes <= 0 {
-		err = refused("%s", noFloor)
-	}
-	if err := f.note("headroom", v.Owner, free, err); err != nil {
-		return err
-	}
 	mounts, err := t.guestMounts(ctx, v)
 	if err == nil && len(mounts) != 0 {
 		err = refused("%d mounts at %s before the volume exists", len(mounts), v.GuestMount)
 	}
-	return f.note("health-before", v.Guest, map[string]int{"mounts": len(mounts)}, err)
+	if err := f.note("health-before", v.Guest, map[string]int{"mounts": len(mounts)}, err); err != nil {
+		return err
+	}
+	if err := t.preflightHost(ctx, Host, v.Owner, looked, f); err != nil {
+		return err
+	}
+	for name, e := range otherReplicas(v) {
+		if looked[name] {
+			continue
+		}
+		err := t.CheckSystem(ctx, replicaOn(name))
+		if nerr := f.note("pinned-ssh", name, e, err); nerr != nil {
+			return nerr
+		}
+		if err != nil {
+			continue // not the machine of the plan
+		}
+		if err := t.preflightHost(ctx, replicaOn(name), name, looked, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// preflightHost looks at one storage host.
+func (t *Transport) preflightHost(ctx context.Context, m Machine, name string, looked map[string]bool, f findings) error {
+	if looked[name] {
+		return nil
+	}
+	looked[name] = true
+	p := t.req.Plan
+	host, err := t.versionsOn(ctx, m, candidate(p))
+	if err := f.note("versions", name, host, err); err != nil {
+		return err
+	}
+	free, err := t.headroom(ctx, m, p.Budget, p.Live.MinFreeBytes, len(placesOn(p, name)) > 1)
+	if err == nil && p.Live.DaemonFacts && p.Live.MinFreeBytes <= 0 {
+		err = refused("%s", noFloor)
+	}
+	if err := f.note("headroom", name, free, err); err != nil {
+		return err
+	}
+	health, err := t.healthBefore(ctx, m, placesOn(p, name))
+	return f.note("health-before", name, health, err)
 }
 
 // connect opens the transport and looks at the system of both machines, as proof of

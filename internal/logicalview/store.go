@@ -34,7 +34,7 @@ func open(ctx context.Context, config Config) (*Store, error) {
 	if err := config.checkNamelessEnd(); err != nil {
 		return nil, err
 	}
-	known, err := baselineBounds(config)
+	known, bytes, err := baselineBounds(config)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func open(ctx context.Context, config Config) (*Store, error) {
 	config.Sources = cloneSources(config.Sources)
 	config.Domains = slices.Clone(config.Domains)
 	s := &Store{config: config, hash: hash, arena: normal, recovery: recovery, claims: map[fsapi.UUID]Claim{}, ledger: known, handles: map[fsapi.OpenHandle]openHandle{}}
-	v := &version{images: map[fsapi.UUID]storage.Snapshot{}}
+	v := &version{images: map[fsapi.UUID]storage.Snapshot{}, bytes: bytes}
 	for _, baseline := range config.Baseline {
 		baseline, err := config.marked(baseline)
 		if err != nil {
@@ -94,6 +94,7 @@ func open(ctx context.Context, config Config) (*Store, error) {
 	s.versions = []*version{v}
 	s.selected = v
 	s.visible = v
+	s.used.Store(v.bytes + 1)
 	keep = true
 	return s, nil
 }
@@ -224,7 +225,7 @@ func (s *Store) Select(ctx context.Context, e Evidence) error {
 	e = cloneEvidence(e)
 	if e.NoEffect {
 		s.declined++
-		p.next = &version{images: s.selected.images}
+		p.next = &version{images: s.selected.images, bytes: s.selected.bytes}
 	}
 	p.next.cut = cloneCut(&e.Selected)
 	p.claim.Evidence = &e
@@ -262,6 +263,7 @@ func (s *Store) Publish(ctx context.Context, e Evidence) error {
 		return err
 	}
 	s.visible = s.selected
+	s.used.Store(s.visible.bytes + 1)
 	s.frontiers.Visible = cloneCut(s.selected.cut)
 	s.shown.Store(cloneCut(s.selected.cut))
 	s.pending = nil
@@ -279,6 +281,14 @@ func (s *Store) Frontiers() Frontiers {
 // waits for the domains, and a domain that lost its session needs the cut for a new one.
 // Until the publication ends it is the cut before it.
 func (s *Store) Shown() *record.SelectedRef { return cloneCut(s.shown.Load()) }
+
+// UsedBytes is how large the visible files are as Limits.MaxSnapshotBytes counts them: the
+// number that project compares with that limit before a candidate gets NoSpace. False says
+// that it is not known, as after Close. Like Shown it takes no lock of the view.
+func (s *Store) UsedBytes() (uint64, bool) {
+	n := s.used.Load()
+	return uint64(max(n, 1) - 1), n != 0 //nolint:gosec // never negative
+}
 
 // ObserveSource records actual received/durable coverage without selecting or
 // exposing anything. Complete stream identity is checked against authority.
@@ -442,6 +452,7 @@ func (s *Store) Close() error {
 	s.config.Sources = nil
 	s.frontiers = Frontiers{}
 	s.shown.Store(nil)
+	s.used.Store(0)
 	return nil
 }
 
@@ -506,14 +517,13 @@ func configure(c *Config) error {
 }
 
 // baselineBounds checks the size of the baseline and enters its objects, tombstones
-// and receipts into a new ledger.
-func baselineBounds(c Config) (ledger, error) {
-	known := newLedger(c.Limits)
-	var total int64
+// and receipts into a new ledger. It returns that size too.
+func baselineBounds(c Config) (known ledger, total int64, err error) {
+	known = newLedger(c.Limits)
 	for _, baseline := range c.Baseline {
 		n, err := snapshotBytes(baseline, c.Limits.Storage, c.Limits.MaxSnapshotBytes-total)
 		if err != nil {
-			return known, err
+			return known, total, err
 		}
 		total += n
 		for _, o := range baseline.Image.Objects {
@@ -526,10 +536,10 @@ func baselineBounds(c Config) (ledger, error) {
 			known.put(r.ID, 3)
 		}
 		if limit := c.Limits.ledger(); len(known.ids) > limit || len(known.objects) > limit {
-			return known, fsapi.NoSpace
+			return known, total, fsapi.NoSpace
 		}
 	}
-	return known, nil
+	return known, total, nil
 }
 
 // Room is what one view of one volume with these limits reserves of its budget:

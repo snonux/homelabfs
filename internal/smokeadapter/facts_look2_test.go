@@ -17,7 +17,7 @@ func comparedAt(created, first, asked, second float64, was, is uint64, floor int
 		total, age := uint64(math.MaxUint64), uint64(at-look)
 		return &admin.Host{BootID: strings.Repeat("0a", 16), UptimeSeconds: uint64(at), FSTotalBytes: &total, FSFreeBytes: &free, FSAgeSeconds: &age}
 	}
-	return hostCompared{Before: &hostBefore{"g", host(created, first, was)}, After: hostBefore{"g", host(asked, second, is)}, MaxLessBytes: 1 << 30, MinFreeBytes: floor}
+	return hostCompared{Before: &hostBefore{Generation: "g", Host: host(created, first, was)}, After: hostBefore{Generation: "g", Host: host(asked, second, is)}, MaxLessBytes: 1 << 30, MinFreeBytes: floor}
 }
 
 // The margin of two seconds: the look of create never passes for a new one, whatever the

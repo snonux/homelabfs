@@ -13,7 +13,7 @@ func beforeOf(t *testing.T, s saidFacts) *hostBefore {
 	t.Helper()
 	var said admin.NFS
 	must(t, json.Unmarshal([]byte("{"+strings.TrimPrefix(s.String(), ",")+"}"), &said))
-	return &hostBefore{"at-start", said.Host}
+	return &hostBefore{Generation: "at-start", Host: said.Host}
 }
 
 // Health is asked without the runner's word: a daemon that says after with what it said of

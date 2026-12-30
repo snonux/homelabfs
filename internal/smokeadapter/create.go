@@ -81,7 +81,7 @@ type made struct {
 	MountID      int             `json:"mount_id"`
 	Device       string          `json:"device"`
 	Source       string          `json:"source"`
-	// Before is there only under live.daemon_facts.
+	// Before is there only under live.daemon_facts, for the owner. The others' are in Peers.
 	Before *hostBefore `json:"before,omitempty"`
 }
 
@@ -153,7 +153,13 @@ func (a adapter) create(ctx context.Context, req labrunner.SmokeRequest, f findi
 		return err
 	}
 	if req.Plan.Live.DaemonFacts {
-		m.Before = &hostBefore{daemon.Status.Volumes[0].Generation, daemon.NFS.Host}
+		m.Before = &hostBefore{Generation: daemon.Status.Volumes[0].Generation, Host: daemon.NFS.Host}
+		if v.Formation != nil {
+			m.Before.Asked = daemon.asked
+			if err := a.peersBefore(ctx, t, v, m); err != nil {
+				return err
+			}
+		}
 	}
 	return t.publish(ctx, v, m, daemon, f, r)
 }

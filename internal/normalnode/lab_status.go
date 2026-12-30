@@ -18,3 +18,14 @@ func (c *Client) LabPosition() (fsapi.Position, error) {
 	}
 	return p, nil
 }
+
+// UsedBytes is what counts against the volume's limit at A: the size of the files that A's
+// committed view shows, which A compares with the limit when it answers that there is no space.
+// False says that it is not known. It takes no lock, so it waits for no call and no disk.
+func (l *LabRelay) UsedBytes() (uint64, bool) {
+	view := l.view.Load()
+	if view == nil {
+		return 0, false
+	}
+	return view.UsedBytes()
+}

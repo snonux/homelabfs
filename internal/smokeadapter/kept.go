@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
@@ -52,13 +54,12 @@ type keptFile struct {
 
 // keptByOwner reads the journal between two answers of the daemon and compares what it says
 // of the step's directory with the record. ask asks the daemon again, for another try.
-func (a adapter) keptByOwner(ctx context.Context, t *Transport, v labrunner.SmokeVolume, from, to *admin.Position, o operation, ask func() (*admin.Position, error)) (map[string]keptFile, error) {
+func (a adapter) keptByOwner(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, from, to *admin.Position, o operation, ask func() (*admin.Position, error)) (map[string]keptFile, error) {
 	for try := 1; ; try++ {
-		out, err := t.script(ctx, Host, script{name: "journal", body: journalBody, args: []string{v.HostDir, strconv.Itoa(maxJournal)}, output: maxJournal + maxOutput})
-		if err != nil {
+		kept, err := t.replayed(ctx, v, m, from, to, o)
+		if isUncertain(err) {
 			return nil, err
 		}
-		kept, err := replay([]byte(out), from, to, o)
 		if err == nil {
 			err = o.matches(kept)
 		}
@@ -74,6 +75,25 @@ func (a adapter) keptByOwner(ctx context.Context, t *Transport, v labrunner.Smok
 			return kept, err
 		}
 	}
+}
+
+// replayed copies the owner's journal and replays the step's part of it.
+func (t *Transport) replayed(ctx context.Context, v labrunner.SmokeVolume, m made, from, to *admin.Position, o operation) (map[string]keptFile, error) {
+	s := script{name: "journal", body: journalBody, args: []string{v.HostDir, strconv.Itoa(maxJournal)}, output: maxJournal + maxOutput}
+	judge := func(out []byte) (map[string]keptFile, error) { return replay(out, from, to, o) }
+	if v.Formation != nil {
+		want, err := formedRange(t.req.PlanHash, v, m, from, to)
+		if err != nil {
+			return nil, err
+		}
+		s.body, s.args[0] = formedJournal, v.ControlDir(t.req.Plan.RunID)+"/normal-journal/"+path.Dir(segment.OriginDirectory(want.Stream))
+		judge = func(out []byte) (map[string]keptFile, error) { return replayFormed(out, want, o) }
+	}
+	out, err := t.script(ctx, Host, s)
+	if err != nil {
+		return nil, err
+	}
+	return judge([]byte(out))
 }
 
 // matches says what the owner kept otherwise than the record of the step.
@@ -129,6 +149,10 @@ type replayed struct {
 	pending map[uint64]waiting
 }
 
+func newReplayed(o operation) *replayed {
+	return &replayed{step: o, inside: map[record.ObjectID]bool{}, names: map[record.ObjectID]map[string]record.ObjectID{}, objects: map[record.ObjectID]*object{}, pending: map[uint64]waiting{}}
+}
+
 type object struct {
 	meta record.Metadata
 	data []byte
@@ -147,7 +171,7 @@ func replay(segments []byte, from, to *admin.Position, o operation) (map[string]
 	if from == nil || to == nil || to.Sequence <= from.Sequence || from.Volume != to.Volume || from.Generation != to.Generation || from.Configuration != to.Configuration || from.Epoch != to.Epoch {
 		return nil, refused("the daemon's position went from %+v to %+v", from, to)
 	}
-	r := &replayed{step: o, inside: map[record.ObjectID]bool{}, names: map[record.ObjectID]map[string]record.ObjectID{}, objects: map[record.ObjectID]*object{}, pending: map[uint64]waiting{}}
+	r := newReplayed(o)
 	next := from.Sequence + 1
 	for len(segments) > 1 && next <= to.Sequence { // the last byte ends the script's line
 		data, rest, err := oneSegment(segments)

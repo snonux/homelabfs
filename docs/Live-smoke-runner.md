@@ -9,12 +9,12 @@
 
 > The guest path is [local NFS](NFS-guest-path.md). Since the first slice of `cw3`
 > (2026-12-24) the protocol is `hfs-live-v2`; plans, requests and receipts of the
-> 9p version are refused. **The deployment adapter is built in part**
-> (`preflight`, `create`, L01, the probes that write and the [questions to the replicas](Live-smoke-tests.md#how-the-adapter-asks) if the plan switches them on, and L10 after a clean run; `create` and L02-L06 can pass) and
-> refuses every other operation, so no smoke run is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
-> **The baseline as a whole cannot pass today**: `replicas-ready` in L01 is mandatory and nothing
-> proves it, and L02 to L06 cannot read the journal of a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes).
-> A volume that `create` makes without `formation` has no replicas at all.
+> 9p version are refused. **The deployment adapter is built**
+> (all slices, most of them off unless the plan switches them on: see [the slices](#remaining-slices-of-the-adapter-cw3)).
+> **The baseline as a whole can pass only for a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes)**
+> with all keys of `live` on, and did so only [in VMs](Live-smoke-tests.md#a-volume-on-three-nodes), behind a made-up Stage 1;
+> [what a real run needs](Live-smoke-tests.md#what-a-real-run-needs).
+> A volume that `create` makes without `formation` has no replicas at all, so [`collect`](Live-smoke-tests.md#the-last-look-collect) fails for it.
 
 `cmd/hfs-lab` supports `stage: "stage2"`, `profile: "live-smoke"` using the
 same hash-bound approval, atomic journal, uncertainty/reconciliation handling,
@@ -169,8 +169,8 @@ endpoints. No guest private keys belong in the request, guest or evidence.
 
 `cmd/hfs-smoke-adapter` checks a request and answers `preflight` and L01
 ([below](#preflight-and-l01-slice-a2)), `create` and, after a clean run, L10
-([below](#create-and-l10-slice-a3)); it refuses every other operation with a terminal
-failed receipt that says so, and sends nothing. Its transport is
+([below](#create-and-l10-slice-a3)), and [`collect`](Live-smoke-tests.md#the-last-look-collect); a step that the plan
+does not switch on gets a terminal failed receipt that says so, and nothing is sent. Its transport is
 `internal/smokeadapter`:
 
 - `/usr/bin/ssh` runs without any configuration file (`-F none`), jump host, proxy,
@@ -226,16 +226,21 @@ reason, and at most 16 KiB of evidence into a check.
 | Check | What the adapter compares |
 |---|---|
 | `deployment-authorized` | `deployment_evidence` is exactly `{"schema": "hfs-smoke-authorization-v1", "run_id", "candidate_sha256", "machines": [{"guest", "guest_address", "guest_port", "guest_user", "guest_host_key", "owner", "owner_address", "owner_port", "owner_user", "owner_host_key"}]}` for this run, candidate and the plan's volumes in their order. A host key is its fingerprint as `ssh-keygen -l` shows it (`SHA256:…`). No name may be there twice. With `live.replica_inspect` a machine also has [`replicas`](Live-smoke-tests.md#how-the-adapter-asks) |
-| `versions` (preflight) | Guest: `uname -r` is the target's `kernel`; the SHA-256 of its package lines in byte order, after `sha256:`, is the target's `packages`. Owner: `/usr/local/bin/homelabfs` has the candidate's SHA-256 and then prints its version, so `candidate` is the FreeBSD binary itself, not a package |
-| `pinned-ssh` | Both machines answer with the pinned key and run the expected system |
-| `headroom` | Free pages of the owner cover `host_headroom_bytes`, and `/var/db/homelabfs-smoke` is there, not on a memory disk, and has `disk_bytes` free, and beyond them `live.min_free_bytes` if the plan sets it: else the run could end below that floor. With `live.daemon_facts` a plan without the floor fails here too |
+| `versions` (preflight) | Guest: `uname -r` is the target's `kernel`; the SHA-256 of its package lines in byte order, after `sha256:`, is the target's `packages`. Owner: `/usr/local/bin/homelabfs` has the candidate's SHA-256 and then prints its version, so `candidate` is the FreeBSD binary itself, not a package. With `replica_ssh` the other replicas as the owner |
+| `pinned-ssh` | Both machines, and with `replica_ssh` the other replicas, answer with the pinned key and run the expected system |
+| `headroom` | Free pages of the owner cover `host_headroom_bytes`, and `/var/db/homelabfs-smoke` is there, not on a memory disk, and has `disk_bytes` free, and beyond them `live.min_free_bytes` if the plan sets it: else the run could end below that floor. With `live.daemon_facts` a plan without the floor fails here too. With `replica_ssh` the other replicas as the owner |
+| `health-before` | Nothing is mounted at the guest mount. The owner, and with `replica_ssh` each other replica, says its boot ID (`kern.boot_id`), and the pool that holds `/var/db/homelabfs-smoke`, with a `formation` also the one of `/var/db/hfs-smoke` or the nearest directory above it, is `ONLINE`; `zpool status -x` calls it healthy, so without a device error or a known data error. Another file system than ZFS fails. `not_known` in the evidence names what nobody asked: other services, the load, errors that no scrub has read, services in the guest, anything later |
 | `owner-ready` (L01) | `nfs-status`, `status` and `inspect` with `HOST_DIR/config.json`: it serves, at the plan's address and epoch, state `SERVING`, no refused writes, no test hooks; volume and generation of `source_position` are those of `inspect` (the `generation` beside it is new at every start). The login user must be the daemon's |
 | `versions` (L01) | As in `preflight`, and `binary_sha256` of `nfs-status` is the candidate's. It is of the program that runs, so a file installed since then is not mistaken for it. The daemon takes it after its export answers; while it is absent L01 asks again, at most five times and never at the cost of the probe, and then calls it not proven yet |
 | `nfs-mount-options` (L01) | The guest's mount table has exactly one mount at the guest mount, no other mount hides it (a walk from the root by parent ID, as the kernel goes), and it passes the [mount check](#the-nfs-mount-check) but for the root |
 | `live-mount-chain` (L01) | Only if `owner-ready` and `nfs-mount-options` hold, the guest probe opens the mount. The adapter judges what it saw by the whole [mount check](#the-nfs-mount-check), with `root_file_id` and the address from `nfs-status`; the report must name that number and its one check |
 
 L01 needs ten SSH connections one after the other, and the last, the probe, still 22 s of
-the step: plan steps of 60 s. That is enough for `create` and L10 too.
+the step: plan steps of 60 s. That is enough for `create` and L10 too. `preflight` needs 13 for a
+volume and nine for each other replica, with a `formation` one more for each host; a host is looked at once.
+
+`health-before` has no key in the plan (decided by default, 2026-12-30): it only reads, no plan's hash changes, and no
+receipt changes its meaning, because until then the check failed in every one.
 
 **A healthy ZFS host may fail `headroom`.** The ARC takes most of the memory and gives
 part of it back, but nothing says how much for certain, so only free pages count. Then
@@ -247,17 +252,11 @@ The digest for `packages` is made in the guest with:
 rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort | sha256sum
 ```
 
-Not proven today, so both steps fail (`numeric-identities` belongs to L02, the first step
-that writes):
-
-| Check | Missing |
-|---|---|
-| `health-before` | An operation that reports the health of a host before it has a volume. The adapter only sees that nothing is mounted at the guest mount yet |
-| `replicas-ready` | Nothing asks the replicas in L01 yet (A6) |
+`replicas-ready` needs a [volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes); without one L01 fails.
 
 ### Create and L10 (slice A3)
 
-Tried only with fake machines and, on Linux, the real daemon; never on a real host. The
+For one node. Three nodes go [another way](Live-smoke-tests.md#a-volume-on-three-nodes). Never used on a real host. The
 login users must be the owner of the host directories (the daemon runs as this user) and
 root in the guest. All that is made is recorded: on the owner in `HOST_DIR/run.json` (run,
 plan hash, volume, and the volume's UUID, which follows from the last two), on the
@@ -377,7 +376,7 @@ bounded step logs outside the smoke volumes.
 | `L07` | `sync-contract`, `async-catchup`; observe the checkpoint belonging to this run's mutations and poll all configured replicas with a deadline |
 | `L08` | `checkpoint-inspection`, `content-metadata-match`; use supported passive-replica inspection at that checkpoint, never ordinary reads from passive mounted replicas |
 | `L09` | `bounded-mix`, `health-after`, `bounded-lag`, `bounded-resources`; supplement the guest probe with bounded administrative health observations |
-| `collect` | `versions`, `checksums`, `operation-history`, `replication-positions`, `health`; read-only collection remains eligible after a known forward failure |
+| `collect` | `versions`, `checksums`, `operation-history`, `replication-positions`, `health`; read-only collection remains eligible after a known forward failure ([what each proves](Live-smoke-tests.md#the-last-look-collect)) |
 | `L10`, successful run | `clients-stopped`, `normal-unpublish`, `volume-deleted`, `no-residue`, `health-unchanged`; stop only run clients, normally unpublish, delete through supported APIs and verify exact run ownership; never force unmount or delete other resources |
 | `L10`, failed run | `clients-stopped`, `normal-unpublish`, `failed-data-preserved`, `retained-inventory`, `health-unchanged`; normally stop/unpublish run resources, preserve the failed payload/volume and return the bounded manifest described below |
 
@@ -394,8 +393,8 @@ volume; disappearance alone does not prove cleanup.
 
 L02-L06 and L09 are **off**: without `"guest_writes": true` in the plan's `live` object the
 adapter refuses them before anything is sent. The key is part of the approved hash; left
-out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and after a failed step cleanup is
-[slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off too. With it, each step:
+out, it changes no hash. L09 can pass only on a
+[volume on three nodes](Live-smoke-tests.md#a-volume-on-three-nodes); after a failed step cleanup is [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off too. With it, each step:
 
 1. reads the record of `create` and the ledger: an unknown end stops it;
 2. reads again both systems, the binary, `status`, `nfs-status`, `inspect` and the guest's mount table. Volume,
@@ -419,7 +418,7 @@ out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and
    must be in the root that is mounted. L06's files must have the size and SHA-256 that the probe read back after SQLite's last close. A `.nfs*` name gets two more tries.
 
 L09 proves only `bounded-mix`, and `bounded-resources` and `health-after` with
-[`live.daemon_facts`](Live-smoke-tests.md#what-the-daemon-says-daemon_facts). `bounded-lag` has no replicas; the receipt names what is open.
+[`live.daemon_facts`](Live-smoke-tests.md#what-the-daemon-says-daemon_facts). `bounded-lag` needs a volume on three nodes; the receipt names what is open.
 
 ### The NFS mount check
 
@@ -565,22 +564,20 @@ these unit tests.
 ## Remaining slices of the adapter (`cw3`)
 
 Plan of 2026-12-24. [A4](#probes-that-write-slice-a4) and A5 are built and off. A1 ([SSH transport](#ssh-transport-slice-a1)), and as far as the daemon answers A2 ([preflight and
-L01](#preflight-and-l01-slice-a2)) and A3 ([create and L10](#create-and-l10-slice-a3)), are built and were never used on a real host; the
-others are not built. Each slice is its own reviewed change, tested without a
+L01](#preflight-and-l01-slice-a2)) and A3 ([create and L10](#create-and-l10-slice-a3)), are built and were never used on a real host. Each slice is its own reviewed change, tested without a
 host, off until a reviewed plan pins the adapter. "Missing" is what the daemon at this
 commit cannot answer; the adapter then fails the check and never fills it in.
 
 | Slice | Content | Missing in the daemon |
 |---|---|---|
 | A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
-| A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
+| A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe; the health of every storage host before the run; [`collect`](Live-smoke-tests.md#the-last-look-collect) | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
 | A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. `health-unchanged` needs `live.daemon_facts`; without it a real L10 keeps the volume |
 | A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | `bounded-resources` and the used bytes of the retained inventory need `live.daemon_facts` |
 | A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. A successful receipt for an existing volume still requires an observed mount. Without a usable mount record, L10 reports [command outcomes](#create-and-l10-slice-a3) and leaves the volume alone |
-| A6 Replicas: `create` on three nodes, L07 and L08 (built, off; tried in VMs); `replicas-ready` | [How the adapter asks](Live-smoke-tests.md#how-the-adapter-asks): the checkpoint, the positions of every replica, and its digest compared with the one from the external record | A replay of its journal, and an operation that removes it. [What is missing](Live-smoke-tests.md#what-a6-still-needs) |
+| A6 Replicas: `create` on three nodes, L07 and L08, `replicas-ready`, `bounded-lag`, the removal (built, off; tried in VMs) | [How the adapter asks](Live-smoke-tests.md#how-the-adapter-asks): the checkpoint, the positions of every replica, and its digest compared with the one from the external record | Nothing for a run in VMs. [What a real run needs](Live-smoke-tests.md#what-a-real-run-needs) |
 
-Order: A1, A2, A3, A4, A5; the rest of A6 waits for the distributed core behind NFS. Until then the
-baseline cannot pass, because L07 and L08 are mandatory. Defaults recorded here
+Order: A1 to A6. L07 and L08 are mandatory, so a volume of one node never passes the baseline. Defaults recorded here
 (standing rule, safest and smallest):
 
 - No single-node profile that leaves out L07 and L08. If one is wanted before A6 it
