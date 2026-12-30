@@ -72,3 +72,55 @@ It does **not** grow with the slots: each cut has one result, one certificate, a
 ## Not checked
 
 FreeBSD and ZFS but for `go vet`; a daemon at the limits, its heap and its time; the whole of asks 7 to 9 over many slots (only `Select` was measured, over made-up input with the shape of a pair); a checkpoint of a resync, which is open since T8; the author's tests and the proof over three daemons, which I did not repeat.
+
+# The cures, and the merge with main
+
+Second independent review, 2026-12-30, of `ad5-rc2` at `38f5c672d`: H1 to H5 above, K1 to K4 of the [look that goes on](REVIEW-ad5-lost-a.md#the-look-that-goes-on), the last two merges, a [return above a floor](../spec/Takeover/20-return-above-a-floor.md) under a takeover, and PR 83 beside [part 19](../spec/Takeover/19-the-successor.md). No product code was changed. Tests: `review_ad5_rc2*_test.go` in `internal/normalnode`, `internal/recovery/selection` and `internal/origintxn/keepstore`; all pass.
+
+**Verdict: PASS with conditions. Before the merge only R0, 20 bytes of text.** I found no way to lose an answered write, to get two cuts, or to stop a takeover for good by a report above a floor. H1 to H5 and K1 to K4 are cured. The rest is one condition for later and three smaller points.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| R0 | [Checkpoints-W3-noted-disks](../spec/Checkpoints-W3-noted-disks.md) has 49,172 bytes since the merge, and the limit is 49,152: `check_doc_size.py` fails. Each side alone was below. **Cure:** shorten a line | low | **before the merge** |
+| R1 | The store of PR 83 refuses every later takeover for good if an attempt keeps its evidence and then ends before `I4` | medium | before a daemon sets `runEvidence.Takeovers`: with `I5` and `V1` |
+| R2 | "With each view built again" at `I4` is not so any more | low, text | T12, second part |
+| R3 | `Asks` says which asks a node knows, not what its build means by them or can read | low | before a daemon sets `CloseConfig.Survey` |
+| R4 | Two rules for the ID of a declined write | low, text | before a takeover takes transactions |
+
+## A report above a floor
+
+**No reader in a takeover takes its lists for complete, because none reads them.** The only place that looks into a `LifetimeReport` is `survey/writers.go`, and it takes the old launch, the new one and the authority. That a slot has no choice comes from the frames of the whole journal, from frame 1 on, and from the end of the node's own report (`selection.absent`). The floor itself is taken as one more name of a frame that has to be there (`sayings.walk`). The `LifetimeSeal` behind such a report lists only the grants above the floor. That is enough: a seal is needed only for a write that the next launch ended, such a write was open when A sealed, so it was above the floor of *that* return, and that seal stays in A's journal. A takeover needs every journal from its first frame anyway, and says so.
+
+Shown with real frames of the roles, a real checkpoint pass between the returns, and three returns of C for each stop of a write or a sync at messages 1 to 14 (28 worlds, more than 60 reports above a floor):
+
+- all three disks; A lost with its journal copied to B; A lost and copied to nobody. There is always a cut, with the last write that a client was told of. With the copy the view is the same as with A's disk (`TestReviewRC2ATakeoverOverReturnsAboveAFloor`);
+- A lost inside of a return, with C's journal ending at any place behind its first report above a floor (`TestReviewRC2AIsLostInsideAReturnAboveAFloor`);
+- `S1` to `S5` at two nodes, with a power cut at C before its view (`TestReviewRC2TheStepsOverReturnsAboveAFloor`).
+- C writes, comes back, writes, comes back above a floor that hides a write of the launch in between, and writes again; then `S1` to `S5` without A, with and without a copy of its journal. All five writes are there, each of its own launch, and B and C have one view (`TestReviewRC2WritesBehindAReturnAboveAFloor`). Here the frames are made by the test, as in `cameBack`.
+
+## R1: evidence that is kept too early
+
+By [Transactions part 12, item 11](../spec/Transactions/12-a-checkpoint-while-a-runs.md), the leading node keeps its evidence "once its recovery was right and before it serves". In part 19 the recovery is right at `M4`, and an attempt can still end at `I1` to `I4`. The next one makes *another* successor of the same predecessor. `Takeovers.fits` wants two records to be of one line, so it gives `ErrDiffer`, for that attempt and for every later one, and nothing removes a record (`TestReviewRC2TheEvidenceOfAnAttemptThatWasNeverActivated`). Today `begin` runs at the install of an authority, which is right. **Cure:** both texts say *only behind the activation*, and whoever builds `I5` holds the call against etcd.
+
+Beside it, the list of predecessors has "every authority that the control root ever decided". For a takeover that has to mean *activated*: a reservation, a recovery or a stored successor of an attempt that ended is none, and in the list it would refuse the right one for good.
+
+## R2 to R4
+
+- **R2.** `M4` and `I4` ask the same question, so the node answers the second one with the view that it kept (`TestReviewRC2TheViewOfI4IsThatOfM4`). It is no danger: the disk is read again and held against `S5`, and the view has nothing else in it. **Cure:** the text, "with each view as it was made from the same survey".
+- **R3.** Two builds can both say 11 and differ in a digest, a limit or a record that they read. An example is this branch before the merge: it says 11 and does not read a report of minor 6. That ends behind `C1`, closed and by name. **Cure:** a rule at `ReportLast`: who changes what an ask means, or adds a record that a survey has to read, raises the number.
+- **R4.** A recovery with transactions lets a client ask for a declined operation again. T7 retires every ID and answers *no effect*. Both are safe alone. **Cure:** one sentence in T7, and one rule before one closure can meet both.
+
+## The questions
+
+- **Is the fast selection the old one?** Yes. `squaretest` has the code from before `d10a17cf9` line for line, but for the order of blocks that differ in their launch only. The author's generator breaks sixteen things by name. Mine puts any value of the input in the place of any other of its type, with reports that have sources, up to five times: 60,000 inputs, 8,465 of them with a cut, all eight reasons, and no difference (`TestReviewRC2TheIndexOverAnyInput`). By reading: each map is filled after the last change of what it is made of, and "the first one counts" stayed for ends, sources and certificates.
+- **Can a kept choice answer for something else?** No. The question has the survey, the successor, the base, what was agreed and the ask; promise and asker are compared beside it; the promise is looked up at each ask before; and the disk is read again before anything kept is said. The recovery on the disk is searched in the new read. What the digest of `S5` does not name (limits, key, the empty volume) cannot change within a launch.
+- **`Asks` as a last byte.** Each message has one form: a zero that is written out and a second byte are refused. A new controller reads an older node, and refuses it by name. An older controller does not read a newer node: it ends without its facts, before `C1`.
+- **H2 and H3.** `first` is version 1 and epoch 1, asked also if etcd does not answer, and `D1` asks both nodes for `Asks`. **H5:** 1,024 journals at each of two nodes are 2,048, and 2,062 fit.
+- **K1 as it was built is right, and better than the review's cure.** The last frame of a journal that goes on behind its lost end is there. If the highest kept frame is there, a hole can only be above it, and those frames are read in that look. A frame below it that is gone alone is not found; the spec says so.
+- **The check of a baseline.** What is kept counts for the same reference and the same file, for an hour; a short read adds nothing to the hash; a wrong end drops all. The public `CopyExtent` begins anew each time, so nobody else shares it.
+- **The merges.** `wire.go` keeps both tags, and they do not meet. `InspectOriginAgain` and `inspectFrom` go through one `inspect`: the first has no progress, the second always begins at 0, so neither can take what the other one left out. `takeover_plan_disk.go` and part 19 have both sides.
+- **PR 83 beside part 19.** Nothing else contradicts it. No daemon calls it, and a takeover stops at a transaction in the plan. That the leading node's reading is trusted there, and each node reads for itself here, are two ways for two kinds of volume; with `S5` both nodes could make the same record.
+
+## Not checked
+
+FreeBSD (only `go vet`) and ZFS; real daemons; the time of an ask at the limit, which I did not measure again; the codec of PR 83 and its other commits, which have their own review; the author's tests. The tests with real returns and the one of the selection ran plain and with `-race`; the three others plain.
