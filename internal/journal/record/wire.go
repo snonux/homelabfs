@@ -201,7 +201,7 @@ func (w *wire) value(v reflect.Value, tag string) {
 			if t == reflect.TypeFor[Principal]() && t.Field(i).Name == "Subject" {
 				tag = "min=1,max=1024"
 			}
-			if tag == "since=2" && v.Field(0).Uint() < 2 {
+			if since := v.Field(0); tag == "since=2" && since.Uint() < 2 || tag == "since=3" && since.Uint() < 3 {
 				if !v.Field(i).IsNil() {
 					w.bad("field of a later version")
 				}

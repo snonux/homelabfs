@@ -1,7 +1,6 @@
 package sequencer_test
 
 import (
-	"errors"
 	"slices"
 	"testing"
 
@@ -47,7 +46,8 @@ func TestReview6aAgainBehindAHandoff(t *testing.T) {
 	t.Logf("%d the same", same)
 }
 
-// Item 2: behind a start a prefix gives the history and the effects, and no facts until 6b.
+// Item 2: behind a start a prefix gives the history and the effects, and no facts but those of a
+// start inside its authority (6b).
 func TestReview6aAgainTheFactsBehindAStart(t *testing.T) {
 	w := review5fWorld(t, review5fFirst)
 	var start *origintxn.Start
@@ -80,9 +80,9 @@ func TestReview6aAgainTheFactsBehindAStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = r.StartFacts(p.Cut, startImages)
-		if m := r.CheckpointFacts(p.Cut); m.Version != 0 || !errors.Is(err, origintxn.ErrUnsupported) {
-			t.Errorf("a prefix behind a start gives facts that a capture takes (version %d), or a start: %v", m.Version, err)
+		s, err := r.StartFacts(p.Cut, startImages)
+		if m := r.CheckpointFacts(p.Cut); m.Version != 0 || err != nil || s.Version != 3 {
+			t.Errorf("a prefix behind a start gives facts that a capture takes (version %d), or no start inside its authority (version %d): %v", m.Version, s.Version, err)
 		}
 	})
 }
