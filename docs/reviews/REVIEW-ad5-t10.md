@@ -160,3 +160,10 @@ new entries of the list tests. Tests and report only. My tests: `review_ad5_cure
 Two storms over that of the first review, 80 seeds each (30 stay): requests that arrive again much later, stops by a person, stores put back. The new way was taken 44 times, and nothing that `C4` would close ran. With the look at an
 open gate put back, or the comparison with the floor taken out, my tests fail. All mine plain and with `-race`; `go vet` for Linux and FreeBSD; the linter; of the author's the tests of 1, 5, 7, C1 to C5 and the lists, once. Not run: whole packages, three hosts,
 a real broker, guest, etcd or join record. Not judged: findings 2, 3, 4, 6, 8 and 10, which are open with their dates in part 11.
+
+### Cured (author, 2026-12-30)
+
+- **K1**, `e3b39a05c`: `needs` names `takeover-start` with `--supersede` for `open-after-C3:` and for the new name `new-command:`, which the waits of `C3` have that only a new command ends; row in part 08. The test was turned round: `TestReviewCuresSomebodyIsToldToGiveTheNewCommand`; `TestTheLastQuestionNeedsANewCommand`.
+- **K2, K3**: open, with their due dates in the table of part 11.
+- **K4**, `609a3b8ee`: both texts, in the list, in part 14 and in Checkpoints-W3-noted-disks.md.
+- **K5**, `609a3b8ee`: the note is made before the file. No test: only a config that changes between the two reads shows it.

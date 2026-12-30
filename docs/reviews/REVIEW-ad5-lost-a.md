@@ -1,7 +1,7 @@
 # Review of ad5: a takeover without the disk of A, and the cures C1 to C4
 
 Independent safety review of 2026-12-30: `8011ded35` (the rule for a lost A), `ae4600fff` and `58d53b0b2` (C1 to C4 of the [review of T8](REVIEW-ad5-t8.md)), read on `8d8069f94`. No product code or spec text was changed. The rule: [part 19](../spec/Takeover/19-the-successor.md#without-the-disk-of-a).
-Tests: `review_ad5_lost_test.go` in `internal/recovery/survey` and `internal/normalnode`. Those with `F` and a number in their name **fail until that finding is cured**.
+Tests: `review_ad5_lost_test.go` in `internal/recovery/survey` and `internal/normalnode`. Those with `F` and a number in their name failed until that finding was cured: see *Cures* at the end.
 
 **Verdict: PASS with conditions.** The argument holds against the write path in the code: I found no way to answer a client, or to show a write to a reader, before the disk of its origin has fragment, choice and result. But the rule as it is written lacks one condition (F1), and one of its words is believed against evidence (F2). Nothing in a daemon calls it, so all of it is due before `T11`.
 
@@ -96,3 +96,15 @@ The other side is good news: behind `D5` no origin chooses any more, so the marg
 ## Not checked
 
 FreeBSD and ZFS, but for `go vet`; real daemons; the author's tests, which I did not repeat; the run of transactions in the real roles; `accept-loss`; the digest at `S5`, which another author builds; a node that lies. That A is really excluded is C3's proof, and is taken as given.
+
+## Cures (author, 2026-12-30)
+
+One line per finding. The tests with `F` in their name pass now.
+
+- **F1**, `05f5b4783`: point 4 of the rule in part 19; the ends of the other node's copies are in `Said` and in the digest. `TestTheEndsOfCopies`. The two pairs are still held against each other at `S5` alone.
+- **F2**, `05f5b4783`: a B that reports itself and denies `NoOwnWrites` is `QUARANTINED` (`own-writes:<launch>`); one that never served lost no RAM. `TestReviewLostDiskF2BDeniesThatAHadNoClients`, `TestAPartnerThatNeverServedLostNoRAM`, `TestTheBasisIsHeldAgainstTheReports`.
+- **F3**, `05f5b4783`: class and given-up launches are evidence of `S4`, go to both nodes and are in the digest (`HOMELABFS-SURVEY/2`). `TestS4WithoutTheSequencer`.
+- **F4**, `c708d3c1e`: only the reports of this attempt share the room; names of earlier attempts have a bound of their own; frames around forwarded frames count nowhere. `TestReviewLostDiskF4TwoReportsThatEachFit` (turned round), `TestTheRoomForReports`.
+- **F5**, `efc056bc2`: `D5` takes back the margin once the node is stopped. `TestPlanBlocksOfTheDisk`, `TestTheTwoNodesTogetherHaveTooMuch`. Not if an attempt in between ended with one node stopped (part 13).
+- **F6**, `b5799f6d3`: `survey.Pair` takes `LostRAM` from the last record. `TestReviewLostDiskF6ThePairForgetsThatBKeptItsRAM`.
+- **F7**: B's word and the meaning of `NoOwnWrites`, text in part 19, `05f5b4783`. The sync that is repeated, `11c8c0dc8`: the seal is written again under a new name. `TestReviewLostDiskF7ASyncThatSaysYesAfterItFailed`. A new directory whose own sync failed is not cured: it ends UNKNOWN, as before.
