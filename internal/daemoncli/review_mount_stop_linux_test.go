@@ -14,7 +14,7 @@ import (
 
 // The disk of A hangs, and A keeps its sessions. A client at C waits for a change. The daemon at C has to come to an end all the same.
 func TestReviewMountDaemonStopsWhileTheDiskOfAHangs(t *testing.T) {
-	l := newMountLab(t, &atomic.Bool{}, &atomic.Bool{})
+	l := newMountLab(t, false, &atomic.Bool{}, &atomic.Bool{})
 	one := l.mountAt(2, "one")
 	if one.ask("MKDIR", 9, append(dirop(one.root, "before"), make([]byte, 24)...)) == nil {
 		t.Fatal("no change at all")
@@ -51,7 +51,7 @@ func TestReviewMountDaemonStopsWhileTheDiskOfAHangs(t *testing.T) {
 	}
 	close(free)
 	if !ended {
-		_ = <-l.done[2]
+		<-l.done[2]
 		t.Logf("daemon C ended after %v, once the disk of A answered", time.Since(stopped))
 	}
 	l.done[2] = nil

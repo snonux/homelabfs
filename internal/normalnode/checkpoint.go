@@ -117,7 +117,7 @@ type CheckpointObservation struct {
 }
 
 var (
-	errCheckpointLineage = errors.New("normalnode: the published checkpoint is of another authority, and nothing shows that A's view continues it")
+	errCheckpointLineage = errors.New("normalnode: the published checkpoint is of an authority that this one did not come of")
 	errCheckpointClosed  = errors.New("normalnode: the checkpoint producer is closed")
 	errCheckpointIdle    = errors.New("normalnode: nothing new to checkpoint")
 )
@@ -497,12 +497,15 @@ type checkpointEvidence struct {
 	generation uint64
 	hold       string // whose hold closes the gate
 	store      *closurestore.Store
-	current    *closurestore.Checkpoint
-	own        CheckpointStream
-	others     []CheckpointStream
-	archive    []record.ArchiveRef
-	captured   func() // the state at K is in hand
-	state      logicalview.RecoveryState
+	current    *closurestore.Checkpoint // of this authority, or nil
+	// before is the last one of an authority that this one came of, where this node was the sequencer: the first checkpoint
+	// of this authority follows it by name, and takes nothing from it. Nil once current is set.
+	before   *closurestore.Checkpoint
+	own      CheckpointStream
+	others   []CheckpointStream
+	archive  []record.ArchiveRef
+	captured func() // the state at K is in hand
+	state    logicalview.RecoveryState
 	// Version 2 only (client_checkpoint_claims.go): the claims that this checkpoint
 	// writes, and the ranges that it names.
 	fresh  []logicalview.Claim
@@ -540,8 +543,12 @@ func (p *checkpointer) gather(ctx context.Context, a record.NormalAuthority, gen
 	if cur, ok, err := e.store.Current(); err != nil {
 		return nil, err
 	} else if ok {
-		e.current = &cur
-		if cur.Manifest.Authority != cl.hash {
+		switch {
+		case cur.Manifest.Authority == cl.hash:
+			e.current = &cur
+		case p.r.roles.succeeds(cl.hash).follows(cur.Manifest.Authority) && cur.Manifest.Cut.Slot.Authority == cur.Manifest.Authority:
+			e.before = &cur
+		default:
 			return nil, errCheckpointLineage
 		}
 	}
@@ -747,8 +754,8 @@ type checkpointAttempt struct {
 // leave one more manifest.
 func (e *checkpointEvidence) checkpointID(cut record.SelectedRef) (id record.UUID, err error) {
 	now := checkpointAttempt{cut: cut}
-	if e.current != nil {
-		now.before = e.current.Digest
+	if c := e.follows(); c != nil {
+		now.before = c.Digest
 	}
 	if last := e.p.attempt; e.p.slots > 0 && last.id != id && last.cut == now.cut && last.before == now.before {
 		return last.id, nil
@@ -762,6 +769,14 @@ func (e *checkpointEvidence) checkpointID(cut record.SelectedRef) (id record.UUI
 	return id, nil
 }
 
+// follows is the checkpoint that the next one names as the one before it.
+func (e *checkpointEvidence) follows() *closurestore.Checkpoint {
+	if e.current == nil {
+		return e.before
+	}
+	return e.current
+}
+
 // Meta writes the baseline and names it, the archives and the chain's anchors.
 func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Meta, error) {
 	meta := ckpt.Meta{Archive: e.archive, Anchors: map[record.OriginStream]uint64{}}
@@ -769,8 +784,8 @@ func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Met
 	if meta.Checkpoint, err = e.checkpointID(view.Cut); err != nil {
 		return meta, err
 	}
-	if e.current != nil {
-		meta.Predecessor = &e.current.Manifest
+	if c := e.follows(); c != nil {
+		meta.Predecessor = &c.Manifest
 	}
 	if meta.Promise, err = e.p.o.Promise(ctx, e.a); err != nil {
 		return meta, err

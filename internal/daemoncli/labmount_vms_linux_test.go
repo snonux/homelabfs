@@ -86,6 +86,12 @@ func (v *labVMs) mountBoth() (a, c string, umount func()) {
 func (v *labVMs) mountWith(options string) (a, c string, umount func()) {
 	v.t.Helper()
 	v.form()
+	return v.mountFormed(options)
+}
+
+// mountFormed is mountWith for a volume that is formed.
+func (v *labVMs) mountFormed(options string) (a, c string, umount func()) {
+	v.t.Helper()
 	v.logged(0, labReady)
 	v.logged(2, labReady)
 	v.logged(1, labIsB)

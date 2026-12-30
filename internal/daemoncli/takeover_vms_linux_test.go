@@ -62,7 +62,13 @@ func withVMTakeover(c *Config, _ string) {
 // newTakeoverVMs starts the three VMs, which must be off, and forms the volume with the commands of an operator.
 func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Helper()
-	x := &takeoverVMs{labVMs: newLabVMs(t, withVMTakeover), at: 2, lost: 0, next: 1}
+	return newTakeoverVMsWith(t, withVMTakeover, true, changes...)
+}
+
+// newTakeoverVMsWith is newTakeoverVMs with other keys, and perhaps with no clients inside the daemons.
+func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool, changes ...func(*takeoverVMs)) *takeoverVMs {
+	t.Helper()
+	x := &takeoverVMs{labVMs: newLabVMs(t, export), at: 2, lost: 0, next: 1}
 	for _, change := range changes {
 		change(x)
 	}
@@ -99,7 +105,9 @@ func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 		t.FailNow()
 	}
 	x.keys = func(m int, c *Config, e *etcdMembers) {
-		c.AllOriginNFSLabClient = ""
+		if !c.AllOriginNFSLabMount {
+			c.AllOriginNFSLabClient = ""
+		}
 		c.AllOriginTakeoverFenceDir, c.AllOriginTakeoverGuestLaunch = x.fence(), x.dir+"/guest/launch"
 		c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey = x.dir+"/controller.crt", x.dir+"/controller.key"
 		c.AllOriginEtcdCert, c.AllOriginEtcdKey = x.dir+"/daemon.crt", x.dir+"/daemon.key"
@@ -114,7 +122,7 @@ func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Cleanup(x.clean)
 	x.flags = x.formationDirs()
 	for m := range x.configs {
-		x.launches(m, m != 0)
+		x.launches(m, clients && m != 0)
 	}
 	x.auth = x.formOrdered()
 	var err error
@@ -493,6 +501,16 @@ func (x *takeoverVMs) unblocked() error {
 // ready waits until all three serve, both clients have written each file twice, C holds that and nothing blocks a takeover there.
 func (x *takeoverVMs) ready() {
 	x.t.Helper()
+	x.opened()
+	x.goesOn(1, 2*vmFiles)
+	x.goesOn(2, 2*vmFiles)
+	x.holdsAll()
+	x.newGuests()
+	x.t.Log("C holds what both clients wrote, and nothing blocks a takeover")
+}
+
+func (x *takeoverVMs) opened() {
+	x.t.Helper()
 	for m := range x.configs {
 		x.until("the etcd gate of "+x.names[m], func() error {
 			lag, err := x.lag(m)
@@ -503,14 +521,15 @@ func (x *takeoverVMs) ready() {
 		})
 	}
 	x.t.Log("all gates are open")
-	x.goesOn(1, 2*vmFiles)
-	x.goesOn(2, 2*vmFiles)
-	x.holdsAll()
+}
+
+// newGuests is the person who says at each node that no broker ever stopped a guest of this cluster.
+func (x *takeoverVMs) newGuests() {
+	x.t.Helper()
 	for m := range x.configs {
 		x.homelabfs(m, "takeover-floors --config "+x.dir+"/config.json --volume "+uuidN(7).String()+" --new-guests")
 	}
 	x.until("a plan without a block", x.unblocked)
-	x.t.Log("C holds what both clients wrote, and nothing blocks a takeover")
 }
 
 // cutOff takes both ways out of node m, the private wire and etcd, and leaves ssh.
@@ -554,6 +573,33 @@ func (x *takeoverVMs) begins(more string) (attempt string) {
 func (x *takeoverVMs) ends(attempt string, wait func()) {
 	x.t.Helper()
 	began := time.Now()
+	var before [3]int
+	x.finishes(attempt, func() {
+		for m := range before {
+			before[m] = len(x.writes(m, "done"))
+		}
+		time.Sleep(10 * time.Second)
+		for m, n := range before {
+			if len(x.writes(m, "done")) != n {
+				x.t.Errorf("%s confirms writes behind its stop", x.names[m])
+			}
+		}
+		if wait != nil {
+			wait()
+		}
+	})
+	x.goesOn(x.at, 2*vmFiles)
+	x.holdsAll()
+	if n := len(x.writes(x.next, "done")); n != before[x.next] {
+		x.t.Errorf("%s has the order now, and confirmed %d writes to its own client", x.names[x.next], n-before[x.next])
+	}
+	x.t.Logf("%s has all that the clients wrote, and goes on, %v after the command", x.names[x.at], time.Since(began).Round(time.Second))
+}
+
+// finishes is ends without a look at any client.
+func (x *takeoverVMs) finishes(attempt string, wait func()) {
+	x.t.Helper()
+	began := time.Now()
 	ctx, cancel := context.WithCancel(x.t.Context())
 	var carrier sync.WaitGroup
 	carrier.Go(func() { x.carries(ctx, x.at, x.fence()) })
@@ -561,19 +607,7 @@ func (x *takeoverVMs) ends(attempt string, wait func()) {
 
 	want := x.asks(attempt)
 	x.t.Logf("the pair is stopped, and %s waits for %s, %v after the command", x.names[x.at], want.File, time.Since(began).Round(time.Second))
-	var before [3]int
-	for m := range before {
-		before[m] = len(x.writes(m, "done"))
-	}
-	time.Sleep(10 * time.Second)
-	for m, n := range before {
-		if len(x.writes(m, "done")) != n {
-			x.t.Errorf("%s confirms writes behind its stop", x.names[m])
-		}
-	}
-	if wait != nil {
-		wait()
-	}
+	wait()
 	x.approves(want, attempt)
 	did := map[string]bool{want.File: true}
 	x.comesTo(attempt, "the end", func(c *admin.TakeoverController) bool {
@@ -587,12 +621,6 @@ func (x *takeoverVMs) ends(attempt string, wait func()) {
 	if out, err := x.vm(x.t.Context(), "list").Output(); err != nil || !strings.Contains(lineOf(string(out), x.names[x.lost]), " off") {
 		x.t.Errorf("the VM of the lost node is not off: %v\n%s", err, out)
 	}
-	x.goesOn(x.at, 2*vmFiles)
-	x.holdsAll()
-	if n := len(x.writes(x.next, "done")); n != before[x.next] {
-		x.t.Errorf("%s has the order now, and confirmed %d writes to its own client", x.names[x.next], n-before[x.next])
-	}
-	x.t.Logf("%s has all that the clients wrote, and goes on, %v after the command", x.names[x.at], time.Since(began).Round(time.Second))
 }
 
 func lineOf(text, name string) string {

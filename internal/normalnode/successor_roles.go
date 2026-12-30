@@ -23,6 +23,7 @@ type succession struct {
 	view   *nextview.View
 	limits logicalview.Limits
 	gone   []record.UUID // the nodes that S4 gave up, for good
+	before []record.Hash // every authority that this one came of, as the kept activation of this node names them
 }
 
 // succeeds is what the authority hash begins with, or nil.
@@ -35,6 +36,9 @@ func (s *roleState) succeeds(hash record.Hash) *succession {
 	}
 	return nil
 }
+
+// follows says that the authority came of that one, by one takeover or by several.
+func (k *succession) follows(of record.Hash) bool { return k != nil && slices.Contains(k.before, of) }
 
 // without says that nobody waits for a word of node.
 func (k *succession) without(node record.UUID) bool { return k != nil && slices.Contains(k.gone, node) }

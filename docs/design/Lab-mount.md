@@ -114,7 +114,7 @@ space back; set it on all three nodes or on none.
   a node that lags, and its resync holds no lock that a write needs. It shares the disk and the network, though. The checkpoint has every change of the volume, about 10 KB for each (measured 2026-12-30 with small writes). At B or C it takes twice that room, and
   after a second one four times until the older stage is removed. The order stays in A's journal, which nothing trims here. The volume
   went on for 4,000 changes behind one. It cures only a lag: a copy that stopped for a disk error stays stopped until its daemon starts again, which B and C do not do here.
-- **Node C can come back** beside this ([how](#on-a-volume-that-goes-on)). **Not with** `all_origin_takeover`, the snapshot keys or trim.
+- **Node C can come back** beside this ([how](#on-a-volume-that-goes-on)). **Not with** the snapshot keys or trim, and with `all_origin_takeover` only by [its key](#over-a-takeover).
   The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md). `authority-first` refuses
   nodes of which only some have `all_origin_retirement` or `all_origin_nameless_end`.
 
@@ -271,7 +271,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 
 Tests: `TestAMountGoesOnOverATakeover` (A falls silent in one direction while two clients at C and one at A write; each change is
 one that fails if it is done twice), `TestAMountOverASecondTakeover`, `TestLabMountOverALostSession` (the session is lost at each
-message of a CREATE), `TestToldByTheLostSequencer`. Not in VMs with a Linux client yet.
+message of a CREATE), `TestToldByTheLostSequencer`. With a Linux client in VMs: `TestLabTakeoverMountThreeVMs`, not run yet.
 
 ## What a node says of its export
 

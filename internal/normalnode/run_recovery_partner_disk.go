@@ -125,15 +125,18 @@ func (c diskCopies) ends(predecessors []record.NormalAuthority) string {
 		if err != nil {
 			continue
 		}
-		frames, serial := 0, uint64(0)
+		frames, serial := uint64(0), uint64(0)
 		for _, streams := range c {
 			for stream, copied := range streams {
 				highest := map[record.Hash]uint64{}
 				for _, raw := range copied {
 					err = errors.Join(err, raise(highest, raw))
 				}
-				if s, of := highest[hash]; stream.Origin == a.Sequencer.Node && of && len(copied) > frames {
-					frames, serial = len(copied), s
+				if s, of := highest[hash]; stream.Origin == a.Sequencer.Node && of {
+					last, e := record.NormalReference(copied[len(copied)-1]) // one that was trimmed has fewer frames, not a lower end
+					if err = errors.Join(err, e); e == nil && last.Sequence > frames {
+						frames, serial = last.Sequence, s
+					}
 				}
 			}
 		}
@@ -143,7 +146,7 @@ func (c diskCopies) ends(predecessors []record.NormalAuthority) string {
 		case frames == 0:
 			out = append(out, fmt.Sprintf("under authority %x no disk has a copy of A's stream: from the first slot on nothing is known", hash[:4]))
 		default:
-			out = append(out, fmt.Sprintf("under authority %x the longest copy of A's stream on another disk has %d frames, up to slot %d: from slot %d on nothing is known", hash[:4], frames, serial, serial+1))
+			out = append(out, fmt.Sprintf("under authority %x the longest copy of A's stream on another disk goes to frame %d, up to slot %d: from slot %d on nothing is known", hash[:4], frames, serial, serial+1))
 		}
 	}
 	return strings.Join(out, "; ")

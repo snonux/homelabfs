@@ -59,6 +59,9 @@ type runEvidence struct {
 	// Takeovers has what each recovery began from, for the nodes that prove a checkpoint of its
 	// successor later (run_takeover.go). Nil: it is not handed on.
 	Takeovers takeovers
+	// Starts are the stores of the starts of all nodes whose disks are handed in (run_begin_start.go). One that
+	// cannot be read is no empty one, as with Copies. None: the recovery begins at the first baseline.
+	Starts []keptStarts
 }
 
 // sealedDisk is the journal root of one node, which refused the old authorities for good.
@@ -191,6 +194,8 @@ func recoveryRefused(earlier, why error) error {
 	switch {
 	case errors.Is(why, errUnproved):
 		do = "Hand in the evidence and install again: every earlier authority from the control root, the sealed disk of every admitted node, and what B sealed of its RAM. Only a test can hand it in yet, so until then the volume stays refused"
+	case errors.Is(why, errNoStart):
+		do = "Hand in the stores of the starts of every admitted node with their disks and install again. What the journals or an earlier try lack is in a start on which the nodes agreed. That is no sign of a loss"
 	case errors.Is(why, fsapi.Unsupported):
 		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
 	case errors.Is(why, fsapi.Stale):
@@ -333,15 +338,23 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if err != nil {
 		return nil, err
 	}
-	in, highest, taken, err := s.takenOver(ctx, a, e, baseline)
+	images := []storage.Snapshot{image}
+	in, begun, highest, taken, err := s.takenOver(ctx, a, e, baseline)
 	if err != nil {
 		return nil, err
 	}
 	copies := diskCopies{}
 	if !taken {
-		if in, highest, copies, err = s.runInput(ctx, limits, a, e, baseline); err != nil {
+		var start *origintxn.Start
+		if start, begun, err = e.agreedStart(ctx); err != nil {
 			return nil, err
 		}
+		if in, highest, copies, err = s.runInput(ctx, limits, a, e, baseline, start); err != nil {
+			return nil, err
+		}
+	}
+	if in.Start != nil {
+		images = begun
 	}
 	keep := e.Keep
 	if keep != nil {
@@ -350,7 +363,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if s.local != a.Sequencer {
 		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
 	}
-	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: []storage.Snapshot{image}, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep, Accept: ledgered})
+	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: images, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep, Accept: ledgered})
 	if errors.Is(err, origintxn.ErrOwnUndecided) {
 		return nil, fmt.Errorf("%w. %s", err, copies.ends(e.Predecessors))
 	}
@@ -382,12 +395,13 @@ func ledgered(h *fsservice.TransactionHistory) error {
 // sealed disk holds. highest has, for each authority, the highest serial that any frame
 // speaks of. With the reading of own writes, what B sealed of A's own work is completed
 // from B's disk for the slots that B released (run_recovery_partner_disk.go); copies has
-// what the disks hold of other nodes' journals.
-func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash) (in origintxn.RecoverInput, highest map[record.Hash]uint64, copies diskCopies, err error) {
-	in = origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites, OthersWrites: s.cfg.runs.othersWrites}
+// what the disks hold of other nodes' journals. The recovery begins at start, nil for the first baseline.
+func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash, start *origintxn.Start) (in origintxn.RecoverInput, highest map[record.Hash]uint64, copies diskCopies, err error) {
+	in = origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Start: start, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites, OthersWrites: s.cfg.runs.othersWrites}
 	highest, copies = map[record.Hash]uint64{}, diskCopies{}
+	raiseTo(highest, start)
 	for _, d := range e.Disks {
-		journal, witnesses, held, err := d.readAll(ctx, limits, a, e, highest)
+		journal, witnesses, held, err := d.readAll(ctx, limits, a, e, start, highest)
 		if err != nil {
 			return in, nil, nil, fmt.Errorf("the disk of node %v: %w", d.Reporter.Node, err)
 		}
@@ -433,14 +447,14 @@ func raise(highest map[record.Hash]uint64, raw []byte) error {
 // the recovery waits then. What the successor wrote already is no part of the history: another
 // node can install it later than A.
 func (d sealedDisk) read(ctx context.Context, limits segment.OriginLimits, successor record.NormalAuthority, e runEvidence, highest map[record.Hash]uint64) (origintxn.Journal, []origintxn.Witness, error) {
-	journal, witnesses, _, err := d.readAll(ctx, limits, successor, e, highest)
+	journal, witnesses, _, err := d.readAll(ctx, limits, successor, e, nil, highest)
 	return journal, witnesses, err
 }
 
-// readAll is read, and what the disk holds of other nodes' journals.
-func (d sealedDisk) readAll(ctx context.Context, limits segment.OriginLimits, successor record.NormalAuthority, e runEvidence, highest map[record.Hash]uint64) (origintxn.Journal, []origintxn.Witness, map[record.OriginStream][][]byte, error) {
+// readAll is read for a recovery from start, and what the disk holds of other nodes' journals.
+func (d sealedDisk) readAll(ctx context.Context, limits segment.OriginLimits, successor record.NormalAuthority, e runEvidence, start *origintxn.Start, highest map[record.Hash]uint64) (origintxn.Journal, []origintxn.Witness, map[record.OriginStream][][]byte, error) {
 	journal := origintxn.Journal{Node: d.Reporter.Node}
-	l := &diskLook{root: d.Root, node: d.Reporter.Node, authorities: append(slices.Clone(e.Predecessors), successor)}
+	l := &diskLook{root: d.Root, node: d.Reporter.Node, start: start, authorities: append(slices.Clone(e.Predecessors), successor)}
 	if err := l.walk(ctx); err != nil {
 		return journal, nil, nil, err
 	}
@@ -496,6 +510,9 @@ func (l *diskLook) ownStreams(ctx context.Context, limits segment.OriginLimits, 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
+		if errors.Is(err, errCutBelow) && !l.skips(hash) {
+			return "", fmt.Errorf("%w: %v", errNoStart, err) // it is no loss, which is what a disk without these frames would say
+		}
 		if err != nil && disk.Unread == "" {
 			disk.Unread = err.Error()
 		}
@@ -533,12 +550,14 @@ func grantOfSequencer(a record.NormalAuthority, hash record.Hash, raw []byte) bo
 type diskLook struct {
 	root        segment.Backend
 	node        record.UUID
+	start       *origintxn.Start // where the recovery begins, or nil: a journal may be trimmed below it
 	authorities []record.NormalAuthority
 
 	files   int
 	bytes   int64
 	streams map[record.Hash][]record.OriginStream // the node's own ones with a file
 	copies  map[record.OriginStream][][]byte      // of other nodes' journals
+	begins  map[string]uint64                     // where the release anchor in the directory of a copy says that it begins
 	marks   map[record.Hash]string                // an end of an own journal was set aside
 	unknown string                                // the first file of an own journal under none of authorities
 	unread  string                                // the first thing that was not understood
@@ -546,6 +565,7 @@ type diskLook struct {
 
 func (l *diskLook) walk(ctx context.Context) error {
 	l.streams, l.copies, l.marks = map[record.Hash][]record.OriginStream{}, map[record.OriginStream][][]byte{}, map[record.Hash]string{}
+	l.begins = map[string]uint64{}
 	hashes := make([]record.Hash, len(l.authorities))
 	for i, a := range l.authorities {
 		var err error
@@ -580,7 +600,19 @@ func (l *diskLook) walk(ctx context.Context) error {
 		}
 		return nil
 	}
+	defer l.released()
 	return directory(".")
+}
+
+// skips reports whether the recovery reads nothing of the authority with this hash: it begins at a later one.
+func (l *diskLook) skips(hash record.Hash) bool {
+	at := func(of record.Hash) int {
+		return slices.IndexFunc(l.authorities, func(a record.NormalAuthority) bool {
+			h, err := record.NormalAuthorityHash(a)
+			return err == nil && h == of
+		})
+	}
+	return l.start != nil && at(hash) < at(l.start.Checkpoint.Manifest.Authority)
 }
 
 func (l *diskLook) doubt(name string, err error) {
@@ -608,8 +640,10 @@ func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, inf
 			l.streams[hash] = append(l.streams[hash], stream)
 		}
 	case "replica-v3":
-		if base := path.Base(name); !strings.HasPrefix(base, "s") {
-			return nil // a seal or an anchor
+		if base := path.Base(name); strings.HasSuffix(base, ".anchor") {
+			return l.anchor(ctx, scan, name, info.Size)
+		} else if !strings.HasPrefix(base, "s") {
+			return nil // a seal
 		}
 		if l.bytes += info.Size; !info.Mode.IsRegular() || info.Size < 1 || info.Size > record.MaxFrame || l.bytes > maxHistory {
 			l.doubt(name, segment.ErrLimit)
@@ -634,6 +668,35 @@ func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, inf
 	return nil
 }
 
+// anchor takes where a copy that was trimmed begins. A power cut within the trim leaves some of the frames
+// below that, in no order, and they were all released.
+func (l *diskLook) anchor(ctx context.Context, scan *earlierScan, name string, size int64) error {
+	raw, err := scan.read(ctx, name, min(size, record.MaxFrame))
+	var a segment.OriginAnchor
+	if err == nil {
+		a, err = segment.DecodeOriginAnchor(raw)
+	}
+	if err != nil {
+		l.doubt(name, err)
+		return ctx.Err()
+	}
+	if dir := path.Dir(name); a.Basis == segment.AnchorRelease {
+		l.begins[dir] = max(l.begins[dir], a.First)
+	}
+	return nil
+}
+
+// released takes the frames below its anchor out of each copy, as the opening of a journal does.
+func (l *diskLook) released() {
+	for stream, frames := range l.copies {
+		first := l.begins["replica-v3/"+strings.TrimPrefix(segment.OriginDirectory(stream), "origin-v3/")]
+		l.copies[stream] = slices.DeleteFunc(frames, func(raw []byte) bool {
+			ref, err := record.NormalReference(raw)
+			return err == nil && ref.Sequence < first
+		})
+	}
+}
+
 // own is the stream of the node whose directory dir is, below its tree, and its authority.
 func (l *diskLook) own(dir string, hashes []record.Hash) (stream record.OriginStream, hash record.Hash, ok bool) {
 	id, err := fsapi.ParseUUID(path.Base(dir))
@@ -652,7 +715,8 @@ func (l *diskLook) own(dir string, hashes []record.Hash) (stream record.OriginSt
 }
 
 // frames are all of an own journal. cut says that its last write was cut off: the frames
-// before it were durable. Opening verifies the journal and writes nothing.
+// before it were durable. Opening verifies the journal and writes nothing. One that was trimmed
+// has them from its first one on, which lies at or below the cut of the start.
 func (l *diskLook) frames(ctx context.Context, stream record.OriginStream, limits segment.OriginLimits) (out [][]byte, cut string, err error) {
 	src, err := segment.OpenRollingOriginSource(ctx, l.root, stream, limits)
 	if err != nil {
@@ -666,13 +730,17 @@ func (l *diskLook) frames(ctx context.Context, stream record.OriginStream, limit
 	if err != nil {
 		return nil, cut, err
 	}
-	for {
+	for next := uint64(0); ; next++ {
 		raw, ref, err := cursor.Next(ctx)
 		if errors.Is(err, io.EOF) {
 			return out, cut, nil
 		}
-		if err == nil && ref.Sequence != uint64(len(out))+1 {
-			err = fmt.Errorf("journal %s was trimmed: %w", stream.Journal, fsapi.Unsupported)
+		if err == nil && next == 0 {
+			if next = ref.Sequence; !startsBefore(l.start, stream, next) {
+				err = fmt.Errorf("%w, journal %s below frame %d", errCutBelow, stream.Journal, next)
+			}
+		} else if err == nil && ref.Sequence != next {
+			err = fmt.Errorf("journal %s: frame %d is not there: %w", stream.Journal, next, segment.ErrCorrupt)
 		}
 		if l.bytes += int64(len(raw)); err == nil && l.bytes > maxHistory {
 			err = fmt.Errorf("more than %d bytes of history: %w", maxHistory, fsapi.Unsupported)

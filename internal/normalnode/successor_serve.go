@@ -240,6 +240,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	if err == nil {
 		_, err = v.n.saveBase(ctx, s.Hash, k)
 	}
+	if err == nil {
+		k.before, err = v.lineage(s.Hash)
+	}
 	if err != nil {
 		return Served{}, err
 	}
@@ -250,6 +253,15 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 		v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
 	}
 	return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, nil
+}
+
+// lineage are the authorities that hash came of, back to the first one. What etcd says and s has is only the nearest one.
+func (v *successorServer) lineage(hash record.Hash) ([]record.Hash, error) {
+	kept, ok, err := v.n.takeover.successors.KeptActivation()
+	if err == nil && (!ok || kept.Authority != hash) {
+		err = fmt.Errorf("%w: this node keeps none of authority %x", ErrNotActivated, hash[:6])
+	}
+	return kept.Lineage, err
 }
 
 // untilFree tries again while somebody else has the place that the install needs. Such a try left a mark that lets no ask in before it. If
@@ -457,9 +469,9 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
 		n.endpoint.AnyLaunch(node)
 	}
-	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that
+	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that, or was started again in this takeover
 		if l.Node != n.repl.local.Node {
-			n.endpoint.OnlyLaunch(l.Node, l.Incarnation)
+			n.endpoint.NamesLaunch(l.Node, l.Incarnation)
 		}
 	}
 	if n.readiness == nil {
