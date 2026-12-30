@@ -26,6 +26,7 @@ func TestReview6e2ANewAThatKnowsOneAgreedStartLess(t *testing.T) {
 		t.Fatal("dark")
 	}
 	one := w.known(3)
+	was := w.startsOf(roleA)
 	w.known(4)
 	w.trimmedAll(nil)
 	w.passes(6)
@@ -41,7 +42,7 @@ func TestReview6e2ANewAThatKnowsOneAgreedStartLess(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.stop()
-	w.knowsNoLater(roleA, one.Digest) // the world's A stays the same node, so it is given what another one can know
+	w.knowsNoLater(roleA, one.Digest, was) // the world's A stays the same node, so it is given what another one can know
 	w.serve()
 	w.more()
 	hash := review6bHash(t, w.authority)

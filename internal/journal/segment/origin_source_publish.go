@@ -23,6 +23,11 @@ var ErrNotPublished = errors.New("origin source file not published under its nam
 // opener must know it, and no spool file can lie inside a stream.
 const OriginSpool = "origin-spool-v3"
 
+// EndedMark begins the name of the mark that a node makes before it removes its journals and copies of an authority that
+// is over, as a whole (docs/spec/Transactions/13-what-goes-behind-a-start.md, item 4). The authority's hash follows. Such a
+// disk cannot say any more what those journals had.
+const EndedMark = "origin-reclaim-v3/ended-"
+
 // syncOriginDirectories makes every name in stream's directory durable before
 // an opener exposes it. A rename out of the spool that an earlier lifetime did
 // not finish syncing is durable only once both of its parents are; a node

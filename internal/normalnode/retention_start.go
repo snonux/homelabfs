@@ -27,16 +27,10 @@ var (
 	errNoArchive   = errors.New("normalnode: a start has no archive")
 )
 
-// agreedStarts is what a trim asks of a store of starts.
-type agreedStarts interface {
-	keptStarts
-	Named(digest record.Hash) (keepstore.KeptStart, bool)
-}
-
 // startLeaser is a RetentionLeaser over this node's own store of starts. survey gives the pins of the categories that a
 // start says nothing of, and which of them it looked at: one that is not among them blocks every trim.
 type startLeaser struct {
-	starts agreedStarts
+	starts keptStarts
 	survey func(ctx context.Context, volume record.UUID) ([]retention.Pin, []retention.Category, error)
 	holds  retention.RecoveryHolds
 }
@@ -76,7 +70,7 @@ func (startLease) Release(context.Context) error { return nil }
 
 // trimStart is the start that a pass trims below.
 type trimStart struct {
-	store agreedStarts
+	store keptStarts
 	at    keepstore.KeptStart
 }
 
@@ -86,18 +80,14 @@ func (t *gcTrim) begins(s *trimStart) error {
 	if s.at.Authority != t.hash {
 		return errTrimNoStart
 	}
-	t.takes(s.at)
+	t.start, t.ev.Checkpoint, t.m = s, s.at.Digest, record.ClosureCheckpoint{Sources: s.at.Sources()}
 	return nil
 }
 
-func (t *gcTrim) takes(at keepstore.KeptStart) {
-	t.start, t.ev.Checkpoint, t.m = &trimStart{store: t.ev.start.store, at: at}, at.Digest, record.ClosureCheckpoint{Sources: at.Sources()}
-}
-
-// goesOn lets the pass finish what an earlier one began under an earlier start. A release takes two passes under one
-// checkpoint, and an A with much work makes a new start in between: then no release would ever be carried out.
-// The release is this node's own frame, so the start was agreed when it was written, and it frees less than a later one.
-// in has the frames of this node's own stream.
+// goesOn lets the pass finish what an earlier one began under an earlier start. A release takes two passes and both
+// have to name the same evidence, and an A with much work makes a new start in between: then no release would ever be carried
+// out. So the pass keeps the name in this node's latest release. What it rests on is its own start all the same: the
+// earlier one may be removed by now, and frees less than this one. in has the frames of this node's own stream.
 func (t *gcTrim) goesOn(ctx context.Context, in delivery.Input, src *segment.OriginSource) error {
 	if t.start == nil {
 		return nil
@@ -117,9 +107,8 @@ func (t *gcTrim) goesOn(ctx context.Context, in delivery.Input, src *segment.Ori
 			continue
 		}
 		_, low := inventoryOf(p.Stream, src)
-		at, kept := t.start.store.Named(p.Checkpoint)
-		if last, now := at.At(p.Stream), t.start.at.At(p.Stream); kept && (low <= p.Through || src.Remnant()) && at.Authority == t.hash && last != nil && now != nil && last.Sequence <= now.Sequence {
-			t.takes(at)
+		if now := t.start.at.At(p.Stream); p.Authority == t.hash && (low <= p.Through || src.Remnant()) && now != nil && p.Through < now.Sequence {
+			t.ev.Checkpoint = p.Checkpoint
 		}
 		return nil
 	}
