@@ -80,6 +80,14 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 	return []string{s.path(hash), s.BasePath(hash)}, s.syncNames(filepath.Dir(s.name))
 }
 
+// baseSeen is one state of a base file.
+type baseSeen struct {
+	successor       record.Hash
+	dev, ino        uint64
+	size            int64
+	written, change unix.Timespec
+}
+
 type contextWriter struct {
 	ctx context.Context
 	w   io.Writer
@@ -111,20 +119,25 @@ func (s *SuccessorFiles) base(successor record.Hash) (*nextview.View, error) {
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxBaseBytes {
-		return nil, fmt.Errorf("%w: %s is no file of at most %d GiB", ErrBaseFile, path, maxBaseBytes>>30)
+	if err := checkPrivateUpTo(st, maxBaseBytes); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
 	}
-	raw := make([]byte, info.Size())
+	is := baseSeen{successor, st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim}
+	if s.refused != nil && s.refusedBase == is {
+		return nil, s.refused // the daemon asks at each tick, and the file can be large
+	}
+	raw := make([]byte, st.Size)
 	if _, err := io.ReadFull(f, raw); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
 	}
 	v, err := nextview.ReadBase(raw, successor)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+		s.refusedBase, s.refused = is, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+		return nil, s.refused
 	}
 	if err := s.synced(s.syncFile(f)); err != nil {
 		return nil, err

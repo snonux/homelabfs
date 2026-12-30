@@ -67,6 +67,9 @@ type SuccessorFiles struct {
 	// unsynced is set by the first sync that failed.
 	unsynced atomic.Bool
 
+	refusedBase baseSeen // the last base whose content was refused, for refused
+	refused     error
+
 	// The three steps that a crash can fall between; of a test, else the system's.
 	syncFile func(*os.File) error
 	syncDir  func(string) error

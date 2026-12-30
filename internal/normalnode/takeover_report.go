@@ -126,8 +126,11 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	}
 	if n.repl.onlyCopies(hash) {
 		// This node came back behind the takeover that made this authority. Under it no launch of this node had a right or a client, and
-		// what the ones before had ended with the authority before. So none is left that S3 would have to know as over.
-		r.lifetimes = []record.Launch{self}
+		// what the ones before had ended with the authority before. So S3 has to know only of those that came back: each has a join record
+		// here from before its first frame, and is stopped like any other.
+		if r.lifetimes, err = n.takeover.fence.launchesOf(ctx, hash, self); err != nil {
+			return nil, err
+		}
 	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
 	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before

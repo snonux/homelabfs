@@ -48,40 +48,71 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 	if self == a.Sequencer.Node || self == a.OwnerPartner.Node {
 		return false, ErrSuccessorLaunch
 	}
-	if err := n.join(ctx, a, c.Hash); err != nil { // as before any install: the next takeover may have to stop this very launch
-		return false, err
+	// From here on this node is about the successor, also while something holds it: a takeover of the successor asks this disk and may be
+	// commanded here, and a launch behind the promise of an attempt that ended is never installed under it.
+	t.trying(a)
+	n.repl.copies.Store(&c.Hash)
+	err = n.follows(ctx, etcd, c)
+	if err == nil {
+		return true, nil
+	}
+	if ctx.Err() == nil {
+		reason := heldReason(err)
+		if e := n.knowClosure(a); e != nil && !errors.Is(e, participant.ErrAsked) && !errors.Is(e, participant.ErrOtherInstall) {
+			err, reason = errors.Join(err, e), HeldOther
+		}
+		t.hold(reason, err, err)
+	}
+	return false, err
+}
+
+func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityChoice) error {
+	t, a := n.takeover, c.Authority
+	unjoined := n.join(ctx, a, c.Hash) // as before any install: the next takeover may have to stop this very launch
+	unbased := n.takesBase(c.Hash)     // also if something holds this node, as it can take part in a takeover
+	if err := errors.Join(unjoined, unbased); err != nil {
+		return err
 	}
 	if err := t.successors.keepsFollowed(ctx, etcd, c); err != nil {
-		return false, err
+		return err
 	}
 	// The floor of this node takes the epoch of the takeover, so from here on it closes the old authority too.
 	for _, v := range a.Volumes {
 		switch st, err := n.promises.TryStartup(ctx, promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume}, nil, n.grants); {
 		case errors.Is(err, promise.ErrWriting):
-			return false, fmt.Errorf("%w: %w", participant.ErrAsked, err)
+			return fmt.Errorf("%w: %w", participant.ErrAsked, err)
 		case err != nil:
-			return false, fmt.Errorf("%w: volume %v: %w", ErrPromiseStartup, v.Volume, err)
+			return fmt.Errorf("%w: volume %v: %w", ErrPromiseStartup, v.Volume, err)
 		case st != promise.StartupReady:
-			return false, fmt.Errorf("%w: volume %v: state %d", ErrPromiseStartup, v.Volume, st)
+			return fmt.Errorf("%w: volume %v: state %d", ErrPromiseStartup, v.Volume, st)
 		}
 	}
-	base, err := t.successors.base(c.Hash)
-	if err != nil {
-		return false, err
-	}
+	return n.repl.installOwn(ctx, a)
+}
+
+// takesBase takes what the authority hash began with, if its file is there and this node does not have it yet. Without it the node
+// keeps copies too, but can be of no pair (ErrNoBase).
+func (n *Node) takesBase(hash record.Hash) error {
 	roles := n.repl.roles
-	if base != nil && roles != nil { // else it keeps copies too, but can be of no pair (ErrNoBase)
-		roles.inherited.Store(&succession{hash: c.Hash, view: base, limits: settingsOf(roles.cfg).limits})
+	if roles == nil || roles.succeeds(hash) != nil {
+		return nil
 	}
-	n.repl.copies.Store(&c.Hash)
-	if err := n.repl.installOwn(ctx, a); err != nil {
-		n.repl.copies.Store(nil)
-		if roles != nil {
-			roles.inherited.Store(nil)
-		}
-		return false, err
+	base, err := n.takeover.successors.base(hash)
+	if err == nil && base != nil {
+		roles.inherited.Store(&succession{hash: hash, view: base, limits: settingsOf(roles.cfg).limits})
 	}
-	return true, nil
+	return err
+}
+
+// TakeLateBase is for a node that follows a successor whose base came later than its authority.
+func (n *Node) TakeLateBase() error {
+	hash, ok := n.repl.installedHash()
+	if !ok || !n.repl.onlyCopies(hash) || n.takeover == nil || n.takeover.successors == nil {
+		return nil
+	}
+	n.installMu.Lock()
+	defer n.installMu.Unlock()
+	return n.takesBase(hash)
 }
 
 // HasStoredSuccessor says whether a successor lies beside the authority file, by its name only.

@@ -385,6 +385,7 @@ func (x *takeoverVMs) comesBack(m int) {
 	if n, err := hex.Decode(x.hash[:], []byte(text)); err != nil || n != len(x.hash) {
 		x.t.Fatalf("no hash in %s: %v", r.Files[0], err)
 	}
+	x.flags = "" // the first launch alone forms
 	x.launches(m, true)
 	x.gone[m] = false
 	for _, from := range []int{x.at, x.next} {

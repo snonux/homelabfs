@@ -565,7 +565,8 @@ func (e *checkpointEvidence) streams() []CheckpointStream {
 
 // complete requires a stream of every admitted node, and every stream of the
 // current checkpoint again: one that went missing is not one that ended. A node that a
-// takeover gave up writes nothing under the successor, also once it is back, so nobody waits for it.
+// takeover gave up may never come back, and has no change under the successor if it does. So nobody waits
+// for its stream; one that is there counts.
 func (e *checkpointEvidence) complete() error {
 	nodes := map[record.UUID]bool{}
 	for _, s := range e.streams() {
