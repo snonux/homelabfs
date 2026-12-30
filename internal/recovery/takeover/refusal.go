@@ -303,6 +303,8 @@ func (s Stand) needs() string {
 	switch {
 	case !s.Over && (strings.HasPrefix(s.Reason, openAfterC3) || strings.HasPrefix(s.Reason, NewCommand)):
 		return "a person: this attempt waits for good, detail says for whom. See to that launch, then give takeover-start again and name this attempt (--supersede). " + RestartCost
+	case !s.Over && strings.HasPrefix(s.Reason, WaitsForApproval):
+		return "a person: write the approval that controller.approval names, below approval/ in the directory of all_origin_takeover_fence_dir at this node. It lets the fence broker stop exactly that launch of that guest, for this attempt, once. The attempt then goes on by itself. To give it up: takeover-end. " + RestartCost
 	case !s.Over:
 		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
 	case s.Finished:

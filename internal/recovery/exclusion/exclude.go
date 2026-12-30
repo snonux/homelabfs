@@ -131,14 +131,17 @@ func (e *Excluder) order(ctx context.Context, c takeover.Case, g guest, guests [
 	if err != nil {
 		return err
 	}
-	run, err := e.cfg.Orders.Run(ctx, c.Attempt)
+	run, err := e.run(ctx, c, g)
 	if err != nil {
-		return waitClose(g.node(), "exclusion: no approved run: %w", err)
+		return err
 	}
 	o := Order{Attempt: c.Attempt, Run: run, Target: g.Target, Predecessors: c.Predecessors, Successors: c.Successors, Generations: g.generations, Views: g.views}
 	plan, authorization, err := e.cfg.Orders.Stop(ctx, o, slices.Clone(earlier))
 	if err == nil && slices.ContainsFunc(earlier, func(a record.Artifact) bool { return a.ID == authorization.ID || a.SHA256 == authorization.SHA256 }) {
 		err = errors.New("the authorization was for the stop before")
+	}
+	if takeover.WaitReason(err) != "" {
+		return err
 	}
 	if err != nil {
 		return waitClose(g.node(), "exclusion: nobody approved a stop of the guest of node %v: %w", g.node(), err)
@@ -157,6 +160,14 @@ func (e *Excluder) order(ctx context.Context, c takeover.Case, g guest, guests [
 		return err
 	}
 	return waitClose(g.node(), "exclusion: the request for the stop is stored and will be sent")
+}
+
+func (e *Excluder) run(ctx context.Context, c takeover.Case, g guest) (record.UUID, error) {
+	run, err := e.cfg.Orders.Run(ctx, c.Attempt, g.Target)
+	if err != nil && takeover.WaitReason(err) == "" {
+		err = waitClose(g.node(), "exclusion: no approved run: %w", err)
+	}
+	return run, err
 }
 
 // alone: every other launch of the guest that has to have ended is proven. Only one of two can still run. The other one ended,
@@ -277,9 +288,9 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 			n, last = n+1, x.Nonce
 		}
 	}
-	run, err := e.cfg.Orders.Run(ctx, c.Attempt)
+	run, err := e.run(ctx, c, g)
 	if err != nil {
-		return q, waitClose(g.node(), "exclusion: no approved run: %w", err)
+		return q, err
 	}
 	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor}
 	if old, ok := e.again(last); ok {

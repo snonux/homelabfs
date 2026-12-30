@@ -29,6 +29,9 @@ const openAfterC3 = "open-after-C3:"
 // NewCommand is a wait of C3 for a node that no answer of a broker ends either: this attempt asks nobody any more.
 const NewCommand = "new-command:"
 
+// WaitsForApproval is a wait of C3 for a person who lets the broker stop a guest of the node.
+const WaitsForApproval = "approval:"
+
 // Exclusion is C3 and what it proves (internal/recovery/exclusion). Without one no attempt comes past C2, since nothing
 // else shows that A is over.
 type Exclusion struct {

@@ -63,10 +63,10 @@ type View struct {
 	Mounted bool
 }
 
-// Orders are what a person approved for an attempt.
+// Orders are what a person approved for an attempt. An error of takeover.WaitFor keeps its name, which says for whom the attempt waits.
 type Orders interface {
-	// Run is the run whose plan the broker has for this attempt.
-	Run(ctx context.Context, attempt record.UUID) (record.UUID, error)
+	// Run is the run whose plan the broker has for this attempt. about is the launch that the broker is to be asked about.
+	Run(ctx context.Context, attempt record.UUID, about codec.Target) (record.UUID, error)
 	// Stop gives the digest of that plan and the authorization of one stop. earlier are the authorizations that this
 	// attempt used for the guest. Each stop needs one of its own.
 	Stop(ctx context.Context, o Order, earlier []record.Artifact) (plan record.Hash, authorization record.Artifact, err error)
