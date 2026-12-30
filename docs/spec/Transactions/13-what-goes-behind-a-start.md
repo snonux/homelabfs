@@ -71,9 +71,7 @@ Status: 2026-12-30. Built, off by default, in Go only. No daemon sets `runsConfi
    of such an authority blocked every takeover for good. In the authority of the start all of that still
    holds it up. A journal under none of the authorities is refused as before.
 
-6. **Left.** A start for a node with a new store or one that was away, and a handoff behind a start (6e4). Until then such a node waits by name,
-   and no new start is agreed with it (part 12, item 15). Whoever builds the first has to see that rule 1 holds for that
-   node too: it has to note the base before it counts as one that keeps the start. Nothing removes the copies that a
+6. **Left.** A node with a new store or one that was away gets a start by [part 14](14-a-start-for-another-node.md). Nothing removes the copies that a
    recovery kept (`keepstore.Store`).
 
 Checked over three nodes with real trims: `TestTheJournalsOfAnEarlierAuthorityGo` (three authorities, each

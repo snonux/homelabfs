@@ -59,6 +59,7 @@ column.
 | [11. A recovery that starts at a checkpoint](Transactions/11-start-at-a-checkpoint.md) | what such a checkpoint carries, who vouches for it, the images, what is refused and what is not built (r15 slice 5e) |
 | [12. A checkpoint while A runs](Transactions/12-a-checkpoint-while-a-runs.md) | the history up to a slot of a living authority, the digest as a chain, who proves, what the format cannot hold, the steps to a trim, and a start inside an authority (r15 slice 6) |
 | [13. What goes behind an agreed start](Transactions/13-what-goes-behind-a-start.md) | when old starts, old evidence of takeovers and the journals of authorities that are over go, and what a recovery reads of those (r15 slice 6e3) |
+| [14. A start for a node that lacks it](Transactions/14-a-start-for-another-node.md) | how a node with a new disk or store gets the evidence of a takeover and a start, and where that ends (r15 slice 6e4) |
 
 ## Section map
 
