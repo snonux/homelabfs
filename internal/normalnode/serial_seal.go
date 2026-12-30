@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -86,6 +87,7 @@ func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.
 			return nil
 		}
 		reply, err = c.writeFirstSeal(ctx, j, h, decision, at)
+		reply.Grant = grantToStage(h, decision)
 		return err
 	})
 	if err != nil {
@@ -113,7 +115,8 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, err
 	}
 	front := &recovery.SerialFrontiers{Next: next, Issued: issued, Published: c.view.Frontiers().Visible}
-	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, Frontiers: front, Assertions: x.assertions}
+	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, FirstReturn: x.unfinished, Frontiers: front,
+		Assertions: slices.Concat(x.assertions, c.stated.assertions())}
 	cursor, err := j.Cursor(ctx, nil)
 	if err != nil {
 		return empty, err
@@ -134,6 +137,39 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, ErrNotReady
 	}
 	return h, nil
+}
+
+// grantToStage is the exact frame of the grant that the successor has to stage, or nil.
+func grantToStage(h recovery.SerialHistory, d recovery.Reconciliation) []byte {
+	for _, f := range h.Frames {
+		if d.Verdicts[f.Ref].Treatment == recovery.TreatStage {
+			return bytes.Clone(f.Raw)
+		}
+	}
+	return nil
+}
+
+// neverSaved reports whether ref is the fragment that old sent to A and that its disk does
+// not have. It is no contradiction to the report: a fragment goes out before old syncs it,
+// and says nothing about the disk. The report has checked that the grant is one to stage.
+func (c *closure) neverSaved(h recovery.SerialHistory, s recovery.Submission, ref record.NormalRef) bool {
+	left, ok := c.machine.LeftBy(h.Origin)
+	if !h.FirstReturn || !ok || left.Grant == nil || left.Selected || ref.Kind != record.NormalFragmentKind || ref.Creator != h.Origin {
+		return false
+	}
+	grant, err := record.NormalReference(left.Grant)
+	raw, held := c.frames.Frame(ref)
+	if err != nil || !held || !ofGrant(raw, grant) {
+		return false
+	}
+	for _, r := range s.Reports {
+		for _, frame := range r.Frames {
+			if ofGrant(frame, grant) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // A self-consistent set of disk frames must still agree with continuous
@@ -163,7 +199,7 @@ func (c *closure) retainedHistory(h recovery.SerialHistory, s recovery.Submissio
 		}
 	}
 	for _, ref := range c.frames.Refs() {
-		if !seen[ref] {
+		if !seen[ref] && !c.neverSaved(h, s, ref) {
 			return false
 		}
 	}

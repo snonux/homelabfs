@@ -180,17 +180,23 @@ func TestLabRestartEndsAnOpenSync(t *testing.T) {
 	}
 }
 
-// A write that A granted and that never came to C's disk keeps C out: A has no word of C
-// for it. The start is over, and A serves nothing before C has served.
-func TestLabRestartWaitsForAnUnsavedWrite(t *testing.T) {
-	x, m, o, c := cutLab(t)
-	file := x.create(0, "file")
-	c.arm(record.NormalFragmentKind, false)
-	x.endAt(c, 0, 7, x.writeArgs(file, "during"))
-	x.back(m, o, 8)
-	x.await("C's word", func() bool { return strings.Contains(x.logs[2].String(), "restart driver failed") })
-	if waits, st := x.reviewWaits(file, time.Second); !waits {
-		t.Fatalf("A answered %d", st)
+// A write that A granted and that never came to C's disk: C saves A's grant and declines it,
+// so the write is not there. Its frames fit too when it is as large as the mount takes.
+func TestLabRestartEndsAnUnsavedWrite(t *testing.T) {
+	for name, data := range map[string]string{"small": "during", "large": strings.Repeat("0123456789abcdef", labIOBytes/16)} {
+		for _, from := range []int{0, 2} {
+			t.Run(name+" from "+itoa(from), func(t *testing.T) {
+				x, m, o, c := cutLab(t)
+				file := x.create(0, "file")
+				if st := x.write(0, file, "before"); st != 0 {
+					t.Fatalf("WRITE: %d", st)
+				}
+				c.arm(record.NormalFragmentKind, false)
+				x.endAt(c, from, 7, x.writeArgs(file, data))
+				x.back(m, o, 8)
+				x.goesOn(file, "before")
+			})
+		}
 	}
 }
 

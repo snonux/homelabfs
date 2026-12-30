@@ -81,11 +81,18 @@ func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, f
 // Keep the receipt on this connection through both acknowledgments.
 func finishRestart(ctx context.Context, c *transport.Conn, first transport.Frame, tag byte, seal *normalnode.RestartSeal, check func() error) error {
 	raw := seal.Bytes()
+	answer := raw
+	if tag == transport.RestartOpen {
+		answer = transport.JoinRestart(raw)
+		if grant := seal.Unstaged(); grant != nil {
+			answer = transport.JoinRestart(raw, grant)
+		}
+	}
 	send := func(tag byte, payload []byte) error {
 		b := append(bytes.Clone(first.Body), tag)
 		return c.Send(ctx, transport.StatusReply, first.Binding, first.Session, append(b, payload...))
 	}
-	if err := send(tag, raw); err != nil {
+	if err := send(tag, answer); err != nil {
 		return err
 	}
 	last, ack, err := receiveRestarts(ctx, c, first)
@@ -99,11 +106,14 @@ func finishRestart(ctx context.Context, c *transport.Conn, first transport.Frame
 	if err := check(); err != nil {
 		return err
 	}
-	var decline []byte
+	var added [][]byte
 	if len(ack) > len(record.Hash{}) {
-		decline = ack[len(record.Hash{}):]
+		var ok bool
+		if added, ok = transport.SplitRestart(ack[len(record.Hash{}):]); !ok || !ends {
+			return normalnode.ErrNotReady
+		}
 	}
-	if err := seal.ActivateOpen(ctx, record.Hash(ack[:len(record.Hash{})]), decline); err != nil {
+	if err := seal.ActivateOpen(ctx, record.Hash(ack[:len(record.Hash{})]), added); err != nil {
 		return err
 	}
 	digest := sha256.Sum256(raw)
@@ -163,6 +173,7 @@ type installReplica struct {
 	appended bool
 	frames   []recovery.Frame // of the stream that was scanned last
 	added    [][]byte         // behind the report: the DECLINE and the result of an open write
+	unstaged []byte           // A's grant of an open write that this disk never had: its fragment comes first
 }
 
 func (d *installReplica) Scan(ctx context.Context, s record.OriginStream) (recovery.Scan, error) {
@@ -184,7 +195,7 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 		return false
 	}
 	p, r := d.origins[0], s.Reports[0]
-	if p.Torn != (record.TornTail{}) || p.Stream != r.Stream || p.Through != r.Payload.VerifiedThrough ||
+	if p.Torn != (record.TornTail{}) && !d.exchange.service.labRestarts() || p.Stream != r.Stream || p.Through != r.Payload.VerifiedThrough ||
 		p.Through >= 4096 || r.Ref.Sequence != p.Through+1 {
 		return false
 	}
@@ -195,7 +206,7 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	// those, as it never sees the bytes here.
 	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
 	n, last := len(r.Payload.Results), r.Payload.Last
-	if !ok || !d.published() || n == 0 || uint64(len(d.frames)) != p.Through || r.Payload.Torn != nil || last == nil || last.Sequence != p.Through {
+	if !ok || !d.published() || n == 0 || uint64(len(d.frames)) != p.Through || last == nil || last.Sequence != p.Through {
 		return false
 	}
 	open := recovery.OpenTail(d.frames)
@@ -203,8 +214,58 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 		recovery.OnlySyncsBeside(d.frames[:len(d.frames)-open], n, h, s.Old, a.Sequencer)
 }
 
-// openWrite is the write that the previous launch left without a result, if any.
+// Release sets the frame aside that the previous launch was writing when it stopped, once
+// A's seal names exactly these bytes. A has no word of C for that position. The scan that
+// every later check compares with is then the one of the stream without it.
+func (d *installReplica) Release(ctx context.Context, stream record.OriginStream, sealed record.TornTail) error {
+	if !d.exchange.service.labRestarts() || d.appended || len(d.origins) != 1 || sealed == (record.TornTail{}) || sealed != d.origins[0].Torn ||
+		sealed.Stream != stream || stream != d.report.Stream || sealed.Sequence != d.report.Sequence {
+		return errRestartInventory
+	}
+	if err := d.stillCurrent(ctx); err != nil {
+		return err
+	}
+	if err := d.confirmReports(ctx, d.origins); err != nil {
+		return err
+	}
+	if _, err := segment.ReleaseOriginTornTail(ctx, d.exchange.service.journal, stream, segment.TornRelease{Limits: d.limits, Sealed: sealed,
+		Authorize: func(ctx context.Context, _ record.TornTail) error { return d.stillCurrent(ctx) }}); err != nil {
+		return err
+	}
+	want := d.origins[0]
+	want.Torn = record.TornTail{}
+	after := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
+	streams, err := after.list(ctx, d.copies.a, d.copies.previous)
+	if err != nil {
+		return err
+	}
+	if len(streams) != 1 || streams[0] != stream {
+		return errRestartInventory
+	}
+	if _, err := after.Scan(ctx, stream); err != nil {
+		return err
+	}
+	if after.copies.present || after.origins[0] != want {
+		return errRestartInventory
+	}
+	d.files, d.origins, d.local = after.files, after.origins, after.local
+	return nil
+}
+
+// staged is how many frames behind the report stage a write that this disk never had.
+func (d *installReplica) staged() int {
+	if d.unstaged == nil {
+		return 0
+	}
+	return 1
+}
+
+// openWrite is the write that the previous launch left without a result, if any. One that
+// this disk never had is there once this launch's fragment is.
 func (d *installReplica) openWrite() (record.OpenWrite, bool) {
+	if d.unstaged != nil {
+		return record.OpenWriteOf(d.added[:min(1, len(d.added))])
+	}
 	var raws [][]byte
 	for _, f := range d.frames[len(d.frames)-recovery.OpenTail(d.frames):] {
 		raws = append(raws, f.Raw)
@@ -231,16 +292,26 @@ func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (
 	if err != nil {
 		return none, err
 	}
+	if d.exchange.service.labRestarts() {
+		parts, ok := transport.SplitRestart(raw)
+		if !ok || len(parts) > 2 || len(parts) == 2 && recovery.OpenTail(d.frames) != 0 {
+			return none, normalnode.ErrNotReady
+		}
+		if raw = parts[0]; len(parts) == 2 {
+			d.unstaged = parts[1]
+		}
+	}
 	d.report, d.seal = s.Reports[0].Ref, sha256.Sum256(raw)
-	return recovery.Sealed{Seal: raw, Durable: true}, nil
+	return recovery.Sealed{Seal: raw, Durable: true, Grant: d.unstaged}, nil
 }
 
 // The machine already checked the seal and synced the exact plan. It appends the
-// report, and then the DECLINE of a write that the previous launch left open.
+// report, and then the DECLINE of a write that the previous launch left open, behind
+// this launch's fragment if that disk never had the write.
 func (d *installReplica) Append(ctx context.Context, stream record.OriginStream, raw []byte) (record.NormalRef, error) {
 	var none record.NormalRef
 	ref, err := record.NormalReference(raw)
-	if err == nil && d.appended && d.isDecline(raw, ref) {
+	if err == nil && d.appended && (d.isDecline(raw, ref) || d.isFragment(raw, ref)) {
 		return d.add(ctx, raw)
 	}
 	if err != nil || d.appended || ref != d.report || stream != ref.Stream || len(d.origins) != 1 || ref.Sequence != d.origins[0].Through+1 || (ref.Sequence > 1) != d.published() {
@@ -251,13 +322,21 @@ func (d *installReplica) Append(ctx context.Context, stream record.OriginStream,
 	return ref, err
 }
 
+// isFragment reports whether raw may follow the report: this launch's fragment of exactly
+// the grant that A sent with the seal. The machine has checked that against the seal.
+func (d *installReplica) isFragment(raw []byte, ref record.NormalRef) bool {
+	f, err := record.DecodeNormal(raw)
+	p, ok := f.Payload.(record.OriginFragment)
+	return d.unstaged != nil && len(d.added) == 0 && err == nil && ok && bytes.Equal(p.GrantBytes, d.unstaged) && ref.Creator == d.report.Creator
+}
+
 // isDecline reports whether raw may follow the report: this launch's DECLINE of the one
-// write whose fragment is the last frame of the previous launch.
+// write whose fragment is the last frame before it, of the previous launch or this one's.
 func (d *installReplica) isDecline(raw []byte, ref record.NormalRef) bool {
 	w, open := d.openWrite()
 	f, err := record.DecodeNormal(raw)
 	p, ok := f.Payload.(record.OriginChoice)
-	return open && w.Choice == nil && err == nil && ok && p.Choice == 2 && p.Grant == w.GrantRef && len(d.added) == 0 && ref.Creator == d.report.Creator
+	return open && w.Choice == nil && err == nil && ok && p.Choice == 2 && p.Grant == w.GrantRef && len(d.added) == d.staged() && ref.Creator == d.report.Creator
 }
 
 // add appends a frame that follows the report.
@@ -340,11 +419,14 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 		return err
 	}
 	w, open := d.openWrite()
+	if d.unstaged != nil && len(d.added) != 2 {
+		return normalnode.ErrNotReady
+	}
 	tag := transport.RestartActivate
 	if open {
 		tag = transport.RestartEnd
 	}
-	ack, err := d.exchange.roundTrip(ctx, tag, bytes.Join(append([][]byte{d.report.SHA256[:]}, d.added...), nil))
+	ack, err := d.exchange.roundTrip(ctx, tag, append(bytes.Clone(d.report.SHA256[:]), transport.JoinRestart(d.added...)...))
 	if err != nil {
 		return err
 	}
@@ -355,6 +437,8 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 		if err := d.endWrite(ctx, w, ack[len(d.seal):]); err != nil {
 			return err
 		}
+		d.exchange.service.log.Info("the write that was open when this node stopped has ended",
+			"slot", w.Grant.Slot.Serial, "effect", w.Choice != nil, "saved", d.unstaged == nil)
 	}
 	return check()
 }
@@ -364,10 +448,10 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 func (d *installReplica) endWrite(ctx context.Context, w record.OpenWrite, certificate []byte) error {
 	choice := w.Choice
 	if choice == nil {
-		if len(d.added) != 1 {
+		if len(d.added) != d.staged()+1 {
 			return normalnode.ErrNotReady
 		}
-		choice = d.added[0]
+		choice = d.added[d.staged()]
 	}
 	raw, err := w.EndFrame(certificate, choice, d.next(), d.report.Creator, fsapi.WallClock{}.Now())
 	if err != nil {

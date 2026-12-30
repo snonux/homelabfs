@@ -379,7 +379,7 @@ In process only, `TestOrderedSuccessorReadSession` uses real sessions, modeled b
 | Last frame on disk | Acknowledged? | What the spec makes of it |
 |---|---|---|
 | before 1 | no | nothing was granted |
-| 1, or 3 without 2 | no | no choice exists, but only O's sealed report shows that; under `7r3` `WAITING(origin-grant-not-durable)` |
+| 1, or 3 without 2 | no | no choice exists, but only O's sealed report shows that; `WAITING(origin-grant-not-durable)`, or [stage-then-DECLINE](../spec/Takeover/02-r17-streams-reconciliation.md#stage-then-decline) |
 | a torn last frame | no | released only under A's seal and if no acceptance covers it (G-04), else `QUARANTINED` |
 | 2 or 3 | no | no effect: O's successor DECLINEs (`7r3`), or the sealed survey shows that no choice exists |
 | 4 (DECLINE) | no | completed as no effect |

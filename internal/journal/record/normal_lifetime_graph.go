@@ -94,16 +94,37 @@ func verifyLifetimeSealRefs(s LifetimeSeal, creator Launch, graph map[NormalRef]
 // the seal grant rule; it is kept so this rule stands on its own. The scan is
 // O(graph) per non-origin choice, bounded by the recovery graph limit.
 func lifetimeDecline(ref NormalRef, r NormalRecord, p OriginChoice, g NormalGrant, graph map[NormalRef]NormalRecord) bool {
-	if p.Choice != 2 {
-		return false
+	return p.Choice == 2 && lifetimeUnresolved(ref, r, p.Grant, g, graph)
+}
+
+// verifyFragmentOrigin lets a successor stage a grant of the earlier launch only under
+// the same seal (Takeover part 2, stage-then-DECLINE).
+func verifyFragmentOrigin(ref NormalRef, r NormalRecord, p OriginFragment, graph map[NormalRef]NormalRecord) error {
+	grant, err := NormalReference(p.GrantBytes)
+	if err != nil {
+		return err
 	}
+	frame, err := DecodeNormal(p.GrantBytes)
+	if err != nil {
+		return err
+	}
+	g, ok := grantOf(frame)
+	if !ok || r.Creator != g.OriginLaunch && !lifetimeUnresolved(ref, r, grant, g, graph) {
+		return failure("normal fragment origin binding")
+	}
+	return nil
+}
+
+// lifetimeUnresolved: a seal names r's creator as the successor for grant, and the
+// report of that seal is before r in the same stream.
+func lifetimeUnresolved(ref NormalRef, r NormalRecord, grant NormalRef, g NormalGrant, graph map[NormalRef]NormalRecord) bool {
 	h, err := NormalAuthorityHash(g.Authority)
 	if err != nil {
 		return false
 	}
 	for _, frame := range graph {
 		s, ok := frame.Payload.(LifetimeSeal)
-		if !ok || s.Old != g.OriginLaunch || s.Successor != r.Creator || s.Authority != h || !containsRef(s.Unresolved, p.Grant) {
+		if !ok || s.Old != g.OriginLaunch || s.Successor != r.Creator || s.Authority != h || !containsRef(s.Unresolved, grant) {
 			continue
 		}
 		for _, report := range s.Reports {

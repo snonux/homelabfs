@@ -12,6 +12,7 @@ type Adoption struct {
 	origin         OriginStream
 	old, successor Launch
 	declines       bool
+	unstaged       bool // the earlier launch's disk has no fragment: the successor writes it
 }
 
 // AdoptionOf reads it from a seal and the exact grant frame. false: the seal does not
@@ -36,6 +37,26 @@ func AdoptionOfGrant(s LifetimeSeal, ref NormalRef, g NormalGrant) (*Adoption, b
 		return nil, false
 	}
 	return &Adoption{slot: g.Slot, origin: g.Origin, old: s.Old, successor: s.Successor, declines: containsRef(s.Unresolved, ref)}, true
+}
+
+// Unstaged is a for a slot of which the earlier launch's disk has nothing at all: only the
+// successor's fragment counts then, and no longer one that the earlier launch had sent
+// (Takeover part 2, stage-then-DECLINE). false: the seal does not end the slot that way.
+func (a *Adoption) Unstaged() (*Adoption, bool) {
+	if a == nil || !a.declines {
+		return nil, false
+	}
+	b := *a
+	b.unstaged = true
+	return &b, true
+}
+
+// Stages reports whether creator may have written the fragment of the slot.
+func (a *Adoption) Stages(slot OrderedSlot, origin, creator Launch) bool {
+	if a.of(slot, origin) && a.unstaged {
+		return creator == a.successor
+	}
+	return creator == origin
 }
 
 func (a *Adoption) of(slot OrderedSlot, origin Launch) bool {
