@@ -2,7 +2,9 @@ package takeover
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -124,5 +126,29 @@ func TestNothingIsKeptThatTheAttemptNames(t *testing.T) {
 	other.facts.Launches = []record.Launch{launch(nodeA, 78)}
 	if _, err := s.Start(t.Context(), w.command()); !slices.Contains(names(err), BlockAuthority) || slices.Contains(s.told[w.hash], launch(nodeA, 78)) {
 		t.Fatal(err, s.told)
+	}
+}
+
+// A log of a build that did not write the pair holds every attempt, and no time ends that. The line says what does: the
+// directory that it names, moved away.
+func TestTheWayOutOfALogWithoutItsPair(t *testing.T) {
+	w, _ := fenced(t)
+	s := w.atC()
+	x, err := s.cfg.Attempts.Create(t.Context(), id(199), s.self, headerOf(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := w.command()
+	cmd.Supersedes = []record.UUID{x.Attempt()}
+	_, err = s.Start(t.Context(), cmd)
+	refused, dir := new(Refused), transition.Directory+"/"+id(theCluster).String()+"/attempts/"+x.Attempt().String()
+	if !errors.As(err, &refused) || len(refused.Lines) != 1 || !strings.Contains(refused.Lines[0].Reason, dir) || !strings.Contains(refused.Lines[0].Needs, "moved out of the control root") {
+		t.Fatal(err)
+	}
+	if err := s.disk.Simulator.Rename(t.Context(), dir, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.run(s.start(w.command())); got != atC4 { // etcd never had it, so there is nothing to name
+		t.Fatal(got)
 	}
 }

@@ -139,8 +139,12 @@ func (a *Attempt) noEmergency(ctx context.Context) (out transition.Outcome, ok b
 // discover is D1: the look again, now for the attempt, and what it found into the log.
 func (a *Attempt) discover(ctx context.Context) (transition.Outcome, error) {
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
-	if err != nil {
-		return transition.Outcome{}, err
+	asked, _, bad := a.c.asked(a.id)
+	if err = errors.Join(err, bad); err != nil || len(l) > 0 || s.pair != a.pair || asked.Finds() {
+		// First of all, as what comes next can end the attempt. Else it follows what D1 found.
+		if err = errors.Join(err, a.keep(ctx, s.authority)); err != nil {
+			return transition.Outcome{}, err
+		}
 	}
 	if len(l) > 0 {
 		return a.against(ctx, l)
@@ -148,16 +152,14 @@ func (a *Attempt) discover(ctx context.Context) (transition.Outcome, error) {
 	if s.pair != a.pair { // the attempt log has to name the pair, for when the log of the asks is moved away
 		return a.stop(ctx, participant.AskSuperseded, "changed:pair")
 	}
-	if asked, ok, err := a.c.asked(a.id); err != nil {
-		return transition.Outcome{}, err
-	} else if what := differs(asked.Found, a.c.found(a.cmd, s)); ok && what != "" {
+	if what := differs(asked.Found, a.c.found(a.cmd, s)); asked.Finds() && what != "" {
 		return a.stop(ctx, participant.AskSuperseded, "changed:"+what)
 	}
 	if err := a.c.cfg.Asks.Found(ctx, a.id, a.c.found(a.cmd, s)); err != nil {
 		return transition.Outcome{}, err
 	}
 	a.seen = &s
-	if err := a.keep(ctx); err != nil {
+	if err := a.keep(ctx, s.authority); err != nil {
 		return transition.Outcome{}, err
 	}
 	return transition.Outcome{Members: []record.UUID{s.volume()}, Evidence: authorityEvidence(a.cmd.Authority)}, nil
@@ -361,7 +363,7 @@ func (a *Attempt) recheck(ctx context.Context) (transition.Outcome, error) {
 		return out, err
 	}
 	s, l, err := a.c.look(ctx, a.cmd, a.id)
-	if err = errors.Join(err, a.keep(ctx)); err != nil { // first of all, as what comes next can end the attempt
+	if err = errors.Join(err, a.keep(ctx, a.seen.authority)); err != nil { // first of all, as what comes next can end the attempt
 		return transition.Outcome{}, err
 	}
 	for _, by := range s.launches { // before the lines, which would only say that B is another one

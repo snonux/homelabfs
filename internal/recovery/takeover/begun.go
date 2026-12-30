@@ -5,7 +5,6 @@ package takeover
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -20,8 +19,14 @@ func Begun(ctx context.Context, attempts *transition.Store, asked []participant.
 	var out []record.Launch
 	var ids []record.UUID
 	for _, x := range asked {
-		if ids = append(ids, x.Attempt); under(authority)(x.Found) {
-			out = append(append(out, x.Found.Controller, x.Found.Pair[0], x.Found.Pair[1]), x.Told...)
+		if x.Finds() { // else only the attempt log has its pair
+			ids = append(ids, x.Attempt)
+		}
+		if !under(authority)(x.Found) {
+			continue
+		}
+		if out = append(append(out, x.Found.Controller), x.Told...); x.Finds() {
+			out = append(out, x.Found.Pair[:]...)
 		}
 	}
 	began, err := attempts.Launches(ctx, volume, authority, ids...)
@@ -55,15 +60,17 @@ func (c *Controller) tells(authority record.Hash, launches []record.Launch) {
 	c.told[authority] = Distinct(append(c.told[authority], launches...))
 }
 
-// keep syncs into the log of the asks what was told of launches. A session that is over tells nobody any more, so the next
-// attempt, and that of a later process, reads them there. Nothing is written for a launch that the attempt names anyway.
-func (a *Attempt) keep(ctx context.Context) error {
-	asked, ok, err := a.c.asked(a.id)
-	if err != nil || !ok {
-		return errors.Join(err, errors.New("takeover: what the nodes told, without what D1 found"))
-	}
-	old := a.seen.authority
-	named := []record.Launch{old.Sequencer, old.OwnerPartner, asked.Found.Controller, asked.Found.Pair[0], asked.Found.Pair[1]}
+// keep syncs into the log of the asks what was told of launches, also before D1 has found all. A session that is over tells
+// nobody any more, so the next attempt, and that of a later process, reads them there. Nothing is written for a launch that
+// the attempt or old names anyway. A look without old came to no node.
+func (a *Attempt) keep(ctx context.Context, old record.NormalAuthority) error {
+	named := []record.Launch{old.Sequencer, old.OwnerPartner, a.c.self(), a.pair[0], a.pair[1]}
 	news := slices.DeleteFunc(slices.Clone(a.c.told[a.cmd.Authority]), func(l record.Launch) bool { return slices.Contains(named, l) })
+	if len(news) == 0 || len(old.Volumes) == 0 {
+		return nil
+	}
+	if err := a.c.cfg.Asks.Begin(ctx, a.id, []record.UUID{old.Volumes[0].Volume}, []record.Hash{a.cmd.Authority}); err != nil {
+		return err
+	}
 	return a.c.cfg.Asks.StoreTold(ctx, a.id, news)
 }

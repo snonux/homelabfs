@@ -61,14 +61,18 @@ func (a *askAttempt) allows(r askRecord) error {
 	first := len(a.hashes) == 0
 	k := a.asks[r.key()]
 	switch {
-	case first != (r.Kind == askFound):
-		return bad("an attempt begins once, with what D1 found")
+	case first != a.begins(r):
+		return bad("an attempt begins once, and D1 finds once")
+	case first:
+		return nil
 	case a.raises(r):
 		return nil
 	case a.end != nil:
 		return fmt.Errorf("%w: %s", ErrAttemptOver, a.end.Problem)
-	case r.Kind == askReserved && a.reserved != nil:
-		return bad("a second reservation")
+	case r.Kind == askFound:
+		return a.allowsFound(r.Found)
+	case r.Kind == askReserved && (a.reserved != nil || a.found.Revision == 0):
+		return bad("a second reservation, or one before D1")
 	case r.Kind == askEnd && r.Step == 0:
 		return nil // of no reply
 	case r.Kind == askTold:
@@ -93,6 +97,19 @@ func (a *askAttempt) allows(r askRecord) error {
 		return sameAction(k.request, r.Response, AskAnswered)
 	case r.Kind == askEnd && len(r.End.Response.Answer) != 0:
 		return sameAction(k.request, r.End.Response, r.End.Action)
+	}
+	return nil
+}
+
+// begins: r is a first record. What D1 found can also follow askBegun.
+func (a *askAttempt) begins(r askRecord) bool {
+	return r.Kind == askBegun || r.Kind == askFound && (len(a.hashes) == 0 || a.found.Revision != 0)
+}
+
+// allowsFound: D1 finds what the attempt began against.
+func (a *askAttempt) allowsFound(f AskFound) error {
+	if !reflect.DeepEqual(a.found, f.begins()) {
+		return fmt.Errorf("%w: D1 of another attempt than the one that began", ErrInvalid)
 	}
 	return nil
 }
@@ -178,7 +195,7 @@ func sameAction(r Request, resp Response, want AskAction) error {
 func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 	a.hashes = append(a.hashes, hash)
 	switch k := a.asks[r.key()]; r.Kind {
-	case askFound:
+	case askFound, askBegun:
 		a.found = r.Found
 	case askReserved:
 		a.reserved = &r.Reserved
@@ -244,6 +261,17 @@ func (s *AskStore) Found(ctx context.Context, attempt record.UUID, f AskFound) e
 		return err
 	}
 	return s.append(ctx, askRecord{Attempt: attempt, Kind: askFound, Found: f})
+}
+
+// Begin begins an attempt of this launch that was told of launches before D1 found all, so that StoreTold has a place.
+// Found follows, with the same volumes and predecessors. Of an attempt that began it writes nothing.
+func (s *AskStore) Begin(ctx context.Context, attempt record.UUID, members []record.UUID, predecessors []record.Hash) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.attempt(attempt); !errors.Is(err, ErrNoAsk) {
+		return err
+	}
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askBegun, Found: AskFound{Controller: s.self, Members: slices.Clone(members), Predecessors: slices.Clone(predecessors)}})
 }
 
 // Reserved notes what D2 reserved, read back from etcd. The same again is no second one.
@@ -461,6 +489,9 @@ type AskedAttempt struct {
 	// Restarted: it is of an earlier launch of this node, and goes no further.
 	Restarted bool
 }
+
+// Finds is false for an attempt that only began: of Found it has the controller, the volumes and the predecessors.
+func (a AskedAttempt) Finds() bool { return a.Found.Revision != 0 }
 
 // Attempts lists every attempt in the log, by its ID. What it gives is not to be changed.
 func (s *AskStore) Attempts() ([]AskedAttempt, error) {

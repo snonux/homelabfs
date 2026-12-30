@@ -40,7 +40,19 @@ const (
 	askPromises                    // the exact bytes of every promise, before the INTENT of C1
 	askClosed                      // FENCE_COMPLETED: one domain of an old launch is closed
 	askTold                        // launches under the authority that a node told of, before C4 relies on them
+	askBegun                       // before askTold, if D1 has not found all yet: whose attempt it is, and against what
 )
+
+// askMinorTold is the version 1.x of the kinds from askTold on. A build that does not know them has to say that the
+// record is of a newer one: it would call an unknown kind damage and tell a person to move the log away.
+const askMinorTold = 1
+
+func (k askKind) minor() uint16 {
+	if k >= askTold {
+		return askMinorTold
+	}
+	return 0
+}
 
 // AskFound is what D1 found, synced before D2 reserves anything. Activations are the revisions of
 // etcd's activations of Members, in their order. Pair is A' and B'.
@@ -52,6 +64,11 @@ type AskFound struct {
 	Predecessors []record.Hash
 	Pair         [2]record.Launch
 	Activations  []uint64
+}
+
+// begins is what an attempt has before D1 found all.
+func (f AskFound) begins() AskFound {
+	return AskFound{Controller: f.Controller, Members: f.Members, Predecessors: f.Predecessors}
 }
 
 // AskReserved is what D2 reserved: the common counters of the attempt, and etcd's revision.
@@ -132,8 +149,22 @@ func encodeAsk(r askRecord) ([]byte, error) {
 		for _, l := range r.Told {
 			b = appendLaunch(b, l)
 		}
+	case askBegun:
+		b = r.Found.appendBegun(b)
 	}
-	return seal(askMagic, b)
+	return sealAs(askMagic, r.Kind.minor(), b)
+}
+
+func (f AskFound) appendBegun(b []byte) []byte {
+	b = binary.BigEndian.AppendUint32(appendLaunch(b, f.Controller), uint32(len(f.Members)))
+	for _, v := range f.Members {
+		b = append(b, v[:]...)
+	}
+	b = binary.BigEndian.AppendUint32(b, uint32(len(f.Predecessors)))
+	for _, p := range f.Predecessors {
+		b = append(b, p[:]...)
+	}
+	return b
 }
 
 func (f AskFound) append(b []byte) []byte {
@@ -202,6 +233,14 @@ func readAsk(r *reader) askRecord {
 		for range r.count(32) {
 			a.Told = append(a.Told, r.launch())
 		}
+	case askBegun:
+		a.Found.Controller = r.launch()
+		for range r.count(16) {
+			a.Found.Members = append(a.Found.Members, r.uuid())
+		}
+		for range r.count(32) {
+			a.Found.Predecessors = append(a.Found.Predecessors, r.hash())
+		}
 	}
 	return a
 }
@@ -232,7 +271,7 @@ func (r askRecord) check() error {
 	switch {
 	case !r.Cluster.Valid() || !r.Attempt.Valid() || r.Ordinal == 0 || (r.Ordinal == 1) != (r.Previous == record.Hash{}):
 		return corrupt("ask identity")
-	case r.Kind < askFound || r.Kind > askTold || (r.Ordinal == 1) != (r.Kind == askFound):
+	case r.Kind < askFound || r.Kind > askBegun || r.Ordinal == 1 && r.Kind != askFound && r.Kind != askBegun || r.Ordinal != 1 && r.Kind == askBegun:
 		return corrupt("ask kind")
 	case r.Kind.keyed() && (!isStep(r.Step) || !r.Node.Valid()) && !r.ofNoReply():
 		return corrupt("ask key")
@@ -266,6 +305,8 @@ func (r askRecord) check() error {
 		if len(r.Told) == 0 || len(r.Told) > maxAskTold || slices.ContainsFunc(r.Told, func(l record.Launch) bool { return !validLaunch(l) }) {
 			return corrupt("ask launches")
 		}
+	case askBegun:
+		return r.Found.checkBegun()
 	}
 	return nil
 }
@@ -295,15 +336,14 @@ func (r askRecord) checkEnd() error {
 }
 
 func (f AskFound) check() error {
+	if err := f.checkBegun(); err != nil {
+		return err
+	}
 	switch {
-	case !validLaunch(f.Controller) || f.Revision == 0 || f.Trigger != transition.TriggerSequencer && f.Trigger != transition.TriggerCold:
+	case f.Revision == 0 || f.Trigger != transition.TriggerSequencer && f.Trigger != transition.TriggerCold:
 		return corrupt("ask attempt")
-	case len(f.Members) == 0 || len(f.Members) > maxAskMembers || len(f.Activations) != len(f.Members) || !rising(f.Members) || !f.Members[0].Valid():
+	case len(f.Activations) != len(f.Members):
 		return corrupt("ask volumes")
-	case len(f.Predecessors) == 0 || len(f.Predecessors) > maxCloses || f.Predecessors[0] == (record.Hash{}) ||
-		!slices.IsSortedFunc(f.Predecessors, func(a, b record.Hash) int { return bytes.Compare(a[:], b[:]) }) ||
-		len(slices.Compact(slices.Clone(f.Predecessors))) != len(f.Predecessors):
-		return corrupt("ask predecessors")
 	case !validLaunch(f.Pair[0]) || !validLaunch(f.Pair[1]) || f.Pair[0].Node == f.Pair[1].Node:
 		return corrupt("ask pair")
 	}
@@ -311,6 +351,20 @@ func (f AskFound) check() error {
 		if a == 0 || a > math.MaxInt64 {
 			return corrupt("ask activation")
 		}
+	}
+	return nil
+}
+
+func (f AskFound) checkBegun() error {
+	switch {
+	case !validLaunch(f.Controller):
+		return corrupt("ask attempt")
+	case len(f.Members) == 0 || len(f.Members) > maxAskMembers || !rising(f.Members) || !f.Members[0].Valid():
+		return corrupt("ask volumes")
+	case len(f.Predecessors) == 0 || len(f.Predecessors) > maxCloses || f.Predecessors[0] == (record.Hash{}) ||
+		!slices.IsSortedFunc(f.Predecessors, func(a, b record.Hash) int { return bytes.Compare(a[:], b[:]) }) ||
+		len(slices.Compact(slices.Clone(f.Predecessors))) != len(f.Predecessors):
+		return corrupt("ask predecessors")
 	}
 	return nil
 }

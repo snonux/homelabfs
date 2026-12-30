@@ -96,7 +96,9 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	l.selected(ctx, c.cfg.Close, s.authority)
 	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read, or does not name its pair, has to be
 	// known before a node is stopped, and before A is.
-	switch _, err := c.begun(ctx, s.volume(), cmd.Authority); {
+	switch known, err := c.begun(ctx, s.volume(), cmd.Authority); {
+	case err == nil: // so the attempt begins with them too, and an earlier directory that is moved away is not missed
+		c.tells(cmd.Authority, known)
 	case errors.Is(err, transition.ErrNoPair):
 		l.add(BlockDiscovery, NeedsNoPair, "%v", err)
 	case err != nil && !l.damaged(err):
