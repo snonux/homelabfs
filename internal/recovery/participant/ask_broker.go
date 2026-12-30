@@ -54,7 +54,11 @@ func QuestionBytes(q codec.StopQuestion) []byte {
 	}
 	g, h := q.Floor.Guard(), q.Floor.History()
 	b = append(binary.BigEndian.AppendUint64(append(b, g.Guard[:]...), g.Revision), g.SHA256[:]...)
-	return append(binary.BigEndian.AppendUint64(b, h.Length), h.SHA256[:]...)
+	b = append(binary.BigEndian.AppendUint64(b, h.Length), h.SHA256[:]...)
+	if q.HostBoot { // at the end, so that every other question is what it was before there was this
+		b = append(b, 1)
+	}
+	return b
 }
 
 func appendTarget(b []byte, t codec.Target) []byte {

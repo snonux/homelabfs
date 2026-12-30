@@ -27,8 +27,10 @@ func knownTuple(kind uint8, major, minor uint16, form uint8) bool {
 	switch kind {
 	case KindRequest, KindAttestation:
 		return minor == 0 && (form == Form1 || form == Form2) && major == uint16(form)
-	case KindAllowlist, KindRecordedStop:
+	case KindAllowlist:
 		return major == 1 && minor == 0 && form == 0
+	case KindRecordedStop:
+		return major == 1 && minor == 0 && (form == recordedForm || form == hostBootForm)
 	}
 	return false
 }

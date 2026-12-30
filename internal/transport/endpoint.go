@@ -94,6 +94,7 @@ type Endpoint struct {
 	versions      *compat.Binder // one fixed protocol per endpoint, under mu
 	dials         map[*dialAttempt]bool
 	incarnations  map[fsapi.UUID]fsapi.UUID
+	returns       map[fsapi.UUID]fsapi.UUID // AnyLaunch: the node, and its launch that never comes again
 	mu            sync.Mutex
 	cfg           Config
 	listener      net.Listener
@@ -139,7 +140,7 @@ func New(cfg Config) (*Endpoint, error) {
 		return nil, fmt.Errorf("takeover sessions need a normal endpoint and messages of 1 MiB")
 	}
 	networkCtx, cancelNetwork := context.WithCancel(context.Background())
-	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), takeovers: make(map[takeoverKey]*Conn), accepted: make(chan *Conn, cfg.MaxConnections), takeoversIn: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
+	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), returns: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), takeovers: make(map[takeoverKey]*Conn), accepted: make(chan *Conn, cfg.MaxConnections), takeoversIn: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
 }
 
 // Listen binds only the configured address. Failed binds have no fallback.
@@ -303,6 +304,34 @@ func (e *Endpoint) ForgetIncarnation(c *Conn) {
 	if c.stopped() && e.incarnations[c.peer] == c.peerInc {
 		delete(e.incarnations, c.peer)
 	}
+}
+
+// AnyLaunch ends the expectation of peer and its sockets. From here on the endpoint takes any launch of it but the one that was
+// expected until now, one at a time: a session holds the launch it is of, and the next launch comes when that session has ended.
+// It is for a node that has no right under the authority of this endpoint, whose launch before was proven to have stopped.
+func (e *Endpoint) AnyLaunch(peer fsapi.UUID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, had := e.returns[peer]; had || e.closed {
+		return
+	}
+	e.closePeerLocked(peer, false)
+	e.returns[peer] = e.incarnations[peer]
+	delete(e.incarnations, peer)
+}
+
+// expectsLocked says whether launch is one that peer may greet with.
+func (e *Endpoint) expectsLocked(peer, launch fsapi.UUID) bool {
+	if past, ok := e.returns[peer]; ok {
+		if past == launch {
+			return false
+		}
+		if e.endStoppedLocked(peer); e.sessions[peer] == nil {
+			return true
+		}
+	}
+	want := e.incarnations[peer]
+	return !want.Valid() || want == launch
 }
 
 // InstallRegistry atomically invalidates all sessions, queued traffic and pending

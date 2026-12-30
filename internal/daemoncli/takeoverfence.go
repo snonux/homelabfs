@@ -65,6 +65,7 @@ type takeoverFence struct {
 	node   normalnode.FenceOptions
 	broker *brokerfiles.Client
 	orders *approvals.Orders
+	base   func(ctx context.Context) ([]string, error) // makes the file for a node that comes back
 	settle func(ctx context.Context, isNew bool) error
 	lacks  func(ctx context.Context) ([]string, error) // the guests without a floor here
 }
@@ -169,9 +170,10 @@ func (t *takeoverControl) behindD5(s *replicationServe, cfg *takeover.Config) er
 		Own: func(ctx context.Context, q takeover.ReportCall) (record.ReportPart, error) {
 			return s.node.AskReport(ctx, q.Authority, q.Closure, q.Ask)
 		}}
-	// Nothing here says that A had no client of its own, so B has to say it (NoOwnWrites stays unset).
+	// While B lives, only B says that A had no client of its own. Behind a cold start it is that no sequencer serves one
+	// (TestNoSequencerServesAClient).
 	cfg.Close = &takeover.CloseConfig{Selected: s.node.TakeoverSelected, Exclusion: excluder.Exclusion(),
-		Survey: &takeover.SurveyConfig{Ask: t.reports.Ask, Equivalents: takeover.WithoutSequencer(false)}}
+		Survey: &takeover.SurveyConfig{Ask: t.reports.Ask, Equivalents: takeover.Equivalents(true)}}
 	return nil
 }
 

@@ -44,6 +44,7 @@ func goldenVectors(t *testing.T) map[string][]byte {
 		"attestation_form1":   mustSigned(t, fixtureBody(t, r1), brokerKey),
 		"attestation_form2":   mustSigned(t, fixtureBody(t, r2), brokerKey),
 		"recorded_stop":       mustRecorded(t, fixtureStop(t)),
+		"recorded_host_boot":  mustRecorded(t, fixtureRestart(t)),
 		"policy_digest":       func() []byte { d := PolicyDigest(); return d[:] }(),
 		"mechanism":           Mechanism[:],
 		"allowlist_sha256":    func() []byte { d := sha256.Sum256(allow); return d[:] }(),

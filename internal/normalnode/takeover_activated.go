@@ -101,6 +101,7 @@ func (r *nodeReport) keeps(ctx context.Context, q record.ReportActive) (*handedO
 	if err != nil {
 		return nil, storeEnd(err)
 	}
+	kept.Lineage = kept.Lineage[:1] // the disk has the lineage back to the authority file, and the controller knows only what etcd has
 	hash, err := record.SeenActivationHash(kept)
 	if err != nil {
 		return nil, err

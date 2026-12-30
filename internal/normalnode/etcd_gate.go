@@ -105,6 +105,9 @@ func (r *Replication) hashNow() record.Hash {
 
 // gated is admits behind the gate. A call that it lets through just before the gate closes is one that was taken before.
 func (c *Client) gated(command fsapi.Command) (read bool, err error) {
+	if c.repl.onlyCopies(c.repl.hashNow()) {
+		return false, ErrKeepsCopies
+	}
 	read, err = c.admits(command)
 	if err == nil && c.repl.etcdGate != nil && !c.repl.etcdGate.opened(c.repl.hashNow()) {
 		err = fmt.Errorf("%w: %w", ErrEtcdGate, fsapi.Unavailable)

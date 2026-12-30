@@ -69,6 +69,10 @@ type Rig struct {
 	Store     *fencebroker.MemStore
 	Copy      *fencebroker.MemStore
 	Broker    *fencebroker.Broker
+	// Kernel is the machine of the guests and its boot, as the launch guard and the broker read it.
+	Kernel fencebroker.Kernel
+	// OldGuard: the launch guard is from before the record of a start, and writes none.
+	OldGuard bool
 
 	// Refuse is why no stop is approved, nil if one is.
 	Refuse error
@@ -88,7 +92,8 @@ type Rig struct {
 // New has a guest for each node, each in its first launch and running. Allowlists name three guests at most.
 func New(t testing.TB, cluster record.UUID, nodes ...record.UUID) *Rig {
 	t.Helper()
-	r := &Rig{T: t, Clock: &Clock{now: time.Unix(1_800_000_000, 0)}, Key: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)), Store: fencebroker.NewMemStore(), Copy: fencebroker.NewMemStore()}
+	r := &Rig{T: t, Clock: &Clock{now: time.Unix(1_800_000_000, 0)}, Key: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)), Store: fencebroker.NewMemStore(), Copy: fencebroker.NewMemStore(),
+		Kernel: fencebroker.Kernel{Host: record.Hash{4}, Boot: ID(4, 1)}}
 	a := codec.Allowlist{HostKeySHA256: record.Hash{1}, Datastore: codec.Datastore, Root: codec.DatastoreRoot}
 	copy(a.AttestationKey[:], r.Key.Public().(ed25519.PublicKey))
 	for i, n := range nodes {
@@ -106,7 +111,53 @@ func New(t testing.TB, cluster record.UUID, nodes ...record.UUID) *Rig {
 			t.Fatal(err)
 		}
 	}
+	for _, g := range r.Guests {
+		if err := r.starts(g); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return r
+}
+
+// starts is the launch guard: it permits and records the launch that g has.
+func (r *Rig) starts(g *Guest) error {
+	store, err := fencebroker.WithCopy(r.Store, r.Copy)
+	if err != nil {
+		return err
+	}
+	if r.OldGuard {
+		return fencebroker.PermitLaunch(store, g.Target.VM, g.Target.Launch)
+	}
+	return fencebroker.RecordStart(store, g.Target.VM, g.Target.Launch, r.Kernel)
+}
+
+// Forget makes the store one of an older guard, which recorded no start. It has to come before all that the broker does.
+func (r *Rig) Forget() {
+	r.T.Helper()
+	names, err := r.Store.List("")
+	if err != nil {
+		r.T.Fatal(err)
+	}
+	for _, n := range names {
+		if n != fencebroker.AllowlistPath {
+			r.Store.Delete(n)
+		}
+	}
+	r.OldGuard = true
+}
+
+// PowerCut ends every guest at once with the host, so that nobody saw how, and starts the host again. No guest runs then.
+func (r *Rig) PowerCut() {
+	r.T.Helper()
+	r.mu.Lock()
+	for _, g := range r.Guests {
+		g.Running, g.Unseen = false, true
+	}
+	r.Kernel.Boot[15]++
+	r.mu.Unlock()
+	if r.Broker != nil {
+		r.Restart()
+	}
 }
 
 // Launch is the launch n of the guest of a node.
@@ -127,7 +178,8 @@ func (r *Rig) Stops(node record.UUID) int {
 	return r.Guest(node).stops
 }
 
-// Boot starts the guest of a node again: under a grant of the broker if it was fenced, else as somebody who goes round it.
+// Boot starts the guest of a node again by the launch guard: under a grant of the broker if it was fenced. Without one the guard refuses
+// a fenced guest, and somebody goes round it.
 func (r *Rig) Boot(node record.UUID, n byte, granted bool) codec.NodeLaunch {
 	r.T.Helper()
 	g, l := r.Guest(node), Launch(node, n)
@@ -137,6 +189,9 @@ func (r *Rig) Boot(node record.UUID, n byte, granted bool) codec.NodeLaunch {
 		}
 	}
 	g.Target.Launch, g.Running, g.Unseen, g.Views = l, true, false, nil
+	if err := r.starts(g); err != nil && (granted || !errors.Is(err, fencebroker.ErrInhibited)) {
+		r.T.Fatal(err)
+	}
 	return l
 }
 
@@ -231,7 +286,7 @@ func (r *Rig) Restart() {
 		r.T.Fatal(err)
 	}
 	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: store, Executor: host{r}, Collateral: host{r}, Authorizer: host{r}, Clock: r.Clock, Key: r.Key,
-		HostBoot: ID(4, 1), Boot: ID(4, 2), Plans: r.plans})
+		HostBoot: r.Kernel.Boot, Boot: ID(4, 200), Plans: r.plans, Kernel: func() (fencebroker.Kernel, error) { return r.Kernel, nil }})
 	if err != nil {
 		r.T.Fatal(err)
 	}
@@ -275,7 +330,7 @@ func (h host) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observ
 	g := h.on(c.Target.VM)
 	mine := g.Target.Launch == c.Launch
 	gone := mine && !g.Running
-	return fencebroker.Observation{Launch: c.Launch, Exited: gone, NoDomain: gone, NoReplacement: mine, Continuous: !g.Unseen, HostBoot: ID(4, 1), Stopped: h.Clock.Now()}, nil
+	return fencebroker.Observation{Launch: c.Launch, Exited: gone, NoDomain: gone, NoReplacement: mine, Continuous: !g.Unseen, HostBoot: h.Kernel.Boot, Stopped: h.Clock.Now()}, nil
 }
 
 // Roles implements fencebroker.Collateral.

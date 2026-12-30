@@ -84,9 +84,9 @@ func (w *lastWorld) reported() (b, c *reported) {
 // effect: the whole disk of its origin shows that it was never chosen.
 func TestTheSuccessorWithoutTheDiskOfA(t *testing.T) {
 	doubts, open, slots := 0, 0, uint64(0)
-	for seed := range uint64(12) {
+	for seed := uint64(0); seed < 12 || seed < 60 && open == 0; seed++ { // a grant that is open is rare, and the clients run as they like
 		w := newLastWorld(t, 700+seed)
-		w.diesAt(int64(seed * 23)) // 0 is never
+		w.diesAt(int64(seed%12*23 + seed/12*7)) // 0 is never
 		w.works(6)
 		b, c := w.reported()
 		p := pairOfNodes(t, b, c)

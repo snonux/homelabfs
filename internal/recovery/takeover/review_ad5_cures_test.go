@@ -118,5 +118,5 @@ func TestReviewCuresNoClientStaysOfAnOpeningThatIsLate(t *testing.T) {
 }
 
 func headerOf(w *world) transition.AttemptHeader {
-	return transition.AttemptHeader{Trigger: trigger, Members: []record.UUID{id(volume)}, Predecessors: []record.Hash{w.hash}}
+	return transition.AttemptHeader{Trigger: transition.TriggerSequencer, Members: []record.UUID{id(volume)}, Predecessors: []record.Hash{w.hash}}
 }

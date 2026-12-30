@@ -147,7 +147,7 @@ func TestTheInstallUpToTheActivation(t *testing.T) {
 		t.Errorf("etcd has %+v, %+v", g, o.Activation)
 	}
 	e := ReadEtcd(t.Context(), s.client, id(volume))
-	if l := e.Blocks(next, hash, 1); len(l) != 1 || l[0].Name != BlockSecond || e.Live() != nil { // until T14
+	if l := e.Blocks(next, hash, 1); len(l) != 0 || e.Live() != nil { // the next takeover can begin
 		t.Errorf("against the successor stand %v and attempt %v", l, e.Live())
 	}
 	d.over("the same launch", s, a)
@@ -549,7 +549,7 @@ func TestI1HoldsTheAuthorityAgainstL2(t *testing.T) {
 	if got := s.run(a); got != atI4 {
 		t.Fatal(got)
 	}
-	r := transition.Request{Attempt: a.ID(), Header: transition.AttemptHeader{Trigger: trigger, Predecessors: []record.Hash{d.hash}}}
+	r := transition.Request{Attempt: a.ID(), Header: transition.AttemptHeader{Trigger: transition.TriggerSequencer, Predecessors: []record.Hash{d.hash}}}
 	_, active := d.activated()
 	if hash, err := a.rebuilt(t.Context(), r); err != nil || hash != active {
 		t.Fatal(hash, err)

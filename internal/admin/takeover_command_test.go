@@ -37,7 +37,7 @@ func (a *audited) outcomes() (out []string) {
 }
 
 func startRequest(c Config) TakeoverRequest {
-	return TakeoverRequest{Operation: OpTakeoverStart, ExpectedNode: c.NodeID, Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true}
+	return TakeoverRequest{Operation: OpTakeoverStart, ExpectedNode: c.NodeID, Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true, Cold: true}
 }
 
 func command(t *testing.T, c Config, r TakeoverRequest) (TakeoverReply, error) {
@@ -53,12 +53,12 @@ func TestTakeoverCommandsAreOffByDefault(t *testing.T) {
 	if _, err := command(t, c, startRequest(c)); err == nil || err.Error() != "invalid request" {
 		t.Fatal(err)
 	}
-	for _, op := range []string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors} {
+	for _, op := range []string{OpTakeoverStart, OpTakeoverEnd, OpEtcdAccept, OpTakeoverFloors, OpTakeoverBase} {
 		if r, err := Call(t.Context(), c.SocketPath, Request{Version: protocolVersion, Operation: op}); err == nil || r.Error != "control denied or unsupported" {
 			t.Fatalf("%+v, %v", r, err)
 		}
 	}
-	if got := a.outcomes(); !slices.Equal(got, []string{"denied", "denied", "denied", "denied"}) {
+	if got := a.outcomes(); !slices.Equal(got, []string{"denied", "denied", "denied", "denied", "denied"}) {
 		t.Fatal(got)
 	}
 }
@@ -90,7 +90,7 @@ func TestATakeoverCommandIsServed(t *testing.T) {
 		if !slices.Equal(a.outcomes(), []string{"requested", "applied"}) {
 			t.Fatal(a.outcomes())
 		}
-		if e := a.events[0]; e.Operation != OpTakeoverStart || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true}) {
+		if e := a.events[0]; e.Operation != OpTakeoverStart || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true, Cold: true}) {
 			t.Fatalf("%+v", e)
 		}
 		if _, err := command(t, c, TakeoverRequest{Operation: OpTakeoverEnd, ExpectedNode: c.NodeID, Volume: "v", Attempt: "i"}); err != nil || got.Attempt != "i" {
@@ -128,9 +128,12 @@ func TestATakeoverCommandIsRefusedBeforeTheHook(t *testing.T) {
 		"an attempt":        func(r *TakeoverRequest) { r.Attempt = "i" },
 		"too many":          func(r *TakeoverRequest) { r.Supersede = slices.Repeat([]string{"x"}, maxTakeoverNames+1) },
 		"an end of a start": func(r *TakeoverRequest) { r.Operation, r.Attempt = OpTakeoverEnd, "i" },
-		"an etcd":           func(r *TakeoverRequest) { r.Etcd = "e" },
-		"a revision":        func(r *TakeoverRequest) { r.Revision = 1 },
-		"new guests":        func(r *TakeoverRequest) { r.NewGuests = true },
+		"a cold end": func(r *TakeoverRequest) {
+			*r = TakeoverRequest{Operation: OpTakeoverEnd, ExpectedNode: c.NodeID, Volume: "v", Attempt: "i", Cold: true}
+		},
+		"an etcd":    func(r *TakeoverRequest) { r.Etcd = "e" },
+		"a revision": func(r *TakeoverRequest) { r.Revision = 1 },
+		"new guests": func(r *TakeoverRequest) { r.NewGuests = true },
 		"floors of an attempt": func(r *TakeoverRequest) {
 			*r = TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", Attempt: "i"}
 		},

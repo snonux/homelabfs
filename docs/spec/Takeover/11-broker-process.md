@@ -111,7 +111,7 @@ Shown, with the broker's state machine and signatures over a host that only pret
 | # | What is missing | Due |
 | --- | --- | --- |
 | 2 | A view that A opened after the request was stored blocks every later takeover: the rule of the [recorded stop](../Fence-store.md#recorded-stop) for more or fewer views, and no first send of a request that lacks a view | before a view is in a join record |
-| 3 | A daemon of B or C that was started again in its guest, or a guest that ended unseen, blocks every later takeover: ends that the launch guard records, `host-boot-succession`, a command that stops and records a guest | before a real use |
+| 3 | A daemon of B or C that was started again in its guest, or a guest that ended unseen, blocks every later takeover: a [cold start](21-a-node-that-comes-back.md#the-cold-start) takes a recorded stop, or a [restart of the host](04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built); open: ends that the launch guard records without one, a command that stops and records a guest | before a real use |
 | 6 | A person settles a lost floor from one node and names the other one as gone; an order for a new key of the broker | before a real use |
 | 10 | At the node [cured](19-the-successor.md#the-keys-of-a-whole-takeover): a file for one attempt, launch and number. The broker's `Authorizer` has to check the same bytes | with the `Authorizer` |
 | K3 | `C3` asks for the recorded stop also behind an error of `Submit`. Until then a request that the broker refuses for good, as a person had the launch stopped meanwhile, needs a new command | before a real use |

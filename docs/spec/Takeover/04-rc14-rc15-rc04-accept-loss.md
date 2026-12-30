@@ -271,8 +271,53 @@ outside the allowlist gives no route. The launch then stays unexcluded and the
 closure stays `BLOCKED` with `exclusion-unproven`. Accept-loss cannot approve
 that away: a loss generation still needs positive exclusion of every former
 serving domain ([all-node reboot](10-v1-controller-and-validation.md#all-node-reboot-and-exceptional-recovery)).
-Recording the host boot ID in the guard is broker work for `lv3`. It adds no
-stop, power or reset action.
+
+#### The host boot route as built
+
+Task ad5, 2026-12-30: code and tests over a pretended host, off as all of the fence.
+`fencebroker/succession.go`, `launchguard/kernel*.go`, `codec/recorded.go`. *Decided
+under the owner's delegation, the safest default each time; the owner may override.*
+
+**The record.** Under its exclusion and before the start command, the launch guard appends an audit record of
+kind 11: the VM, the launch, the machine and its boot. Without it, or without knowing the boot, it starts nothing. It has no time: the guard asks nobody whether
+the clock is right, and a time to come would block `broker-end`. *Why the audit:* its history is what a
+node's [floor](../Fence-store.md#recorded-stop) names. A build before kind 11 refuses the store as
+[newer](../Fence-store.md#record-checks), so no older guard starts a guest unrecorded beside it. A store from before is
+read as ever and gives no such proof.
+
+**Machine and boot come from the running kernel,** at each start and at each answer. The boot is its random ID (FreeBSD `kern.boot_id`, Linux
+`boot_id`, from procfs only), never the time of the boot, which moves with the clock. The machine is SHA-256 over the UUID of
+the firmware (`smbios.system.uuid`) and that of the system (`kern.hostuuid`): some boards share the first, a disk takes the second along. A missing one is an error.
+
+**One launch, one boot.** The guard refuses a launch that shares an identity with a start in another boot, machine, guest or launch, also under
+a grant that still stands. After a restart of the host a fenced guest needs a new grant. *Why:* so a store that was
+put back once never makes a guest that runs look like one of an earlier boot.
+
+**The answer** is a [recorded stop](../Fence-store.md#recorded-stop) of form 1, under the same key and context. A question can say `HostBoot`: it travels as
+`HFSFSQ2` instead of `HFSFSQ1`, has one byte more in the node's log, and gets form 1, which has after `evidence`: `host:bytes[32] || ran:uuid || now:uuid || started:u64`.
+A recorded stop that proves the end still comes first, with zeros there. Else `proof` and `requested` are empty, and the guard is zero if the guest has no tombstone. That
+is below every tombstone for a floor. The broker signs only if
+
+- all of the recorded stop holds that is not about the stop: external copy, plan, agreeing records, no open operation, the floor, the views;
+- a start of exactly this launch is recorded, and no other start shares an identity with it;
+- the kernel names the machine of that record and **another** boot, and the boot that this broker was started for;
+- no incident of the VM was recorded after the start;
+- the inventory looked at the guest in the launch that the guard started last.
+
+**`C3` asks so only at a cold start** (`takeover-start --cold`), and takes a form 1 for no other question. Its other rules stay, that of
+the [stale join record](11-broker-process.md#c3-at-the-node) too.
+
+**It proves** that the launch is over and starts never again. It says nothing about the present launch, about the next one in the same boot, or about what a disk
+lost with the power. **It rests on this, and nothing checks it:**
+
+- the guard is the only way to start a guest ([limits](../Fence-store.md#limits)): root by hand can start one with old identities;
+- a restart of the kernel ends every guest. That holds for bhyve and KVM. A host that hands running guests to its next kernel, or to another host, must not be one;
+- store and copy were not put back twice, each time to another state, nor taken along to a cloned system on a board with the same firmware UUID. A single
+  time gives no false proof (above), and a floor notices it, or an inventory that names a launch the store does not know;
+- the guest hands its daemon the launch that the host gave for this very start.
+
+**Shown** on FreeBSD 15.1 in a VM: the reader says what `kenv` and `sysctl` say, the same machine and boot after the clock was set
+forward (`kern.boottime` moved), and another boot of the same machine after a power cut. **Not shown:** a guard and a broker on a host that is cut with real guests. At f3 there is [no store](../Fence-store.md#a-host-with-one-device), so no such proof.
 
 **Simulation broker.** RC16 and RC17 run against a sim-only broker in
 `simtest` that enrolls **every** sim node, including an outside-R origin W.

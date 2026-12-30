@@ -1,0 +1,183 @@
+package daemoncli
+
+// The daemon of the takeover in VMs (task ad5; takeover_vms_linux_test.go): the start, the options and the end of
+// replication-serve, and in it a client, as no NFS export goes with all_origin_takeover yet. It is a program of this test
+// binary, which is built for FreeBSD.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+)
+
+const (
+	vmDaemon = "HFS_TAKEOVER_VM_DAEMON"
+	vmClient = "HFS_TAKEOVER_VM_CLIENT" // the folder of the client, "" for a node without one
+
+	vmFiles = 8 // that a client writes, one after the other
+	vmPause = 100 * time.Millisecond
+)
+
+func vmFile(client string, n int) string { return client + itoa(n%vmFiles) }
+
+// vmWrite is write n of a client. All have one length, so none leaves a rest of another.
+func vmWrite(client string, n int) string {
+	return fmt.Sprintf("write %9d of the client at %s", n, client)
+}
+
+// TestTakeoverVMDaemon is replication-serve with its arguments behind "--", and with a client in it if vmClient is set.
+func TestTakeoverVMDaemon(t *testing.T) {
+	if os.Getenv(vmDaemon) == "" {
+		t.Skip("only a helper")
+	}
+	opts := defaultServeOptions
+	opts.unfinishedTakeover = true
+	f := flag.NewFlagSet("replication-serve", flag.ExitOnError)
+	config := f.String("config", "", "")
+	f.StringVar(&opts.formationDir, "ordered-formation-dir", "", "")
+	if err := f.Parse(flag.Args()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	c, err := withSockets(loadConfig(ctx, *config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(os.Stderr, nil)), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv(vmClient); dir != "" {
+		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir)}
+		go x.writes(ctx)
+		go x.answers(ctx)
+	}
+	if err := serve.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// vmLoad is a client. It says each write before it sends it (sent) and once it is confirmed (done), in lines of its own on the
+// standard output, which the test keeps. The file "hold" in dir stops it. It reads what stands in the file "read".
+type vmLoad struct {
+	serve     *replicationServe
+	dir, name string
+}
+
+func (x *vmLoad) call(ctx context.Context, c fsapi.Command) (fsapi.Result, error) {
+	c.Mount = uuidN(7)
+	request := fsapi.NewRequest(clientRoot)
+	if err := x.serve.node.Client().Dispatch(ctx, request, c); err != nil {
+		return fsapi.Result{}, err
+	}
+	r, err := request.Completion().Wait(ctx)
+	if err == nil && r.Code != fsapi.OK {
+		err = r.Code
+	}
+	return r, err
+}
+
+func (x *vmLoad) writes(ctx context.Context) {
+	objects := map[string]fsapi.ObjectID{}
+	refused := ""
+	for n := 0; ctx.Err() == nil; time.Sleep(vmPause) {
+		if _, err := os.Stat(x.dir + "/hold"); err == nil {
+			continue
+		}
+		name := vmFile(x.name, n)
+		object, ok := objects[name]
+		if !ok {
+			var err error
+			if object, err = x.make(ctx, name); err != nil {
+				refused = x.tells(refused, err)
+				continue
+			}
+			objects[name] = object
+		}
+		fmt.Println("sent", x.name, n)
+		_, err := x.call(ctx, fsapi.Command{Operation: fsapi.Write, Object: object, Data: []byte(vmWrite(x.name, n))})
+		if err == nil {
+			fmt.Println("done", x.name, n)
+			refused = ""
+		} else {
+			refused = x.tells(refused, err)
+		}
+		n++
+	}
+}
+
+// tells says each new reason once.
+func (x *vmLoad) tells(before string, err error) string {
+	if s := err.Error(); s != before {
+		fmt.Println("refused", x.name, s)
+	}
+	return err.Error()
+}
+
+// make creates a file, or finds the one that an uncertain try made.
+func (x *vmLoad) make(ctx context.Context, name string) (fsapi.ObjectID, error) {
+	root, err := x.serve.node.Client().Root()
+	if err != nil {
+		return fsapi.ObjectID{}, err
+	}
+	r, err := x.call(ctx, createCommand(root, name))
+	if errors.Is(err, fsapi.Exists) {
+		r, err = x.call(ctx, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
+	}
+	if err != nil {
+		return fsapi.ObjectID{}, err
+	}
+	return r.Attr.Object, nil
+}
+
+// answers reads the files whose names stand in "read", a JSON list, and writes what they hold as "tree".
+func (x *vmLoad) answers(ctx context.Context) {
+	for ; ctx.Err() == nil; time.Sleep(vmPause) {
+		raw, err := os.ReadFile(x.dir + "/read")
+		if err != nil {
+			continue
+		}
+		var names []string
+		tree := map[string]string{}
+		if err := json.Unmarshal(raw, &names); err != nil {
+			tree["error"] = err.Error()
+		}
+		for _, name := range names {
+			if tree[name], err = x.reads(ctx, name); err != nil {
+				tree[name] = "error: " + err.Error()
+			}
+		}
+		raw, err = json.Marshal(tree)
+		if err == nil {
+			err = errors.Join(os.Remove(x.dir+"/read"), os.WriteFile(x.dir+"/tree.part", raw, 0o600), os.Rename(x.dir+"/tree.part", x.dir+"/tree"))
+		}
+		if err != nil {
+			fmt.Println("no tree:", err)
+		}
+	}
+}
+
+func (x *vmLoad) reads(ctx context.Context, name string) (string, error) {
+	root, err := x.serve.node.Client().Root()
+	if err != nil {
+		return "", err
+	}
+	r, err := x.call(ctx, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
+	if err != nil {
+		return "", err
+	}
+	r, err = x.call(ctx, fsapi.Command{Operation: fsapi.Read, Object: r.Attr.Object, Size: 4096})
+	return string(r.Data), err
+}

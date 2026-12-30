@@ -65,7 +65,7 @@ const (
 	BlockNoGrant      = takeover.BlockNoGrant
 	BlockNoActivation = takeover.BlockNoActivation
 	BlockNotFirst     = takeover.BlockNotFirst
-	BlockSecond       = takeover.BlockSecond
+	BlockNoBase       = takeover.BlockNoBase
 	BlockGrant        = takeover.BlockGrant
 	BlockActivation   = takeover.BlockActivation
 	BlockTwoWrites    = takeover.BlockTwoWrites
@@ -132,6 +132,9 @@ func (f planFacts) nodeBlocks(l *planLines) {
 	}
 	if !f.retires {
 		l.add(BlockRetirement, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "this node runs without all_origin_retirement, and the view of a successor needs the permanent ledger that comes with it")
+	}
+	if f.noBase {
+		l.add(BlockNoBase, "bring the base of this authority from a node that has served it since the last takeover, put it beside the authority file, and start this node again", "manifest version %d and epoch %d say that a takeover made this authority, and this node does not have what it began with", f.authority.ManifestVersion, f.authority.Volumes[0].Epoch)
 	}
 	if f.snapshots {
 		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
@@ -214,11 +217,10 @@ func (f planFacts) other() (record.UUID, bool) {
 	return rest[0], true
 }
 
-// launchBlocks: a takeover needs both nodes that are not A, and B in the launch that has the RAM.
+// launchBlocks: a takeover needs both nodes that are not A, and B in the launch that has the RAM, or a cold start.
 func (f planFacts) launchBlocks(l *planLines) {
-	const over = "a person: a B that was restarted has lost its RAM, and the first version has no way for that"
 	if err := earlierLaunch(f.authority, f.self); err != nil && f.self.Node != f.authority.Sequencer.Node {
-		l.add(BlockOwnLaunch, over, "%v", err)
+		l.add(BlockOwnLaunch, takeover.NeedsCold, "%v", err)
 	}
 	other, ok := f.other()
 	if !ok {
@@ -230,7 +232,7 @@ func (f planFacts) launchBlocks(l *planLines) {
 	case !seen || !f.ready(other):
 		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s has no session with this one that is ready, and there is no pair without it", other)
 	case earlierLaunch(f.authority, launch) != nil:
-		l.add(BlockOtherLaunch, over, "node %s runs as launch %s, but the authority names launch %s as B", other, launch.Incarnation, f.authority.OwnerPartner.Incarnation)
+		l.add(BlockOtherLaunch, takeover.NeedsCold, "node %s runs as launch %s, but the authority names launch %s as B", other, launch.Incarnation, f.authority.OwnerPartner.Incarnation)
 	}
 }
 

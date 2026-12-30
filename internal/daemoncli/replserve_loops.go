@@ -150,7 +150,10 @@ func (s *replicationServe) dialLoop(ctx context.Context) {
 }
 
 func (s *replicationServe) step(ctx context.Context) {
-	installed, err := s.node.InstallAuthorityWithin(ctx)
+	installed, err := s.followsSuccessor(ctx)
+	if !installed && err == nil {
+		installed, err = s.node.InstallAuthorityWithin(ctx)
+	}
 	if ctx.Err() != nil {
 		return // a stop is no fault
 	}

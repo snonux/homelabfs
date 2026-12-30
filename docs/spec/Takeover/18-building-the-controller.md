@@ -49,7 +49,7 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 9. **`D5` looks again** and compares volumes, predecessors, pair, activation, grant and policy with `D1`, and the reservation with `D2`. A difference ends the attempt. A node that is stopped is no block then: this attempt stopped it.
 10. **After `D5` it stops.** `WAITING(close-not-built)` is all that it says, and no INTENT of `C1` is written.
 11. **After a restart** no attempt goes on: `NEEDS_OPERATOR(controller-restarted)`. What is left depends on the node.
-    - **It was B: there is no way on, at no node.** Only that launch had the RAM of the old authority. A command is `OWN_LAUNCH_OVER` at B and `OTHER_LAUNCH_OVER` at C, and the nodes that stopped stay stopped. The first version has nothing for it.
+    - **It was B: only a [cold start](21-a-node-that-comes-back.md#the-cold-start) goes on** (T15). Only that launch had the RAM of the old authority. A command is `OWN_LAUNCH_OVER` at B and `OTHER_LAUNCH_OVER` at C, and the nodes that stopped stay stopped.
     - **It was C:** a new command at C that names the old attempt comes to `D5`, if the journals of C can be read ([9c](#a-node-that-opened-no-journal)): an own one whose last write was cut off needs `journal-repair-tail` first. But the old launch of C may have rights under the old authority too, so `C4` needs an exclusion of its own for it. The *found* record of the old attempt (9a) has that launch, as the controller; if `D1` did not come so far, the header in the attempt log has it. `C4` has to read it there.
     - So a command is better given at C, and no refusal advises a restart.
 12. **A write that fails, or a caller that leaves, only interrupts.** The next call reads both logs again from the disk and goes on with the same attempt, the same reservation and the same requests. `D2` is never made a second time once its record was read.
@@ -155,7 +155,7 @@ What the [review of 9a and 9b](../../reviews/REVIEW-ad5-t3.md#what-the-rules-for
 
 **It found two faults of the status, both cured:** an end between the two records with which a command takes the volume over was `NO_ATTEMPT` without a stopped node, though both had stopped. And a C that was started again behind its answer was `NOT_INSTALLED`, *only a successor helps*, until etcd had answered the read of its floor.
 
-**A second takeover** is refused as `SECOND_TAKEOVER` in the plan and at each look of `D1`, until T14: the view of a successor begins with the empty volume, and an authority with a manifest version or an epoch above 1 stands on the files of another one. It needs more: a node that missed `I3` still has the authority before, so its facts differ and `D1` refuses. Somebody has to hand it the active one first, for which kind 49 has no field (T14, [part 17](17-moving-a-replica.md)).
+**A second takeover** begins with what the authority before began with, and not with the empty volume. Each node says `NO_BASE` in the plan and at each look of `D1` if it lacks that ([part 21](21-a-node-that-comes-back.md#the-base), T14). A node that missed `I3` still has the authority before, so its facts differ and `D1` refuses. Somebody has to hand it the active one and the base first, which are two files.
 
 ## T19, the close: C1, C2 and C4
 

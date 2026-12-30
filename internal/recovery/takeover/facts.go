@@ -31,6 +31,7 @@ const (
 	BlockReport       = "REPORT_TOO_LARGE"
 	BlockNamelessEnd  = "REFUSED(all_origin_nameless_end)"
 	BlockRetirement   = "MISSING(all_origin_retirement)"
+	BlockNoBase       = "NO_BASE"
 
 	// Of the facts alone.
 	BlockAnswerUnread = "ANSWER_UNREADABLE"
@@ -47,7 +48,7 @@ const (
 var ofANode = map[string]bool{
 	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
-	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true,
+	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true, BlockNoBase: true,
 	BlockAnswerUnread: true, BlockKeptUnread: true, BlockCannotServe: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
 }
 

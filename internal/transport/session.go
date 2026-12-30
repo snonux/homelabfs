@@ -196,7 +196,7 @@ func (e *Endpoint) checkHello(c *Conn, local, remote Frame) error {
 		return nil // no pin, no authority and no session of this peer is looked at
 	}
 	// Claimed host identity is checked independently of the cluster greeting.
-	if expected := e.incarnations[remote.Source]; expected.Valid() && expected != remote.SourceIncarnation {
+	if !e.expectsLocked(remote.Source, remote.SourceIncarnation) {
 		return refused(fmt.Errorf("unexpected peer incarnation"))
 	}
 	c.peer, c.peerInc, c.connection, c.class = remote.Source, remote.SourceIncarnation, remote.Connection, remote.Class
@@ -227,7 +227,7 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 		e.installTakeoverLocked(c)
 		return nil
 	}
-	if expected := e.incarnations[remote.Source]; expected.Valid() && expected != remote.SourceIncarnation {
+	if !e.expectsLocked(remote.Source, remote.SourceIncarnation) {
 		return refused(fmt.Errorf("peer incarnation expectation changed"))
 	}
 	e.incarnations[remote.Source] = remote.SourceIncarnation

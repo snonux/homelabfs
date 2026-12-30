@@ -19,7 +19,7 @@ import (
 // The answer holds only while the broker cannot write. A process other than
 // the broker must first take the exclusion, then get s from filestore.Read and
 // ask, then launch, and release the exclusion only when the new bhyve is
-// visible.
+// visible. Whoever starts a guest asks RecordStart, which asks this.
 func PermitLaunch(s Reader, vm record.UUID, l codec.NodeLaunch) error {
 	raw, err := s.Get(AllowlistPath)
 	if err != nil {

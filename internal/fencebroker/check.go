@@ -82,8 +82,8 @@ func (v vmRecords) checkDamaged(vm record.UUID, damaged []string) error {
 func (v vmRecords) checkAudited(vm record.UUID) error {
 	grants := uint64(0)
 	for _, a := range v.audits {
-		if a.VM != vm || a.Event == EventRefused || a.Event == EventIncident {
-			continue // neither presumes a stored operation
+		if a.VM != vm || a.Event == EventRefused || a.Event == EventIncident || a.Event == EventStarted {
+			continue // none presumes a stored operation
 		}
 		i := slices.IndexFunc(v.ops, func(op stored) bool { return op.digest == a.Request })
 		unguarded := a.Event == EventAccepted || a.Event == EventUnknown && i >= 0 && v.ops[i].state.GuardRevision == 0
