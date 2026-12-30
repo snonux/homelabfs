@@ -129,7 +129,7 @@ func TestStepControlRoundTrip(t *testing.T) {
 		}
 	}
 	there, _ := stepHeader()
-	for kind := uint16(56); kind <= 57; kind++ { // 52 to 55: normal_takeover_facts_test.go, normal_takeover_report_test.go
+	for kind := uint16(58); kind <= 59; kind++ { // 52 to 57: the tests of the facts, the reports and the fence
 		if _, err := DecodeControl(orderEnvelope(byte(kind), there, make([]byte, 64))); err == nil || !strings.Contains(err.Error(), "kind") {
 			t.Fatalf("reserved kind %d: %v", kind, err)
 		}

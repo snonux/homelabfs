@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -52,6 +53,9 @@ func TestNoNewLaunchOfAJoinsBehindThePromise(t *testing.T) {
 	w.promises(c, 2)
 	runs := func() int {
 		got, err := c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth)
+		for end := time.Now().Add(20 * time.Second); err != nil && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			got, err = c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth) // the other node can just open a session of its own
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

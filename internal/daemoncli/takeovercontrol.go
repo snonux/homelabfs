@@ -50,6 +50,7 @@ type takeoverControl struct {
 	cluster  record.UUID
 	asks     atomic.Pointer[participant.AskStore] // set once, by who has the turn of the runner
 	reports  *takeover.ReportSessions             // nil without the fence and before the first command
+	last     record.UUID                          // the attempt of the last start, only for who has the turn
 	told     string                               // what the log had last, only for the one Run
 }
 
@@ -224,7 +225,10 @@ func (t *takeoverControl) stop() error {
 	err := t.runner.Stop(t.patience)
 	if err != nil && !errors.Is(err, takeover.ErrHangs) {
 		t.log.Warn("takeover: the client of etcd was not closed", "error", cutError(err))
-		return nil
+		err = nil
+	}
+	if err == nil {
+		t.asksNoMore() // a daemon that starts again goes on with no attempt
 	}
 	return err
 }
@@ -341,6 +345,10 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 	}
 	id, err := turn.Start(ctx, cmd)
 	if err == nil {
+		if id != t.last { // it took the place of an attempt that ended without a word
+			t.asksNoMore()
+		}
+		t.last = id
 		reply.Attempt, reply.Note = id.String(), "the attempt has begun and goes on at this node without this command; controller, also in replication-lag, says where it is"
 	}
 	return reply, err

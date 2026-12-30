@@ -251,6 +251,8 @@ A real host, guest or broker; a real power cut; FreeBSD but for `go vet`, and th
 | J1 | A stop that was asked for by an attempt that was replaced still lies there, and who carries it stops the guest of A | medium | before the merge, as its test is red; else before the keys are used |
 | J2 | The look of H1 refuses for good a takeover that `C3` could finish, if only the broker knows of the stop | low now, **high** with a command that stops and records a guest | text now, cure before that command |
 
+**After the look:** J1 is cured as proposed (a start that gives another attempt, and the end of the daemon, clear the directory; its test is green). The sentence for J2 is in part 19.
+
 ## J1: the stop of the attempt before
 
 `TestReviewT12dAStopOfAnAttemptThatWasReplaced`, **red**: the guest of A was stopped once, for an attempt that was over, while the next one waited for an approval of its own. Part 11 says that the end of an attempt removes all that lies there. `tell` and `takeover-end` do that. But `takeover-start --supersede` in the same daemon ends the old attempt in `closeOld`, which tells nobody. The next attempt clears the directory only with its first question, and that waits for a person first. So the request can lie for hours.
