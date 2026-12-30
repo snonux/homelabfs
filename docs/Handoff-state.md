@@ -20,12 +20,16 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-**Race run of `internal/normalnode` and `internal/daemoncli` only**, 29 December, all on the one
-commit `a017c5062` (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 2,939 tests 2,897 passed, 39
-were skipped and 3 failed. The 3 only lacked new takeover code in their lists of code places;
-PR 52 adds it. Under more load `TestReviewRoomOfAFullView` failed too; the change with this note
-repairs it. No fault of the product was found. An earlier run on `e368c3610` led to PRs 27, 28,
-42, 44 and 47. The other packages: "Suite runs since the handoff" below.
+**Race run of `internal/normalnode` and `internal/daemoncli` only**, 30 December, all on the one
+commit `c3bde9261` (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,298 tests 3,240 passed, 46
+were skipped and 12 failed. Ten failed for short time limits on a busy machine or for races in the
+tests, one (`TestReviewLargeReturnManyLinks`) also for a limit that is not exact to the byte.
+Open: `TestReview2AGivesUpWithoutSayingBack` fails always, since A waits on for a node C that came
+and went; whether the test or A is wrong is not decided (`9d5`). Repaired: two takeover tests by
+PR 72, `TestADamagedCopyIsKeptAndLostUntilItsFramesAreBack` and `TestLabLargeThreeDaemons` by the
+change with this note. With their tasks: `TestReviewT9c2AWordAboutANodeThatLeftIsNoWait` (`ad5`)
+and the seven tests of node C's return (`9d5`). The run before, on `a017c5062`, had 3 red of
+2,939, repaired by PR 52. The other packages: "Suite runs since the handoff" below.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.
 A is the sequencer. Route both endpoints' writes to C before admission, since
