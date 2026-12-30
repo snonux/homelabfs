@@ -202,6 +202,26 @@ func TestTheTwoNodesTogetherHaveTooMuch(t *testing.T) {
 			t.Fatalf("B %v, C %v: %+v", x.atB, x.atC, l)
 		}
 	}
+	// Once both have answered a step of this attempt, or of the one whose place it takes, the margin is over.
+	mine, before, full := id(70), id(71), uint64(record.MaxReportWork+record.ReportWorkMargin)
+	for _, x := range []struct {
+		atB, atC []record.UUID
+		work     uint64
+		fits     bool
+	}{
+		{[]record.UUID{mine}, []record.UUID{mine}, full, true},
+		{[]record.UUID{mine}, []record.UUID{mine}, full + 1, false},
+		{[]record.UUID{before}, []record.UUID{mine, before}, full, true},
+		{[]record.UUID{mine}, []record.UUID{before}, full, false},
+		{[]record.UUID{id(72)}, []record.UUID{id(72)}, full, false}, // it can be of an authority before this one
+		{nil, nil, full, false},
+	} {
+		var l lines
+		l.together([]record.UUID{mine, before}, Facts{Answered: x.atB, Work: at(x.work, 0, 0)}, Facts{Answered: x.atC})
+		if len(l) == 0 != x.fits {
+			t.Fatalf("B answered %v, C %v, %d bytes: %+v", x.atB, x.atC, x.work, l)
+		}
+	}
 	f := Facts{By: launch(nodeC, lifeC), Registry: 1, Work: at(1, 2, 3)}
 	got, err := factsOf(f.Message(id(1)))
 	if err != nil || !slices.Equal(got.Work, f.Work) {

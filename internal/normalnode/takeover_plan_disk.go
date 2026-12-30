@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -58,6 +59,7 @@ type planStream struct {
 type planDisk struct {
 	self          record.UUID // the node of this disk
 	hangs         error       // nothing was read, as the disk does not return
+	stopped       bool        // a step stopped this node before the look: no write here comes behind it
 	busy          bool        // or as another look still runs: this one did not begin
 	room          error       // why there is no room for a successor; only a look for facts asks
 	unknown       error
@@ -99,8 +101,26 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 	return d
 }
 
+// stoppedUnder is whether a step that this node answered stopped its rights under authority. They stay so, whatever becomes of
+// the attempt.
+func (n *Node) stoppedUnder(authority record.Hash) bool {
+	return n.takeover != nil && n.takeover.answers != nil && slices.ContainsFunc(n.takeover.answers.Traces(), func(t participant.Trace) bool {
+		return t.Unread == nil && slices.Contains(t.Predecessors, authority)
+	})
+}
+
+// limits are how many slots and how much work a takeover takes of this disk. The margins are for what is written up to C1, and
+// a node that is stopped writes nothing: else a volume that used them since D1 would be refused at D5, though all of it fits.
+func (d planDisk) limits() (slots uint64, work int64) {
+	if d.stopped {
+		return planSlots, record.MaxReportWork + record.ReportWorkMargin
+	}
+	return planSlots - planSlotsLeft, record.MaxReportWork
+}
+
 func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
 	d, c := n.planMemory(hash), n.catchUp.Load()
+	d.stopped = n.stoppedUnder(hash)
 	if c == nil {
 		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
 		d.unknown = errors.New("this node keeps no journals and copies that a plan can read")
@@ -264,13 +284,14 @@ func (d planDisk) reports() error {
 			own++
 		}
 	}
+	_, most := d.limits()
 	switch size := int64(d.begun)*recordRoom + int64(len(d.wrote))*int64(own)*frontierRoom; {
 	case d.starts != nil:
 		return d.starts
 	case d.begun > record.MaxReportStarts:
 		return fmt.Errorf("this node was started %d times under its control directory, and a report has room for %d", d.begun, record.MaxReportStarts)
-	case d.work > record.MaxReportWork:
-		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", record.MaxReportWork>>20)
+	case d.work > most:
+		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", most>>20)
 	case own > maxReportJournals:
 		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
 	case size > maxReport:

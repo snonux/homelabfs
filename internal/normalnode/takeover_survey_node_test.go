@@ -185,7 +185,7 @@ func TestTheSizesOfTheJournals(t *testing.T) {
 	for _, w := range h.Work {
 		sum += w.Bytes
 	}
-	if d := r.look(t.Context()); len(h.Work) != 2 || sum != uint64(d.work) || h.Most != record.MaxReportWork+reportMargin || !slices.Equal(d.works(), h.Work) {
+	if d := r.look(t.Context()); len(h.Work) != 2 || sum != uint64(d.work) || h.Most != record.MaxReportWork+record.ReportWorkMargin || !slices.Equal(d.works(), h.Work) {
 		t.Fatalf("%+v, %d of %d, most %d", h.Work, sum, d.work, h.Most)
 	}
 }

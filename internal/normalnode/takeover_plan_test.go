@@ -251,6 +251,15 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 	if b := f.blocks(); len(b) != 0 {
 		t.Fatalf("3584 slots: %+v", b)
 	}
+	f.disk.stopped, f.disk.slot, f.disk.work = true, 4+4096, record.MaxReportWork+record.ReportWorkMargin
+	if b := f.blocks(); len(b) != 0 {
+		t.Fatalf("a stopped node needs no margin: %+v", b)
+	}
+	f.disk.slot++
+	f.disk.work++
+	if b := planNames(f.blocks()); !slices.Equal(b, []string{BlockSlots, BlockReport}) {
+		t.Fatalf("but the limits: %v", b)
+	}
 }
 
 // A held node has no session with anybody, so it cannot tell whether the other node runs. It says that, and never that a

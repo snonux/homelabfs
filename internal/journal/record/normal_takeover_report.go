@@ -20,6 +20,9 @@ const (
 	// name takes more there than its bytes. So a node with 2 GiB makes one, whatever the size of the frames.
 	MaxReportWork   = 256 << 20
 	ReportFrameRoom = 1 << 10
+	// ReportWorkMargin is what a report takes above that. The old authority serves up to C1, so there can be more work by then than
+	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step nobody needs it any more.
+	ReportWorkMargin = 32 << 20
 )
 
 // What a ReportAsk wants. ReportKeep, ReportStore and ReportSurvey bring bytes to the node, the others get some.

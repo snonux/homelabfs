@@ -106,7 +106,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		c.tells(hash, there.Launches)
 	}
 	l.launches(&s, here, there)
-	l.together(here, there)
+	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		l.node(cmd, f)
@@ -182,11 +182,16 @@ func (l *lines) launches(s *seen, here, there Facts) {
 }
 
 // together: S2 brings each node what the other has, and then each has to report all of it. Of one node alone its own blocks
-// say it.
-func (l *lines) together(here, there Facts) {
-	if n := together(here.Work, there.Work); n > record.MaxReportWork {
+// say it. The margin is for what is written up to C1: nothing, once both have answered a step of one of attempts, which are those
+// against this authority.
+func (l *lines) together(attempts []record.UUID, here, there Facts) {
+	most := uint64(record.MaxReportWork)
+	if slices.ContainsFunc(attempts, func(id record.UUID) bool { return slices.Contains(here.Answered, id) && slices.Contains(there.Answered, id) }) {
+		most += record.ReportWorkMargin
+	}
+	if n := together(here.Work, there.Work); n > most {
 		l.add(BlockReport, "none: one takeover takes no more, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files",
-			"the two nodes together have %d MiB of frames, each with 1 KiB more, and a report behind C1 reads %d: then the volume would stay closed", n>>20, record.MaxReportWork>>20)
+			"the two nodes together have %d MiB of frames, each with 1 KiB more, and a report behind C1 reads %d: then the volume would stay closed", n>>20, most>>20)
 	}
 }
 

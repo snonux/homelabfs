@@ -37,12 +37,8 @@ type reportDisk struct {
 	names int64 // and of the names of what earlier attempts left
 }
 
-// reportMargin is what a report takes over the bound of the plan. The old authority serves up to C1, so there can be more work
-// by then than the plan counted.
-const reportMargin = 32 << 20
-
 // mostWork is how much work this node reads for a report, counted by record.WorkOf.
-func (r *nodeReport) mostWork() int64 { return cmp.Or(r.most, record.MaxReportWork+reportMargin) }
+func (r *nodeReport) mostWork() int64 { return cmp.Or(r.most, record.MaxReportWork+record.ReportWorkMargin) }
 
 // errReportRoom: the reports on this disk are more than this node takes into its memory. That is not its work, and no
 // other limit counts them. Three reports that each passed maxReport always have room: only they count, each as its reporter
