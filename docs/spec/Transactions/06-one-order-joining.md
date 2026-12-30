@@ -190,17 +190,24 @@ owner's delegation, and the owner may override.
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
      nothing ends B's pin of its copy of A's stream but a takeover, and every B with runs reaches
      `PIN_FULL` (part 9, item 4, P4). Task 4m5 requires `RoleConfig.runs` and a matching capacity
-     policy for the installed authority. No daemon supplies them.
+     policy for the installed authority. No daemon supplies them. The resync that an operator
+     asks for (`all_origin_replica_resync`) does not meet this: it excludes runs, and A writes no
+     checkpoint of a chain with phase slots yet (`errCutRuns`).
      Two more from the review of that pin, before the key:
      *N1, cured (4m5):* a launch of B's node that finds its copy of A's stream empty at its first
      look notes nothing of that empty copy. Once the copy has frames, it pins the whole copy, under
      the old authority and under the successor
      (`TestALaunchThatFoundAsStreamEmptyStillPinsWhatItCopiesLater`).
-     *W1:* `PartnerWait` speaks only from looks at the holder, so it is silent on an A without the
-     client path however long a writer hangs; at a stopped A no look goes through, so it goes on
-     saying that a B with room ends the wait, beside `RestartWait`, which says that only a restart
-     does; and it compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`.
-     Nothing in a daemon shows it. Due when the status goes to the admin socket.
+     *W1, cured:* the status is at the admin socket: `replication-lag` has `transactions` on a node
+     with runs, with `partner_wait` (A's `PartnerWait`), `partner_pin` (B's pin, with `PIN_FULL`)
+     and `restart` (`RestartWait`); without runs the reply is as before. `PartnerWait` had three
+     faults: it was silent on an A without the client path (such a node now looks at the slot by
+     the clock, for the status, `startOwnSlotWatch`, and sweeps an A whose right is gone; only tests have such an A with runs,
+     as an install with runs needs the room of the client path); at a stopped A, or behind an origin
+     gated for good, it still named B (now only `RestartWait` speaks there); and it compared with
+     a constant (now with `ClientOptions.HolderWait`, where that is set). A cannot tell whether its wait ends by itself: not if B is another launch by
+     now, nor if A's origin does not come back to it, and the text says so. Not there yet:
+     `WAITING(order-word)` of item 3.
      From the review of 4d-5, before the key sets `MaterializeConfig.OneOrder`:
      *C1, cured (4d-6, first step):* if two eligible launches build the one order, they are the
      pair, the first of them A. If only one does, it is B and A is the first of the others; under

@@ -262,6 +262,12 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			// K1: it asks only whether the right is gone, and then stops A's own origin, which takes
 			// rights away and gives none. It steps nothing of the stream.
 			"run_own.go roleState.stopOwnOrigin: serial.stopped",
+			// W1: it asks whether the right is gone, and then names no partner; RestartWait speaks.
+			"run_own.go Replication.partnerWait: serial.stopped",
+			// W1: noteHolder by the clock for the status, on a node without the client path. It reads,
+			// and at a stopped A it starts the sweep that a stop starts.
+			"slot_holder.go Replication.lookAtOwnSlot: serial.quiet",
+			"slot_holder.go Replication.lookAtOwnSlot: serial.stopped",
 			"serving_gate.go Replication.gateRight: serial.enter",
 			"serving_gate.go roleState.takeGate: serial.gate",
 			"slot_holder.go Replication.SlotWait: machine.Unfinished",

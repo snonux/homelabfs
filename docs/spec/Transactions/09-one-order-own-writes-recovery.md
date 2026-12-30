@@ -121,8 +121,9 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      look old, and it is no `RestartWait`: a B with room ends it
      (`TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`). The look itself (`checkHolder`) notes
      the open slot's age by default, with runs or without: one small value in RAM per look, which
-     only `PartnerWait` reads, and that answers only with runs. Its limits are W1 of part 6, item 8. The operator raises the bound of that
-     B and starts it again, or makes a takeover. Still open: that A asks for B's room before the
+     only `PartnerWait` reads, and that answers only with runs. W1 of part 6, item 8, says where it is shown. The operator makes a
+     takeover. To raise the bound B must be started again, and another launch of B has no roles under
+     this authority (part 8, item 5), so that needs a new authority too. Still open: that A asks for B's room before the
      grant (part 8, item 4), so that the slot does not open at all.
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B
      that is lost for its roles (part 8, item 4), and its disk is then a journal copy of A like that of any
@@ -240,8 +241,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      Defaults taken:
      - `Limits.PartnerPin` is `runsConfig.partnerPin` while only tests set runs, so that no key and
        no daemon reaches it; it moves to the node's `Limits` with the key that sets runs.
-     - The status is `Replication.PartnerPin` and the catch-up's report. The admin socket does not
-       show it; that comes with the same key.
+     - The status is `Replication.PartnerPin`, the catch-up's report and, at the admin socket,
+       `transactions.partner_pin` of `replication-lag` (W1 of part 6, item 8).
      - The bound holds the pin under the installed authority. A copy of an earlier authority takes
        no new frame, so its pin does not grow.
      - A recovery over a journal or a copy that was trimmed is refused today, `UNSUPPORTED`

@@ -116,6 +116,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `Replication.Quiesce`, `closure.quiesced`: it stops [new grants alone](17-moving-a-replica.md#what-i6-stops), denies what waits, and reads the frontier and the open slot | `I6` of a move; nobody calls it yet | yes. After a stop of the right there is no answer |
 | `closure.cancel`: the grant again, and the next step | CANCEL | yes; *withdrawn* or *unknown* after a stop, none |
 | `closure.checkHolder` dispatches or denies waiting requests, including `AnswerRoomWait` before a grant | the sweep | yes, including the timeout. After a stop only `denyLeft` answers, without the right |
+| `Replication.lookAtOwnSlot` reads who holds the slot, for the status `PartnerWait` of a node with runs and without the client path | the clock | no: it reads under the stream lock (`SerialStream.quiet`), answers and sends nothing. At an A whose right is gone it starts the sweep of a stop instead; `PartnerWait` is silent there and `RestartWait` speaks |
 | `snapshotGate.drainStep` | a snapshot, a checkpoint that closes the gate | yes |
 | `SnapshotGate.cut`, `checkpointer.awaitCut` | a snapshot, a checkpoint | yes: they show a cut |
 | `SnapshotLink.Place`, `SnapshotLink.send` | a snapshot | yes |
