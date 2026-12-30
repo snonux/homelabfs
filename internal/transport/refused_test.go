@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/secevent"
 )
 
@@ -159,4 +160,36 @@ func TestOrdinaryEndsAreNoEvents(t *testing.T) {
 	waitNoSession(t, b, uid(2))
 	_ = b.Close()
 	waitEvents(t, ev, 0)
+}
+
+// ForgetIncarnation lets another launch greet after a connection has ended, and only then,
+// and only if that connection's own launch is the expected one.
+func TestForgetIncarnation(t *testing.T) {
+	a, b, c, d := pair(t)
+	expected := func() (fsapi.UUID, bool) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		inc, ok := b.incarnations[d.peer]
+		return inc, ok
+	}
+	b.ForgetIncarnation(d)
+	if inc, ok := expected(); !ok || inc != a.cfg.Identity.Incarnation {
+		t.Fatalf("a living connection lost its launch: %v %v", inc, ok)
+	}
+	_ = c.Close()
+	_ = d.Close()
+	b.mu.Lock()
+	b.incarnations[d.peer] = uid(77)
+	b.mu.Unlock()
+	b.ForgetIncarnation(d)
+	if inc, _ := expected(); inc != uid(77) {
+		t.Fatalf("an old connection changed a newer expectation to %v", inc)
+	}
+	b.mu.Lock()
+	b.incarnations[d.peer] = d.peerInc
+	b.mu.Unlock()
+	b.ForgetIncarnation(d)
+	if inc, ok := expected(); ok {
+		t.Fatalf("still %v", inc)
+	}
 }

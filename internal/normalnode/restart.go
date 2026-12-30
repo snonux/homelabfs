@@ -80,7 +80,7 @@ type RestartConfig struct {
 	// lifetime. No record grants serving rights.
 	RecordExclusion bool
 	// InstallReplica opts into one clean first restart under the promise
-	// floor. Check the consumed plan before activation and after its reply.
+	// floor, or with ClientOptions.LabRestart into any restart after completed ones. Check the consumed plan before activation and after its reply.
 	InstallReplica func(ctx context.Context, next record.Launch, verifyPlan func() error) error
 	// SyncReports confirms the immutable origin prefixes before the
 	// ordered driver hands any reports to the sequencer.
@@ -199,7 +199,7 @@ func (n *Node) recordRestart(ctx context.Context, c RestartConfig, a record.Norm
 		cfg.SyncReports = c.syncReports
 		cfg.SaveInstallPlan = intent.saveInstallPlan
 		if c.InstallReplica != nil {
-			if n.promises == nil || len(n.priorLaunches()) != 1 {
+			if c := n.Client(); n.promises == nil || !mayReturn(len(n.PriorLaunches()), c != nil && c.restarts) {
 				return ErrNotReady
 			}
 			plan := &replicaPlan{restartIntent: intent, activate: c.InstallReplica}
@@ -207,7 +207,7 @@ func (n *Node) recordRestart(ctx context.Context, c RestartConfig, a record.Norm
 			cfg.Store, cfg.SaveInstallPlan = plan, plan.save
 		}
 	}
-	cfg.PriorOrder = n.priorLaunches()
+	cfg.PriorOrder = n.PriorLaunches()
 	if c.Disk != nil {
 		cfg.Disk = orderedLocalDisk{Disk: c.Disk, order: cfg.PriorOrder}
 	}

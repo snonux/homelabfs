@@ -1,8 +1,8 @@
 # All-origin bounded model verification (`dz3`)
 
 > **What:** The recorded runs of the all-origin TLA+ model (dz3), its RC06
-> rerun and the X restart with an unstaged grant. **When:** When citing or
-> rerunning the all-origin model checks. **Sections:** X restart with an unstaged
+> rerun and the X restarts with an unstaged grant. **When:** When citing or
+> rerunning the all-origin model checks. **Sections:** X restart twice (2026-12-30), X restart with an unstaged
 > grant (2026-12-29) and RC06 rerun (kz4, 2026-12-12), both unpinned TLC,
 > development evidence; dz3 record (31 October 2026). This summary is not
 > normative; the text below decides.
@@ -12,6 +12,26 @@ This file records the finite scopes in
 its atomic complete-fragment/cache/dependency assumptions and explicitly seeded
 recovery component graphs. It does not prove full ordinary-to-recovery
 composition, runtime refinement, arbitrary bounds or distributed readiness.
+
+## X restart twice (2026-12-30): unpinned TLC, development evidence
+
+[Scope and limits](models/06-transport-and-all-origin.md#x-restart-twice-2026-12-30).
+**Verdict: the route with a second return after a completed one is safe in this finite module.**
+Same jar and settings as the section below. Module SHA-256:
+`c80e84433aa1342793d5dd4bcbd80bf037c40fb7eb3aa3ec5c87c3f3fdcf0ca4`.
+
+| Profile | Result | Generated | Distinct | Queued | Depth | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| AllOriginTwice | complete, no violation | 103,138,395 | 13,246,224 | 0 | 58 | 2,680.114 |
+| AllOriginTwiceSetBack | complete, no violation | 5,708,145 | 890,504 | 0 | 43 | 182.462 |
+| AllOriginWitnessTwice | `WitnessAbsent` broken, as expected | 32,025,765 | 4,740,399 | 767,846 | 39 | 1,464.34 |
+| AllOriginWitnessTwiceLate | `WitnessAbsent` broken, as expected | 32,018,986 | 4,739,658 | 767,900 | 39 | 847.993 |
+
+**Regression.** `AllOriginUnstagedSetBack`, the six `NegativeUnstaged*` and the four
+`WitnessUnstaged*` profiles gave exactly the counts of the section below. They and `AllOriginWitnessTwice` ran on
+this module with one more mutation, switched off, which was then removed
+(SHA-256 `c62fad3e6e5a813b7b214a474e624470a2c4a0a1c86cea5da1c930c9467233fb`).
+`AllOriginUnstaged` and the profiles without the route were not run again.
 
 ## X restart with an unstaged grant (2026-12-29): unpinned TLC, development evidence
 

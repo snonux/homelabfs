@@ -35,7 +35,12 @@ func (r *Replication) excluding(node record.UUID) bool { return r.exclusion(node
 // RestartSessions is for a dedicated endpoint only. Its connections are
 // never handed to a carrier. The installed authority is immutable in this
 // replica-only deployment, with no transitions, clients, mesh or trimming.
-type RestartSessions struct{ Node *Node }
+type RestartSessions struct {
+	Node *Node
+	// Latched is called at A for each connection of a launch that it may take, and from
+	// then on takes no other one. nil for none.
+	Latched func()
+}
 
 func (s RestartSessions) Advertise() ([]byte, error) {
 	return transport.EncodeNormalCapability(transport.NormalCapability{
@@ -56,39 +61,48 @@ func (r *Replication) restartScopeLocked() bool {
 // may attest to a discontinuity. Other peers see the new launch but have
 // no grant or receipt role for this origin.
 func (s RestartSessions) Negotiate(peer cluster.Identity, session record.UUID, descriptor []byte) error {
+	latched, err := s.negotiate(peer, session, descriptor)
+	if latched && s.Latched != nil {
+		s.Latched()
+	}
+	return err
+}
+
+func (s RestartSessions) negotiate(peer cluster.Identity, session record.UUID, descriptor []byte) (latched bool, _ error) {
 	want, err := s.Advertise()
 	if err != nil || !bytes.Equal(want, descriptor) || !session.Valid() || !peer.Incarnation.Valid() {
-		return ErrNotReady
+		return false, ErrNotReady
 	}
 	r := s.Node.repl
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := r.authority
 	if !r.restartScopeLocked() || peer.Cluster != a.Cluster || !slices.Contains(a.Admitted, peer.Node) || peer.Node == r.local.Node {
-		return ErrNotReady
+		return false, ErrNotReady
 	}
 	launch := record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}
 	if recovery.ScopeOf(*a, r.local.Node).Path == recovery.Restart {
 		if launch == a.Sequencer || launch == a.OwnerPartner {
-			return nil
+			return false, nil
 		}
-		return ErrNotReady
+		return false, ErrNotReady
 	}
 	if recovery.ScopeOf(*a, peer.Node).Path != recovery.Restart {
-		return ErrNotReady
+		return false, ErrNotReady
 	}
 	if r.local == a.OwnerPartner {
-		return nil
+		return false, nil
 	}
 	if r.local != a.Sequencer {
-		return ErrNotReady
+		return false, ErrNotReady
 	}
 	if c := s.Node.Carrier(); c != nil {
 		if in := c.dispatching.Load(); in != nil && in.launch.Node == peer.Node {
-			return ErrNotReady
+			return false, ErrNotReady
 		}
 	}
-	return r.excludeLocked(launch)
+	err = r.excludeLocked(launch)
+	return err == nil, err
 }
 
 // A has pinned exactly one prior launch under this authority. Require its
@@ -96,7 +110,7 @@ func (s RestartSessions) Negotiate(peer cluster.Identity, session record.UUID, d
 // A failed final hello, unanswered status or lost connection leaves it set.
 func (r *Replication) excludeLocked(peer record.Launch) error {
 	old, ok := r.auth.Expected(peer.Node)
-	if !ok || old == peer || r.auth.Permitted(old) == 0 {
+	if !ok || old == peer || r.auth.Permitted(old) == 0 || slices.Contains(r.left, peer) {
 		return ErrNotReady
 	}
 	for _, active := range r.sessions {

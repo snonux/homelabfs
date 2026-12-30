@@ -127,7 +127,6 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serial_seal.go closure.writeFirstSeal: serial.Ledger",
 		},
 		"the restarted origin of a lab mount: end its open write inside Sequence, before it is admitted": {
-			"restart_finish.go RestartSeal.finish: machine.Quiescent",
 			"restart_finish.go RestartSeal.finish: serial.Sequence",
 			"restart_finish.go closure.endResult: machine.Protect",
 			"restart_finish.go closure.endResult: recipient.Result",
@@ -141,6 +140,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"restart_finish.go closure.finishLeft: recipient.Adopt",
 			"restart_finish.go closure.step: Ledger().Install",
 			"restart_finish.go closure.step: serial.Ledger",
+			"serial_returns.go closure.completed: machine.Quiescent",
 		},
 		"a number, not the stream": {
 			"answers.go answer.acceptance: a.serial",
