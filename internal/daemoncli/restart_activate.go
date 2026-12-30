@@ -437,6 +437,8 @@ func (d *installReplica) activate(ctx context.Context, next record.Launch, verif
 		if err := d.endWrite(ctx, w, ack[len(d.seal):]); err != nil {
 			return err
 		}
+		d.exchange.service.log.Info("the write that was open when this node stopped has ended",
+			"slot", w.Grant.Slot.Serial, "effect", w.Choice != nil, "saved", d.unstaged == nil)
 	}
 	return check()
 }

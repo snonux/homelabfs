@@ -23,7 +23,7 @@ one client address, a node that ran before does not start again. The log says
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none
 ```
 
-`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabRestartThreeVMs`, and
+`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
 `TestSnapshotThreeVMs` with snapshots).
 
 ## How a call travels
@@ -82,17 +82,21 @@ C serves again, on the same connection:
 
 | C's disk has of the change | Then |
 | --- | --- |
-| its content only | It never happened. C's new launch writes that down behind its report, a DECLINE |
+| nothing | It never happened. A sends its grant with the seal. C's new launch writes that down behind its report, and a DECLINE ([stage-then-DECLINE](../spec/Takeover/02-r17-streams-reconciliation.md#stage-then-decline)) |
+| its content only | It never happened. C's new launch writes a DECLINE behind its report |
 | also C's decision for it | It happened. A selects it, if it had not, and C's new launch writes the result |
 | also the result | It happened. A publishes it, if it had not |
 
 A gets the last frames of C's journal with the report, as it may lack them, and takes them
 only if they are the ones that the report names. C's new launch never decides for a change.
+A last frame that is on the disk only in part, or an empty file, as after a power cut, counts
+as never written: C sets it aside once A's seal names it, unless A knows that it was durable.
 A sync that was open is dropped, since nobody was told that it ended. The client sends its
 call again, as after the restart of any NFS server. If one of these steps fails, C stays out.
 
 On the wire status tag 3 replaces the ordered restart's tag 1 and also carries these last
-frames. If a change is open, tag 4 replaces tag 2: C may add its DECLINE, and A answers with
+frames. The answer is the seal, and A's grant if C's disk has nothing of the open change. If a
+change is open, tag 4 replaces tag 2: C may add what it wrote for it, and A answers with
 the digest of its seal and its certificate for the decision. C sends the durable result with
 tag 5, and only then A admits it.
 
@@ -117,9 +121,8 @@ again for 60 s.
 - A start that passes these checks and then fails for another reason, such as a full disk,
   a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
-- C stays out if it stopped before its disk had the first frame of a change that A had
-  granted, or while it wrote any frame: one that is there only in part or empty. A power cut
-  can do either. C's log says that the restart driver stopped, and
+- C stays out if its disk lacks or damaged a frame that it had once told A to be durable, as
+  after a disk that lies about a sync. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops
