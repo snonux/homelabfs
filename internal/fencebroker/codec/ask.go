@@ -10,6 +10,7 @@ import (
 // guard, taken from whoever carries it.
 const (
 	magicQuestion = "HFSFSQ1\n"
+	magicHostBoot = "HFSFSQ2\n" // the same, with StopQuestion.HostBoot
 	magicGuard    = "HFSFGA1\n"
 )
 
@@ -18,7 +19,11 @@ func EncodeStopQuestion(q StopQuestion) ([]byte, error) {
 	if !q.Valid() {
 		return nil, fmt.Errorf("%w: a question about a stop lacks a part", ErrMalformed)
 	}
-	w := &writer{b: []byte(magicQuestion)}
+	magic := magicQuestion
+	if q.HostBoot {
+		magic = magicHostBoot
+	}
+	w := &writer{b: []byte(magic)}
 	q.write(w)
 	return w.b, nil
 }
@@ -28,7 +33,8 @@ func DecodeStopQuestion(data []byte) (StopQuestion, error) {
 	r := &reader{b: data}
 	magic := string(r.take(len(magicQuestion)))
 	q := readQuestion(r)
-	if r.bad || len(r.b) != 0 || magic != magicQuestion || !q.Valid() {
+	q.HostBoot = magic == magicHostBoot
+	if r.bad || len(r.b) != 0 || magic != magicQuestion && !q.HostBoot || !q.Valid() {
 		return StopQuestion{}, fmt.Errorf("%w: question about a stop", ErrMalformed)
 	}
 	return q, nil

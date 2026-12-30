@@ -245,7 +245,7 @@ func (a *Attempt) lost(ctx context.Context, why string) (transition.Outcome, err
 
 func (a *Attempt) reserveRequest() coord.ReserveRequest {
 	e := a.seen.etcd
-	r := coord.ReserveRequest{Attempt: a.id, Controller: coord.Launch(a.c.self()), Trigger: coord.Trigger(trigger), PolicyRevision: e.Policy.Revision,
+	r := coord.ReserveRequest{Attempt: a.id, Controller: coord.Launch(a.c.self()), Trigger: coord.Trigger(a.cmd.trigger()), PolicyRevision: e.Policy.Revision,
 		Members:      []coord.MemberRevision{{Volume: a.seen.volume(), Revision: e.Grant.Revision}},
 		Predecessors: []string{hex.EncodeToString(a.cmd.Authority[:])}}
 	if e.Reservation != nil { // exactly the attempt that has the volume in etcd, and none of the log here

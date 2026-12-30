@@ -145,6 +145,24 @@ func (s *StoreRig) Verify(res Result) error {
 	return verifier(s.r.t, s.r).Verify(fenceAtt(res, oldLaunch(0)))
 }
 
+// Machine lets the next broker process of the rig run in this boot of this machine.
+func (s *StoreRig) Machine(k Kernel) {
+	s.r.exec.hostBoot, s.cfg.HostBoot, s.cfg.Kernel = k.Boot, k.Boot, func() (Kernel, error) { return k, nil }
+}
+
+// Says replaces the word of the kernel, and leaves the boot for which the broker was started.
+func (s *StoreRig) Says(k func() (Kernel, error)) { s.cfg.Kernel = k }
+
+// PutStart appends a start as a guard would that asks nobody.
+func PutStart(s Store, vm record.UUID, l codec.NodeLaunch, k Kernel) error {
+	return appendAudit(s, AuditRecord{Event: EventStarted, VM: vm, Start: Start{Launch: l, Kernel: k}})
+}
+
+// PutIncident appends one about vm.
+func PutIncident(s Store, vm record.UUID) error {
+	return appendAudit(s, AuditRecord{Event: EventIncident, VM: vm, Detail: "test"})
+}
+
 // IsIncidentRecord reports whether raw is the audit record of an incident.
 func IsIncidentRecord(raw []byte) bool {
 	a, err := decodeAudit(raw)

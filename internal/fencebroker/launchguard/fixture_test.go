@@ -54,11 +54,18 @@ type world struct {
 	said             []string
 	slept            int
 	onExclude        func() // just before the store's lock is taken
+	kernel           fencebroker.Kernel
+	noKernel         error
+}
+
+// boot is boot n of the machine that the fixture runs on.
+func boot(n byte) fencebroker.Kernel {
+	return fencebroker.Kernel{Host: hashOf(0x80), Boot: uid(0x80 + n)}
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, dir: t.TempDir()}
+	w := &world{t: t, dir: t.TempDir(), kernel: boot(2)}
 	var err error
 	if w.allow, err = codec.EncodeAllowlist(allowlist()); err != nil {
 		t.Fatal(err)
@@ -105,7 +112,8 @@ func (w *world) guard() Guard {
 			}
 			return filestore.ExcludeUnprivileged(dir, copyDir)
 		},
-		sleep: func(time.Duration) { w.slept++ }}
+		sleep:  func(time.Duration) { w.slept++ },
+		kernel: func() (fencebroker.Kernel, error) { return w.kernel, w.noKernel }}
 }
 
 func (w *world) launch(name string, id Identity) (Started, error) {

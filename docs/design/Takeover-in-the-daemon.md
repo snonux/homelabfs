@@ -206,7 +206,7 @@ A restart of A is no special case. It is the same takeover, only the disk is the
 | B, while A runs on | `PARTNER`, 23 steps. A goes on serving C | none: A itself revokes the old B |
 | A's daemon alone, its guest runs on | `SEQUENCER`. A is not A' again; it may become B' | **needed.** The new daemon's word is no proof, and `lifetime-exclusion` needs a revocation by the sequencer; the promises of B and C may serve as that revocation; until T2 has settled it, the stop is needed |
 | A's guest | the same | the guard's record that the old launch ended (`guard-recorded-stop`) will do; no further stop. It exists only for a stop that the broker itself saw (F9); else wait, or `COLD` |
-| All three guests, or f3 | `COLD`, 26 steps. Pair by the longest verified copy | no stop, but a proof for all three old launches: `guard-recorded-stop` or `host-boot-succession` |
+| All three guests, or f3 | `COLD`, 26 steps, [built](../spec/Takeover/21-a-node-that-comes-back.md#the-cold-start). Pair: B's node and C's | a recorded stop of each old guest launch, or a restart of the host |
 | All three daemons, guests run on | `COLD` | no route fits. The operator stops the guests in order under the guard; then the row above |
 
 **Without a fence** can be done: refuse, report and show the evidence; reserve in etcd; close B and C; seal and gather the reports of living nodes; replace B; take back C.
@@ -263,7 +263,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T12 | `I1` to `V1`: **[built](../spec/Takeover/19-the-successor.md#i5-and-v1)**, with [the node's side](../spec/Takeover/19-the-successor.md#what-serves-behind-the-activation), for no daemon yet | T10, T11, T18 | last | **three daemons: write, kill A, take over, read all, write.** R10 with the real participants |
 | T13 | The etcd gate closes at once (P7), and opens again by its three conditions; **the controller that records the withdrawal in normal operation** (F11): the node, with the controller's certificate. **Built,** key `all_origin_etcd_gate` | T1 | before a daemon that can reserve an attempt runs outside a test | F04 with real daemons; a short outage ends open again |
 | T14 | A returns as replica; writes after a takeover; a second takeover | T12, `internal/recovery/rejoin` | then | the open part of R07 |
-| T15 | `COLD` | T12 | then | R09, all orders of restart |
+| T15 | `COLD`: **[built](../spec/Takeover/21-a-node-that-comes-back.md#the-cold-start)** for a first authority | T12 | then | R09, all orders of restart |
 | T16 | Lab: stop of A's guest, of all guests; a hung guest must block | T14, T15; `mb5` step 6, a lab window | last | rows F01, F02, F04, R01, R09 of the [test matrix](../Integration-tests.md) |
 
 T12 may only be merged with a fake broker that a test build alone can choose. In a daemon the missing proof is a wait, whatever the keys say.

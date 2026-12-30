@@ -72,6 +72,13 @@ func (x *activated) comesBack(name string) {
 // startsOnCopy starts daemon m on a copy of its disk: in this process its view, which published, keeps the first one for good.
 func (p *proof) startsOnCopy(m int) {
 	p.t.Helper()
+	p.ontoCopy(m)
+	p.starts(m)
+}
+
+// ontoCopy gives daemon m, which does not run, a copy of its disk.
+func (p *proof) ontoCopy(m int) {
+	p.t.Helper()
 	c := p.configs[m]
 	dir := filepath.Join(p.t.TempDir(), "control")
 	if out, err := exec.CommandContext(p.t.Context(), "cp", "-a", c.ControlDir, dir).CombinedOutput(); err != nil {
@@ -83,7 +90,6 @@ func (p *proof) startsOnCopy(m int) {
 	c.ControlDir, c.AllOriginAuthority = dir, filepath.Join(dir, "authority")
 	p.configs[m] = c
 	writeAllOrigin(p.t, filepath.Join(filepath.Dir(dir), "config.json"), c)
-	p.starts(m)
 }
 
 // bringsSuccessor puts the file of the successor and its base beside the authority file of daemon m, as a person can.

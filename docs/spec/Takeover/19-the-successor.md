@@ -249,7 +249,7 @@ To lose A for good is the main case of a takeover. **Built** 2026-12-30 as a lib
 - B, or C, has fragment and choice **synced** before A answers. Then A is an origin like the others, and rule 3 goes. It costs one sync of another node for each own write;
 - the authority itself says that A has no clients, and A holds itself to it.
 
-**Whoever sets `NoOwnWrites`** (nobody does yet; `S4` hands it to both nodes) may do it only as long as no build of A under that authority served a client. From the day that A's client path opens it has to come from the authority or from B's note.
+**Whoever sets `NoOwnWrites`** (only a [cold start](21-a-node-that-comes-back.md#the-cold-start); `S4` hands it to both nodes) may do it only as long as no build of A under that authority served a client. From the day that A's client path opens it has to come from the authority or from B's note.
 
 **Shown by** a seeded model with A's disk gone behind each step of a write through each node, with and without a restart of B, against the list of what clients were told (`survey/lost_test.go`): with rule 3 no history loses an answered write, and none waits that the table does not name. A wrong word in rule 3 loses a write. The same over real frames and over real daemons without clients at A.
 

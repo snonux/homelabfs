@@ -181,12 +181,14 @@ func FloorOf(signed []byte, vm record.UUID, key ed25519.PublicKey) (codec.Floor,
 }
 
 // FloorRises: new takes the place of old. It has a higher revision of the same guard, or it is an answer of the same
-// revision with a longer history.
+// revision with a longer history. A guard that is zero, of a guest that had no tombstone yet, is below every other one.
 func FloorRises(old, new codec.Floor) bool {
 	o, n := old.Guard(), new.Guard()
 	switch {
 	case old == codec.Floor{}:
 		return new != codec.Floor{}
+	case o == codec.GuardBinding{} && n != o:
+		return true
 	case o.Guard != n.Guard:
 		return false
 	case n.Revision != o.Revision:

@@ -25,7 +25,7 @@ stopped, move
 
 const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
                                [--supersede UUID]... [--node-gone UUID]... [--on-b]
-                               [--stops-recorded]
+                               [--cold] [--stops-recorded]
 
 Begins the takeover of the role of A, which is lost, at the daemon of this node. Give it on C, the
 node that is neither A nor B: if its daemon ends, a later command can still go on there. An
@@ -38,14 +38,20 @@ end the guest of A, and a person approves that. replication-lag then names the f
 (takeover.controller.approval): approval/ATTEMPT-NUMBER below the first directory, strict JSON with
 version 1, attempt, number, run and plan_sha256 of the plan that the broker has, and target with vm,
 node, incarnation and launch as shown. It counts once, and only for that launch.
+Behind a takeover the next one needs the node that was lost back, with its base (takeover-base).
 Look at takeover-plan first, on both nodes. While all three run, give takeover-floors once on each.
 Every try leaves lines in the audit of the daemon, also a refused one. See below for an older build.
 
 --supersede  an attempt to give up. Every attempt over the volume that etcd or this node still
              has must be named.
 --node-gone  a node of which you know that no controller runs there any more.
+--cold       B was started again too, as all nodes were down. Give it on B's node or C's, once both
+             run. The fence broker has to prove the end of each earlier guest launch: by the record of
+             a stop, made before that guest started again, or by a restart of the host since. For one
+             without it the attempt waits, with the volume closed. If only the daemon was started
+             again, have the broker stop the guest first.
 --stops-recorded  you know from the fence broker that it recorded the stop of each earlier launch
-             of a guest that was started again since the authority began. Without it such a guest is refused (CANNOT_FENCE).
+             of a guest that was started again since the authority began. Without it such a guest is refused (CANNOT_FENCE). --cold says it too.
              If it is not true, the attempt waits for that record with the volume closed.
 ` + olderBuildHelp
 
@@ -59,8 +65,10 @@ a later attempt finishes. The next takeover-start has to name it (--supersede).
 // takeoverWarning is said before a start is sent, as afterwards it is too late.
 const takeoverWarning = `takeover-start: before it begins, know this:
   - Do not stop or restart the daemons of B and of C before the takeover is finished. Only the present
-    launch of B has the RAM of the old authority. Without it nobody can ever finish.
-  - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node
+    launch of B has the RAM of the old authority. Without it only a cold start (--cold) can finish.
+` + takeoverWarns
+
+const takeoverWarns = `  - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node
     serves under the old authority again, also after takeover-end. The volume is closed until a
     takeover finishes.
   - Without a fence broker, its approval and the keys of both nothing finishes it, and the nodes stay stopped.
@@ -68,6 +76,15 @@ const takeoverWarning = `takeover-start: before it begins, know this:
     stays closed.
   - The end of this command does not end the attempt. replication-lag shows it (takeover.controller).
 `
+
+// coldWarning is takeoverWarning for --cold, where no launch of B has a RAM to lose.
+const coldWarning = `takeover-start --cold: before it begins, know this:
+  - Do not stop or restart the daemons of B and of C before the takeover is finished. A guest of them
+    that ends needs a proof of the fence broker too, and then a new command with --supersede.
+  - The attempt needs the proof of the end of each earlier guest launch. The broker has it if it stopped
+    the guest itself, or if the host started again since and the launch guard started that guest. If a
+    guest ended by itself, only a restart of the host brings one, and that ends every guest on it.
+` + takeoverWarns
 
 var errTakeoverRefused = errors.New("the command is refused, and nothing was written")
 
@@ -80,6 +97,7 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	f.Func("supersede", "an attempt to give up; may be repeated", intoList(&r.Supersede))
 	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
 	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
+	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker can prove each end")
 	f.BoolVar(&r.Recorded, "stops-recorded", false, "the fence broker recorded the stop of each guest that was started again")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -87,7 +105,11 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	if *config == "" || r.Volume == "" || r.LostNode == "" || r.Authority == "" || f.NArg() != 0 {
 		return errors.New("takeover-start requires --config FILE, --volume, --lost-node and --authority, and no positional arguments")
 	}
-	return giveTakeoverCommand(ctx, *config, r, takeoverWarning, output, stderr)
+	warning := takeoverWarning
+	if r.Cold {
+		warning = coldWarning
+	}
+	return giveTakeoverCommand(ctx, *config, r, warning, output, stderr)
 }
 
 func runTakeoverEnd(ctx context.Context, args []string, output, stderr io.Writer) error {
