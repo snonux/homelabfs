@@ -161,7 +161,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/cw3.md)
 
-- State: Every step of a smoke run can pass on a [volume of three nodes](docs/Live-smoke-tests.md#a-volume-on-three-nodes), off by default, up to its removal from all three. @@TODO@@
+- State: Every step of a smoke run can pass on a [volume of three nodes](docs/Live-smoke-tests.md#a-volume-on-three-nodes), off by default, up to its removal from all three. In VMs a whole run passes with the real runner; only its Stage 1 is made up.
 - Next: Nothing without a real host. [What a real run needs](docs/Live-smoke-tests.md#what-a-real-run-needs): a passed Stage 1, an etcd, and Paul's word on which hosts.
 
 ### tr3: FreeBSD package with rc script and boot order

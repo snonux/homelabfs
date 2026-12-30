@@ -156,7 +156,7 @@ func TestWholeRunThreeVMs(t *testing.T) {
 			t.Errorf("the clean L10 left something: %+v", r)
 		}
 	}
-	if err != nil || !got.Success || !got.Complete || len(got.Results) != 12 {
+	if err != nil || !got.Success || !got.Complete || len(got.Results) != len(p.Steps) {
 		t.Fatalf("the run: %v, %s", err, got.Summary)
 	}
 	for _, m := range nodes { // the volume is gone, and all that was there before is not

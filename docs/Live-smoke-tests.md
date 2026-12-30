@@ -327,7 +327,11 @@ recorded one is at rest with its authority and journals. It deletes nothing. A p
 whole step in about 70 s; L01; the probe's L02 to L06 and then L07 and L08 as [above](#how-the-adapter-asks), at slot 102; a clean
 L10, which keeps the volume; and the preservation, after which no daemon runs. There the steps between L01 and L10 are not whole ones.
 
-@@WHOLE@@
+**A whole run in VMs** (2026-12-30, `TestLabWholeThreeVMs` of the same script): the real runner with the built driver and adapter does all
+13 steps in about 15 minutes, and all pass. L07 took 3 minutes, `collect` 3.5, the clean L10 one. Afterwards the run's directories are gone from all three nodes, and
+those of older runs are still there. In an earlier run the plan's `disk_bytes` was too small: L09 failed, and the runner had L10 keep the volume, without a daemon and without a mount.
+The Stage 1 of these runs is **made up**, because no candidate has passed one: they say how the smoke steps work, not that a candidate may go on.
+Not tried: a real host, a lost node or a boot in the middle of a run, a removal that is cut off on one of three nodes.
 
 ### What a real run needs
 
