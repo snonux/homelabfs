@@ -100,7 +100,7 @@ func TestAMovedCopyIsDurableBehindAFailedSync(t *testing.T) {
 	failed := false
 	d := &sickDisk{Simulator: f.disk}
 	d.sick = func(op, name string) bool {
-		if failed || op != "syncdir" || name != "replica-v3/divergent-evidence" {
+		if failed || op != "syncdir" || name != path.Dir(copyDir(s, true)) {
 			return false
 		}
 		_, err := f.disk.Stat(f.ctx, copyDir(s, true))

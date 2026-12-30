@@ -111,17 +111,27 @@ func (r *Receiver) reads(ctx context.Context, root *installedRoot) {
 	}
 }
 
+// reopenResynced needs r.mu held.
 func (r *Receiver) reopenResynced(ctx context.Context) {
 	for s, c := range r.streams {
-		again := c.coveredErr != nil // it was refused for want of this checkpoint's word
-		if c.src != nil {
-			again = c.resynced()
-		}
-		if again {
+		if c.awaitsRoot() {
 			c.reset()
 			_, _ = r.loadUntil(ctx, s) // as in Open, a failure stays with the copy
 		}
 	}
+	for _, c := range r.departed {
+		if c.awaitsRoot() {
+			c.reset() // departedReady opens it when it is needed
+		}
+	}
+}
+
+// awaitsRoot: what c is depends on what the root pointer names.
+func (c *copyState) awaitsRoot() bool {
+	if c.src != nil {
+		return c.resynced()
+	}
+	return c.coveredErr != nil // it was refused for want of that checkpoint's word
 }
 
 // resynced: the installed checkpoint covers what is below the base of the open copy c.

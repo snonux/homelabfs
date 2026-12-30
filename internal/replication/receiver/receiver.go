@@ -170,9 +170,9 @@ type copyState struct {
 	trimWaits CopyFrame
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
 	gated bool
-	// moved: the damaged copy was moved aside, and that is not synced yet (badcopy.go).
-	moved bool
-	ck    *checkpointInfo
+	// movedTo is the directory that got the damaged copy, until that is synced (badcopy.go).
+	movedTo string
+	ck      *checkpointInfo
 	// highest is the last frame of the highest checkpoint that any launch of r wrote, or each
 	// different one if there are several; ck can be a lower one since a loss. closure is what the closure checkpoint covers, if it was
 	// asked. missing are those that the open copy does not have, held the cut frame behind
@@ -345,13 +345,11 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	if c.src != nil || c.err != nil {
 		return c, c.err
 	}
-	if c.moved { // the old copy is durable at its new place before the empty one is
-		if err := r.cfg.Backend.SyncDir(ctx, evidenceRoot); err != nil {
-			return c, err
+	if c.movedTo != "" {
+		if err := r.beginAgain(ctx, c); err != nil {
+			return c, err // the next load tries again
 		}
-		c.moved = false
-	}
-	if err := mkdirAll(ctx, r.cfg.Backend, replicaDirectory(s)); err != nil {
+	} else if err := mkdirAll(ctx, r.cfg.Backend, replicaDirectory(s)); err != nil {
 		c.state, c.err = StateFailed, err
 		return c, err
 	}

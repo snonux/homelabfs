@@ -26,7 +26,7 @@ import (
 //   - the note of the loss is durable;
 //   - this node confirmed no other frame at the cut than the checkpoint names.
 func (r *Receiver) replaceable(ctx context.Context, c *copyState, cut record.SourceCut, damage error) error {
-	if ctx.Err() != nil || !r.cfg.Mends || r.cfg.EarlierUnknown || c.src != nil || c.moved || !r.noted[c.stream] || r.spared(ctx, c, damage) {
+	if ctx.Err() != nil || !r.cfg.Mends || r.cfg.EarlierUnknown || c.src != nil || c.movedTo != "" || !r.noted[c.stream] || r.spared(ctx, c, damage) {
 		return damage
 	}
 	for _, word := range slices.Concat(c.words(), c.closure) {
@@ -46,6 +46,7 @@ const maxAside = 16
 
 // setCopyAside moves the directory of c into evidenceRoot and opens an empty copy in its place. A
 // power cut leaves the old copy, or an empty one that is LOST; the install begins again either way.
+// mkdirAll syncs each new directory above the new place before the move.
 func (r *Receiver) setCopyAside(ctx context.Context, c *copyState) error {
 	from := replicaDirectory(c.stream)
 	to := evidenceRoot + "/" + streamSuffix(c.stream)
@@ -69,7 +70,20 @@ func (r *Receiver) setCopyAside(ctx context.Context, c *copyState) error {
 		return err
 	}
 	c.reset()
-	c.moved = true // load syncs both directories, also if a sync fails now and it is called again
+	c.movedTo = path.Dir(to) // load syncs both directories, also if a sync fails now and it is called again
 	_, err := r.load(ctx, c.stream)
 	return err
+}
+
+// beginAgain makes the directory of the copy c, whose damaged files were moved aside. They are durable
+// at their new place before that.
+func (r *Receiver) beginAgain(ctx context.Context, c *copyState) error {
+	if err := r.cfg.Backend.SyncDir(ctx, c.movedTo); err != nil {
+		return err
+	}
+	if err := mkdirAll(ctx, r.cfg.Backend, replicaDirectory(c.stream)); err != nil {
+		return err
+	}
+	c.movedTo = ""
+	return nil
 }
