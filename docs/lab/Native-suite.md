@@ -23,7 +23,7 @@ carries production, so no window opens there until Paul decides how lab work goe
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
 What no test has yet: a node that returns after a takeover (`ad5`, T14 and T15), so R03, R05, R06, R07, R09 and F05 have
-no more than their part of window 1.
+no more than their part of window 1, if any.
 
 In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
 daemon is stopped, as the loopback tests do. They are valid frames, **not client
