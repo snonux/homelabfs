@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -148,7 +149,9 @@ func (r *Receiver) checkSuffix(p record.ReplicaPolicy, m record.ClosureCheckpoin
 // names D; the suffix is then ingested through Ingest. A blocked stage
 // returns PhaseStagingBlocked with ErrStagingBlocked.
 func (r *Receiver) AdvanceResync(ctx context.Context, rs Resync) (Phase, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return r.failedPhase(err)
+	}
 	defer r.resyncMu.Unlock()
 	p, err := r.plan(ctx, rs, true)
 	if err != nil {
@@ -629,7 +632,9 @@ func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, 
 // not read back if that was done less than limit ago (InstalledReadback) and no adoption is
 // outstanding.
 func (r *Receiver) InstalledWithin(ctx context.Context, limit time.Duration) (record.Hash, bool, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return record.Hash{}, false, err
+	}
 	defer r.resyncMu.Unlock()
 	root, err := r.adoptPublished(ctx, limit)
 	if err != nil || root == nil {
@@ -916,7 +921,9 @@ func (r *Receiver) ResyncPhase(ctx context.Context, rs Resync, owed map[record.O
 			return PhaseBehind, nil
 		}
 	}
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return r.failedPhase(err)
+	}
 	defer r.resyncMu.Unlock()
 	p, err := r.plan(ctx, rs, false)
 	if errors.Is(err, errMissing) {

@@ -20,7 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/viewdigest"
 )
 
-// replicaViewer is the type of CatchUp.replicaView. The caller owns the store.
+// replicaViewer is the type of CatchUp.replicaView, for tests. The caller owns the store.
 type replicaViewer func(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, error)
 
 // ReplicaInspection is what this node says of its own replica at Slot. Certificate is the
@@ -33,7 +33,9 @@ type replicaViewer func(ctx context.Context, slot uint64) (*logicalview.Store, r
 //
 //   - Received: this node's disk has A's journal without a gap up to the certificate, and the
 //     certificate itself. All of it was read now, and so was every other journal of the volume
-//     on this disk. (At A it is A's own journal.)
+//     on this disk. (At A it is A's own journal.) What an installed checkpoint took the place
+//     of is not here as frames: there the checkpoint counts, all of whose files were read now.
+//     The certificate of its own cut is known only by the name that the manifest gives it.
 //   - Durable: this lifetime of the node also confirmed that prefix with a receiver checkpoint
 //     in its own journal, synced, and that frame was read now. A copy syncs each frame before it
 //     counts, so this is the later and stronger word: the next start of this node demands these
@@ -42,7 +44,9 @@ type replicaViewer func(ctx context.Context, slot uint64) (*logicalview.Store, r
 //     needs from the journals of other nodes.
 //
 // JournalReceived and JournalDurable are the ends of those two prefixes as frame numbers of
-// A's journal, for a person.
+// A's journal, for a person. Checkpoint is the one that the view began from, zero for the empty
+// volume, and CheckpointSlot the last slot that it covers: of the slots up to that one, no write
+// was repeated here.
 type ReplicaInspection struct {
 	Node                            record.UUID
 	Volume                          record.UUID
@@ -50,9 +54,20 @@ type ReplicaInspection struct {
 	Certificate                     record.NormalRef
 	Received, Durable, Applied      uint64
 	JournalReceived, JournalDurable uint64
+	Checkpoint                      record.Hash
+	CheckpointSlot                  uint64
 	Digest                          string
 	Objects                         int
 	Bytes                           uint64
+}
+
+// viewAt is replicaViewFrom, or what a test put in its place.
+func (c *CatchUp) viewAt(ctx context.Context, slot uint64) (*logicalview.Store, record.SelectedRef, *viewStart, error) {
+	if c.viewer == nil {
+		return c.replicaViewFrom(ctx, slot)
+	}
+	s, cut, err := c.viewer(ctx, slot)
+	return s, cut, nil, err
 }
 
 // inspectable returns the round whose disk an inspection may read.
@@ -83,11 +98,7 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 	if err != nil {
 		return out, err
 	}
-	rebuild := c.viewer
-	if rebuild == nil {
-		rebuild = c.replicaView
-	}
-	view, cut, err := rebuild(ctx, slot)
+	view, cut, from, err := c.viewAt(ctx, slot)
 	if view != nil {
 		defer func() {
 			if err = errors.Join(err, view.Close()); err != nil {
@@ -101,7 +112,7 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 	case view == nil || cut.Slot.Serial != slot:
 		return out, fmt.Errorf("normalnode: asked for the view at slot %d, got one at slot %d", slot, cut.Slot.Serial)
 	}
-	received, durable, err := c.certified(ctx, r, cut)
+	received, durable, err := c.certified(ctx, r, cut, from)
 	if err != nil {
 		return out, err
 	}
@@ -112,16 +123,20 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 	if c.current() != r {
 		return out, fmt.Errorf("%w: the authority or the round changed meanwhile", ErrNotReady)
 	}
-	return ReplicaInspection{Node: c.self.Node, Volume: volume, Slot: slot, Certificate: cut.Certificate, Received: slot, Durable: slot, Applied: slot,
-		JournalReceived: received, JournalDurable: durable, Digest: seen.Digest, Objects: seen.Objects, Bytes: seen.Bytes}, nil
+	out = ReplicaInspection{Node: c.self.Node, Volume: volume, Slot: slot, Certificate: cut.Certificate, Received: slot, Durable: slot, Applied: slot,
+		JournalReceived: received, JournalDurable: durable, Digest: seen.Digest, Objects: seen.Objects, Bytes: seen.Bytes}
+	if from != nil {
+		out.Checkpoint, out.CheckpointSlot = from.digest, from.slot()
+	}
+	return out, nil
 }
 
 // certified returns how far this node has A's journal and how far it confirmed that, in frames.
 // Both must reach the certificate of cut. It reads every journal of the volume on this disk
 // whole, now: what is in memory of them was true when it was written. So a frame that the disk
 // lost since, or a copy that this node may not rest on, is an error, also where the view did
-// not need it.
-func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.SelectedRef) (received, durable uint64, err error) {
+// not need it. from is where the view began. It read the files of that checkpoint itself.
+func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.SelectedRef, from *viewStart) (received, durable uint64, err error) {
 	at, own := cut.Certificate, r.own.Stream()
 	c.mu.RLock()
 	refused := c.refusedCopies(r)
@@ -134,7 +149,7 @@ func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.Sel
 	if err != nil {
 		return 0, 0, err
 	}
-	ends, err := c.readJournals(ctx, r, at)
+	ends, err := c.readJournals(ctx, r, cut, from)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -160,9 +175,10 @@ func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.Sel
 	return received, durable, nil
 }
 
-// readJournals reads this node's own journals, also those of its earlier starts, and each copy from frame 1 to its end, and
-// returns the ends. The one of at must have exactly that frame.
-func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, at record.NormalRef) (map[record.OriginStream]uint64, error) {
+// readJournals reads this node's own journals, also those of its earlier starts, and each copy
+// from its first frame (viewStart.begins) to its end, and returns the ends. The one of the
+// certificate of cut must have exactly that frame, unless it ends what from covers.
+func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, cut record.SelectedRef, from *viewStart) (map[record.OriginStream]uint64, error) {
 	if r.unknown != nil {
 		return nil, fmt.Errorf("normalnode: not every earlier journal of this node is known: %w", r.unknown)
 	}
@@ -179,7 +195,13 @@ func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, at record.N
 	}
 	ends := map[record.OriginStream]uint64{}
 	for s, src := range sources {
-		end, err := readJournal(ctx, src, at)
+		if err := from.begins(s, src); err != nil {
+			return nil, fmt.Errorf("normalnode: journal %s of node %s: %w", s.Journal, s.Origin, err)
+		}
+		if s == cut.Certificate.Stream && cut.Certificate.Sequence < suffixBase(src) && (from == nil || cut != from.m.Cut) {
+			return nil, fmt.Errorf("%w: the certificate of slot %d lies below the copy of A's journal", fsapi.Unavailable, cut.Slot.Serial)
+		}
+		end, err := readJournal(ctx, src, cut.Certificate)
 		if err != nil {
 			return nil, fmt.Errorf("normalnode: journal %s of node %s behind frame %d: %w", s.Journal, s.Origin, end, err)
 		}
@@ -189,12 +211,10 @@ func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, at record.N
 }
 
 func readJournal(ctx context.Context, src *segment.OriginSource, at record.NormalRef) (end uint64, err error) {
-	if err := wholeJournal(src); err != nil {
-		return 0, err
-	}
+	end = suffixBase(src) - 1
 	cur, err := src.Cursor(ctx, nil)
 	if err != nil {
-		return 0, err
+		return end, err
 	}
 	for {
 		_, ref, err := cur.Next(ctx)
@@ -220,9 +240,13 @@ func (c *CatchUp) AdminInspectReplica(ctx context.Context, volume string, slot u
 	if err != nil {
 		return admin.ReplicaInspection{}, err
 	}
-	return admin.ReplicaInspection{Node: i.Node.String(), Volume: i.Volume.String(), Slot: i.Slot,
+	out := admin.ReplicaInspection{Node: i.Node.String(), Volume: i.Volume.String(), Slot: i.Slot,
 		Certificate: admin.CertificateOfSlot{StreamOrigin: i.Certificate.Stream.Origin.String(), StreamJournal: i.Certificate.Stream.Journal.String(),
 			Sequence: i.Certificate.Sequence, SHA256: hex.EncodeToString(i.Certificate.SHA256[:])},
 		Received: i.Received, Durable: i.Durable, Applied: i.Applied, JournalReceived: i.JournalReceived, JournalDurable: i.JournalDurable,
-		Digest: i.Digest, Objects: i.Objects, Bytes: i.Bytes}, nil
+		Digest: i.Digest, Objects: i.Objects, Bytes: i.Bytes}
+	if i.Checkpoint != (record.Hash{}) {
+		out.Checkpoint = admin.CheckpointOfView{SHA256: hex.EncodeToString(i.Checkpoint[:]), Slot: i.CheckpointSlot}
+	}
+	return out, nil
 }

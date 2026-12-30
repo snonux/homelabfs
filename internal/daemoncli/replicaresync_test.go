@@ -37,6 +37,7 @@ func withReplicaResync(c *Config) {
 func TestReplicaResyncKey(t *testing.T) {
 	for name, set := range map[string]func(*Config){
 		"alone":           func(*Config) {},
+		"inspection":      withReplicaInspect,
 		"the etcd watch":  func(c *Config) { withEtcd(c); c.AllOriginEtcdWatch = true },
 		"placement":       func(c *Config) { c.AllOriginPlacement = true },
 		"an admin policy": func(c *Config) { c.AllOriginAdminPolicy = "/policy.json" },
@@ -49,7 +50,6 @@ func TestReplicaResyncKey(t *testing.T) {
 		"no retirement":   func(c *Config) { c.AllOriginRetirement = false },
 		"no checkpoints":  func(c *Config) { c.AllOriginRetirement, c.AllOriginCheckpoints = false, false },
 		"no admin socket": func(c *Config) { c.AllOriginAdmin = false },
-		"inspection":      withReplicaInspect,
 		"the lab export":  func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
 		"the lab mount":   func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
 		"trim":            func(c *Config) { c.Trim = true },
@@ -240,6 +240,7 @@ func resyncCluster(t *testing.T, m int) (s *catchUpCluster, hold, end *copyHold,
 	s, hold, end, opts = newCheckpointCluster(t), &copyHold{open: make(chan struct{})}, &copyHold{open: make(chan struct{})}, everyFourSlots()
 	for i := range s.configs {
 		withReplicaResync(&s.configs[i])
+		withReplicaInspect(&s.configs[i])
 		writeAllOrigin(t, configName(s.configs[i]), s.configs[i])
 	}
 	opts.assemble = func(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig) {
@@ -350,6 +351,7 @@ func TestReplicaResyncThreeDaemons(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.resynced(m, writer, out.Bytes(), end)
+			s.inspectedAll(m)
 			s.restartedAfter(m, writer, opts)
 		})
 	}
@@ -374,6 +376,59 @@ func (s *catchUpCluster) resynced(m, writer int, printed []byte, end *copyHold) 
 	}
 }
 
+// inspectOnce runs replica-inspect for daemon m once.
+func (s *catchUpCluster) inspectOnce(m int, slot uint64) (got admin.ReplicaInspection, err error) {
+	s.t.Helper()
+	var out bytes.Buffer
+	args := []string{"replica-inspect", "--config", configName(s.configs[m]), "--volume", s.configs[m].VolumeID, "--slot", fmt.Sprint(slot)}
+	if err := Run(s.t.Context(), args, &out, io.Discard); err != nil {
+		if out.Len() != 0 {
+			s.t.Errorf("daemon %d printed %q beside %v", m, out.String(), err)
+		}
+		return got, err
+	}
+	return got, json.Unmarshal(out.Bytes(), &got)
+}
+
+// inspectedAll wants one digest of the newest slot from all three daemons. Daemon m begins its
+// view at the checkpoint that it installed, says so, and refuses a slot before that one.
+func (s *catchUpCluster) inspectedAll(m int) {
+	s.t.Helper()
+	newest := s.checkpoints(0).ProvenCut
+	for ; ; newest++ {
+		if _, err := s.inspectOnce(0, newest+1); err != nil {
+			if !strings.Contains(err.Error(), "A has not published this slot") {
+				s.t.Fatal(err)
+			}
+			break
+		}
+	}
+	var answers [3]admin.ReplicaInspection
+	for n := range answers {
+		var last error
+		s.await(fmt.Sprintf("daemon %d's view of slot %d", n, newest), func() bool {
+			answers[n], last = s.inspectOnce(n, newest)
+			if last != nil {
+				s.t.Logf("daemon %d: %v", n, last)
+			}
+			return last == nil
+		})
+		if answers[n].Digest != answers[0].Digest || answers[n].Objects < 14 {
+			s.t.Fatalf("daemon %d: %+v, A: %+v", n, answers[n], answers[0])
+		}
+	}
+	from := answers[m].Checkpoint
+	if from.SHA256 != s.installed(m) || from.Slot == 0 || from.Slot >= newest || answers[3-m].Checkpoint != (admin.CheckpointOfView{}) {
+		s.t.Fatalf("the views begin at %+v and %+v, slot %d", from, answers[3-m].Checkpoint, newest)
+	}
+	if _, err := s.inspectOnce(m, from.Slot-1); err == nil || !strings.Contains(err.Error(), "below the cut") {
+		s.t.Fatal(err)
+	}
+	if got, err := s.inspectOnce(m, from.Slot); err != nil || got.Checkpoint != from {
+		s.t.Fatalf("%+v, %v", got, err)
+	}
+}
+
 // restartedAfter restarts daemon m alone. Under the same authority its new launch installs the
 // authority and gets no session, with or without a resync, and the others go on.
 func (s *catchUpCluster) restartedAfter(m, writer int, opts serveOptions) {
@@ -384,6 +439,9 @@ func (s *catchUpCluster) restartedAfter(m, writer int, opts serveOptions) {
 	s.await("the restarted replica's install", func() bool { return s.serves[m].node.Replication().Installed() })
 	if got := s.installed(m); got != d {
 		s.t.Fatalf("the checkpoint after the restart is %q, not %s", got, d)
+	}
+	if got, err := s.inspectOnce(m, s.checkpoints(0).ProvenCut); err == nil || !strings.Contains(err.Error(), "replication not READY") {
+		s.t.Fatalf("a replica without a session tells of its view: %+v, %v", got, err)
 	}
 	s.must(writer, createCommand(s.root(writer), "after the restart"))
 	if got := s.must(writer, fsapi.Command{Operation: fsapi.Lookup, Parent: s.root(writer), Name: "away 11", Unreferenced: true}); got.Attr.Object == (fsapi.ObjectID{}) {

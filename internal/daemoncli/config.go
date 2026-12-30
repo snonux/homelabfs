@@ -173,8 +173,8 @@ type Config struct {
 	AllOriginSecurityLog bool `json:"all_origin_security_log,omitempty"`
 	// AllOriginReplicaInspect lets the admin socket answer replica-inspect: this node rebuilds
 	// the volume from its own disk and tells its digest (cw3, hb5; replicainspect.go); needs
-	// AllOriginClientIO, and goes with nothing that makes checkpoints or gives frames up.
-	// Absent, the request is refused.
+	// AllOriginClientIO, and goes with nothing that trims journals. Absent, the request is
+	// refused.
 	AllOriginReplicaInspect bool `json:"all_origin_replica_inspect,omitempty"`
 	// AllOriginReplicaResync lets an operator have a replica that is far behind fetch A's
 	// newest checkpoint (hb5; replicaresync.go), and lets this node fetch one; needs

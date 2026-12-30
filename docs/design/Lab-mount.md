@@ -307,10 +307,21 @@ nothing on the disk, serves nobody and releases nothing.
 
 **What it does.** A node of the volume rebuilds the committed view at exactly one asked slot, from its
 own disk: its copies of the other nodes' journals, and its own journal. It works on B and C, and in the
-same way on A. It starts from the empty volume and repeats every write from slot 1 on, so it is for a
-volume without checkpoints, trims and restarts with data, as here. A node
-with an installed checkpoint has `rebuildReplica` instead: that one goes only to A's newest word, needs
-`runs`, and takes B's receipts from RAM too. Neither gives an older slot behind a checkpoint.
+same way on A. It is for a volume without trims and restarts with data. Only tests call the older
+`rebuildReplica`: that one goes only to A's newest word, needs `runs`, and takes B's receipts from RAM too.
+
+**Where it starts** (`replica_start.go`). It repeats every write behind the start, up to the slot:
+
+| Node | Start |
+| --- | --- |
+| B or C that [installed a checkpoint](../spec/Checkpoints.md) | That checkpoint. The frames before it are gone, so a slot below its cut is refused. A slot at the cut repeats nothing |
+| B or C without one | The empty volume, also where A publishes checkpoints |
+| A with `all_origin_retirement` | Its published checkpoint, if the slot is not below the cut. Otherwise the empty volume: A's journals are whole |
+| A without `all_origin_retirement` | The empty volume. Its checkpoints hold their claims in a form that no replay goes on from |
+
+A view takes only so many writes behind its start: 63 with the limits of the lab. So a B or C that never installed
+a checkpoint tells no slot above 63 on a [volume that goes on](#a-volume-that-goes-on), and one that did tells none
+more than 63 behind it. The error names the start and the limit.
 
 ### What A must have said
 
@@ -341,8 +352,14 @@ The node keeps that word for a retry: one that writes hears of each new cut befo
   certificate and result; one use of each journal position; one journal for each lifetime; and the storage
   operation, computed again from the grant on the image before it. The cut before the first slot is the only difference:
   a checkpoint names it, and slot 1 must have none.
+- **An installed checkpoint** is read as at a restart (`RestoreInstalled`): the pointer, the manifest, the baseline and
+  the claims from slot 1 on, each by its digest. The policy is the frame that the pointer names, read from the copy of A's journal; later
+  ones do not matter. The manifest may name a predecessor that nobody has any more: it was checked beside that one
+  before the install, and this is not repeated.
+- **A's own checkpoint** is read in the same way, and beside its predecessor.
+- **The frames behind it.** The copy of a journal may begin where the checkpoint ends, never later.
 - **The view itself** has the same verifier. Its delegate allows only the baseline and reads.
-- **At the end** the same install must still be in place, and still no checkpoint.
+- **At the end** the same install must still be in place, and the same installed checkpoint or still none.
 - A slot without an effect (DECLINE) is a slot like any other: the files stay, the cut moves.
 
 ### What is refused
@@ -353,11 +370,14 @@ The node keeps that word for a retry: one that writes hears of each new cut befo
 | A did not publish the slot, as far as it told | `errViewBehind` |
 | A frame is missing, damaged or not here yet; the disk lost frames before | `Unavailable` or the read's error |
 | Another certificate, another baseline, a frame that does not fit | `Stale` or `Invalid` |
-| A checkpoint, a trimmed journal, a resync anchor, `runs`, a baseline that only A knows | `errViewStart` (`Unsupported`) |
+| A slot below the cut of the installed checkpoint; a trimmed journal; a copy that begins behind the start; a disk that lost confirmed frames; `runs`; a baseline that only A knows | `errViewStart` (`Unsupported`) |
+| A checkpoint of another authority, or of a time when the node had another role | `errViewStart` (`Unsupported`) |
+| The installed checkpoint, or its pointer, is damaged | The read's error, no other start |
+| A published twice while its checkpoint was read, in the second try too | `errViewMoved` (`Unavailable`) |
 | A slot of a transaction, a launch that ended, a second journal of one launch | `Stale` |
 | A slot that a later launch of its origin finished, or its own in the same journal, without [A's proof](../spec/Takeover/02-r17-streams-reconciliation.md#a-finished-slot-in-the-replay-of-a-replica) | `Invalid`, or `Unavailable` if a frame of the proof is not here |
 | More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
-| Another install before or during the rebuild, no session with A | `ErrNotReady` |
+| Another install or another installed checkpoint during the rebuild, no session with A | `ErrNotReady` |
 
 On a node that restarted, the rebuild does not use its own earlier journals. If a slot needs one, the rebuild is refused.
 
@@ -369,8 +389,14 @@ On a node that restarted, the rebuild does not use its own earlier journals. If 
   that serves. The [larger volume](#a-larger-volume) takes 172 and 649 MiB. `Close` gives all of it back. Until then the next rebuild is refused with `NoSpace`.
 - The view takes no further write. Its claims are copies, so they do not hold back `Close`
   (`logicalview.ReplayGenesis`).
-- It holds no lock of the receiver or of a journal while it reads, so frames keep arriving. An install does not
+- The budget holds the view with its baseline. Beside it lies one file of the checkpoint at a time, the baseline or a part of the
+  claims; a file above the bound for a checkpoint of this volume is refused before it is read.
+- It holds no lock of a journal while it reads, so frames keep arriving. An install of the authority does not
   wait for it. The end of the catch-up round cancels it and waits for one frame or one step of the replay.
+- A rebuild from an installed checkpoint and a resync wait for each other, each no longer than its own context. So
+  no rebuild mixes two checkpoints. One from the empty volume holds nothing back: a resync during it ends it with `ErrNotReady`.
+- At A nothing waits: no lease, and the producer goes on. If a file is gone because A published again, the
+  rebuild starts once more from the newer checkpoint.
 
 ## Inspect a replica
 
@@ -382,8 +408,9 @@ rebuilds the volume at one slot from its own disk and tells its digest.
 admin socket and an empty volume that every node knows. It goes with `all_origin_nfs_lab`
 and `all_origin_nfs_lab_mount`, not with `all_origin_nfs_lab_restart`. Each node may have it on or off.
 
-The rebuild needs every journal from its first frame. So the key excludes
-`all_origin_checkpoints`, `all_origin_retirement`, `all_origin_snapshot_holder`,
+It also goes with `all_origin_checkpoints`, `all_origin_retirement` and `all_origin_replica_resync`:
+the rebuild [starts at a checkpoint](#the-view-of-a-replica-at-one-slot) and needs every frame behind that. The key excludes
+`all_origin_nameless_end` (its checkpoints have another format, and no test has shown a rebuild from one), `all_origin_snapshot_holder`,
 `all_origin_takeover`, `all_origin_emergency`, `all_origin_transition`, `all_origin_accept_loss` and `trim`, and with them every key that needs one of these.
 
 Without the key the request is refused as on a daemon that does not know it: `invalid request`.
@@ -402,25 +429,29 @@ It asks the [replication-serve socket](../spec/Administration.md#replication-ser
 {"version":1,"replica_inspection":{"node":"UUID","volume":"UUID","slot":N,
  "certificate":{"stream_origin":"UUID","stream_journal":"UUID","sequence":S,"sha256":"HEX"},
  "received":N,"durable":N,"applied":N,"journal_received":F,"journal_durable":F,
- "digest":"HEX","objects":O,"bytes":B}}
+ "digest":"HEX","objects":O,"bytes":B,"checkpoint":{"sha256":"HEX","slot":K}}}
 ```
 
-The request has exactly these four fields, and N is above 0.
+The request has exactly these four fields, and N is above 0. `checkpoint` is there only if the view began at one.
 
 | Field | Meaning |
 |---|---|
-| `received` | A **slot**: this node's disk has A's journal without a gap up to the slot's certificate. That and every other journal of the volume on this disk is read now, from its first frame to its end; one frame that is gone or damaged is an error, also if the slot does not need it |
+| `received` | A **slot**: this node's disk has A's journal without a gap up to the slot's certificate. That and every other journal of the volume on this disk is read now, from its first frame to its end, or from the end of the `checkpoint` on; one frame that is gone or damaged is an error, also if the slot does not need it |
 | `durable` | A **slot**: this daemon also confirmed that prefix, with a synced receiver checkpoint in its own journal, which is read now. At A, whose journal it is, an append is synced before it counts |
 | `applied` | A **slot**: the view was rebuilt up to exactly here. Only this covers the frames that the slot needs from other nodes' journals |
 | `certificate` | The frame of A's journal that selected the slot |
 | `journal_received`, `journal_durable` | **Frame numbers** of A's journal, where the two prefixes end. Never compare them with a slot: they are far higher |
 | `objects`, `bytes` | Only for a person who looks for a difference |
+| `checkpoint` | The checkpoint that the view began at, and the last slot that it covers (K is at most N). It was read whole now. At B and C it is the installed one, and stands for the frames before it: `received` and `durable` say nothing of those |
 
 The three slots compare with the checkpoint of L07. Each means "at least". In an answer all three
 are the slot that was asked for: this node looked at no later one, and a node that is not there answers an error.
 
 ### Limits of an inspection
 
+- A replica that was restarted alone gets no session under the same authority, so it answers an error.
+- The [smoke adapter](../Live-smoke-tests.md#the-inspected-side) looks for the newest slot from slot 1 on. A node with an
+  installed checkpoint refuses that slot, so the adapter cannot use such a node yet.
 - Read level, for the daemon's UID, not audited. It writes nothing to the disk.
 - 30 s for the rebuild and the digest, instead of the 2 s of other requests. A disk that hangs longer
   than that still holds the one place.
