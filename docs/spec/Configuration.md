@@ -131,6 +131,7 @@ are further keys allowed only with `all_origin:true` and read only by
   socket and the `hfsctl emergency` operations (EW1,
   [W1 configuration](Replication-protocol-W1-config.md#ew1-keys)).
 - `all_origin_admin_recovery_dir` (absolute path, needs the policy): [the recovery entrance](../Security.md#the-recovery-administrators-entrance).
+- `all_origin_replication_interface` (name): [replication goes by this interface or not at all](../Security.md#the-interface-of-the-replication).
 - `all_origin_security_log` (bool): logs [what the node refused](../Security.md#security-events-em22).
 - `all_origin_placement` (bool): the placement request counters and the
   exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,

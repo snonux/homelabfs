@@ -518,3 +518,32 @@ outcomes: 21 completed finite safety graphs, 11 expected `Safety` violations and
 has actual exit zero and an empty queue. The results retain the incomplete
 180/600-second attempts and the successful larger wall caps without treating
 an incomplete search as evidence.
+
+### X restart twice (2026-12-30)
+
+`Transition = "twice"` is the same with a second return (`LastLaunch` 2), under condition 1
+of the [route](../../../docs/spec/Takeover/02-r17-streams-reconciliation.md#stage-then-decline)
+as it is since 2026-12-30: X returns again only if its last return was completed
+(`ReturnsAgain`): A installed that launch, and every slot of the launches before it is
+published. `XLoseAgain` may take X at any later launch and at any step, also before its
+report and after the installation. A launch may COMMIT grants of its own; the one
+after it finds those as the first return does. The report and the seal of a return concern
+the launch right before it.
+
+| Profile | Fixture | Checks |
+| --- | --- | --- |
+| `AllOriginTwice` | fresh, B/X | the pipeline over both returns, X lost at any step of each |
+| `AllOriginTwiceSetBack` | granted seed, one set-back at any launch | a later report that ends too early |
+
+Witnesses: `AllOriginWitnessTwice` (launch 2 staged and declined a grant of launch 1),
+`AllOriginWitnessTwiceLate` (launch 2 serves after launch 1 did the same for launch 0).
+No mutation shows that `ReturnsAgain` is needed: without it a run found no violation in its
+first 3.5 million distinct states, and was stopped. The reason is the model's seal, which covers
+the grants of every launch before; the daemon's covers those of the last launch only.
+
+Limits, beside those above: two returns and one X grant, so no launch has both an older
+grant and one of its own open; the daemon allows 64 returns and has its own tests for them.
+The model also lets X return if the slot was published after the successor was lost, where
+the code keeps its latch. One journal for all launches, the reports that A compares, and
+syncs are not in the model. Results:
+[2026-12-30](../AllOrigin-results.md#x-restart-twice-2026-12-30-unpinned-tlc-development-evidence).

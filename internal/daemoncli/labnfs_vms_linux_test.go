@@ -259,9 +259,15 @@ func (v *labVMs) clean() {
 // logged waits for a line in the log of daemon m.
 func (v *labVMs) logged(m int, line string) {
 	v.t.Helper()
-	for end := time.Now().Add(vmStep); !strings.Contains(v.logs[m].String(), line); time.Sleep(100 * time.Millisecond) {
+	v.loggedTimes(m, line, 1)
+}
+
+// loggedTimes waits until the daemon of this start has said line that many times.
+func (v *labVMs) loggedTimes(m int, line string, times int) {
+	v.t.Helper()
+	for end := time.Now().Add(vmStep); strings.Count(v.logs[m].String(), line) < times; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(end) {
-			v.t.Fatalf("daemon %d on %s never said %q", m, v.names[m], line)
+			v.t.Fatalf("daemon %d on %s never said %q %d times", m, v.names[m], line, times)
 		}
 	}
 }

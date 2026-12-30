@@ -308,7 +308,7 @@ under an origin-only restart:
 
 | Class (seed) | Origin-only restart treatment |
 | --- | --- |
-| Grant, candidate or PREPARED_ACCEPT; no durable choice (`staged`) | That no durable choice exists is proved by the seal ([only if the seal does not end too early](01-recovery-unit-and-restart.md#t2-short-seal)). If the grant is durably staged in the old stream: after `INSTALLING`, the successor appends a DECLINE for it in the continued stream (allowed only by the R02 graph rule above), and A resolves NO_EFFECT by the ordinary rule. The successor never COMMITs an old-lifetime grant, and acceptances sent to the old incarnation are void. If the grant is **not** durably staged at O, the successor stages it and then DECLINEs it, but only on O's first return and under the other conditions of the [stage-then-DECLINE route](#stage-then-decline) below. Otherwise it stays `WAITING(origin-grant-not-durable)`. |
+| Grant, candidate or PREPARED_ACCEPT; no durable choice (`staged`) | That no durable choice exists is proved by the seal ([only if the seal does not end too early](01-recovery-unit-and-restart.md#t2-short-seal)). If the grant is durably staged in the old stream: after `INSTALLING`, the successor appends a DECLINE for it in the continued stream (allowed only by the R02 graph rule above), and A resolves NO_EFFECT by the ordinary rule. The successor never COMMITs an old-lifetime grant, and acceptances sent to the old incarnation are void. If the grant is **not** durably staged at O, the successor stages it and then DECLINEs it, but only if every earlier return of O was completed, and under the other conditions of the [stage-then-DECLINE route](#stage-then-decline) below. Otherwise it stays `WAITING(origin-grant-not-durable)`. |
 | Partial final frame (torn tail) | Classified by G-04. If no retained acceptance (or other durable-prefix assertion) for the stream has `DurableThrough >= n`, the tail is released under the seal to the `torn-evidence` tree, and the grant is then treated as `staged`. Otherwise `QUARANTINED`. |
 | Durable DECLINE; NO_EFFECT/result incomplete (`decline`) | A completes the NO_EFFECT selection. The successor appends the result to the continued stream, and M retains it. |
 | Durable COMMIT; COMMIT_ACCEPT, selection or result unknown (`pending`) | The successor resends the exact commit fragment from its verified disk. M accepts again over the successor's session. No `MemoryAcceptance` field names the origin incarnation, so the new incarnation is bound at the session level, not in the acceptance bytes. A selects, if it has not yet. RESULT_PROTECTED continues with the result appended to the continued stream. No re-execution. |
@@ -328,8 +328,12 @@ default). Everything else waits as before.
 
 **Conditions.** All must hold:
 
-1. **First return.** O has exactly one earlier launch under this authority,
-   `launch0`, and no other node can hold frames of O's stream (no copies, no
+1. **Nothing older is open.** `launch0` is O's last launch under this authority. If O had
+   others before it, each return between them was **completed**: A admitted that launch,
+   and every slot of the launches before it is published (2026-12-30; *before:* only O's
+   first return). A knows it by its own seals and reports of those returns, and O's
+   stream has one report for each, by the launch that came, about the one right before it.
+   No other node can hold frames of O's stream (no copies, no
    checkpoints). Otherwise the closure is `WAITING(origin-grant-not-durable)`.
 2. A is continuous. It has the exact grant frame, of kind 3, durable in its own
    stream below the seal. g is not selected. If A is not continuous, this is `er3`.
@@ -375,13 +379,14 @@ protected; no other grant passes it before.
 
 **A loss on the way.** A torn tail that was released under a durable seal is no mark
 of a loss: the seal names its length and hash, and G-04 has compared it with every
-statement. If the successor stops at any step after its start, its next start would
-be a second return: refused, g stays unresolved and its slot reserved. So nobody has
-to prove from O's disk that F1 was permitted.
+statement. If the successor stops before A has admitted it, its return is not
+completed and condition 1 refuses every later one: g stays unresolved and its slot
+reserved. So nobody has to prove from O's disk that F1 was permitted. After a completed
+return F1 is a frame of the successor for a published slot, which A has too.
 
 **What a wider rule would need**, and this one leaves out:
 
-- More than one return: exclusion facts, a report and a seal for **each** earlier
+- A return after one that was not completed: exclusion facts, a report and a seal for **each** earlier
   launch, also one that never got a report; no install while an unresolved grant is
   in no seal; and the seal's exact bytes durable at O before F1, so that a later
   launch can prove its right.

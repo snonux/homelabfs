@@ -306,7 +306,7 @@ func validateNormalBody(f Frame) error {
 // The first status is just the installed hash. Two more round trips on
 // that connection bind the seal and activation to the same authority. An origin
 // that may have left a write open sends RestartOpen for RestartSeal: beside the
-// proposal it has the last frames of its journal. The answer is the seal and, if the
+// proposal it has the reports of its earlier returns and the last frames of its journal. The answer is the seal and, if the
 // origin never had the open write, A's grant for it. If a write is open the origin then
 // sends RestartEnd for RestartActivate, with what it wrote behind its report: nothing, its
 // DECLINE, or its fragment and its DECLINE. The answer has a certificate, and
@@ -321,7 +321,10 @@ const (
 
 // maxRestartOpen bounds RestartOpen: a report, a proof and one write's frames, or a seal
 // and a grant.
-const maxRestartOpen = 512 << 10
+const maxRestartOpen = 512<<10 + MaxReturns*64<<10
+
+// MaxReturns bounds how often an origin may come back: RestartOpen has a report of each.
+const MaxReturns = 64
 
 func restartBody(f Frame) bool {
 	n := len(f.Body)
@@ -348,7 +351,7 @@ func restartBody(f Frame) bool {
 		if f.Kind == StatusReply {
 			return ok && len(parts) <= 2
 		}
-		return ok && len(parts) >= 2 && len(parts) <= 6
+		return ok && len(parts) >= 2 && len(parts) <= 6+MaxReturns-1
 	case RestartEnd:
 		if f.Kind == StatusReply || n < 65 || n > 64<<10 {
 			return n > 65 && n <= 64<<10

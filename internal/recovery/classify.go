@@ -46,11 +46,11 @@ const (
 // SlotEvidence is what a restart knows about one in-flight slot of the old
 // lifetime. Sequencer is A's continuity; Partner is B's and matters only for
 // an owner-origin slot (O = A). Staged, Commit and Decline come from the
-// verified old stream; the rest from A's continuous ledger and O. FirstReturn is
-// Ledger.FirstReturn.
+// verified old stream; the rest from A's continuous ledger and O. Settled is
+// Ledger.Settled.
 type SlotEvidence struct {
 	OwnerOrigin        bool
-	FirstReturn        bool
+	Settled            bool
 	Sequencer, Partner Fact
 	Staged             Fact
 	Commit, Decline    Fact
@@ -97,7 +97,7 @@ func Classify(e SlotEvidence) Verdict {
 	case Yes:
 		return Verdict{Class: ClassStaged, Treatment: TreatDecline}
 	case No:
-		if e.FirstReturn && !e.OwnerOrigin && e.Selected == No && e.ResultProtected == No && e.Published == No {
+		if e.Settled && !e.OwnerOrigin && e.Selected == No && e.ResultProtected == No && e.Published == No {
 			return Verdict{Class: ClassStaged, Treatment: TreatStage}
 		}
 		return held(Waiting, ReasonGrantNotDurable)

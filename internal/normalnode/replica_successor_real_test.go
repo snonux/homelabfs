@@ -142,7 +142,7 @@ func unsavedSlot(t *testing.T, v *viewWorld, slot uint64) *finishedSlot {
 	h := openWrite(t, v, slot, false)
 	delete(h.frames, h.part)
 	h.streams[h.c] = h.streams[h.c][:len(h.streams[h.c])-1]
-	h.ledger = func(l *recovery.Ledger) { l.FirstReturn = true }
+	h.ledger = func(l *recovery.Ledger) { l.Settled = true }
 	return h
 }
 

@@ -95,6 +95,22 @@ func (s Sample) owes(node, peer int, seeds []Seed) bool {
 	return true
 }
 
+// sent is how many frames of node's last seed peer has.
+func (s Sample) sent(node, peer int, seeds []Seed) (through, all uint64) {
+	for _, seed := range seeds {
+		if seed.Node != node {
+			continue
+		}
+		through, all = 0, seed.Frames
+		for _, c := range s.Copies {
+			if c.Replica == peer && c.Origin == node && c.Journal == seed.Journal {
+				through = c.Through
+			}
+		}
+	}
+	return through, all
+}
+
 // StartDaemon starts replication-serve and what records it. An authority of the
 // last lifetime names launches that are gone, so it is put aside first. So is
 // the admin socket that a killed daemon leaves: Administration.md has the
@@ -365,8 +381,8 @@ func readyLines(name string) ([]daemonLine, error) {
 // errNotSeen: the daemon had its time and did not get there.
 var errNotSeen = errors.New("not seen in time")
 
-// Wait looks once a second until want holds: ready, delivered, or owes-N (all
-// but node N have this node's seeds). It only paces the run; the judge decides
+// Wait looks once a second until want holds: ready, delivered, owes-N (all
+// but node N have this node's seeds) or under-way-N (node N has some frames of the last one). It only paces the run; the judge decides
 // from the record. So each look goes into it beside those of observe: the driver
 // goes on at once after the look that satisfied it, and the stage can be over
 // before observe looks again. A daemon that ended is no reason to wait on.
@@ -413,6 +429,10 @@ func (g Guest) holds(part, want string, s Sample, seeds []Seed) (bool, error) {
 		events, err := readLines[Event](filepath.Join(g.partDir(part), "events.jsonl"))
 		return readyAt(events, lines, time.Now()) == (want == "ready"), err
 	default:
+		if _, err := fmt.Sscanf(want, "under-way-%d", &peer); err == nil {
+			through, all := s.sent(g.Self, peer, seeds)
+			return through > 0 && through < all, nil
+		}
 		if _, err := fmt.Sscanf(want, "owes-%d", &peer); err != nil {
 			return false, fmt.Errorf("nothing to wait for: %q", want)
 		}

@@ -294,6 +294,17 @@ func (e *Endpoint) ExpectIncarnation(peer, incarnation fsapi.UUID) error {
 	return nil
 }
 
+// ForgetIncarnation drops the expectation of peer that c left, once c has ended, so that
+// another launch may greet. It is for an endpoint whose Negotiator alone decides which
+// launch it takes, as that of a restart does; no other endpoint may use it.
+func (e *Endpoint) ForgetIncarnation(c *Conn) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if c.stopped() && e.incarnations[c.peer] == c.peerInc {
+		delete(e.incarnations, c.peer)
+	}
+}
+
 // InstallRegistry atomically invalidates all sessions, queued traffic and pending
 // handshakes. Only a strictly newer snapshot of this cluster is accepted.
 func (e *Endpoint) InstallRegistry(r *cluster.Registry) error {
@@ -551,11 +562,14 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	e.mu.Unlock()
 	if !valid {
 		if c.place == placeTakeover && d == Incoming && c.checkStep(f, d) != nil { // it was read, so it is told (C82)
-			e.tellsOfTakeover(c, f.Kind)
+			e.tellsOfMessage(c, f.Kind)
 		}
 		return net.ErrClosed
 	}
 	if f.Kind == Hello || f.Kind == HelloOK {
+		if d == Incoming {
+			e.tellsOfMessage(c, f.Kind)
+		}
 		return fmt.Errorf("handshake on established connection")
 	}
 	if c.place == placeTakeover {

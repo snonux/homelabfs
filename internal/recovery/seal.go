@@ -37,11 +37,11 @@ type Ledger struct {
 	// A count of durable frames cannot replace the target's identity.
 	RetainedFrames map[record.NormalRef][]byte
 	Assertions     []segment.DurableAssertion
-	// FirstReturn: Old is the only earlier launch of its node, no other node can hold a
-	// frame of it, and every grant is of kind 3 and durable at A. Only then may the
+	// Settled: no launch of the node before Old left anything open, no other node can hold a
+	// frame of Old, and every grant is of kind 3 and durable at A. Only then may the
 	// successor stage and DECLINE a grant that O's disk never had (Takeover part 2,
 	// stage-then-DECLINE). Otherwise such a grant waits.
-	FirstReturn bool
+	Settled bool
 }
 
 // Submission is the successor's reports for one old launch, one per stream,
@@ -66,6 +66,7 @@ type Reconciliation struct {
 	Seal     record.LifetimeSeal
 	Verdicts map[record.NormalRef]Verdict
 	Resend   []record.NormalRef
+	Earlier  int // the published grants of launches before the old one
 }
 
 func stop(h Hold, reason string) Reconciliation { return Reconciliation{Hold: h, Reason: reason} }
@@ -161,7 +162,7 @@ func seal(l Ledger, s Submission, hash record.Hash, o observed) Reconciliation {
 	if len(p.Grants)+len(p.Retained) > 0 {
 		p.State = 2
 	}
-	out.Seal = p
+	out.Seal, out.Earlier = p, len(l.Earlier)
 	return out
 }
 
@@ -169,7 +170,7 @@ func seal(l Ledger, s Submission, hash record.Hash, o observed) Reconciliation {
 // choice are No only when the grant's origin stream was reported: the report
 // covers its complete verified prefix. Otherwise they stay Unknown.
 func evidence(l Ledger, g LedgerGrant, o observed) SlotEvidence {
-	e := SlotEvidence{Sequencer: Yes, FirstReturn: l.FirstReturn, Selected: g.Selected, ResultProtected: g.ResultProtected, Published: g.Published}
+	e := SlotEvidence{Sequencer: Yes, Settled: l.Settled, Selected: g.Selected, ResultProtected: g.ResultProtected, Published: g.Published}
 	if !o.streams[g.Origin] {
 		return e
 	}
@@ -323,6 +324,9 @@ func (o *observed) frame(ref record.NormalRef, rec record.NormalRecord, grants m
 	switch p := rec.Payload.(type) {
 	case record.OriginFragment:
 		g, err := record.NormalReference(p.GrantBytes)
+		if err == nil && slices.Contains(earlier, g) {
+			return "" // Old staged and declined it for the launch before it
+		}
 		if err != nil || grants[g] != ref.Stream {
 			return "unknown-grant"
 		}

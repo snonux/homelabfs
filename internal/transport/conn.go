@@ -316,13 +316,13 @@ func (c *Conn) readLoop() {
 		f, err := c.readFrame(context.Background(), c.limits.Message)
 		if err != nil {
 			if _, bad := errors.AsType[*frameError](err); bad {
-				c.endpoint.tellsOfTakeover(c, 0)
+				c.endpoint.tellsOfMessage(c, 0)
 			}
 			return
 		}
 		id := c.endpoint.cfg.Identity
 		if f.Session != c.session || f.Connection != c.connection || f.Source != c.peer || f.SourceIncarnation != c.peerInc || f.Destination != id.Node || f.DestinationIncarnation != id.Incarnation || f.Class != c.class || !allowedClass(f.Kind, c.class) {
-			c.endpoint.tellsOfTakeover(c, f.Kind)
+			c.endpoint.tellsOfMessage(c, f.Kind)
 			return
 		}
 		if f.Kind == Ping && c.normal.Load().keepalives() {

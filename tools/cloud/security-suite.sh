@@ -7,7 +7,7 @@
 # It is no lab run: the VMs share one host, are emulated without KVM, and the mesh, the
 # outsider and the backup are made here. HELD is never a PASS of a row.
 #
-# Parts: mesh outsiders tunnel-loss routes-moved locked-key replay family-six. mesh always runs.
+# Parts: mesh outsiders tunnel-loss routes-moved interface-key locked-key replay family-six. mesh always runs.
 # Files, VMs, ports, lock and exit status as for tools/cloud/native-suite.sh; the evidence is in
 # HFS_VMS/security-suite/RUN, the run's keys beside it in RUN.private, and each run leaves its
 # dataset hfsdata0/sec-DATE-rN on every VM. A FINDING in the verdict is a weakness of the
@@ -16,7 +16,7 @@ set -euo pipefail
 TOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 readonly TOP VM=$TOP/tools/cloud/vm.sh VMS_DIR=${HFS_VMS:-$HOME/hfs-vms}
 export HFS_NATIVE_SOON=${HFS_NATIVE_SOON:-300} HFS_NATIVE_LIMIT=${HFS_NATIVE_LIMIT:-28800} HFS_NATIVE_FRAMES=${HFS_NATIVE_FRAMES:-200}
-readonly ALL=(mesh outsiders tunnel-loss routes-moved locked-key replay family-six)
+readonly ALL=(mesh outsiders tunnel-loss routes-moved interface-key locked-key replay family-six)
 PARTS_ONLY='' OUT=''
 # shellcheck source=tools/cloud/suite-vms.sh
 source "$TOP/tools/cloud/suite-vms.sh"
@@ -158,6 +158,38 @@ part_routes_moved() {
 	stage home && detours off && act 2 via tunnel && all_well && halt
 }
 
+# The daemons keep to wg0 by themselves (all_origin_replication_interface), and no filter is on. They act at once,
+# so a stage in which the way goes begins before that.
+part_interface_key() {
+	all guard off && each prepare -part "$C" -interface wg0 && stage missing || return 1
+	act 1 tunnel down && native 1 start -part "$C" -name keyless && act 1 refused "$C" down && act 1 tunnel gone || return 1
+	native 1 start -part "$C" -name keyless && act 1 refused "$C" gone && act 1 tunnel again || return 1
+	each seed -part "$C" -frames "$FRAMES" && stage start && begin 0 1 2 && authority 0 1 2 && all_well && stage healthy && nap "$HOLD" || return 1
+	all watch gone && loses gone && all watch moved && loses moved && halt || return 1
+	# Once more while n1 sends n0 its frames.
+	loaded 2 busy-gone && loaded 3 busy-moved || return 1
+	stage start-six && all family 6 && begin 0 1 2 && authority 0 1 2 && all_well && act 0 listen "$C" && stage six && nap "$HOLD" && halt
+}
+loaded() { # NUMBER LABEL
+	each seed -part "$C" -number "$1" -frames $((5 * FRAMES)) && all watch "$2" && stage "begin-$2" && begin 0 1 2 && authority 0 1 2 && loses "$2" && halt
+}
+loses() { # LABEL: wg0 of n1 is destroyed (gone), or the routes to n0 and n1 go over the private wire (moved); then it is repaired
+	local n
+	stage "$1" || return 1
+	case $1 in busy*) awaits 1 under-way-0 || return 1 ;; esac
+	# Of n0 and n1 the first to lose its way ends their connections: once it is n0, once n1.
+	case $1 in
+	*gone) act 1 since "$C" "$1" tunnel gone ;;
+	busy-moved) act 1 since "$C" "$1" detour on 0 && act 0 since "$C" "$1" detour on 1 && act 2 since "$C" "$1" detour on 0 ;;
+	*) act 0 since "$C" "$1" detour on 1 && act 1 since "$C" "$1" detour on 0 && act 2 since "$C" "$1" detour on 0 ;;
+	esac && nap "$HOLD" && awaits 0 unready && awaits 1 unready && stage "$1-back" || return 1
+	case $1 in *gone) act 1 tunnel again ;; *) detours off ;; esac && all_well || return 1
+	# A probe without data on each card shows that tcpdump saw to the end what goes in clear.
+	for n in 0 1 2; do
+		tap "$n" "probe-$1" "172.31.253.1$((n + 1))" "172.31.253.1$(((n + 1) % 3 + 1))" 2 && tap "$n" "probe-$1" 10.0.2.15 10.0.2.2 2 && act "$n" leaks "$C" "$1" || return 1
+	done
+}
+
 part_locked_key() {
 	all guard on && fresh "$FRAMES" && act 0 crypt make "$C" && stage first && begin 0 1 2 && authority 0 1 2 && all_well && halt || return 1
 	stage locked && act 0 crypt lock "$C" && native 0 start -part "$C" -name keyless && act 0 crypt look "$C" empty || return 1
@@ -201,7 +233,7 @@ after_part() {
 	for n in 0 1 2; do
 		for p in daemon observe; do in_guest "$n" 150 tool end -name "$p"; done
 		case $C in mesh) ;; *) in_guest "$n" 300 tool inspect -part "$C" ;; esac
-		[ "$C" != family-six ] || in_guest "$n" 60 family 4
+		case $C in family-six | interface-key) in_guest "$n" 60 family 4 ;; esac
 	done >>"$D/after.log" 2>&1
 	for n in 0 1 2; do
 		fetch "$n" "$C" || say "NOTE n$n: no record of part $C"

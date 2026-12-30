@@ -19,6 +19,7 @@ import (
 // allowOpen lets old leave one write or one sync open, whose last frames are tail.
 func (x *serialExclusion) allowOpen(tail [][]byte) {
 	x.unfinished = true
+	x.returned, tail = takeReturned(tail)
 	for _, raw := range tail {
 		x.tail = append(x.tail, bytes.Clone(raw))
 	}
@@ -32,6 +33,13 @@ func (c *closure) finishLeft(ctx context.Context, seal record.LifetimeSeal, r re
 	c.machine.EndRevokedBarriers(seal.Old)
 	if c.syncRoute != nil {
 		c.syncRoute.clear()
+	}
+	for ref, raw := range r.Frames { // it stays in old's journal, and A needs all of that at the next return
+		if _, held := c.frames.Frame(ref); !held && ref.Kind == record.NormalBarrierKind {
+			if err := c.frames.Retain(ref, raw); err != nil {
+				return nil, err
+			}
+		}
 	}
 	left, ok := c.machine.LeftBy(seal.Old)
 	if !ok || left.Barrier || left.Grant == nil && (len(seal.Unresolved) != 0 || len(added) != 0) {
@@ -273,8 +281,8 @@ func (t *RestartSeal) finish(ctx context.Context, raw []byte) error {
 		if err := cl.endResult(ctx, raw); err != nil {
 			return err
 		}
-		if !cl.machine.Quiescent() {
-			return ErrNotReady
+		if err := cl.completed(t); err != nil {
+			return err
 		}
 		t.certificate = nil
 		return nil

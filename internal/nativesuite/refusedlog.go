@@ -53,7 +53,7 @@ func securityLines(name string) ([]securityLine, error) {
 	var out []securityLine
 	for line := range bytes.Lines(raw) {
 		var l securityLine
-		if json.Unmarshal(line, &l) == nil && strings.HasPrefix(l.Msg, "security: ") {
+		if json.Unmarshal(line, &l) == nil && l.Reason != "" && strings.HasPrefix(l.Msg, "security: ") {
 			out = append(out, l)
 		}
 	}

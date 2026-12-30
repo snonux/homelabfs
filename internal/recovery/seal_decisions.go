@@ -100,12 +100,13 @@ func (m *Machine) checkDecisions(seal *sealed, resend []record.NormalRef, grant 
 	return m.queueCommits(staged, resend)
 }
 
-// unstagedGrant checks the grant that A sent because this disk never had it. Only the
-// first return may stage it, and nothing that was scanned may name it. The caller checks
+// unstagedGrant checks the grant that A sent because this disk never had it. Only a
+// launch before which every return was completed may stage it, and nothing that was scanned may name it. The caller checks
 // that the seal has it as unresolved.
 func (m *Machine) unstagedGrant(p record.LifetimeSeal, raw []byte) (record.NormalRef, record.NormalGrant, bool) {
 	ref, err := record.NormalReference(raw)
-	if err != nil || len(m.cfg.PriorOrder) != 1 || p.Old != m.cfg.Previous || !slices.Contains(p.Unresolved, ref) || len(m.scans) != 1 {
+	if err != nil || p.Old != m.cfg.Previous || !slices.Contains(p.Unresolved, ref) || len(m.scans) != 1 ||
+		len(m.reports) != 1 || !ReturnedInOrder(m.scans[0].Frames, m.cfg.PriorOrder) {
 		return ref, record.NormalGrant{}, false
 	}
 	g, ok := m.issuedGrant(p, raw)
@@ -155,6 +156,9 @@ func (m *Machine) stagedGrants(p record.LifetimeSeal) (map[record.NormalRef]*sta
 				return nil, false
 			}
 			key, err := record.NormalReference(part.GrantBytes)
+			if err == nil && m.endedBefore(part.GrantBytes, p) {
+				continue
+			}
 			if err != nil || staged[key] != nil || !slices.Contains(p.Grants, key) {
 				return nil, false
 			}
@@ -166,6 +170,15 @@ func (m *Machine) stagedGrants(p record.LifetimeSeal) (map[record.NormalRef]*sta
 		}
 	}
 	return staged, true
+}
+
+// endedBefore reports whether raw is a grant of a launch before Old, which Old staged and
+// ended when it came back. BuildReports has found the result of it, or that launch
+// would have a report of its own.
+func (m *Machine) endedBefore(raw []byte, p record.LifetimeSeal) bool {
+	f, err := record.DecodeNormal(raw)
+	g, ok := f.Payload.(record.NormalGrant)
+	return err == nil && ok && len(m.reports[g.OriginLaunch]) == 0 && m.cfg.PriorOrder[g.OriginLaunch] != 0 && m.cfg.PriorOrder[g.OriginLaunch] < m.cfg.PriorOrder[p.Old]
 }
 
 func (g *stagedGrant) choose(f Frame, c record.OriginChoice, old record.Launch) bool {

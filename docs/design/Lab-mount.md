@@ -2,7 +2,7 @@
 
 Built 2026-12-27 for task `9d5`, off by default, for disposable data only. A stock
 Rocky kernel mounts one volume of three nodes at A and at C, in VMs. Never on the lab.
-Since 2026-12-29 node C can come back once with its data ([below](#node-c-comes-back)).
+Node C can come back with its data (once since 2026-12-29, again and again since 2026-12-30) ([below](#node-c-comes-back)).
 
 It extends [M1](Core-client-io.md#m1-for-one-disposable-volume), whose export takes
 only the project's own test client.
@@ -96,8 +96,8 @@ that yet; `TestLabRestartThreeVMs` does it by its own code.
 by its new boot ID that the old daemon is gone, and sends A a report of its journal. A
 compares it with its own memory: every frame of every write must be the same and
 published, but for one that C left open, and there must be as many syncs as A completed.
-A never sees the bytes of those, so C checks its own before it reports. Only then does A take the new launch of C,
-once. A passes calls on after C has asked A for something: before that C would refuse
+A never sees the bytes of those, so C checks its own before it reports. Only then does A take the new launch of C.
+A passes calls on after C has asked A for something: before that C would refuse
 one, which would end the session. C does not touch the root's mode again.
 
 **What C left open.** One change or one sync can be under way when C stops. It ends before
@@ -123,6 +123,19 @@ change is open, tag 4 replaces tag 2: C may add what it wrote for it, and A answ
 the digest of its seal and its certificate for the decision. C sends the durable result with
 tag 5, and only then A admits it.
 
+**Again.** C may come back again after each return that was completed: A has admitted that launch,
+and everything of the launches before it is published. A return that failed is C's last.
+
+- C goes on in its one journal. Each return adds one report, by the new launch about the one right
+  before it. C sends the reports of its earlier returns along with the last frames.
+- A keeps the seal and the report of each completed return, and every frame. It compares the
+  reports byte for byte, and checks C's whole journal again from its own memory. The new seal
+  has only the changes of the last launch.
+- A never takes a launch again that has left, and waits a limited time from the moment that a new
+  one has greeted it.
+- The model has two returns in a row ([results](../../spec/tla/AllOrigin-results.md)); the
+  daemon's test has 64.
+
 **The operator.**
 
 1. After a crash remove `control/serve-admin.sock` on C, once no daemon runs there. The daemon
@@ -131,26 +144,25 @@ tag 5, and only then A admits it.
 3. C's log says `lab NFS export ready`, A's `node C is back with its data`.
 
 These starts are refused before they count: no reboot, an old socket, a port of C that is
-taken, A or the etcd silent, a start without `--restart`, node A or B, a third start.
+taken, A or the etcd silent, a start without `--restart`, node A or B, a start after one that did not
+come back (C's journal has no report of it), a second journal, and the 65th return.
 
-After a power cut A can take up to 30 s to notice that the old session is gone. C asks
-again for 60 s.
+After a power cut A can take up to 30 s to notice that the old session is gone, and up to a minute for the exchange of the return before. C asks again for 90 s.
 
 **Limits.**
 
-- Once. The ordered restart takes only C's second launch; after another loss every call
-  gets `NFS3ERR_IO`. So does every call if that launch reached A and does not serve
-  within three minutes.
+- 64 returns, each after a completed one. If a launch of C reached A and is not admitted within three
+  minutes, every call gets `NFS3ERR_IO` from then on.
 - A start that passes these checks and then fails for another reason, such as a full disk,
   a disk so slow that reading and syncing C's journal takes over a minute,
-  or an A that stops at that moment, has used the return up.
+  or an A that stops at that moment, was C's last. So was a start that counted and stopped before it reached A.
 - C stays out if its disk lacks or damaged a frame that it had once told A to be durable, as
   after a disk that lies about a sync, or if its last frame has the full length and wrong bytes. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops
   while C is away, nothing serves the volume again.
-- The room for changes is that of the whole run, both launches of C together.
+- The room for changes is that of the whole run, all launches of C together.
 - A directory listing that was under way starts again (`BAD_COOKIE`).
 - A client can send a call again that the old launch answered, when it did not get that
   answer. C's new NFS server does not know it, as after the restart of any NFS server: a
@@ -202,7 +214,7 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
-| Restart of a node | C once, with its own key ([above](#node-c-comes-back)); any other stays out, its data is on its disk, but not served |
+| Restart of a node | C, with its own key ([above](#node-c-comes-back)); any other stays out, its data is on its disk, but not served |
 - **Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same
