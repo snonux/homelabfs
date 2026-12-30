@@ -1,0 +1,255 @@
+package fencehost
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// guest is one VM. Its lock is held while it starts, so nobody proves an end meanwhile.
+type guest struct {
+	member   Member
+	dir      string // of vm.sh
+	id, node record.UUID
+
+	mu      sync.Mutex
+	launch  codec.NodeLaunch
+	pid     int
+	process *os.File      // a pidfd: this very process, never another one with its number
+	over    chan struct{} // closed when it ended
+	ended   time.Time     // set before over is closed
+	lost    error         // why the watch failed; set before over is closed
+}
+
+func (g *guest) target() codec.Target { return codec.Target{VM: g.id, Launch: g.launch} }
+func (g *guest) disk() string         { return g.dir + "/root.qcow2" }
+func (g *guest) socket() string       { return g.dir + "/qmp.sock" }
+
+// serial names the launch to its guest. It comes with the machine, as Takeover part 8 ("Whose incarnation the stop names") wants
+// it, and is on no disk: kenv smbios.system.serial on FreeBSD.
+func (g *guest) serial() string {
+	return hex.EncodeToString(g.launch.Incarnation[:]) + "." + hex.EncodeToString(g.launch.Launch[:])
+}
+
+func (g *guest) arguments() string {
+	u := hex.EncodeToString(g.id[:])
+	u = u[:8] + "-" + u[8:12] + "-" + u[12:16] + "-" + u[16:20] + "-" + u[20:]
+	return "-qmp unix:" + g.socket() + ",server=on,wait=off -smbios type=1,uuid=" + u + ",serial=" + g.serial()
+}
+
+// processes are all processes that name the disk of this VM as QEMU does.
+func (g *guest) processes() (pids []int, err error) {
+	all, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range all {
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil {
+			continue
+		}
+		args, err := arguments(pid)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+			continue // it ended meanwhile
+		}
+		if err != nil {
+			return nil, err // it could be the VM
+		}
+		for _, a := range args {
+			if strings.HasPrefix(a, "file="+g.disk()+",") {
+				pids = append(pids, pid)
+				break
+			}
+		}
+	}
+	return pids, nil
+}
+
+func arguments(pid int) ([]string, error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	return strings.Split(string(raw), "\x00"), err
+}
+
+// watch takes hold of the process of the launch that was just started.
+func (g *guest) watch(clock fencebroker.Clock) error {
+	running, err := g.processes()
+	if err != nil || len(running) != 1 {
+		return errors.Join(fmt.Errorf("fencehost: %s has the processes %v", g.member.VM, running), err)
+	}
+	fd, err := unix.PidfdOpen(running[0], unix.PIDFD_NONBLOCK)
+	if err != nil {
+		return fmt.Errorf("fencehost: %s: %w", g.member.VM, err)
+	}
+	process := os.NewFile(uintptr(fd), "pidfd")
+	// The number could be another process by now. If this one carries the launch and lives after the look, it is the one held.
+	args, err := arguments(running[0])
+	mine := false
+	for _, a := range args {
+		mine = mine || strings.HasPrefix(a, "type=1,") && strings.HasSuffix(a, ",serial="+g.serial())
+	}
+	if gone, pollErr := exited(fd, 0); err != nil || pollErr != nil || gone || !mine {
+		return errors.Join(fmt.Errorf("fencehost: process %d is not the launch of %s (ended: %v)", running[0], g.member.VM, gone), err, pollErr, process.Close())
+	}
+	g.pid, g.process, g.ended, g.lost = running[0], process, time.Time{}, nil
+	over := make(chan struct{})
+	g.over = over
+	go func() {
+		defer close(over)
+		if _, err := exited(fd, -1); err != nil {
+			g.lost = err
+			return
+		}
+		g.ended = clock.Now()
+	}()
+	return nil
+}
+
+// exited waits until the process of a pidfd has ended, all its threads included.
+func exited(fd, milliseconds int) (bool, error) {
+	for {
+		p := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}} //nolint:gosec // a descriptor
+		n, err := unix.Poll(p, milliseconds)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err == nil && n > 0 && p[0].Revents&unix.POLLIN == 0 {
+			err = fmt.Errorf("fencehost: poll of a process: %#x", p[0].Revents)
+		}
+		return n > 0 && err == nil, err
+	}
+}
+
+// release lets go of a process that ended. One that runs stays watched until this program ends.
+func (g *guest) release() error {
+	if g.process == nil || !g.isOver() {
+		return nil
+	}
+	err := g.process.Close()
+	g.process = nil
+	return err
+}
+
+func (g *guest) isOver() bool {
+	select {
+	case <-g.over:
+		return true
+	default:
+		return false
+	}
+}
+
+// executor implements fencebroker.Executor.
+type executor struct{ *Host }
+
+// hold gives the guest of a call, locked, if the call names its last launch.
+func (x executor) hold(c fencebroker.Call) (*guest, error) {
+	g, err := x.guest(func(g *guest) bool { return g.id == c.Target.VM && g.node == c.Target.Node })
+	if err != nil {
+		return nil, err
+	}
+	if !g.mu.TryLock() {
+		return nil, errors.New("fencehost: the VM is being started")
+	}
+	if g.launch != c.Launch || g.over == nil {
+		g.mu.Unlock()
+		return nil, fmt.Errorf("fencehost: launch %v of %s is not the one that is watched", c.Launch.Launch, g.member.VM)
+	}
+	return g, nil
+}
+
+// Stop presses the power button of the VM, and nothing else: a guest that does not follow runs on, and the stop ends UNKNOWN.
+// As in the lab a VM that ended by itself takes no stop; the broker then sees by Observe that it is gone.
+func (x executor) Stop(ctx context.Context, c fencebroker.Call) error {
+	g, err := x.hold(c)
+	if err != nil {
+		return err
+	}
+	defer g.mu.Unlock()
+	if g.isOver() {
+		return errors.New("fencehost: the launch has ended already")
+	}
+	x.cfg.Say("fence host: stop %s, attempt %d", g.member.VM, c.Attempt)
+	return powerdown(ctx, g.socket(), min(c.Deadline.Sub(x.cfg.Clock.Now()), fencebroker.RPCBudget))
+}
+
+// Observe says that the launch ended only if this program held its process until its end and no process has the disk.
+func (x executor) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observation, error) {
+	o := fencebroker.Observation{Launch: c.Launch, HostBoot: x.boot}
+	g, err := x.hold(c)
+	if err != nil {
+		return o, err
+	}
+	defer g.mu.Unlock()
+	if g.isOver() {
+		o.Exited, o.Continuous, o.Stopped = g.lost == nil, g.lost == nil, g.ended
+	} else {
+		o.Continuous = true
+	}
+	running, err := g.processes()
+	o.NoDomain, o.NoReplacement = err == nil && len(running) == 0, err == nil && len(running) == 0
+	return o, err
+}
+
+// powerdown says system_powerdown to QEMU and waits until it took it.
+func powerdown(ctx context.Context, socket string, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	if end, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(end)
+	}
+	lines := bufio.NewScanner(c)
+	if !lines.Scan() || !bytes.Contains(lines.Bytes(), []byte(`"QMP"`)) {
+		return fmt.Errorf("fencehost: QEMU greets with %q: %w", lines.Text(), lines.Err())
+	}
+	for _, command := range []string{"qmp_capabilities", "system_powerdown"} {
+		if _, err := fmt.Fprintf(c, "{\"execute\":%q}\n", command); err != nil {
+			return err
+		}
+		if err := answer(lines, command); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func answer(lines *bufio.Scanner, command string) error {
+	for lines.Scan() {
+		var m struct {
+			Return, Error json.RawMessage
+			Event         string
+		}
+		if err := json.Unmarshal(lines.Bytes(), &m); err != nil {
+			return err
+		}
+		switch {
+		case m.Event != "":
+		case m.Error != nil || m.Return == nil:
+			return fmt.Errorf("fencehost: %s: %s", command, lines.Text())
+		default:
+			return nil
+		}
+	}
+	return fmt.Errorf("fencehost: QEMU does not answer %s: %w", command, errors.Join(lines.Err(), errors.New("no line")))
+}
