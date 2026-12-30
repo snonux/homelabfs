@@ -8,7 +8,7 @@
 > clients that write while a node, its links or etcd fail).
 
 Status, 2026-12-30: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). Since then twelve rows have tests with writing
+machine and on three FreeBSD VMs (section 6). Since then ten rows have tests with writing
 clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
 
@@ -22,8 +22,9 @@ carries production, so no window opens there until Paul decides how lab work goe
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-What no test here has yet: the start of all nodes (`ad5`, T15), a B that starts again beside a healthy A, and several
-volumes. So R03, R06, R09 and F05 have no more than their part of window 1, if any.
+What no test here has yet: a node that returns after a takeover, which only the takeover's own `TestLabTakeoverTwiceThreeVMs` has
+(`ad5`, T14), and the start of all nodes (T15), so R03, R05, R06, R07, R09 and F05 have
+no more than their part of window 1, if any.
 
 In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
 daemon is stopped, as the loopback tests do. They are valid frames, **not client
@@ -209,7 +210,6 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `PartnerDies` | R10 | B loses its power during a takeover: the attempt ends by the name of B's new launch, the volume stays closed | the other participants: the controller is in `TestLabTakeoverControllerDiesThreeVMs` |
 | `ResyncInterrupted` | D04 | B is ordered to fetch A's checkpoint while C is out of its reach, and the link is cut in the middle of the fetch again and again. The checkpoint is one chunk, so the fetch begins it anew each time. B gives no view before all is there, and then the same digest as A. Clients write through the NFS mounts of A and C meanwhile | a journal that was trimmed: no daemon trims here. The order also reaches B only behind all frames of A before it |
 | `SlowReplica` | D05 | C's disk is slow and C falls behind; B's client goes on, and C has all afterwards | the bound of a queue, and the reserve of the retention |
-| `OldOwnerReturns` | R07, R05 | A is cut off while its own clients write, so the end of its journal is nowhere else, and loses its power. C takes over with B. A comes back as a node that keeps copies and gets what C wrote meanwhile. The end of its old journal stays on its disk as it was, and nothing of it shows at C, nor at A, which leads after a second takeover | frames that are sorted into kinds (`DIVERGENT_SUFFIX`): nothing reads the old journal. A return of an A that is only cut off |
 
-F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R03 (B starts again beside a healthy A: it has no way back but
-the next takeover, which gives it up), R09 and F05 (all nodes start again, T15), and R06 (several volumes on three nodes).
+F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R03, R05 and R07 (a node that comes back after a takeover; `TestLabTakeoverTwiceThreeVMs` has a part of it), R09 and
+F05 (all nodes start again, T15), and R06 (several volumes on three nodes).
