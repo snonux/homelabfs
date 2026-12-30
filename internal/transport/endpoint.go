@@ -295,6 +295,13 @@ func (e *Endpoint) ExpectIncarnation(peer, incarnation fsapi.UUID) error {
 	return nil
 }
 
+// HoldsTo says whether launch is the one that this endpoint expects of peer. Without any expectation it is false.
+func (e *Endpoint) HoldsTo(peer, launch fsapi.UUID) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return launch.Valid() && e.incarnations[peer] == launch
+}
+
 // ForgetIncarnation drops the expectation of peer that c left, once c has ended, so that
 // another launch may greet. It is for an endpoint whose Negotiator alone decides which
 // launch it takes, as that of a restart does; no other endpoint may use it.
