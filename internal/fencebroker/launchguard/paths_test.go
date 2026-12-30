@@ -529,7 +529,8 @@ func validLaunchKind(line string, k kind) bool {
 		`tools/lab/cl5_cuts.py: started = vm("start", name, env={**os.environ, "HFS_VM_ARGS": extra})`:
 		return k == cloudVM
 	case `tools/cloud/three-nodes.sh: grep -q "^$v port" <<<"$running" || { $VM start "$v" 7>&- & pids+=($!); }`,
-		`tools/cloud/suite-vms.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`:
+		`tools/cloud/suite-vms.sh: grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }`,
+		`tools/cloud/takeover.sh: MEM=1536 $VM start r0 7>&-`:
 		return k == otherVM
 	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,
 		`tools/cloud/package-vm.sh: put "$F" /usr/local/etc/rc.d/vm 0555 <<-S`,
