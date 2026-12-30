@@ -288,8 +288,17 @@ func TestReviewT8bF4ThePlanTakesMoreStartsThanS2(t *testing.T) {
 	if err := d.reports(); err == nil {
 		t.Fatal("no start is left behind the plan")
 	}
-	d.stopped, d.begun = true, record.MaxReportStarts
+	d.stopped, d.begun = true, record.MaxReportStarts-startsUnderWay
 	if err := d.reports(); err != nil {
 		t.Fatal(err)
+	}
+	// K3: it can be started again between D5 and its report, and then has one more.
+	d.begun++
+	if err := d.reports(); err == nil {
+		t.Fatal("no start is left behind D5")
+	}
+	d.closed, d.begun = true, record.MaxReportStarts
+	if err := d.reports(); err != nil {
+		t.Fatalf("behind the close a refusal keeps nobody from anything: %v", err)
 	}
 }

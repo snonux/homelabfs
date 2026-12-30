@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
@@ -479,7 +480,7 @@ func TestReviewT9c2AHealthyTrimmedNodeDoesNotWait(t *testing.T) {
 		w.finish(w.kind(k))
 	}
 	svc := w.svc[roleB]
-	open, unknown := svc.planStreams(t.Context(), w.w.authority)
+	open, unknown := svc.planStreams(t.Context(), w.w.authority, closurestore.CheckCurrent)
 	// What a checkpoint of B's own covers: all that its disk has. That of the world names frames that B was never sent.
 	covers := &planCheckpoint{}
 	for _, s := range open {
@@ -522,7 +523,7 @@ func TestReviewT9c2AReleasedBeginningThatNoCheckpointCovers(t *testing.T) {
 	w := newTrimWorld(t, 9903)
 	w.finish(w.kind(kindCopy))
 	svc := w.svc[roleB]
-	open, unknown := svc.planStreams(t.Context(), w.w.authority)
+	open, unknown := svc.planStreams(t.Context(), w.w.authority, closurestore.CheckCurrent)
 	d := planDisk{streams: open, unknown: unknown, checkpoint: &planCheckpoint{}}
 	d.readAll(t.Context(), record.Hash{})
 	at := slices.IndexFunc(d.streams, func(s planStream) bool { return s.stream == w.kind(kindCopy) })
@@ -534,7 +535,7 @@ func TestReviewT9c2AReleasedBeginningThatNoCheckpointCovers(t *testing.T) {
 		return &planCheckpoint{sources: []record.SourceCut{{Stream: w.kind(kindCopy), Through: n}}}
 	}
 	for n, all := range map[uint64]bool{first1 - 2: false, first1 - 1: true} {
-		open, unknown := svc.planStreams(t.Context(), w.w.authority)
+		open, unknown := svc.planStreams(t.Context(), w.w.authority, closurestore.CheckCurrent)
 		d := planDisk{streams: open, unknown: unknown, checkpoint: upTo(n)}
 		if d.readAll(t.Context(), record.Hash{}); d.all() != all {
 			t.Fatalf("up to %d, the first frame is %d: %v", n, first1, d.doubt())

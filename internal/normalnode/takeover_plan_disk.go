@@ -15,11 +15,11 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
-	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -31,15 +31,18 @@ const (
 	planSlots = 4096
 	// planSlotsLeft are kept free for the slots that the old authority still takes between the plan and C1.
 	planSlotsLeft = 512
-	// slotsUnderWay is what is left of them once this node is stopped, as record.ReportWorkUnderWay is of the work. A can live, and what it sent before comes in as
-	// copies until S2. It opens a slot only behind the certificate of the one before, which takes a node beside it: with
-	// both stopped that is one slot more than they know. A has 64 claims at most (serveViewLimits), so even one slot for each of
-	// them fits.
+	// slotsUnderWay is what is left of them once this node is stopped, as record.ReportWorkUnderWay is of the work. A can live, and what it has
+	// comes in as copies until S2. It opens a slot only behind the certificate of the one before, which takes a node beside it: with
+	// both stopped that is one slot more than there was at D5. That bounds what A makes, not what these two know: nothing makes A wait
+	// for the copies of its stream, and a slot of its own clients stands nowhere else. So this holds as long as they are less
+	// than 64 slots behind (part 13 of the takeover, "What a report takes").
 	slotsUnderWay = 64
 	// planJournalsLeft are for the journals that come between the plan and C1.
 	planJournalsLeft = 24
 	// planStartsLeft are for the starts of this node between the plan and its report. Each needs a place in that.
+	// startsUnderWay are those of them that a stopped node keeps, as it can be started again between D5 and its report.
 	planStartsLeft  = 64
+	startsUnderWay  = 8
 	planStreamLines = 24
 	// maxReportJournals is the most that one OriginCloseReport lists (wire max=4096).
 	maxReportJournals = 4096
@@ -63,6 +66,7 @@ type planStream struct {
 	slot           uint64
 	unread         uint64 // the frames left to read; for a journal that nobody opened to be verified, too, which reads each twice
 	facts          frameFacts
+	stands         bool // what the looks before kept of it was held against the disk in this look
 	err            error
 	own            bool              // of this node; only a look at journals that nobody opened says it
 	work           uint64            // what a report counts of its frames (record.WorkOf), as far as they were read
@@ -75,6 +79,7 @@ type planDisk struct {
 	kept          *planKept   // what the looks before learned, and this one; only during the look
 	hangs         error       // nothing was read, as the disk does not return
 	stopped       bool        // a step stopped this node before the look: no write here comes behind it
+	closed        bool        // and a promise of this node closed the authority
 	busy          bool        // or as another look still runs: this one did not begin
 	room          error       // why there is no room for a successor; only a look for facts asks
 	unknown       error
@@ -93,6 +98,7 @@ type planDisk struct {
 	starts        error                // why they cannot be listed
 	checkpoint    *planCheckpoint      // the current one, if it can be used
 	checkpointErr error                // why the one that is there cannot be
+	unverified    int64                // the bytes of its baseline that are left to read
 
 	// words is what the own streams confirm of each other one. Only lookUnopened asks: an open receiver knows it.
 	words map[record.OriginStream][]record.NormalRef
@@ -144,11 +150,14 @@ func (d planDisk) mostJournals() int {
 	return record.MaxFactsJournals - planJournalsLeft
 }
 
-// mostStarts is the same for the starts. A stopped node can be started again too, but its authority may be closed already, and
-// then the margin has done its work.
+// mostStarts is the same for the starts. A stopped node can be started again too. Once its authority is closed no
+// margin is left: to refuse the report then would keep nobody from anything.
 func (d planDisk) mostStarts() int {
-	if d.stopped {
+	switch {
+	case d.closed:
 		return record.MaxReportStarts
+	case d.stopped:
+		return record.MaxReportStarts - startsUnderWay
 	}
 	return record.MaxReportStarts - planStartsLeft
 }
@@ -165,8 +174,10 @@ func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash 
 	d.kept = kept
 	defer func() { d.kept = nil }()
 	d.stopped = n.stoppedUnder(hash)
+	d.closed = d.stopped && n.promises != nil && errors.Is(n.promises.Shut(a), promise.ErrClosed)
 	if c == nil {
-		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
+		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash, kept.current())
+		d.unverified = kept.check.Left()
 		d.unknown = errors.New("this node keeps no journals and copies that a plan can read")
 		return d
 	}
@@ -178,12 +189,13 @@ func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash 
 	}
 	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
 	kept.begins(hash, now.installs)
-	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
+	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash, kept.current())
+	d.unverified = kept.check.Left()
 	lost, _ := c.lostFrames(ctx) // now, in case that the time is over behind the journals
 	if still {
 		c.lookUnopened(ctx, a, hash, now, &d)
 	} else {
-		d.streams, d.unknown = c.planStreams(ctx, a)
+		d.streams, d.unknown = c.planStreams(ctx, a, kept.current())
 		d.readAll(ctx, hash)
 	}
 	d.readAside(ctx, c.journals.backend, a)
@@ -258,8 +270,9 @@ func (d *planDisk) covers(stream record.OriginStream, n uint64) bool {
 }
 
 // planStreams are the own streams of the round and its copies, each with the doubt that this
-// node has about it (CopyExtent), and a line for each other node without a copy here.
-func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority) (out []planStream, unknown error) {
+// node has about it (CopyExtent), and a line for each other node without a copy here. The doubt rests on the checkpoint, which
+// check verifies.
+func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority, check checkCurrent) (out []planStream, unknown error) {
 	c.mu.RLock()
 	r, was := c.round, c.wasUnknown
 	c.mu.RUnlock()
@@ -287,7 +300,10 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority) (ou
 	for _, s := range r.receiver.Copies() {
 		seen[s.Origin] = true
 		src, err := r.receiver.Copy(s)
-		_, doubt := c.CopyExtent(ctx, s)
+		_, doubt := c.copyExtent(ctx, s, check)
+		if ctx.Err() != nil && errors.Is(doubt, ctx.Err()) {
+			doubt = errPlanTime
+		}
 		out = append(out, planStream{stream: s, src: src, err: errors.Join(err, doubt)})
 	}
 	out = append(out, withoutCopy(a, seen)...)
@@ -388,11 +404,11 @@ func onlyTheEnd(err error) bool {
 // an error if it cannot be used. Every byte of its baseline is verified, in parts, and its header is
 // read: decoded, the largest one does not fit in the memory of a node. The claims, which are in
 // artifacts of their own, are not looked at.
-func (n *Node) planCheckpoint(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*planCheckpoint, error) {
+func (n *Node) planCheckpoint(ctx context.Context, a record.NormalAuthority, hash record.Hash, check checkCurrent) (*planCheckpoint, error) {
 	if n.journal == nil {
 		return nil, nil
 	}
-	m, head, err := closurestore.CheckCurrent(ctx, n.journal, a.Cluster, a.Closure, baseline.HeadSize)
+	m, head, err := check(ctx, n.journal, a.Cluster, a.Closure, baseline.HeadSize)
 	if err != nil {
 		return nil, fmt.Errorf("the checkpoint store cannot be read: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -352,8 +354,14 @@ func (w *keptWorld) agrees(did []string) {
 	if !fresh.all() || !reflect.DeepEqual(fresh, went) {
 		w.t.Fatalf("after %q:\nit goes on %+v\nanew       %+v", did, went, fresh)
 	}
-	if again := w.looks(&w.kept, 0); w.opened != 0 || !reflect.DeepEqual(plain(again), went) {
-		w.t.Fatalf("after %q: %d frames are read once more", did, w.opened)
+	ends := 0 // the last frame of each stream that has one
+	for _, s := range went.streams {
+		if s.through > 0 {
+			ends++
+		}
+	}
+	if again := w.looks(&w.kept, 0); w.opened != ends || !reflect.DeepEqual(plain(again), went) {
+		w.t.Fatalf("after %q: %d frames are read once more, not %d", did, w.opened, ends)
 	}
 	old := w.reads()
 	if old.slot != went.slot || old.selected != went.selected || old.transaction != went.transaction || old.work != went.work || !reflect.DeepEqual(old.wrote, went.wrote) || !reflect.DeepEqual(old.words, went.words) || !reflect.DeepEqual(old.dependencies, went.dependencies) {
@@ -429,6 +437,142 @@ func TestATooLongJournalIsReadInTheEnd(t *testing.T) {
 	w.agrees(nil)
 }
 
+// A disk that is set back under a daemon loses the ends of its journals. The next look finds it, also if the journal went on
+// behind the hole and so has a last frame again.
+func TestALookFindsADiskThatWasSetBack(t *testing.T) {
+	for _, more := range []int{0, 1, 5} {
+		w := newKeptWorld(t, 8)
+		s := w.streams[0]
+		for len(w.frames[s]) < 7 {
+			w.appends()
+		}
+		w.agrees(nil)
+		end := uint64(len(w.frames[s]))
+		w.unlink(s, segment.FrameName(end))
+		w.unlink(s, segment.FrameName(end-1))
+		for range more {
+			n := uint64(len(w.frames[s])) + 1
+			raw, err := record.EncodeNormal(record.NormalRecord{Stream: s, Sequence: n, Operation: planID(42), Creator: w.auth.Sequencer, Payload: record.OriginSeal{Segment: planID(70), First: n - 1, Last: n - 1, Bytes: 1, SHA256: record.Hash{1}}})
+			w.must(err)
+			_, err = w.srcs[s].Append(t.Context(), raw)
+			w.must(err)
+			w.frames[s] = append(w.frames[s], raw)
+		}
+		for range 3 {
+			fresh, went := plain(w.looks(&planKept{}, 0)), plain(w.looks(&w.kept, 0))
+			if fresh.all() || fresh.streams[0].facts.work != went.streams[0].facts.work || went.all() || went.onlyLate() {
+				t.Fatalf("%d frames later: all %t, with %d of work, and anew %d: %v", more, went.all(), went.streams[0].facts.work, fresh.streams[0].facts.work, went.doubt())
+			}
+		}
+	}
+}
+
+// The same if another whole frame is in the place of the last one. A look whose time is over before it could see that says so, and
+// forgets nothing.
+func TestALookHoldsTheLastFrameAgainstTheDisk(t *testing.T) {
+	w := newKeptWorld(t, 8)
+	s := w.streams[0]
+	for len(w.frames[s]) < 7 {
+		w.appends()
+	}
+	w.agrees(nil)
+	over, stop := context.WithCancel(t.Context())
+	stop()
+	w.kept.begins(w.hash, w.install)
+	d := planDisk{self: planID(2), kept: &w.kept, streams: []planStream{{stream: s, src: w.srcs[s].OriginSource}}}
+	if d.readAll(over, w.hash); d.all() || !d.onlyLate() || d.left() == 0 || d.streams[0].facts.work == 0 {
+		t.Fatalf("%v, %d left", d.doubt(), d.left())
+	}
+	w.agrees(nil)
+	n := uint64(len(w.frames[s]))
+	raw, err := record.EncodeNormal(record.NormalRecord{Stream: s, Sequence: n, Operation: planID(42), Creator: w.auth.Sequencer, Payload: record.MemoryAcceptance{Grant: planGrantOf(w, s), Slot: record.OrderedSlot{Authority: w.hash, Sequencer: w.auth.Sequencer, Serial: 4000},
+		Origin: planStreamOf(w.auth, 3, 43), Recipient: w.auth.Sequencer, Phase: 1, Target: planGrantOf(w, s), Dependencies: []record.NormalRef{planGrantOf(w, s)}}})
+	w.must(err)
+	name := segment.OriginDirectory(s) + "/" + segment.FrameName(n)
+	w.must(w.disk.Unlink(t.Context(), name))
+	f, err := w.disk.Open(t.Context(), name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	w.must(err)
+	_, err = f.WriteAt(t.Context(), raw, 0)
+	w.must(errors.Join(err, f.Close()))
+	if d := w.looks(&w.kept, 0); d.slot != 4000 {
+		t.Fatalf("the slot of the frame that is there now is not known: %d", d.slot)
+	}
+}
+
+func planGrantOf(w *keptWorld, s record.OriginStream) record.NormalRef {
+	return record.NormalRef{Stream: s, Sequence: 1, Creator: w.auth.Sequencer, Kind: record.NormalGrantKind, SHA256: record.Hash{1}}
+}
+
+// The baseline of the checkpoint is read once in an hour, not at each look and for each copy. A look whose time ends there is a wait
+// that says how much is left.
+func TestABaselineIsVerifiedOnce(t *testing.T) {
+	w := newCoveredWorld(t, 9953)
+	hash, err := record.NormalAuthorityHash(w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := &baselineDisk{Backend: w.disk}
+	w.c.journals.backend = disk
+	n := &Node{repl: w.nodes[roleA].r, journal: disk}
+	n.catchUp.Store(w.c)
+	kept := &planKept{now: func() time.Time { return time.Unix(1000, 0) }}
+	ctx, cancel := context.WithCancel(t.Context())
+	disk.reads = func() error { cancel(); return ctx.Err() }
+	late := n.planDiskFrom(ctx, w.authority, hash, kept)
+	if late.checkpoint != nil || !errors.Is(late.checkpointErr, context.Canceled) || late.unverified == 0 || late.all() ||
+		len(late.streams) < 2 || slices.ContainsFunc(late.streams, func(s planStream) bool {
+		return s.stream.Origin != late.self && (s.err == nil || s.err.Error() != errPlanTime.Error())
+	}) {
+		t.Fatalf("%v, %d left, %v", late.checkpointErr, late.unverified, late.doubt())
+	}
+	f := planGood(t)
+	f.disk.checkpoint, f.disk.checkpointErr, f.disk.unverified = nil, late.checkpointErr, 1023<<20
+	l := planLines{}
+	if f.namelessBlock(&l); len(l) != 1 || l[0].Name != BlockDiscovery || !strings.Contains(l[0].Reason, "1023 MiB") || len(l[0].Reason) > record.MaxReportText {
+		t.Fatalf("%+v", l)
+	}
+	read := 0
+	disk.reads = func() error { read++; return nil }
+	for range 3 {
+		if d := n.planDiskFrom(t.Context(), w.authority, hash, kept); d.checkpoint == nil || !d.all() || len(d.streams) < 2 || d.unverified != 0 {
+			t.Fatal(d.checkpointErr, d.doubt())
+		}
+	}
+	if read != 1 {
+		t.Fatalf("the baseline is read %d times", read)
+	}
+}
+
+// baselineDisk tells of each read of an artifact of a checkpoint.
+type baselineDisk struct {
+	segment.Backend
+	reads func() error
+}
+
+func (d *baselineDisk) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
+	f, err := d.Backend.Open(ctx, name, flag, perm)
+	if err != nil || !strings.HasPrefix(name, closurestore.Root+"/") || !strings.Contains(name, "/artifact-") {
+		return f, err
+	}
+	return baselineFile{f, d}, nil
+}
+
+type baselineFile struct {
+	vfs.File
+	d *baselineDisk
+}
+
+func (f baselineFile) Stat(ctx context.Context) (vfs.Info, error) {
+	return f.File.(vfs.Statter).Stat(ctx)
+}
+
+func (f baselineFile) ReadAt(ctx context.Context, p []byte, at int64) (int, error) {
+	if err := f.d.reads(); err != nil {
+		return 0, err
+	}
+	return f.File.ReadAt(ctx, p, at)
+}
+
 // What was read counts for an hour: a frame that rots behind the read is found after that at the latest. A frame that cannot be
 // read makes the stream unknown at each look, and what is below it does not count.
 func TestAKeptFrameThatRots(t *testing.T) {
@@ -472,7 +616,7 @@ func TestKeptFactsStaySmall(t *testing.T) {
 		}
 		k.add(n, one, time.Time{})
 	}
-	s := planStream{first: 1, end: 3000}
+	s := planStream{first: 1, end: 3000, stands: true}
 	k.tell(&s)
 	if k.settle(); s.work != 3000 || s.unread != 0 || len(s.facts.launches) != 900 || len(k.spans) != 2 || k.spans[0].last != 2048 {
 		t.Fatalf("%d of work, %d spans", s.work, len(k.spans))

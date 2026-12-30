@@ -23,8 +23,9 @@ const (
 	// ReportWorkMargin is what a report takes above that. The old authority serves up to C1, so there can be more work by then than
 	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step only ReportWorkUnderWay of it is needed.
 	ReportWorkMargin = 32 << 20
-	// ReportWorkUnderWay is what both stopped nodes leave of the margin. A can live, and what it sent before comes in as copies
-	// until S2: one slot more than they know, or at the very most one for each of its 64 claims, which is 128 KiB of work.
+	// ReportWorkUnderWay is what both stopped nodes leave of the margin. A can live, and what it has comes in as copies until
+	// S2: the one slot that it may still open, and all by which the copies of its stream are behind. Nothing bounds the second: this
+	// is some 750 small writes, or 15 seconds of a delivery of 256 frames in each (part 13, "What a report takes").
 	ReportWorkUnderWay = 8 << 20
 )
 

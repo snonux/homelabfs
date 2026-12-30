@@ -304,7 +304,7 @@ func (f planFacts) diskBlocks(l *planLines) {
 func (f planFacts) namelessBlock(l *planLines) {
 	switch c, err := f.disk.checkpoint, f.disk.checkpointErr; {
 	case c == nil && f.disk.hangs == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
-		l.add(BlockDiscovery, needsQuietDisk, "the checkpoint here was not read: %v", errPlanTime)
+		l.add(BlockDiscovery, needsMoreTime, "the time was over before the checkpoint was verified; the next look goes on there, with at least %d MiB left", (f.disk.unverified+1<<20-1)>>20)
 	case c == nil && err != nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", err)
 	default:

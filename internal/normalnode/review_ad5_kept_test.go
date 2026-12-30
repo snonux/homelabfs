@@ -102,7 +102,7 @@ func TestReviewKeptMemoryAtTheLimits(t *testing.T) {
 		k.settle()
 	}
 	took := time.Since(began)
-	s := planStream{first: 1, end: frames}
+	s := planStream{first: 1, end: frames, stands: true}
 	k.tell(&s)
 	if s.unread != 0 || s.work != frames || len(k.spans) != frames/keptSpan {
 		t.Fatalf("%+v, %d spans", s, len(k.spans))
