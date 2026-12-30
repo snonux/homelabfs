@@ -239,7 +239,7 @@ func TestW1ThePartnerNeverReturns(t *testing.T) {
 	_ = lookAt(t, r, at)
 	a.CloseSession(r.net.b.sessions[[2]int{roleA, roleB}])
 	r.net.settle()
-	lookAt(t, r, at.Add(24*time.Hour))
+	_ = lookAt(t, r, at.Add(24*time.Hour))
 	s := a.adminTransactions()
 	if s.PartnerWait == nil {
 		t.Fatalf("A says %s", w1Say(a))
