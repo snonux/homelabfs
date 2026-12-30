@@ -41,6 +41,9 @@ func TestAPrefixNeedsNoSeal(t *testing.T) {
 	if len(r.Effects()) != 1 || len(r.Volatile()) != 0 {
 		t.Fatalf("%d effects, %d copies to keep", len(r.Effects()), len(r.Volatile()))
 	}
+	if _, err := r.StartFacts(p.Cut, nil); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("a start inside an authority that still runs: %v", err)
+	}
 	if _, err := NewSuccessor(Config{Authority: in.Successor}, r); err == nil {
 		t.Fatal("a prefix started a successor")
 	}
@@ -55,8 +58,8 @@ func TestRefusedPrefixes(t *testing.T) {
 		"another authority":        {"another authority", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Cut.Slot.Authority[0]++ }},
 		"no slot":                  {"another authority", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Cut.Slot.Serial = 0 }},
 		"a slot more":              {"slots and", ErrWaiting, func(_ *RecoverInput, p *Prefix) { p.Cut.Slot.Serial++ }},
-		"a slot less":              {"names another certificate", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Cut.Slot.Serial-- }},
-		"another certificate":      {"another certificate", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Cut.Certificate.SHA256[0]++ }},
+		"a slot less":              {"behind its place", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Cut.Slot.Serial-- }},
+		"another certificate":      {"as A certified it", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Cut.Certificate.SHA256[0]++ }},
 		"a source twice":           {"no stream of the authority", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Sources = append(p.Sources, p.Sources[0]) }},
 		"a foreign source":         {"no stream of the authority", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Sources[0].Stream.Epoch++ }},
 		"a later beginning":        {"no stream of the authority", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Sources[0].Anchor++ }},
@@ -68,12 +71,18 @@ func TestRefusedPrefixes(t *testing.T) {
 		}},
 		"a source omitted":             {"omits stream", ErrContradiction, func(_ *RecoverInput, p *Prefix) { p.Sources = p.Sources[1:] }},
 		"an end that is not there yet": {"not whole", ErrWaiting, func(_ *RecoverInput, p *Prefix) { p.Sources[0].Through += 1 << 20 }},
-		"a journal missing":            {"no journal has stream", ErrWaiting, func(in *RecoverInput, _ *Prefix) { in.Journals = in.Journals[1:] }},
-		"a hole":                       {"not whole", ErrWaiting, func(in *RecoverInput, _ *Prefix) { in.Journals[0].Frames = in.Journals[0].Frames[1:] }},
+		"a journal missing":            {"no journal of the admitted", ErrWaiting, func(in *RecoverInput, _ *Prefix) { in.Journals = in.Journals[1:] }},
+		"a journal emptied":            {"no journal has stream", ErrWaiting, func(in *RecoverInput, _ *Prefix) { in.Journals[0].Frames = nil }},
+		"a journal of a node that was not admitted": {"did not admit", ErrContradiction, func(in *RecoverInput, _ *Prefix) {
+			other := Journal{Node: in.Journals[0].Node, Frames: in.Journals[0].Frames[:1]}
+			other.Node[0]++
+			in.Journals = append(in.Journals, other)
+		}},
+		"a hole": {"not whole", ErrWaiting, func(in *RecoverInput, _ *Prefix) { in.Journals[0].Frames = in.Journals[0].Frames[1:] }},
 		"a frame twice": {"one journal position", ErrContradiction, func(in *RecoverInput, _ *Prefix) {
 			in.Journals[0].Frames = append(in.Journals[0].Frames, in.Journals[0].Frames[0])
 		}},
-		"a node that was not admitted": {"did not admit", ErrContradiction, func(in *RecoverInput, _ *Prefix) { in.Journals[0].Node[0]++ }},
+		"a node that was not admitted": {"no journal of the admitted", ErrWaiting, func(in *RecoverInput, _ *Prefix) { in.Journals[0].Node[0]++ }},
 		"a checkpoint":                 {"as evidence for a prefix", ErrUnsupported, func(in *RecoverInput, _ *Prefix) { in.Checkpoint = &record.MixedClosureCheckpoint{} }},
 		"another baseline":             {"rests on another history", ErrContradiction, func(in *RecoverInput, _ *Prefix) { in.Baseline[0]++ }},
 	} {
@@ -96,8 +105,16 @@ func TestAPrefixNeedsEachCertificate(t *testing.T) {
 		edit func(*lineage)
 	}{
 		"as it is":                          {"", func(*lineage) {}},
+		"a grant that is not in the ledger": {"not in the ledger", func(c *lineage) { c.ledger[0].ref.Sequence++ }},
+		"a slot that rests on another certificate": {"does not rest on", func(c *lineage) {
+			g := c.grants[c.cut[1].Grant]
+			before := *g.header.Predecessor
+			before.Certificate.Sequence++
+			g.header.Predecessor = &before
+			c.grants[c.cut[1].Grant] = g
+		}},
 		"no certificate for the first slot": {"no certificate for slot 1", func(c *lineage) { delete(c.certificates, c.cut[0].Grant) }},
-		"another certificate at the place": {"as A certified it", func(c *lineage) {
+		"another certificate at the place": {"names another certificate", func(c *lineage) {
 			last := c.certificates[c.cut[len(c.cut)-1].Grant]
 			last[0].ref.Sequence++
 		}},

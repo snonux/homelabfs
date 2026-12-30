@@ -51,13 +51,6 @@ func (w *crashWorld) startable(e linkEnd, in origintxn.RecoverInput, r *origintx
 	return &origintxn.Start{Checkpoint: c, Digest: d}, nil
 }
 
-// sameMixed compares two facts as they are written: an empty list and none are the same.
-func sameMixed(m record.ClosureCheckpoint, a, b record.MixedChain) bool {
-	x, errX := record.MixedClosureCheckpointDigest(record.MixedClosureCheckpoint{Manifest: m, Mixed: a})
-	y, errY := record.MixedClosureCheckpointDigest(record.MixedClosureCheckpoint{Manifest: m, Mixed: b})
-	return errX == nil && errY == nil && x == y
-}
-
 // startedAt is in with the start of predecessor at, and with nothing of the authorities up
 // to there: no frame, no copy and no disk.
 func (w *crashWorld) startedAt(in origintxn.RecoverInput, at int, s *origintxn.Start) origintxn.RecoverInput {
@@ -210,9 +203,7 @@ func TestAStartReadsTheHistoryOfTheFullReplay(t *testing.T) {
 						if err != nil {
 							t.Fatalf("%s: the prefix: %v", name, err)
 						}
-						if facts, err := ran.StartFacts(m.Cut, startImages); err != nil || !sameMixed(m, facts, again.Checkpoint.Mixed) {
-							t.Fatalf("%s: the prefix has another history (%v)", name, err)
-						}
+						sameHistory(t, name+", the prefix", e.start, ran, full)
 						chained++
 					}
 				}

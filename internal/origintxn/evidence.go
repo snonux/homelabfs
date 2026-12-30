@@ -94,6 +94,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			c.resultSelections = make(map[record.NormalRef]record.SelectedRef)
 		}
 	}
+	if in.prefix {
+		order[0].resultSelections = make(map[record.NormalRef]record.SelectedRef)
+	}
 	if err := e.decisions(); err != nil {
 		return nil, nil, err
 	}

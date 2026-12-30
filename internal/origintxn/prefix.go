@@ -21,12 +21,14 @@ type Prefix struct {
 
 // RecoverPrefix reads the history up to p in the authority in.Successor, which still runs. All
 // else of in is the evidence that this authority began from. in.Journals also have its own
-// frames, each durable at the caller; those behind p.Sources are not looked at.
+// frames, each durable at the caller, with a journal for each admitted node, if only an empty one;
+// frames behind p.Sources are not looked at.
 //
 // It asks for no seal, and that is safe because nothing can be missing: the slots up to the
 // place have no gap, and for each of them the choice and the result of its origin and A's
 // certificate are there. What nobody has seen can only be of a later slot, of which this history says nothing.
-// So it is no evidence for a takeover, and it starts no successor.
+// So it is no evidence for a takeover, and it starts no successor. It says nothing of the nodes
+// that only hold copies, so no start is made from it (StartFacts).
 //
 // A place with an open transaction is refused: A may be inside its run, and a checkpoint there
 // would have neither its plan nor its redo.
@@ -51,6 +53,7 @@ func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 	}
 	r.successor = record.Hash{}
 	r.started.Store(true)
+	r.prefix = true
 	chains, _, err := readLineages(own)
 	if err != nil {
 		return nil, err
@@ -82,7 +85,7 @@ func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 // prefix as the evidence of that authority alone. Its disks are the prefixes themselves.
 func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, error) {
 	a := in.Successor
-	out := RecoverInput{Predecessors: []record.NormalAuthority{a}, Gone: []record.Launch{a.Sequencer, a.OwnerPartner}, OwnWrites: in.OwnWrites, OthersWrites: in.OthersWrites}
+	out := RecoverInput{Predecessors: []record.NormalAuthority{a}, Gone: []record.Launch{a.Sequencer, a.OwnerPartner}, OwnWrites: in.OwnWrites, OthersWrites: in.OthersWrites, prefix: true}
 	c := &lineage{hash: hash, authority: a}
 	cuts := map[record.OriginStream]record.SourceCut{}
 	for _, s := range p.Sources {
@@ -93,6 +96,9 @@ func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, erro
 	}
 	rest := make([]Journal, 0, len(in.Journals))
 	for _, node := range a.Admitted {
+		if !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
+			return out, fmt.Errorf("%w: no journal of the admitted node %x, not even an empty one", ErrWaiting, node[:4])
+		}
 		out.Witnesses = append(out.Witnesses, Witness{Authority: hash, Disk: selection.Disk{Node: node}})
 	}
 	for _, j := range in.Journals {
@@ -118,7 +124,7 @@ func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, erro
 				return out, fmt.Errorf("%w: a journal of the authority from a node that it did not admit", ErrContradiction)
 			}
 			within.Frames = append(within.Frames, raw)
-			if err := p.take(&out.Witnesses[i], a, ref, raw); err != nil {
+			if err := out.Witnesses[i].take(a, ref, raw); err != nil {
 				return out, err
 			}
 		}
@@ -142,7 +148,7 @@ func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, erro
 }
 
 // take adds one frame within the prefix to the disk of its node, and a grant to the ledger.
-func (p Prefix) take(w *Witness, a record.NormalAuthority, ref record.NormalRef, raw []byte) error {
+func (w *Witness) take(a record.NormalAuthority, ref record.NormalRef, raw []byte) error {
 	i := slices.IndexFunc(w.Disk.Ends, func(e selection.End) bool { return e.Stream == ref.Stream })
 	if i < 0 {
 		i = len(w.Disk.Ends)
@@ -155,16 +161,6 @@ func (p Prefix) take(w *Witness, a record.NormalAuthority, ref record.NormalRef,
 	e.Through, e.Frames[ref.Sequence] = max(e.Through, ref.Sequence), ref
 	if ref.Creator == a.Sequencer && (ref.Kind == record.NormalGrantKind || phaseKind(ref.Kind)) {
 		w.Ledger = append(w.Ledger, raw)
-	}
-	if ref.Kind != record.NormalResultKind {
-		return nil
-	}
-	d, err := decode(raw)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrContradiction, err)
-	}
-	if x, ok := d.rec.Payload.(record.NormalResult); ok && x.Selected.Slot.Serial == p.Cut.Slot.Serial && x.Selected != p.Cut {
-		return fmt.Errorf("%w: the result at the place names another certificate", ErrContradiction)
 	}
 	return nil
 }
@@ -180,17 +176,60 @@ func (p Prefix) reached(c *lineage) error {
 	if uint64(len(c.cut)) != k || uint64(len(c.ledger)) != k || len(c.certified) > 0 {
 		return fmt.Errorf("%w: the prefix has %d slots and %d grants up to its place %d, or a choice that only its certificate has", ErrWaiting, len(c.cut), len(c.ledger), k)
 	}
+	var before []record.SelectedRef // the slot before, as A certified it
+	halves := map[record.UUID]bool{}
 	for _, s := range c.cut {
-		certificates := c.certificates[s.Grant]
-		if len(certificates) == 0 {
-			return fmt.Errorf("%w: no certificate for slot %d within the prefix", ErrWaiting, s.Serial)
+		certified, err := c.over(s, before)
+		if err != nil {
+			return err
 		}
-		if !slices.ContainsFunc(c.results, func(x selection.Result) bool { return x.Grant == s.Grant }) {
-			return fmt.Errorf("%w: slot %d has no result within the prefix", ErrWaiting, s.Serial)
+		if _, ok := c.grants[s.Grant].rec.Payload.(record.TxnAffinity); ok && s.Outcome == selection.OutcomeCommit {
+			halves[s.Grant.Stream.Volume] = true
 		}
-		if s.Serial == k && (c.grants[s.Grant].header.Slot != p.Cut.Slot || !slices.ContainsFunc(certificates, func(x certificate) bool { return x.ref == p.Cut.Certificate })) {
-			return fmt.Errorf("%w: the place of the prefix is not slot %d as A certified it", ErrContradiction, k)
-		}
+		before = certified
+	}
+	if !slices.Contains(before, p.Cut) {
+		return fmt.Errorf("%w: the place of the prefix is not slot %d as A certified it", ErrContradiction, k)
+	}
+	if n := len(halves); n > 0 && n < len(c.authority.Volumes) {
+		return fmt.Errorf("%w: a prefix that ends within the closure's affinity", ErrUnsupported)
 	}
 	return nil
+}
+
+// over holds slot s of the cut against all that a prefix needs of it: its grant in A's ledger,
+// resting on the slot before it, A's certificates with the choice and outcome of its origin, and
+// a result that names one of them. It returns the slot as those certificates name it.
+func (c *lineage) over(s selection.Slot, before []record.SelectedRef) (certified []record.SelectedRef, err error) {
+	g := c.grants[s.Grant]
+	if !slices.ContainsFunc(c.ledger, func(x grant) bool { return x.ref == g.ref }) {
+		return nil, fmt.Errorf("%w: the grant of slot %d is not in the ledger", ErrWaiting, s.Serial)
+	}
+	if p := g.header.Predecessor; (p == nil) != (before == nil) || p != nil && !slices.Contains(before, *p) {
+		return nil, fmt.Errorf("%w: slot %d does not rest on the slot before it as A certified that", ErrContradiction, s.Serial)
+	}
+	commit := slices.ContainsFunc(c.choices, func(x selection.Choice) bool { return x.Ref == c.chosen[g.ref] && x.Commit })
+	for _, x := range c.certificates[g.ref] {
+		if x.selection.Slot != g.header.Slot || x.selection.Choice != c.chosen[g.ref] || (x.selection.Outcome == 1) != commit {
+			return nil, fmt.Errorf("%w: A's certificate for slot %d is not of its choice", ErrContradiction, s.Serial)
+		}
+		certified = append(certified, record.SelectedRef{Slot: g.header.Slot, Certificate: x.ref})
+	}
+	if len(certified) == 0 {
+		return nil, fmt.Errorf("%w: no certificate for slot %d within the prefix", ErrWaiting, s.Serial)
+	}
+	over := false
+	for _, x := range c.results {
+		if x.Grant != s.Grant {
+			continue
+		}
+		if !slices.Contains(certified, c.resultSelections[x.Ref]) {
+			return nil, fmt.Errorf("%w: the result of slot %d names another certificate", ErrContradiction, s.Serial)
+		}
+		over = true
+	}
+	if !over {
+		return nil, fmt.Errorf("%w: slot %d has no result within the prefix", ErrWaiting, s.Serial)
+	}
+	return certified, nil
 }

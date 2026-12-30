@@ -46,15 +46,14 @@ func runningEvidence(t *testing.T, in origintxn.RecoverInput, at int) origintxn.
 }
 
 // The history that is read up to a slot while its authority goes on is the one that a recovery
-// finds if A dies right there: the facts of a checkpoint, the effects, and what a start needs.
+// finds if A dies right there: the facts of a checkpoint and the effects.
 // With a source that ends one frame earlier or later it is refused, or it is still the same.
 func TestThePrefixOfARunningAuthorityIsTheHistoryThere(t *testing.T) {
 	type made struct {
 		linkEnd
-		facts, start record.MixedChain
-		effects      []origintxn.Effect
+		facts   record.MixedChain
+		effects []origintxn.Effect
 	}
-	images := []record.MixedImage{{Volume: volume, SHA256: record.Hash{1}}}
 	same, later, open, refused, longer := 0, 0, 0, 0, 0
 	for seed := range uint64(3) {
 		steps := insideRun(t, seed, -1, func(*crashWorld, origintxn.RecoverInput, *origintxn.Recovered) {})
@@ -63,12 +62,6 @@ func TestThePrefixOfARunningAuthorityIsTheHistoryThere(t *testing.T) {
 			insideRun(t, seed, stop, func(w *crashWorld, in origintxn.RecoverInput, r *origintxn.Recovered) {
 				if e, ok := w.capturedEnd(in, r); ok {
 					m := made{linkEnd: e, facts: r.CheckpointFacts(e.checkpoint.Manifest.Cut), effects: r.Effects()}
-					if len(m.facts.Open) == 0 {
-						var err error
-						if m.start, err = r.StartFacts(m.facts.Place, images); err != nil {
-							t.Fatal(err)
-						}
-					}
 					all = append(all, m)
 				}
 			})
@@ -91,9 +84,8 @@ func TestThePrefixOfARunningAuthorityIsTheHistoryThere(t *testing.T) {
 				}
 				check := func(got *origintxn.Recovered) {
 					t.Helper()
-					start, err := got.StartFacts(m.Cut, images)
-					if err != nil || !reflect.DeepEqual(got.CheckpointFacts(m.Cut), e.facts) || !reflect.DeepEqual(start, e.start) || !reflect.DeepEqual(got.Effects(), e.effects) {
-						t.Fatalf("seed %d slot %d of authority %d: another history than the one there (%v)", seed, m.Cut.Slot.Serial, e.at, err)
+					if !reflect.DeepEqual(got.CheckpointFacts(m.Cut), e.facts) || !reflect.DeepEqual(got.Effects(), e.effects) {
+						t.Fatalf("seed %d slot %d of authority %d: another history than the one there", seed, m.Cut.Slot.Serial, e.at)
 					}
 				}
 				if err != nil {

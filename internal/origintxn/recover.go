@@ -148,6 +148,7 @@ type RecoverInput struct {
 	Start *Start
 
 	skipped []record.NormalAuthority // the predecessors up to Start
+	prefix  bool                     // of an authority that still runs, see RecoverPrefix
 }
 
 // Witness is what the sealed disk of one admitted node says of every journal of one
@@ -211,6 +212,7 @@ func (s recoveredSession) floor() uint64 {
 // Recovered is the closure's transaction history over all its authorities. It
 // is evidence for exactly one successor.
 type Recovered struct {
+	prefix            bool        // from RecoverPrefix
 	started           atomic.Bool // by NewSuccessor
 	successor         record.Hash
 	predecessors      []record.Hash
