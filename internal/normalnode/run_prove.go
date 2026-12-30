@@ -17,7 +17,7 @@ import (
 
 // Each node that may lead a recovery proves the starts inside the authority that runs, for itself and
 // in the order in which A made them (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 14).
-// No daemon makes a startProver, no node asks another one for its digests, and nothing is trimmed.
+// What joins the nodes is in run_starts.go. Nothing is trimmed.
 
 const (
 	// maxStartSlots bounds the slots of one start. A capture verifies at most 4096 frames, and a
@@ -37,52 +37,75 @@ type madeStart struct {
 	Digest    record.Hash
 }
 
+// takeoverLoader has what each takeover began from (keepstore.Takeovers).
+type takeoverLoader interface {
+	Load(ctx context.Context, successor record.Hash) (origintxn.Takeover, bool, error)
+}
+
 type startProver struct {
-	takeovers interface {
-		Load(ctx context.Context, successor record.Hash) (origintxn.Takeover, bool, error)
-	}
-	starts *keepstore.Starts
+	takeovers takeoverLoader
+	starts    *keepstore.Starts
 	// first is the history without any start: its images and limits, and as Evidence only the first
 	// baseline and which writes may be read.
 	first fsservice.TransactionRecovery
 	// frames are those of the streams of a, each durable on this node's disk, with a journal for each
-	// admitted node, if only an empty one. An end that is not durable yet must not be among them.
-	frames func(ctx context.Context, a record.NormalAuthority) ([]origintxn.Journal, error)
+	// admitted node, if only an empty one. An end that is not durable yet must not be among them. Those
+	// below the frame at the cut of start may be left out; start is nil for none.
+	frames func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error)
 	// slots and frameLimit are maxStartSlots and maxStartFrames if they are zero. Only tests set them.
 	slots, frameLimit uint64
 }
 
+// streamFrames are the frames of an authority that a node has. For each stream of which a reader stopped at its
+// bound, ends has the last frame that it handed in. If there is one, the frames are whole only up to the slot upTo.
+type streamFrames struct {
+	journals []origintxn.Journal
+	ends     map[record.OriginStream]uint64
+	upTo     uint64
+}
+
 // make is A's part: it makes and keeps the next start of a, the authority that runs, at the newest slot
-// that gives one, and at most maxStartSlots behind the last start. startproof.ErrNoPlace: there is none.
+// that gives one, and at most maxStartSlots behind the start base, zero for the first baseline. startproof.ErrNoPlace:
+// there is none. Of the starts of a itself base has to be the last one that is kept, and the store
+// refuses any other. The first start of a may go on from an earlier one than the last, and it has to
+// where another node lacks that.
 //
 // short names the lowest slot above the start, or above the last one if err is ErrNoPlace, that is not
 // whole on this disk (fsapi.Unavailable). At a slot that A is still in that is as it should be. If it
 // stays the same while the slots go on, a frame is missing here for good, and no start behind it will
-// ever be made.
-func (p *startProver) make(ctx context.Context, a record.NormalAuthority) (out madeStart, short, err error) {
+// ever be made. It is also there if none of the slots that are read at once gives a start, and
+// there are later ones: that does not change by itself either.
+func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base record.Hash) (out madeStart, short, err error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return out, nil, err
 	}
-	last, _, ok, err := p.starts.Load(ctx)
+	out.Base = base
+	in, own, err := p.evidence(ctx, a, hash, base)
 	if err != nil {
 		return out, nil, err
 	}
 	below := uint64(0)
-	if ok {
-		out.Base = last.Digest
-		if m := last.Checkpoint.Manifest; m.Authority == hash {
-			below = m.Cut.Slot.Serial
-		}
+	if s := in.Evidence.Start; s != nil && s.Checkpoint.Manifest.Authority == hash {
+		below = s.Checkpoint.Manifest.Cut.Slot.Serial
 	}
-	in, err := p.evidence(ctx, a, hash, out.Base)
-	if err != nil {
-		return out, nil, err
+	newest := newestSlot(in.Evidence.Journals, hash)
+	top := min(newest, below+cmp.Or(p.slots, maxStartSlots))
+	if len(own.ends) > 0 {
+		top = min(top, own.upTo)
 	}
-	top := min(newestSlot(in.Evidence.Journals, hash), below+cmp.Or(p.slots, maxStartSlots))
-	for top > below+1 && framesAt(in.Evidence, top) > cmp.Or(p.frameLimit, maxStartFrames) {
+	for top > below+1 && own.tooFar(in.Evidence, top, cmp.Or(p.frameLimit, maxStartFrames)) {
 		top = below + (top-below)/2
 	}
+	more := top < newest // there are slots that this call does not look at
+	for stream := range own.ends {
+		more = more || stream.Origin == a.Sequencer.Node
+	}
+	defer func() {
+		if errors.Is(err, startproof.ErrNoPlace) && short == nil && more {
+			short = fmt.Errorf("no place for a start from slot %d to %d, and more is not read at once", below+1, max(top, below+1))
+		}
+	}()
 	err = fmt.Errorf("%w: no slot behind the last start", startproof.ErrNoPlace)
 	for k := top; k > below; k-- {
 		var s *origintxn.Start
@@ -127,7 +150,7 @@ func (p *startProver) prove(ctx context.Context, a record.NormalAuthority, want 
 		}
 		return kept, want.differs(kept)
 	}
-	in, err := p.evidence(ctx, a, hash, want.Base)
+	in, _, err := p.evidence(ctx, a, hash, want.Base)
 	if err != nil {
 		return record.Hash{}, err
 	}
@@ -150,57 +173,61 @@ func (m madeStart) differs(own record.Hash) error {
 
 // evidence is what a prefix of a is read from: the start base, or the first baseline if it is zero,
 // what a began from, and its own frames here.
-func (p *startProver) evidence(ctx context.Context, a record.NormalAuthority, hash, base record.Hash) (fsservice.TransactionRecovery, error) {
-	in := p.first
+func (p *startProver) evidence(ctx context.Context, a record.NormalAuthority, hash, base record.Hash) (in fsservice.TransactionRecovery, own streamFrames, err error) {
+	in = p.first
 	var start *origintxn.Start
 	if base != (record.Hash{}) {
 		s, images, ok, err := p.starts.LoadDigest(ctx, base)
 		if err != nil {
-			return in, err
+			return in, own, err
 		}
 		if !ok {
-			return in, fmt.Errorf("WAITING(start): start %x, which the next one is proven from, is not kept here: %w", base[:4], fsapi.Unavailable)
+			return in, own, fmt.Errorf("WAITING(start): start %x, which the next one is proven from, is not kept here: %w", base[:4], fsapi.Unavailable)
 		}
 		start, in.Images = s, images
 	}
-	own, err := p.frames(ctx, a)
-	if err != nil {
-		return in, err
+	if own, err = p.frames(ctx, a, start); err != nil {
+		return in, own, err
 	}
 	t, ok, err := p.takeovers.Load(ctx, hash)
 	if err != nil {
-		return in, differs(err)
+		return in, own, differs(err)
 	}
 	if !ok { // of the first authority there is none
-		if err := beganAt(own, hash, in.Evidence.Baseline); err != nil {
-			return in, err
+		if err := beganAt(own.journals, hash, in.Evidence.Baseline); err != nil {
+			return in, own, err
 		}
-		in.Evidence.Successor, in.Evidence.Journals, in.Evidence.Start = a, own, start
-		return in, nil
+		in.Evidence.Successor, in.Evidence.Journals, in.Evidence.Start = a, own.journals, start
+		return in, own, nil
 	}
 	var began *origintxn.Start // only named: base is proven here, and is as good or better
 	if t.Start != (record.Hash{}) {
 		if start == nil {
-			return in, fmt.Errorf("WAITING(start): authority %x began at start %x, and the next one is to be proven from the first baseline: %w", hash[:4], t.Start[:4], fsapi.Unavailable)
+			return in, own, fmt.Errorf("WAITING(start): authority %x began at start %x, and the next one is to be proven from the first baseline: %w", hash[:4], t.Start[:4], fsapi.Unavailable)
 		}
 		began = &origintxn.Start{Digest: t.Start}
 	}
-	e, err := t.Running(own, began)
+	e, err := t.Running(own.journals, began)
 	if err != nil {
-		return in, err
+		return in, own, err
 	}
 	e.Start, e.OwnWrites, e.OthersWrites = start, in.Evidence.OwnWrites, in.Evidence.OthersWrites
 	in.Evidence = e
-	return in, nil
+	return in, own, nil
 }
 
-// framesAt is how many frames a start at slot k has to verify. An error is left to Make.
-func framesAt(e origintxn.RecoverInput, k uint64) (frames uint64) {
+// tooFar: a start at slot k has to verify more than limit frames, or one that the reader stopped before. An
+// error is left to Make.
+func (f streamFrames) tooFar(e origintxn.RecoverInput, k, limit uint64) bool {
 	p, _ := origintxn.PrefixAt(e.Successor, e.Start, e.Journals, k)
+	frames := uint64(0)
 	for _, s := range p.Sources {
 		frames += s.Through - s.Anchor + 1
+		if end, stopped := f.ends[s.Stream]; stopped && s.Through > end {
+			return true
+		}
 	}
-	return frames
+	return frames > limit
 }
 
 // beganAt refuses an authority whose grants name another history than the first baseline: then it is

@@ -451,6 +451,9 @@ const (
 
 	ControlFenceAskKind  uint16 = 56 // ad5 T12: a node brings or asks for what C3 has to find at two nodes
 	ControlFenceSaidKind uint16 = 57 // and the other one answers
+
+	ControlOrderStartKind       uint16 = 58 // r15 6d: A tells each node of a start that it made
+	ControlOrderStartProvenKind uint16 = 59 // r15 6d: the node's own digest of it
 )
 
 // MaxPlacementSummary bounds a PlacementSummary's bytes. The largest valid one

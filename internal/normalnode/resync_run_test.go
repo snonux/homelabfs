@@ -232,7 +232,7 @@ func TestARunReportsItsEndAndDisturbsNoStep(t *testing.T) {
 				t.Fatal("a second run beside the first one")
 			}
 		}
-		r.stopResync()
+		r.stopRuns()
 	}
 	if len(ends) < 2 || !errors.Is(ends[0], receiver.ErrNoHolder) || ends[len(ends)-1] != nil {
 		t.Fatalf("reports %v", ends)

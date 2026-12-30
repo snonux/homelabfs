@@ -8,9 +8,10 @@
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
 > 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover;
-> 12 the table of operations; 13 the store of proven starts; 14 how a node makes and proves one.
+> 12 the table of operations; 13 the store of proven starts; 14 how a node makes and proves one;
+> 15 how the nodes agree on them.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 14 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3 and 8 to 15 are built, off by default, in Go only. No daemon sets them.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -53,7 +54,7 @@ The rest is a plan.
    same authority. The value differs from that of a build before 2026-12-30. That breaks nothing:
    it is read only with `runs`, which no daemon sets.
 
-4. **Who proves** (default taken; one node's part is built, item 14). Each node that may lead a recovery proves for
+4. **Who proves** (default taken; built, items 14 and 15). Each node that may lead a recovery proves for
    itself: it reads the prefix from its own disk, its own journal and its copies of the others',
    from the last start that it proved. It makes the checkpoint from that, and writes the digest
    down durably. A does the same and takes nothing from its running state. Two things must be
@@ -118,15 +119,15 @@ The rest is a plan.
    - *6c, the identities outside the frame.* Built for a start, item 12.
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
      the checkpoint, the table and the images. This replaces the older plan of facts from a
-     running A. What one node does is built: it makes or proves a start from its own frames (item
-     14) and keeps it (item 13). Not built is what joins the nodes in a daemon: reading the frames
-     that are durable on a node (its own journal, and the copies that the catch-up wrote), A's word
-     to the others, and the comparison of the digests. It must install none of the starts where B's
+     running A. Built: a node makes or proves a start from its own frames (item 14) and keeps it
+     (item 13), and the catch-up joins the nodes (item 15). None of the starts is installed where B's
      pin (part 9, item 4) reads what a checkpoint covers: that would release frames before 6e.
    - *6e, the trim below a start:* only once every such node has all of 6d durably, with a power
-     cut test between each two steps (part 11, item 6). That all have the same start must be durable
-     itself: A keeps its start before anybody compares, so its last one can be one on which the nodes
-     differ, and neither a recovery nor a trim may rest on that. It must not trust the fields that no
+     cut test between each two steps (part 11, item 6). A keeps its start before anybody compares, so its
+     last one can be one on which the nodes differ. So a trim and a recovery rest on the last
+     *agreed* one (item 15). A recovery has to take the highest agreed one of all the disks that it
+     reads, since one node learns of it later than another. For the same reason no agreed start goes
+     before every node has noted a later one. It must not trust the fields that no
      recovery proves (part 10, item 7, 5f). In each journal the frame at the cut stays, own
      journal or copy (item 8). A node that trims its copies of an authority keeps durably that it
      had some: the seal of its disk is all that says that it was alive.
@@ -347,6 +348,9 @@ The rest is a plan.
 
 13. **The store of proven starts** (6d). `keepstore.Starts` keeps each start inside an authority that
     this node proved, in a directory of its own. No daemon opens it.
+    - *The agreed ones.* In `agreed` is a numbered file for each start of which this node knows that every
+      node keeps it (`Agree`, item 15). Only a kept start can be noted, and an older one than the
+      last changes nothing. `Agreed` is the last of them and `Last` the last kept one.
     - *What it has.* In `parts` a file for the frame, for the table of operations (item 12), for each
       image and for each payload of an image, each named by its own hash. An image has only the hashes
       of the files' bytes, so without the payloads no recovery could begin there. In `digests` a
@@ -372,8 +376,9 @@ The rest is a plan.
       Opening reads the digests, frames and images, and looks whether each other part is there. A
       payload that a new start shares with an earlier one is read again before the new start rests on it.
     - *What it cannot see.* The loss of the last digest file looks like a `Keep` that was cut: then
-      the start before it is the last one, and the next `Keep` removes the parts of the lost one. 6e
-      has to know that before it trims.
+      the start before it is the last one, and the next `Keep` removes the parts of the lost one. If the
+      start was agreed, its note is still there and the store is refused (`ErrCorrupt`). So a
+      trim that rests on agreed starts alone loses nothing by it.
     - *Its size.* 1 GiB by default over all files, and 4096 starts; more is refused as `ErrFull`, with
       nothing written. A payload or image that did not change is there once. Frame and table are
       written anew each time, so 20 starts with a full table (item 12) fill it. The images and
@@ -391,6 +396,10 @@ The rest is a plan.
     - *The same on each node.* `origintxn.PrefixAt` ends each stream at its last frame of a slot up to
       K and leaves out a stream that has none. An acceptance does not count, since it can come later.
       So the place does not depend on what else a node has by then, or on what it lost below its start.
+      Between those frames lie the checkpoints that a node writes of its copies (`NormalFrontier`), and
+      they name frames of other streams. Each stream goes up to those too. They are of no later slot,
+      since A grants one only when the result of the slot before is protected. Without that a node
+      whose journal has such a checkpoint and nothing else stopped every later start.
       The fields of the manifest that nobody reads of a start (`Checkpoint`, `Baseline`, `Catalog`,
       `Payload`, `Ledgers`) are made of the authority, K, the images and the table. No artifact with
       the name in `Baseline` exists.
@@ -405,16 +414,16 @@ The rest is a plan.
       good stops every start behind it, and whoever calls `make` has to see that the same slot is
       named again and again. Each such call reads all slots down to it again.
     - *What A has to say* is the authority, K, the start that it began from, and its digest
-      (`madeStart`). No way to another node is built.
+      (`madeStart`), item 15.
     - *The others' part* (`prove`). A node makes the start at K from its own evidence. If it finds the
       same digest it keeps the start. If not, it keeps nothing and says so by name, with its own
       digest: that is what stops a trim. A node that missed a start waits by name
       (`WAITING(start)`) and proves the missed ones first, in their order. Of an authority that ended
       since it can do so only if it has that one's frames up to there. If it has not, it stays behind for
-      as long as the chain goes on from that start: then the A has to go on from an older one that all have,
-      which `make` cannot do yet. A node reads its kept start whole before it gives the digest again.
-    - *Behind a takeover* the new A goes on from the last start that it has. A node that has a later
-      one of the authority before proves from the one that A names. `WAITING(takeover)`: the evidence
+      as long as the chain goes on from that start. So A goes on from an agreed one alone (item 15).
+      A node reads its kept start whole before it gives the digest again.
+    - *Behind a takeover* the new A goes on from the last agreed start that it has. A node that has a
+      later one of the authority before proves from the one that A names. `WAITING(takeover)`: the evidence
       of the takeover is not on this node.
     - *What the caller has to see to.* The frames that it hands in are durable on this node. One that
       a power cut takes would be missing at the cut of a kept start, and a recovery from there waits.
@@ -426,3 +435,50 @@ The rest is a plan.
     `TestProveStartWaitsForAWholeSlot`, each frame missing once. Over the frames of real nodes, with a
     takeover, a node that lags and one that is ahead: `TestNodesProveTheStartsOfARunningAuthority`,
     `TestAMakesSeveralStartsWhenItIsBehind`; before any session: `TestStartsBeforeTheFirstSession`.
+
+15. **How the nodes agree on the starts** (6d). `normalnode/run_starts.go`, a part of the catch-up, whose
+    copies it reads. Only `runsConfig.starts` turns it on, and no daemon sets that.
+    - *Who proves.* Every admitted node. In a takeover both survivors recover, each from its own disk,
+      and compare (`ad5`), so each may lead one. An authority with a node that is away gets no
+      new start for that time.
+    - *One at a time.* A makes a start, keeps it, and asks every other node for it: `OrderStart`, control
+      kind 58, with the slot, the digest, and the start that it was made from. The node proves it from
+      its own disk and answers with its own digest: `OrderStartProven`, kind 59. If the digests
+      are the same, that also says that the start is durable there. No answer comes if the node could not keep it.
+      A asks again at each step until all have answered, so a lost message costs nothing.
+    - *Agreed* is a start of which every node of this authority said A's digest. A notes that durably, and makes the next
+      one only then, from that one. The question for the next names it, and so the others learn that
+      all keep it, and note it too. So a node may lag A by one agreed start.
+    - *Another digest* ends the starts of this authority. A reports it at each step, by the node's name.
+      It takes no second word of that node for the start. A new round of the catch-up asks anew, with the
+      same frames, so with the same answer.
+    - *A node that comes later* with a new store of starts, or that lost its own, lacks the agreed start.
+      Then no start of the authority is agreed, and both sides say `WAITING(start)`. Nothing brings
+      it a start yet. So for 6e an agreed start says nothing about a node that was not there: that one
+      has to get the start itself before anything below it goes.
+    - *The next authority* goes on from the last agreed start and not from the last one of its A. So no
+      node stays behind for good because A had made one more.
+    - *Which frames.* The node's own journal and its copies, as the sources hand them out: all of that is
+      durable. Each stream is read from the frame at the cut of the start on, and up to 32 MiB of it is
+      kept. The streams are the same on each node, so that bound falls at the same frame. A takes no slot
+      whose frames, or what the checkpoints among them name, lie behind it. A node that writes nothing itself
+      has only checkpoints of its copies in its stream, which name no slot. Then it is read on, without
+      keeping it, up to the next slot.
+    - *When.* A makes the next one once its own stream has grown by 512 frames. After a try that gave none it
+      waits a minute, after one that gave a start it does not, or an A that is behind would stay so.
+      It reports if two tries in a row name the same slot as short of a frame, or if none of the slots that are
+      read at once gives a start; and a node without an answer after a minute (`WAITING(start)`), until it has
+      answered. A node that could not make A's start tries again after a second, and then after twice the time
+      each, up to a minute. All this work, the sending too, runs beside the steps of the catch-up and ends
+      with its round. A hanging connection to one node holds the questions to the others until its send
+      times out.
+    - *What it does not do.* Nothing is trimmed, B's pin does not look at starts, and no recovery begins
+      at one in a daemon. The evidence of a takeover (item 11) has no way to a third node yet: that
+      node waits by name (`WAITING(takeover)`), and so does A. A takeover in a daemon refuses a node with
+      `runs` altogether, so whoever builds that has to hand the evidence on.
+
+    Checked over three nodes with a catch-up each: `TestTheNodesOfARunningAuthorityAgreeOnStarts` (a power
+    cut, the next authority, and a recovery from the last start),
+    `TestANodeThatDoesNotAnswerHoldsAAtOneStart`, `TestAnotherDigestEndsTheStartsOfAnAuthority`,
+    `TestStartsOverABoundedPartOfTheStreams`. The notes by `TestAPowerCutLeavesTheNoteOfBeforeOrTheNewOne`
+    and `TestADamagedNoteOrALostAgreedStartIsRefused`. Attacks: `TestReview6d2…`.
