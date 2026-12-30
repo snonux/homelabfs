@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -60,6 +61,13 @@ func (s *replicationServe) openEtcdGate(ctx context.Context, c Config) (_ *etcdG
 	g.keeper = etcdgate.New(etcdgate.Config{Node: s.node.EtcdGate(), Reader: g.reader, Recorder: gateRecorder{c, cluster, s.opts.etcdTimeout}, Log: g.log,
 		Pause: s.opts.tick, Changed: func(now etcdgate.Status) { logEtcdGate(s.log, now) }})
 	return g, nil
+}
+
+// startEtcdLooks starts the watch, which only reports, and the gate. The gate
+// is not in wg: it ends after the node, by its own stop.
+func (s *replicationServe) startEtcdLooks(ctx context.Context, wg *sync.WaitGroup) {
+	wg.Go(func() { s.watch.run(ctx) })
+	s.etcdGate.start(ctx)
 }
 
 // start begins the rounds. They outlive the signal that ends this daemon, as calls are still ended then.

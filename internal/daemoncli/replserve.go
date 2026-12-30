@@ -526,8 +526,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	if s.recoveryEndpoint != nil {
 		wg.Go(func() { s.acceptRestart(ctx) })
 	}
-	wg.Go(func() { s.watch.run(ctx) })
-	s.etcdGate.start(ctx)
+	s.startEtcdLooks(ctx, &wg)
 	wg.Go(func() { s.lab.run(ctx, s) })
 	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
 	endAsks := s.serveAsks(ctx)

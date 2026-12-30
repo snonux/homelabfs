@@ -24,7 +24,6 @@ import (
 type gateLab struct {
 	*proof
 	proxies [3]*icyProxy
-	policy  coord.Policy
 }
 
 func newGateLab(t *testing.T) *gateLab {
@@ -130,6 +129,36 @@ func (l *gateLab) silent(during time.Duration, nodes ...int) {
 	}
 }
 
+// refusedByA is for a closed gate of A while those of B and C are open: a write that A had taken before may still end, so
+// only the writes that a client began after the closing count. A few of each node are made, and none is acknowledged.
+func (l *gateLab) refusedByA() {
+	l.t.Helper()
+	l.mu.Lock()
+	first := len(l.calls)
+	l.mu.Unlock()
+	ended := func(m int) (n int) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, c := range l.calls[first:] {
+			if c.node != m {
+				continue
+			}
+			select {
+			case <-c.request.Completion().Done():
+				n++
+				if r, _ := c.request.Completion().Wait(context.Background()); r.Code == fsapi.OK {
+					l.t.Fatalf("%q began behind the closed gate of A and was acknowledged", c.data)
+				}
+			default:
+			}
+		}
+		return n
+	}
+	for _, m := range []int{1, 2} {
+		l.await("writes that A refuses to daemon "+itoa(m), func() bool { return ended(m) >= 5 })
+	}
+}
+
 // kept stops the daemons and wants each acknowledged write in the journals of its node and of A, chosen and with its result.
 func (l *gateLab) kept() {
 	l.t.Helper()
@@ -215,8 +244,7 @@ func TestEtcdGatePartition(t *testing.T) {
 
 	l.proxies[0].freeze()
 	l.comes(0, etcdgate.Closed)
-	time.Sleep(200 * time.Millisecond) // what A had granted before ends
-	l.silent(500*time.Millisecond, 1, 2)
+	l.refusedByA()
 	if s := l.gate(1); s.State != etcdgate.Open {
 		t.Fatalf("%+v", s)
 	}
