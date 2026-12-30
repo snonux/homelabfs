@@ -25,14 +25,17 @@ const (
 	ReportWorkMargin = 32 << 20
 )
 
-// What a ReportAsk wants. ReportKeep, ReportStore and ReportSurvey bring bytes to the node, the others get some.
+// What a ReportAsk wants. ReportSeal, ReportHolds and ReportRead get bytes from the node, the others bring it some.
 const (
-	ReportSeal   uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
-	ReportKeep                    // S2: keep this report of another node; the answer has where it is kept
-	ReportHolds                   // what the node has of the journals of others
-	ReportRead                    // the frames of Stream behind After, through sequence Through
-	ReportStore                   // put these frames of Stream into the copy
-	ReportSurvey                  // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
+	ReportSeal    uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
+	ReportKeep                     // S2: keep this report of another node; the answer has where it is kept
+	ReportHolds                    // what the node has of the journals of others
+	ReportRead                     // the frames of Stream behind After, through sequence Through
+	ReportStore                    // put these frames of Stream into the copy
+	ReportSurvey                   // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
+	ReportSelect                   // L1, L2: say what follows from this ReportChoice (ReportChosen). Nothing is written
+	ReportRecover                  // M2, M3: the same, and the recovery is made durable first
+	ReportView                     // M4: the same, and the recovery has to be there
 )
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
@@ -43,7 +46,7 @@ type ReportAsk struct {
 	Attempt UUID
 	Promise Hash
 	To      Launch
-	What    uint8 `wire:"enum=1:6"`
+	What    uint8 `wire:"enum=1:9"`
 	Stream  *OriginStream
 	After   *NormalRef
 	Through uint64
@@ -55,7 +58,7 @@ type ReportAsk struct {
 
 // Gives reports whether the ask brings bytes to the node.
 func (a ReportAsk) Gives() bool {
-	return a.What == ReportKeep || a.What == ReportStore || a.What == ReportSurvey
+	return a.What == ReportKeep || a.What >= ReportStore
 }
 
 // ReportPart is kind 55, node to controller. By is the launch that answers.

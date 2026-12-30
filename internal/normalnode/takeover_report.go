@@ -60,6 +60,7 @@ type nodeReport struct {
 	mostReports int64
 	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
 	batch       int   // of frames that go at once, zero is frameBatch
+	settings    viewSettings
 }
 
 // reportFor holds the preconditions of a report against this node, and keeps every other one away until done.
@@ -101,7 +102,8 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	hash := p.PredecessorAuthority
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
-		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports}
+		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
+		settings: settingsOf(c.roles)}
 	starts, err := cluster.Launches(ctx, n.takeover.root)
 	if err != nil {
 		return nil, err

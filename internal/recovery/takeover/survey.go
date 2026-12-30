@@ -26,9 +26,6 @@ const (
 	codeS5 uint16 = 53
 )
 
-// selectionNotBuilt is why an attempt ends behind S5.
-const selectionNotBuilt = "selection-not-built"
-
 // SurveyConfig lets a controller go on behind C4. No daemon has one.
 type SurveyConfig struct {
 	// Ask sends one ask (ReportSessions). It returns when ctx ends.
@@ -414,8 +411,8 @@ func (a *Attempt) givenUp(ctx context.Context) (out []transition.Evidence, err e
 }
 
 // surveyCloses is S5: S4 again, both reports are where S2 put them, and both disks make the same survey. The evidence is the
-// last frame of each report, which ends it, and the digest of the survey, which stands once for both nodes. T11 hands
-// that to each of them, and neither uses another survey.
+// last frame of each report, which ends it, and the digest of the survey, which stands once for both nodes. L1
+// hands that to each of them, and neither uses another survey.
 func (a *Attempt) surveyCloses(ctx context.Context) ([]transition.Evidence, error) {
 	basis, err := a.equivalents(ctx)
 	if err != nil {

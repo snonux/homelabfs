@@ -46,7 +46,7 @@ func reportPart(state uint8) ReportPart {
 func TestTakeoverReportRoundTrip(t *testing.T) {
 	there, back := stepHeader()
 	var all []NormalControl
-	for what := ReportSeal; what <= ReportSurvey; what++ {
+	for what := ReportSeal; what <= ReportView; what++ {
 		all = append(all, NormalControl{there, reportAsk(what)})
 	}
 	for state := ReportTold; state <= ReportPerson; state++ {
@@ -84,7 +84,7 @@ func TestTakeoverReportLimits(t *testing.T) {
 		edit  func(*ReportAsk)
 	}{
 		{"What", ReportSeal, func(q *ReportAsk) { q.What = 0 }},
-		{"What", ReportSeal, func(q *ReportAsk) { q.What = 7 }},
+		{"What", ReportSeal, func(q *ReportAsk) { q.What = 10 }},
 		{"Ask", ReportSeal, func(q *ReportAsk) { q.Ask = UUID{} }},
 		{"Attempt", ReportSeal, func(q *ReportAsk) { q.Attempt = UUID{} }},
 		{"Promise", ReportSeal, func(q *ReportAsk) { q.Promise = Hash{} }},
@@ -102,6 +102,8 @@ func TestTakeoverReportLimits(t *testing.T) {
 		{"Offset", ReportKeep, func(q *ReportAsk) { q.Offset++ }},
 		{"Offset", ReportKeep, func(q *ReportAsk) { q.Offset = ^uint64(0) - 1 }},
 		{"Bytes", ReportKeep, func(q *ReportAsk) { q.Bytes = nil }},
+		{"Bytes", ReportSelect, func(q *ReportAsk) { q.Bytes = nil }},
+		{"Stream", ReportRecover, func(q *ReportAsk) { s := reportStream(); q.Stream = &s }},
 		{"Bytes", ReportHolds, func(q *ReportAsk) { q.Digest, q.Total, q.Bytes = stepHash(1), 9, []byte("x") }},
 		{"Bytes", ReportKeep, func(q *ReportAsk) { q.Offset, q.Total, q.Bytes = 0, 1<<20, make([]byte, MaxReportPart+1) }},
 	} {

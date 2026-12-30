@@ -151,7 +151,7 @@ func (x *surveying) same(nodes ...int) (out survey.Both) {
 	x.t.Helper()
 	var first [][]record.NormalRef
 	for i, m := range nodes {
-		both, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.promise, x.agreed)
+		both, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.me, x.promise, x.agreed)
 		if err != nil {
 			x.t.Fatalf("daemon %d: %v", m, err)
 		}

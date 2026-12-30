@@ -67,11 +67,13 @@ func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut
 func (v *View) Inherited() logicalview.Inherited { return v.inherited }
 
 // Digest names the whole view: B and C must have the same. It is made of the two Parts.
-func (v *View) Digest() record.Hash {
+func (v *View) Digest() record.Hash { return DigestOf(v.Parts()) }
+
+// DigestOf is the Digest of a view with these Parts.
+func DigestOf(history, ledger record.Hash) record.Hash {
 	h := sha256.New()
 	_, _ = h.Write([]byte("HOMELABFS-SUCCESSOR-VIEW/2\x00"))
-	ledger := v.inherited.LedgerHash()
-	_, _ = h.Write(v.history[:])
+	_, _ = h.Write(history[:])
 	_, _ = h.Write(ledger[:])
 	return record.Hash(h.Sum(nil))
 }

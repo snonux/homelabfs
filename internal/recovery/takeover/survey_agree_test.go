@@ -88,7 +88,7 @@ func TestAReportInACopyIsNoConflict(t *testing.T) {
 	d.papers[id(nodeC)].cuts = []record.SourceCut{{Stream: streamOf(b), Anchor: 1, Through: uint64(n)}}
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.stops(a); got == atS5 || strings.HasPrefix(got, "QUARANTINED") {
+	if got := s.stops(a); got == atM4 || strings.HasPrefix(got, "QUARANTINED") {
 		t.Fatal(got, a.detail) // the frame differs from B's own one, which S5 finds in this fake
 	}
 }
@@ -99,7 +99,7 @@ func TestTheEvidenceOfS5(t *testing.T) {
 	d := surveyed3(t)
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.run(a); got != atS5 {
+	if got := s.run(a); got != atM4 {
 		t.Fatal(got, a.detail)
 	}
 	var digest []transition.Evidence
@@ -153,7 +153,7 @@ func TestTheControllerLetsTheFramesGo(t *testing.T) {
 	d := surveyed3(t)
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.run(a); got != atS5 {
+	if got := s.run(a); got != atM4 {
 		t.Fatal(got, a.detail)
 	}
 	for node, set := range a.survey.sets {

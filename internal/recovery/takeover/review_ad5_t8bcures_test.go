@@ -68,7 +68,7 @@ func TestReviewT8bCuresS4GetsNoFrames(t *testing.T) {
 	}
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.run(a); got != atS5 || calls == 0 {
+	if got := s.run(a); got != atM4 || calls == 0 {
 		t.Fatal(got, a.detail, calls)
 	}
 }
