@@ -6,7 +6,7 @@
 > detection (P7), and the section on proofs and requests: one close per old launch,
 > guard continuity by the broker's recorded stop, a proof belongs to one attempt,
 > who ends a wait (no timer), guest launch and daemon launch,
-> bytes first and one nonce per operation.
+> bytes first and one nonce per operation; by T13: the etcd gate and `etcd-accept`.
 > **When:** for promise monotonicity, session rights, the
 > per-domain close handshake, detected versus fence-completed records, which proof
 > or request a step may use, and RC07/RC08. **Sections:** Graph rule for promise
@@ -165,50 +165,30 @@ They are two distinct durable records and are never merged:
 | `FENCE_COMPLETED` | The controller, in its durable record, after it verified a fence attestation (or a cooperative `CLOSED(P)`) for one domain. Fields: domain, `P`, method (`COOPERATIVE` or `FENCED`), attestation or reply reference, and a controller ordinal. | It contributes one close record (P6). | Never written because of a detection record, elapsed time or etcd recovery. |
 
 <a id="t2-detection"></a>
-**What counts as detection (T2).** Decided 2026-12-24 under the owner's
-delegation; the owner may override. For a closure, each of these alone is the
-detection, and the gate closes at it: the **first** read of its registration that
-fails or times out; the first failure of its watch, whatever the reason; the first
-sign that quorum is lost. No second try, count or delay comes before the gate. The
-time limit of a read is a fixed part of that read, stated by the code, and no grace
-after it. A later good read opens nothing: only the three conditions below do.
+**What counts as detection (T2).** Decided 2026-12-24 under the owner's delegation; the owner may override. For a closure, each of these alone is the detection, and the gate closes at it: the **first** read of its registration that fails or times out; the first failure of its watch, whatever the reason; the first sign that quorum is lost. No second try, count or delay comes before the gate. The time limit of a read is a fixed part of that read, stated by the code, and no grace after it. A later good read opens nothing: only the three conditions below do.
 
-*Before:* the table said "at once" and [part 9](09-v1-authority-and-fence.md#explicit-serving-authority-no-clock-lease-assumption)
-"immediately ... once detected", and no text said whether one failed read is a
-detection.
+*Before:* the table said "at once" and [part 9](09-v1-authority-and-fence.md#explicit-serving-authority-no-clock-lease-assumption) "immediately ... once detected", and no text said whether one failed read is a detection.
 
-*Code (T13):* with `all_origin_etcd_gate`, off by default, `internal/recovery/etcdgate` looks once a second at the grant, the activation, the reservation and the node's withdrawal, in one read of at most 5 s at one member. Without the key a daemon gates nothing here, so **no daemon may reserve an attempt outside a test unless every node has the key.**
-- **Closed**, the node takes no call and, as A, no new request and no read. What was taken goes on, M's acceptances too; its result waits for the gate. A read then ends `Unavailable` after its time; a mutation waits, and ends in doubt when the daemon stops or the gate is closed for good.
+*Code (T13):* with `all_origin_etcd_gate`, off by default, `internal/recovery/etcdgate` looks once a second at the grant, the activation, the reservation and the node's withdrawal, in one read of at most 5 s at one member. Without the key a daemon gates nothing here, so **no daemon may reserve an attempt outside a test unless every node has the key:** `takeover-start` is refused (`NO_ETCD_GATE`) if B or C says that it has none.
+- **Closed**, the node takes no call and, as A, no new request, no sync and no read, also none that it had begun: it asks the gate once more behind each. What was taken goes on, M's acceptances too; its result waits for the gate. A read then ends `Unavailable` after its time; a mutation waits, and ends in doubt when the daemon stops or the gate is closed for good.
+- **Only this look closes the gate.** A read that fails at another client of the daemon (that of the floor, `all_origin_etcd_watch`) does not. If etcd is away, the own look begins within a second and fails within its own time.
 - **Who records the withdrawal** (decided 2026-12-29, may be overridden): the node itself, in [`withdrawals/`](../Coordination.md#withdrawals), with the controller's certificate, which it opens for that one call. The acknowledgement is a later look that finds it. The gate opens for the first time only once etcd names the authority and lets that certificate write, so a missing right shows before the first outage.
-- **Closed for good under this authority:** another attempt has reserved the volume, or a grant is above it. **Closed until a person looks:** the revisions of etcd went back, so it is an old copy, and what it forgot is not known. The node keeps this in RAM only.
-- **The records** are in `gate-v1/<cluster>/` of the control root, the last 96. After a write that failed the gate stays closed, reads the log again and writes the detection then.
+- **Closed for good under this authority:** another attempt has reserved the volume, or a grant is above it. **So with the key `D2` ends the service, not first `D3`.** No end of it: the reservation of the very attempt that made the installed authority, by its epoch, generation and configuration. A successor that is stored at `I3` and not active before `I4` waits. `T12` has to bring it into the roles only after a read that shows `I4`.
+- **The records** are in `gate-v1/<cluster>/` of the control root, the last 96. After a write that failed the gate stays closed, reads the log again and writes the detection then, also that of an attempt. A damaged file of an earlier launch is renamed to `damaged-<name>` at the start, with a warning: it decides nothing any more, and may be moved away.
 
-Lab and simulator reports print the two with their own ordinals and times.
-They never derive one from the other. Reestablishing etcd quorum erases
-neither. After quorum returns, a gated closure reopens under its **unchanged**
-authority only when all of these hold:
+**The way back after a restored etcd** (`etcd-accept`, 2026-12-30, may be overridden). If the revisions of etcd went back, or its cluster ID is another one, it is an old copy or another etcd, and what it forgot is not known. The gate stays closed, by RAM alone, and a restart is no way out: a node that was started again does not serve under its authority. `homelabfs etcd-accept --volume --etcd --revision`, on each such node, has a person say that this etcd is the right one. It is of the Control level, audited, and **opens nothing**: the gate forgets what it saw and decides by the three conditions.
+- **It is refused** unless all of this holds. The gate waits for just this, and has not ended. The etcd that answers has the named ID and at least that revision, and so has each configured endpoint that answers. Grant, activation and reservation are there at the very revisions that this node saw last. No attempt runs here. **Each node of the authority, A too, says** that it runs under it, has the gate, saw this same etcd last, keeps no higher epoch or term, answered no attempt that etcd lacks, and has no emergency and no answers that it cannot read. A node that is away is a refusal: a takeover that this etcd forgot can show there alone.
+- **So the copy has to be newer than the last activation.** With an older one there is no way back yet: bring a newer copy.
+- **What a wrong use costs.** If the etcd before still runs, or comes back, a takeover can end there while this one names the old authority: two sides acknowledge writes, and one loses its own. A copy keeps its ID, so nobody can tell the two apart by it, and a member that is silent now or that no endpoint names is not seen. The command says so first: every member of the etcd before has to be stopped for good.
+- **What the copy forgot stays forgotten:** withdrawals are written anew; an attempt that was answered blocks (`NEEDS_OPERATOR(etcd-restored)`).
 
-1. the G-06 three-part check passes again with the same authority and
-   continuous A;
-2. the floor is unchanged, and a fresh `GetGrant` of every member volume
-   returns exactly the volume's effective floor counters `(Ef, Tf)`, with
-   `Ef` equal to the installed authority's `NormalVolume.Epoch`. A grant above
-   that means an attempt was allocated meanwhile, and so does a reservation of another attempt than the activation's, as `D2` writes no grant: at a grant the
-   node writes a counter floor (P1c), the old authority is closed, and the
-   closure continues only through the full transition;
-3. the node writes `FENCE_REQUEST_WITHDRAWN` (closure, authority hash, launch,
-   and the ordinal of the `FENCE_REQUESTED` it withdraws) to its control root
-   and the controller records the withdrawal before the gate reopens. By (2)
-   no attempt was allocated, so no broker request exists that could still
-   act; a withdrawal whose controller acknowledgement is lost is retried, and
-   the gate stays closed until it is recorded.
+Lab and simulator reports print the two with their own ordinals and times. They never derive one from the other. Reestablishing etcd quorum erases neither. After quorum returns, a gated closure reopens under its **unchanged** authority only when all of these hold:
 
-A fence request that did reach the broker belongs to an allocated attempt.
-Its outcome (completed, failed or unknown) is reconciled by querying the same
-durable broker operation, as the native policy requires; a completed stop
-revokes that launch permanently, so such a closure never reopens under the
-unchanged authority. No hard cached-read expiry is promised while management
-is unavailable.
+1. the G-06 three-part check passes again with the same authority and continuous A;
+2. the floor is unchanged, and a fresh `GetGrant` of every member volume returns exactly the volume's effective floor counters `(Ef, Tf)`, with `Ef` equal to the installed authority's `NormalVolume.Epoch`. A grant above that means an attempt was allocated meanwhile, and so does a reservation of another attempt than the activation's, as `D2` writes no grant: at a grant the node writes a counter floor (P1c), the old authority is closed, and the closure continues only through the full transition;
+3. the node writes `FENCE_REQUEST_WITHDRAWN` (closure, authority hash, launch, and the ordinal of the `FENCE_REQUESTED` it withdraws) to its control root and the controller records the withdrawal before the gate reopens. By (2) no attempt was allocated, so no broker request exists that could still act; a withdrawal whose controller acknowledgement is lost is retried, and the gate stays closed until it is recorded.
+
+A fence request that did reach the broker belongs to an allocated attempt. Its outcome (completed, failed or unknown) is reconciled by querying the same durable broker operation, as the native policy requires; a completed stop revokes that launch permanently, so such a closure never reopens under the unchanged authority. No hard cached-read expiry is promised while management is unavailable.
 
 ### Proofs and requests in the steps (T2)
 
