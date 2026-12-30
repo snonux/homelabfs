@@ -168,7 +168,7 @@ A real etcd restored from a snapshot; the failed install and the emergency in th
 | H3 | The dry look has no time limit | low | with H1 |
 | H4 | Below the write floor nobody can read behind a takeover | low | text now, cure before a real use |
 
-**Four tests are red:** two for H1, one each for H2 and H3.
+**Four tests were red:** two for H1, one each for H2 and H3. *2026-12-30: all four are green, unchanged. H1, H2 and H3 are cured, each at its own place below; H4 is said in part 19.*
 
 ## H1: yes, and then closed for good
 
@@ -206,7 +206,11 @@ The comment names this danger for the mode and takes the access time instead, bu
 
 ## H4: reads need room for a write
 
-Below the write floor each new write is refused before it gets a slot (`diskRoom.begin`). So `writesFirst` tries again every 200 ms and never gets its certificate, and all reads stay `UNAVAILABLE`, though a full volume could be read before the takeover. No write is lost, and it passes once there is room. By reading. **Now:** say it in part 19 and in the plan. **Before a real use:** a reply that needs no slot, or room that is kept for this one.
+Below the write floor each new write is refused before it gets a slot (`diskRoom.begin`). So `writesFirst` tries again every 200 ms and never gets its certificate, and all reads stay `UNAVAILABLE`, though a full volume could be read before the takeover. No write is lost, and it passes once there is room. By reading.
+
+**Not cured,** 2026-12-30: part 19 says it, the plan does not. To let this one write below the floor is no small change: C refuses it before it sends (`fencedSource.ExpectGrants`) and B before the grant (`clientWrites.PlanExact`), and B cannot tell it from a client's.
+
+**Now:** say it in part 19 and in the plan. **Before a real use:** a reply that needs no slot, or room that is kept for this one.
 
 ## The tests whose expectations changed
 
