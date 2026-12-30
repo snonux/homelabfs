@@ -188,14 +188,14 @@ func TestC3WithAWriteThatFails(t *testing.T) {
 		if a == nil {
 			t.Fatalf("write %d was before the attempt", at)
 		}
-		got := s.Waits(a) // for a floor that cannot be written, if it does not end
+		_ = s.Waits(a) // for a floor that cannot be written, if it does not end
 		if !disk.Hit {
 			break
 		}
 		if disk.Left = -1; len(w.rig.Asked) > 0 {
 			late++
 		}
-		if got = s.Run(a); got != AtC4 {
+		if got := s.Run(a); got != AtC4 {
 			t.Fatalf("write %d: %s", at, got)
 		}
 		w.stops(1, 0, 0)
@@ -251,19 +251,25 @@ func TestC3AfterAPowerCut(t *testing.T) {
 				t.Fatalf("write %d: %s, %d stops", at, got, w.rig.Stops(IDOf(NodeA)))
 			}
 		} else {
-			if got := next.Run(b); got != AtC4 {
-				t.Fatalf("write %d: %s", at, got)
-			}
-			w.stops(1, 0, 1)
-			if f := next.Fenced(t, b); len(f) != 4 || !f[first] || f[second] {
-				t.Fatal(at, f)
-			}
+			w.closesBoth(next, b, first, second)
 		}
 		next.Close()
 		w.shut()
 	}
 	if late < 30 {
 		t.Fatalf("only %d writes in C3 and C4", late)
+	}
+}
+
+// closesBoth: the attempt of C's second launch closes A and C's first launch by proofs, and itself by its answers.
+func (w *whole) closesBoth(s Seat, a *Attempt, first, second record.Launch) {
+	w.t.Helper()
+	if got := s.Run(a); got != AtC4 {
+		w.t.Fatal(got)
+	}
+	w.stops(1, 0, 1)
+	if f := s.Fenced(w.t, a); len(f) != 4 || !f[first] || f[second] {
+		w.t.Fatal(f)
 	}
 }
 

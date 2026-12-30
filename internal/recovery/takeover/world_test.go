@@ -414,11 +414,7 @@ func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut,
 	if w.rights != nil {
 		etcd = w.rights(s)
 	}
-	closes := w.close
-	if w.excludes != nil {
-		closes = &CloseConfig{Selected: w.close.Selected, Exclusion: w.excludes(s)}
-	}
-	s.Controller, err = New(Config{Close: closes, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
+	s.Controller, err = New(Config{Close: s.closes(), Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
 		Forgot: func(a record.UUID) { s.forgot = append(s.forgot, a) },
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
@@ -451,6 +447,13 @@ func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut,
 				return participant.Response{By: by, Answer: out.([]byte)}, nil
 			}}})
 	return s, err
+}
+
+func (s *seat) closes() *CloseConfig {
+	if s.w.excludes == nil {
+		return s.w.close
+	}
+	return &CloseConfig{Selected: s.w.close.Selected, Exclusion: s.w.excludes(s)}
 }
 
 func (w *world) atB() *seat { return w.sit(launch(nodeB, lifeB), newDisk(w.t, 1, vfs.Lose, vfs.Lose)) }

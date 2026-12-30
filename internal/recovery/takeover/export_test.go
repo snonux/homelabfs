@@ -61,7 +61,7 @@ func (g *Stage) Tells(node record.UUID, launches ...record.Launch) {
 func (s Seat) Begin(before ...record.UUID) (*Attempt, error) {
 	cmd := s.w.command()
 	cmd.Supersedes = before
-	return s.Controller.Start(s.w.t.Context(), cmd)
+	return s.Start(s.w.t.Context(), cmd)
 }
 
 func (s Seat) Run(a *Attempt) string   { s.w.t.Helper(); return s.run(a) }
