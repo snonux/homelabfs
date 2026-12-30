@@ -243,7 +243,7 @@ func startHolderWatch(r *Replication) *holderWatch {
 	return w
 }
 
-// startOwnSlotWatch looks at A's own slot for the status alone, on a node with runs that has
+// startOwnSlotWatch looks at A's own slot for the status, and sweeps an A whose right is gone, on a node with runs that has
 // neither the client path nor the snapshot planner: nobody else looks there by the clock, and
 // PartnerWait would stay silent however long a writer waits.
 func startOwnSlotWatch(r *Replication, clock func() time.Time, every time.Duration) *holderWatch {
