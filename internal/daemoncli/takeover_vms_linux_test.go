@@ -33,7 +33,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/fencehost"
 )
 
-const vmTakeoverPatience = 5 * time.Minute // for what a takeover does without anybody, on emulated VMs
+const vmTakeoverPatience = 10 * time.Minute // for one step of a takeover, on emulated VMs: a second one has more journals to read
 
 const vmSlowDisk = 40 // reads and writes in a second
 

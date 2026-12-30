@@ -51,7 +51,7 @@ func TestReviewMountDaemonStopsWhileTheDiskOfAHangs(t *testing.T) {
 	}
 	close(free)
 	if !ended {
-		<-l.done[2]
+		_ = <-l.done[2]
 		t.Logf("daemon C ended after %v, once the disk of A answered", time.Since(stopped))
 	}
 	l.done[2] = nil
