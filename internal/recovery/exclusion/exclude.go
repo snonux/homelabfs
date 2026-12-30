@@ -115,13 +115,8 @@ func (e *Excluder) openRequest(attempt record.UUID, t codec.Target) (*participan
 // order stores a request for a stop, and sends nothing: the INTENT of C3 has to name it first. The broker said just now that
 // it knows no stop of this launch.
 func (e *Excluder) order(ctx context.Context, c takeover.Case, g guest, guests []guest) error {
-	for _, o := range guests {
-		if _, ok, err := e.proven(c.Attempt, o.Target); err != nil {
-			return err
-		} else if !ok && o.VM == g.VM && o.Target != g.Target {
-			// Only one of them can still run. The other one ended and nobody saw it, so the stop would not help.
-			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v: no stop proves both", g.node(), g.Launch.Launch, o.Launch.Launch)
-		}
+	if err := e.alone(ctx, c, g, guests); err != nil {
+		return err
 	}
 	earlier, err := e.authorizations(c.Attempt, g.VM)
 	if err != nil {
@@ -153,6 +148,27 @@ func (e *Excluder) order(ctx context.Context, c takeover.Case, g guest, guests [
 		return err
 	}
 	return waitClose(g.node(), "exclusion: the request for the stop is stored and will be sent")
+}
+
+// alone: every other launch of the guest that has to have ended is proven. Only one of two can still run. The other one ended,
+// and if nobody recorded that, a stop of this one would not help.
+func (e *Excluder) alone(ctx context.Context, c takeover.Case, g guest, guests []guest) error {
+	for _, o := range guests {
+		if o.VM != g.VM || o.Target == g.Target {
+			continue
+		}
+		_, ok, err := e.proven(c.Attempt, o.Target)
+		if err == nil && !ok {
+			err = e.question(ctx, c, o)
+		}
+		if errors.Is(err, ErrNotStopped) {
+			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v: no stop proves both", g.node(), g.Launch.Launch, o.Launch.Launch)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Excluder) authorizations(attempt, vm record.UUID) (out []record.Artifact, err error) {
