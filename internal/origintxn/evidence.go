@@ -230,6 +230,7 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 		}
 		e.seen[sum] = authority
 		e.chains[authority].end(d.ref)
+		e.chains[authority].note(d, g)
 		if _, ok := d.rec.Payload.(record.OriginFragment); !ok {
 			e.later = append(e.later, d)
 			continue
@@ -239,6 +240,21 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 		}
 	}
 	return held, nil
+}
+
+// note keeps the serial of the slot that the fragment (with its grant g), choice or result d is of.
+func (c *lineage) note(d decoded, g grant) {
+	serial := g.header.Slot.Serial
+	switch p := d.rec.Payload.(type) {
+	case record.OriginChoice:
+		serial = p.Slot.Serial
+	case record.NormalResult:
+		serial = p.Selected.Slot.Serial
+	}
+	if c.frames == nil {
+		c.frames = map[record.NormalRef]uint64{}
+	}
+	c.frames[d.ref] = serial
 }
 
 // slotOf is slotAuthority for a frame of a journal, or of a copy for only: the authority

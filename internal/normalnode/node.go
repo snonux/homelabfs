@@ -352,6 +352,8 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	if c.PlanSnapshotRequests {
 		n.services = append(n.services, startHolderWatch(r))
+	} else if c.ownSlotUnwatched() {
+		n.services = append(n.services, startOwnSlotWatch(r, time.Now, slotHolderWait/10))
 	}
 	n.startPlacementExchange()
 	if n.emergencyActive {

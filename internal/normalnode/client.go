@@ -214,7 +214,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 			return c, err
 		}
 	}
-	roles.boundRoomWait = c.Client.BoundRoomWait
+	roles.boundRoomWait, roles.holderWait = c.Client.BoundRoomWait, k.holder
 	roles.isolateRetries = c.Client.IsolateDispatchRetries
 	roles.room = newDiskRoom(c.Client.Space, l)
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }

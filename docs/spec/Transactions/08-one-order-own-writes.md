@@ -135,7 +135,8 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      own write. The origin is gated for good by it, the slot has its grant and nobody may choose for it, and
      A names the slot from its next look at the holder on
      (`TestLook4d4g2cAStopOfTheOriginInTheMiddleOfAnOwnWrite`). Behind a stop without an open slot it names
-     nothing. The wait is one look old: between two looks it may still say "no wait".
+     nothing. The wait is one look old: between two looks it may still say "no wait",
+     or name a slot that has ended since, if the origin was gated for good right after it.
    - *A stopped A answers nothing and keeps the session* (G1 of the review of part 2b). When a takeover has
      stopped A's right as the sequencer or its right to choose, A takes nothing of B's acceptance of an own
      write, keeps no evidence, steps nothing and sends nothing for it, and that is no error: an error would

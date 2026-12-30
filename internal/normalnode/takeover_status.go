@@ -288,7 +288,7 @@ func (n *Node) AdminTakeover() *admin.Takeover {
 	shown, omitted := n.shownAttempts()
 	out := &admin.Takeover{Stopped: n.adminStopped(), Attempts: []admin.TakeoverAttempt{}, AttemptsOmitted: omitted}
 	if err := n.repl.RestartWait(); err != nil {
-		out.Restart = err.Error() // a text of ours, whose end says what to do
+		out.Restart = restartText(err) // its end says what to do
 	}
 	id := n.lifetime.Identity()
 	self := coord.Launch{Node: id.Node, Incarnation: id.Incarnation}
