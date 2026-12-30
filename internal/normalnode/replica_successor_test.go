@@ -19,9 +19,10 @@ import (
 )
 
 // finishedSlot is a real history of A and C up to a write that C's launch left
-// open, which another launch of C then finishes. No daemon does that yet: the
-// sequencer takes only a choice of the grant's own launch. So the frames behind
-// the open write are made here, the report and the seal by package recovery.
+// open, which another launch of C then finishes. The frames behind the open
+// write are made here, so that a test can forge them, the report and the seal by
+// package recovery. What daemons write is in replica_successor_real_test.go and in
+// package daemoncli (TestReplicaTakesTheHistoryOfManyReturns).
 type finishedSlot struct {
 	t           *testing.T
 	a, c        record.OriginStream

@@ -21,8 +21,8 @@ import (
 //
 // A write that a successor finished, with its DECLINE or with the result of
 // its predecessor's choice, needs A's LifetimeSeal as proof, which verify
-// looks for in A's journal (verify.Config.Journals). So do the successor's own
-// writes behind it in the same journal, if there was no write to finish. So frames
+// looks for in A's journal (verify.Config.Journals). So does each slot in a journal
+// that another launch wrote last, after one return or several. So frames
 // must be a ReplicaHistory for both; with any other source they are refused.
 //
 // retired hands over every claim up to the cut in the order of the slots

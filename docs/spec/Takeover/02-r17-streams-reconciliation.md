@@ -442,7 +442,7 @@ seal in another stream than the grant's (several volumes). The evidence of such 
 of O's stream, as A's own does: S through the result, also for the frames of `Old`. A view takes any launch of
 O's node there; the verifier has the proof. `verify.Config.Journals` is nil at A's sequencer, which takes none of this.
 
-**Own writes of S** go into a new journal, or on in this one. A slot granted here to
+**Own writes of S** go on in this journal, at each return again (a new one is taken too). A slot granted here to
 another launch than the last writer W, whoever ends it, needs the change proved
 (`verify.CheckHandover`). From the certificate of the journal's last slot (or, if
 not held, A's last frame in the cut) to the grant, A's seals for O must lead from W
