@@ -75,7 +75,7 @@ func newReviewNFS(t *testing.T, seed uint64) *reviewNFS {
 	x.hook = &reviewHook{LabMount: x.mount}
 	var err error
 	x.front, err = nfsfront.New(nfsfront.Config{Enabled: true, Service: x.hook, FinalRefusal: x.hook, OpenHandles: -1, Shared: true, // as daemoncli, mountFront
-		Volume: x.root.Home, Root: x.root, IOBytes: 16 << 10, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}})
+		Volume: x.root.Home, Root: x.root, IOBytes: 16 << 10, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, MaxConnections: 8})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,9 +7,10 @@
 > trims a chain with phase slots.
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
-> 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover.
+> 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover;
+> 12 the table of operations.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 11 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3 and 8 to 12 are built, off by default, in Go only and with no caller.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -85,10 +86,9 @@ The rest is a plan.
 5. **What the format of today cannot hold.** Each is refused by name, so nothing is lost, but a
    volume in use passes the first three soon:
    - *4096 identities* over the whole history, one for each write and transaction ever made, also
-     after retirement (part 10, item 7, 5c). The checkpoint of today's ordinary chain keeps the
-     same list outside its frame, in the baseline artifact, bounded by the view's ledger
-     (up to 2^20). A 3.5 checkpoint must do so too: the frame has the number and the
-     hash of the table, and whoever starts there gets the table with the images.
+     after retirement (part 10, item 7, 5c). For a start this is solved, item 12. A checkpoint of
+     version 1, which a handoff carries, still has the list in its frame. It is no start, needs
+     every journal from the first baseline, and meets the next limit long before.
    - *About 512 slots* in one checkpoint. The capture verifies the graph of all frames that it
      reads, and that holds 4096 frames; a slot has 8 in the simulated closure
      (`TestReview6aHowManySlotsACaptureHolds`). The list of slots itself holds 4096. So a
@@ -114,7 +114,7 @@ The rest is a plan.
    - *6b2, handing on what lies before* (item 4), before any producer. The record, its store and
      A's part are built, item 11. The way to a third node belongs to whoever runs a recovery in a
      daemon.
-   - *6c, the identities outside the frame* (item 5).
+   - *6c, the identities outside the frame.* Built for a start, item 12.
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
      the checkpoint, the table and the images. This replaces the older plan of facts from a
      running A. It installs none of them where B's pin (part 9, item 4) reads what a checkpoint
@@ -306,3 +306,35 @@ The rest is a plan.
     by `TestLivesThatHandOnTheirTakeovers` over the disks of real nodes with a power cut at each
     sync of A's store, and `TestASecondTryBeginsFromWhatTheFirstOneKept`; and by the tests of
     `keepstore`: power cuts, damaged files, lists that do not fit.
+
+12. **The table of operations** (6c). A start names every write and transaction that ever took
+    effect, retired or not, since nobody may use one of those operations again. The list is not in its
+    frame. `MixedStart.Operations` has the number of them and the SHA-256 of the table.
+    - *The table* (`record.EncodeMixedOperations`): the magic `HFSOPER` and a byte 1, the number in eight bytes,
+      and 48 bytes for each: the operation, and the node and incarnation of its origin, in
+      ascending order and none twice. It holds up to 2^20, as a view's ledger does, so at most
+      about 50 MB. One more is refused by name.
+    - *In memory* a start has the list where it was, in `MixedChain.Identities`. The encoding leaves it out and
+      the digest is the same with and without it, so the proof of a start needs no table.
+      Decoding gives a start without it, and `record.WithMixedOperations` puts it back, only
+      from the very bytes that the start names.
+    - *Who needs it.* A recovery that begins there, which hands the list on into the next start,
+      and the capture of the next checkpoint in the same authority, which refuses a grant with one
+      of those operations. Both refuse a start without its table; the recovery waits.
+      A handoff keeps only the frame of its checkpoint, so it refuses a start as `UNSUPPORTED`.
+      Behind a start there is no other checkpoint either (version 1 is refused there), so an authority
+      whose history begins at a start cannot be handed off, only taken over. 6d has to settle that
+      before the first trim, for example with a handoff that carries the table too.
+    - *What a producer has to keep* (6d): the frame, this table and the images, all three durable
+      before the digest is. Each new start writes the whole table again. Once the journals are
+      trimmed nothing can make a lost table again, and a recovery waits for good.
+    - *At its limit* all steps grow with the number of operations and none with its square. With
+      2^20 of them and a short history one checkpoint took about 1 s and 270 MB of RAM more than
+      the start, and a recovery 0.1 s and 50 MB. Each start in RAM has about 48 MB for the list.
+    - *The format changed in place.* Versions 2 and 3 of `MixedChain` have the field since
+      2026-12-30, and a frame of either from an earlier build is refused. No daemon ever wrote
+      one. Version 1 is as it was.
+
+    Checked by `TestTheOperationsOfAStartAreOutsideItsFrame` (up to 100,000),
+    `TestAnotherTableOfOperationsIsRefused` and, over a simulated history that goes on behind 5,000
+    older operations, `TestAStartBehindMoreThan4096Operations`.

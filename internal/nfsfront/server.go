@@ -514,9 +514,10 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 	return reply, epoch, held, cache
 }
 
-// cached runs c through the duplicate request cache (drc.go) under epoch.
+// cached runs c through the duplicate request cache (drc.go) under epoch. A call without a
+// peer is a relayed one, whose answer the relay keeps (Relayed).
 func (s *Server) cached(peer netip.Addr, epoch uint64, c *call) ([]byte, string) {
-	if s.drc == nil || c.prog != progNFS || c.vers != versNFS || !nonIdempotent[c.proc] || c.flavor != authSys {
+	if s.drc == nil || !peer.IsValid() || c.prog != progNFS || c.vers != versNFS || !nonIdempotent[c.proc] || c.flavor != authSys {
 		return s.dispatch(c), ""
 	}
 	e, dup := s.drc.begin(newDRCKey(peer, epoch, c, c.args.b))
@@ -537,7 +538,7 @@ func (s *Server) cached(peer netip.Addr, epoch uint64, c *call) ([]byte, string)
 // connection, through admission and the duplicate request cache; nil means
 // no reply. The fuzz tests use it.
 func (s *Server) handle(msg []byte) []byte {
-	reply, _, held, _ := s.answer(nil, netip.Addr{}, msg)
+	reply, _, held, _ := s.answer(nil, netip.IPv6Unspecified(), msg)
 	if held {
 		s.auth.done()
 	}

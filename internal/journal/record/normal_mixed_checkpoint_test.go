@@ -47,9 +47,13 @@ func TestMixedClosureCheckpointRoundTrip(t *testing.T) {
 func startFixture() MixedClosureCheckpoint {
 	c := mixedFixture()
 	c.Mixed.Version = 2
+	operations, err := OperationsOf(c.Mixed.Identities)
+	if err != nil {
+		panic(err)
+	}
 	c.Mixed.Start = &MixedStart{Generation: 4,
 		Alive:  []MixedAlive{{Authority: c.Manifest.Authority, Nodes: []UUID{{1}, {2}}}},
-		Images: []MixedImage{{Volume: UUID{1}, SHA256: Hash{1}}, {Volume: UUID{2}, SHA256: Hash{2}}}}
+		Images: []MixedImage{{Volume: UUID{1}, SHA256: Hash{1}}, {Volume: UUID{2}, SHA256: Hash{2}}}, Operations: operations}
 	return c
 }
 

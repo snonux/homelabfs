@@ -35,15 +35,16 @@ const (
 type labNFSSettings struct {
 	listen netip.AddrPort
 	client netip.Addr
-	mount  bool // for a kernel client (labmount.go)
-	again  bool // C may come back with its data (labrestart.go)
+	second netip.Addr // of another guest, or zero
+	mount  bool       // for a kernel client (labmount.go)
+	again  bool       // C may come back with its data (labrestart.go)
 	bytes  int64
 	// retires: node A forgets what its checkpoints prove, so the volume goes on.
 	retires bool
 }
 
 func hasLabNFSKey(c Config) bool {
-	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != ""
+	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != "" || c.AllOriginNFSLabSecondClient != ""
 }
 
 // labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
@@ -77,17 +78,59 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if p := listen.Port(); p < 1024 || p == nfsReservedPort {
 		return nil, fmt.Errorf("all_origin_nfs_lab_listen port must be 1024-65535 and not %d: %d", nfsReservedPort, p)
 	}
-	client, err := netip.ParseAddr(c.AllOriginNFSLabClient)
+	client, err := labClient("all_origin_nfs_lab_client", c.AllOriginNFSLabClient, listen.Addr())
+	if err != nil {
+		return nil, err
+	}
+	var second netip.Addr
+	if c.AllOriginNFSLabSecondClient != "" {
+		if !c.AllOriginNFSLabMount {
+			return nil, errors.New("all_origin_nfs_lab_second_client needs all_origin_nfs_lab_mount")
+		}
+		if second, err = labClient("all_origin_nfs_lab_second_client", c.AllOriginNFSLabSecondClient, listen.Addr()); err != nil {
+			return nil, err
+		}
+		if second == client {
+			return nil, errors.New("all_origin_nfs_lab_second_client must differ from all_origin_nfs_lab_client")
+		}
+	}
+	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, labLogicalBytes(c), c.AllOriginRetirement}, nil
+}
+
+// labClient is one address that an export at listen may admit.
+func labClient(key, value string, listen netip.Addr) (netip.Addr, error) {
+	a, err := netip.ParseAddr(value)
 	if err == nil {
-		err = labAddress(client)
+		err = labAddress(a)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("all_origin_nfs_lab_client %q: %w", c.AllOriginNFSLabClient, err)
+		return a, fmt.Errorf("%s %q: %w", key, value, err)
 	}
-	if client.Is4() != listen.Addr().Is4() || client.IsLoopback() != listen.Addr().IsLoopback() {
-		return nil, errors.New("all_origin_nfs_lab_client must be of the family and the kind (loopback or private) of the listen address")
+	if a.Is4() != listen.Is4() || a.IsLoopback() != listen.IsLoopback() {
+		return a, fmt.Errorf("%s must be of the family and the kind (loopback or private) of the listen address", key)
 	}
-	return &labNFSSettings{listen, client, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, labLogicalBytes(c), c.AllOriginRetirement}, nil
+	return a, nil
+}
+
+// labConnections is how many connections a kernel client has at once: one for its mount, one
+// while it mounts or unmounts, and room for those that a power cut left behind.
+const labConnections = 4
+
+// connections is the limit of all clients together, so one that uses its share leaves the
+// other one its own. Zero is the front end's default: the M1 client has one.
+func (n *labNFSSettings) connections() int {
+	if !n.mount {
+		return 0
+	}
+	return labConnections * len(n.clients())
+}
+
+// clients are all addresses that the export admits.
+func (n *labNFSSettings) clients() []netip.Addr {
+	if n.second.IsValid() {
+		return []netip.Addr{n.client, n.second}
+	}
+	return []netip.Addr{n.client}
 }
 
 // labAddress admits loopback, for three processes on one host, and the private
@@ -232,7 +275,11 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 		l.facts.relay.Store(r)
 	}
 	l.facts.serves(ctx, s.log)
-	s.log.Info("lab NFS export ready", "listen", l.listen.String(), "client", l.client.String())
+	facts := []any{"listen", l.listen.String(), "client", l.client.String()}
+	if l.second.IsValid() {
+		facts = append(facts, "second_client", l.second.String())
+	}
+	s.log.Info("lab NFS export ready", facts...)
 	return nil
 }
 
@@ -261,8 +308,9 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	c.Enabled, c.Volume, c.Root, c.IOBytes, c.Clients, c.Authority = true, root.Home, root, labIOBytes, []netip.Addr{l.client}, l.auth
+	c.Enabled, c.Volume, c.Root, c.IOBytes, c.Clients, c.Authority = true, root.Home, root, labIOBytes, l.clients(), l.auth
 	c.AllowUnreservedPorts = testNFSLoopback && testNFSUnreservedPorts
+	c.MaxConnections = l.connections()
 	server, err := newNFSFront(c)
 	if err != nil {
 		return false, err

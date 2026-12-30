@@ -250,6 +250,7 @@ func (r *Recovered) StartInside(cp record.MixedClosureCheckpoint) (*Start, error
 	if err != nil || digest != want {
 		return nil, fmt.Errorf("%w: the start has other facts than the prefix", ErrContradiction)
 	}
+	cp.Mixed.Identities = facts.Identities // a decoded checkpoint only names them
 	return &Start{Checkpoint: cp, Digest: digest}, nil
 }
 
