@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -392,8 +393,8 @@ func (s *catchUpCluster) inspectOnce(m int, slot uint64) (got admin.ReplicaInspe
 	return got, json.Unmarshal(out.Bytes(), &got)
 }
 
-// inspectedAll wants one digest of the newest slot from all three daemons. Daemon m begins its
-// view at the checkpoint that it installed, says so, and refuses a slot before that one.
+// inspectedAll is inspectedAt for the newest slot, which it looks for. Daemon m also has the view at
+// the end of its checkpoint, and refuses a slot before that.
 func (s *catchUpCluster) inspectedAll(m int) {
 	s.t.Helper()
 	newest := s.checkpoints(0).ProvenCut
@@ -405,30 +406,42 @@ func (s *catchUpCluster) inspectedAll(m int) {
 			break
 		}
 	}
-	var answers [3]admin.ReplicaInspection
-	for n := range answers {
-		var last error
-		s.await(fmt.Sprintf("daemon %d's view of slot %d", n, newest), func() bool {
-			answers[n], last = s.inspectOnce(n, newest)
-			if last != nil {
-				s.t.Logf("daemon %d: %v", n, last)
-			}
-			return last == nil
-		})
-		if answers[n].Digest != answers[0].Digest || answers[n].Objects < 14 {
-			s.t.Fatalf("daemon %d: %+v, A: %+v", n, answers[n], answers[0])
-		}
-	}
-	from := answers[m].Checkpoint
-	if from.SHA256 != s.installed(m) || from.Slot == 0 || from.Slot >= newest || answers[3-m].Checkpoint != (admin.CheckpointOfView{}) {
-		s.t.Fatalf("the views begin at %+v and %+v, slot %d", from, answers[3-m].Checkpoint, newest)
-	}
+	from := s.inspectedAt(m, newest, 14)
 	if _, err := s.inspectOnce(m, from.Slot-1); err == nil || !strings.Contains(err.Error(), "below the cut") {
 		s.t.Fatal(err)
 	}
 	if got, err := s.inspectOnce(m, from.Slot); err != nil || got.Checkpoint != from {
 		s.t.Fatalf("%+v, %v", got, err)
 	}
+}
+
+// inspectedAt wants one digest of the slot newest, with so many objects at least, from all three
+// daemons. Daemon m begins its view at the checkpoint that it installed, and says so.
+func (s *catchUpCluster) inspectedAt(m int, newest uint64, objects int) admin.CheckpointOfView {
+	s.t.Helper()
+	var answers [3]admin.ReplicaInspection
+	var errs [3]error
+	var asked sync.WaitGroup
+	for n := range answers {
+		asked.Go(func() { // a replica may not have the newest frames yet
+			for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if answers[n], errs[n] = s.inspectOnce(n, newest); errs[n] == nil || time.Now().After(end) {
+					return
+				}
+			}
+		})
+	}
+	asked.Wait()
+	for n, got := range answers {
+		if errs[n] != nil || got.Digest != answers[0].Digest || got.Objects < objects {
+			s.t.Fatalf("daemon %d at slot %d: %+v, %v; A: %+v", n, newest, got, errs[n], answers[0])
+		}
+	}
+	from := answers[m].Checkpoint
+	if from.SHA256 != s.installed(m) || from.Slot == 0 || from.Slot >= newest || answers[3-m].Checkpoint != (admin.CheckpointOfView{}) {
+		s.t.Fatalf("the views begin at %+v and %+v, slot %d", from, answers[3-m].Checkpoint, newest)
+	}
+	return from
 }
 
 // restartedAfter restarts daemon m alone. Under the same authority its new launch installs the
