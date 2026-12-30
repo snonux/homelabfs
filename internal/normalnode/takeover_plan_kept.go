@@ -75,6 +75,7 @@ type frameFacts struct {
 	slot, selected uint64 // the highest of the authority
 	slotAt         uint64 // the last frame that names a slot of it; 0 for none
 	transaction    uint64 // the last frame of one
+	acted          uint64 // the last frame that serving a client needs, or that this does not know (idleKind)
 	dependencies   []factDependency
 	words          []factWord // of an own journal (planDisk.words)
 	launches       []record.UUID
@@ -104,6 +105,9 @@ func (f *frameFacts) then(older frameFacts) {
 	}
 	if f.transaction == 0 {
 		f.transaction = older.transaction
+	}
+	if f.acted == 0 {
+		f.acted = older.acted
 	}
 	if f.workEnd == nil {
 		f.workEnd = older.workEnd
@@ -352,6 +356,9 @@ func (k *keptStream) tell(s *planStream) {
 func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash record.Hash) (f frameFacts, err error) {
 	if ref.Kind >= record.TxnSessionKind && ref.Kind <= record.TxnCompleteKind {
 		f.transaction = ref.Sequence
+	}
+	if !idleKind(ref.Kind) {
+		f.acted = ref.Sequence
 	}
 	if !segment.RecoveryKind(ref.Kind) {
 		f.work, f.workEnd = uint64(record.WorkOf(raw)), &ref

@@ -12,11 +12,13 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // TakeoverSelected gives the selection certificate of the highest slot of volume that is in a durable, verified copy of a journal
-// of the sequencer at this node, and false if there is none.
+// of the sequencer at this node, and false if there is none. Under a successor without a slot, whose base this node has, it is the first
+// frame of an own journal instead (openedUnder).
 func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, volume record.UUID) (ref record.NormalRef, ok bool, err error) {
 	c := n.catchUp.Load()
 	if c == nil {
@@ -28,6 +30,11 @@ func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, v
 	if a.Sequencer.Node == c.self.Node {
 		return ref, false, errors.New("normalnode: this node is the sequencer, so it has no copy of its own journal")
 	}
+	defer func() {
+		if err == nil && !ok && n.beganWith(a) {
+			ref, ok, err = c.openedUnder(ctx, a)
+		}
+	}()
 	before, still := c.still()
 	if !still {
 		return c.selectedInRound(ctx, a)
@@ -37,6 +44,41 @@ func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, v
 		return record.NormalRef{}, false, errLookedBeside
 	}
 	return ref, ok, err
+}
+
+// beganWith: a takeover made a, and this node knows what a began with, with a slot of the authorities before.
+func (n *Node) beganWith(a record.NormalAuthority) bool {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil || takeover.First(a) || n.repl == nil {
+		return false
+	}
+	k := n.repl.roles.succeeds(hash)
+	return k != nil && k.view != nil && k.view.Began()
+}
+
+// openedUnder is for a successor under which no slot was selected yet, as behind an end between the commit and the first write. The promise
+// has to name a frame, and it proves nothing by it (P1e). The last certificate of the authority before is in no journal of this epoch, and
+// may be on no disk at all. The first frame of an own journal is in the survey for sure.
+func (c *CatchUp) openedUnder(ctx context.Context, a record.NormalAuthority) (ref record.NormalRef, ok bool, err error) {
+	own, err := c.lookAtOwn(ctx, a, &segment.OriginLooks{})
+	if err != nil {
+		return ref, false, err
+	}
+	for _, s := range own {
+		if s.err != nil || s.src == nil {
+			return record.NormalRef{}, false, errors.Join(fmt.Errorf("normalnode: the own journal %s cannot be read", s.stream.Journal), s.err)
+		}
+		_, err := s.src.EachBackIn(ctx, 1, 1, func(_ []byte, at record.NormalRef) (bool, error) {
+			if !ok && at.Kind == record.NormalOpen {
+				ref, ok = at, true
+			}
+			return false, nil
+		})
+		if err != nil {
+			return record.NormalRef{}, false, err
+		}
+	}
+	return ref, ok, nil
 }
 
 func (c *CatchUp) selectedInRound(ctx context.Context, a record.NormalAuthority) (best record.NormalRef, ok bool, err error) {

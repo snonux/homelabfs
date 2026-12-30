@@ -199,7 +199,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"nor known", func(f *planFacts) { f.disk.streams[1].through, f.disk.streams[1].err = 0, errors.New("bad") }, []string{BlockDiscovery}},
 		{"no slot, and no checkpoint", func(f *planFacts) { f.disk.slot, f.disk.selected, f.disk.checkpoint = 0, 0, nil }, []string{BlockNoSlot, BlockNamelessEnd}},
 		{"no slot since the takeover before", func(f *planFacts) {
-			f.disk.slot, f.disk.selected, f.disk.checkpoint, f.disk.began = 0, 0, nil, 7
+			f.disk.slot, f.disk.selected, f.disk.checkpoint, f.disk.began = 0, 0, nil, true
 		}, []string{BlockNamelessEnd}},
 		{"3585 slots", func(f *planFacts) { f.disk.slot = 4 + 3585 }, []string{BlockSlots}}, // up to C1 there can be more
 		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},

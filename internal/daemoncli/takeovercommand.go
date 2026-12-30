@@ -70,10 +70,10 @@ const takeoverWarning = `takeover-start: before it begins, know this:
     launch of B has the RAM of the old authority. Without it only a cold start (--cold) can finish.
 ` + takeoverPair + takeoverWarns
 
-// takeoverPair is about both nodes of the pair: a successor that nobody wrote under is taken over by nothing
-// (docs/spec/Takeover/21-a-node-that-comes-back.md, "Not covered").
-const takeoverPair = `    That holds up to the commit, step I4. From I4 until the first write of the new authority, a moment
-    behind FINISHED, not one of the two may end: the volume would stay closed for good.
+// takeoverPair is about both nodes of the pair (docs/spec/Takeover/21-a-node-that-comes-back.md, "Before the commit").
+const takeoverPair = `    That holds until the first write of the new authority, a moment behind FINISHED. If one of the two
+    ends between step I4 and that write, the next takeover needs the node of A too: bring that back
+    first (takeover-base), then give the command about the new authority.
 `
 
 const takeoverWarns = `  - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node

@@ -386,18 +386,7 @@ func (r *nodeReport) inherits(ctx context.Context, s ActivatedSuccessor) (*nextv
 	if err != nil {
 		return nil, nil, err
 	}
-	x, d, err := r.decides(b, record.ReportChoice{Survey: s.Survey, Successor: s.Authority})
-	if err != nil {
-		return nil, nil, err
-	}
-	_, payload, err := x.Recovery(d.Decision().Cut)
-	if err == nil && sha256.Sum256(payload) != had {
-		err = endsHere("recovery-differs", errors.New("this disk makes another recovery now than the one that it wrote"))
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	view, err := r.view(ctx, x, d)
+	view, err := r.viewUnder(ctx, b, s.Survey, s.Authority, had)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -405,6 +394,22 @@ func (r *nodeReport) inherits(ctx context.Context, s ActivatedSuccessor) (*nextv
 		return nil, nil, endsHere("view-differs", fmt.Errorf("the view up to slot %d is %x, and both nodes agreed on %x up to %d", through, view.Digest(), s.View, s.Through))
 	}
 	return view, b.Basis.GivenUp, nil
+}
+
+// viewUnder makes the view that next begins with once more, if this disk still makes the recovery that has the digest had.
+func (r *nodeReport) viewUnder(ctx context.Context, b bothDisks, agreed record.Hash, next record.NormalAuthority, had record.Hash) (*nextview.View, error) {
+	x, d, err := r.decides(b, record.ReportChoice{Survey: agreed, Successor: next})
+	if err != nil {
+		return nil, err
+	}
+	_, payload, err := x.Recovery(d.Decision().Cut)
+	if err == nil && sha256.Sum256(payload) != had {
+		err = endsHere("recovery-differs", errors.New("this disk makes another recovery now than the one that it wrote"))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.view(ctx, x, d)
 }
 
 // wrote wants the recovery and the manifest of the attempt where s has them in the journal of this launch, and gives the digest of the

@@ -139,7 +139,7 @@ func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUI
 	}
 	for _, node := range a.Admitted {
 		if !seen[node] && !onlyCopiesUnder(a, node) {
-			out = append(out, planStream{stream: record.OriginStream{Origin: node}, err: errors.New("no copy of a stream of this node is here")})
+			out = append(out, planStream{stream: record.OriginStream{Origin: node}, absent: true, err: errors.New("no copy of a stream of this node is here")})
 		}
 	}
 	return out
@@ -149,6 +149,33 @@ func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUI
 // before a gave up: that one is admitted, and neither the sequencer nor its partner (FollowSuccessor).
 func onlyCopiesUnder(a record.NormalAuthority, node record.UUID) bool {
 	return !takeover.First(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node
+}
+
+// idleKind: a frame of this kind is in a journal also if its node never served a client, nor the sequencer. Any other one is not, or is new.
+func idleKind(kind uint16) bool {
+	return kind == record.NormalOpen || kind == record.NormalFrontierKind || segment.RecoveryKind(kind)
+}
+
+// passesAbsent takes away the lines of withoutCopy at a node of a successor that never served, as after an end between the commit and the
+// first write. A client is told of a write only once the node that serves it has its own frame of it, synced. This node has its journals
+// from the first frame on, which was there before the commit (preparation), and no such frame in them, so no word to a client rests on the
+// copy. The sessions between launches that the successor does not name do not open: it would never come.
+func (d *planDisk) passesAbsent() {
+	if takeover.First(d.authority) || d.unknown != nil {
+		return
+	}
+	own := 0
+	for _, s := range d.streams {
+		if s.stream.Origin != d.self {
+			continue
+		}
+		if own++; s.err != nil || s.src == nil || s.first != 1 || s.through == 0 || s.facts.acted != 0 {
+			return
+		}
+	}
+	if own > 0 {
+		d.streams = slices.DeleteFunc(d.streams, func(s planStream) bool { return s.absent })
+	}
 }
 
 // word notes what an own receiver checkpoint confirms, of each stream the highest frame, and each different one of

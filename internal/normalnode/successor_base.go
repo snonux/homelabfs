@@ -80,6 +80,12 @@ func (n *Node) saveBase(ctx context.Context, hash record.Hash, k *succession) ([
 	if err := s.sweepOf(baseTempInfix); err != nil {
 		return nil, err
 	}
+	switch same, err := holds(s.BasePath(hash), raw.Bytes()); { // as at V1, behind I3: a second one would need the room again
+	case err != nil:
+		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
+	case same:
+		return []string{s.path(hash), s.BasePath(hash)}, errors.Join(s.syncBytes(s.BasePath(hash)), s.syncNames(filepath.Dir(s.name)))
+	}
 	temp, err := writePrivateTempAs(s.name+baseTempInfix, raw.Bytes(), s.syncFile)
 	if err != nil {
 		return nil, err

@@ -178,7 +178,8 @@ Open of T15:
 - One third of the tests of `normalnode` was once killed for lack of memory (9 GB) beside two others. The same binary with the same tests stayed below 3 GB when run again: cause not found.
 - Finding 12, before transactions over a takeover: `cutEndMark` and `atOrigin` of the transaction recovery can wait for good on a disk that a takeover accepted.
 - A cut frame directly behind a trimmed one waits for good. No real power loss of a disk was tried.
-- The end of B or C between I4 and the first write of the successor closes the volume for good; so does an A that never comes back, for its copies (RC16). A's disk is not asked in a cold start (finding 6).
+- An A that never comes back closes the volume of a successor for good once B or C is lost, for its copies (RC16). The end of B or C between I4 and the first write of the successor did so too; cured 2026-12-30 ([before the commit](../spec/Takeover/21-a-node-that-comes-back.md#before-the-commit)): the next takeover needs A's node, as each one of a successor.
+- `TestANodeWithANewDiskTakesAStart/a_new_disk` was red once under load (`keepstore: lock takeovers: the directory is locked by another user`) and green alone six times: cause not known; it belongs to the transactions. A's disk is not asked in a cold start (finding 6).
 - Host boot: a record that no start followed (finding 5) goes with the slice that hands over the launch. `--cold` is refused while a node has an older build (finding 3).
 - `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
 
