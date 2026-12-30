@@ -57,9 +57,12 @@ func withVMTakeover(c *Config, _ string) {
 }
 
 // newTakeoverVMs starts the three VMs, which must be off, and forms the volume with the commands of an operator.
-func newTakeoverVMs(t *testing.T) *takeoverVMs {
+func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Helper()
 	x := &takeoverVMs{labVMs: newLabVMs(t, withVMTakeover), at: 2, lost: 0, next: 1}
+	for _, change := range changes {
+		change(x)
+	}
 	var all sync.WaitGroup
 	all.Go(func() { x.build(); x.buildDaemon() }) // while the VMs start
 	x.starts3()

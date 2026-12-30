@@ -54,7 +54,7 @@ func (e *etcdMembers) withRoles(t *testing.T) {
 			if p.Write {
 				kind = authpb.READWRITE
 			}
-			must(server.AuthStore().RoleGrantPermission(&pb.AuthRoleGrantPermissionRequest{Name: user, Perm: &authpb.Permission{PermType: kind, Key: []byte(p.Start), RangeEnd: []byte(p.End)}}))
+			must(server.RoleGrantPermission(ctx, &pb.AuthRoleGrantPermissionRequest{Name: user, Perm: &authpb.Permission{PermType: kind, Key: []byte(p.Start), RangeEnd: []byte(p.End)}}))
 		}
 	}
 	must(server.AuthEnable(ctx, &pb.AuthEnableRequest{}))
