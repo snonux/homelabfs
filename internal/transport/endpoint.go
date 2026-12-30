@@ -74,7 +74,8 @@ type Config struct {
 	// default). It needs Normal and messages of 1 MiB. Unset, the Endpoint refuses its greeting.
 	Takeover bool
 	// SecurityEvents optionally receives one bounded event per denied stream
-	// frame or refused normal negotiation (EM22). Nil discards them; the hook
+	// frame or refused normal negotiation (EM22), and per connection that is refused
+	// for its address or for what came in its handshake (o15). Nil discards them; the hook
 	// never changes a decision and is called outside the Endpoint lock.
 	SecurityEvents secevent.Hook
 }
@@ -261,6 +262,7 @@ func (e *Endpoint) authenticateDial(ctx context.Context, raw net.Conn, peer fsap
 		return nil, err
 	}
 	if err := e.handshake(ctx, c, peer, class, true); err != nil {
+		e.tellsOfHandshake(err, remote.Addr(), Outgoing)
 		_ = c.Close()
 		return nil, err
 	}
@@ -417,13 +419,24 @@ func (e *Endpoint) admitSource(raw net.Conn) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	src := addr.Addr()
+	event := secevent.Event{Cluster: e.cfg.Identity.Cluster, Source: secevent.SourceOf(src), Direction: uint8(Incoming)}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	owner, ok := e.cfg.Registry.AdmittedAt(src)
-	if !ok || e.revoked[owner] || e.pendingFrom[src] >= e.pendingPerSource() {
+	switch {
+	case !ok || e.revoked[owner]:
+		event.Reason = secevent.TransportSourceRefused
+	case e.pendingFrom[src] >= e.pendingPerSource():
+		event.Reason = secevent.TransportSourceBusy
+	default:
+		e.pendingFrom[src]++
+	}
+	event.Peer = owner
+	hook := e.cfg.SecurityEvents
+	e.mu.Unlock()
+	if event.Reason != 0 {
+		hook.Emit(event)
 		return netip.Addr{}, false
 	}
-	e.pendingFrom[src]++
 	return src, true
 }
 
@@ -441,11 +454,13 @@ func (e *Endpoint) acceptHandshake(c *Conn, src netip.Addr) {
 	defer cancel()
 	if e.cfg.Normal {
 		c.offer, _ = e.normalCapability() // none offered: only 1.0 decodes
+		c.unready = c.offer == nil
 	}
 	c.offerTakeover = e.cfg.Takeover
 	err := e.handshake(ctx, c, fsapi.UUID{}, 0, false)
 	e.releaseSource(src)
 	if err != nil {
+		e.tellsOfHandshake(err, src, Incoming)
 		_ = c.Close()
 		return
 	}

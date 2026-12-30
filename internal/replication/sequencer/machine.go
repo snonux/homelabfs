@@ -89,6 +89,8 @@ type outstanding struct {
 	selRaw    []byte
 	evidence  logicalview.Evidence
 	published record.Published
+	adopted   *record.Adoption // a restarted origin's next launch ends it (Adopt), or nil
+	silent    bool             // no session with that launch yet
 }
 
 // Machine is the per-closure serial-grant state machine. It is not safe for

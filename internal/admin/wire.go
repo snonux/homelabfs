@@ -202,20 +202,31 @@ func decodeRequest(raw []byte) (Request, error) {
 	return request, nil
 }
 func privateParent(path string) error {
+	if err := realParents(path); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(filepath.Dir(path), &st); err != nil {
+		return err
+	}
+	if st.Mode != unix.S_IFDIR|0o700 || st.Uid != uint32(os.Geteuid()) {
+		return fmt.Errorf("admin directory must be owned mode 0700")
+	}
+	return nil
+}
+
+// realParents refuses a path that is not clean and absolute, and one with a link on the way.
+func realParents(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return fmt.Errorf("admin socket path must be clean and absolute")
 	}
-	parent := filepath.Dir(path)
-	for p := parent; ; p = filepath.Dir(p) {
+	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
 		var st unix.Stat_t
 		if err := unix.Lstat(p, &st); err != nil {
 			return err
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 			return fmt.Errorf("admin parent is not a real directory")
-		}
-		if p == parent && (st.Mode != unix.S_IFDIR|0o700 || st.Uid != uint32(os.Geteuid())) {
-			return fmt.Errorf("admin directory must be owned mode 0700")
 		}
 		if p == "/" {
 			break

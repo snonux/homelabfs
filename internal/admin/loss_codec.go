@@ -192,6 +192,9 @@ type LossApprover struct {
 	PID *int32 `json:"pid"`
 }
 
+// Approver is p as an approval names it.
+func (p Peer) Approver() LossApprover { return LossApprover{UID: p.UID, GID: p.GID, PID: p.PID} }
+
 // LossRequest is one accept-loss admin request. Plan and Approval carry the
 // exact canonical document bytes (base64 in JSON).
 type LossRequest struct {

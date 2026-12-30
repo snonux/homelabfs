@@ -101,7 +101,7 @@ func TestPublishedSealChecksTheCutOfASync(t *testing.T) {
 	_, a, x, s := syncedSealInput(t, 9941, "wwsw")
 	shared := a.source.source.(*SharedJournal)
 	h, err := a.firstHistory(t.Context(), shared, x)
-	if err != nil || !a.publishedEvidence(&h, &s.Reports[0]) {
+	if err != nil || !a.publishedEvidence(&h, &s.Reports[0], serialExclusion{}) {
 		t.Fatal("no history", err)
 	}
 	if d := h.Reconcile(s); d.Hold != recovery.Running {

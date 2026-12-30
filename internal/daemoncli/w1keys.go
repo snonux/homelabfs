@@ -37,6 +37,7 @@ import (
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/secevent"
 	"golang.org/x/sys/unix"
 )
 
@@ -50,9 +51,9 @@ const (
 func hasW1Key(c Config) bool {
 	return c.AllOriginReadiness || c.AllOriginPromises || c.AllOriginPromiseGeneration != "" || len(c.AllOriginEtcdEndpoints) > 0 ||
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
-		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
+		c.AllOriginAdminPolicy != "" || c.AllOriginAdminRecoveryDir != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginTakeover ||
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginSecurityLog || c.AllOriginTakeover ||
 		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate
 }
 
@@ -128,7 +129,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		}
 	}
 	for _, key := range []struct{ field, path string }{{"all_origin_etcd_ca", c.AllOriginEtcdCA}, {"all_origin_etcd_cert", c.AllOriginEtcdCert}, {"all_origin_etcd_key", c.AllOriginEtcdKey},
-		{"all_origin_admin_policy", c.AllOriginAdminPolicy}, {"all_origin_emergency_control", c.AllOriginEmergencyControl}} {
+		{"all_origin_admin_policy", c.AllOriginAdminPolicy}, {"all_origin_admin_recovery_dir", c.AllOriginAdminRecoveryDir}, {"all_origin_emergency_control", c.AllOriginEmergencyControl}} {
 		if key.path == "" {
 			continue
 		}
@@ -140,6 +141,9 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return err
 	}
 	if _, err := labNFSSettingsOf(c); err != nil {
+		return err
+	}
+	if err := checkRecoveryDir(c); err != nil {
 		return err
 	}
 	if err := checkReplicaInspect(c); err != nil {
@@ -256,9 +260,9 @@ func grantReader(client *coord.Client) promise.GrantReader {
 
 // startServeAdmin opens the replication-serve admin socket when
 // all_origin_admin is set. Status names the node and no volume (the serve
-// path serves no filesystem); readiness and transition are admitted only
+// path serves no filesystem), except with a lab mount (labstatus.go); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, gate *etcdGate, takeover *takeoverControl) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch, gate *etcdGate, takeover *takeoverControl, lab *labNFS, security secevent.Hook) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -279,11 +283,15 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
 	addServeHooks(&config, c, node, snapshot, catchUp, watch, gate, takeover)
+	addLabStatus(&config, c, node, lab)
 	if c.AllOriginTakeover {
 		config.TakeoverPlan, config.TakeoverCommand = takeoverPlanHook(ctx, c, node), takeover.hook()
 	}
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
+	}
+	if config.Recovery != nil {
+		config.Recovery.Refused = func(uid uint32) { security.Emit(secevent.Event{Reason: secevent.AdminPeerRefused, UID: uid}) }
 	}
 	if cmd, ok := config.Emergency.(*emergencyCommand); ok {
 		cmd.boot = boot

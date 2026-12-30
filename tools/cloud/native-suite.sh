@@ -22,6 +22,8 @@ TOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 readonly TOP VM=$TOP/tools/cloud/vm.sh VMS_DIR=${HFS_VMS:-$HOME/hfs-vms}
 export HFS_NATIVE_SOON=${HFS_NATIVE_SOON:-300} HFS_NATIVE_LIMIT=${HFS_NATIVE_LIMIT:-28800}
 PARTS_ONLY='' OUT=''
+# shellcheck source=tools/cloud/suite-vms.sh
+source "$TOP/tools/cloud/suite-vms.sh"
 
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -32,30 +34,6 @@ while [ $# -gt 0 ]; do
 	esac
 	shift 2
 done
-
-# vms_up: one after the other for the download, together for the slow first start.
-vms_up() {
-	local n running pids=() p bad=0
-	for n in 0 1 2; do "$VM" address "n$n" >/dev/null 2>&1 || "$VM" make freebsd "n$n" "240$n"; done
-	running=$("$VM" list | grep ' running$' || true)
-	for n in 0 1 2; do
-		# Without the lock, which a VM would keep for as long as it runs.
-		grep -q "^n$n port" <<<"$running" || { "$VM" start "n$n" 7>&- & pids+=($!); }
-	done
-	for p in "${pids[@]}"; do wait "$p" || bad=1; done
-	[ "$bad" = 0 ] || { echo 'a VM did not start' >&2; exit 2; }
-}
-
-# build DIR: the daemon and the tool, for here and for the guests. The same source gives the
-# same bytes, from whatever folder: mixed-versions.sh compares two builds by them.
-SAME=(-trimpath -buildvcs=false)
-build() {
-	local c
-	for c in homelabfs hfs-native; do
-		CGO_ENABLED=0 go -C "$TOP" build "${SAME[@]}" -ldflags="-s -w" -o "$1/$c" "./cmd/$c"
-		CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go -C "$TOP" build "${SAME[@]}" -ldflags="-s -w" -o "$1/$c.freebsd" "./cmd/$c"
-	done
-}
 
 # free_run: a run number that no VM and no folder here has had today.
 free_run() {
@@ -72,9 +50,7 @@ free_run() {
 	return 1
 }
 
-mkdir -p "$VMS_DIR/native-suite"
-exec 7>>"$VMS_DIR/native-suite/lock"
-flock -n 7 || { echo 'another run of this script has the VMs' >&2; exit 2; }
+vms_locked
 vms_up
 BUILD=$(mktemp -d "${TMPDIR:-/tmp}/native-suite.XXXX")
 trap 'rm -r "$BUILD"' EXIT
@@ -90,11 +66,7 @@ set +e
 source "$TOP/tools/lab/native-suite-window.sh"
 
 # on N COMMAND: a guest is a VM of this machine.
-on() {
-	local n=$1
-	shift
-	timeout -k 5 "${FENCE_CALL:-150}" "$VM" ssh "n$n" "$@"
-}
+on() { on_n "$@"; }
 # in_guest: the lab's guests have the pools hfsdata0 to hfsdata2, each of these VMs hfsdata0.
 # shellcheck disable=SC2016 # $N is the guest script's
 in_guest() {

@@ -248,6 +248,11 @@ func (d *served) stop() error {
 	if err := d.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		return err
 	}
+	return d.end()
+}
+
+// end waits for a daemon that has its SIGTERM.
+func (d *served) end() error {
 	select {
 	case <-d.exited:
 		return d.err

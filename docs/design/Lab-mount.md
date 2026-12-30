@@ -9,7 +9,7 @@ only the project's own test client.
 
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
-> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, node C comes back, what a client sees,
+> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, node C comes back, what a node says of its export, what a client sees,
 > limits; the view of a replica at one slot; inspect a replica.
 
 ## Switch it on
@@ -72,10 +72,29 @@ and `authority-register`. `TestLabRestartThreeVMs` still activates one by its ow
 ([restart driver](../spec/Replication-protocol-W1-config.md#restart-driver-355)). C proves
 by its new boot ID that the old daemon is gone, and sends A a report of its journal. A
 compares it with its own memory: every frame of every write must be the same and
-published, and there must be as many syncs as A completed. A never sees the bytes of
-those, so C checks its own before it reports. Only then does A take the new launch of C,
+published, but for one that C left open, and there must be as many syncs as A completed.
+A never sees the bytes of those, so C checks its own before it reports. Only then does A take the new launch of C,
 once. A passes calls on after C has asked A for something: before that C would refuse
 one, which would end the session. C does not touch the root's mode again.
+
+**What C left open.** One change or one sync can be under way when C stops. It ends before
+C serves again, on the same connection:
+
+| C's disk has of the change | Then |
+| --- | --- |
+| its content only | It never happened. C's new launch writes that down behind its report, a DECLINE |
+| also C's decision for it | It happened. A selects it, if it had not, and C's new launch writes the result |
+| also the result | It happened. A publishes it, if it had not |
+
+A gets the last frames of C's journal with the report, as it may lack them, and takes them
+only if they are the ones that the report names. C's new launch never decides for a change.
+A sync that was open is dropped, since nobody was told that it ended. The client sends its
+call again, as after the restart of any NFS server. If one of these steps fails, C stays out.
+
+On the wire status tag 3 replaces the ordered restart's tag 1 and also carries these last
+frames. If a change is open, tag 4 replaces tag 2: C may add its DECLINE, and A answers with
+the digest of its seal and its certificate for the decision. C sends the durable result with
+tag 5, and only then A admits it.
 
 **The operator.**
 
@@ -98,8 +117,9 @@ again for 60 s.
 - A start that passes these checks and then fails for another reason, such as a full disk,
   a disk so slow that reading and syncing C's journal takes over a minute,
   or an A that stops at that moment, has used the return up.
-- C that stopped in the middle of a change or a sync stays out: A refuses an open write
-  and a sync that it did not complete. C's log says why the restart driver stopped, and
+- C stays out if it stopped before its disk had the first frame of a change that A had
+  granted, or while it wrote any frame: one that is there only in part or empty. A power cut
+  can do either. C's log says that the restart driver stopped, and
   A's clients get `NFS3ERR_IO` after three minutes. The data stays on C's disk.
 - If C never reaches A again, A's clients wait until A is stopped.
 - No copies: with the key a confirmed change is on C's disk and in A's memory only. If A stops
@@ -110,6 +130,22 @@ again for 60 s.
   answer. C's new NFS server does not know it, as after the restart of any NFS server: a
   repeated REMOVE says that there is no such file.
 - A and B do not come back.
+
+## What a node says of its export
+
+With `all_origin_admin` beside `all_origin_nfs_lab_mount` a node answers the three commands that
+also go to `nfs-serve`, from memory and without a change. No key of its own; without the mount all
+is as before.
+
+| Command | A and C | B |
+|---|---|---|
+| `nfs-status` | The address, the one client, the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536 | `enabled` false |
+| `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | The command fails: `admin status target mismatch` |
+| `inspect` | Node, volume, generation and configuration, from the installed authority on the disk; it needs no daemon | The same |
+
+- Until the authority is installed the socket names no volume, because `authority-first` takes only a node that has none. So the command `status` fails there as on B. `nfs-status` then has the addresses, the size, and `serving` false; B too says `enabled` true until it knows that it is B.
+- `source_position` is at C the newest slot that A named to it. At A the sequence is always 0; it does not mean an empty volume.
+- Used bytes and the facts of the host (`daemon_facts`) are not there.
 
 ## What a client sees of the other one
 
