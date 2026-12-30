@@ -168,7 +168,11 @@ func TestReviewPR3EndpointOverPinned(t *testing.T) {
 
 // The kernel answers many who ask at once, each their own question, in both families.
 func TestReviewPR3KernelAnswersManyAtOnce(t *testing.T) {
-	lo, err := interfaceWith("lo", netip.MustParseAddr("127.0.0.1"))
+	name, others := "lo", true
+	if runtime.GOOS == "freebsd" { // which has only the addresses there that it was given
+		name, others = "lo0", false
+	}
+	lo, err := interfaceWith(name, netip.MustParseAddr("127.0.0.1"))
 	if err != nil {
 		t.Skip(err)
 	}
@@ -176,11 +180,15 @@ func TestReviewPR3KernelAnswersManyAtOnce(t *testing.T) {
 	for i := range 16 {
 		wg.Go(func() {
 			for n := range 200 {
-				if by, err := routeTo(netip.MustParseAddr("127.0.0.1"), netip.AddrFrom4([4]byte{127, 0, byte(i), byte(n + 1)})); err != nil || by != lo {
+				to := netip.MustParseAddr("127.0.0.1")
+				if others {
+					to = netip.AddrFrom4([4]byte{127, 0, byte(i), byte(n + 1)})
+				}
+				if by, err := routeTo(netip.MustParseAddr("127.0.0.1"), to); err != nil || by != lo {
 					t.Errorf("%d %v", by, err)
 				}
 			}
-			if _, err := interfaceWith("lo", netip.MustParseAddr("::1")); err != nil {
+			if _, err := interfaceWith(name, netip.MustParseAddr("::1")); err != nil {
 				return // a machine without IPv6
 			}
 			if by, err := routeTo(netip.MustParseAddr("::1"), netip.MustParseAddr("::1")); err != nil || by != lo {

@@ -18,6 +18,9 @@ func queued(fd int) (int, error) {
 	return unix.IoctlGetInt(fd, unix.SIOCOUTQ)
 }
 
+// silence has nothing to do: the reset of a dropped connection has no data here.
+func silence(int) error { return nil }
+
 // routeTo asks the kernel by which interface a packet from local to remote leaves.
 func routeTo(local, remote netip.Addr) (_ int, retErr error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,11 +18,23 @@ func queued(fd int) (int, error) {
 	return unix.IoctlGetInt(fd, fionwrite)
 }
 
+// silence keeps a connection that is about to be dropped off the routes. FreeBSD fills its reset up with a
+// segment of what was not sent yet, and sent that in clear when wg0 was gone. Now the socket sends only to a network
+// that an interface has an address in: by the wanted interface, or not at all. IPv6 does not heed that
+// for TCP, so there this one segment can still leave.
+func silence(fd int) error { return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_DONTROUTE, 1) }
+
 var routeAsked atomic.Uint32
+
+// routeTurn lets one ask at a time: every routing socket hears the answers to all, and one that is full
+// loses its own.
+var routeTurn sync.Mutex
 
 // routeTo asks the kernel by which interface a packet to remote leaves. FreeBSD does not look at
 // the sender's address for that.
 func routeTo(_, remote netip.Addr) (_ int, retErr error) {
+	routeTurn.Lock()
+	defer routeTurn.Unlock()
 	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.AF_UNSPEC)
 	if err != nil {
 		return 0, err

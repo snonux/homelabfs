@@ -3,9 +3,14 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +45,13 @@ func TestReplicationInterfaceKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := everyFile(t, c.ControlDir)
 	if serve, err := startReplicationServe(t.Context(), loaded, slog.New(slog.DiscardHandler), serveOptions{timeout: time.Second}); err == nil || !strings.Contains(err.Error(), "nosuch0") {
 		t.Errorf("started %v without its interface: %v", serve != nil, err)
+	}
+	if after := everyFile(t, c.ControlDir); !maps.Equal(before, after) {
+		names := slices.Sorted(maps.Keys(after))
+		t.Errorf("the refused start changed the node's state: %d files before, now %v", len(before), names)
 	}
 	for _, name := range []string{"wg 0", "a/b", "sixteen-letters-", "wg0\n", "ü"} {
 		c.AllOriginReplicationInterface = name
@@ -49,6 +59,24 @@ func TestReplicationInterfaceKey(t *testing.T) {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
+}
+
+// everyFile is what is below dir: the bytes of each file, and the mode of all else.
+func everyFile(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	all := map[string]string{}
+	if err := filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			all[name] = d.Type().String()
+			return err
+		}
+		raw, err := os.ReadFile(name)
+		all[name] = string(raw)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return all
 }
 
 type noNetwork struct{}

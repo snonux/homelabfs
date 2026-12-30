@@ -260,6 +260,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
+	if p, ok := s.network.(*transport.Pinned); ok && err == nil {
+		err = p.Ready(local.Addr()) // before this start leaves anything
+	}
 	inventory := s.versionInventory(c)
 	if err == nil && inventory != nil {
 		err = inventory(s.registry.Cluster())

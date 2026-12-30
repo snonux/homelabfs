@@ -64,13 +64,21 @@ func (p *Pinned) under() Network {
 	return p.Network
 }
 
+// Ready says why Listen would refuse: the interface is not there, is down or does not have the address. A daemon
+// asks it before it opens any of its state.
+func (p *Pinned) Ready(local netip.Addr) error {
+	if p.way != nil {
+		return nil
+	}
+	_, err := interfaceWith(p.Interface, local)
+	return err
+}
+
 // Listen needs the interface with the address on it. Who connects is looked at when this node
 // first writes to them: before that the endpoint may refuse them as a stranger, and says so.
 func (p *Pinned) Listen(ctx context.Context, local netip.AddrPort) (net.Listener, error) {
-	if p.way == nil {
-		if _, err := interfaceWith(p.Interface, local.Addr()); err != nil {
-			return nil, err
-		}
+	if err := p.Ready(local.Addr()); err != nil {
+		return nil, err
 	}
 	l, err := p.under().Listen(ctx, local)
 	if err != nil {
@@ -196,6 +204,16 @@ func (c *pinnedConn) Close() error {
 func (c *pinnedConn) finish() error { c.linger(-1); return c.Conn.Close() }
 func (c *pinnedConn) reset()        { c.linger(0); _ = c.Conn.Close() }
 
+// drop is reset when the way is bad: the reset itself may carry data on FreeBSD.
+func (c *pinnedConn) drop() {
+	if s, ok := c.Conn.(syscall.Conn); ok {
+		if raw, err := s.SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) { _ = silence(int(fd)) }) //nolint:gosec // a descriptor
+		}
+	}
+	c.reset()
+}
+
 // nodeOf is the node of a watched connection. The caller holds p.mu.
 func (p *Pinned) nodeOf(c *pinnedConn) *pinnedNode {
 	if a, err := observed(c.RemoteAddr()); err == nil {
@@ -244,7 +262,9 @@ func (p *Pinned) keep(n *pinnedNode, local, remote netip.Addr) {
 		p.mu.Lock()
 		for c := range n.open {
 			switch {
-			case err != nil, c.isClosed() && time.Now().After(c.until):
+			case err != nil:
+				c.drop()
+			case c.isClosed() && time.Now().After(c.until):
 				c.reset()
 			case c.isClosed() && unsent(c.Conn) == 0:
 				_ = c.finish()
