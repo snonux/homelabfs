@@ -40,8 +40,8 @@ func TestReviewT7IdentitiesInventNoSetting(t *testing.T) {
 	}
 }
 
-// A daemon with all_origin_nameless_end needs checkpoints. Only --ordered for one that can be taken over takes those, and
-// that way carries the setting (TestReviewP10AnIdentityCarriesTheSetting).
+// A daemon with all_origin_nameless_end needs checkpoints. Only --ordered for one that can be taken over takes those, and the
+// plain way beside the kernel mount. Both carry the setting (TestReviewP10AnIdentityCarriesTheSetting).
 func TestReviewT7OneToolSaysOn(t *testing.T) {
 	c, err := loadTakeover(t, func(c *Config) {
 		c.AllOriginCluster, c.AllOriginPort, c.AllOriginNamelessEnd = "/cluster", 1, true
@@ -53,9 +53,14 @@ func TestReviewT7OneToolSaysOn(t *testing.T) {
 		t.Error(err)
 	}
 	c.AllOriginTakeover, c.AllOriginReadiness = false, false
-	if err := checkFirstMode(c, false); err == nil || !strings.Contains(err.Error(), "without readiness, checkpoints") {
+	if err := checkFirstMode(c, false); err == nil || !strings.Contains(err.Error(), "with checkpoints only beside") {
 		t.Error(err)
 	}
+	c.AllOriginNFSLabMount = true
+	if err := checkFirstMode(c, false); err != nil {
+		t.Error(err)
+	}
+	c.AllOriginNFSLabMount = false
 	c.AllOriginReadiness = true
 	if err := checkFirstMode(c, true); err == nil {
 		t.Error("--ordered takes it without all_origin_takeover, and no such daemon has the ordered port")

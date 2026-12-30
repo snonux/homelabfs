@@ -52,6 +52,18 @@ func TestReviewP10AnIdentityCarriesTheSetting(t *testing.T) {
 		return dir + "/" + name + itoa(i)
 	}
 	for _, on := range []bool{false, true} {
+		var plain [3]string
+		for i := range plain { // format 1, for the kernel mount with retirement
+			x := firstIdentity{Version: 1, Cluster: uuidN(1).String(), Revision: 1, Registry: strings.Repeat("0", 64), Volume: uuidN(7).String(), Promise: uuidN(11).String(), Port: 1,
+				Ends: on, Node: uuidN(byte(20 + i)).String(), Incarnation: uuidN(byte(30 + i)).String()}
+			plain[i] = dir + "/plain" + strconv.FormatBool(on) + itoa(i)
+			if err := writeNewJSON(t.Context(), plain[i], x); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := identifiedAuthority(plain, false); err != nil || got.ManifestSHA256 != record.SettingsManifest(on) {
+			t.Fatal(on, got.ManifestSHA256, err)
+		}
 		var ids [3]string
 		for i := range ids {
 			ids[i] = write("same"+strconv.FormatBool(on), i, firstNode{firstIdentity: firstIdentity{Ends: on}, takeover: true, gate: on, formation: uuidN(101).String()})
