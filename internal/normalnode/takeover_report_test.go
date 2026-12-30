@@ -69,9 +69,11 @@ func (r *reported) launch(wrap func(*vfs.Simulator) segment.Backend) *nodeReport
 	n := &Node{repl: repl, journal: disk}
 	c := &CatchUp{self: self, repl: repl, journals: NewSharedJournals(disk, r.limits)}
 	n.catchUp.Store(c)
-	return &nodeReport{authority: r.auth, promise: r.promise, self: self, current: sim.UUID(8, self.Incarnation.String()), lifetimes: slices.Clone(r.starts), lostRAM: true,
+	made := &nodeReport{authority: r.auth, promise: r.promise, self: self, current: sim.UUID(8, self.Incarnation.String()), lifetimes: slices.Clone(r.starts), lostRAM: true,
 		journals: c.journals, seals: reportSeals{wrap(r.control).(sealRoot), r.promise.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, r.auth, r.promise.PredecessorAuthority) }, now: func() time.Time { return time.Unix(9, 0) }}
+	made.copies = made.openCopies
+	return made
 }
 
 func (r *reported) crash() {

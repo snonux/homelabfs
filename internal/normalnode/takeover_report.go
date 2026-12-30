@@ -1,8 +1,8 @@
 package normalnode
 
 // The report of a node for a takeover (steps S1 and S2, task ad5, T8;
-// docs/spec/Takeover/13-building-the-messages.md, "The report of a node"). A library: no message asks for it yet
-// and no daemon calls it (T8b). A node that promised the attempt, and lives stopped or was started again, reads its
+// docs/spec/Takeover/13-building-the-messages.md, "The report of a node"). The controller of a takeover asks for it by
+// message (takeover_report_serve.go). A node that promised the attempt, and lives stopped or was started again, reads its
 // disk, seals what it found and writes that once behind its own journal.
 
 import (
@@ -52,7 +52,8 @@ type nodeReport struct {
 	look      func(context.Context) planDisk
 	now       func() time.Time
 	remembers *reportMemory
-	most      int64 // bytes of work that it reads, zero is maxHistory
+	copies    func(context.Context) (ingester, error) // what puts the frames of others into the copies here
+	most      int64                                   // bytes of work that it reads, zero is maxHistory
 }
 
 // SealReport is step S1 for the attempt of p at this node. A repeat gives the same report and writes nothing, also in
@@ -119,6 +120,10 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
 	r.lostRAM = len(r.lifetimes) > 1 || !served
+	r.copies = r.openCopies
+	if served { // its catch-up has the copies open, or will have
+		r.copies = func(context.Context) (ingester, error) { return c.ingest, nil }
+	}
 	if !r.lostRAM {
 		_, ram, err := n.ledgerFor(a, self).Preserve(ctx)
 		if err != nil {

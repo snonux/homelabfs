@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -25,8 +26,8 @@ type Forwarded struct {
 	// Refs are the frames in this node's journal, one for each frame of the report in its order. For this node's own
 	// report they are its frames.
 	Refs []record.NormalRef
-	// Lacks are the last frames of the reporter's journals that this node has no copy of. It keeps what it has; to
-	// fetch these is for the step's message (T8b).
+	// Lacks are the last frames of the reporter's journals that this node has no copy of. It keeps what it has; the
+	// controller brings it the rest (takeover_report_frames.go).
 	Lacks []record.NormalRef
 }
 
@@ -93,6 +94,10 @@ func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, e
 type reportMemory struct {
 	synced map[string]bool
 	look   *reportLook // nil: none, or a write did not end well
+
+	parts    transfers
+	sources  map[record.OriginStream]*segment.OriginSource // of the last look for frames
+	receiver *receiver.Receiver                            // of a node whose catch-up has none
 }
 
 // reportLook is what the disk had of one attempt when this node's own report was confirmed, and what came after.
