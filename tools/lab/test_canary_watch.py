@@ -833,6 +833,20 @@ class Limits(Played):
         self.assertEqual(self.fails(), [])
         self.assertIn('the dead-man has failed the volume already', self.log())
 
+    def test_a_refuse_all_server_is_the_end_already(self):
+        """The dead-man found no daemon and put a refuse-all server in its place while the watcher came to its own end:
+        nothing is left to signal, at the first look. Any other word for the mode, or none, is no such answer."""
+        for mode, over in (('refuse-all', True), ('refuse-all x', False), ('unknown', False), ('', False)):
+            with self.subTest(mode=mode):
+                self.setUp()
+                (self.fake / 'fail-refused').touch()
+                self.status_at(5, alive=False)
+                self.status_at(105, life='life-2', mode=mode)
+                p = self.watch(400)
+                self.assertIn('no heartbeat for', self.ended())
+                self.assertEqual((p.returncode, self.kills(), (self.w / 'not-ended').exists()), (0 if over else 1, [], not over), self.log())
+                self.assertEqual((len(self.fails()), 'life-2 is a refuse-all server' in self.log()), (0, True) if over else (12, False))
+
 
 class Identity(Played):
     """The one signal goes only to the process that was seen first in the lifetime."""

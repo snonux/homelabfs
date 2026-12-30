@@ -645,6 +645,11 @@ end_try() {
 		note "the dead-man has failed the volume already: no signal"
 	elif [ "$ALIVE" = no ]; then
 		note "no daemon of the run is alive: nothing to end"
+	elif [ "$ALIVE" = yes ] && case $(field LIFETIME) in *" MODE refuse-all") ;; *) false ;; esac then
+		# The dead-man was first: this server stands where the daemon was and
+		# refuses everything. Neither the tool nor own_signal ever signals it, so
+		# twelve looks would end in "not ended", later than stop waits.
+		note "$LIFE is a refuse-all server: the volume has ended already, no signal"
 	elif [ "$SAME" != yes ]; then
 		said="no signal: PID ${PID:-?} is not proven to be the process seen first in ${LIFE:-this lifetime} ($SAME)"
 		[ "$said" = "${SAID-}" ] || note "$said"
