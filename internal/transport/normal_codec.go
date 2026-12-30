@@ -317,6 +317,9 @@ const (
 	RestartOpen     byte = 3
 	RestartEnd      byte = 4
 	RestartFinish   byte = 5
+	// RestartFloor is only in the first answer: behind it stands where the origin's report
+	// must start (record.ReportFloor).
+	RestartFloor byte = 6
 )
 
 // maxRestartOpen bounds RestartOpen: a report, a proof, one write's frames and the earlier
@@ -333,6 +336,8 @@ func restartBody(f Frame) bool {
 		return n == 32
 	}
 	switch f.Body[32] {
+	case RestartFloor:
+		return f.Kind == StatusReply && n == 33+record.ReportFloorSize
 	case RestartSeal:
 		if n > 64<<10 || n <= 37 {
 			return false

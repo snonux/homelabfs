@@ -54,40 +54,99 @@ func ScanStreamAbove(ctx context.Context, backend segment.Backend, stream record
 		return Scan{}, err
 	}
 	s := Scan{Stream: stream, Inspection: in, Floor: floor}
-	if floor != nil && in.VerifiedThrough <= floor.Through {
-		return Scan{}, fmt.Errorf("%w: it ends at frame %d, and must go on behind %d", ErrBelowFloor, in.VerifiedThrough, floor.Through)
+	if err := s.behindFloor(); err != nil {
+		return Scan{}, err
 	}
-	for n := uint64(1); n <= in.VerifiedThrough; n++ {
-		raw, err := readFrame(ctx, backend, stream, n)
-		if err != nil {
+	var last []byte
+	for n := uint64(1); n <= floor.At(); n++ {
+		if last, err = readFrame(ctx, backend, stream, n); err != nil {
 			return Scan{}, err
 		}
-		if n <= floor.At() {
-			s.Below = append(s.Below, sha256.Sum256(raw))
-			if n == floor.Through {
-				if err := s.checkFloor(raw); err != nil {
-					return Scan{}, err
-				}
-			}
-			continue
-		}
-		r, err := record.DecodeNormal(raw)
-		if err != nil {
-			return Scan{}, err
-		}
-		ref, err := record.NormalReference(raw)
-		if err != nil {
-			return Scan{}, err
-		}
-		if ref.Stream != stream || ref.Sequence != n {
-			return Scan{}, fmt.Errorf("recovery: frame %d names another position: %w", n, segment.ErrCorrupt)
-		}
-		s.Frames = append(s.Frames, Frame{Ref: ref, Raw: raw, Record: r})
+		s.Below = append(s.Below, sha256.Sum256(last))
 	}
-	if in.Last != nil && (len(s.Frames) == 0 || s.Frames[len(s.Frames)-1].Ref != *in.Last) {
+	if floor != nil {
+		if err := s.checkFloor(last); err != nil {
+			return Scan{}, err
+		}
+	}
+	return s.above(ctx, backend)
+}
+
+// Again scans the stream of s once more. Up to the floor it takes the digests of s, so the
+// caller compares the metadata of these files. Without a floor it reads all.
+func (s Scan) Again(ctx context.Context, backend segment.Backend, limits segment.OriginLimits) (Scan, error) {
+	if s.Floor == nil {
+		return ScanStream(ctx, backend, s.Stream, limits)
+	}
+	in, err := segment.InspectOriginAgain(ctx, backend, s.Stream, limits, s.Floor.Through)
+	if err != nil {
+		return Scan{}, err
+	}
+	again := Scan{Stream: s.Stream, Inspection: in, Floor: s.Floor, Below: s.Below}
+	if err := again.behindFloor(); err != nil {
+		return Scan{}, err
+	}
+	return again.above(ctx, backend)
+}
+
+func (s Scan) behindFloor() error {
+	if s.Floor != nil && s.Inspection.VerifiedThrough <= s.Floor.Through {
+		return fmt.Errorf("%w: it ends at frame %d, and must go on behind %d", ErrBelowFloor, s.Inspection.VerifiedThrough, s.Floor.Through)
+	}
+	return nil
+}
+
+// above reads the frames of s above its floor.
+func (s Scan) above(ctx context.Context, backend segment.Backend) (Scan, error) {
+	for n := s.Floor.At() + 1; n <= s.Inspection.VerifiedThrough; n++ {
+		f, err := scanFrame(ctx, backend, s.Stream, n)
+		if err != nil {
+			return Scan{}, err
+		}
+		s.Frames = append(s.Frames, f)
+	}
+	if last := s.Inspection.Last; last != nil && (len(s.Frames) == 0 || s.Frames[len(s.Frames)-1].Ref != *last) {
 		return Scan{}, fmt.Errorf("recovery: verified prefix changed while scanning: %w", segment.ErrCorrupt)
 	}
 	return s, nil
+}
+
+func scanFrame(ctx context.Context, backend segment.Backend, stream record.OriginStream, n uint64) (Frame, error) {
+	raw, err := readFrame(ctx, backend, stream, n)
+	if err != nil {
+		return Frame{}, err
+	}
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		return Frame{}, err
+	}
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		return Frame{}, err
+	}
+	if ref.Stream != stream || ref.Sequence != n {
+		return Frame{}, fmt.Errorf("recovery: frame %d names another position: %w", n, segment.ErrCorrupt)
+	}
+	return Frame{Ref: ref, Raw: raw, Record: r}, nil
+}
+
+// CountReturns inspects a stream and counts the reports in it, without keeping its frames: how
+// often its origin came back with it.
+func CountReturns(ctx context.Context, backend segment.Backend, stream record.OriginStream, limits segment.OriginLimits) (n int, _ error) {
+	in, err := segment.InspectOriginSource(ctx, backend, stream, limits)
+	if err != nil {
+		return 0, err
+	}
+	for at := uint64(1); at <= in.VerifiedThrough; at++ {
+		f, err := scanFrame(ctx, backend, stream, at)
+		if err != nil {
+			return 0, err
+		}
+		if f.Ref.Kind == record.NormalLifetimeReportKind {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // checkFloor compares what was read up to the floor, whose last frame is raw.

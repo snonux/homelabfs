@@ -225,14 +225,21 @@ func TestReviewLargeReturnManyLinks(t *testing.T) {
 	if links < 2 {
 		t.Fatalf("a WRITE of 16 KiB is refused with %d links", links)
 	}
+	for range 2 { // by the bytes that one claim takes more or less, it could fit yet
+		if st := link(); st != 0 {
+			t.Fatalf("LINK %d: %d", links, st)
+		}
+	}
 	for range 5 { // a refused one takes nothing
 		if st := x.writeAt(0, file, 0, content); st != 28 {
 			t.Fatalf("WRITE with %d links: %d", links, st)
 		}
 	}
-	links--
-	if st, _ := x.nfs(2, 12, x.entry(reviewLong(links))); st != 0 {
-		t.Fatalf("REMOVE: %d", st)
+	for range 3 {
+		links--
+		if st, _ := x.nfs(2, 12, x.entry(reviewLong(links))); st != 0 {
+			t.Fatalf("REMOVE: %d", st)
+		}
 	}
 	if st := x.writeAt(0, file, 0, content); st != 0 {
 		t.Fatalf("WRITE after the REMOVE: %d", st)

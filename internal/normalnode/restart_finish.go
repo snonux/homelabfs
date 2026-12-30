@@ -246,7 +246,7 @@ func (t *RestartSeal) Certificate() []byte { return bytes.Clone(t.certificate) }
 // report or its DECLINE, and only then admits the successor.
 func (t *RestartSeal) Finish(ctx context.Context, raw []byte) error {
 	r := t.sessions.Node.repl
-	ctx, release, err := r.lease.take(ctx)
+	ctx, release, err := r.lease.takeOver(ctx)
 	if err != nil {
 		return err
 	}

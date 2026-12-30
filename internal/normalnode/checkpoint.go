@@ -172,6 +172,7 @@ type checkpointer struct {
 	obs      CheckpointObservation
 	pressed  uint64 // the slot that roomLow last asked for a pass at
 	looked   uint64 // the newest slot when the last pass began that left nothing to try
+	returns  int    // of nodes with their data (cameBack)
 	closed   bool
 	captures sync.WaitGroup // the barrier's, and the calls of the leaser
 }
@@ -240,12 +241,34 @@ func (p *checkpointer) run(ctx context.Context) {
 	}
 }
 
-// passed records the end of one pass of the loop.
-func (p *checkpointer) passed(err error) {
+// passed records the end of one pass of the loop. A failure that a node's return explains says
+// nothing about the next pass: it gave way to the return, or it began before that ended. The
+// clients then still wait for room, they get no NoSpace.
+func (p *checkpointer) passed(err error, returns int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err != nil && (returns != p.returns || errors.Is(err, errReturning)) {
+		if p.obs.Err == errPassLate { // of this pass, which has ended
+			p.obs.Err = nil
+		}
+		return
+	}
 	p.obs.Passes++
 	p.obs.Err = err
+}
+
+// cameBack is the end of a node's return. What failed while the node was away, for want of
+// its frames or of a moment between two slots, may work now.
+func (p *checkpointer) cameBack() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.returns++
+	if p.obs.Since.IsZero() { // else a pass that hangs may have been reported
+		p.obs.Err = nil
+	}
 }
 
 // Close cancels the captures in flight, the barrier's included, refuses new

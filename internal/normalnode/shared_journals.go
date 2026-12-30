@@ -32,6 +32,9 @@ func NewSharedJournals(backend segment.Backend, limits segment.OriginLimits) *Sh
 	return &SharedJournals{backend: backend, limits: limits, open: map[record.OriginStream]*SharedJournal{}}
 }
 
+// Shared returns s: other Journals over it name it so to the catch-up.
+func (s *SharedJournals) Shared() *SharedJournals { return s }
+
 // SharedJournal is one open stream. Append, and every append through the
 // embedded source, needs its lock: the roles take it as their stream lock
 // (SerialStream), everybody else runs inside Exclusive.

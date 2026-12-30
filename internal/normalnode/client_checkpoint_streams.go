@@ -142,7 +142,7 @@ func (r *streamReader) own(ctx context.Context, s CheckpointStream, next uint64)
 		}
 		r.took(ref)
 		r.floor.took(ref, raw)
-		return ref.Sequence+1 < next, out.Take(ref, raw, named && r.lineage(slot) && r.needs(ref, slot))
+		return ref.Sequence+1 < next, out.Take(ref, raw, named && r.lineage(slot) && r.needs(ref, slot) || ref.Kind == record.NormalLifetimeSealKind)
 	})
 	if err == nil && out.Through()+1 != next {
 		err = errors.New("it ends before")
@@ -153,7 +153,8 @@ func (r *streamReader) own(ctx context.Context, s CheckpointStream, next uint64)
 	return out, nil
 }
 
-// needs reports whether the manifest can name a frame of slot. It names no acceptance.
+// needs reports whether the manifest can name a frame of slot. It names no acceptance. The
+// capture also gets A's seals, one for each return: a slot may need one as its proof.
 func (r *streamReader) needs(ref record.NormalRef, slot record.OrderedSlot) bool {
 	return slot.Serial > r.before && ref.Kind != record.NormalAcceptanceKind
 }

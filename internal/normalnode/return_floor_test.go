@@ -108,9 +108,17 @@ func (w *retireMount) returns(edit func(*record.ReportFloor)) *openSeal {
 }
 
 // ends lets A end C's open write as C had decided, and completes the return.
-func (o *openSeal) ends() error {
+//
+// between runs before each step.
+func (o *openSeal) ends(between ...func()) error {
 	t := o.c.t
 	t.Helper()
+	step := func() {
+		for _, f := range between {
+			f()
+		}
+	}
+	step()
 	successor := o.x.successor
 	at := o.ticket.report.Sequence + 1
 	var added [][]byte
@@ -127,6 +135,7 @@ func (o *openSeal) ends() error {
 		if err := o.activateWith(); err != nil {
 			return err
 		}
+		step()
 		return o.ticket.finish(t.Context(), o.result(w, o.tail[len(o.tail)-1], at, successor))
 	default:
 		added = append(added, o.choice(w, 2, at, successor))
@@ -135,6 +144,7 @@ func (o *openSeal) ends() error {
 	if err := o.activateWith(added...); err != nil {
 		return err
 	}
+	step()
 	return o.ticket.finish(t.Context(), o.result(w, added[len(added)-1], at, successor))
 }
 
@@ -214,7 +224,16 @@ func TestReturnAboveAFloor(t *testing.T) {
 				} else {
 					seen["whole"]++
 				}
-				if err := o.ends(); err != nil {
+				pass := func() { // A's catch-up and its producer go on beside the return
+					if !sync && k != 4 {
+						return // such a pass waits 2 s for the end of the write
+					}
+					w.p = func() *checkpointer { stopProducer(t, w.p); return w.producerAt(roleA, w.disk, 1) }()
+					if err := errors.Join(w.closureOfA().releasePublished(), w.p.pass(t.Context())); err != nil {
+						t.Logf("%s: a pass: %v", what, err)
+					}
+				}
+				if err := o.ends(pass); err != nil {
 					t.Fatalf("%s: %v", what, err)
 				}
 				o.admitted()

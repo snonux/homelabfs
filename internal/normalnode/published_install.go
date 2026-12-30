@@ -30,7 +30,7 @@ func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, rea
 		return ErrNotReady
 	}
 	r := t.sessions.Node.repl
-	ctx, release, err := r.lease.take(ctx)
+	ctx, release, err := r.lease.takeOver(ctx)
 	if err != nil {
 		return err
 	}

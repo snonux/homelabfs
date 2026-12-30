@@ -34,6 +34,7 @@ type authorityHold struct {
 var (
 	errAuthorityChange = errors.New("normalnode: the installed authority is changing")
 	errAuthorityLeased = errors.New("normalnode: another retention pass holds the authority")
+	errReturning       = fmt.Errorf("%w: a node comes back", errAuthorityChange) // a pass gives way
 	errAuthorityFloor  = fmt.Errorf("%w: the promise floor changed or closes it", errAuthorityChange)
 )
 
@@ -59,6 +60,30 @@ func (l *authorityLease) take(ctx context.Context) (held context.Context, releas
 		cancel(nil)
 		close(h.ended)
 	}), nil
+}
+
+// takeOver is take for a step of a node that comes back: it interrupts the running pass and
+// waits until that has ended. A refusal would be the last word on that node, and a pass can
+// take longer than the step may.
+func (l *authorityLease) takeOver(ctx context.Context) (held context.Context, release func(), err error) {
+	for {
+		held, release, err = l.take(ctx)
+		if !errors.Is(err, errAuthorityLeased) {
+			return held, release, err
+		}
+		l.mu.Lock()
+		h := l.holder
+		l.mu.Unlock()
+		if h == nil {
+			continue
+		}
+		h.cancel(errReturning)
+		select {
+		case <-h.ended:
+		case <-ctx.Done():
+			return nil, nil, fmt.Errorf("%w: %w", err, ctx.Err())
+		}
+	}
 }
 
 // owns checks the exact context returned by take. A simultaneous holder

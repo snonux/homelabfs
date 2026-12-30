@@ -2,7 +2,6 @@ package record
 
 import (
 	"math"
-	"reflect"
 )
 
 // normalMinor is the only minor version a frame of this magic and kind may
@@ -31,15 +30,12 @@ func normalMinor(magic string, kind uint16) uint16 {
 // decodeFloored reads a report and the floor behind it, which has a fixed size.
 func decodeFloored(body []byte) (any, error) {
 	var p LifetimeReport
-	var floor ReportFloor
-	at := len(body) - minimum(reflect.TypeFor[ReportFloor]())
-	if at < 0 {
-		return nil, failure("normal lifetime report without its floor")
-	}
-	if err := unmarshal(body[:at], &p, false); err != nil {
+	at := max(len(body)-ReportFloorSize, 0)
+	floor, err := DecodeReportFloor(body[at:])
+	if err != nil {
 		return nil, err
 	}
-	if err := unmarshal(body[at:], &floor, false); err != nil {
+	if err := unmarshal(body[:at], &p, false); err != nil {
 		return nil, err
 	}
 	p.Floor = &floor
@@ -154,4 +150,22 @@ func containsRef(refs []NormalRef, ref NormalRef) bool {
 		}
 	}
 	return false
+}
+
+// ReportFloorSize is the exact encoded size of a ReportFloor: slot, place, reference, digest.
+const ReportFloorSize = 8 + 8 + NormalRefSize + 32
+
+// EncodeReportFloor returns the bytes of a valid floor, as they stand behind a report.
+func EncodeReportFloor(f ReportFloor) ([]byte, error) { return marshal(f) }
+
+// DecodeReportFloor decodes exactly one floor.
+func DecodeReportFloor(data []byte) (ReportFloor, error) {
+	var f ReportFloor
+	if len(data) != ReportFloorSize {
+		return ReportFloor{}, failure("normal lifetime report without its floor")
+	}
+	if err := unmarshal(data, &f, false); err != nil {
+		return ReportFloor{}, err
+	}
+	return f, nil
 }

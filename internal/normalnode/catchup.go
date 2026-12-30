@@ -50,6 +50,14 @@ type CatchUpOptions struct {
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
 	Space     SpaceSource
+	// Returns: the node that is neither A nor B can come back with its data (9d5, Takeover part
+	// 20). It sends its stream to A and keeps no copy, and there is no mesh: A must be the only
+	// one that knows it, and nothing that others confirmed may lie on its disk. Every node of
+	// the cluster sets it, or none.
+	Returns bool
+	// After, if not nil, is closed when the service may open this node's journal: after the
+	// pass that brings the node back.
+	After <-chan struct{}
 	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
 	pass time.Duration
 	// storeWait is the pause between two reads of a closure store that cannot be read; zero is
@@ -133,7 +141,7 @@ type catchUpRound struct {
 // SharedJournals. It must run before the node's first session, and on every
 // node of the cluster or on none: it makes this node open sessions with nodes
 // that it does not depend on. An ordered restart reserves the copies
-// for inspection instead, for the entire lifetime.
+// for inspection instead, for the entire lifetime, so with Returns the service then only sends.
 func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if n.repl == nil || n.carrier == nil {
 		return nil, fmt.Errorf("normalnode: catch-up needs role state and a session carrier")
@@ -141,7 +149,11 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if o.Retention != nil && n.promises == nil {
 		return nil, fmt.Errorf("normalnode: retention needs the promise floor") // see startRetention
 	}
-	if err := n.reserveCopies(copyDelivery); err != nil {
+	if o.Returns && o.After != nil {
+		if err := n.reserveCopies(copyInspection); err != nil { // as RunRestart does later
+			return nil, err
+		}
+	} else if err := n.reserveCopies(copyDelivery); err != nil {
 		return nil, err
 	}
 	c, err := newCatchUp(n.repl, n.carrier, o)
@@ -163,10 +175,11 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if repl.roles == nil || o.Dial == nil || o.Report == nil || o.Interval < 0 {
 		return nil, fmt.Errorf("normalnode: catch-up needs role state, a dialler and a report")
 	}
-	journals, ok := repl.roles.cfg.Journals.(*SharedJournals)
+	shared, ok := repl.roles.cfg.Journals.(interface{ Shared() *SharedJournals })
 	if !ok {
 		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
 	}
+	journals := shared.Shared()
 	if o.Retention != nil && repl.roles.cfg.holds != nil {
 		return nil, errTrimAndRetirement
 	}
@@ -183,7 +196,9 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	c.transport.catchUp = c
-	repl.joinMesh()
+	if !o.Returns {
+		repl.joinMesh()
+	}
 	if o.Retention != nil {
 		repl.onInstalled(c.syncPeers)
 	}
@@ -211,6 +226,13 @@ func (c *CatchUp) run(ctx context.Context) {
 		var trims sync.WaitGroup
 		trims.Go(func() { c.runTrims(ctx) })
 		defer trims.Wait()
+	}
+	if c.o.After != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.o.After:
+		}
 	}
 	t := time.NewTicker(c.o.Interval)
 	defer t.Stop()
@@ -295,7 +317,7 @@ func (c *CatchUp) step(ctx context.Context) {
 		c.followResync(ctx, r, a, hash)
 	}
 	c.releaseRoles()
-	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
+	if now := c.receivers(a, r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
 		r.delivery.sender.SetReplicas(now)
 		c.transport.keepPeers(now)
@@ -340,13 +362,19 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 		}
 		r.damaged = c.journals.Damaged(ctx, a, c.self.Node, c.roles.Journal)
 	}
-	if slices.Contains(r.volume.Replicas, c.self.Node) {
+	receives := slices.Contains(r.volume.Replicas, c.self.Node)
+	if c.o.Returns && !keepsCopies(a, c.self.Node) {
+		receives = false
+	} else if c.o.After != nil {
+		return fmt.Errorf("normalnode: node A or B comes back, and only node C can")
+	}
+	if receives {
 		if err = c.openReceiver(ctx, a, r); err != nil {
 			return err
 		}
 	}
 	c.forgetOthers(a)
-	r.replicas = c.replicas(r.volume)
+	r.replicas = c.receivers(a, r.volume)
 	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
 		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(cmp.Or(c.o.pass, defaultCatchUpPass), c.o.Interval)})
 	if err != nil {
@@ -483,6 +511,11 @@ func (c *CatchUp) forgetOthers(a record.NormalAuthority) {
 	})
 }
 
+// keepsCopies reports whether node takes copies with CatchUpOptions.Returns.
+func keepsCopies(a record.NormalAuthority, node record.UUID) bool {
+	return node == a.Sequencer.Node || node == a.OwnerPartner.Node
+}
+
 // replicas are the known lifetimes of the volume's other replicas. One that is
 // not known yet is not guessed: delivery to it waits for its first session.
 func (c *CatchUp) replicas(v record.NormalVolume) []record.Launch {
@@ -493,6 +526,11 @@ func (c *CatchUp) replicas(v record.NormalVolume) []record.Launch {
 		}
 	}
 	return out
+}
+
+// receivers are those of them that take this node's frames.
+func (c *CatchUp) receivers(a record.NormalAuthority, v record.NormalVolume) []record.Launch {
+	return slices.DeleteFunc(c.replicas(v), func(l record.Launch) bool { return c.o.Returns && !keepsCopies(a, l.Node) })
 }
 
 func (r *catchUpRound) held() []delivery.Held {

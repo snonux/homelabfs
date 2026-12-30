@@ -197,7 +197,7 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	}
 	p, r := d.origins[0], s.Reports[0]
 	if p.Torn != (record.TornTail{}) && !d.exchange.service.labRestarts() || p.Stream != r.Stream || p.Through != r.Payload.VerifiedThrough ||
-		p.Through >= 4096 || r.Ref.Sequence != p.Through+1 {
+		p.Through-d.floor.At() >= maxAbove || r.Ref.Sequence != p.Through+1 || !d.floor.Equal(r.Payload.Floor) {
 		return false
 	}
 	if p.Through == 0 {
@@ -207,7 +207,7 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	// those, as it never sees the bytes here.
 	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
 	last := r.Payload.Last
-	if !ok || !d.published() || uint64(len(d.frames)) != p.Through || last == nil || last.Sequence != p.Through {
+	if !ok || !d.published() || uint64(len(d.frames)) != p.Through-d.floor.At() || last == nil || last.Sequence != p.Through {
 		return false
 	}
 	open := recovery.OpenTail(d.frames)
@@ -235,7 +235,7 @@ func (d *installReplica) Release(ctx context.Context, stream record.OriginStream
 	}
 	want := d.origins[0]
 	want.Torn = record.TornTail{}
-	after := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
+	after := d.again()
 	streams, err := after.list(ctx, d.copies.a, d.copies.previous)
 	if err != nil {
 		return err
@@ -249,7 +249,7 @@ func (d *installReplica) Release(ctx context.Context, stream record.OriginStream
 	if after.copies.present || after.origins[0] != want {
 		return errRestartInventory
 	}
-	d.files, d.origins, d.local = after.files, after.origins, after.local
+	d.files, d.origins, d.local, d.scan = after.files, after.origins, after.local, after.scan
 	return nil
 }
 
@@ -471,7 +471,7 @@ func (d *installReplica) endWrite(ctx context.Context, w record.OpenWrite, certi
 // Check the sole inspected prefix plus exactly the successor's report and what it added
 // with the same read-only inventory and copy limits. Never repair a tip.
 func (d *installReplica) checkInstalledReport(ctx context.Context) error {
-	check := restartDisk{journal: d.journal, current: d.current, limits: d.limits}
+	check := d.again()
 	streams, err := check.list(ctx, d.copies.a, d.copies.previous)
 	if err != nil {
 		return err
@@ -494,7 +494,7 @@ func (d *installReplica) checkInstalledReport(ctx context.Context) error {
 	}
 	// Compare the old bytes separately from the appended report.
 	scan.Frames = scan.Frames[:n-1]
-	scan.Inspection.VerifiedThrough = uint64(n - 1)
+	scan.Inspection.VerifiedThrough = d.floor.At() + uint64(n-1)
 	if scan.Prefix() != d.origins[0] {
 		return errRestartInventory
 	}
