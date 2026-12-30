@@ -174,14 +174,15 @@ func (c *mountClient) has(files map[string]string) {
 	}
 }
 
-// newMountLab is three daemons with an export and the key. mute and deaf are of A's network.
-func newMountLab(t *testing.T, mute, deaf *atomic.Bool) *wholeLab {
+// newMountLab is three daemons with an export and the key. mute and deaf are of A's network. nameless: removed files
+// give their space back.
+func newMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool) *wholeLab {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
 	return newWholeLabWith(t, func(_ int, c *Config) {
 		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
-		c.AllOriginNFSLabTakeover = true
+		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless
 		if err := os.RemoveAll(filepath.Join(c.ControlDir, "normal-journal")); err != nil { // of the fixture (born)
 			t.Fatal(err)
 		}
@@ -203,7 +204,7 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 	for _, way := range []string{"mute", "deaf"} {
 		t.Run(way, func(t *testing.T) {
 			var mute, deaf atomic.Bool
-			l := newMountLab(t, &mute, &deaf)
+			l := newMountLab(t, way == "deaf", &mute, &deaf)
 			ofA, one, two := l.mountAt(0, "a"), l.mountAt(2, "one"), l.mountAt(2, "two")
 			stop, stopA := make(chan struct{}), make(chan struct{})
 			var clients, clientA sync.WaitGroup
@@ -245,7 +246,7 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 // A comes back behind the takeover, and then B is lost too. C leads now and takes no client any more, so its mount ends with an error and
 // not with a wrong answer. A client mounts at A instead, and has all that was told as done.
 func TestAMountOverASecondTakeover(t *testing.T) {
-	l := newMountLab(t, &atomic.Bool{}, &atomic.Bool{})
+	l := newMountLab(t, true, &atomic.Bool{}, &atomic.Bool{})
 	p := l.p
 	one, stop := l.mountAt(2, "one"), make(chan struct{})
 	var client sync.WaitGroup

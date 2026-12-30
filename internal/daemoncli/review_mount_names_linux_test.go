@@ -16,7 +16,7 @@ import (
 // the client of A was told is there behind it, and no call at C gets an error.
 func TestReviewMountOtherChangesOverATakeover(t *testing.T) {
 	var mute, deaf atomic.Bool
-	l := newMountLab(t, &mute, &deaf)
+	l := newMountLab(t, false, &mute, &deaf)
 	one, two := l.mountAt(2, "one"), l.mountAt(2, "two")
 	l.mountAt(0, "a") // so that it serves
 	ofA := dialRPC(t, l.configs[0].AllOriginNFSLabListen)
