@@ -13,7 +13,8 @@
 - Each task has its whole history in `docs/todo-notes/ID.md`. Read the newest
   notes there before you start it; `docs/todo-notes/9d5.md` is long, begin at its end.
 - **lab** marks tasks whose last step only Paul's hosts can do. Everything before it
-  is done in VMs ([Start here](docs/Cloud-handoff.md)).
+  is done in VMs ([Start here](docs/Cloud-handoff.md)). What he has to do before real use is
+  collected in [Deployment readiness](docs/Deployment-readiness.md#before-use-on-the-real-machines).
 - Change a task's state and next step here, in the commit that changes them. Add
   longer notes at the end of its notes file. A finished task moves to Done.
 - A new finding gets a line on the task of its area. It becomes a task of its own

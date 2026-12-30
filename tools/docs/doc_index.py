@@ -59,7 +59,7 @@ LIVE = [
         ("docs/Canary-volumes.md", "Synthetic canary volumes, their placement and isolation."),
         ("docs/design/Canary-plan.md", "First canary on f3 (yr3): the plan, tasks CN1 to CN12."),
         ("docs/Capacity-plan.md", "Bounded canary capacity and resource budgets."),
-        ("docs/Deployment-readiness.md", "Prerequisites before any canary deployment."),
+        ("docs/Deployment-readiness.md", "Steps before real use; canary prerequisites."),
         ("docs/Deployment-tests.md", "Guest-path and Kubernetes lifecycle compatibility tests."),
         ("docs/Packaging-and-rollout.md", "Building once and distributing kernel, module and daemon artifacts."),
         ("docs/Live-smoke-tests.md", "Stage 2: live end-to-end smoke tests from real Rocky guests."),

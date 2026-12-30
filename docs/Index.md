@@ -23,7 +23,7 @@
 - [docs/design/Canary-plan.md](design/Canary-plan.md) (M): First canary on f3 (yr3): the plan, tasks CN1 to CN12.
   - [docs/design/Canary-plan/](design/Canary-plan/) (10 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
-- [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
+- [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Steps before real use; canary prerequisites.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
 - [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (M): Building once and distributing kernel, module and daemon artifacts.
 - [docs/Live-smoke-tests.md](Live-smoke-tests.md) (M): Stage 2: live end-to-end smoke tests from real Rocky guests.
