@@ -772,7 +772,59 @@ func TestALostRaceNeedsNobody(t *testing.T) {
 		}
 	}
 	at, err := a.Run(t.Context())
-	if err != nil || !at.Superseded || at.Person || len(at.Stopped) != 0 || !strings.HasSuffix(at.String(), "; nobody needs to look") {
+	if err != nil || !at.Superseded || at.Person || at.Reserved || len(at.Stopped) != 0 || !strings.HasSuffix(at.String(), "; nobody needs to look") {
 		t.Fatal(at, err)
+	}
+}
+
+// An attempt that ends between its reservation and D3 asked nobody to stop. All the same the reservation closes the volume, and
+// the stand says so: also if nobody knows whether etcd took the transaction, and in the next launch of the node.
+func TestAReservedAttemptNeedsAPerson(t *testing.T) {
+	for what, set := range map[string]func(w *world, s *seat, leave func()){
+		"an emergency behind it": func(_ *world, s *seat, _ func()) {
+			s.client.reserve = func(ctx context.Context, r coord.ReserveRequest) (coord.AttemptRecord, error) {
+				s.emergency = errors.New("a fork")
+				return s.client.MemoryClient.Reserve(ctx, r)
+			}
+		},
+		"no answer, and a person ends it": func(w *world, s *seat, leave func()) {
+			s.client.reserve = func(context.Context, coord.ReserveRequest) (coord.AttemptRecord, error) {
+				w.etcd.SetQuorum(false)
+				return coord.AttemptRecord{}, coord.ErrUnavailable
+			}
+			s.clock.onWait = func(int) { leave() }
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			s := w.atB()
+			a := s.start(w.command())
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			set(w, s, leave)
+			at, err := a.Run(ctx)
+			if !at.Over {
+				if at, err = s.End(t.Context(), id(volume), a.ID()); err == nil && at.Name() != "NEEDS_OPERATOR("+reasonEnded+")" {
+					t.Fatal(at)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := func(when string, at Stand) {
+				t.Helper()
+				if !at.Over || !at.Reserved || !at.Person || len(at.Stopped) != 0 || !strings.Contains(at.Needs(), NeedsReserved) || !strings.Contains(at.String(), "reserved in etcd") {
+					t.Fatalf("%s: %v; %s", when, at, at.Needs())
+				}
+			}
+			said("at its end", at)
+			_ = s.asks.Close()
+			w.nodes[id(nodeB)].facts.By = launch(nodeB, 90)
+			at, _, err = w.sit(launch(nodeB, 90), s.disk).Last(t.Context(), id(volume))
+			if err != nil {
+				t.Fatal(err)
+			}
+			said("after a restart", at)
+		})
 	}
 }

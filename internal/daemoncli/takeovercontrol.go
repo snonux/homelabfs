@@ -384,7 +384,7 @@ func (t *takeoverControl) status() *admin.TakeoverController {
 
 func shownController(at takeover.At) *admin.TakeoverController {
 	s := at.Stand
-	out := &admin.TakeoverController{State: "NO_ATTEMPT", Runs: at.Runs, Command: at.Command, CommandSince: shownTime(at.Begun)}
+	out := &admin.TakeoverController{State: "NO_ATTEMPT", Runs: at.Runs, Reserved: s.Reserved, Command: at.Command, CommandSince: shownTime(at.Begun)}
 	if s.Attempt.Valid() || s.Over {
 		out.State, out.Step, out.Since, out.Over = s.Name(), s.Step, shownTime(at.Since), s.Over
 		out.Detail, out.Directory, out.Needs = cutText(s.Detail), s.Dir, s.Needs()

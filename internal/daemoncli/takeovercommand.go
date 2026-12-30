@@ -40,16 +40,18 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
 
-Gives an attempt up that began at this node: nobody is asked for it any more. It opens no gate,
-and a node that it stopped stays stopped. The next takeover-start has to name it (--supersede).
+Gives an attempt up that began at this node: nobody is asked for it any more. It opens no gate:
+a node that it stopped stays stopped, and once it was reserved in etcd (step D2) no node serves until
+a later attempt finishes. The next takeover-start has to name it (--supersede).
 ` + olderBuildHelp
 
 // takeoverWarning is said before a start is sent, as afterwards it is too late.
 const takeoverWarning = `takeover-start: before it begins, know this:
   - Do not stop or restart the daemons of B and of C before the takeover is finished. Only the present
     launch of B has the RAM of the old authority. Without it nobody can ever finish.
-  - Nothing takes back what the attempt stops: from its step D3 on neither node serves under the
-    old authority again, also after takeover-end.
+  - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node
+    serves under the old authority again, also after takeover-end. The volume is closed until a
+    takeover finishes.
   - This version can finish no attempt: it stops behind D5, and the nodes stay stopped.
   - The end of this command does not end the attempt. replication-lag shows it (takeover.controller).
 `
