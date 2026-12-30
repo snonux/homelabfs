@@ -377,7 +377,7 @@ func (e *Excluder) floor(ctx context.Context, c takeover.Case, g guest) (codec.F
 }
 
 func floorWait(node record.UUID, err error) error {
-	name := "floor-unknown:"
+	name := takeover.FloorUnknown
 	if errors.Is(err, participant.ErrFloorLost) {
 		name = "floor-lost:"
 	} else if errors.Is(err, participant.ErrFloorConflict) {

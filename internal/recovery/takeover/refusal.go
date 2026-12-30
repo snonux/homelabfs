@@ -76,6 +76,7 @@ const (
 	BlockAttemptLog       = "NEEDS_OPERATOR(" + reasonDamaged + ")"
 	BlockAskLog           = "NEEDS_OPERATOR(" + reasonAsksDamaged + ")"
 	BlockOnB              = "COMMAND_ON_B"
+	BlockCannotFence      = "CANNOT_FENCE"
 )
 
 // reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.

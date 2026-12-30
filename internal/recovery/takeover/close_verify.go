@@ -29,6 +29,9 @@ const openAfterC3 = "open-after-C3:"
 // NewCommand is a wait of C3 for a node that no answer of a broker ends either: this attempt asks nobody any more.
 const NewCommand = "new-command:"
 
+// FloorUnknown is a wait of C3 for a node that does not say its floor now.
+const FloorUnknown = "floor-unknown:"
+
 // WaitsForApproval is a wait of C3 for a person who lets the broker stop a guest of the node.
 const WaitsForApproval = "approval:"
 
@@ -48,6 +51,8 @@ type Exclusion struct {
 	Proofs func(context.Context, Case) ([]fence.Reply, []fence.Attestation, error)
 	// Verifier looks at each attestation again. C4 takes none that it refuses.
 	Verifier fence.Verifier
+	// Look says why C3 could never come to its end with this pair, as an error of WaitFor. It asks no broker. Nil says nothing.
+	Look func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error
 }
 
 func (e *Exclusion) whole() bool {

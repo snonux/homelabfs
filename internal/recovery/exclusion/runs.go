@@ -123,6 +123,10 @@ func (e *Excluder) guests(ctx context.Context, c takeover.Case) ([]guest, error)
 	if err != nil {
 		return nil, takeover.WaitFor("discovery", err)
 	}
+	return guestsOf(runs, c)
+}
+
+func guestsOf(runs []Run, c takeover.Case) ([]guest, error) {
 	for _, l := range c.Pair {
 		if r, ok := runOf(runs, l); !ok || r.Guest == (codec.Target{}) {
 			return nil, waitClose(l.Node, "exclusion: no join record says in which guest the living launch %v of node %v runs, so a stop could end it", l.Incarnation, l.Node)

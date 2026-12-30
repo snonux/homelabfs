@@ -155,7 +155,7 @@ func New(cfg Config) (*Excluder, error) {
 
 // Exclusion is the whole of it for takeover.CloseConfig.
 func (e *Excluder) Exclusion() *takeover.Exclusion {
-	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}}
+	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}, Look: e.Look}
 }
 
 func (e *Excluder) enrolled(t codec.Target) bool {

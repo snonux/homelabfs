@@ -120,6 +120,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
 	l.selected(ctx, c.cfg.Close, s.authority)
+	l.fences(ctx, c.cfg.Close, s)
 	if err := c.lookAtBegun(ctx, &l, s.volume(), cmd.Authority); err != nil {
 		return s, l, err
 	}
