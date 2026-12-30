@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"go.etcd.io/etcd/server/v3/embed"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 )
@@ -327,12 +330,16 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 // confirmed that may not be, and each time the same authority goes on by itself.
 func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	x := newRowVMs(t, func(x *takeoverVMs) { x.members = 3 })
-	authority := func() string {
-		lag, err := x.lag(2)
-		if err != nil || lag.Etcd == nil {
-			t.Fatalf("%+v, %v", lag.Etcd, err)
+	authority := func() coord.Observation {
+		c := (&proof{e: x.etcd, catchUpCluster: &catchUpCluster{serveCluster: x.serveCluster}}).attemptsAt("controller", x.etcd.endpoints[0])
+		is, err := c.Observe(t.Context(), uuidN(7))
+		if err != nil {
+			t.Fatal(err)
 		}
-		return fmt.Sprint(lag.Etcd.Authority, " ", lag.Etcd.Named, " ", lag.Etcd.Epoch)
+		if r, err := c.GetReservation(t.Context(), uuidN(7)); !errors.Is(err, coord.ErrNotFound) {
+			t.Errorf("somebody has reserved the volume: %+v, %v", r, err)
+		}
+		return is
 	}
 	goOn := func(after string) {
 		t.Helper()
@@ -382,8 +389,8 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	x.heals(0, wireOff)
 	goOn("the return of A's links")
 
-	if is := authority(); is != first {
-		t.Errorf("the authority was %s and is %s", first, is)
+	if is := authority(); !reflect.DeepEqual(is, first) {
+		t.Errorf("etcd had %+v, %+v and has %+v, %+v", first.Grant, first.Activation, is.Grant, is.Activation)
 	}
 	x.holdsAll()
 	x.rowsHold(2)
@@ -448,9 +455,10 @@ func TestLabRowPartnerDiesThreeVMs(t *testing.T) {
 		t.Errorf("the attempt ended with %s", end.State)
 	}
 	out, err := x.try(2, nil, x.program()+"takeover-start"+x.named()+" --supersede "+attempt)
-	if err == nil || !strings.Contains(err.Error(), normalnode.BlockOtherLaunch) {
+	if err == nil || !strings.Contains(err.Error(), normalnode.BlockOtherLaunch) && !strings.Contains(err.Error(), normalnode.BlockPartner) { // as in R08
 		t.Errorf("the next command says %s, %v", out, err)
 	}
+	t.Log("the next command: ", err)
 	x.quiet("A and the memory of B are lost", 1, 2)
 }
 
