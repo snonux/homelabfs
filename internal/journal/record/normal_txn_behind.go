@@ -19,7 +19,8 @@ import (
 // the start does not say how far it had come. The recovery that proves the checkpoint holds the
 // number against the last one. Nobody checks which copy of the affinity a bind names, any other
 // dependency on a frame below, or that a session, a floor or the request number of an ordinary
-// write is not one that was used below.
+// write is not one that was used below. The caller has to know the start by its digest, which holds
+// its table of operations too: here only their number is looked at.
 func VerifyJournalTxnGraphBehind(recovery NormalRecovery, frames map[NormalRef][]byte, start MixedClosureCheckpoint) error {
 	from, err := belowStart(start, recovery.Authority)
 	if err != nil {

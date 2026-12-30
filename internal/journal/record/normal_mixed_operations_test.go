@@ -65,6 +65,9 @@ func TestTheOperationsOfAStartAreOutsideItsFrame(t *testing.T) {
 	if _, err := OperationsOf(make([]MixedIdentity, MaxMixedOperations+1)); err == nil || !strings.Contains(err.Error(), "too many") {
 		t.Errorf("a table over the limit: %v", err)
 	}
+	if _, err := OperationsOf(slices.Repeat(manyOperations(1), 2)); err == nil {
+		t.Error("one operation twice has a name")
+	}
 }
 
 func TestAnotherTableOfOperationsIsRefused(t *testing.T) {

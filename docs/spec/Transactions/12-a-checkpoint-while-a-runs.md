@@ -321,8 +321,13 @@ The rest is a plan.
     - *Who needs it.* A recovery that begins there, which hands the list on into the next start,
       and the capture of the next checkpoint in the same authority, which refuses a grant with one
       of those operations. Both refuse a start without its table; the recovery waits.
+      A handoff keeps only the frame of its checkpoint, so it refuses a start as `UNSUPPORTED`.
     - *What a producer has to keep* (6d): the frame, this table and the images, all three durable
-      before the digest is. Each new start writes the whole table again.
+      before the digest is. Each new start writes the whole table again. Once the journals are
+      trimmed nothing can make a lost table again, and a recovery waits for good.
+    - *At its limit* all steps grow with the number of operations and none with its square. With
+      2^20 of them and a short history one checkpoint took about 1 s and up to 180 MB of RAM more
+      than the start, and a recovery 0.1 s and 50 MB. Each start in RAM has about 48 MB for the list.
     - *The format changed in place.* Versions 2 and 3 of `MixedChain` have the field since
       2026-12-30, and a frame of either from an earlier build is refused. No daemon ever wrote
       one. Version 1 is as it was.

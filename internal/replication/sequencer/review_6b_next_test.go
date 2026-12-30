@@ -541,6 +541,10 @@ func TestReview6bNextAMistakeInAStart(t *testing.T) {
 			for _, change := range review6bChanges(leaf.value, map[uint16][]record.NormalRef{}, nil) {
 				bad := copied()
 				review6bLeaves(reflect.ValueOf(&bad.Mixed))[n].value.Set(change)
+				// A mistake in the table is one in its name too: else the frame alone refuses it.
+				if name, err := record.OperationsOf(bad.Mixed.Identities); err == nil && strings.HasPrefix(leaf.path, ".Identities") {
+					bad.Mixed.Start.Operations = name
+				}
 				digest, err := record.MixedClosureCheckpointDigest(bad)
 				who := "no checkpoint"
 				if err == nil {

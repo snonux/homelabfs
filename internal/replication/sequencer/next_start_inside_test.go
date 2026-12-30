@@ -441,6 +441,7 @@ func TestRefusedNextStartsInsideTheSameAuthority(t *testing.T) {
 			"at another place":      func(c *record.MixedClosureCheckpoint) { c.Mixed.Place.Slot.Serial++ },
 			"with something open":   func(c *record.MixedClosureCheckpoint) { c.Mixed.Open = []record.MixedOpen{{}} },
 			"of an unknown session": func(c *record.MixedClosureCheckpoint) { c.Mixed.Sessions = nil },
+			"without its table":     func(c *record.MixedClosureCheckpoint) { c.Mixed.Identities = nil },
 		} {
 			c := start.Checkpoint
 			edit(&c)
