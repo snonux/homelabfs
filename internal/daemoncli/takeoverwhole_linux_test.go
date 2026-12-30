@@ -7,11 +7,13 @@ package daemoncli
 // (exclusiontest). It shows nothing about a real host.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -202,6 +204,33 @@ func (l *wholeLab) isOver() (c *admin.TakeoverController) {
 	return nil
 }
 
+// returns starts the guest of node m again and the daemon in it, and waits until both others refused its join record. An A with published
+// claims never gives the locks of its disk back within one process, so the daemon runs on a copy of the disk, as after a crash.
+func (l *wholeLab) returns(m int) {
+	l.t.Helper()
+	l.mu.Lock()
+	l.rig.Boot(l.node(m), 40, true)
+	raw, err := exclusion.EncodeGuest(l.rig.Guest(l.node(m)).Target)
+	l.mu.Unlock()
+	if err = errors.Join(err, os.WriteFile(l.configs[m].AllOriginTakeoverGuestLaunch, raw, 0o600)); err != nil {
+		l.t.Fatal(err)
+	}
+	was, now := filepath.Dir(l.configs[m].ControlDir), l.t.TempDir()
+	config, err := json.Marshal(l.configs[m])
+	if err = errors.Join(err, exec.CommandContext(l.t.Context(), "cp", "-a", was+"/.", now).Run()); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := json.Unmarshal(bytes.ReplaceAll(config, []byte(was+"/"), []byte(now+"/")), &l.configs[m]); err != nil {
+		l.t.Fatal(err)
+	}
+	l.set(m, func(*Config) {})
+	l.startOne(m, l.opts())
+	l.p.await("the refusal of its join record", func() bool {
+		held, ok := l.serves[m].node.Held()
+		return ok && strings.Contains(held.Err.Error(), "JOINS_CLOSED")
+	})
+}
+
 func (l *wholeLab) nobodyServes() {
 	l.t.Helper()
 	for _, m := range []int{1, 2} {
@@ -218,7 +247,8 @@ func (l *wholeLab) nobodyServes() {
 }
 
 // A is lost. The one command at C, and the one approval that its status asks for, bring the volume back: C takes writes again and
-// has each one that a client was told of. The broker stopped the guest of A, once, and no other.
+// has each one that a client was told of. The broker stopped the guest of A, once, and no other. The guest of A and its daemon are started
+// again behind the commit point: it gets no right under the old authority, and nobody waits for it.
 func TestOneCommandRunsAWholeTakeover(t *testing.T) {
 	l := newWholeLab(t)
 	l.stopOne(0)
@@ -229,7 +259,17 @@ func TestOneCommandRunsAWholeTakeover(t *testing.T) {
 		t.Fatalf("the guest of A was stopped %d times without an approval", n)
 	}
 	l.approves(want, attempt)
+	l.comesTo(2, "the survey", func(c *admin.TakeoverController) bool { return strings.HasPrefix(c.Step, "S") })
+	l.isAway(true)
+	l.comesTo(2, "the question of I5", func(c *admin.TakeoverController) bool {
+		return c.Step == "I5" && c.State == "WAITING(close:"+l.configs[0].NodeID+")"
+	})
+	l.returns(0)
+	l.isAway(false)
 	c := l.isOver()
+	if held, ok := l.serves[0].node.Held(); !ok || l.serves[0].node.Replication().Installed() {
+		t.Fatalf("the daemon of A has a right: %+v", held)
+	}
 	l.p.ends()
 	if c.State != "FINISHED" || c.Attempt != attempt || c.Approval != nil || c.Runs || len(c.Stopped) != 0 {
 		t.Fatalf("%+v", c)

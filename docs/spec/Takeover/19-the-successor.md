@@ -146,7 +146,7 @@
 | `NEEDS_OPERATOR(successor-not-served)` | the process ended behind `I4`: the command says which of the two it is |
 | `NEEDS_OPERATOR(activation-other:<node>)`, `(activation-file:<node>)`, `(successor-other:<node>)` | the node keeps [another activation](#the-kept-activation), or reads another one in etcd before it serves; it cannot read what it keeps; or it serves another successor already |
 | `NEEDS_OPERATOR(serve-differs:<node>)`, `(serve-invalid:<node>)` | it serves something else than it was asked for; what it said is refused |
-| `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. `discovery` also if a launch of A came up behind `C4` that nobody closed |
+| `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. A launch of A that comes up behind `C1` gets [no right](11-broker-process.md#the-join-record-at-the-nodes) and is no wait |
 | `WAITING(serve-not-built)` | nothing serves there. `CANNOT_SERVE` comes before it |
 
 **Open:** which authority a node starts with; a launch of the activation that is over, a second takeover (T14); `authority-register` over a successor (T14); [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) that are about the server.
@@ -204,9 +204,9 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 - **Who can write in the directory is trusted** for what the broker does not sign ([duties](../../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers)), and for the approval.
 - **Memory:** the daemon sets Go a soft limit of five eighths of the memory of its system, 1.25 GiB of 2, unless `GOMEMLIMIT` is set.
 
-**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of. The join records and floors are the real ones; only the clock of `C3` is quicker. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
+**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of; also with the guest and the daemon of A started again at `I5`, which stay without a right. The join records and floors are the real ones; only the clock of `C3` is quicker. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
 
-**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; [a daemon of A that starts again behind `I4`](11-broker-process.md#the-join-record-at-the-nodes); T14, so a volume has one takeover and no checkpoint behind it.
+**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; T14, so a volume has one takeover and no checkpoint behind it.
 
 ## Without the disk of A
 

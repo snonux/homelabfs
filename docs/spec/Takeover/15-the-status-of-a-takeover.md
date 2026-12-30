@@ -28,7 +28,7 @@
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
 | `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd; `own-journal-unreadable`: an own journal is damaged, and an attempt was begun whose promise it [may have](13-building-the-messages.md#the-steps-of-t6). Keep the directory, put that one file back from a copy that has it, and restart; without one the node waits for a successor |
-| `JOIN_RECORD` | One other node of the authority that runs, with this build and the settings of the fence broker: this launch has no right before that node has its [join record](11-broker-process.md#the-join-record-at-the-nodes). Then it passes. If the error names a file or another record of this launch, a person looks and keeps it |
+| `JOIN_RECORD` | One other node of the authority that runs, with this build and the settings of the fence broker: this launch has no right before that node has its [join record](11-broker-process.md#the-join-record-at-the-nodes). Then it passes. If the error names a file or another record of this launch, a person looks and keeps it. With `JOINS_CLOSED` in it nothing helps this authority: a takeover ends it, and the node comes back under the successor |
 | `EMERGENCY` | The end of the emergency, by its own procedure, then a restart |
 | `OTHER` | `error` and the log say what failed |
 

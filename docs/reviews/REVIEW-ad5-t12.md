@@ -91,7 +91,7 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 | G4 | "The guard still stands" from an earlier ask counts for a later one | low | the same |
 | G5 | Three small ones | low | with the above |
 
-**Two tests were red:** one for G2 and one for G4.
+**All five are cured,** each at its own place below. **Two tests were red:** one for G2 and one for G4.
 
 ## G1: nobody asks whether a node can serve
 

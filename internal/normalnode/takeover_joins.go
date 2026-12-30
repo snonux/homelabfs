@@ -33,7 +33,7 @@ type FenceOptions struct {
 var ErrNoJoin = errors.New("normalnode: the join record of this launch is not known to be at another node of the authority")
 
 // ErrJoinsClosed refuses the join record of a new launch of the lost node: this node has promised, for good, that the authority ends.
-var ErrJoinsClosed = errors.New("normalnode: JOINS_CLOSED: a takeover ends this authority, and no new launch of the node that it replaces gets a right under it; the node comes back under the successor")
+var ErrJoinsClosed = errors.New("JOINS_CLOSED: a takeover ends this authority, and the lost node can only come back under the successor")
 
 // ErrFenceHangs: an ask about a join record or a floor is at a disk that does not return.
 var ErrFenceHangs = errors.New("normalnode: an ask about a join record or a floor does not return")
