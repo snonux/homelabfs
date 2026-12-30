@@ -341,8 +341,8 @@ printed and that nothing tells the daemon.
 
 *Code:* `covers` in `fencebroker/codec` compares the two incarnations;
 `fencebroker/launchguard` draws one, `cluster.Start` the other. So a real stop
-closes no daemon launch, unless a person typed the daemon's incarnation. The format of the record and its way into the guest are
-open; a reviewed change defines them before `C3` asks a broker.
+closes no daemon launch, unless a person typed the daemon's incarnation. [`C3`](11-broker-process.md#c3-at-the-node) goes by this rule,
+but nothing writes the record: its format and its way into the guest are open, and due before a daemon asks a broker.
 
 <a id="t2-bytes-first"></a>
 **Bytes first, and one nonce is one operation (`C1`, `I8`, `C3`).**
@@ -357,10 +357,10 @@ open; a reviewed change defines them before `C3` asks a broker.
   the log's locator for a fence attestation is that whole nonce.
 - One nonce is one operation. Asked again, it only tells the state of that
   operation, and `UNKNOWN` stays `UNKNOWN`.
-- After the broker itself answered `UNKNOWN`, and never after a lost reply or a
-  timeout, the same attempt may write **another INTENT** for the same instance of
-  `C3`, with a new nonce, a new authorization and new stored bytes, and then send
-  it. This is a new stop with its own limits. For broker requests the nonce is thus
+- `C3` asks first whether a stop is needed, so its first INTENT may name no bytes. Each
+  request then gets **another INTENT** before it is sent. A second one comes only after the broker
+  itself answered `UNKNOWN`, never after a lost reply or a timeout, with a new nonce, a new
+  authorization and new stored bytes. This is a new stop with its own limits. For broker requests the nonce is thus
   part of the idempotency key.
 - An attestation counts only for a request whose bytes this attempt stored.
 
@@ -373,11 +373,9 @@ said that a retry is never a new request, while
 [part 9](09-v1-authority-and-fence.md#broker-state-machine-sn19) lets a fresh
 request follow `UNKNOWN`. No text said when the bytes of a promise are fixed.
 
-*Code:* `locatorShape` in `transition/codec.go` refuses a nonce that has not 16
-bytes, so `C3` cannot complete with a real attestation. `C1` and `C2` do it by this rule
-since [T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4). `I8` and `C3` do not: the slice that sends
-a request adds it, and a place for those bytes, reviewed, before the first one is sent outside a
-test. No such log exists outside tests, so the record version stays 1.0.
+*Code:* `C1` and `C2` do it by this rule since [T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4),
+`C3` since [T10](11-broker-process.md#c3-at-the-node), and the log takes a nonce of 32 bytes only. `I8` does not:
+the slice that sends it adds it. No log with a nonce of 16 bytes exists outside tests, so the record version stays 1.0.
 
 ### RC01 decision summary
 

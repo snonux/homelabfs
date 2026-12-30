@@ -59,7 +59,7 @@ const codeC3 uint16 = 35
 
 func (c closer) Participants(ctx context.Context, r transition.Request) ([]record.UUID, error) {
 	if r.Step.Code == codeC3 {
-		return c.a.c.cfg.Close.Exclusion.Step.Participants(ctx, r)
+		return c.a.excludedNodes(ctx)
 	}
 	return c.discoverer.Participants(ctx, r)
 }
@@ -77,7 +77,7 @@ func (c closer) Perform(ctx context.Context, r transition.Request) (transition.O
 func (c closer) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
 	switch r.Step.Code {
 	case codeC3:
-		return c.a.c.cfg.Close.Exclusion.Step.Verify(ctx, r, ev)
+		return c.a.c.cfg.Close.Exclusion.Step.Verify(ctx, c.a.id, *r.Instance, ev)
 	case codeC4:
 		return c.a.closeStands(ctx)
 	}
@@ -99,8 +99,8 @@ func sendsPromise(code uint16) bool {
 func (c closer) StoredBytes(ctx context.Context, r transition.Request) ([]record.Hash, error) {
 	a := c.a
 	if !sendsPromise(r.Step.Code) {
-		if s, ok := c.a.c.cfg.Close.Exclusion.step().(transition.ByteSender); ok && r.Step.Code == codeC3 {
-			return s.StoredBytes(ctx, r)
+		if r.Step.Code == codeC3 {
+			return a.c.cfg.Close.Exclusion.Step.StoredBytes(ctx, a.id, *r.Instance)
 		}
 		return nil, nil
 	}

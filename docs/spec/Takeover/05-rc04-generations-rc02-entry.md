@@ -428,15 +428,15 @@ store over the same root never replaces a record: it is refused. A left `.tmp` i
 no record, and the next record of its number replaces it. Any other name, a hole or
 a bad record fails closed and preserves the files. A log holds at most 4096
 records; reaching the cap is `NEEDS_OPERATOR(step-log-full)`. Retries reuse
-the existing intent and add no record. Only `C3` may write a further INTENT, after
-the broker's `UNKNOWN` ([rule](08-rc01-close-and-notes.md#t2-bytes-first)). Holds are deduplicated per step: a
+the existing intent and add no record. Only `C3` may write a further INTENT, for
+each request to the broker ([rule](08-rc01-close-and-notes.md#t2-bytes-first)). Holds are deduplicated per step: a
 HOLD is written only if no HOLD with the same (`Hold`, `Reason`) was written
 for this step (and instance) in this attempt, whatever happened in between.
 RESUME is written at most once per step, immediately before its COMPLETE, and
 only if the step wrote a HOLD. A reason that alternates or a participant that
 flaps (`report:<L1>`, `report:<L2>`, `report:<L1>`, …) therefore adds nothing
 after the first occurrence of each pair. A step writes at most its INTENT
-(`C3`: one per broker request), one HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
+(`C3`: and one more per broker request), one HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
 reasons a step can produce are bounded by its inputs (the closure's
 participants, domains and launches), and the 4096-record cap stays as the
 backstop. The log does not say which hold is current: after a restart the
@@ -504,13 +504,13 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
 | 1 normal frame | the ref's SHA-256 | the canonical `NormalRef` bytes |
 | 2 authority object | `NormalAuthorityHash` | empty |
 | 3 exclusion attestation (`HFSNEXA`) | SHA-256 of the exact bytes | empty |
-| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 32-byte broker request nonce ([rule](08-rc01-close-and-notes.md#t2-bytes-first); 16 bytes before 2026-12-24 and still in the code) |
+| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 32-byte broker request nonce ([rule](08-rc01-close-and-notes.md#t2-bytes-first); 16 bytes before 2026-12-24) |
 | 5 etcd value | SHA-256 of the exact value bytes | key bytes, then revision u64 |
 | 6 participant acknowledgement | SHA-256 of the exact control body | the acknowledging `Launch` |
 | 7 stored bytes, in an INTENT only | SHA-256 of the bytes that the step sends ([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)) | empty |
 
 Class 7 is no evidence. An INTENT has nothing else in this list, and none has it but
-those of `C1` and `C2` (T19, 2026-12-29) and, when it is built, of `C3` and `I8`.
+those of `C1` and `C2` (T19), of `C3` (T10), whose first may name none, and, when it is built, of `I8`.
 
 The ATTEMPT record of a takeover names the pair that the attempt began with, each launch as class 6 with the digest of its own
 32 bytes, as it has acknowledged nothing yet (2026-12-29). It is only for `C4`, which needs every old launch.

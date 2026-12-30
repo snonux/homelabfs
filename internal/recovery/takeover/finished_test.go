@@ -24,7 +24,7 @@ func (anyStep) Perform(_ context.Context, r transition.Request) (transition.Outc
 	}
 	out := transition.Outcome{Members: r.Header.Members}
 	for i, g := range groups {
-		size, ok := map[uint8]int{transition.ClassAuthority: 0, transition.ClassExclusion: 0, transition.ClassFence: 16, transition.ClassEtcd: 9, transition.ClassAcknowledge: 32}[g[0]]
+		size, ok := map[uint8]int{transition.ClassAuthority: 0, transition.ClassExclusion: 0, transition.ClassFence: 32, transition.ClassEtcd: 9, transition.ClassAcknowledge: 32}[g[0]]
 		if !ok {
 			size = 1
 		}

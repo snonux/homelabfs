@@ -45,7 +45,10 @@ type askAttempt struct {
 	closed   []fence.Completion // one for each domain, by their ordinals
 	stops    []record.UUID      // the nodes with a request for D3
 	told     []record.Launch    // each once
-	end      *AskEnd
+	// What went to the fence broker, and every nonce of it. The nonces stay when the rest is forgotten.
+	exchanges []Exchange
+	nonces    []record.Hash
+	end       *AskEnd
 }
 
 func newAskAttempt() *askAttempt {
@@ -83,6 +86,10 @@ func (a *askAttempt) allows(r askRecord) error {
 		return a.allowsPromises(r.Promises)
 	case r.Kind == askClosed:
 		return a.allowsClosed(r.Closed)
+	case r.Kind == askSent:
+		return a.allowsSent(r.Exchange)
+	case r.Kind == askProof || r.Kind == askUnknown:
+		return a.allowsReply(r)
 	case r.Kind == askIntent && k != nil:
 		return bad("a second request under one key")
 	case r.Kind == askIntent:
@@ -210,6 +217,8 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 		a.closed = append(a.closed, r.Closed)
 	case askTold:
 		a.told = append(a.told, r.Told...)
+	case askSent, askProof, askUnknown:
+		a.applyBroker(r)
 	case askNotYet:
 		k.notYet = r.At
 	case askAnswer:
@@ -228,7 +237,7 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 }
 
 // forget drops the bytes of an attempt that asks nobody any more. The disk has them.
-func (a *askAttempt) forget() { a.asks, a.promises, a.closed = nil, nil, nil }
+func (a *askAttempt) forget() { a.asks, a.promises, a.closed, a.exchanges = nil, nil, nil, nil }
 
 // attempt gives an attempt of this launch that goes on. The caller holds s.mu.
 func (s *AskStore) attempt(id record.UUID) (*askAttempt, error) {

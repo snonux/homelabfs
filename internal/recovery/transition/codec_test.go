@@ -130,7 +130,7 @@ func TestCodecRejectsBadLocators(t *testing.T) {
 		{Class: ClassFrame},
 		{Class: ClassAuthority, Locator: []byte{1}},
 		{Class: ClassExclusion, Locator: []byte{1}},
-		{Class: ClassFence, Locator: make([]byte, 15)},
+		{Class: ClassFence, Locator: make([]byte, 16)}, // as before 2026-12-24
 		{Class: ClassEtcd, Locator: make([]byte, 8)},
 		{Class: ClassAcknowledge, Locator: make([]byte, 31)},
 	} {

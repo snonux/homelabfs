@@ -257,7 +257,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T17 | The first authority in etcd: an operator's command writes policy, grant and activation for exactly the installed file (F3); refuses if etcd has other ones. **Built:** `authority-register`. In a test an ordered formation then reaches `SERVING`. `authority-first --ordered` builds the file for one. Open: `all_origin_takeover` excludes one, and nothing raises a policy | T2 | before T9 | a lost answer, a repeat, two different files; then `Reserve` gives an epoch above the file's |
 | T9 | `takeover-start` up to `D5`, own etcd rights: [slices](../spec/Takeover/18-building-the-controller.md#the-slices-of-t9), 9a to 9e **built** | T3, T17; outside a test T13 | then | etcd restored from an old copy: refused before anything opens (F12); two commands at once; etcd killed around the transaction |
 | T19 | [`C1`, `C2`, `C4`](../spec/Takeover/18-building-the-controller.md#t19-the-close-c1-c2-and-c4) | T5, T9 | before T10 | there |
-| T10 | `C3`: ask for the stop, fetch and verify the proof, keep the close record; [duties 1 to 6](#what-the-node-owes-the-brokers-answers) | T19; `mb5` steps 3 to 5; T2 for F4 to F6 | after them | fake broker: a second attempt after the stop, unknown, late, wrong launch, old revision; FreeBSD VM for the exit |
+| T10 | `C3`: ask for the stop, fetch and verify the proof, keep the close record; [duties 1 to 6](#what-the-node-owes-the-brokers-answers) | T19; `mb5` steps 3 to 5; T2 for F4 to F6 | after them | [there](../spec/Takeover/11-broker-process.md#c3-at-the-node), with a fake host; open: FreeBSD VM for the exit |
 | T11 | `M1` to `M4` through receiver and segments | T4, T7, T8 | then | kill at each sync; another byte in one copy is found (N5) |
 | T18 | The successor authority on disk (F7): written beside the old one and synced at `I3`; a start uses it only if etcd's activation names it, else it keeps the old one, which the promise floor refuses, and waits | T2 | before T12, as a library | kill before and after each sync, and between `I3` and `I4`; etcd gone at the restart; the activation names a third one. **Built as a library** (`normalnode.SuccessorFiles`, 2026-12-27): [the rules](../spec/Takeover/06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). [What T9 and T12 owe it](#conditions-of-t9-and-t12-from-t18) |
 | T12 | `I1` to `I5`, `V1` in one piece: 6a lets exactly the attempt's successor through, the node says that it looked, B starts from the view (`6e`, second half); [duties 1 to 7](#what-the-node-owes-the-brokers-answers) | T10, T11, T18 | last | **three daemons: write, kill A, take over, read all, write.** R10 with the real participants |
@@ -284,14 +284,14 @@ None is built. Numbers are findings of the [review](../reviews/REVIEW-ad5-t18.md
 
 ### What the node owes the broker's answers
 
-For T10 and T12. The broker can show that a launch ended, but some of the safety lies with the node that asks, and **no code enforces it yet**.
+For T10 and T12. The broker can show that a launch ended, but some of the safety lies with the node that asks. 1 to 6 are [built](../spec/Takeover/11-broker-process.md#c3-at-the-node).
 What the answer means is in [Recorded stop](../spec/Fence-store.md#recorded-stop); the check is `codec.VerifyRecordedStop`, the question `codec.StopQuestion`.
 
 1. **A nonce is used once.** 32 bytes from the system's random source, new for every question, also after a restart, a timeout or a refusal. Never derived from the attempt, a counter or a clock.
 2. **The question comes first on disk.** Run, attempt, digest of its promise, launch, views, floor and nonce are synced before the question is sent. An answer without such an open record is dropped.
 3. **One answer to a question.** That it is answered is synced together with the answer, before anything relies on it. The same answer again proves nothing new.
 4. **The floor is kept** for each guest: the **one** last thing accepted about it, as a whole. Of an answer that is its guard and its history, of a first proof its guard and no history; `Floor` of either makes it, and parts of two are never put together. It is replaced only by something of a higher revision, or by an answer of the same revision with a longer history. Synced before anything relies on it, kept across attempts, and sent with the next question. Without it a broker whose store *and* copy were both put back goes unseen.
-5. **A lost floor is said.** A node that cannot read its floor, or has a new disk, waits and says why; it does not begin again at zero. Zero is right only for a guest of which no node ever accepted a proof. How it may take the floor from the others is open, and T10's to settle.
+5. **A lost floor is said.** A node that cannot read its floor, or has a new disk, waits and says why; it does not begin again at zero. Zero is right only for a guest of which no node ever accepted a proof. It takes the floor from both others.
 6. **What it asks is its own:** allowlist, guest launch and the views it means to close come from its own configuration, inventory and log, never from the answer or from whoever brought it. It takes over no attestation of an earlier attempt. For a daemon launch it needs the join record too. A refusal, silence or an old answer is a wait, not a proof.
 7. **Asked again at the end** (T12). Between `I4` and `V1` a new question with a new nonce, checked against the floor: the answer from `C3` only says how it was then. This is the re-check of `I5` for a guest that had a recovery launch; the strict proof does not verify any more ([point 1](#where-the-specs-do-not-fit-together)).
 
@@ -325,7 +325,7 @@ Ten points. None is resolved here. Until T2 is reviewed the strict reading holds
    version of this design waited 10 s, against it.
 9. **Whose incarnation the stop names** (F4). The verifier wants that of the close record's launch, which is the daemon's; the guard has its own, and `hfs-fence launch` only prints it.
    [Fence store](../spec/Fence-store.md) says that nothing tells the daemon. A rule must join a guest launch to all daemon lifetimes inside it.
-10. **The length of the nonce** (F5). The transition log takes FENCE evidence only with 16 bytes (`transition/codec.go`), the broker's nonce is a hash of 32 (`fencebroker/codec`).
+10. **The length of the nonce** (F5). The transition log took FENCE evidence only with 16 bytes, the broker's nonce has 32. Cured with T10.
 
 ## Open decisions
 

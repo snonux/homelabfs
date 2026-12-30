@@ -62,7 +62,7 @@ func (c *Controller) run(ctx context.Context, st Step, instance *record.UUID) er
 	return c.complete(ctx, st, s, req, ev)
 }
 
-// intent syncs the slot's INTENT once, between its two failpoints, before
+// intent syncs the slot's INTENT once, and at C3 once more for each new request, between its two failpoints, before
 // any side effect. It is ErrBytes if what the step sends is not what the INTENT names. ends reports that the action's IntentGuard ended the
 // attempt instead; then nothing was written.
 func (c *Controller) intent(ctx context.Context, act Action, st Step, s slot, req Request) (ends bool, err error) {
@@ -73,11 +73,12 @@ func (c *Controller) intent(ctx context.Context, act Action, st Step, s slot, re
 	if err != nil {
 		return false, fmt.Errorf("transition: bytes of %s: %w", st.ID, err)
 	}
-	if c.intents[s] && !slices.EqualFunc(sent, c.sent[s], func(a, b Evidence) bool { return a.Digest == b.Digest }) {
+	again := c.intents[s] && len(sent) == len(c.sent[s])
+	if c.intents[s] && (!namesAll(sent, c.sent[s]) || !again && st.Code != codeC3) {
 		return false, ErrBytes
 	}
-	if !c.intents[s] {
-		if g, ok := act.(IntentGuard); ok {
+	if !again {
+		if g, ok := act.(IntentGuard); ok && !c.intents[s] {
 			if ends, err := g.BeforeIntent(ctx, req); err != nil {
 				return false, fmt.Errorf("transition: before %s: %w", st.ID, err)
 			} else if ends {
@@ -90,6 +91,13 @@ func (c *Controller) intent(ctx context.Context, act Action, st Step, s slot, re
 		c.intents[s], c.sent[s] = true, sent
 	}
 	return false, c.failpoint(st, PointAfterIntent)
+}
+
+// namesAll: every digest of was is in sent. Both have each once.
+func namesAll(sent, was []Evidence) bool {
+	return !slices.ContainsFunc(was, func(w Evidence) bool {
+		return !slices.ContainsFunc(sent, func(e Evidence) bool { return e.Digest == w.Digest })
+	})
 }
 
 // storedBytes are what the INTENT says of the bytes that the step sends, none for most steps.
