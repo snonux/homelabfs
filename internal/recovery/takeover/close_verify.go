@@ -26,6 +26,9 @@ const surveyNotBuilt = "survey-not-built"
 // openAfterC3 is the wait of C4 for a node. That of C3 is "close:", and a broker that answers ends it.
 const openAfterC3 = "open-after-C3:"
 
+// NewCommand is a wait of C3 for a node that no answer of a broker ends either: this attempt asks nobody any more.
+const NewCommand = "new-command:"
+
 // Exclusion is C3 and what it proves (internal/recovery/exclusion). Without one no attempt comes past C2, since nothing
 // else shows that A is over.
 type Exclusion struct {

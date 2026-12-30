@@ -37,16 +37,19 @@ func laterA(t *testing.T) (*whole, Seat, *Attempt) {
 	return w, s, a
 }
 
-// The detail of the wait says that a person has to give a new command. Shows: "needs", which the status has for what a person
-// does, says beside it that nobody has to do anything, and that the attempt tries again by itself.
-func TestReviewCuresShowsNobodyIsToldToGiveTheNewCommand(t *testing.T) {
+// The detail of the wait says that a person has to give a new command. "needs", which the status has for what a person does, said
+// beside it that nobody has to do anything (K1). Now it names the command, for the waits of C3 that only that ends too, and
+// for no other one.
+func TestReviewCuresSomebodyIsToldToGiveTheNewCommand(t *testing.T) {
 	_, s, a := laterA(t)
 	if said := s.Detail(a); !strings.Contains(said, "new command") {
 		t.Fatal(said)
 	}
-	at := Stand{Attempt: a.ID(), Step: "C4", Hold: transition.Waiting, Reason: "open-after-C3:" + IDOf(NodeA).String()}
-	if at.Person || !strings.HasPrefix(at.Needs(), "nothing while it runs: it tries again by itself") {
-		t.Fatal("cured? ", at.Needs())
+	for reason, command := range map[string]bool{"open-after-C3:": true, "new-command:": true, "close:": false} {
+		at := Stand{Attempt: a.ID(), Step: "C4", Hold: transition.Waiting, Reason: reason + IDOf(NodeA).String()}
+		if needs := at.Needs(); strings.HasPrefix(needs, "nothing while it runs") == command || strings.Contains(needs, "takeover-start again") != command || strings.Contains(needs, "--supersede") != command {
+			t.Fatal(reason, needs)
+		}
 	}
 }
 

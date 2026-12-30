@@ -297,6 +297,7 @@ NO_EFFECT because time passed. The status names the reason and the node.
 | an own stream with a mark of loss, or a statement that cannot be read | a person who brings back the bytes or the disk; else the separate [accept-loss command](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
 | a cut that a mark on any admitted disk stops, also if every grant has its choice | a named person who clears that mark, on record. A repair alone does not |
 | a grant without a choice while a node is lost behind an accepted equivalent, other than [a lost A](19-the-successor.md#without-the-disk-of-a) | a named person: by bringing back that node's disk, else by the accept-loss command. Never time |
+| `open-after-C3:<node>`, and `new-command:<node>` of `C3`: this attempt asks no broker about that launch any more | a person: see to the launch, then `takeover-start` with `--supersede`. `needs` says so |
 | a later launch that was granted before the end was seen | a person, by `COLD`: no recorded stop comes any more |
 | a broker with an incident after the end, a missing guard, or records without the floor | nobody by a proof: `COLD` by `host-boot-succession` wants a continuous guard too. The owner gives the volume up ([who ends it](../Fence-store.md#recorded-stop)) |
 

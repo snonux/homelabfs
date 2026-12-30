@@ -110,6 +110,11 @@ func waitClose(node record.UUID, format string, args ...any) error {
 	return takeover.WaitFor("close:"+node.String(), fmt.Errorf(format, args...))
 }
 
+// waitCommand is waitClose where this attempt asks nobody any more, whatever a broker could say by now.
+func waitCommand(node record.UUID, format string, args ...any) error {
+	return takeover.WaitFor(takeover.NewCommand+node.String(), fmt.Errorf(format, args...))
+}
+
 // guests are the guest launches behind c.Open. A launch that no stop can ever close is a wait before anything is asked: no
 // guest is stopped for an attempt that cannot go on.
 func (e *Excluder) guests(ctx context.Context, c takeover.Case) ([]guest, error) {
@@ -175,7 +180,7 @@ func spare(guests []guest, runs []Run, pair [2]record.Launch) error {
 				continue
 			}
 			if guests[i].mayStop = false; g.Target == r.Guest {
-				return waitClose(l.Node, "exclusion: launch %v of node %v is open, and it ran in the guest in which the pair of the attempt lives: only a stop of that guest closes it, and then another attempt",
+				return waitCommand(l.Node, "exclusion: launch %v of node %v is open, and it ran in the guest in which the pair of the attempt lives: only a stop of that guest closes it, and then another attempt",
 					g.daemons[0].Incarnation, l.Node)
 			}
 		}

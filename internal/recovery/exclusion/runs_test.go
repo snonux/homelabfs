@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // run changes what is known of the first launch of a node.
@@ -83,7 +84,7 @@ func TestNoStopThatWouldNotHelp(t *testing.T) {
 		}, waitA, "or two that differ", nil},
 		"B has no join record": {func(b *bench) { b.run(nodeB, func(r *exclusion.Run) { r.Guest = codec.Target{} }) }, waitB, "no join record says in which guest", nil},
 		"C has no join record": {func(b *bench) { b.run(nodeC, func(r *exclusion.Run) { r.Guest = codec.Target{} }) }, waitC, "no join record says in which guest", nil},
-		"an earlier C in the guest of C": {func(b *bench) { b.runs = append(b.runs, exclusion.Run{Daemon: older, Guest: target(b, nodeC)}) }, waitC,
+		"an earlier C in the guest of C": {func(b *bench) { b.runs = append(b.runs, exclusion.Run{Daemon: older, Guest: target(b, nodeC)}) }, takeover.NewCommand + id(nodeC).String(),
 			"in which the pair of the attempt lives", []record.Launch{older}},
 		"an earlier guest of C without a recorded stop": {func(b *bench) {
 			g := target(b, nodeC)

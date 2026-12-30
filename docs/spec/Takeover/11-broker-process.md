@@ -98,7 +98,7 @@ T10 of `ad5`, built 2026-12-30 as a library that no daemon calls: `internal/reco
 
 **What it cannot see.** A floor directory that was put back whole to an earlier state, at every node of the next pair that had the floor: one node is enough if the other one of that pair never had it. A view that the broker's inventory has in A and no record names: it ends with the guest, but it gets no record of its close, and the next attempt's recorded stop is refused for it. A request that the broker refuses for good stays open: the attempt waits, and a person gives a new command.
 
-**A launch that is open behind `C3`,** as when the guest of A was started again between its proof and `C4`: `C3` is over for its node, and nobody asks about it any more. `C4` then waits with `WAITING(open-after-C3:<node>)` and names the launch, and a person gives a new command. It is a name of its own, as a broker that answers does not end this wait.
+**A launch that is open behind `C3`,** as when the guest of A was started again between its proof and `C4`: `C3` is over for its node, and nobody asks about it any more. `C4` then waits with `WAITING(open-after-C3:<node>)` and names the launch, and a person gives a new command. It is a name of its own, as a broker that answers does not end this wait. `C3` has one too, `WAITING(new-command:<node>)`: the broker was asked 1024 times about the launch, or the launch ran in the guest in which the pair lives. For both the status says in `needs` what a person does; for every other wait it says that the attempt tries again by itself.
 
 **A guest that ended by itself, as by a power cut, before anybody had its end recorded,** cannot be proven once a later launch runs. So an old B or C has to be stopped, or its end seen, by the broker before its guest starts again. Else each takeover waits for it.
 
@@ -106,7 +106,7 @@ Shown, with the broker's state machine and signatures over a host that only pret
 
 **Open before a daemon can use it.** The [join record](08-rc01-close-and-notes.md#t2-launch-join), its format and its way into the guest, and what reads it at all nodes (`Config.Runs`); the reader of the creators (`Config.Creators`); messages that read and write the floor of the other node (`Config.Floors`); the client of the broker (`mb5` step 7); who approves a stop, and how (`Config.Orders`); the barrier close of a view at a node that lives, which `C3` does not do: such a view waits.
 
-**Open after [the review of T10](../../reviews/REVIEW-ad5-t10.md),** by its numbers. 1, 5, 7 and 9 are cured.
+**Open after [the review of T10](../../reviews/REVIEW-ad5-t10.md),** by its numbers. 1, 5, 7 and 9 are cured, and `K1`, `K4` and `K5` of [the review of the cures](../../reviews/REVIEW-ad5-t10.md#the-cures).
 
 | # | What is missing | Due |
 | --- | --- | --- |
@@ -116,3 +116,5 @@ Shown, with the broker's state machine and signatures over a host that only pret
 | 6 | A person settles a lost floor from one node and names the other one as gone; an order for a new key of the broker | before a real use |
 | 8 | What stands in the join record of a launch without a serving generation, so that it can be stopped | with the join record |
 | 10 | An approval is bound to its attempt and nonce, or remembered | with the first `Orders` and `Authorizer` |
+| K2 | `C4` keeps each launch that `Domains` gave, like one that a node told of (`StoreTold`). One that is missing later is `discovery`, and does not let `C4` pass | with the join record |
+| K3 | `C3` asks for the recorded stop also behind an error of `Submit`. Until then a request that the broker refuses for good, as a person had the launch stopped meanwhile, needs a new command | before a real use |

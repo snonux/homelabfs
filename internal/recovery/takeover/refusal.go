@@ -285,6 +285,8 @@ const NeedsUnsure = "No log here says whom an attempt before asked to stop, as i
 func (s Stand) needs() string {
 	const again = "a later takeover-start has to name the attempt (--supersede)"
 	switch {
+	case !s.Over && (strings.HasPrefix(s.Reason, openAfterC3) || strings.HasPrefix(s.Reason, NewCommand)):
+		return "a person: this attempt waits for good, detail says for whom. See to that launch, then give takeover-start again and name this attempt (--supersede). " + RestartCost
 	case !s.Over:
 		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
 	case s.Dir != "":

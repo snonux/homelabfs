@@ -308,7 +308,7 @@ func (e *Excluder) again(nonce record.Hash) (codec.StopQuestion, bool) {
 // pause keeps the questions apart, as each one takes room in the log of the attempt. n were asked before.
 func (e *Excluder) pause(attempt record.UUID, g guest, n int) error {
 	if n >= maxQuestions {
-		return waitClose(g.node(), "exclusion: the broker was asked %d times about this launch: a person gives a new command when it can answer", n)
+		return waitCommand(g.node(), "exclusion: the broker was asked %d times about this launch: a person gives a new command when it can answer", n)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
