@@ -221,6 +221,9 @@ type roleState struct {
 	order    *orderParts // of the Replication
 	partners KeptPartners
 	begins   *runStart // of the authority that is installed or about to be, with runs on (Replication.installChanging)
+
+	// inherited is what the successor of a takeover begins with, nil without one (succession). Set before its install.
+	inherited atomic.Pointer[succession]
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

@@ -168,14 +168,18 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 	if err := nextview.CheckStated(a, s.cfg.NamelessEnd); err != nil {
 		return record.Hash{}, err
 	}
-	snapshot, limits, baseline, err := s.baseline(ctx, a)
+	after, begins := s.succeeds(c.hash), s.baseline
+	if after != nil {
+		begins = after.begins
+	}
+	snapshot, limits, baseline, err := begins(ctx, a)
 	if err != nil {
 		return record.Hash{}, err
 	}
 	if c.runs != nil {
 		c.runs.limits = limits
 	}
-	trust := s.cfg.Trust
+	trust := after.trust(s.cfg.Trust, snapshot)
 	if s.cfg.holds != nil {
 		c.trust = &retireTrust{inner: trust}
 		trust = c.trust
@@ -188,7 +192,8 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		return record.Hash{}, err
 	}
 	limit := s.cfg.Limits
-	if c.view, err = logicalview.New(ctx, logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Domains: s.cfg.runs.inventory(), Limits: limit, NamelessEnd: s.cfg.NamelessEnd}); err != nil {
+	config := logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Domains: s.cfg.runs.inventory(), Limits: limit, NamelessEnd: s.cfg.NamelessEnd}
+	if c.view, err = after.opens(ctx, config); err != nil {
 		return record.Hash{}, fmt.Errorf("normalnode: committed view: %w", err)
 	}
 	c.permissionView = s.cfg.PermissionView

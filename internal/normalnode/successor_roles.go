@@ -1,0 +1,140 @@
+package normalnode
+
+// What the roles of a node begin with under the successor of a takeover (V1, task ad5, T12; docs/spec/Takeover/19-the-successor.md,
+// "What serves behind the activation"). Only a successorServer makes one.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// succession is the view that the authority before left to the authority hash. Nobody changes it. Nil is an authority that came of
+// no takeover, and each method says what holds there.
+type succession struct {
+	hash   record.Hash
+	view   *nextview.View
+	limits logicalview.Limits
+	gone   []record.UUID // the nodes that S4 gave up, for good
+}
+
+// succeeds is what the authority hash begins with, or nil.
+func (s *roleState) succeeds(hash record.Hash) *succession {
+	if s == nil {
+		return nil
+	}
+	if k := s.inherited.Load(); k != nil && k.hash == hash {
+		return k
+	}
+	return nil
+}
+
+// without says that nobody waits for a word of node.
+func (k *succession) without(node record.UUID) bool { return k != nil && slices.Contains(k.gone, node) }
+
+// begins is roleState.baseline here: the files that the old authority left, in the epoch of a.
+func (k *succession) begins(ctx context.Context, a record.NormalAuthority) (files storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
+	limits = k.limits.WithDefaults().Storage
+	if files, err = k.view.Inherited().Baseline(ctx, logicalview.Config{Authority: a, Limits: k.limits}); err == nil {
+		hash, err = baselineHash(files, limits)
+	}
+	return files, limits, hash, err
+}
+
+// opens opens A's view with c, whose baseline is what baseline or begins gave.
+func (k *succession) opens(ctx context.Context, c logicalview.Config) (*logicalview.Store, error) {
+	if k == nil {
+		return logicalview.New(ctx, c)
+	}
+	c.Baseline = nil
+	digest := k.view.Digest()
+	return k.view.Succeed(ctx, c, digest[:])
+}
+
+// trust is inner, which also takes exactly what this node made of its own disk. The daemon's inner takes no recovered view.
+func (k *succession) trust(inner logicalview.Verifier, files storage.Snapshot) logicalview.Verifier {
+	if k == nil {
+		return inner
+	}
+	return inheritedTrust{inner, k, files}
+}
+
+type inheritedTrust struct {
+	logicalview.Verifier
+	k     *succession
+	files storage.Snapshot
+}
+
+// Check is logicalview.Verifier.
+func (t inheritedTrust) Check(ctx context.Context, c logicalview.Check) error {
+	var files []storage.Snapshot
+	switch c.Phase {
+	case logicalview.Baseline:
+		files = c.Baseline
+	case logicalview.Recovery:
+		if c.Recovery == nil || len(c.Recovery.Versions) != 1 {
+			return fmt.Errorf("normalnode: %w: no view that a takeover leaves", fsapi.Stale)
+		}
+		files = c.Recovery.Versions[0].Images
+	default:
+		return t.Verifier.Check(ctx, c)
+	}
+	if err := t.same(c, files); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (t inheritedTrust) same(c logicalview.Check, files []storage.Snapshot) error {
+	hash, err := record.NormalAuthorityHash(c.Authority)
+	if err != nil {
+		return err
+	}
+	if hash != t.k.hash || len(files) != 1 || len(c.Domains) != 0 {
+		return fmt.Errorf("normalnode: %w: another authority than the one that succeeds, or not its one volume", fsapi.Stale)
+	}
+	has, err := baseline.FilesHash(files[0])
+	if err != nil {
+		return err
+	}
+	want, err := baseline.FilesHash(t.files)
+	if err == nil && has != want {
+		err = fmt.Errorf("normalnode: %w: other files than the authority before left", fsapi.Stale)
+	}
+	if r := c.Recovery; err == nil && r != nil {
+		_, ledger := t.k.view.Parts()
+		digest := t.k.view.Digest()
+		in := logicalview.Inherited{Identities: r.Identities, Used: r.Used, Allocations: r.Allocations}
+		if in.LedgerHash() != ledger || string(c.Evidence.Proof) != string(digest[:]) {
+			err = fmt.Errorf("normalnode: %w: other IDs or objects than the authority before gave out", fsapi.Stale)
+		}
+	}
+	return err
+}
+
+// rootOf is the root of the one volume of a. It is made of the first authority, and each later one takes it over with the files.
+func (s *roleState) rootOf(a record.NormalAuthority, hash record.Hash) fsapi.ObjectID {
+	if k := s.succeeds(hash); k != nil {
+		return k.view.Inherited().Files.Image.Root
+	}
+	return fsapi.ObjectID{Home: a.Volumes[0].Volume, Allocation: authorityID(hash, "ROOT")}
+}
+
+// EarlierAnswer is what the call with this ID was told, or would have been told, under the authority before the one that a takeover
+// brought here. False: no slot of it ever had the ID, so nothing was done. It is not done again either way: A's ledger has the ID
+// for good, and a request with it is Stale. That the caller means the same request, only the bytes of Answer.Grant show.
+func (n *Node) EarlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
+	hash, ok := n.repl.installedHash()
+	k := n.repl.roles.succeeds(hash)
+	if !ok || k == nil {
+		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
+	}
+	return k.view.Answer(ctx, operation)
+}

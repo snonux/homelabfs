@@ -152,6 +152,7 @@ type takeoverStart struct {
 	emergencyChanged func(error) bool // the same
 	successors       *SuccessorFiles  // nil: noSuccessor says why
 	noSuccessor      error
+	serves           *successorServer // Node.SuccessorServer, guarded by mu; nil until somebody asks for one
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
@@ -224,6 +225,9 @@ func (n *Node) EndSteps() error {
 		return fmt.Errorf("normalnode: nothing is closed: %w", err)
 	}
 	if err := n.takeover.looks.end(since.Add(n.askTime)); err != nil {
+		return fmt.Errorf("normalnode: nothing is closed: %w", err)
+	}
+	if err := n.takeover.endServing(since.Add(n.askTime)); err != nil {
 		return fmt.Errorf("normalnode: nothing is closed: %w", err)
 	}
 	return nil
