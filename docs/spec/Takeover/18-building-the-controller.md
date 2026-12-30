@@ -155,7 +155,7 @@ What the [review of 9a and 9b](../../reviews/REVIEW-ad5-t3.md#what-the-rules-for
 
 **It found two faults of the status, both cured:** an end between the two records with which a command takes the volume over was `NO_ATTEMPT` without a stopped node, though both had stopped. And a C that was started again behind its answer was `NOT_INSTALLED`, *only a successor helps*, until etcd had answered the read of its floor.
 
-**A second takeover** is refused as `SECOND_TAKEOVER` in the plan and at each look of `D1`, until T14: the view of a successor begins with the empty volume, and an authority with a manifest version or an epoch above 1 stands on the files of another one. It needs more: a node that missed `I3` still has the authority before, so its facts differ and `D1` refuses. Somebody has to hand it the active one first, for which kind 49 has no field (T14, [part 17](17-moving-a-replica.md)).
+**A second takeover** begins with what the authority before began with, and not with the empty volume. Each node says `NO_BASE` in the plan and at each look of `D1` if it lacks that ([part 19](19-the-successor.md#the-base-of-a-second-takeover), T14). A node that missed `I3` still has the authority before, so its facts differ and `D1` refuses. Somebody has to hand it the active one and the base first, which are two files.
 
 ## T19, the close: C1, C2 and C4
 

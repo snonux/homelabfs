@@ -121,7 +121,7 @@ func everyLine() []against {
 	}
 }
 
-// second is a node set whose authority came from a takeover, and the command that names it.
+// second is a node set whose authority came from a takeover, one node of which has no base of it, and the command that names it.
 func second(w *world, _ *seat, c *Command) {
 	w.t.Helper()
 	next := w.authority
@@ -134,12 +134,13 @@ func second(w *world, _ *seat, c *Command) {
 		n.facts.Authority = next
 	}
 	c.Authority = hash
+	w.nodes[id(nodeC)].facts.Blocks = []Line{{Name: BlockNoBase}}
 }
 
 // Each refusal has its name, and nothing is written for it: not on the disk, not in etcd, not at a node.
 func TestARefusedCommandWritesNothing(t *testing.T) {
 	rows := append(everyLine(),
-		against{what: "a takeover made this authority", set: second, want: BlockSecond},
+		against{what: "a takeover made this authority, and a node lacks its base", set: second, want: BlockNoBase},
 		against{what: "another volume", set: func(_ *world, _ *seat, c *Command) { c.Volume = id(9) }, want: BlockVolume},
 		against{what: "another authority", set: func(_ *world, _ *seat, c *Command) { c.Authority[0]++ }, want: BlockAuthority},
 		against{what: "another lost node", set: func(_ *world, _ *seat, c *Command) { c.LostNode = id(nodeC) }, want: BlockLostNode},

@@ -425,10 +425,22 @@ func (n *Node) planCheckpoint(ctx context.Context, a record.NormalAuthority, has
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("the baseline of the checkpoint cannot be read: %w", err)
+	case m.Cut.Slot.Authority != hash && isEarlier(a, m.Sources):
+		return nil, nil // of the authority before a takeover: it stays, and nothing of a is in it
 	case m.Cut.Slot.Authority != hash:
 		return nil, errors.New("the checkpoint here is of another authority")
 	}
 	return &planCheckpoint{slot: m.Cut.Slot.Serial, nameless: nameless, sources: m.Sources}, nil
+}
+
+// isEarlier says whether all journals behind a checkpoint are of an authority before a takeover.
+func isEarlier(a record.NormalAuthority, sources []record.SourceCut) bool {
+	return len(sources) > 0 && !slices.ContainsFunc(sources, func(s record.SourceCut) bool { return !beforeEpoch(a, s.Stream) })
+}
+
+// beforeEpoch says whether s is a journal of a volume of a, in an epoch before that of a.
+func beforeEpoch(a record.NormalAuthority, s record.OriginStream) bool {
+	return slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Volume == s.Volume && s.Epoch < v.Epoch })
 }
 
 // all reports whether every frame of every stream that should be here was read.

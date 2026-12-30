@@ -208,8 +208,8 @@ func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *cat
 	}
 	for _, cut := range cuts {
 		covered[cut.Stream] = cut.Through
-		if cut.Stream.Origin == c.self.Node || !slices.Contains(a.Admitted, cut.Stream.Origin) {
-			continue
+		if cut.Stream.Origin == c.self.Node || !slices.Contains(a.Admitted, cut.Stream.Origin) || beforeEpoch(a, cut.Stream) {
+			continue // the receiver has no copy from before a takeover, so it would find a loss in each
 		}
 		if err := rcv.NoteLost(ctx, cut.Stream, cut.Through); err != nil {
 			c.o.Report("note of a lost copy", record.UUID{}, fmt.Errorf("normalnode: origin %s, journal %s: %w", cut.Stream.Origin, cut.Stream.Journal, err))

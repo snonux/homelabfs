@@ -6,6 +6,7 @@ package normalnode
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -47,6 +48,9 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 	if self == a.Sequencer.Node || self == a.OwnerPartner.Node {
 		return false, ErrSuccessorLaunch
 	}
+	if err := t.successors.keepsFollowed(ctx, etcd, c); err != nil {
+		return false, err
+	}
 	// The floor of this node takes the epoch of the takeover, so from here on it closes the old authority too.
 	for _, v := range a.Volumes {
 		switch st, err := n.promises.TryStartup(ctx, promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume}, nil, n.grants); {
@@ -58,9 +62,20 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 			return false, fmt.Errorf("%w: volume %v: state %d", ErrPromiseStartup, v.Volume, st)
 		}
 	}
+	base, err := t.successors.base(c.Hash)
+	if err != nil {
+		return false, err
+	}
+	roles := n.repl.roles
+	if base != nil && roles != nil { // else it keeps copies too, but can be of no pair (ErrNoBase)
+		roles.inherited.Store(&succession{hash: c.Hash, view: base, limits: settingsOf(roles.cfg).limits})
+	}
 	n.repl.copies.Store(&c.Hash)
 	if err := n.repl.installOwn(ctx, a); err != nil {
 		n.repl.copies.Store(nil)
+		if roles != nil {
+			roles.inherited.Store(nil)
+		}
 		return false, err
 	}
 	return true, nil
@@ -70,4 +85,28 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 func (r *Replication) onlyCopies(hash record.Hash) bool {
 	h := r.copies.Load()
 	return h != nil && *h == hash
+}
+
+// keepsFollowed keeps the activation of c, as B and C do before they serve it: an etcd that was set back must not lead this node to the
+// old authority again, and a takeover of c wants to find it here.
+func (s *SuccessorFiles) keepsFollowed(ctx context.Context, etcd ActivationReader, c AuthorityChoice) error {
+	got, err := etcd.GetActivation(ctx, c.Authority.Volumes[0].Volume)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrActivationUnread, err)
+	}
+	now := got.Activation
+	x := record.SeenActivation{Attempt: now.Attempt, Revision: uint64(got.Revision), Sequencer: record.Launch(now.Sequencer), Partner: record.Launch(now.Partner), Lineage: make([]record.Hash, 1)}
+	if len(now.Lineage) == 0 {
+		return fmt.Errorf("%w: authority %s has no predecessor there", ErrActivationUnread, now.Authority)
+	}
+	for text, into := range map[string]*record.Hash{now.Authority: &x.Authority, now.Manifest: &x.Manifest, now.Lineage[0]: &x.Lineage[0]} {
+		if n, err := hex.Decode(into[:], []byte(text)); err != nil || n != len(into) {
+			return fmt.Errorf("%w: no hash: %q", ErrActivationUnread, text)
+		}
+	}
+	if x.Authority != c.Hash {
+		return fmt.Errorf("%w: it has authority %s now", ErrActivationUnread, now.Authority)
+	}
+	_, err = s.KeepActivation(x)
+	return err
 }

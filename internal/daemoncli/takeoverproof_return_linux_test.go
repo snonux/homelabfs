@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // A was lost, and B and C serve without it. A starts again with its disk: it keeps copies of all that both write, and takes no call.
@@ -63,6 +64,9 @@ func (x *activated) comesBack(name string) {
 	for _, m := range []int{1, 2} {
 		p.await("the copy of daemon "+itoa(m)+" at A", func() bool { return p.behind(m, 0) == 0 })
 	}
+	if _, err := os.Stat(filepath.Join(p.configs[0].ControlDir, "normal-journal", receiver.LostRoot)); !errors.Is(err, fs.ErrNotExist) {
+		x.t.Errorf("A says that its disk lost frames: %v", err)
+	}
 }
 
 // startsOnCopy starts daemon m on a copy of its disk: in this process its view, which published, keeps the first one for good.
@@ -82,7 +86,7 @@ func (p *proof) startsOnCopy(m int) {
 	p.starts(m)
 }
 
-// bringsSuccessor puts the file of the successor beside the authority file of daemon m, as a person can.
+// bringsSuccessor puts the file of the successor and its base beside the authority file of daemon m, as a person can.
 func (x *activated) bringsSuccessor(m int) {
 	x.t.Helper()
 	name := ".successor-" + hex.EncodeToString(x.asks[2].Hash[:])
@@ -91,6 +95,18 @@ func (x *activated) bringsSuccessor(m int) {
 		err = os.WriteFile(x.p.configs[m].AllOriginAuthority+name, raw, 0o600)
 	}
 	if err != nil {
+		x.t.Fatal(err)
+	}
+	var bases [2]bytes.Buffer
+	for i := range bases {
+		if err := x.p.serves[i+1].node.WriteBase(x.t.Context(), &bases[i]); err != nil {
+			x.t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(bases[0].Bytes(), bases[1].Bytes()) {
+		x.t.Error("B and C have another base")
+	}
+	if err := os.WriteFile(x.p.configs[m].AllOriginAuthority+".base-"+hex.EncodeToString(x.asks[2].Hash[:]), bases[0].Bytes(), 0o600); err != nil {
 		x.t.Fatal(err)
 	}
 }

@@ -39,7 +39,7 @@ func (x *surveying) manifest(sets [3]survey.Set, next record.NormalAuthority, sa
 		x.t.Fatal(err)
 	}
 	m := record.TransitionManifest{Transition: x.attempt.Attempt, Trigger: record.ManifestSequencer, Promise: x.promise, Successor: hash, Sequencer: next.Sequencer, Partner: next.OwnerPartner,
-		Predecessors: []record.Hash{x.hash}, Fences: []record.Hash{{0xc3}}, Reservation: sha256.Sum256(raw), ReservationRevision: uint64(reserved.Revision), Frontend: transition.FrontendFor(x.attempt.Attempt)}
+		Predecessors: []record.Hash{x.hash}, Fences: []record.Hash{fenceOf(x.attempt.Attempt)}, Reservation: sha256.Sum256(raw), ReservationRevision: uint64(reserved.Revision), Frontend: transition.FrontendFor(x.attempt.Attempt)}
 	for _, n := range []int{1, 2} {
 		m.Reports, m.Recoveries = append(m.Reports, sets[n].Refs[len(sets[n].Refs)-1]), append(m.Recoveries, *says[n].At)
 	}
@@ -108,19 +108,26 @@ func (x *surveying) keeps(q record.ReportInstall, manifest record.Hash, revision
 	if err != nil {
 		x.t.Fatal(err)
 	}
+	onDisk := a.Activation
+	if first := x.p.filed(); first != x.hash {
+		onDisk.Lineage = []record.Hash{x.hash, first}
+	}
 	for _, n := range []int{2, 1} {
 		says, err := x.courier().Active(x.t.Context(), record.ReportActivated, x.pair[n], a)
 		if err != nil || says.Kept != want {
 			x.t.Fatalf("daemon %d keeps %+v, %v", n, says, err)
 		}
-		if _, err := x.courier().Active(x.t.Context(), record.ReportServe, x.pair[n], a); takeover.EndName(err) != "NEEDS_OPERATOR(serve-not-built:"+x.pair[n].Node.String()+")" {
+		serves := x.p.turned > 0 && n == 1 // since the takeover before, and it would take the ask
+		if serves {
+			x.t.Logf("daemon %d is not asked to serve", n)
+		} else if _, err := x.courier().Active(x.t.Context(), record.ReportServe, x.pair[n], a); takeover.EndName(err) != "NEEDS_OPERATOR(serve-not-built:"+x.pair[n].Node.String()+")" {
 			x.t.Fatalf("daemon %d: %v", n, err)
 		}
 		files, err := normalnode.NewSuccessorFiles(x.s.configs[n].AllOriginAuthority, x.pair[n].Node)
 		if err != nil {
 			x.t.Fatal(err)
 		}
-		if kept, ok, err := files.KeptActivation(); err != nil || !ok || !reflect.DeepEqual(kept, a.Activation) {
+		if kept, ok, err := files.KeptActivation(); err != nil || !ok || !reflect.DeepEqual(kept, onDisk) {
 			x.t.Fatalf("daemon %d has %+v on its disk, %v %v", n, kept, ok, err)
 		}
 	}
@@ -154,13 +161,13 @@ func (x *surveying) chosen(active bool, next record.Hash) {
 		}
 		c, err := files.Choose(x.t.Context(), x.p.ctl)
 		if registered := !active && x.p.granted != 0; registered {
-			if err != nil || c.Successor || c.Hash != x.hash {
+			if err != nil || c.Successor != (x.p.turned > 0) || c.Hash != x.hash {
 				x.t.Errorf("a start of daemon %d would not take what etcd has: %x, %v", m, c.Hash[:4], err)
 			}
 		} else if want := active && m > 0; (err == nil) != want || want && (!c.Successor || c.Hash != next) || active && m == 0 && !errors.Is(err, normalnode.ErrSuccessorAbsent) {
 			x.t.Errorf("a start of daemon %d would take %x: %v", m, c.Hash[:4], err)
 		}
-		if old, ok, err := normalnode.LoadAuthorityFile(name); err != nil || !ok || hashOfAuthority(x.t, old) != x.hash {
+		if old, ok, err := normalnode.LoadAuthorityFile(name); err != nil || !ok || hashOfAuthority(x.t, old) != x.p.filed() {
 			x.t.Errorf("daemon %d has another authority installed: %v", m, err)
 		}
 	}

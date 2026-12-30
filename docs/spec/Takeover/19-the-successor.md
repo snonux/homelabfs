@@ -79,7 +79,7 @@
 
 `other-launch`, `refused-by` and `report-too-large` are as in [the survey](#the-survey).
 
-**A second takeover** has another base than the empty volume, so it is refused before anything is closed ([`SECOND_TAKEOVER`](15-the-status-of-a-takeover.md#the-plan-of-a-takeover)), until T14.
+**A second takeover** has another base than the empty volume: [what the authority before began with](#the-base-of-a-second-takeover). A node without it is a reason against the takeover before anything is closed ([`NO_BASE`](15-the-status-of-a-takeover.md#the-plan-of-a-takeover)), and behind `S5` the end `no-base`.
 
 **Open:** the union of two ledgers is not built, so `ledgers-differ` is an end. It cannot come of two honest nodes with one base. Each ask reads the whole disk and has all frames in memory, as the [reports](13-building-the-messages.md#what-a-report-takes) do.
 
@@ -189,13 +189,27 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 
 `FollowSuccessor` (T14, first half; no daemon calls it yet). The node of the lost A starts again with its disk. It is in the set of the successor and has no role there. It keeps copies again, so the volume has three once more.
 
-- **What it needs:** etcd, which names the successor, and that file beside its authority file. A person copies it from B or C; the choice at the start wants exactly the hash that etcd names. *Open:* it asks B or C itself.
+- **What it needs:** etcd, which names the successor, and that file beside its authority file. A person copies it from B or C; the choice at the start wants exactly the hash that etcd names. With it comes [the base](#the-base-of-a-second-takeover), without which it keeps copies too but cannot take part in a takeover. *Open:* it asks B or C itself.
+- **It keeps the activation** as B and C do (`KeepActivation`), before the install.
+- **No false loss.** Its last checkpoint, of the old authority, covers copies that no receiver opens any more. They are no loss, and that checkpoint counts for no later report.
 - **It keeps copies and nothing else.** A client there gets `UNSUPPORTED` (`ErrKeepsCopies`), and B refuses a request of it. *Why:* its disk may have frames that no survey saw. They have no effect, as nobody was told of them (`S4`). They stay where they are, and nothing here reads them.
 - **B and C take each new launch of it, one at a time,** but never the one that the takeover stopped (`Endpoint.AnyLaunch`). Elsewhere a node expects the first launch that it saw, because an origin may hold a grant. This one never gets one.
-- **B and C cannot come back so:** the authority names their launches (`ErrSuccessorLaunch`). They need a second takeover.
+- **B and C cannot come back so:** the authority names their launches (`ErrSuccessorLaunch`). For the volume that is the next takeover: B is lost, C leads, and the node that came back is its partner.
 - **Still no checkpoint.** A's journal is there again, but the producer refuses a volume with a promise (`errPromised`), and a checkpoint could not name the base that the view stands on yet.
 
-**Shown by** `TestProofAComesBack`: A comes back twice, C writes meanwhile, and A has the frames of both. `TestNobodyWhoIsGivenUpAsks`, `TestAnyLaunch`.
+### The base of a second takeover
+
+The first slot of a successor follows the last one of the authority before. So the next takeover needs that view, and a report has the journals of one epoch only.
+
+- **B and C have it in memory** since `V1`, as long as they run. Whoever was started again is no part of the pair for another reason (its launch).
+- **The node that came back gets it as a file,** `<authority file>.base-<hash of the successor>`: `Node.WriteBase` at B or C writes the files, the ledger, the last slot, each earlier answer and the name of the history before. Both write the same bytes. *Instead of:* the journals of the epoch before, from which it would have to make the view. Its own ones can have frames that the survey of the first takeover did not know, and it was at no survey.
+- **It is held against itself and then against the other node.** The reader makes the digest of the view again and compares it with the one in the file. A base of another history has another digest behind `L1` than that of the other node, and the grants of the epoch name the files (`BaselineHash`). The answers alone are guarded only by the sum of the file.
+- **From there all is as in the first takeover:** the survey, the choice, the manifest and the activation. The kept activation has the whole lineage, and the controller compares what etcd has of it, the nearest one.
+- **A limit:** a node that was away for two takeovers keeps no activation of the first, so it does not follow (`ErrOtherActivation`). With three nodes there is no second takeover without it.
+
+**Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn.
+
+**The first return is shown by** `TestProofAComesBack`: A comes back twice, C writes meanwhile, and A has the frames of both. `TestNobodyWhoIsGivenUpAsks`, `TestAnyLaunch`.
 
 ## Without the disk of A
 

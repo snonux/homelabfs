@@ -107,6 +107,8 @@ type proof struct {
 
 	lives   [3][]record.Launch // of each node, the last one runs or ran last
 	victims []*victimProcess   // the launches of a daemon that is a process of its own
+	turned  int                // by how many places the daemons are turned (behind)
+	first   record.Hash        // the authority in the files of the nodes, if turned
 
 	mu       sync.Mutex
 	calls    []*proofCall
@@ -426,7 +428,7 @@ func (l *lead) dial(ctx context.Context, node record.UUID) (participant.Ends, pa
 
 // open opens a takeover session of the controller's own daemon with daemon m.
 func (l *lead) open(ctx context.Context, m int) (*proofSession, error) {
-	at := netip.AddrPortFrom(netip.MustParseAddr(serveAddress(m)), uint16(l.p.configs[m].AllOriginPort))
+	at := netip.AddrPortFrom(netip.MustParseAddr(l.p.address(m)), uint16(l.p.configs[m].AllOriginPort))
 	s, err := l.p.serves[l.m].node.Transport().DialTakeover(ctx, nodeOf(l.t, l.p.configs[m]), at)
 	if err != nil {
 		return nil, err

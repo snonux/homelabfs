@@ -58,16 +58,24 @@ func (p *proof) toI4() *activated {
 	t.Helper()
 	first := p.firstCertificate()
 	p.stopOne(0)
-	l := p.leadAt(2, nil)
+	return p.leads(2, 60, first)
+}
+
+// leads is a whole attempt up to I4 with daemon m as its controller, instead of the ones named. first is a certificate that the promise
+// names.
+func (p *proof) leads(m int, attempt byte, first *record.NormalRef, instead ...record.UUID) *activated {
+	t := p.t
+	t.Helper()
+	l := p.leadAt(m, nil)
 	l.selected = first
-	if err := l.reserves(60); err != nil {
+	if err := l.reserves(attempt, instead...); err != nil {
 		t.Fatal(err)
 	}
 	l.everyStep()
 	p.ends()
 	x := &activated{surveying: l.surveys(l.result(participant.StepRights, 1).Promise)}
 	sets := x.passes()
-	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{{0xc3}})
+	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{fenceOf(l.attempt.Attempt)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +91,9 @@ func (p *proof) toI4() *activated {
 	}
 	return x
 }
+
+// fenceOf stands for what C3 of an attempt would show.
+func fenceOf(attempt record.UUID) record.Hash { return record.Hash{0xc3, attempt[15]} }
 
 // seen is the activation as etcd has it.
 func (x *activated) seen() record.SeenActivation {
@@ -321,12 +332,17 @@ func (x *activated) kept() {
 
 func (x *activated) goesOn() {
 	x.t.Helper()
+	x.writes("new")
+}
+
+func (x *activated) writes(name string) {
+	x.t.Helper()
 	p := x.p
-	file := p.must(2, createCommand(p.root(2), "new")).Attr.Object
+	file := p.must(2, createCommand(p.root(2), name)).Attr.Object
 	for i := range 20 {
 		p.must(2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("write " + itoa(i))})
 	}
-	if got := p.reads(2, "new"); got != "write 19" {
+	if got := p.reads(2, name); got != "write 19" {
 		x.t.Errorf("the new file has %q", got)
 	}
 	if _, err := p.call(1, clientRoot, createCommand(p.root(1), "at A")); !errors.Is(err, fsapi.Unsupported) || strings.Contains(err.Error(), "ready") {

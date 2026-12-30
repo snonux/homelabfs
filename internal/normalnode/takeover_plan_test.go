@@ -147,6 +147,7 @@ func TestPlanBlocksOfTheRequestAndTheNode(t *testing.T) {
 			f.installed, f.held = false, &admin.NotInstalled{Reason: HeldClosed, Needs: "x", Also: []admin.HeldAlso{{Reason: HeldRetired}}}
 		}, []string{BlockNotInstalled, BlockLoss}},
 		{"snapshots", func(f *planFacts) { f.snapshots = true }, []string{BlockSnapshots}},
+		{"a takeover came before, and its base is not here", func(f *planFacts) { f.noBase = true }, []string{BlockNoBase}},
 		{"front end", func(f *planFacts) { f.o.FrontEnd = true }, []string{BlockFrontEnd}},
 		{"B was restarted", func(f *planFacts) {
 			f.self.Incarnation, f.stopped = planID(99), &admin.HeldAlso{Reason: HeldEarlierLaunch}
@@ -354,13 +355,13 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"another member", func(f *planFacts) { volume(f).Members[2].Node = planID(9) }, []string{BlockSet}},
 		{"no grant", func(f *planFacts) { f.etcd.grant = nil }, []string{BlockNoGrant}},
 		{"no activation", func(f *planFacts) { f.etcd.activation = nil }, []string{BlockNoActivation}},
-		{"not the first, no grant", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.grant = 2, nil }, []string{BlockSecond, BlockNotFirst, BlockNoGrant}},
-		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockSecond, BlockNotFirst, BlockNoActivation}},
-		{"a takeover came before, and etcd is whole", func(f *planFacts) { f.authority.ManifestVersion = 2 }, []string{BlockSecond}},
+		{"not the first, no grant", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.grant = 2, nil }, []string{BlockNotFirst, BlockNoGrant}},
+		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockNotFirst, BlockNoActivation}},
+		{"a takeover came before, and etcd is whole", func(f *planFacts) { f.authority.ManifestVersion = 2 }, nil},
 		{"a takeover came before, and etcd is away", func(f *planFacts) {
 			f.authority.ManifestVersion = 2
 			f.etcd = planEtcd{err: coord.ErrUnavailable}
-		}, []string{BlockSecond, BlockEtcdAnswer}},
+		}, []string{BlockEtcdAnswer}},
 		{"grant of another configuration", func(f *planFacts) { f.etcd.grant.Grant.History.Configuration = planID(91) }, []string{BlockGrant}},
 		{"grant of a later epoch", func(f *planFacts) { f.etcd.grant.Grant.History.Epoch = 2 }, []string{BlockGrant}},
 		{"grant of another node", func(f *planFacts) { f.etcd.grant.Grant.Owner = planID(3) }, []string{BlockGrant}},
@@ -376,7 +377,7 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"another B is active", func(f *planFacts) { f.etcd.activation.Activation.Partner.Incarnation = planID(92) }, []string{BlockActivation}},
 		{"two writes", func(f *planFacts) { f.etcd.activation.Revision = 9 }, []string{BlockTwoWrites}},
 		{"another attempt", func(f *planFacts) { f.etcd.reservation = reserved(61) }, []string{BlockAttempt}},
-		{"an old etcd", func(f *planFacts) { f.authority.Volumes[0].Epoch = 7 }, []string{BlockSecond, BlockGrant, BlockEpoch}},
+		{"an old etcd", func(f *planFacts) { f.authority.Volumes[0].Epoch = 7 }, []string{BlockGrant, BlockEpoch}},
 	})
 	f := planGood(t)
 	f.etcd.reservation = reserved(60) // the attempt that is active is over
