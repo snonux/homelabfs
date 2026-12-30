@@ -153,3 +153,35 @@ Independent review of 2026-12-30 of the last cures (`05f5b4783`, `c708d3c1e`, `e
 ## Not checked
 
 FreeBSD (only `go vet`) and ZFS; real daemons; the names of `C3` in a run (`new-command`), only by reading; memory; the bound for names of earlier attempts (`maxNames`) at its limit; `origintxn` and the other parts of `main` that came with the merge; the author's tests, but for those of `recovery/survey` that I ran once and that pass. My two tests ran plain and with `-race`, which found no race.
+
+# The join with main
+
+Independent review of 2026-12-30 of the cures of H1 and H2 (`9bb2a15c3`, `a4c049ca0`), of the merges `ee6a90411` and `ccf275641`, and of `daa307045`, `7f38364c1`, `8ef09c651`. No product code was changed. Tests: `review_ad5_joined_test.go` in `internal/normalnode` and `internal/daemoncli`; one is red until J1 is cured.
+
+**Verdict: PASS with conditions. Nothing has to be cured before the merge.** H1 and H2 are cured. The resolution dropped no check of either side.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| J1 | `nextview` asks for a seal also for claims of an earlier authority, which the survey cannot have | medium (availability) | before a second takeover (T14) |
+| J2 | `all_origin_nfs_lab_mount` can differ between nodes without retirement, and no identity file says it; from `main`, not from the merge | low | whoever next changes the file |
+| J3 | The text before `TestReviewP10OnlyOneBuilderTakesNamelessEnd` says that the plain way refuses every node that can have the key. Beside the mount it takes one | text | any time |
+
+## J1: a claim of an earlier authority
+
+The checkpoint of a second authority keeps the claims of the first (`Range.Authority`). `Baseline.Restore` passes those over, as this view cannot judge them, so the check in the view that `builder.adopted` replaced never saw them. `adopted` gets every claim from `EachClaim`, and `Survey.Adoptions` has only the seals of the authority that ends. If a launch came back under the first authority and ended an open slot, `Build` says "without a seal on these disks", at both nodes and for good. It refuses and loses nothing. No daemon makes such a checkpoint today; the test builds one by hand.
+
+**Cure:** `adopted` returns nil if `g.Slot.Authority != b.hash`. I tried it: J1 and all `TestSuccessorView` tests are green with it, and I took it out again. The test is red, so bring it to `main` together with the cure.
+
+## The questions
+
+- **H1 and H2.** The report is made with five earlier journals on both sides of the one of now, one of them empty, and stands when it is read again. The frontiers are sorted by the same fields as `compareStreams`. The plan and the report now take their own journals from the same list. An end aside that cannot be read is "not known" in the plan.
+- **Does `adopted` cover what `Store.Adopt` and `Config.Adopted` did?** Yes, for the authority that ends it asks the same `Holds`, and it is stricter: each foreign source needs its seal, before it was enough that one source was good. The slots after the checkpoint are decided by the survey, as before. A serving node leaves the proof to its verifier, as on `main`; `restart_finish.go` still gives the seal to the machine, the recipient and the verifier.
+- **A setting that differs unseen.** Not for the six settings of the two formats: each one, at each of the three nodes and in both directions, is refused with its name. The file gives back what went in. Checkpoints need no field: retirement needs them, and the plain way takes them only with retirement. See J2 for the mount.
+- **A file of an older build.** Refused in both formats: a field that is missing, null, in capitals or there twice, and the number of one format over the fields of the other. Format 1 of `main` since PR 71 has the same fields and the same meaning. "Off" for takeover and gate in format 1 is right, as its writer refuses readiness, which both need.
+- **`sync_route.go`.** Both checks are there, the gate first, then `keptSyncs`. The gate and the kept syncs never meet: `all_origin_nfs_lab` takes no checkpoints with `all_origin_takeover`.
+- **The files that git joined by itself.** What `main` changed in `config.go`, `labnfs.go`, `labmount.go` and `replserve.go` came over line for line. No path of `client.go` answers past the gate.
+- **`8ef09c651`** weakens nothing: it compares the same facts, once the journal did not grow between two looks, and fails if it always grows.
+
+## Not checked
+
+`internal/origintxn` of PR 70 (it came without a conflict); the rest of the branch; FreeBSD (only `go vet`); real daemons and VMs; `TestTakeoverFactsAtThreeDaemons` and the other author's tests, but for those named here. My tests and those of H1 and H2 ran plain and with `-race`; no race was found.
