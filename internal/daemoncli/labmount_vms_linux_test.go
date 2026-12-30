@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -234,6 +236,137 @@ func TestLabMountCachedThreeVMs(t *testing.T) {
 	v.term(1)
 	ages(a, c, "at-A-without-B", 1)
 	ages(c, a, "at-C-without-B", 1)
+	umount()
+	v.notOver(0)
+	v.notOver(2)
+	v.term(2)
+	v.term(0)
+}
+
+// labClaims makes the same new files as another guest at the same time, each for itself alone
+// (O_EXCL), and writes its own name into those that it got. Arguments: the mount, the guest.
+const labClaims = `import os, sys, time
+top, me = sys.argv[1], sys.argv[2]
+open(top + "/ready-" + me, "x").close()
+while not (os.path.exists(top + "/ready-1") and os.path.exists(top + "/ready-2")): time.sleep(0.05)
+won = []
+for n in range(12):
+    try: fd = os.open("%s/claim-%d" % (top, n), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError: continue
+    os.write(fd, me.encode())
+    os.fsync(fd)
+    os.close(fd)
+    won.append(n)
+print("WON", *won)
+`
+
+// Two guests, each with its own kernel and address, mount the volume at A and at C with the
+// options that guests use. What one saved the other reads in a new open, whichever node each
+// of them uses, also when B has stopped; and of two that make one file only one gets it.
+// HFS_M1_GUEST2 names the VM of the second guest.
+func TestLabMountTwoGuestsThreeVMs(t *testing.T) {
+	name := os.Getenv("HFS_M1_GUEST2")
+	if name == "" {
+		t.Skip("HFS_M1_GUEST2 does not name a VM for the second guest")
+	}
+	var second string
+	v := newLabVMs(t, func(c *Config, listen string) {
+		withLabMount(c, listen)
+		withLabRetirement(c)
+		c.AllOriginNFSLabSecondClient = second
+	})
+	out, err := v.vm(t.Context(), "address", name).Output()
+	if err != nil {
+		t.Fatalf("no VM %s: %v", name, err)
+	}
+	second = strings.TrimSpace(string(out))
+	v.start()
+	a, c, umount := v.mountWith(labGuestOptions)
+	guest := func(g int, stdin, script string) (string, error) {
+		vm := v.names[3]
+		if g == 2 {
+			vm = name
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), vmStep)
+		defer cancel()
+		cmd := v.vm(ctx, "ssh", vm, script)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	must := func(g int, script string) string {
+		t.Helper()
+		out, err := guest(g, "", "set -e; "+script)
+		if err != nil {
+			t.Fatalf("guest %d: %s: %v\n%s", g, script, err, out)
+		}
+		return out
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			_, _ = guest(2, "", "umount -f -l "+a+" "+c)
+		}
+	})
+	must(2, "mkdir -p "+a+" "+c+"; mount -t nfs -o "+labGuestOptions+" "+v.addresses[0]+":/ "+a+
+		"; mount -t nfs -o "+labGuestOptions+" "+v.addresses[2]+":/ "+c)
+	turn := 0
+	exchange := func() {
+		t.Helper()
+		for _, at := range [][2]string{{a, a}, {a, c}, {c, a}, {c, c}} {
+			for _, from := range []int{1, 2} {
+				turn++
+				to, n := 3-from, itoa(turn)
+				must(from, "umask 022; echo turn "+n+" >"+at[0]+"/text; sync "+at[0]+"/text; echo "+n+" >>"+at[0]+"/log; echo new >"+at[0]+"/new-"+n)
+				if got := must(to, "cat "+at[1]+"/text "+at[1]+"/new-"+n+"; tail -n 1 "+at[1]+"/log; wc -l <"+at[1]+"/log; rm "+at[1]+"/new-"+n); got != "turn "+n+"\nnew\n"+n+"\n"+n+"\n" {
+					t.Fatalf("turn %s from guest %d at %s to %s: %q", n, from, at[0], at[1], got)
+				}
+				if got := must(from, "sleep 2; ls "+at[0]); got != "log\ntext\n" {
+					t.Fatalf("turn %s, 2 s after guest %d removed a file: %q", n, to, got)
+				}
+			}
+		}
+	}
+	claims := func(one, two string) {
+		t.Helper()
+		must(1, "mkdir -m 777 "+one+"/claims")
+		var wg sync.WaitGroup
+		said := [3]string{}
+		for g, top := range map[int]string{1: one, 2: two} {
+			wg.Go(func() {
+				out, err := guest(g, labClaims, "python3 - "+top+"/claims "+itoa(g))
+				if said[g] = out; err != nil {
+					t.Errorf("guest %d: %v", g, err)
+				}
+			})
+		}
+		wg.Wait()
+		owner := map[string]string{}
+		for g := 1; g < 3; g++ {
+			for _, n := range strings.Fields(strings.TrimPrefix(said[g], "WON")) {
+				if owner[n] != "" {
+					t.Errorf("both guests got file %s", n)
+				}
+				owner[n] = itoa(g)
+			}
+		}
+		for g, top := range map[int]string{1: one, 2: two} {
+			got := must(g, "cd "+top+"/claims; for n in 0 1 2 3 4 5 6 7 8 9 10 11; do echo $n $(cat claim-$n); done")
+			for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+				if n, who, _ := strings.Cut(line, " "); who == "" || owner[n] != who {
+					t.Errorf("guest %d reads that %q has file %s, which guest %q got", g, who, n, owner[n])
+				}
+			}
+		}
+		t.Logf("guest 1 %s guest 2 %s", said[1], said[2])
+		must(2, "rm -r "+two+"/claims")
+		must(1, "sleep 2")
+	}
+	exchange()
+	claims(a, a)
+	claims(c, a)
+	v.term(1)
+	exchange()
+	must(2, "umount "+a+"; umount "+c)
 	umount()
 	v.notOver(0)
 	v.notOver(2)

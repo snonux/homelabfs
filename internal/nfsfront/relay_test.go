@@ -134,6 +134,68 @@ func TestRelayDuplicates(t *testing.T) {
 	}
 }
 
+// Two guests mount at the relay and send the same call with the same transaction ID, which
+// each of them chooses for itself. The second is a call of its own: the first one's answer
+// would tell it that it made the file. Each one's retransmission gets its own answer.
+func TestRelayKeepsTwoClientsApart(t *testing.T) {
+	r, to, _ := newRelayRig(t)
+	auth := NewAuthority()
+	if err := auth.Grant(1); err != nil {
+		t.Fatal(err)
+	}
+	config := relayConfig(r, to, auth)
+	config.Clients = append(config.Clients, netip.MustParseAddr("127.0.0.2"))
+	s, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(l) }()
+	t.Cleanup(func() {
+		if err := errors.Join(s.Close(), <-served); err != nil {
+			t.Error(err)
+		}
+	})
+	from := func(address string) *client {
+		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(address)}}
+		conn, err := d.Dial("tcp4", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		c := r.dial() // for its credentials
+		_ = c.conn.Close()
+		c.conn = conn
+		return c
+	}
+	one := from("127.0.0.1")
+	root := one.mnt("/")
+	two, oneAgain, twoAgain := from("127.0.0.2"), from("127.0.0.1"), from("127.0.0.2")
+	if st, _ := one.create(root, "file", createGuarded, 0o644); st != nfs3OK {
+		t.Fatal(st)
+	}
+	for _, c := range []*client{two, oneAgain, twoAgain} {
+		c.sameXID(one)
+	}
+	if st, _ := two.create(root, "file", createGuarded, 0o644); st != nfs3ErrExist {
+		t.Fatal("the second guest got the first one's answer:", st)
+	}
+	ran := to.calls.Load()
+	if st, _ := oneAgain.create(root, "file", createGuarded, 0o644); st != nfs3OK {
+		t.Fatal("retransmission of the first", st)
+	}
+	if st, _ := twoAgain.create(root, "file", createGuarded, 0o644); st != nfs3ErrExist {
+		t.Fatal("retransmission of the second", st)
+	}
+	if to.calls.Load() != ran {
+		t.Fatal("a retransmission went to the other node")
+	}
+}
+
 // A node that does not serve yet costs the client its connection, and it may
 // come again. A lost answer is an error for good, never a retry.
 func TestRelayWithoutAnAnswer(t *testing.T) {

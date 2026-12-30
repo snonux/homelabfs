@@ -16,6 +16,10 @@
 # TestLabSmokeThreeVMs also /var/db/homelabfs-smoke/RUN, TestLabSmokeThreeVMs /var/db/hfs-smoke/HASH;
 # TestLabWholeThreeVMs only if it fails. Exit 0 only if all passed.
 #
+# Not here, since it needs a fifth VM: TestLabMountTwoGuestsThreeVMs, with a second Linux guest.
+#   tools/cloud/vm.sh make rocky r1 2405, start all five with TB=256, install nfs-utils on r1, then
+#   HFS_M1_GUEST2=r1 HFS_M1_VMS="n0 n1 n2 r0" go test -run TestLabMountTwoGuestsThreeVMs ./internal/daemoncli
+#
 # Files as in vm.sh: HFS_VMS. About 9 GB of memory. The ports 2400 to 2402 and 2404 of
 # 127.0.0.1 must be free for the VMs that are not made yet.
 set -euo pipefail

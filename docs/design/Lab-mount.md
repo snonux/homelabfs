@@ -16,7 +16,7 @@ only the project's own test client.
 
 Set `all_origin_nfs_lab_mount` beside the three keys of `all_origin_nfs_lab`, on all
 three nodes or on none. Everything the lab key demands stays: a new empty volume,
-one client address, a node that ran before does not start again. The log says
+one client address ([or two](#two-guests)), a node that ran before does not start again. The log says
 `lab NFS export ready` on A and C. The mount options of the test:
 
 ```
@@ -236,7 +236,7 @@ is as before.
 
 | Command | A and C | B |
 |---|---|---|
-| `nfs-status` | The address, the one client, the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536, or 524288 [with the key](#a-larger-volume) | `enabled` false |
+| `nfs-status` | The address, the client (`second_client` too, if there is one), the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536, or 524288 [with the key](#a-larger-volume) | `enabled` false |
 | `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | The command fails: `admin status target mismatch` |
 | `inspect` | Node, volume, generation and configuration, from the installed authority on the disk; it needs no daemon | The same |
 
@@ -278,7 +278,25 @@ stopped. The daemon does nothing for this; it is the rule of the Linux client.
 - On these emulated machines a change takes about a second, and most cached answers have run out when it
   returns. So 0.08 s is not the worst case; that is the second of `actimeo=1`. The control shows that the test sees old answers: with `actimeo=4` they were up to 3.06 s old.
 - Rename, removal and `stat` are thus no signal between two clients within that second. Use a new open.
-- Both mounts are on one guest, each with its own cache, since the export admits one address.
+- Both mounts are on one guest, each with its own cache.
+
+### Two guests
+
+`all_origin_nfs_lab_second_client` is the address of a second guest, beside `all_origin_nfs_lab_client`
+and by the same rules. It needs `all_origin_nfs_lab_mount` and is off by default. Each node checks its own
+list, so set the same two on all three: a guest that only one of them names gets no answer at the other.
+Either guest may mount A, C or both. There is no third.
+
+- **Both are trusted alike.** AUTH_SYS lets each of them claim any user, and nothing in the volume is one guest's alone.
+- **Each guest gets its own answers.** A client that hears nothing sends a call again under the same number, and the
+  front end then gives the first answer again. It tells the guests apart by address. C does not see who asked at A, so it
+  keeps no answers for those calls; A's front end does, for every call that it passes on. Until 2026-12-30 C kept
+  them all under one name, and the second of two guests with the same call and number could have got the first one's answer.
+- **Tested** with two Rocky kernels at A and C by `TestLabMountTwoGuestsThreeVMs` (five VMs, so not in `three-nodes.sh`).
+- **One guest makes a file.** Of two that create one name with `O_EXCL` at the same time, one gets it, whatever node each uses.
+- **Not more than that.** No locks between guests, and [the rules above](#with-an-attribute-cache) on what is seen when.
+  Two guests must not write one file at the same time.
+- **A slow call of one guest at A holds up the other there:** A passes on one call at a time.
 
 ## Limits
 
@@ -287,7 +305,7 @@ stopped. The daemon does nothing for this; it is the rule of the Linux client.
 | Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers. [With retirement](#a-volume-that-goes-on): some thousands, by size, at most 32,768 |
 | Volume | 64 KiB, or 512 KiB [with the key](#a-larger-volume); [removed files keep their space](Core-client-io.md#defaults-taken) |
 | One READ or WRITE | 16 KiB |
-| Clients | one address |
+| Clients | one address, or [two](#two-guests) |
 | Locks | none (`nolock`) |
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |

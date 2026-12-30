@@ -55,9 +55,11 @@ func (s *Server) relay(ctx context.Context, c *call) []byte {
 
 // Relayed answers one RPC record that a relay front end of another node
 // admitted, as if its client were connected here. nil means no reply: this
-// server does not serve, or stopped to while the call ran. The duplicate
-// request cache keeps relayed calls apart from those of this server's own
-// connections, whose transaction IDs are another client's.
+// server does not serve, or stopped to while the call ran. It keeps no answer
+// for a retransmission, since it does not know which client asked: two clients
+// of the relay may use one transaction ID for the same call. The relay front
+// end knows them and answers a retransmission itself, from its own duplicate
+// request cache, which cannot be turned off.
 func (s *Server) Relayed(record []byte) []byte {
 	s.mu.Lock()
 	closed := s.closed
