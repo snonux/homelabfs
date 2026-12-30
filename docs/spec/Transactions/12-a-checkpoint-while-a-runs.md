@@ -7,9 +7,9 @@
 > trims a chain with phase slots.
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
-> 9 its images; 10 the next one in the same authority.
+> 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 10 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3 and 8 to 11 are built, off by default, in Go only and with no caller.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -56,7 +56,8 @@ The rest is a plan.
    itself: it reads the prefix from its own disk, its own journal and its copies of the others',
    from the last start that it proved. It makes the checkpoint from that, and writes the digest
    down durably. A does the same and takes nothing from its running state. Two things must be
-   handed to every such node first, durably, and nothing hands them on today:
+   handed to every such node first, durably. Item 11 has the record and the store; nothing carries
+   it to a third node yet:
    - *What lies before the running authority.* Its history needs the sealed disks of all admitted
      nodes, or a start behind that authority. A start that was proven inside it does not help once it
      has ended, since what came behind that place needs the seals again. Only the node that led
@@ -104,7 +105,9 @@ The rest is a plan.
    - *6a:* the prefix and the digest as a chain. Built.
    - *6b, a start inside an authority.* Built, item 8, with its images, item 9, and with
      the next one behind it in the same authority, item 10.
-   - *6b2, handing on what lies before* (item 4), before any producer.
+   - *6b2, handing on what lies before* (item 4), before any producer. The record, its store and
+     A's part are built, item 11. The way to a third node belongs to whoever runs a recovery in a
+     daemon.
    - *6c, the identities outside the frame* (item 5).
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
      the checkpoint, the table and the images. This replaces the older plan of facts from a
@@ -247,3 +250,40 @@ The rest is a plan.
     the chain has the history of the full replay. The images by `TestServiceStartsInsideAnAuthority`.
     Three in a row over the disks of real nodes by `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.
     Refusals: `TestRefusedNextStartsInsideTheSameAuthority`. Attacks: `TestReview6bNext…`.
+
+11. **The evidence of each takeover** (6b2). `origintxn.Takeover` is all that one recovery began
+    from: the successor, the authorities before it, the first baseline or the digest of its
+    start, each node's journals, the copies, the launches that ended, and what each sealed disk
+    says. It has one encoding, and the hash of that is its name on every node
+    (`keepstore.Takeovers`, a directory of its own).
+    - *Who keeps it, and when.* The A that led the takeover, once its recovery was right and before
+      it serves: first on B's disk, then on its own (`runEvidence.Takeovers`). Any other node that is
+      to prove takes the same record over from either, any time before its first proof. That it has it is a
+      condition for every checkpoint of that authority (6d) and for the trim (6e).
+    - *One set for each authority.* A second try of the same A, and B, begin from the record that
+      is there and not from what they read now: the first try has kept copies since, so it would be another set.
+      A store refuses another record for a successor that it knows (`ErrDiffer`). Before the first
+      write A asks that no authority before can be installed on its node any more, as before it
+      keeps a copy (part 10, W1).
+    - *What it gives.* `Takeover.Evidence` is the input of the same recovery.
+      `Takeover.Running` is that of a prefix of the successor: a node adds the successor's own
+      frames from its own disk and nothing else. A frame of an earlier authority from its disk is
+      refused, since the set is one for all.
+    - *A list that lacks an authority.* A recovery cannot see that from the journals. The records
+      can: of two takeovers of one closure the later one has the earlier successor in its list,
+      behind exactly that one's own list. A store refuses a record that does not fit all it has.
+      The list comes from the control root, so an authority that is in a record and not
+      there is a fault of the root or of whoever read it, also if that authority never served.
+    - *What it is not.* No proof: whoever takes it over trusts the leading A for having read the
+      disks as they were, and for nothing else. An error in the reading is the same on all nodes, and
+      the comparison of the digests of item 4 does not find it.
+    - *Its size.* Without a start each record has the whole history again, and nothing removes
+      one. The store takes 1 GiB by default and then refuses, and with it the takeover, by name.
+      Once a producer makes starts, a takeover begins at the last one and is short. When an old record may go
+      is for 6e: not before every such node has a checkpoint of its successor or of a later one.
+
+    Checked by `TestTheEvidenceOfATakeoverIsHandedOn` and `TestAPrefixFromHandedOnEvidence` over
+    simulated histories, from the first baseline, from starts, and with a copy in place of a disk;
+    by `TestLivesThatHandOnTheirTakeovers` over the disks of real nodes with a power cut at each
+    sync of A's store, and `TestASecondTryBeginsFromWhatTheFirstOneKept`; and by the tests of
+    `keepstore`: power cuts, damaged files, lists that do not fit.

@@ -53,6 +53,9 @@ type runEvidence struct {
 	// before it returns. B keeps none of its own: it can have read another history from
 	// other evidence, and of two places the lower one stands in silence.
 	Keep func(context.Context, []origintxn.Equivalent) error
+	// Takeovers has what each recovery began from, for the nodes that prove a checkpoint of its
+	// successor later (run_takeover.go). Nil: it is not handed on.
+	Takeovers takeovers
 }
 
 // sealedDisk is the journal root of one node, which refused the old authorities for good.
@@ -132,6 +135,9 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 			}
 			return keep(ctx, c)
 		}
+	}
+	if e.Takeovers != nil {
+		e.Takeovers = endedFirst{e.Takeovers, func() error { return mayKeep(e.Predecessors) }}
 	}
 	return s.proved(ctx, journals.limits, a, hash, e, refusal)
 }
@@ -318,9 +324,15 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if err != nil {
 		return nil, err
 	}
-	in, highest, copies, err := s.runInput(ctx, limits, a, e, baseline)
+	in, highest, taken, err := s.takenOver(ctx, a, e, baseline)
 	if err != nil {
 		return nil, err
+	}
+	copies := diskCopies{}
+	if !taken {
+		if in, highest, copies, err = s.runInput(ctx, limits, a, e, baseline); err != nil {
+			return nil, err
+		}
 	}
 	keep := e.Keep
 	if s.local != a.Sequencer {
@@ -332,6 +344,11 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	}
 	if err != nil {
 		return nil, err
+	}
+	if s.local == a.Sequencer && e.Takeovers != nil {
+		if err := handOn(ctx, e.Takeovers, in); err != nil {
+			return nil, err
+		}
 	}
 	h := &runStart{history: history, limits: storageLimits}
 	for _, serial := range highest { // of any kind, resolved or not: never one too low
