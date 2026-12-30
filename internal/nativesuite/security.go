@@ -25,6 +25,7 @@ var SecurityParts = []Part{
 	{"outsiders", []string{"SEC01", "SEC10"}, checkOutsiders},
 	{"tunnel-loss", []string{"SEC03"}, checkTunnelLoss},
 	{"routes-moved", []string{"SEC03"}, checkRoutesMoved},
+	{"interface-key", []string{"SEC03"}, checkInterfaceKey},
 	{"locked-key", []string{"SEC09"}, checkLockedKey},
 	{"replay", []string{"SEC10"}, checkReplay},
 	{"family-six", []string{"SEC01", "SEC10"}, checkFamilySix},
@@ -218,19 +219,7 @@ func checkLockedKey(c *Check) {
 	for _, label := range []string{"after-empty", "after-nodir"} {
 		c.count(0, label, zero, c.fail)
 	}
-	tries := 0
-	for _, e := range c.Nodes[0].Events {
-		if e.What != "exit" || e.Name != Keyless {
-			continue
-		}
-		tries++
-		if e.Asked || e.Signal != "" || e.Code == 0 {
-			c.fail("the daemon without its key did not refuse by itself: status %d %s", e.Code, e.Signal)
-		}
-	}
-	if tries != 2 && c.complete() {
-		c.unproven("%d refused starts are on record, want 2", tries)
-	}
+	c.refusedStarts(0, 2)
 	c.allGood("unlocked")
 	c.count(0, "plain-in-send", some, c.unproven)
 	c.count(0, "plain-in-raw", zero, c.fail)
@@ -245,6 +234,23 @@ func checkLockedKey(c *Check) {
 		c.fail("the restored copy differs: %v, want %v", back, at)
 	case len(back) > 0:
 		c.note("the restored copy has all %d journals of node 0, byte-equal", len(back))
+	}
+}
+
+// refusedStarts: node n's daemon was started that often where it has to refuse, and ended by itself.
+func (c *Check) refusedStarts(n, want int) {
+	tries := 0
+	for _, e := range c.Nodes[n].Events {
+		if e.What != "exit" || e.Name != Keyless {
+			continue
+		}
+		tries++
+		if e.Asked || e.Signal != "" || e.Code == 0 {
+			c.fail("the daemon did not refuse its start by itself: status %d %s", e.Code, e.Signal)
+		}
+	}
+	if tries != want && c.complete() {
+		c.unproven("%d refused starts are on record, want %d", tries, want)
 	}
 }
 
