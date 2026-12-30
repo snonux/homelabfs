@@ -116,7 +116,7 @@ func verifyTxnInstalls(x txnIndex) error {
 func verifyTxnBarriers(x txnIndex) error {
 	return each(x, func(_ NormalRef, _ NormalRecord, v TxnViewBarrier) error {
 		bind := txnBindOfDecision(x, payloadOf[TxnDecision](x, v.Decision))
-		members := payloadOf[TxnAffinity](x, bind.Affinity).Members
+		members := x.affinity(bind.Affinity).Members
 		valid := len(v.Installs) == len(bind.Participants) && len(v.Cuts) == len(members)
 		for i, entry := range v.Installs {
 			install := payloadOf[TxnInstall](x, entry.Install)

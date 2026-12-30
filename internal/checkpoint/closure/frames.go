@@ -36,6 +36,10 @@ func decoded(frames map[record.NormalRef][]byte, ref record.NormalRef) (any, err
 // Run Verify first with the same predecessor. For a continuation the
 // first selection must link to the exact cut of that checkpoint.
 func VerifyFrames(m record.ClosureCheckpoint, frames map[record.NormalRef][]byte, pred *record.ClosureCheckpoint) error {
+	return verifyFrames(m, frames, ordinary(pred))
+}
+
+func verifyFrames(m record.ClosureCheckpoint, frames map[record.NormalRef][]byte, pred *predecessor) error {
 	start, err := firstSerial(m, pred)
 	if err != nil {
 		return err

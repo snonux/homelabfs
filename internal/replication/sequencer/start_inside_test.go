@@ -405,12 +405,13 @@ func TestRefusedStartsInsideAnAuthority(t *testing.T) {
 				sameHistory(t, name, start, got, full)
 			}
 		}
-		// A place further on in the same authority cannot begin at this start yet (item 5).
+		// A place further on in the same authority reads each stream from the start's cut on, and so
+		// it must say (TestRefusedNextStartsInsideTheSameAuthority has the other refusals).
 		running := runningEvidence(t, in, 0)
 		running.Start = start
 		q, _ := review6aPlace(t, in, 0, k+1)
-		if _, err := origintxn.RecoverPrefix(running, q); !errors.Is(err, origintxn.ErrUnsupported) {
-			t.Errorf("a prefix of the authority that the start is inside of: %v", err)
+		if _, err := origintxn.RecoverPrefix(running, q); !errors.Is(err, origintxn.ErrContradiction) || !strings.Contains(err.Error(), "from the cut of the start") {
+			t.Errorf("a prefix of the authority that the start is inside of, from the first frames: %v", err)
 		}
 	})
 }

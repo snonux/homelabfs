@@ -43,6 +43,54 @@ func insideOf(cp record.MixedClosureCheckpoint) *inside {
 	return b
 }
 
+// within is what the start says of the authority with this hash, nil if it is not inside of it.
+func (s *Start) within(hash record.Hash) *inside {
+	if s == nil || s.Checkpoint.Manifest.Authority != hash || s.Checkpoint.Mixed.Inside == nil || s.Checkpoint.Mixed.Start == nil {
+		return nil
+	}
+	return insideOf(s.Checkpoint)
+}
+
+// anchor is the first frame of a stream that a prefix is read from: the one at the cut of the
+// start inside the authority, which no trim takes, or the very first.
+func (b *inside) anchor(s record.OriginStream) uint64 {
+	if b == nil {
+		return 1
+	}
+	return max(b.sources[s].Through, 1)
+}
+
+// goesOn refuses a prefix that leaves out a stream of the start that it begins at, or ends at or
+// below the start.
+func (p Prefix) goesOn(from *inside, cuts map[record.OriginStream]record.SourceCut) error {
+	if from == nil {
+		return nil
+	}
+	if p.Cut.Slot.Serial <= from.cut.Slot.Serial {
+		return fmt.Errorf("%w: a prefix up to slot %d behind a start at slot %d", ErrContradiction, p.Cut.Slot.Serial, from.cut.Slot.Serial)
+	}
+	for stream, s := range from.sources {
+		if x, ok := cuts[stream]; !ok || x.Through < s.Through {
+			return fmt.Errorf("%w: the prefix has stream %v not up to the cut of its start", ErrContradiction, stream)
+		}
+	}
+	return nil
+}
+
+// behindStart reads what in.Start says of an authority that still runs and that it is inside of.
+// own is the evidence of that authority within the prefix. Nothing of the authorities before is
+// read, as in every recovery from a start.
+func (p Prefix) behindStart(in, own RecoverInput) (*Recovered, RecoverInput, error) {
+	hash := own.Witnesses[0].Authority
+	if slices.ContainsFunc(in.Witnesses, func(w Witness) bool { return w.Authority == hash }) || slices.ContainsFunc(in.Equivalents, func(x Equivalent) bool { return x.Authority == hash }) {
+		return nil, own, fmt.Errorf("%w: a sealed disk or a copy of an authority that still runs", ErrContradiction)
+	}
+	own.Predecessors, own.Start = append(slices.Clone(in.Predecessors), own.Predecessors...), in.Start
+	r := &Recovered{frames: map[record.NormalRef][]byte{}}
+	own, err := r.begin(own)
+	return r, own, err
+}
+
 // base is the serial of the slot that c is read behind, zero for all of it.
 func (c *lineage) base() uint64 {
 	if c.from == nil {
@@ -172,7 +220,8 @@ func (c *lineage) shorter(in RecoverInput) error {
 }
 
 // StartInside is the start that the checkpoint cp makes, if cp is what a RecoverPrefix found and
-// nothing else: its place, its source cuts and its facts. Whoever may lead a recovery calls it
+// nothing else: its place, its source cuts, its facts and the start that the prefix began at. One
+// inside the same authority must be named as the predecessor. Whoever may lead a recovery calls it
 // with its own prefix and writes the digest down durably. The images are not checked here.
 func (r *Recovered) StartInside(cp record.MixedClosureCheckpoint) (*Start, error) {
 	if !r.prefix || cp.Mixed.Version != 3 || cp.Mixed.Start == nil {
@@ -185,6 +234,9 @@ func (r *Recovered) StartInside(cp record.MixedClosureCheckpoint) (*Start, error
 	}
 	if !same {
 		return nil, fmt.Errorf("%w: the checkpoint has other sources than the prefix that its facts are from", ErrContradiction)
+	}
+	if m.Predecessor != nil && (r.start == nil || *m.Predecessor != r.start.Digest) || m.Predecessor == nil && r.start.within(m.Authority) != nil {
+		return nil, fmt.Errorf("%w: the checkpoint names another start than the prefix began at", ErrContradiction)
 	}
 	facts, err := r.StartFacts(m.Cut, cp.Mixed.Start.Images)
 	if err != nil {
