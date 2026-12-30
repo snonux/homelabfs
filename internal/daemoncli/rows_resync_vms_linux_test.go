@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	rowBase = 320 << 10         // bytes that the checkpoint has at least; the volume has room for 512 KiB
-	rowPipe = "200Kbit/s"       // to the replica, so that the fetch takes long enough to be cut
-	rowCuts = 6                 // of the fetch
-	rowSlot = 100 * time.Second // for one answer about a slot
+	rowBase = 192 << 10        // bytes of the file "base". The volume has room for 512 KiB, and what a rename replaced keeps its room
+	rowPipe = "400Kbit/s"      // to the replica, so that the fetch takes long enough to be cut
+	rowCuts = 6                // of the fetch
+	rowSlot = 10 * time.Minute // until B has a slot
 )
 
 // rowSaves is labSaves beside the file "base".
@@ -58,26 +58,33 @@ func (v *labVMs) inspects(m int, slot uint64) (admin.ReplicaInspection, error) {
 	return r, err
 }
 
-// newest is the last slot that A has.
-func (v *labVMs) newest() (slot uint64) {
+// newest is the last slot that A has. A begins its view at its checkpoint, which holds at least the slots that it gave up.
+func (v *labVMs) newest() uint64 {
 	v.t.Helper()
-	low, high := uint64(0), uint64(1)
-	has := func(n uint64) bool { _, err := v.inspects(0, n); return err == nil }
-	for has(high) {
-		low, high = high, 2*high
+	lag, err := (&takeoverVMs{labVMs: v}).lag(0)
+	if err != nil || lag.Retirement == nil {
+		v.t.Fatalf("A tells nothing of its retirement: %+v, %v", lag, err)
 	}
-	for low+1 < high {
-		if mid := (low + high) / 2; has(mid) {
-			low = mid
-		} else {
-			high = mid
-		}
+	v.t.Logf("A's retirement: %+v", *lag.Retirement)
+	has := func(n uint64) bool { _, err := v.inspects(0, n); return err == nil }
+	low := lag.Retirement.Through
+	for step := uint64(1); has(low + step); step *= 2 {
+		low += step
+	}
+	for has(low + 1) {
+		low++
 	}
 	return low
 }
 
+// stage lists the files of the checkpoint that B fetches: their sizes and their names.
+func (v *labVMs) stage() string {
+	v.t.Helper()
+	return string(v.on(1, nil, "find "+v.dir+" -path '*/replica-gated-v3/*' -type f | xargs ls -l | awk 'NF > 5 {sub(\".*/\", \"\", $NF); print $5, $NF}'"))
+}
+
 // B falls behind what A keeps, and is ordered to fetch A's checkpoint over a slow link, which is cut again and again on the way. It never
-// has a view before all is there. Clients write through both mounts all the time, and in the end B has the same files as A.
+// has a view before all is there. Clients write through both mounts while B is cut off and while it fetches, and in the end B has the same files as A.
 func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 	v := newLabVMs(t, func(c *Config, listen string) { withLabMount(c, listen); withLabResync(c); withLabLarge(c) })
 	v.startsAll()
@@ -105,63 +112,84 @@ func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 	}
 	heal := func() { t.Helper(); v.on(1, nil, "ipfw -q delete 100") }
 	cut()
-	saves(40)
-
-	var order admin.ReplicaResync
-	if err := json.Unmarshal(v.homelabfs(0, "replica-resync --config "+v.dir+"/config.json --volume "+v.configs[0].VolumeID+" --replica "+v.configs[1].NodeID), &order); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("A ordered %+v", order)
+	saves(25)
 	at := v.newest()
 	want, err := v.inspects(0, at)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want.Checkpoint == (admin.CheckpointOfView{}) {
+		t.Fatalf("A has no checkpoint at slot %d: %+v", at, want)
+	}
+	if got, err := v.inspects(1, at); err == nil {
+		t.Fatalf("B is not behind: %+v", got)
+	}
+
+	var order admin.ReplicaResync
+	if err := json.Unmarshal(v.homelabfs(0, "replica-resync --config "+v.dir+"/config.json --volume "+v.configs[0].VolumeID+" --replica "+v.configs[1].NodeID), &order); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("A has slot %d and ordered %+v", at, order)
 	v.on(1, nil, "ipfw -q add 50 pipe 1 ip from 10.77.0.0/24 to me in")
+	halves := 0
 	for n := range rowCuts {
 		heal()
-		time.Sleep(3 * time.Second)
-		cut()
-		if got, err := v.inspects(1, at); err == nil {
-			t.Fatalf("B has a view after %d s of the fetch: %+v", 3*(n+1), got)
+		for end := time.Now().Add(time.Minute); !strings.Contains(v.stage(), "INTENT") && time.Now().Before(end); time.Sleep(time.Second) {
 		}
-		t.Logf("cut %d, B has: %s", n+1, v.on(1, nil, "cd "+v.dir+"/control && find . -newer "+v.dir+"/config.json -type f -size +32k | xargs ls -l | awk '{print $5, $9}' | tail -5"))
-		saves(2)
+		time.Sleep(time.Duration(2+2*n) * time.Second)
+		cut()
+		has := v.stage()
+		t.Logf("cut %d, B has of the checkpoint:\n%s", n+1, has)
+		if strings.Contains(has, "STAGED") {
+			break
+		}
+		if strings.Contains(has, "INTENT") {
+			halves++
+		}
+		if got, err := v.inspects(1, at); err == nil {
+			t.Fatalf("B has a view of a part of the checkpoint: %+v", got)
+		}
+		saves(1)
+	}
+	if halves < 3 {
+		t.Errorf("only %d cuts met the fetch", halves)
 	}
 	v.on(1, nil, "ipfw -q delete 50")
 	heal()
-	var got admin.ReplicaInspection
-	for end := time.Now().Add(10 * time.Minute); ; time.Sleep(5 * time.Second) {
-		if got, err = v.inspects(1, at); err == nil {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatalf("B never had slot %d: %v", at, err)
-		}
+	saves(4)
+	got := v.agrees(1, at, want)
+	if got.Checkpoint.SHA256 != order.Checkpoint {
+		t.Errorf("B's view began at %+v, and A ordered %+v", got.Checkpoint, order)
 	}
-	if got.Digest != want.Digest || got.Checkpoint == (admin.CheckpointOfView{}) {
-		t.Fatalf("slot %d: A has %+v and B has %+v", at, want, got)
-	}
-	t.Logf("B has slot %d as A has it, from checkpoint %+v", at, got.Checkpoint)
-
 	saves(6)
 	at = v.newest()
 	if want, err = v.inspects(0, at); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(rowSlot); ; time.Sleep(2 * time.Second) {
-		if got, err = v.inspects(1, at); err == nil || time.Now().After(end) {
-			break
-		}
-	}
-	if err != nil || got.Digest != want.Digest {
-		t.Errorf("slot %d behind the resync: A has %+v and B has %+v, %v", at, want, got, err)
-	}
+	v.agrees(1, at, want)
 	v.on(3, nil, "sha256sum <"+c+"/base | cmp - "+v.dir+"/base.sum")
 	umount()
 	v.notOver(0)
 	v.notOver(2)
 	for _, m := range []int{1, 2, 0} {
 		v.term(m)
+	}
+}
+
+// agrees waits until node m has the slot, which must be as want says.
+func (v *labVMs) agrees(m int, slot uint64, want admin.ReplicaInspection) admin.ReplicaInspection {
+	v.t.Helper()
+	for end := time.Now().Add(rowSlot); ; time.Sleep(5 * time.Second) {
+		got, err := v.inspects(m, slot)
+		if err == nil {
+			if got.Digest != want.Digest || got.Objects != want.Objects || got.Bytes != want.Bytes {
+				v.t.Fatalf("slot %d: A has %+v and %s has %+v", slot, want, v.names[m], got)
+			}
+			v.t.Logf("%s has slot %d as A has it: %+v", v.names[m], slot, got)
+			return got
+		}
+		if time.Now().After(end) {
+			v.t.Fatalf("%s never had slot %d: %v\n%s", v.names[m], slot, err, v.stage())
+		}
 	}
 }
