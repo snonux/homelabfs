@@ -42,6 +42,8 @@ import (
 // Begun gives the launches that the logs of this node's controller know under an authority (takeover.Begun). It has to
 // read them through the stores that write them, or a log that grows meanwhile can look damaged. Nil is a node without a
 // controller: it reads them itself.
+//
+// Fence is what a node needs whose takeovers can ask a fence broker; nil is one whose takeovers cannot.
 type TakeoverOptions struct {
 	Pause       time.Duration
 	Attempts    participant.Attempts
@@ -51,6 +53,7 @@ type TakeoverOptions struct {
 
 	EmergencyChanged func(error) bool
 	Begun            func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error)
+	Fence            *FenceOptions
 }
 
 // noAttempts is a node without a client for etcd: nobody is the controller of anything.
