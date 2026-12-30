@@ -46,11 +46,11 @@ func TestRemoveStaleSocketOnlyOurDeadOne(t *testing.T) {
 			deadSocket(t, p+"x", 0o600)
 			must(t, os.Symlink(p+"x", p))
 		}, "not a socket"},
-		"a fifo":                {func(t *testing.T, p string) { must(t, unix.Mkfifo(p, 0o600)) }, "not a socket"},
-		"another mode":          {func(t *testing.T, p string) { deadSocket(t, p, 0o666) }, "with mode 0600"},
-		"a shared directory":    {func(t *testing.T, p string) { deadSocket(t, p, 0o600); must(t, os.Chmod(filepath.Dir(p), 0o755)) }, "preserved"},
-		"somebody listens":      {func(t *testing.T, p string) { t.Cleanup(livingSocket(t, p, 0o600)) }, "answers there"},
-		"a socket of datagrams": {datagrams, "preserved"},
+		"a fifo": {func(t *testing.T, p string) { must(t, unix.Mkfifo(p, 0o600)) }, "not a socket"},
+		"somebody listens, and no mode is set yet": {func(t *testing.T, p string) { t.Cleanup(livingSocket(t, p, 0o755)) }, "answers there"},
+		"a shared directory":                       {func(t *testing.T, p string) { deadSocket(t, p, 0o600); must(t, os.Chmod(filepath.Dir(p), 0o755)) }, "preserved"},
+		"somebody listens":                         {func(t *testing.T, p string) { t.Cleanup(livingSocket(t, p, 0o600)) }, "answers there"},
+		"a socket of datagrams":                    {datagrams, "preserved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := testConfig(t).SocketPath

@@ -173,14 +173,13 @@ Before anybody uses it on a volume that is needed:
 
 Open of T15:
 
-- Findings 14 and 15, before a real use: a seal at the end of a copy proves the next frame too and is not asked, and a journal that a report names only by its cut end counts as not named. Both need a disk that lost what it had synced.
+- Finding 14, before a real use: a seal at the end of a copy proves the next frame too and is not asked. It needs a disk that lost what it had synced.
 - Finding 16, before two builds run together: an older C beside a newer B closes and then waits for the new build.
 - One third of the tests of `normalnode` was once killed for lack of memory (9 GB) beside two others. The same binary with the same tests stayed below 3 GB when run again: cause not found.
 - Finding 12, before transactions over a takeover: `cutEndMark` and `atOrigin` of the transaction recovery can wait for good on a disk that a takeover accepted.
 - A cut frame directly behind a trimmed one waits for good. No real power loss of a disk was tried.
 - The end of B or C between I4 and the first write of the successor closes the volume for good; so does an A that never comes back, for its copies (RC16). A's disk is not asked in a cold start (finding 6).
 - Host boot: a record that no start followed (finding 5) goes with the slice that hands over the launch. `--cold` is refused while a node has an older build (finding 3).
-- Dead sockets: a kill between `bind` and `chmod` leaves a socket that the next start refuses (finding 1); the operator removes it.
 - `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
 
 Next: T16.

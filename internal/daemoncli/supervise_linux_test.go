@@ -951,7 +951,7 @@ func TestRemoveStaleSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.SetUnlinkOnClose(false)
-	stays("a listener with another mode", "with mode 0600")
+	stays("a listener with another mode", "answers")
 	if err := os.Chmod(name, 0o600); err != nil {
 		t.Fatal(err)
 	}
