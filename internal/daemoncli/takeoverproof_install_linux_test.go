@@ -2,7 +2,7 @@
 
 package daemoncli
 
-// I2 to I4 of a takeover over real daemons and a real etcd (task ad5, T12), behind what TestProofChoice has.
+// I2 to V1 of a takeover over real daemons and a real etcd (task ad5, T12), behind what TestProofChoice has.
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -81,7 +82,8 @@ func (x *surveying) installs(sets [3]survey.Set, next record.NormalAuthority, sa
 	r := coord.ActivateRequest{Attempt: x.attempt.Attempt, Authority: hexHash(q.Manifest.Successor), Manifest: hex.EncodeToString(digest[:]), Sequencer: coord.Launch(next.Sequencer), Partner: coord.Launch(next.OwnerPartner),
 		Activations: []coord.MemberRevision{{Volume: uuidN(7)}}}
 	x.chosen(false, record.Hash{})
-	if _, err := x.p.ctl.Activate(x.t.Context(), r); err != nil {
+	active, err := x.p.ctl.Activate(x.t.Context(), r)
+	if err != nil {
 		x.t.Fatal(err)
 	}
 	if _, err := x.p.ctl.Activate(x.t.Context(), r); !errors.Is(err, coord.ErrConflict) {
@@ -91,6 +93,36 @@ func (x *surveying) installs(sets [3]survey.Set, next record.NormalAuthority, sa
 	e := takeover.ReadEtcd(x.t.Context(), x.p.ctl, uuidN(7))
 	if l := e.Blocks(x.auth, x.hash, x.auth.RegistryRevision); len(l) == 0 || !slices.ContainsFunc(l, func(l takeover.Line) bool { return l.Name == takeover.BlockSucceeded }) {
 		x.t.Errorf("against a takeover of the old authority stands only %v", l)
+	}
+	x.keeps(q, digest, uint64(active.Revision))
+}
+
+// keeps is I5 and V1 over the real door: both daemons keep the activation, and none of them has anything that serves it.
+func (x *surveying) keeps(q record.ReportInstall, manifest record.Hash, revision uint64) {
+	x.t.Helper()
+	m := q.Manifest
+	q.Writes = false
+	a := record.ReportActive{Install: q, View: record.Hash{1}, Through: 1, Activation: record.SeenActivation{Attempt: m.Transition, Authority: m.Successor, Manifest: manifest, Revision: revision,
+		Sequencer: m.Sequencer, Partner: m.Partner, Lineage: []record.Hash{x.hash}}}
+	want, err := record.SeenActivationHash(a.Activation)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	for _, n := range []int{2, 1} {
+		says, err := x.courier().Active(x.t.Context(), record.ReportActivated, x.pair[n], a)
+		if err != nil || says.Kept != want {
+			x.t.Fatalf("daemon %d keeps %+v, %v", n, says, err)
+		}
+		if _, err := x.courier().Active(x.t.Context(), record.ReportServe, x.pair[n], a); takeover.EndName(err) != "NEEDS_OPERATOR(serve-not-built:"+x.pair[n].Node.String()+")" {
+			x.t.Fatalf("daemon %d: %v", n, err)
+		}
+		files, err := normalnode.NewSuccessorFiles(x.s.configs[n].AllOriginAuthority, x.pair[n].Node)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		if kept, ok, err := files.KeptActivation(); err != nil || !ok || !reflect.DeepEqual(kept, a.Activation) {
+			x.t.Fatalf("daemon %d has %+v on its disk, %v %v", n, kept, ok, err)
+		}
 	}
 }
 
