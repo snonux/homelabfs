@@ -224,7 +224,7 @@ func TestAPeerThatKeepsNoJoinRecord(t *testing.T) {
 		n, p := w.start(2), w.start(4)
 		j := w.joinOf(n, 2)
 		j.Guest.Launch.Launch = id(99)
-		if err := p.takeover.fence.joins.Keep(t.Context(), j); err != nil {
+		if err := p.takeover.fence.joins.Keep(t.Context(), j, nil); err != nil {
 			t.Fatal(err)
 		}
 		w.waits(n, "another join record")
@@ -302,7 +302,7 @@ func TestTheRunsOfBothNodesOfThePair(t *testing.T) {
 	other.Daemon.Incarnation = id(50)
 	differs := other
 	differs.Guest.Launch.Launch = id(51)
-	if err := errors.Join(b.takeover.fence.joins.Keep(t.Context(), other), c.takeover.fence.joins.Keep(t.Context(), differs)); err != nil {
+	if err := errors.Join(b.takeover.fence.joins.Keep(t.Context(), other, nil), c.takeover.fence.joins.Keep(t.Context(), differs, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := runs(c); !errors.Is(err, participant.ErrJoinConflict) {

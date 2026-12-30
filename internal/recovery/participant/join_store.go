@@ -252,8 +252,9 @@ func (s *JoinStore) Joins(ctx context.Context, authority record.Hash) ([]Join, e
 	return append([]Join(nil), j.all...), nil
 }
 
-// Keep returns nil only once j is synced here. The same record again is no other one.
-func (s *JoinStore) Keep(ctx context.Context, j Join) error {
+// Keep returns nil only once j is synced here. The same record again is no other one. A new one is written only if refuses, which may be nil,
+// gives no error. It is asked while nobody can read: so whoever reads behind the moment from which it refuses sees all that is ever kept.
+func (s *JoinStore) Keep(ctx context.Context, j Join, refuses func() error) error {
 	raw, err := EncodeJoin(s.cluster, j)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -277,6 +278,11 @@ func (s *JoinStore) Keep(ctx context.Context, j Join) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if refuses != nil {
+		if err := refuses(); err != nil {
+			return err
+		}
 	}
 	ctx = context.WithoutCancel(ctx)
 	dir := s.dir() + "/" + hex.EncodeToString(j.Authority[:])

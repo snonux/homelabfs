@@ -32,6 +32,9 @@ type FenceOptions struct {
 // another one of the authority.
 var ErrNoJoin = errors.New("normalnode: the join record of this launch is not known to be at another node of the authority")
 
+// ErrJoinsClosed refuses the join record of a new launch of the lost node: this node has promised, for good, that the authority ends.
+var ErrJoinsClosed = errors.New("normalnode: JOINS_CLOSED: a takeover ends this authority, and no new launch of the node that it replaces gets a right under it; the node comes back under the successor")
+
 // ErrFenceHangs: an ask about a join record or a floor is at a disk that does not return.
 var ErrFenceHangs = errors.New("normalnode: an ask about a join record or a floor does not return")
 
@@ -43,7 +46,8 @@ type fenceSide struct {
 	allow   codec.Allowlist
 	joins   *participant.JoinStore
 	floors  *participant.FloorStore
-	route   TakeoverRoute // to bring a record; a test sets another one
+	route   TakeoverRoute                        // to bring a record; a test sets another one
+	closed  func(record.Hash, record.UUID) error // Node.closedToJoins
 	askTime time.Duration
 	pause   time.Duration // between two tries to bring a record
 
@@ -58,6 +62,7 @@ type fenceSide struct {
 	over      bool // nothing is brought any more
 	confirmed map[record.Hash]bool
 	next      map[record.Hash]joinTry
+	told      map[record.Launch]bool // launches without a record here that a controller was told of while they could still join
 }
 
 // joinTry is a try that failed.
@@ -77,7 +82,7 @@ func (n *Node) startFence(ctx context.Context, root *vfs.OS, cluster record.UUID
 	}
 	id, g := n.lifetime.Identity(), o.Fence.Guest
 	f := &fenceSide{cluster: cluster, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, guest: g, allow: allow, askTime: n.askTime, pause: pause,
-		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}}
+		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, told: map[record.Launch]bool{}}
 	switch {
 	case o.FrontEnd:
 		return nil, errors.New("normalnode: a join record cannot say which views a mounted front end has: no fence broker beside one")
@@ -182,7 +187,7 @@ func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by rec
 	}
 	// The daemon launch is its own serving generation: it is fixed before any right, no other launch has it, and it ends with this one.
 	j := participant.Join{Authority: by, Daemon: f.self, Guest: f.guest, Generation: f.self.Incarnation}
-	if err := f.joins.Keep(ctx, j); err != nil {
+	if err := f.joins.Keep(ctx, j, nil); err != nil { // no right comes of it alone
 		return err
 	}
 	raw, err := participant.EncodeJoin(f.cluster, j)
@@ -328,6 +333,60 @@ func (f *fenceSide) says(ctx context.Context, h record.ControlHeader, ask record
 	return out
 }
 
+// closedToJoins is why no new launch of node may join under authority any more, nil if it may. C1 is behind the promises of both nodes that
+// stay, so whatever is read of their records behind it has every launch of the third one that can ever have a right. These two are let in
+// still: a later attempt needs the record of a C that was started again, and a new launch of either ends the attempt anyway.
+func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
+	kept, err := n.keptActivation()
+	if err != nil {
+		return fmt.Errorf("whether a successor is active is not known here: %w", err)
+	}
+	if kept != nil && slices.Contains(kept.Lineage, authority) {
+		return ErrJoinsClosed
+	}
+	a, hash, ok := n.takeoverAuthority()
+	if !ok || hash == authority && node != a.Sequencer.Node {
+		return nil // without an authority there is no promise
+	}
+	for _, v := range a.Volumes {
+		lineage, _ := n.floorOf(a, v)
+		f, err := n.promises.Floor(lineage)
+		if err != nil {
+			return err
+		}
+		if f.Promise != nil && f.Promise.PredecessorAuthority == authority {
+			return ErrJoinsClosed
+		}
+	}
+	return nil
+}
+
+// mayTell is whether a controller hears of a launch that only a session names, by the look d at this disk. One of the lost node that has no
+// record here and gets none any more never has a right, and an attempt that heard of it would wait for its record for good. One that was told
+// gets its record all the same. A look at a disk that hangs is a wait, and the next one tells what this one leaves out.
+func (f *fenceSide) mayTell(l record.Launch, d planDisk) bool {
+	if f == nil || slices.ContainsFunc(d.joined, func(j participant.Join) bool { return j.Daemon == l }) {
+		return true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.told[l] && (d.hangs != nil || d.joinsClosed != nil && l.Node == d.joinsOf) {
+		return false
+	}
+	f.told[l] = true
+	return true
+}
+
+func (f *fenceSide) refuses(authority record.Hash, l record.Launch) error {
+	f.mu.Lock()
+	told := f.told[l]
+	f.mu.Unlock()
+	if told {
+		return nil
+	}
+	return f.closed(authority, l.Node)
+}
+
 // keepJoin takes only the record of the launch that brings it, about the authority of the header. One of a guest that this node
 // does not know would later stop every takeover here.
 func (f *fenceSide) keepJoin(ctx context.Context, h record.ControlHeader, raw []byte) error {
@@ -340,5 +399,5 @@ func (f *fenceSide) keepJoin(ctx context.Context, h record.ControlHeader, raw []
 	case !f.enrolled(j.Guest):
 		return errors.New("the allowlist of this node does not have the guest of the join record")
 	}
-	return f.joins.Keep(ctx, j)
+	return f.joins.Keep(ctx, j, func() error { return f.refuses(j.Authority, j.Daemon) })
 }

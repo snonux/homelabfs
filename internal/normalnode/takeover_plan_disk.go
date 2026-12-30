@@ -89,6 +89,9 @@ type planDisk struct {
 	aside         string          // the own journal of which an end was set aside, as far as it is a mark for the report
 	launches      []record.Launch // of the attempts that began here against the authority; only a look for facts asks
 	launchesErr   error
+	joined        []participant.Join // the join records here; so too, as the next two
+	joinsClosed   error              // why no new launch of joinsOf may join any more
+	joinsOf       record.UUID
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
 	selected      uint64 // the highest of which a certificate is known here
