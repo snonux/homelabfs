@@ -38,6 +38,7 @@ func (n *Node) ServeTakeovers(ctx context.Context, log *slog.Logger, h TakeoverH
 	}
 	sessions.Tell(n.tellFacts)
 	sessions.Reports(n.answerReport)
+	sessions.Fences(n.tellFence)
 	ctx, end := context.WithCancel(ctx)
 	var all sync.WaitGroup
 	defer all.Wait()

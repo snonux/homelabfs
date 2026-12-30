@@ -209,6 +209,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 		return Served{}, err
 	}
 	k, err := v.inherits(ctx, r, p)
+	if err == nil {
+		err = v.n.join(ctx, s.Authority, s.Hash) // under the successor this launch has other rights, and another takeover closes them
+	}
 	if err != nil {
 		return Served{}, err
 	}

@@ -181,5 +181,5 @@ Two control bodies on the takeover session, also for `S5` to `V1`, **built** 202
 - **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
 - **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
 - **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
-- An install into a node that runs, on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
+- An install into a node that runs, on such a session: bit 0 and other `features` values, decided with T12. 54 and 55 are [reports](#the-messages-of-s1-and-s2), 56 and 57 [join records and floors](11-broker-process.md#the-join-record-at-the-nodes).
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

@@ -43,7 +43,8 @@ import (
 // read them through the stores that write them, or a log that grows meanwhile can look damaged. Nil is a node without a
 // controller: it reads them itself.
 //
-// Fence is what a node needs whose takeovers can ask a fence broker; nil is one whose takeovers cannot.
+// Fence is what a node needs whose takeovers can ask a fence broker; nil is one whose takeovers cannot. It is refused beside
+// FrontEnd: a join record is written before anything is mounted, and says nothing of views.
 type TakeoverOptions struct {
 	Pause       time.Duration
 	Attempts    participant.Attempts
@@ -85,6 +86,7 @@ const (
 	HeldGeneration   = "FOREIGN_GENERATION"
 	HeldEarlierData  = "EARLIER_DATA"  // the disk holds data that it is not of
 	HeldStartupFloor = "STARTUP_FLOOR" // Held.Floor says why it is not complete
+	HeldJoin         = "JOIN_RECORD"   // no other node is known to have the join record of this launch
 	HeldEmergency    = "EMERGENCY"
 	HeldOther        = "OTHER"
 
@@ -166,6 +168,8 @@ type takeoverStart struct {
 	root      sealRoot   // the control directory
 	reporting sync.Mutex // held by the one report that is being made (takeover_report.go)
 	reports   reportMemory
+
+	fence *fenceSide // TakeoverOptions.Fence, nil without it
 }
 
 // startTakeover opens the answer store. One that cannot be read refuses the start, as the
@@ -201,6 +205,9 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return fmt.Errorf("answers of takeover steps: %w", err)
 	}
 	n.services = append(n.services, t.answers)
+	if t.fence, err = n.startFence(ctx, root, cluster, o, t.pause); err != nil {
+		return err
+	}
 	attempts := o.Attempts
 	if attempts == nil {
 		attempts = noAttempts{}
@@ -233,6 +240,9 @@ func (n *Node) EndSteps() error {
 		return fmt.Errorf("normalnode: nothing is closed: %w", err)
 	}
 	if err := n.takeover.endServing(since.Add(n.askTime)); err != nil {
+		return fmt.Errorf("normalnode: nothing is closed: %w", err)
+	}
+	if err := n.takeover.fence.end(since.Add(n.askTime)); err != nil {
 		return fmt.Errorf("normalnode: nothing is closed: %w", err)
 	}
 	return nil
@@ -302,7 +312,12 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	if stopped() {
 		return false, ctx.Err()
 	}
-	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
+	t.isAt("the join record", by)
+	unjoined := n.join(ctx, authority, by) // also if something else holds the node, as it can take part in a takeover
+	if stopped() {
+		return false, ctx.Err()
+	}
+	installs := data == nil && gates == nil && shut == nil && unjoined == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
 		t.isAt("the startup floor", by)
 		t.floor = n.completeFloor(ctx, authority)
@@ -312,7 +327,7 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 			return false, ctx.Err()
 		}
 	}
-	causes := []error{shut, gates, data, t.floor} // all of them, for the log and the status; heldReason picks one
+	causes := []error{shut, gates, data, t.floor, unjoined} // all of them, for the log and the status; heldReason picks one
 	for _, e := range causes {
 		if err != nil && e != nil {
 			err = fmt.Errorf("%w. And: %w", err, e)
@@ -320,7 +335,7 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 			err = e
 		}
 	}
-	switch only := data == nil && gates == nil && shut == nil; {
+	switch only := data == nil && gates == nil && shut == nil && unjoined == nil; {
 	case err == nil:
 	case only && errors.Is(t.floor, participant.ErrAsked): // as at the door: this install goes first from now on
 		if done, e := t.door.ShutOwn(by); e == nil {
@@ -363,7 +378,7 @@ func heldReason(err error) string {
 		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {participant.ErrFailed, HeldStoreFailed}, {participant.ErrBlocked, HeldAnswer},
 		{participant.ErrGatesUnanswered, HeldUnanswered}, {participant.ErrGatesStopped, HeldGates}, {ErrStoppedGates, HeldAnswer}, {ErrEarlierData, HeldEarlierData},
 		{participant.ErrAsked, HeldAsked}, {participant.ErrOtherInstall, HeldInstalling}, {ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
-		{errEarlierLaunch, HeldEarlierLaunch},
+		{ErrNoJoin, HeldJoin}, {errEarlierLaunch, HeldEarlierLaunch},
 	} {
 		if errors.Is(err, r.is) {
 			return r.name
