@@ -1,14 +1,15 @@
 #!/bin/bash
 # takeover.sh [GO TEST ARGUMENT...]: node A dies under load and C takes the volume over with B
 # (ad5, docs/spec/Takeover part 19), with real daemons in the FreeBSD VMs n0 (A), n1 (B) and n2 (C)
-# of three-nodes.sh: TestLabTakeoverThreeVMs, and TestLabTakeoverCutOffThreeVMs with an A that is
-# only cut off and a slow disk at B. What is missing is made. etcd runs on this machine,
+# of three-nodes.sh: TestLabTakeoverThreeVMs, TestLabTakeoverCutOffThreeVMs with an A that is
+# only cut off and a slow disk at B, and TestLabTakeoverTwiceThreeVMs, in which A comes back and
+# then B is lost, and TestLabTakeoverControllerDiesThreeVMs. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
 # so it outlives A. The fence host of the test (internal/recovery/exclusion/fencehost) has to start
 # the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
 # and are off afterwards. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
 # Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 7 GB of memory.
-# Exit 0 only if both passed; a skip is no pass.
+# Exit 0 only if all passed; a skip is no pass.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
@@ -30,6 +31,6 @@ if $VM list | grep '^n[012] .* running$'; then
 fi
 
 log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 60m -v -run '^TestLabTakeover(CutOff)?ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLabTakeover(CutOff)?ThreeVMs' "$log")" = 2 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 150m -v -run '^TestLabTakeover(CutOff|Twice|ControllerDies)?ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -cE '^--- PASS: TestLabTakeover(CutOff|Twice|ControllerDies)?ThreeVMs' "$log")" = 4 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

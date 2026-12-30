@@ -45,8 +45,8 @@ func (n *Node) WriteBase(ctx context.Context, w io.Writer) error {
 	return k.view.WriteBase(contextWriter{ctx, w}, hash)
 }
 
-// SaveBase puts the base of the installed authority beside its file, in the place where a node looks for it that comes back, and
-// names what such a node needs: the file of the authority and this one. A base that is there is replaced, by the same bytes.
+// SaveBase puts the base of the installed authority beside its file again, and names what a node needs that comes back: the file of the
+// authority and this one. It has been there since V1 (saveBase).
 func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 	hash, ok := n.repl.installedHash()
 	switch {
@@ -57,11 +57,21 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 	case !ok || n.repl.roles.succeeds(hash) == nil:
 		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
 	}
+	return n.saveBase(ctx, hash, n.repl.roles.succeeds(hash))
+}
+
+// saveBase puts what the successor hash begins with, k, in the place where a node looks for it that starts again. B and C do it before
+// they serve: from then on each of the two disks alone has what no journal of the new epoch says. A base that is there is replaced, by
+// the same bytes.
+func (n *Node) saveBase(ctx context.Context, hash record.Hash, k *succession) ([]string, error) {
 	var raw bytes.Buffer
-	if err := n.WriteBase(ctx, &raw); err != nil {
+	if err := k.view.WriteBase(contextWriter{ctx, &raw}, hash); err != nil {
 		return nil, err
 	}
 	s := n.takeover.successors
+	if s == nil {
+		return nil, n.takeover.noSuccessor
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok, err := s.load(hash); err != nil || !ok {
@@ -78,6 +88,14 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 		return nil, errors.Join(fmt.Errorf("base: %w", err), os.Remove(temp))
 	}
 	return []string{s.path(hash), s.BasePath(hash)}, s.syncNames(filepath.Dir(s.name))
+}
+
+// baseSeen is one state of a base file.
+type baseSeen struct {
+	successor       record.Hash
+	dev, ino        uint64
+	size            int64
+	written, change unix.Timespec
 }
 
 type contextWriter struct {
@@ -111,20 +129,25 @@ func (s *SuccessorFiles) base(successor record.Hash) (*nextview.View, error) {
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxBaseBytes {
-		return nil, fmt.Errorf("%w: %s is no file of at most %d GiB", ErrBaseFile, path, maxBaseBytes>>30)
+	if err := checkPrivateUpTo(st, maxBaseBytes); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
 	}
-	raw := make([]byte, info.Size())
+	is := baseSeen{successor, st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim}
+	if s.refused != nil && s.refusedBase == is {
+		return nil, s.refused // the daemon asks at each tick, and the file can be large
+	}
+	raw := make([]byte, st.Size)
 	if _, err := io.ReadFull(f, raw); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
 	}
 	v, err := nextview.ReadBase(raw, successor)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+		s.refusedBase, s.refused = is, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+		return nil, s.refused
 	}
 	if err := s.synced(s.syncFile(f)); err != nil {
 		return nil, err

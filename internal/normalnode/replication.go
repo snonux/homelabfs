@@ -549,8 +549,15 @@ func readPrivateFile(name string) ([]byte, bool, error) {
 // mode exactly 0600 (no setuid, setgid or sticky bit), owner equal to the
 // effective UID, one link, bounded size.
 func checkPrivate(st unix.Stat_t) error {
-	if uint32(st.Mode) != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > maxAuthorityBytes {
-		return fmt.Errorf("installed authority must be a private, singly linked, bounded regular file owned by the daemon UID")
+	if err := checkPrivateUpTo(st, maxAuthorityBytes); err != nil {
+		return fmt.Errorf("installed authority: %w", err)
+	}
+	return nil
+}
+
+func checkPrivateUpTo(st unix.Stat_t, most int64) error {
+	if uint32(st.Mode) != unix.S_IFREG|0o600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > most {
+		return fmt.Errorf("it must be a private, singly linked regular file of at most %d bytes, owned by the daemon UID", most)
 	}
 	return nil
 }

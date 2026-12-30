@@ -144,7 +144,7 @@ Before anybody uses it on a volume that is needed:
 
 - T10: findings 3 and 6, and K3 ([dates](../spec/Takeover/11-broker-process.md#c3-at-the-node)). A guest that ended before the broker saw it, or a daemon that was started again in its guest, holds every later takeover.
 - If B or C told a controller of a new launch of A before its own promise, and is started again before that launch's join record came, attempts wait with `discovery`.
-- B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so. No checkpoint is made behind a takeover, so journals and the view only grow.
+- B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
 - No node serves clients from a checkpoint that it fetched (PR 88, `replicaView`: it only reads, and its keys exclude `all_origin_takeover`). With `all_origin_nfs_lab_restart` B has none of C's journal, so there is no takeover on such a volume until B gets a copy.
 - A node with a mount or with transactions is refused. A successor serves none of both.
 - Below the write floor the first write of the successor gets no slot, and reads stay `UNAVAILABLE`.
@@ -155,4 +155,7 @@ Before anybody uses it on a volume that is needed:
 - Nothing clears `replica-lost-v3` or an end that was set aside, and nothing makes room in a full answer store.
 - Release notes: an older build does not start with an audit log that has takeover lines, `takeover-floors` among them.
 
-Next: the takeover in VMs with a real broker; T14 (A comes back, a second takeover) and T15 (cold start).
+- **2026-12-30** T14: A comes back behind a takeover and keeps copies, a second takeover goes from B to C and A, checkpoints go on, all by commands alone and reviewed ([report](../reviews/REVIEW-ad5-t14.md), [part 21](../spec/Takeover/21-a-node-that-comes-back.md)). The first takeover ran in three FreeBSD VMs with the real broker over QEMU, to `FINISHED`: `tools/cloud/takeover.sh`.
+- Open of T14: B1 and B2 of the report, `errCheckpointLineage`, and a start of a daemon in the guest where the pair lives.
+
+Next: T15 (cold start), and a mounted volume over a takeover.

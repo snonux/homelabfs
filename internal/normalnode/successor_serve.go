@@ -237,6 +237,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	if err == nil {
 		err = v.n.join(ctx, s.Authority, s.Hash) // under the successor this launch has other rights, and another takeover closes them
 	}
+	if err == nil {
+		_, err = v.n.saveBase(ctx, s.Hash, k)
+	}
 	if err != nil {
 		return Served{}, err
 	}
@@ -453,6 +456,11 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	}
 	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
 		n.endpoint.AnyLaunch(node)
+	}
+	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that
+		if l.Node != n.repl.local.Node {
+			n.endpoint.OnlyLaunch(l.Node, l.Incarnation)
+		}
 	}
 	if n.readiness == nil {
 		return nil

@@ -94,3 +94,26 @@ func TestABaseIsTheWholeViewOrNothing(t *testing.T) {
 		t.Errorf("a damaged file: %v", err)
 	}
 }
+
+// The promise that an authority came of refuses no checkpoint of it. One about that authority does, and so does one at a node that
+// does not know what the authority began with.
+func TestAPromiseBeforeTheAuthorityRefusesNoCheckpoint(t *testing.T) {
+	p := newPartnerWorld(t)
+	n := &Node{promises: p.promises, repl: &Replication{roles: &roleState{}}}
+	next := p.authority
+	next.Volumes = slices.Clone(next.Volumes)
+	next.Volumes[0].Epoch++
+	refused := func(what string, a record.NormalAuthority, want error) {
+		t.Helper()
+		if ref, err := n.unpromised(t.Context(), a); ref != nil || !errors.Is(err, want) {
+			t.Errorf("%s: %v, %v", what, ref, err)
+		}
+	}
+	p.promise(t.Context())
+	refused("nothing is known of a takeover", next, errPromised)
+	n.repl.roles.inherited.Store(&succession{hash: ptHash(t, next)})
+	refused("the successor", next, nil)
+	refused("the authority before", p.authority, errPromised)
+	n.repl.roles.inherited.Store(&succession{hash: ptHash(t, p.authority)})
+	refused("the promise closes this very one", p.authority, errPromised)
+}

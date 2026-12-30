@@ -40,7 +40,7 @@ func (p *proof) toTheDoor() *throughTheDoor {
 	p.ends()
 	x := &throughTheDoor{activated: &activated{surveying: l.surveys(l.result(participant.StepRights, 1).Promise)}}
 	sets := x.passes()
-	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{{0xc3}})
+	next, err := resolved.Successor(x.auth, x.promise, record.UUID(l.attempt.Reserved[0].History.Configuration), [2]record.Launch(x.pair[1:]), []record.Hash{fenceOf(x.attempt.Attempt)})
 	if err != nil {
 		t.Fatal(err)
 	}

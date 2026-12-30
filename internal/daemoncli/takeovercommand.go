@@ -25,7 +25,7 @@ stopped, move
 
 const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
                                [--supersede UUID]... [--node-gone UUID]... [--on-b]
-                               [--cold]
+                               [--cold] [--stops-recorded]
 
 Begins the takeover of the role of A, which is lost, at the daemon of this node. Give it on C, the
 node that is neither A nor B: if its daemon ends, a later command can still go on there. An
@@ -50,6 +50,9 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
              a stop, made before that guest started again, or by a restart of the host since. For one
              without it the attempt waits, with the volume closed. If only the daemon was started
              again, have the broker stop the guest first.
+--stops-recorded  you know from the fence broker that it recorded the stop of each earlier launch
+             of a guest that was started again since the authority began. Without it such a guest is refused (CANNOT_FENCE). --cold says it too.
+             If it is not true, the attempt waits for that record with the volume closed.
 ` + olderBuildHelp
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
@@ -95,6 +98,7 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
 	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
 	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker can prove each end")
+	f.BoolVar(&r.Recorded, "stops-recorded", false, "the fence broker recorded the stop of each guest that was started again")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

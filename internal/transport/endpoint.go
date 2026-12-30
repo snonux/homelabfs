@@ -320,6 +320,21 @@ func (e *Endpoint) AnyLaunch(peer fsapi.UUID) {
 	delete(e.incarnations, peer)
 }
 
+// OnlyLaunch ends AnyLaunch for peer, which has a role again under the authority of this endpoint, with launch. It changes nothing for a peer
+// that AnyLaunch was not for, and leaves the sessions of launch as they are. If that one is lost too, AnyLaunch is for it anew.
+func (e *Endpoint) OnlyLaunch(peer, launch fsapi.UUID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, had := e.returns[peer]; !had || e.closed || !launch.Valid() {
+		return
+	}
+	delete(e.returns, peer)
+	if e.incarnations[peer] != launch {
+		e.closePeerLocked(peer, false)
+		e.incarnations[peer] = launch
+	}
+}
+
 // expectsLocked says whether launch is one that peer may greet with.
 func (e *Endpoint) expectsLocked(peer, launch fsapi.UUID) bool {
 	if past, ok := e.returns[peer]; ok {

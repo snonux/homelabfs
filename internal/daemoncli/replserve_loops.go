@@ -162,6 +162,7 @@ func (s *replicationServe) step(ctx context.Context) {
 	if !installed || err != nil {
 		return // without err there is none yet, which is no failure
 	}
+	s.report("base of the authority", fsapi.UUID{}, s.node.TakeLateBase()) // without it this node keeps copies all the same
 	r := s.node.Replication()
 	if s.recoveryEndpoint != nil && s.opts.restart {
 		closure, _, ok := r.InstalledAuthority()

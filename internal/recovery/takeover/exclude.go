@@ -58,7 +58,7 @@ func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own reco
 	}
 	asked, _, _ := c.asked(own) // an error comes back with the next one that reads the log
 	err := cfg.Exclusion.Look(ctx, s.authority, s.pair)
-	if cmd.Cold && strings.HasPrefix(WaitReason(err), NoRecordedStop) {
+	if (cmd.Cold || cmd.StopsRecorded) && strings.HasPrefix(WaitReason(err), NoRecordedStop) { // the last thing that the look says, so nothing else is hidden by it
 		err = nil
 	}
 	if err == nil && asked.Reserved == nil {
@@ -82,6 +82,8 @@ func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own reco
 		l.add(BlockDiscovery, "if that launch still runs, see to why its join record is not at another node, and give the command again. If it is over, nothing in this version closes it. "+RestartCost, "%v", err)
 	case reason == "discovery" || strings.HasPrefix(reason, FloorUnknown): // it can pass, and at D5 it must not end the attempt
 		l.add(BlockDiscovery, "see to what that node cannot read", "what C3 needs is not known now (%s): %v", reason, err)
+	case strings.HasPrefix(reason, NoRecordedStop):
+		l.add(BlockCannotFence, "a person: look at the records of the fence broker. If it recorded the stop of that launch, give the command again with --stops-recorded. If it did not, nothing in this version closes it. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
 	default:
 		l.add(BlockCannotFence, "a person: see to the guest or the floor that reason names, before anything is stopped. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
 	}
