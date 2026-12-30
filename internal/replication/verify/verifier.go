@@ -47,6 +47,11 @@
 // package compares its redo with the view's operations and its barrier with the
 // cache-domain inventory. The trusted cut then moves to COMPLETE's cut.
 //
+// # A slot that a successor finished
+//
+// Config.Journals admits a slot whose DECLINE or result is of a later launch of
+// the origin's node, with A's LifetimeSeal as proof (successor.go). Off by default.
+//
 // The verifier does not authenticate sessions, prove physical sync, or prove
 // current RAM retention: source coverage and acceptance references are taken
 // as the caller's already authenticated assertions. Nothing outside tests sets
@@ -91,6 +96,10 @@ type Config struct {
 	// Transactions, when set, checks TransactionPublished here. Nil leaves that
 	// phase to Delegate like every other unknown one.
 	Transactions *Transactions
+	// Journals, when set, lets a later launch of the origin's node finish a slot,
+	// if they have A's proof of the succession (checkSuccessor). Nil, as at A's
+	// sequencer: only the launch that the grant names writes choice and result.
+	Journals Journals
 }
 
 // Verifier checks Candidate, Selection and Publication evidence. Its only
@@ -102,6 +111,7 @@ type Verifier struct {
 	frames    Frames
 	delegate  logicalview.Verifier
 	txns      *Transactions
+	journals  Journals
 
 	mu sync.Mutex
 	// trusted is the predecessor a stage may name (nil: genesis). selected,
@@ -132,7 +142,7 @@ func New(c Config) (*Verifier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("replication verify: installed authority: %w", err)
 	}
-	v := &Verifier{authority: c.Authority, hash: hash, frames: c.Frames, delegate: c.Delegate}
+	v := &Verifier{authority: c.Authority, hash: hash, frames: c.Frames, delegate: c.Delegate, journals: c.Journals}
 	if c.Transactions != nil {
 		if c.Transactions.Frames == nil {
 			return nil, reject(fsapi.Invalid, "missing transaction chain")

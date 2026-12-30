@@ -641,7 +641,7 @@ func (c *closure) machineBaseline(t *testing.T, v *viewWorld) record.Hash {
 }
 
 // checksAgainst replays slot 1 on the right volume with a check for the baseline hash.
-func (v *viewWorld) checksAgainst(h *replicaHistory, through record.SelectedRef, hash record.Hash, want error) {
+func (v *viewWorld) checksAgainst(h fsservice.ReplicaHistory, through record.SelectedRef, hash record.Hash, want error) {
 	t := v.t
 	t.Helper()
 	right := v.closureOfA().machineBaseline(t, v)

@@ -17,9 +17,17 @@ import (
 // No unresolved grant straddles the checkpoint in this path. Each journal
 // position used in a later slot must be beyond all earlier phases, and
 // each daemon lifetime writes all its phases to one journal (lifetimes).
-// A node may have restarted before the cut or in the suffix. A write that
-// a successor finished, with its DECLINE or with the result of its
-// predecessor's COMMIT, is no ordinary one and is refused.
+// A node may have restarted before the cut or in the suffix.
+//
+// A write that a successor finished, with its DECLINE or with the result of
+// its predecessor's choice, needs A's LifetimeSeal as proof, which verify
+// looks for in A's journal (verify.Config.Journals). So do the successor's own
+// writes behind it in the same journal, if there was no write to finish. So frames
+// must be a ReplicaHistory for both; with any other source they are refused.
+//
+// retired hands over every claim up to the cut in the order of the slots
+// (baseline.EachClaim). It is asked only if the journals of the cut need it
+// (cutLifetimes). nil: they are not known, and such a cut is refused.
 //
 // One exception: B's receipts in a stream of their own exist in RAM only
 // (KeptPartners.For), so no cut has that stream. Their positions are
@@ -27,7 +35,7 @@ import (
 //
 // The check serves one restore. It advances its positions before the last
 // checks, so after an error it refuses even the genuine publication.
-func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
+func CheckReplicaPublications(m record.ClosureCheckpoint, retired logicalview.RetiredClaims, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
 	if m.IssuedThrough != m.Cut.Slot.Serial || len(m.Unresolved) != 0 {
 		return nil, fsapi.Unsupported
 	}
@@ -35,7 +43,7 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 		// The empty suffix needs no frames. Any grant lookup will fail.
 		frames = verify.FrameMap{}
 	}
-	pos, err := cutPositions(m)
+	pos, err := cutPositions(m, retired)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +52,8 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 
 // checkPublications checks what follows trusted, or with nil all from slot 1 on.
 func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, frames verify.Frames, pos positions) (logicalview.CheckPublication, error) {
-	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: trusted})
+	journals, _ := frames.(ReplicaHistory)
+	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: trusted, Journals: journals})
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +65,36 @@ func checkPublications(a record.NormalAuthority, trusted *record.SelectedRef, fr
 			}
 			return fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
 		}
+		if err := checkHandover(v, claim, frames, pos); err != nil {
+			return err
+		}
 		if err := v.Check(ctx, logicalview.Check{Authority: a, Phase: logicalview.Publication, Stage: claim.Stage, Evidence: *claim.Evidence}); err != nil {
 			return err
 		}
 		return checkPublishedRedo(ctx, before, claim, frames)
 	}, nil
+}
+
+// checkHandover has v prove that A could give the slot of c in a journal which
+// another launch wrote last (grant). It notes the slot for the next.
+func checkHandover(v *verify.Verifier, c logicalview.Claim, frames verify.Frames, pos positions) error {
+	_, p, err := heldPayload[record.SlotSelection](frames, c.Evidence.Selected.Certificate)
+	if err != nil {
+		return err
+	}
+	origin := c.Stage.Origin
+	if h, ok := pos.moved[origin]; ok {
+		_, choice, err := heldPayload[record.OriginChoice](frames, p.Choice)
+		if err != nil {
+			return err
+		}
+		if err := v.CheckHandover(h, c.Stage.Slot.Serial, p.Grant, choice.Fragment[0]); err != nil {
+			return err
+		}
+		delete(pos.moved, origin)
+	}
+	pos.since[origin] = c.Evidence.Selected.Certificate
+	return nil
 }
 
 // heldFrames remembers the first frame that was asked for and is not held: that
@@ -148,6 +182,8 @@ func publishedOperation(ctx context.Context, before storage.Image, g record.Norm
 
 // Require the sequencer's actual certificate and the origin's result.
 // A matching slot number alone lets a different selection enter the view.
+// The result, or a DECLINE and its result, may be of another launch of the
+// origin. Whether that is its proven successor, the caller asks verify.
 func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos positions) bool {
 	e, g := c.Evidence, c.Stage
 	if e == nil || len(e.Acceptances) != 2 || len(g.Operations) != 1 || len(g.Dependencies) != 0 || len(e.Sources) != 1 {
@@ -165,7 +201,7 @@ func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos position
 	if !ok || p.Slot != g.Slot || !pos.follows(g, p) || len(p.Volumes) != 1 || p.Volumes[0] != g.Origin.Volume {
 		return false
 	}
-	if (p.Outcome == 2) != e.NoEffect || p.Acceptance != e.Acceptances[0] || p.Choice.Creator != g.OriginLaunch || p.Choice.Stream != g.Origin {
+	if (p.Outcome == 2) != e.NoEffect || p.Acceptance != e.Acceptances[0] || p.Choice.Creator != g.OriginLaunch && p.Outcome != 2 || p.Choice.Stream != g.Origin {
 		return false
 	}
 	if p.Grant.Kind != record.NormalGrantKind || p.Grant.Creator != ref.Creator || p.Grant.Stream != ref.Stream || p.Grant.Sequence >= ref.Sequence {
@@ -173,11 +209,11 @@ func ordinaryPublication(c logicalview.Claim, frames verify.Frames, pos position
 	}
 	last := e.Acceptances[1]
 	result, err := record.NormalReference(e.Result)
-	if err != nil || e.Sources[0].Last != result || len(e.Sources[0].Dependencies) != 0 || !publicationRefs(g, ref, p, result, last, frames, pos) {
+	if err != nil || !publicationRefs(g, ref, p, result, last, frames, pos) || e.Sources[0].Last != result || len(e.Sources[0].Dependencies) != 0 {
 		return false
 	}
 	res, err := record.DecodeNormal(e.Result)
-	if err != nil || res.Operation != g.Claim || res.Creator != g.OriginLaunch || res.Stream != g.Origin || res.Sequence <= p.Choice.Sequence {
+	if err != nil || res.Operation != g.Claim || res.Creator != p.Choice.Creator && p.Choice.Creator != g.OriginLaunch || res.Stream != g.Origin || res.Sequence <= p.Choice.Sequence {
 		return false
 	}
 	value, ok := res.Payload.(record.NormalResult)
@@ -189,13 +225,20 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 		return false
 	}
 	refs := earlyPositions(frames, p, g)
-	if refs == nil {
+	if refs == nil || !pos.grant(g.OriginLaunch, g.Origin) {
 		return false
 	}
 	for _, ref := range append(refs, p.Choice, p.Acceptance, cert, result, last) {
 		want := g.Origin
 		want.Origin, want.Journal = ref.Creator.Node, ref.Stream.Journal
-		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() || !pos.take(ref) {
+		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() {
+			return false
+		}
+		use := pos.take
+		if ref.Stream == g.Origin && ref.Creator != g.OriginLaunch {
+			use = pos.finish
+		}
+		if !use(ref) {
 			return false
 		}
 	}
@@ -203,9 +246,9 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 }
 
 // The choice names two earlier phases that a selection does not name
-// directly. A valid single-slot graph cannot establish that their
-// positions are still free after the preceding publication. A prepared
-// receipt must also be the recipient's own receipt for this grant.
+// directly. A valid single-slot graph cannot establish that their positions are
+// still free after the preceding publication. A prepared receipt must also be
+// the recipient's own receipt for this grant.
 // An ordinary DECLINE has none, so nothing more is required then.
 func earlyPositions(frames verify.Frames, p record.SlotSelection, g logicalview.Stage) []record.NormalRef {
 	f, ok := exactFrame(frames, p.Choice)
@@ -213,7 +256,7 @@ func earlyPositions(frames verify.Frames, p record.SlotSelection, g logicalview.
 		return nil
 	}
 	c, ok := f.Payload.(record.OriginChoice)
-	if !ok || len(c.Fragment) != 1 || c.Fragment[0].Stream != g.Origin || c.Fragment[0].Creator != g.OriginLaunch {
+	if !ok || len(c.Fragment) != 1 || c.Fragment[0].Stream != g.Origin || c.Fragment[0].Creator != g.OriginLaunch && c.Fragment[0].Creator != p.Choice.Creator {
 		return nil
 	}
 	refs := []record.NormalRef{p.Grant, c.Fragment[0]}

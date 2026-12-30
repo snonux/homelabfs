@@ -264,7 +264,8 @@ The node keeps that word for a retry: one that writes hears of each new cut befo
 | A frame is missing, damaged or not here yet; the disk lost frames before | `Unavailable` or the read's error |
 | Another certificate, another baseline, a frame that does not fit | `Stale` or `Invalid` |
 | A checkpoint, a trimmed journal, a resync anchor, `runs`, a baseline that only A knows | `errViewStart` (`Unsupported`) |
-| A slot of a transaction, a slot that a successor finished, another writer within a journal | `Stale` |
+| A slot of a transaction, a launch that ended, a second journal of one launch | `Stale` |
+| A slot that a later launch of its origin finished, or its own in the same journal, without [A's proof](../spec/Takeover/02-r17-streams-reconciliation.md#a-finished-slot-in-the-replay-of-a-replica) | `Invalid`, or `Unavailable` if a frame of the proof is not here |
 | More slots than the node's view takes | `logicalview.ErrFull` (`NoSpace`) |
 | Another install before or during the rebuild, no session with A | `ErrNotReady` |
 

@@ -7,7 +7,8 @@
 > origin-only and replica-only reconciliation, stage-then-DECLINE and the RC17
 > decisions. **Sections:** Old journal stream continuation and torn tails
 > (G-04, stream route); Ledger persistence for reconciliation (G-10); Codec
-> dependency for R02; Origin-only and replica-only reconciliation; 7r3
+> dependency for R02; Origin-only and replica-only reconciliation; A
+> finished slot in the replay of a replica; 7r3
 > clause-to-mechanism check; RC17 implementation decisions; and 1 more. This
 > summary is not normative; the text below decides.
 
@@ -401,6 +402,57 @@ private roots, by `5r3` delivery and the receiver checkpoint record of R12. A
 trimmed-history start without that checkpoint path is
 `WAITING(checkpoint-bootstrap)`. Current genesis-only replay is not
 checkpoint-aware startup.
+
+### A finished slot in the replay of a replica
+
+Added 2026-12-29 (`hb5`). A replica that rebuilds a view from frames
+(`fsservice.CheckReplicaPublications`, `CheckGenesisPublications`) accepts a
+slot whose grant names launch `Old` of origin O, and that another launch `S` of
+O finished, in these forms (`replication/verify/successor.go`):
+
+- `staged`: the DECLINE and the result are of S.
+- `pending`, `decline`: the COMMIT or DECLINE is of `Old`, the result of S.
+- `staged` without the grant on O's disk: the fragment, the DECLINE and the
+  result are of S. No checkpoint takes such a slot (`closure`), so none lies behind a cut.
+
+O is neither A's nor B's node. All of the following must hold, or the slot is
+refused:
+
+1. A's stream of the grant is held without a gap from the grant to A's receipt
+   for the frame of S: CHOICE for a DECLINE, RESULT for a result. Between the
+   two lies exactly one `LifetimeSeal` for a launch of O, and before the
+   receipt for the DECLINE if S declined. It may lie behind the certificate of
+   an old COMMIT, which A can have selected before `Old` ended.
+2. The seal is A's, of this authority, with `Old` and `Successor` = S,
+   `IssuedThrough` at or past the slot, and the grant in `Grants`. The grant is
+   in `Unresolved` if and only if S declined it.
+3. The report that the seal lists for O's stream is held and agrees with the
+   seal. It lists the fragment, and behind it as `Choices` exactly the selected
+   choice of `Old`, or none if S declined, and no result. If the fragment is of
+   S, the report lists none without a result instead. A write frame that it
+   names as `Last` is listed. It lies before every frame of S for this slot.
+4. The result is the grant's fixed value for the certificate's outcome.
+
+Decisions (fail closed): a second seal for O within one slot is refused, so
+also the re-seal of the [worked example](#origin-only-and-replica-only-reconciliation),
+until a daemon can write one. So is a seal in another stream than the grant's
+(a closure of several volumes). The evidence of such a slot names one source of
+O's stream, as A's own does: S through the result. S speaks for the frames of
+`Old` too. A view takes any launch of O's node there and leaves the proof to the
+verifier. `verify.Config.Journals` is nil at A's sequencer, which takes none of this.
+
+**Own writes of S** go into a new journal, or on in this one. A slot granted here to
+another launch than the last writer W, whoever ends it, needs the change proved
+(`verify.CheckHandover`). From the certificate of the journal's last slot (or, if
+not held, A's last frame in the cut) to the grant, A's seals for O must lead from W
+to that launch without a break. Each has `Unresolved` empty and `IssuedThrough`
+below the slot; its report lies behind W's frames, in order, `Last` is of the launch
+that ended, and no write is unpublished. A cut that ends in S's report or lists its
+slot here is A's word for the change. Any other writer within a journal is refused.
+
+A journal belongs to the launches that A's grants name in it, not to who wrote
+its last frame. A checkpoint shows that by its slots, and for older slots by
+its claim artifacts.
 
 ### 7r3 clause-to-mechanism check
 

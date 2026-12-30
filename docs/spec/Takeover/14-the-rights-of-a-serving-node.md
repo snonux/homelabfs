@@ -171,7 +171,6 @@ Everything that reads A's committed view or its published history, and what beco
 | Path | Shows it to | After a stop |
 | --- | --- | --- |
 | `closure.publishedEvidence` and `closure.retainedReport` compare each origin's last result with `machine.Coverage` | only A, inside the seal check | `Sequence` holds the sequencer gate |
-| `closure.finishLeft` gives the view the successor that ends the open slot (`view.Adopt`) | nobody: only what the slot's evidence is checked against changes | `Sequence` holds the sequencer gate |
 | `RestartSeal.applyPublished` constructs `recovery.Coverage` | only A, from the rechecked report | `Sequence` holds the sequencer gate |
 | `RestartSeal.install` constructs `recovery.Coverage` | only A, from the acknowledged report | `Sequence` holds the sequencer gate |
 | `closure.quiesced` reads `view.Frontiers().Visible` | the attempt of a move, as the boundary of its `I6` | refused by the sequencer gate inside `Sequence` |
