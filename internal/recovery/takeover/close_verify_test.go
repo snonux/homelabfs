@@ -1,6 +1,7 @@
 package takeover
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -29,6 +30,7 @@ type broker struct {
 	refused map[record.Hash]bool // attestations that the verifier does not take
 	err     error                // of the domains
 	asked   int
+	class   uint8 // of its evidence, 0 for an acknowledgement
 	onAsk   func()
 }
 
@@ -51,7 +53,7 @@ func (b *broker) tells(context.Context, record.NormalAuthority) ([]fence.Domain,
 }
 
 func (b *broker) evidence() []transition.Evidence {
-	return []transition.Evidence{{Class: transition.ClassAcknowledge, Digest: record.Hash{3}, Locator: make([]byte, 32)}}
+	return []transition.Evidence{{Class: cmp.Or(b.class, transition.ClassAcknowledge), Digest: record.Hash{3}, Locator: make([]byte, 32)}}
 }
 
 func (b *broker) Exclude(context.Context, Case, record.UUID) (transition.Outcome, error) {

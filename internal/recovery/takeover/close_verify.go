@@ -20,7 +20,7 @@ import (
 
 const codeC4 uint16 = 36
 
-// surveyNotBuilt is why an attempt ends behind C4.
+// surveyNotBuilt is why an attempt ends behind C4, unless CloseConfig.Survey is there.
 const surveyNotBuilt = "survey-not-built"
 
 // Exclusion is C3 and what it proves (internal/recovery/exclusion). Without one no attempt comes past C2, since nothing
