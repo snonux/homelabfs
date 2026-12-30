@@ -95,7 +95,7 @@ func (n *Node) lacksForServing(etcd ActivationReader) error {
 		return fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
 	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
 		return fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
-	case n.client.reserved():
+	case n.client.reserved() && !n.client.survives:
 		return fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
 	case n.takeover.successors == nil:
 		return fmt.Errorf("%w: %w", ErrServeNotBuilt, n.takeover.noSuccessor)
@@ -457,9 +457,9 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
 		n.endpoint.AnyLaunch(node)
 	}
-	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that
+	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that, or was started again in this takeover
 		if l.Node != n.repl.local.Node {
-			n.endpoint.OnlyLaunch(l.Node, l.Incarnation)
+			n.endpoint.NamesLaunch(l.Node, l.Incarnation)
 		}
 	}
 	if n.readiness == nil {

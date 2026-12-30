@@ -18,6 +18,7 @@ type view struct {
 	snapshots        bool // SnapshotAsk and SnapshotAnswer admitted (AdmitSnapshotRecords)
 	barriers         bool // client sync admitted (AdmitClientBarriers)
 	placement        bool // placement exchange admitted (AdmitPlacementSummaries)
+	goesOn           bool // the lab frontend goes on over a takeover (AdmitLabTakeover)
 	incoming         bool
 	sender, receiver record.Launch
 	// senderRoles and receiverRoles are the declared roles (zero before READY).
@@ -98,7 +99,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, barriers: a.barriers, placement: a.placement, incoming: d == transport.Incoming}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, barriers: a.barriers, placement: a.placement, goesOn: a.goesOn, incoming: d == transport.Incoming}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -138,8 +139,8 @@ func (v view) controlRoles(payload any) error {
 	case record.StageChunk:
 		return v.stage(v.receiver, Sequencer, Origin)
 	case record.Request, record.Cancel:
-		if v.session.frontend && !frontendPair(v.auth.authority, v.sender, v.receiver) {
-			return fmt.Errorf("only C accepts lab mutations")
+		if v.session.frontend && !v.clientsNode() {
+			return fmt.Errorf("only C accepts lab mutations, and behind a takeover only the partner")
 		}
 		return v.need(Origin, Sequencer)
 	case record.RequestReply, record.CancelReply, record.Published:

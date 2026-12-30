@@ -94,6 +94,7 @@ type Authorizer struct {
 	// call. A restart's successor is another launch, and admitted only by a seal.
 	frontend      bool
 	boundFrontend record.Launch
+	goesOn        bool // AdmitLabTakeover
 	// placement admits outgoing PlacementSummary and all PlacementAck frames
 	// (W6, q15); false by default.
 	placement bool
@@ -210,7 +211,7 @@ func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	if err := a.closedLocked(auth); err != nil {
 		return err
 	}
-	if a.frontend && (a.boundFrontend.Node.Valid() || len(auth.Admitted) != 3 || len(auth.Volumes) != 1 ||
+	if a.frontend && (a.boundFrontend.Node.Valid() && !a.goesOn || len(auth.Admitted) != 3 || len(auth.Volumes) != 1 ||
 		!slices.Equal(auth.Admitted, auth.Volumes[0].Replicas)) {
 		return fmt.Errorf("lab frontend requires one fresh authority with three replicas")
 	}
@@ -406,7 +407,7 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return fmt.Errorf("no installed normal authority")
 	case peer.Cluster != a.auth.authority.Cluster || !session.Valid():
 		return fmt.Errorf("foreign cluster or invalid session")
-	case a.boundFrontend == l || a.frontend && a.transactions:
+	case a.boundFrontend == l && !a.goesOn || a.frontend && a.transactions:
 		return fmt.Errorf("lab frontend has no replacement session or transaction mode")
 	case a.admitted(a.local) == 0 || l.Node == a.local.Node:
 		return fmt.Errorf("local launch not admitted by installed authority")

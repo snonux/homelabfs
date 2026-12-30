@@ -43,7 +43,7 @@ func (v *successorServer) writesFirst(ctx context.Context, hash record.Hash, k *
 
 // dispatchFirst is Dispatch for a write that is dropped if the authority hash has a slot, or is another one by now, when its turn comes.
 func (c *Client) dispatchFirst(ctx context.Context, r *fsapi.Request, command fsapi.Command, hash record.Hash) error {
-	if c.reserved() {
+	if c.reserved() && !c.survives {
 		return fsapi.Unsupported
 	}
 	return c.admit(ctx, r, command, clientJob{first: hash})

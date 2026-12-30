@@ -91,7 +91,7 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	if c.ctx.Err() != nil {
 		return fsapi.Result{Code: fsapi.Unavailable} // closed before it was sent
 	}
-	a, _, err := c.repl.clientAuthority()
+	a, hash, err := c.repl.clientAuthority()
 	if err != nil {
 		return failed(err)
 	}
@@ -124,13 +124,21 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	if expired && result.Code == fsapi.IO {
 		c.stopAdmission()
 	}
+	if result.Code == fsapi.IO {
+		c.doubts(call, request.Operation, object, hash, o)
+	}
 	return result
 }
 
 // A timeout only ends this wait. Settle still checks the origin and any
 // denial that raced the timer before answering the caller.
 func (c *Client) waitForMutation(ctx context.Context, o *origin.Origin, id fsapi.UUID) bool {
-	if c.replyTimeout > 0 {
+	if c.survives { // the end of the session ends the wait, or Quit: A can keep a session and never answer, as with a disk that hangs
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(c.mount.quit, cancel)()
+	} else if c.replyTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.replyTimeout)
 		defer cancel()

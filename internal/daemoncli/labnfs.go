@@ -38,13 +38,14 @@ type labNFSSettings struct {
 	second netip.Addr // of another guest, or zero
 	mount  bool       // for a kernel client (labmount.go)
 	again  bool       // C may come back with its data (labrestart.go)
+	over   bool       // it goes on over a takeover
 	bytes  int64
 	// retires: node A forgets what its checkpoints prove, so the volume goes on.
 	retires bool
 }
 
 func hasLabNFSKey(c Config) bool {
-	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != "" || c.AllOriginNFSLabSecondClient != ""
+	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabTakeover || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != "" || c.AllOriginNFSLabSecondClient != ""
 }
 
 // labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
@@ -59,14 +60,17 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if err := checkLabRestart(c); err != nil {
 		return nil, err
 	}
+	if c.AllOriginNFSLabTakeover && (!c.AllOriginNFSLabMount || !hasFenceKey(c) || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge) {
+		return nil, fmt.Errorf("all_origin_nfs_lab_takeover needs all_origin_nfs_lab_mount and %s, and excludes all_origin_nfs_lab_restart and all_origin_nfs_lab_large", fenceDirField)
+	}
 	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginSnapshotCheckpoints || c.AllOriginTakeover) {
 		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_snapshot_checkpoints and all_origin_takeover")
 	}
-	if c.AllOriginCheckpoints && (!c.AllOriginRetirement || !c.AllOriginNFSLabMount || c.AllOriginTakeover) {
-		return nil, errors.New("all_origin_nfs_lab takes all_origin_checkpoints only with all_origin_retirement and all_origin_nfs_lab_mount, and without all_origin_takeover")
+	if c.AllOriginCheckpoints && (!c.AllOriginRetirement || !c.AllOriginNFSLabMount || c.AllOriginTakeover && !c.AllOriginNFSLabTakeover) {
+		return nil, errors.New("all_origin_nfs_lab takes all_origin_checkpoints only with all_origin_retirement and all_origin_nfs_lab_mount, and beside all_origin_takeover only with all_origin_nfs_lab_takeover")
 	}
-	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
-		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _emergency, _accept_loss and trim")
+	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart && !c.AllOriginNFSLabTakeover || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness (but for a restart or a takeover), _emergency, _accept_loss and trim")
 	}
 	listen, err := netip.ParseAddrPort(c.AllOriginNFSLabListen)
 	if err == nil {
@@ -94,7 +98,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 			return nil, errors.New("all_origin_nfs_lab_second_client must differ from all_origin_nfs_lab_client")
 		}
 	}
-	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, labLogicalBytes(c), c.AllOriginRetirement}, nil
+	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover, labLogicalBytes(c), c.AllOriginRetirement}, nil
 }
 
 // labClient is one address that an export at listen may admit.
@@ -161,6 +165,8 @@ type labNFS struct {
 	closed bool
 	server *nfsfront.Server
 	served chan error
+	// mounted is what server leads to at C.
+	mounted *normalnode.LabMount
 
 	// Of the loop alone.
 	endpoint labEnd
@@ -184,12 +190,18 @@ func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*l
 		return nil, fmt.Errorf("all_origin_nfs_lab_listen %v is this node's replication address", replication)
 	}
 	launches, err := incarnations(c.ControlDir)
+	back := false // to an authority that a takeover made: this node may be its partner after the next one
+	if err == nil && settings.over {
+		back, err = normalnode.HasSuccessorFiles(c.AllOriginAuthority)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if first := newRoot && len(launches) == 0; settings.again && restart == first {
 		return nil, errors.New("all_origin_nfs_lab_restart: the first start of a node takes no --restart, and every later one needs it")
-	} else if !first && !settings.again {
+	} else if !first && settings.over && !back {
+		return nil, errors.New("all_origin_nfs_lab: this node ran before, and has no authority that a takeover made. If another node took over, bring the files of takeover-base from it (docs/spec/Takeover part 21) and start again. If none did, no takeover is possible any more: this node stays out, and its data is kept")
+	} else if !first && !settings.again && !back {
 		return nil, errors.New("all_origin_nfs_lab: this node ran before, so it stays out: the lab export takes only the first start of three empty nodes. Its data is kept; a new run needs a new control_dir on every node")
 	}
 	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority(), launches: len(launches)}, nil
@@ -203,8 +215,17 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	t := time.NewTicker(s.opts.tick)
 	defer t.Stop()
 	defer l.facts.stop()
-	away := false
+	away, alone := false, false
 	for !l.told {
+		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Away() != alone {
+			if alone = !alone; alone {
+				l.facts.saw(labAlone)
+				s.log.Warn("lab NFS: there is no session with a leading node. The clients of this node wait. If the node that leads is lost, start a takeover")
+			} else if !m.Failed() {
+				l.facts.saw(labServes)
+				s.log.Info("lab NFS: this node has a leading node again, and serves")
+			}
+		}
 		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && r.Away() != away {
 			if away = !away; away {
 				l.facts.saw(labAway)
@@ -229,6 +250,10 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 					s.log.Error("lab NFS: this node's export is over: an answer or its confirmation is in doubt, or the session with A ended; every call gets an error from now on. The run can go on: stop this node, reboot it and start it with --restart")
 					continue
 				}
+			}
+			if l.over {
+				s.log.Error("lab NFS: this node's export is over: it relayed to node C and that session ended, or this node leads now, or its own disk failed; every call gets an error from now on. The clients mount at the node that serves: C, or behind a takeover the partner")
+				continue
 			}
 			s.log.Error("lab NFS: the run is over: an answer or its confirmation is in doubt, or the session between A and C ended; every call gets an error from now on, and a new run needs three empty nodes")
 		}
@@ -324,6 +349,7 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 	}
 	l.server, l.served = server, make(chan error, 1)
 	if m, ok := c.Service.(*normalnode.LabMount); ok {
+		l.mounted = m
 		m.Serve(server.Relayed) // from now on A's client gets answers too
 	}
 	go func() { l.served <- server.Serve(listener) }()
@@ -350,10 +376,13 @@ func (l *labNFS) close() error {
 	}
 	l.mu.Lock()
 	l.closed = true
-	server := l.server
+	server, mount := l.server, l.mounted
 	l.mu.Unlock()
 	if server == nil {
 		return nil
+	}
+	if mount != nil { // a call that waits for a takeover would hold the front end
+		mount.Quit()
 	}
 	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()), <-l.served)
 	if err != nil {

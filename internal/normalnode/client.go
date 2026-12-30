@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -62,6 +63,9 @@ type ClientOptions struct {
 	// LabRestart lets the node of a LabMount come back with its data, under
 	// the A and B that run on (restart_published.go). All three peers must have it.
 	LabRestart bool
+	// LabTakeover lets a LabMount go on over a takeover (lab_mount_takeover.go). All three peers must have it. It needs Retirement and
+	// excludes LabRestart.
+	LabTakeover bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -114,8 +118,10 @@ type Client struct {
 	entry        *LabEndpoint // with lab, on every node
 	mount        *LabMount    // LabMount, on every node; so is relay
 	relay        *LabRelay
-	restarts     bool // ClientOptions.LabRestart
-	returned     bool // and this launch is not the node's first
+	restarts     bool         // ClientOptions.LabRestart
+	returned     bool         // and this launch is not the node's first
+	survives     bool         // ClientOptions.LabTakeover
+	open         atomic.Int32 // changes of the mount in doubt (doubts)
 	barrierLimit int
 	syncs        int           // run only, one call at a time: the barriers that the origin holds
 	gateWait     time.Duration // client_gate.go; zero without the snapshot gate
@@ -141,6 +147,7 @@ var _ fsapi.Filesystem = (*Client)(nil)
 type clientCall struct {
 	request *fsapi.Request
 	command fsapi.Command
+	doubt   *doubt // where to note what stays in doubt, or nil
 }
 
 // reserved reports that only a lab export may dispatch.
@@ -167,6 +174,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	}
 	if c.Client.LabRestart && (!c.Client.LabMount || !c.OrderedReplica) {
 		return c, fmt.Errorf("a restart with data needs the lab mount and ordered launches")
+	}
+	if c.Client.LabTakeover && (!c.Client.LabMount || !c.Client.Retirement || c.Client.LabRestart) {
+		return c, fmt.Errorf("a mount over a takeover needs the lab mount and retirement, and excludes a restart with data")
 	}
 	if (c.Client.Barriers || c.Client.Numbered) && c.Roles != nil && c.Roles.runs != nil {
 		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs")
@@ -208,7 +218,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.barrierLimit = maxClientBarriers
 	if c.Client.LabMount {
 		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
-		k.barrierLimit = maxMountBarriers(l)
+		k.survives, k.barrierLimit = c.Client.LabTakeover, maxMountBarriers(l)
 		if k.forgets {
 			k.barrierLimit += syncsBehind // keptSyncs
 		}
@@ -218,13 +228,20 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
+	if k.mount != nil {
+		k.mount.quit, k.mount.quits = context.WithCancel(k.ctx)
+	}
 	roles := *c.Roles
 	k.barriers, roles.barriers, roles.barrierLimit = c.Client.Barriers, c.Client.Barriers, k.barrierLimit
 	if k.barriers {
 		n.repl.auth.AdmitClientBarriers()
 	}
 	if k.reserved() {
-		if err := n.repl.auth.AdmitLabFrontend(); err != nil {
+		err := n.repl.auth.AdmitLabFrontend()
+		if err == nil && k.survives {
+			err = n.repl.auth.AdmitLabTakeover()
+		}
+		if err != nil {
 			k.halt()
 			k.cancel()
 			return c, err
@@ -381,7 +398,7 @@ func (c *Client) admit(ctx context.Context, r *fsapi.Request, command fsapi.Comm
 	if job.id.Valid() && (read || command.Operation == fsapi.Sync || finds(command.Operation)) {
 		return fsapi.Unsupported
 	}
-	call := clientCall{r, command.Clone()}
+	call := clientCall{r, command.Clone(), job.doubt}
 	job.clientCall = call
 	c.mu.Lock() // orders the call before Close
 	defer c.mu.Unlock()
@@ -488,7 +505,9 @@ func (c *Client) forget() {
 		return
 	}
 	if o, err := c.repl.Origin(); err == nil {
-		o.ForgetAnswered()
+		if c.open.Load() == 0 { // else what became of one of them would be forgotten too
+			o.ForgetAnswered()
+		}
 		c.syncs = o.ForgetBarriers()
 	}
 }

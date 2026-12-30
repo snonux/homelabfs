@@ -63,19 +63,34 @@ var wholeBegan = time.Now()
 
 func newWholeLab(t *testing.T) *wholeLab {
 	t.Helper()
+	l := newWholeLabWith(t, nil)
+	l.p.write(1, 2)
+	return l
+}
+
+// newWholeLabWith has nobody who writes. set may change each config before the start.
+func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*serveOptions)) *wholeLab {
+	t.Helper()
 	l := &wholeLab{commandLab: newCommandLab(t), at: 2}
 	l.lost = l.node(0)
-	l.settings = record.SettingsManifest(false)
 	l.retirement(true)
 	l.gated()
 	l.rig = exclusiontest.New(t, uuidN(1), l.node(0), l.node(1), l.node(2))
 	l.rig.Volume = uuidN(7)
 	for m := range l.configs {
 		l.dirs[m] = l.fenced(m)
+		if set != nil {
+			l.set(m, func(c *Config) { set(m, c) })
+		}
 	}
+	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
 	l.p.revision = livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
-	l.up(l.opts())
+	opts := l.opts()
+	for _, set := range more {
+		set(&opts)
+	}
+	l.up(opts)
 	for m := range l.p.lives {
 		l.p.lives[m] = append(l.p.lives[m], launchOf(l.serves[m]))
 	}
@@ -84,7 +99,6 @@ func newWholeLab(t *testing.T) *wholeLab {
 	l.opens()
 	l.floors()
 	l.p.ctl = l.p.attemptsAt("controller", l.e.endpoints[0])
-	l.p.write(1, 2)
 	l.broker()
 	return l
 }

@@ -9,7 +9,7 @@ only the project's own test client.
 
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
-> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, a volume that goes on, node C comes back, what a node says of its export, what a client sees,
+> replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, a volume that goes on, node C comes back, over a takeover, what a node says of its export, what a client sees,
 > limits; the view of a replica at one slot; inspect a replica.
 
 ## Switch it on
@@ -58,6 +58,8 @@ JUKEBOX, because a hard mount would hang on that. Nothing is sent twice.
 
 With `all_origin_nfs_lab_restart` a lost session ends only C's export, and the run goes
 on when C comes back. The call that was under way gets `NFS3ERR_IO` all the same.
+
+With `all_origin_nfs_lab_takeover` a lost session ends nothing at C: [over a takeover](#over-a-takeover).
 
 ## A larger volume
 
@@ -112,7 +114,7 @@ space back; set it on all three nodes or on none.
   a node that lags, and its resync holds no lock that a write needs. It shares the disk and the network, though. The checkpoint has every change of the volume, about 10 KB for each (measured 2026-12-30 with small writes). At B or C it takes twice that room, and
   after a second one four times until the older stage is removed. The order stays in A's journal, which nothing trims here. The volume
   went on for 4,000 changes behind one. It cures only a lag: a copy that stopped for a disk error stays stopped until its daemon starts again, which B and C do not do here.
-- **Node C can come back** beside this ([how](#on-a-volume-that-goes-on)). **Not with** `all_origin_takeover`, the snapshot keys or trim.
+- **Node C can come back** beside this ([how](#on-a-volume-that-goes-on)). **Not with** the snapshot keys or trim, and with `all_origin_takeover` only by [its key](#over-a-takeover).
   The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md). `authority-first` refuses
   nodes of which only some have `all_origin_retirement` or `all_origin_nameless_end`.
 
@@ -233,6 +235,44 @@ three and on all nodes, or none. The rules are in [Takeover part 20](../spec/Tak
 
 Tests: `TestLabRestartGoesOn*` with real daemons, `TestLabRestartGoesOnThreeVMs` with power cuts in VMs, `TestReturnAboveAFloor` with every message of a write.
 
+## Over a takeover
+
+The key `all_origin_nfs_lab_takeover`, off by default, on all three nodes or on none. When A is
+lost, the mount at C does not end: its clients wait, and go on once a
+[takeover](../spec/Takeover/19-the-successor.md) is done. It needs `all_origin_nfs_lab_mount`
+with [retirement](#a-volume-that-goes-on) and the [two keys of a whole takeover](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover),
+and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
+
+| A call at C while no node leads | What its client sees |
+| --- | --- |
+| It had no effect: a read, or a change that did not leave C | `NFS3ERR_JUKEBOX`; the client asks again |
+| A change that A may have done | no answer until the outcome is known, and then that one |
+| A sync, alone or behind a WRITE | no answer until it is done |
+
+- **Who knows the outcome.** On a new session with the same A, A says it. Behind a takeover the view that
+  the successor inherited has the answer of each operation of the lost A. One that has none there was never done and
+  never will be, so the client is told to ask again, and the new request does it once.
+- **A sync is asked for again inside the daemon.** The front end calls it behind a change within one NFS
+  call. A client that asked again would send the change a second time.
+- **What still ends the mount at C:** a change or a sync that failed on C's own disk (an error, or for a sync no room), and that C leads itself.
+  Then every call gets `NFS3ERR_IO`, as [without the key](#doubt-ends-the-run).
+- **A daemon that stops** answers the calls that wait with `NFS3ERR_IO`, else it could not end.
+- **A's clients** had their answers from C, through A. Their mount ends with A. They mount anew at C, and find
+  all that they were told. B passes no calls on: it leads now and does not listen.
+- **A comes back** ([how](../spec/Takeover/21-a-node-that-comes-back.md)) and keeps copies, and serves no client.
+  If B is lost next, C leads and its mount ends; A serves the clients instead, and a client mounts there.
+- **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.
+  `status` says `BLOCKED` in between. Nobody starts a takeover by itself: a person does.
+- **It waits without an end** if nobody does. A hard mount hangs so long; `umount -f`, or a stop of the daemon, ends that.
+- **A restart of B or C under the first authority:** the daemon does not start, as for every lab mount. A takeover needs both, so
+  none is possible after it.
+- **A restart of B or C under a successor:** the daemon starts, but another launch of a node serves nothing until the next takeover
+  (`ErrSuccessorLaunch`). So the export does not open, a hard mount there hangs, and the log says so.
+
+Tests: `TestAMountGoesOnOverATakeover` (A falls silent in one direction while two clients at C and one at A write; each change is
+one that fails if it is done twice), `TestAMountOverASecondTakeover`, `TestLabMountOverALostSession` (the session is lost at each
+message of a CREATE), `TestToldByTheLostSequencer`. With a Linux client in VMs: `TestLabTakeoverMountThreeVMs`, not run yet.
+
 ## What a node says of its export
 
 With `all_origin_admin` beside `all_origin_nfs_lab_mount` a node answers the three commands that
@@ -318,7 +358,7 @@ Either guest may mount A, C or both. There is no third.
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
-| Restart of a node | C, with its own key ([above](#node-c-comes-back)); any other stays out, its data is on its disk, but not served |
+| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies; any other stays out, its data is on its disk, but not served |
 - **Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same

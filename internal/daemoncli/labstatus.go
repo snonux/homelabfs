@@ -28,10 +28,11 @@ const (
 	labAway   // at A: node C is gone and may come back
 	labEnded  // for good
 	labNoPart // this node is B
+	labAlone  // at C: no session with a leading node
 )
 
 // labWaits are the wait reasons of a volume that is not served here.
-var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over"}
+var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node"}
 
 // labClosed is the wait reason while the daemon stops: its loop does not see that.
 const labClosed = "the lab export is closed"
