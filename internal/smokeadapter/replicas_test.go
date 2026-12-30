@@ -114,14 +114,16 @@ func TestReplicaSteps(t *testing.T) {
 	oracle := func(checkpoint uint64, digest string) { m.req.Checkpoint, m.req.OracleDigest = checkpoint, digest }
 
 	// late is a case that asks until its time is up, with want as the reason. On a busy machine
-	// the time may end inside the first look, which then has no reason but that: again, with
-	// twice the time. nap is a pause of the node too long for all that is still to ask.
-	late := func(t *testing.T, first func(nap string) string, want string) labrunner.SmokeReceipt {
+	// the time may end inside the first look, which then has no reason but that, or an answer
+	// that the node gives once (early): again, with twice the time. nap is a pause of the node
+	// too long for all that is still to ask.
+	late := func(t *testing.T, first func(nap string) string, want string, early ...string) labrunner.SmokeReceipt {
 		t.Helper()
 		for spare := 5 * time.Second; ; spare *= 2 {
 			m.answers(t, digest, first(fmt.Sprintf("%.1f", 0.3*spare.Seconds())))
 			r, err := m.ask(t, "L07", spare)
-			if err == nil && strings.Contains(r.Message, "was not asked: too little time is left") && spare < long {
+			ended := func(why string) bool { return strings.Contains(r.Message, why) }
+			if err == nil && spare < long && slices.ContainsFunc(append(early, "was not asked: too little time is left"), ended) {
 				continue
 			}
 			unproven(t, r, err, want)
@@ -172,7 +174,8 @@ func TestReplicaSteps(t *testing.T) {
 	t.Run("the words inside another error", func(t *testing.T) {
 		late(t, always(`newest=30
 [ $1.$3.$n = f0.27.1 ] && no "replication not READY: the authority ended during the rebuild: normalnode: A has not published this slot as far as it told this node: slot 27, and A is at 26"
-[ $1.$3.$n = f0.31.1 ] && no "A has not published this slot as far as it told this node: slot 31, and A published none"`), "at its newest slot 30, the records of the steps give")
+[ $1.$3.$n = f0.31.1 ] && no "A has not published this slot as far as it told this node: slot 31, and A published none"`), "at its newest slot 30, the records of the steps give",
+			"the authority ended during the rebuild", "and A published none")
 	})
 	// The last round may have no time for every node; what they said before is the reason.
 	t.Run("two that are never there", func(t *testing.T) {
