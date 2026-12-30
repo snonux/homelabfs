@@ -142,9 +142,33 @@ func (b *builder) atCheckpoint(ctx context.Context, c logicalview.Config) (*logi
 	case k.Slot.Serial != b.in.Survey.Base:
 		return nil, fmt.Errorf("nextview: %w: the slots begin after slot %d, and the checkpoint is at slot %d", fsapi.Stale, b.in.Survey.Base, k.Slot.Serial)
 	}
+	if err := b.in.Checkpoint.EachClaim(ctx, b.adopted); err != nil {
+		return nil, fmt.Errorf("nextview: the checkpoint: %w", err)
+	}
 	b.previous, b.view.cut = &k, &k
 	c.Baseline = []storage.Snapshot{b.in.Checkpoint.Snapshot}
 	return b.in.Checkpoint.Restore(ctx, c, b.in.Proof)
+}
+
+// adopted wants the seal of A in the survey for each claim that another launch of the origin's node vouches for. The view takes
+// any launch of that node and leaves the proof to its verifier (logicalview.Store). Here the disks have it, so nobody is asked
+// to have looked at them.
+func (b *builder) adopted(c logicalview.Claim) error {
+	g := c.Stage
+	if c.Evidence == nil {
+		return fmt.Errorf("%w: slot %d has no evidence", fsapi.Unavailable, g.Slot.Serial)
+	}
+	for _, s := range c.Evidence.Sources {
+		if s.Stream != g.Origin || s.Holder.Node != g.OriginLaunch.Node || s.Holder == g.OriginLaunch {
+			continue
+		}
+		if !slices.ContainsFunc(b.in.Survey.Adoptions, func(a selection.Adoption) bool {
+			return a.By.Holds(g.Slot, g.OriginLaunch, s.Holder)
+		}) {
+			return fmt.Errorf("%w: slot %d is of launch %s, and launch %s vouches for it without a seal on these disks", fsapi.Stale, g.Slot.Serial, g.OriginLaunch.Incarnation, s.Holder.Incarnation)
+		}
+	}
+	return nil
 }
 
 // covers wants the checkpoint to have what the disks still show of the slots up to it: their

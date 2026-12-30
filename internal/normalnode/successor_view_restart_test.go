@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -181,6 +183,12 @@ func TestSuccessorViewOfACheckpointWithAnAdoptedClaim(t *testing.T) {
 	by, ok := record.AdoptionOfGrant(seal, ref, grant)
 	if !ok {
 		t.Fatal("no adoption")
+	}
+	seal.Successor.Incarnation = id(78)
+	other, _ := record.AdoptionOfGrant(seal, ref, grant)
+	in.Survey.Adoptions = []selection.Adoption{{Grant: ref, Slot: grant.Slot, By: other}}
+	if _, err := nextview.Build(t.Context(), in); !errors.Is(err, fsapi.Stale) || !strings.Contains(err.Error(), "without a seal") {
+		t.Fatalf("the seal is of another launch: %v", err)
 	}
 	in.Survey.Adoptions = []selection.Adoption{{Grant: ref, Slot: grant.Slot, By: by}}
 	built(t, in)
