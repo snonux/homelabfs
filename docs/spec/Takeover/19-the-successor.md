@@ -136,7 +136,7 @@ A library that no daemon calls (`internal/recovery/nextview`, `logicalview.Fold`
 - **Out:** the files, all IDs (every one retired) and objects, the receipt floor at the last slot, and the answer of each earlier call. The floor goes up with each repeated slot. One version is in memory, whatever the number of slots.
 - **The digest** has two parts. One names the old authority, the last slot with its grant (which binds all before it) and outcome, the setting and the files: the same from slot 1 and from a checkpoint. The other names the ledger. If only that differs (A's checkpoint also has the IDs of writes that A dropped before it granted them), both nodes take the union, which is always safe; an object with two makers is refused.
 - **The next view** begins at slot 1 of its authority, in a later epoch. The sequence of the files goes on. Its verifier is asked about the whole of it; that of the daemon refuses this until T12.
-- **It needs a permanent ledger,** so `all_origin_retirement` at B and C. A plan does not name that yet: due before a daemon has the choice.
+- **It needs a permanent ledger,** so `all_origin_retirement` at B and C. A node without it says so in its plan and in its facts for `D1` and `D5`: `MISSING(all_origin_retirement)`, before anything is closed.
 - **Not in it:** a third authority from the view of the second (T14); a client that asks for an earlier answer, and whether it is the same request, which only the grant's bytes show (T12); a base that only one node has: [both begin at slot 1](#the-choice-at-both-nodes).
 
 ### The setting in the authority

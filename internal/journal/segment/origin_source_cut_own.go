@@ -30,7 +30,15 @@ type OwnCutEnd struct {
 // Nil without an error says that the stream ends with a whole frame. Every other damage
 // is an error.
 func FindOwnCutEnd(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits) (*OwnCutEnd, error) {
-	seen, refused := InspectOriginSource(ctx, backend, stream, limits)
+	return findOwnCutEnd(ctx, backend, stream, limits, nil)
+}
+
+func findOwnCutEnd(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, progress *originProgress) (*OwnCutEnd, error) {
+	limits, err := limits.normalize()
+	if err != nil {
+		return nil, err
+	}
+	seen, refused := inspectFrom(ctx, backend, stream, limits, progress)
 	if errors.Is(refused, ErrAnchoredInspection) {
 		// Everything that is left was trimmed, or a cut frame follows directly.
 		return nil, anchoredEnd(ctx, backend, stream, limits)
@@ -50,7 +58,7 @@ func FindOwnCutEnd(ctx context.Context, backend Backend, stream record.OriginStr
 		out.Bytes, err = s.readFile(ctx, out.Name, 0, record.MaxFrame)
 		return out, err
 	}
-	end, name, err := findCutSeal(ctx, backend, stream, limits, nil)
+	end, name, err := findCutSeal(ctx, backend, stream, limits, nil, progress)
 	if err != nil {
 		return nil, fmt.Errorf("%w; its last %w", refused, err)
 	}

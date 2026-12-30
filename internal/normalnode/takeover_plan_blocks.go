@@ -51,6 +51,7 @@ const (
 	BlockSlots        = takeover.BlockSlots
 	BlockReport       = takeover.BlockReport
 	BlockNamelessEnd  = takeover.BlockNamelessEnd
+	BlockRetirement   = takeover.BlockRetirement
 
 	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
 	BlockEtcdDenied   = takeover.BlockEtcdDenied
@@ -126,6 +127,9 @@ func (f planFacts) nodeBlocks(l *planLines) {
 	}
 	if f.retired() {
 		l.add(BlockLoss, "follow the loss record; a takeover does not go on from an authority that it retired", "a loss record retired the authority")
+	}
+	if !f.retires {
+		l.add(BlockRetirement, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "this node runs without all_origin_retirement, and the view of a successor needs the permanent ledger that comes with it")
 	}
 	if f.snapshots {
 		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
@@ -271,7 +275,7 @@ func (f planFacts) diskBlocks(l *planLines) {
 	}
 	switch out := f.discover(); {
 	case out.Reason == "discovery" && d.onlyLate():
-		l.add(BlockDiscovery, needsMoreTime, "%v: at least %d frames here were not", errPlanTime, d.left())
+		l.add(BlockDiscovery, needsMoreTime, "%s", d.goesOn())
 	case out.Reason == "discovery":
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "not all frames here are known: %v", d.doubt())
 	case out.Reason == noSelectedSlot:
@@ -298,7 +302,7 @@ func (f planFacts) diskBlocks(l *planLines) {
 func (f planFacts) namelessBlock(l *planLines) {
 	switch c, err := f.disk.checkpoint, f.disk.checkpointErr; {
 	case c == nil && f.disk.hangs == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
-		l.add(BlockDiscovery, needsMoreTime, "the checkpoint here was not read: %v", errPlanTime)
+		l.add(BlockDiscovery, needsQuietDisk, "the checkpoint here was not read: %v", errPlanTime)
 	case c == nil && err != nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", err)
 	default:

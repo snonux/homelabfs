@@ -38,7 +38,7 @@ func planGood(t *testing.T) planFacts {
 		t.Fatal(err)
 	}
 	c := planLaunchOf(3, 13)
-	f := planFacts{self: a.OwnerPartner, known: true, installed: true, authority: a, hash: hash, registry: 5, sessions: []admin.PlanSession{{PlanLaunch: planLaunch(c), Ready: true}}, peers: map[record.UUID]record.Launch{c.Node: c}}
+	f := planFacts{self: a.OwnerPartner, known: true, installed: true, authority: a, hash: hash, retires: true, registry: 5, sessions: []admin.PlanSession{{PlanLaunch: planLaunch(c), Ready: true}}, peers: map[record.UUID]record.Launch{c.Node: c}}
 	f.ask = admin.TakeoverPlanRequest{Volume: planID(7).String(), LostNode: planID(1).String(), Authority: hex.EncodeToString(hash[:])}
 	f.disk = planDisk{streams: []planStream{{stream: record.OriginStream{Origin: planID(1)}, first: 1, through: 9, slot: 9}, {stream: record.OriginStream{Origin: planID(2)}, first: 1, through: 3},
 		{stream: record.OriginStream{Origin: planID(3)}, first: 1, through: 3}}, slot: 9, selected: 9, checkpoint: &planCheckpoint{slot: 4}}
@@ -225,6 +225,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 			f.disk.begun = 1000
 		}, []string{BlockReport}},
 		{"starts that cannot be listed", func(f *planFacts) { f.disk.starts = errors.New("too many") }, []string{BlockReport}},
+		{"no permanent ledger", func(f *planFacts) { f.retires = false }, []string{BlockRetirement}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
 		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},
 		{"a checkpoint that contradicts the authority", func(f *planFacts) { f.says(true) }, []string{BlockNamelessEnd}},
@@ -252,9 +253,9 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 	if b := f.blocks(); len(b) != 0 {
 		t.Fatalf("3584 slots: %+v", b)
 	}
-	f.disk.stopped, f.disk.slot, f.disk.work = true, 4+4096, record.MaxReportWork+record.ReportWorkMargin
+	f.disk.stopped, f.disk.slot, f.disk.work = true, 4+4096-64, record.MaxReportWork+record.ReportWorkMargin-8<<20
 	if b := f.blocks(); len(b) != 0 {
-		t.Fatalf("a stopped node needs no margin: %+v", b)
+		t.Fatalf("a stopped node needs room only for what A has under way: %+v", b)
 	}
 	f.disk.slot++
 	f.disk.work++
@@ -294,7 +295,7 @@ func TestFactsWithoutAFrameOfItsOwn(t *testing.T) {
 // Too little time is a block, as nobody knows what is in the frames, and it says how many they are.
 func TestPlanOutOfTime(t *testing.T) {
 	f := planGood(t)
-	f.disk.streams[0].err, f.disk.streams[0].seen = errPlanTime, 8
+	f.disk.streams[0].err, f.disk.streams[0].unread = errPlanTime, 7
 	p := f.plan(time.Unix(0, 0))
 	if !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) || p.Verdict != admin.PlanBlocked || !strings.Contains(p.Blocks[0].Reason, "at least 7 frames") || !slices.Contains(planNames(p.NotKnown), UnknownFrames) || p.Found.Slots.All || p.Found.Slots.Streams[0].Unknown == "" {
 		t.Fatalf("%+v", p)
@@ -359,7 +360,7 @@ func TestPlanNextEpoch(t *testing.T) {
 func TestPlanWithoutAnAuthority(t *testing.T) {
 	f := planFacts{self: planLaunchOf(2, 12), held: &admin.NotInstalled{Reason: HeldNoAuthority, Needs: "x"}}
 	p := f.plan(time.Unix(0, 0))
-	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
+	if !slices.Equal(planNames(p.Blocks), []string{BlockNotInstalled, BlockRetirement}) || !slices.Contains(planNames(p.NotKnown), UnknownRest) || p.Found.Etcd != nil || p.Found.Authority != "" {
 		t.Fatalf("%+v", p)
 	}
 }

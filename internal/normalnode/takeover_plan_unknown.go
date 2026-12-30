@@ -36,7 +36,7 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	l.add(UnknownDiskOfA, "look at the disk of A; without its report a takeover waits as WAITING(report:A), for good", "whether A's disk is there and can be read")
 	l.add(UnknownLifeOfA, "see to A by its host; only a proof of its stop counts", "%s", f.lifeOfA())
 	l.add(UnknownBroker, "none yet: no command runs the broker, so no takeover can be finished today", "the fence broker, the guard of A's guest, and whether a proof would verify: no daemon can ask them yet")
-	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_nameless_end too; without all_origin_etcd_gate at both nodes takeover-start is refused, NO_ETCD_GATE), its stopped steps, its journals")
+	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_retirement and all_origin_nameless_end too; without all_origin_etcd_gate at both nodes takeover-start is refused, NO_ETCD_GATE), its stopped steps, its journals")
 	l.add(UnknownFrontEnds, "look at every node", "whether another node serves a FUSE or NFS front end or holds a snapshot of the volume")
 	l.add(UnknownController, "none yet: takeover-start asks etcd for them first, but until an attempt can be finished it is refused (TAKEOVER_NOT_BUILT)", "whether the etcd certificate for a reservation is there and has its rights: this plan uses the rights of the daemon, which can only read")
 	if !f.known {
@@ -75,14 +75,23 @@ func (d planDisk) discovery(a record.NormalAuthority) transition.Discovery {
 	return in
 }
 
-// needsMoreTime is for a plan that had too little of it.
-const needsMoreTime = "make the plan again when the disk is less busy. If as many frames stay unread then, the journals here are too long for a plan, and only a release behind a checkpoint makes them shorter"
+// needsMoreTime is for a plan that had too little of it, needsQuietDisk for its checkpoint, which each look verifies from the
+// beginning.
+const (
+	needsMoreTime  = "make the plan again: it goes on where this one stopped, as long as this daemon runs; what a look read counts for an hour. If the number does not go down from plan to plan, see to the disk of this node"
+	needsQuietDisk = "make the plan again when the disk is less busy"
+)
 
-// left is how many frames were certainly not read. There can be more in a stream of which none was.
+// goesOn is the reason of a look that had too little time. It is short, as another node hears 128 bytes of it.
+func (d planDisk) goesOn() string {
+	return fmt.Sprintf("%v; the next look goes on there, with at least %d frames left", errPlanTime, d.left())
+}
+
+// left is how many frames are left to read. There can be more in a stream whose directory was not listed.
 func (d planDisk) left() (n uint64) {
 	for _, s := range d.streams {
-		if s.err != nil && s.seen > s.first {
-			n += s.seen - s.first
+		if s.err != nil {
+			n += s.unread
 		}
 	}
 	return n

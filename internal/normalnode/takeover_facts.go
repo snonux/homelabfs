@@ -154,7 +154,7 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		if room == nil {
 			room = n.takeover.successors.Room()
 		}
-		d := n.planDisk(ctx, a, hash)
+		d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
 		d.room = room
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
 		return d
