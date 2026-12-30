@@ -35,17 +35,15 @@ func (r *Recovered) checkInside(in RecoverInput, chains []*lineage, i int) error
 	if err != nil {
 		return err
 	}
-	if len(c.cut) < len(chains[i].cut) {
-		if err := c.betweenRuns(); err != nil {
-			return err
-		}
-	}
 	for _, x := range append(slices.Clone(chains[:i]), c) {
 		if err := at.fold(x); err != nil {
 			return err
 		}
 		at.ownWrites(x)
 		at.pass(x)
+	}
+	if err := at.betweenRuns(c, chains[i]); err != nil {
+		return err
 	}
 	if err := at.checkCheckpoint(in, c); err != nil {
 		return err
@@ -128,13 +126,25 @@ func (c *lineage) endsInside(m record.ClosureCheckpoint, ends sealedEnds) (seale
 	return out, nil
 }
 
-// betweenRuns refuses a cut inside a run (item 5): a transaction was claimed under c and its
-// result came later. Its claim, bind and redo stand below the cut only, and no checkpoint has
-// them. If A died there, its run died with it, and the cut is the end of the authority.
-func (c *lineage) betweenRuns() error {
-	for _, v := range c.verdicts {
-		if v.Action != selection.TxnNone && v.Result == nil {
-			return fmt.Errorf("%w: a checkpoint inside the run of request %d", ErrUnsupported, v.ID.Request.Number)
+// betweenRuns refuses a checkpoint inside a run that its A went on with (item 5): A granted a slot
+// behind it, a transaction is open at it, and A claimed that one, below it or behind it. The
+// second is the first run of a successor, which repeats sessions and affinities before it takes up
+// what the authority before left open. The plan and redo of such a transaction are in the journals
+// only and in no checkpoint. If A granted nothing more, its run died with it, and the checkpoint is
+// one at the end of the authority. r is the history up to the checkpoint, cut is whole up to there.
+func (r *Recovered) betweenRuns(cut, whole *lineage) error {
+	if len(cut.behind) == 0 {
+		return nil
+	}
+	claimed := map[record.RequestID]bool{}
+	for _, v := range whole.verdicts {
+		if v.Action != selection.TxnNone {
+			claimed[v.ID.Request] = true
+		}
+	}
+	for _, t := range r.transactions {
+		if t.Outcome == nil && claimed[t.ID.Request] {
+			return fmt.Errorf("%w: a checkpoint inside the run of request %d", ErrUnsupported, t.ID.Request.Number)
 		}
 	}
 	return nil

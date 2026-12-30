@@ -329,17 +329,21 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      - each source cut lies within the sealed journal, and takes in no grant, choice, fragment,
        certificate or result of a later slot, chosen or not. A checkpoint counts as covering
        its cuts whole, so whoever let go of the frames below such a cut would lose that slot;
-     - it lies outside a run that A went on with (item 5): a transaction that was claimed at
-       that slot and had its result later is refused. One that an earlier authority left open
-       may be open, and so may one of an A that died at that very slot;
+     - it lies outside a run that A went on with (item 5). It is refused if A granted a slot
+       behind it and a transaction is open there that A claimed, before that slot or later.
+       The later one is a successor's first run, which repeats sessions and affinities before
+       it takes up what the authority before left open. A transaction may be open only if A
+       never took it up, or if A granted nothing more. Default taken: a place before a later
+       run in which the client repeats such a request is refused too;
      - it has no start (part 11), and none is below it. A start skips the whole of its
        authority, so the slots behind the checkpoint would be lost without an error. To begin
        in the middle of an authority is a step of its own.
 
      Default taken: without the option such a checkpoint is refused as before. A transfer needs
      that, since its successor begins at the checkpoint and reads nothing behind it.
-     No recovery proves the `Checkpoint` id, `Baseline`, `Catalog`, `Payload` and `Ledgers` of
-     a checkpoint, inside an authority or at its end: a later trim must not trust them.
+     No recovery proves the `Checkpoint` id, `Baseline`, `Catalog`, `Payload`, `Ledgers`,
+     `Evidence` and the content of `Pins` of a checkpoint, nor the `Journal` id of a stream
+     without a frame, inside an authority or at its end: a later trim must not trust them.
      Not built: a producer, which needs these facts from a running A and not from a recovery.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
      Built (2026-12-27, off, `sequencer/transfer_mixed.go`), in Go only and with no caller.
