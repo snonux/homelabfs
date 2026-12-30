@@ -76,3 +76,69 @@ The list is: `I5`, `V1`, roles from the view, which authority a start takes, the
 ## Not checked
 
 The author's tests and the proof over three daemons, which I did not repeat; a real etcd restored from a snapshot (F1 is over the one in memory, which keeps revisions as a real copy does); real daemons for F2, 2; FreeBSD but for `go vet`; the size of a report at its limit with one more recovery and manifest; the time of the looks before `I4` on a large volume.
+
+# The second part: `I5`, `V1`, the kept activation, what serves, and the broker's files
+
+2026-12-30, of `889b764a5` to `17eef1ada`, against [part 19](../spec/Takeover/19-the-successor.md#i5-and-v1) from "`I5` and `V1`" to "What serves behind the activation". My tests are `review_ad5_t12b*_test.go` in `internal/daemoncli`, `internal/recovery/takeover` and `internal/recovery/exclusion/brokerfiles`.
+
+**Verdict: PASS with conditions.** I found no way to lose an answered write or to do one twice, to two authorities that act, or to a view other than the agreed one. F1, F3, F4, F5 and the first half of F6 are cured. Nothing is due before the merge, as no daemon can reach this code. G1 and G2 are due before a daemon sets `CloseConfig.Survey`, G3 and G4 before one uses `brokerfiles`.
+
+| # | Finding | Severity | Due |
+| --- | --- | --- | --- |
+| G1 | A node that can never serve a successor is found out at `V1`, behind the commit point | **high once a daemon sets the option** | before that |
+| G2 | The attempt ends `FINISHED`, "B and C serve", although C is over | medium | before that |
+| G3 | The files give a carrier one minute for a question, and three for a stop with two round trips | medium | before a daemon uses `brokerfiles` |
+| G4 | "The guard still stands" from an earlier ask counts for a later one | low | the same |
+| G5 | Three small ones | low | with the above |
+
+**Two tests are red:** one for G2 and one for G4.
+
+## G1: nobody asks whether a node can serve
+
+`Node.SuccessorServer` refuses a node with transactions, with a lab mount, without shared journals, or without a client for etcd. Its answer comes at the start of the daemon. The facts do not have it: `ownFacts` always says `Asks: record.ReportLast` (`takeover_facts.go`), and neither `D1` nor the look before `I4` asks for more. So such a node goes through `C1` and `I4`, and says `serve-not-built` at `V1`. `goesOn` refuses to go on after that, and another build or setting needs a new start, whose launch is not in the activation. The volume is closed for good, until T14. `TestNothingServesHere` of the author shows the way. By reading for a real daemon.
+
+**Cure:** the facts say whether this launch has a server. `D1` refuses by a name of its own, and the look before `I4` asks once more, where an end does no harm yet.
+
+## G2: `FINISHED` without C
+
+`TestReviewT12bFinishedWithoutC`, **red**. The controller is at B. C answers ask 13 and is started again. B serves, and the attempt ends `FINISHED`: "nothing: B and C serve the successor authority", nobody has to look. In truth nobody can write, for good until T14, as C's new launch is not in the authority. B can take long at `V1`, so this is more than the moment that no check can close. No write is lost.
+
+**Cure:** at `V1` of B, behind its answer, ask C once more (its facts, as `pairOver` does, or ask 13). Another launch is `successor-launch-over`, no answer is a wait.
+
+## G3: the time for a carrier
+
+The package says that "a person or a script" brings each file. `exclusion.question` gives its call one minute (`shortTime`), and `submit` gives three to `Submit` **and** `Current` together. `Client.call` removes the ask when that time is over, and each try has a new name; a question has a new nonce too. So an answer that comes later is thrown away. A carrier that needs more than a minute never brings a recorded stop. One that needs more than 90 s for each way never gets an attestation taken, although the guest of A is stopped, since the attestation is stored only behind `Current`. The pauses between questions grow to one hour, so after a day without a carrier an ask is there for one minute of each hour. At `I5` the volume is closed meanwhile. By reading. It fails closed.
+
+**Cure:** let the ask lie as long as its question or request is open, under a name that is made of its bytes, and take the answer at a later call. Both are signed, and a question has its nonce. Only `Current` needs a fresh ask each time. Or say in the text that only a script with a round trip of some seconds works.
+
+## G4: an old word about the guard
+
+`TestReviewT12bAnOldWordAboutTheGuard`, **red**. Two asks of the kind `current` about one guard have the same bytes, so also the same digest. Only the file name tells them apart, and it is not in the answer. An answer to the first, under the name of the second, is taken, though the guard went on since. It is the one word without a signature that lets a proof in. It takes a carrier that mixes up names; the comment of the package says that this cannot matter. For the other kinds it does not: a question has a nonce, and a request is one operation.
+
+**Cure:** put the name of the file into the ask. Then the digest binds it.
+
+## G5: small ones
+
+- Behind `I4` the attempt has 1024 questions (`maxQuestions`), and then asks for "a new command". A new command goes on with the same attempt, so it can never ask again. That takes more than a month.
+- If a try of `enters` left its mark at the door and the next one ends with another error, nobody takes the mark back (`GiveUp`). Every ask is `BUSY` until the mark is too old, two pauses of the node. A wait, no more.
+- `serves` in the spec is shown by a proof that asks the server itself. The way through the door was not run anywhere; my test does it now.
+
+## What I attacked and what held
+
+- **`V1` through the real door:** three daemons, a real etcd, asks 12 and 13 from C's controller. Meanwhile C's server was asked by three others, and both asks were repeated without a pause while clients wrote. Each node served once, behind two waits (`ErrServeWaits`), without a deadlock. All 20 writes were there and each earlier ID had its answer. Behind it, another view is `activation-other`, and asks 10 and 11 are refused (`TestReviewT12bServeThroughTheDoor`, also with `-race`).
+- **B first, without C:** B installs and grants nothing, C takes no call. Once C has it, all goes on (`TestReviewT12bTheSequencerFirst`, also with `-race`).
+- **etcd from a copy before `I4`,** at each call behind it, and the controller started again at once: no command at C makes a second successor, and none at B from the first receipt on (`TestReviewT12bSetBackAndStartedAgain`). Before the first receipt the gap of the spec holds: nobody serves.
+- **A delayed ask 12 or 13:** it names attempt, promise and launch. A later promise or a new launch refuses it, and the server reads etcd twice, the second time right before the install.
+- **A comes back:** B and C take nothing of the old epoch. With an etcd that was set back, the old authority still names a launch of A that is over.
+- **The exception to the check of the disk:** it holds for the hash in `inherited` alone. That is set under `installMu` behind the second read of etcd, and taken away if the install fails. A server that served once never makes the view again: it says `ErrNotReady`, so no write behind `V1` can be hidden by the older view. By reading.
+- **An install that fails half-way:** the node has no authority then. The floor keeps the old one out, its rights stay stopped, as they are kept by the hash, and the next try begins anew. By reading.
+- **A new launch of B or C** serves nothing: the author's proof covers it, and the ask names the launch.
+- **The kept activation:** each way through `KeepActivation` syncs or refuses, a damaged file is never "none", and `Lost` takes only the same or one behind it. By reading, beside the author's power cuts.
+- **What a client sees:** a call that was open ends `EIO` and is never sent again, `mutateNames` too. A success that waited at the gate is in the view, as the report comes behind the drain. A read that waited there began before any new write. Numbered requests of the old install are `Stale`.
+- **`ErrNotSuccessor`, `ErrNotActivated`, `ErrSuccessorLaunch` as ends:** none of them passes by itself. All others are waits.
+- **The files:** an answer that was cut at any place, or is of another kind or ask, is an error and never "not stopped" (`TestReviewT12bAPartOfAnAnswer`). `ErrNotSent` is said only while the ask has no name that a carrier would take (`TestReviewT12bNotSent`); a failed rename or sync counts as sent.
+- **The question of `I5`** orders nothing, and `C4` holds with both proofs in the log.
+
+## Not checked in the second part
+
+A real etcd restored from a snapshot; the failed install and the emergency in the middle of `enters` in a running node; a power cut of a real disk; a real broker behind the files; how long `V1` takes over a large volume, and its memory; FreeBSD but for `go vet`. I did not repeat the author's tests, but ran the five red ones of the first part: green.
