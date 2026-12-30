@@ -144,7 +144,7 @@ Before anybody uses it on a volume that is needed:
 
 - T10: findings 3 and 6, and K3 ([dates](../spec/Takeover/11-broker-process.md#c3-at-the-node)). A guest that ended before the broker saw it, or a daemon that was started again in its guest, holds every later takeover.
 - If B or C told a controller of a new launch of A before its own promise, and is started again before that launch's join record came, attempts wait with `discovery`.
-- B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so. No checkpoint is made behind a takeover, so journals and the view only grow.
+- B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
 - No node serves clients from a checkpoint that it fetched (PR 88, `replicaView`: it only reads, and its keys exclude `all_origin_takeover`). With `all_origin_nfs_lab_restart` B has none of C's journal, so there is no takeover on such a volume until B gets a copy.
 - A node with a mount or with transactions is refused. A successor serves none of both.
 - Below the write floor the first write of the successor gets no slot, and reads stay `UNAVAILABLE`.

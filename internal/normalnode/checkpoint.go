@@ -564,7 +564,8 @@ func (e *checkpointEvidence) streams() []CheckpointStream {
 }
 
 // complete requires a stream of every admitted node, and every stream of the
-// current checkpoint again: one that went missing is not one that ended.
+// current checkpoint again: one that went missing is not one that ended. A node that a
+// takeover gave up writes nothing under the successor, also once it is back, so nobody waits for it.
 func (e *checkpointEvidence) complete() error {
 	nodes := map[record.UUID]bool{}
 	for _, s := range e.streams() {
@@ -574,7 +575,7 @@ func (e *checkpointEvidence) complete() error {
 		nodes[s.Stream.Origin] = true
 	}
 	for _, node := range e.a.Admitted {
-		if !nodes[node] {
+		if !nodes[node] && !e.p.r.gaveUp(node) {
 			return fmt.Errorf("normalnode: the inventory has no stream of admitted node %s", node)
 		}
 	}

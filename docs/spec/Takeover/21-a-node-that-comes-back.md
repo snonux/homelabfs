@@ -16,7 +16,6 @@ daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-
 - **It keeps copies and nothing else.** A client there gets `UNSUPPORTED` (`ErrKeepsCopies`), and B refuses a request of it. *Why:* its disk may have frames that no survey saw. They have no effect, as nobody was told of them (`S4`). They stay where they are, and nothing here reads them.
 - **B and C take each new launch of it, one at a time,** but never the one that the takeover stopped (`Endpoint.AnyLaunch`). Elsewhere a node expects the first launch that it saw, because an origin may hold a grant. This one never gets one.
 - **B and C cannot come back so:** the authority names their launches (`ErrSuccessorLaunch`). For the volume that is the next takeover: B is lost, C leads, and the node that came back is its partner.
-- **Still no checkpoint.** A's journal is there again, but the producer refuses a volume with a promise (`errPromised`), and a checkpoint could not name the base that the view stands on yet.
 
 **Shown by** `TestProofAComesBack`: A comes back twice, C writes meanwhile, and A has the frames of both. `TestNobodyWhoIsGivenUpAsks`, `TestAnyLaunch`.
 
@@ -32,3 +31,15 @@ The first slot of a successor follows the last one of the authority before. So t
 - **A limit:** a node that was away for two takeovers keeps no activation of the first, so it does not follow (`ErrOtherActivation`). With three nodes there is no second takeover without it.
 
 **Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn. `TestOneCommandRunsASecondTakeover`: the same by commands alone, `takeover-start` at A, up to `FINISHED`.
+
+## Checkpoints behind a takeover
+
+Without them the view of the sequencer keeps every claim, and after some thousand writes a client gets `NO_SPACE`. **Built** 2026-12-30.
+
+- **The chain of a successor begins at its first slot** and names no checkpoint before ([rule](../Checkpoints.md) of `closure.firstSerial`: a new lineage restarts at serial 1). What the authority began with is in the baseline, as in the view: its files, and the ID of each earlier write.
+- **The promise that the authority came of refuses nothing.** The producer refuses a volume with a promise, as a takeover may have closed the authority. It goes on if this node knows what the authority began with, the promise is about another authority, and the floor does not close this one. The manifest has no `Promise`: this one is no frame of any journal, and the authority names its attempt.
+- **Nobody waits for the node that was given up.** A checkpoint wants a journal of each admitted node. That one writes nothing under the successor, also when it is back.
+- **A takeover reads each journal from its first frame** all the same, so checkpoints free the memory of the view, not the journals.
+- *Open:* a node that published checkpoints as a sequencer, was lost, came back, and becomes the sequencer again two takeovers later: its producer refuses the old one in its archive (`errCheckpointLineage`). The volume then goes on until the view is full.
+
+**Shown by** `TestProofCheckpointsBehindATakeover`: more writes than the view has room for, with A away, with A back, and behind a second takeover over those checkpoints. `TestAPromiseBeforeTheAuthorityRefusesNoCheckpoint`.
