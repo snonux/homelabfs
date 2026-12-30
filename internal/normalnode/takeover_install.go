@@ -91,6 +91,14 @@ func (r *nodeReport) successorOf(b bothDisks, q record.ReportInstall) (next reco
 	return next, nil
 }
 
+// triggerOf is what the manifest of a takeover says: a cold start is one in which B's launch of old is over too.
+func triggerOf(old, next record.NormalAuthority) uint8 {
+	if next.Sequencer == old.OwnerPartner {
+		return record.ManifestSequencer
+	}
+	return record.ManifestCold
+}
+
 // against is why m is not the manifest of next, empty if it is. The reservation is the only thing in it that this node cannot check.
 func (r *nodeReport) against(b bothDisks, next record.NormalAuthority, recovery record.NormalRef, m record.TransitionManifest) string {
 	hash, err := record.NormalAuthorityHash(next)
@@ -105,7 +113,7 @@ func (r *nodeReport) against(b bothDisks, next record.NormalAuthority, recovery 
 	switch {
 	case !reflect.DeepEqual(m.Promise, r.promise) || !slices.Equal(m.Predecessors, []record.Hash{r.promise.PredecessorAuthority}):
 		return "it is under another promise, or of another predecessor"
-	case m.Sequencer != next.Sequencer || m.Partner != next.OwnerPartner || m.Trigger != record.ManifestSequencer:
+	case m.Sequencer != next.Sequencer || m.Partner != next.OwnerPartner || m.Trigger != triggerOf(r.authority, next):
 		return "it names other roles"
 	case !slices.Contains(m.Recoveries, recovery):
 		return "it does not name the recovery on this disk"

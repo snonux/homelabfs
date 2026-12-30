@@ -47,14 +47,18 @@ type Excluder interface {
 
 // fences: what C3 could never do is said before anybody is stopped. At D1 it is a refusal, and at D5 the attempt waits or ends by it.
 // Two things count only until D2: a launch that needs a recorded stop, and one without a join record. From the reservation on every
-// node is closed for good, the broker or that launch may still help, and an attempt is the only way on.
-func (c *Controller) fences(ctx context.Context, l *lines, own record.UUID, s seen) {
+// node is closed for good, the broker or that launch may still help, and an attempt is the only way on. The first does not count at a cold
+// start either: the volume is as good as closed, and that the broker has each stop is what the operator says and C3 asks.
+func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own record.UUID, s seen) {
 	cfg := c.cfg.Close
 	if cfg == nil || cfg.Exclusion == nil || cfg.Exclusion.Look == nil || !s.pair[0].Node.Valid() {
 		return
 	}
 	asked, _, _ := c.asked(own) // an error comes back with the next one that reads the log
 	err := cfg.Exclusion.Look(ctx, s.authority, s.pair)
+	if cmd.Cold && strings.HasPrefix(WaitReason(err), NoRecordedStop) {
+		err = nil
+	}
 	if err == nil && asked.Reserved == nil {
 		err = c.allJoined(ctx, s)
 	}

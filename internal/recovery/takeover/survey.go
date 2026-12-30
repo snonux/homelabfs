@@ -44,6 +44,7 @@ type Survey struct {
 	Sets      []survey.Set    // of the pair, each kept at both nodes
 	Excluded  []record.Launch // every old launch but the two that report. C4 closed each
 	Missing   []record.Launch // those of them that no report speaks of
+	Cold      bool            // Command.Cold: no B lives that could say what it accepted
 }
 
 // surveyed is what this process knows of the survey. All of it is at the nodes too.
@@ -367,7 +368,7 @@ func (a *Attempt) surveyNow(ctx context.Context) (s Survey, err error) {
 	if err != nil {
 		return s, err
 	}
-	s.Authority = a.seen.authority
+	s.Authority, s.Cold = a.seen.authority, a.cmd.Cold
 	if _, s.Promise, err = a.courier(); err != nil {
 		return s, err
 	}

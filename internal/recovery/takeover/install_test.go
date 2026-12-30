@@ -549,7 +549,7 @@ func TestI1HoldsTheAuthorityAgainstL2(t *testing.T) {
 	if got := s.run(a); got != atI4 {
 		t.Fatal(got)
 	}
-	r := transition.Request{Attempt: a.ID(), Header: transition.AttemptHeader{Trigger: trigger, Predecessors: []record.Hash{d.hash}}}
+	r := transition.Request{Attempt: a.ID(), Header: transition.AttemptHeader{Trigger: transition.TriggerSequencer, Predecessors: []record.Hash{d.hash}}}
 	_, active := d.activated()
 	if hash, err := a.rebuilt(t.Context(), r); err != nil || hash != active {
 		t.Fatal(hash, err)

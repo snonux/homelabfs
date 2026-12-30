@@ -77,6 +77,7 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	f.Func("supersede", "an attempt to give up; may be repeated", intoList(&r.Supersede))
 	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
 	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
+	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker recorded each stop")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

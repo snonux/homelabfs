@@ -27,6 +27,8 @@ type Command struct {
 	NodesGone []record.UUID
 	// OnB: the operator wants the controller at the node of B, though C is the better place.
 	OnB bool
+	// Cold: B is over too, and the operator says that the fence broker recorded the end of every launch before the present ones.
+	Cold bool
 }
 
 // Facts is what one node says of itself, of one look. What it does not know it has to name as a
@@ -110,7 +112,11 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if hash, err := record.NormalAuthorityHash(there.Authority); err == nil && hash == cmd.Authority { // else it tells about another one
 		c.tells(hash, there.Launches)
 	}
-	l.launches(&s, here, there)
+	if cmd.Cold {
+		l.coldPair(&s, here, there)
+	} else {
+		l.launches(&s, here, there)
+	}
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
@@ -126,7 +132,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if err := c.lookAtBegun(ctx, &l, s.volume(), cmd.Authority); err != nil {
 		return s, l, err
 	}
-	c.fences(ctx, &l, own, s) // with all launches that are known by now
+	c.fences(ctx, &l, cmd, own, s) // with all launches that are known by now
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
@@ -178,7 +184,7 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 // prospective pair"): B, in the launch that has the RAM of the old authority, and the third node.
 func (l *lines) launches(s *seen, here, there Facts) {
 	b := s.authority.OwnerPartner
-	const over = "a person: a B that was restarted has lost its RAM, and the first version has no way for that"
+	const over = needsCold
 	switch {
 	case here.By == b:
 		s.pair = [2]record.Launch{here.By, there.By}
@@ -210,7 +216,7 @@ func (l *lines) together(attempts []record.UUID, here, there Facts) {
 // preferC refuses a command at B unless the operator asks for it. An attempt whose controller is there can only be
 // replaced there, so the way stays open.
 func (l *lines) preferC(cmd Command, a record.NormalAuthority, self, other record.UUID) {
-	if a.OwnerPartner.Node != self || cmd.OnB {
+	if a.OwnerPartner.Node != self || cmd.OnB || cmd.Cold { // behind a cold start neither node has anything in RAM
 		return
 	}
 	l.add(BlockOnB, "give it on node "+other.String()+", which is C: if the daemon with the controller ends there, a later command can still go on, and at B none can, at no node. Only if the attempt that you name was begun here, or C cannot do it, say so (--on-b)",
@@ -394,6 +400,6 @@ func sortedKeys(m map[record.UUID]int64) []record.UUID {
 
 // found is what D1 leaves for D5, in the log of the asks.
 func (c *Controller) found(cmd Command, s seen) participant.AskFound {
-	return participant.AskFound{Controller: c.self(), Revision: c.cfg.Ask.Revision, Trigger: trigger, Members: []record.UUID{s.volume()},
+	return participant.AskFound{Controller: c.self(), Revision: c.cfg.Ask.Revision, Trigger: cmd.trigger(), Members: []record.UUID{s.volume()},
 		Predecessors: []record.Hash{cmd.Authority}, Pair: s.pair, Activations: []uint64{uint64(s.etcd.Activation.Revision)}}
 }

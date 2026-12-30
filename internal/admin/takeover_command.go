@@ -32,7 +32,7 @@ const (
 )
 
 // TakeoverRequest is what the operator names. Attempt is only for an end; LostNode, Authority, Supersede,
-// NodeGone and OnB are only for a start, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
+// NodeGone, OnB and Cold are only for a start, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
 type TakeoverRequest struct {
 	Version      int      `json:"version"`
 	Operation    string   `json:"operation"`
@@ -44,6 +44,7 @@ type TakeoverRequest struct {
 	Supersede    []string `json:"supersede,omitempty"`
 	NodeGone     []string `json:"node_gone,omitempty"`
 	OnB          bool     `json:"on_b,omitempty"`
+	Cold         bool     `json:"cold,omitempty"`
 	Etcd         string   `json:"etcd,omitempty"`
 	Revision     int64    `json:"revision,omitempty"`
 	NewGuests    bool     `json:"new_guests,omitempty"`
@@ -69,6 +70,7 @@ type TakeoverAudit struct {
 	Supersede []string `json:"supersede,omitempty"`
 	NodeGone  []string `json:"node_gone,omitempty"`
 	OnB       bool     `json:"on_b,omitempty"`
+	Cold      bool     `json:"cold,omitempty"`
 	Etcd      string   `json:"etcd,omitempty"`
 	Revision  int64    `json:"revision,omitempty"`
 	NewGuests bool     `json:"new_guests,omitempty"`
@@ -140,7 +142,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 	need := []string{r.ExpectedNode, r.Volume}
 	switch r.Operation {
 	case OpTakeoverStart:
-		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b")
+		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b", "cold")
 		need = append(need, r.LostNode, r.Authority)
 	case OpEtcdAccept:
 		exact, need = append(exact, "etcd", "revision"), append(need, r.Etcd)
@@ -164,7 +166,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 
 func (s *Server) auditTakeover(ctx context.Context, p Peer, r TakeoverRequest, outcome string) error {
 	return s.config.Audit(ctx, Event{Time: time.Now().UTC(), Peer: p, NodeID: s.config.NodeID, VolumeID: s.config.VolumeID, Generation: s.config.Generation, Operation: r.Operation, Outcome: outcome, ExpectedNode: r.ExpectedNode,
-		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests}})
+		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests}})
 }
 
 // ErrTakeoverUnknown: the command was sent, and no answer came. It may have done all that it was to do.
