@@ -30,10 +30,7 @@ func TestProofViewOfTheSecondAuthority(t *testing.T) {
 	}
 	x.serves(2)
 	x.serves(1)
-	p.await("the pair READY", func() bool {
-		return p.serves[1].etcdGate.keeper.Status().State == etcdgate.Open && p.serves[2].etcdGate.keeper.Status().State == etcdgate.Open &&
-			p.serves[1].node.Replication().Ready() == nil && p.serves[2].node.Replication().Ready() == nil && p.serves[1].node.Replication().FirstWriteWait() == nil
-	})
+	x.awaitsPair()
 
 	idle := x.secondView(before)
 	if through, cut := idle.Through(); through != 0 || cut != nil || idle.Digest() == before.Digest() {
@@ -82,6 +79,16 @@ func TestProofViewOfTheSecondAuthority(t *testing.T) {
 	if _, err := nextview.Build(t.Context(), in); !errors.Is(err, fsapi.Stale) {
 		t.Errorf("the second authority behind itself: %v", err)
 	}
+}
+
+// awaitsPair waits until B takes the writes of C.
+func (x *activated) awaitsPair() {
+	x.t.Helper()
+	b, c := x.p.serves[1], x.p.serves[2]
+	x.p.await("the pair READY", func() bool {
+		return b.etcdGate.keeper.Status().State == etcdgate.Open && c.etcdGate.keeper.Status().State == etcdgate.Open &&
+			b.node.Replication().Ready() == nil && c.node.Replication().Ready() == nil && b.node.Replication().FirstWriteWait() == nil
+	})
 }
 
 // empty is the volume before the first authority.

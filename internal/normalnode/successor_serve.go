@@ -403,6 +403,9 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	if !ok || hash != s.Hash {
 		return ErrStaleAuthority
 	}
+	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
+		n.endpoint.AnyLaunch(node)
+	}
 	if n.readiness == nil {
 		return nil
 	}

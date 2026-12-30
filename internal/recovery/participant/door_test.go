@@ -170,13 +170,14 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "stopped_gates.go beforeInstall: door.ShutOwn",
 		node + "stopped_gates.go bringSteps: door.Next",
 		node + "stopped_gates.go held: participant.Look",
-		node + "successor_serve.go enters: install of repl",        // V1: behind the emergency check, the activation in etcd and the floor; the install itself shuts the door
-		node + "successor_serve.go inherits: reportFor",            // reads this disk only; the ask that led here came through the door, and enters looks for an emergency again
-		node + "takeover_report_pair.go SurveyedPair: door.Report", // for a caller in this process: the door asks who it is, and looks for an emergency
-		node + "takeover_report_pair.go SurveyedPair: reportFor",   // what the door calls
-		node + "takeover_report_serve.go AskReport: door.Report",   // as AskSelf, for the asks of S1 to M4: the door asks who it is, and looks for an emergency
-		node + "takeover_report_serve.go answerReport: reportFor",  // what the door calls
-		node + "takeover_self.go AskSelf: door.Ask",                // the controller at its own node, without a session
+		node + "successor_replica.go FollowSuccessor: installOwn of repl", // T14: behind the emergency check, the activation in etcd and the floor, at a node that the successor gives no role
+		node + "successor_serve.go enters: install of repl",               // V1: behind the emergency check, the activation in etcd and the floor; the install itself shuts the door
+		node + "successor_serve.go inherits: reportFor",                   // reads this disk only; the ask that led here came through the door, and enters looks for an emergency again
+		node + "takeover_report_pair.go SurveyedPair: door.Report",        // for a caller in this process: the door asks who it is, and looks for an emergency
+		node + "takeover_report_pair.go SurveyedPair: reportFor",          // what the door calls
+		node + "takeover_report_serve.go AskReport: door.Report",          // as AskSelf, for the asks of S1 to M4: the door asks who it is, and looks for an emergency
+		node + "takeover_report_serve.go answerReport: reportFor",         // what the door calls
+		node + "takeover_self.go AskSelf: door.Ask",                       // the controller at its own node, without a session
 		node + "takeover_serve.go ServeTakeovers: door",
 		node + "takeover_serve.go ServeTakeovers: participant.NewSessions", // for the sessions of its own transport only
 		node + "takeover_start.go EndSteps: door.End",

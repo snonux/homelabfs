@@ -175,7 +175,7 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 - **Only this way is open.** An authority over a disk with earlier data is refused as before ([duty 6a](../../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). The exception is bound to this one hash, and holds because the disk was read whole and all of it is in the view. So the node says that it looked, and B grants nothing before C said the same.
 - **C serves** once it has the successor and says SERVING; its session with B is `READY` only after B. Clients get answers behind [the etcd gate](08-rc01-close-and-notes.md) alone, which opens by its own look for the new hash and never again for the old one.
 - **An ask that stands in the way of its own work** gets a wait (`ErrServeWaits`): the ask of the controller has the door, and the install needs it. The work goes on, and the next ask gets the result. The same ask of a node that serves gets the same answer; another one is refused.
-- **Nobody waits for A.** A write needs the disks of B and C. One place waited for all three: the first write waits for the word of each admitted node about its disk. The nodes that `S4` gave up are left out there, only under this successor. The checkpoints still want a journal of every admitted node, so **until T14 there are none**, and the journals and the view only grow.
+- **Nobody waits for A.** A write needs the disks of B and C. One place waited for all three: the first write waits for the word of each admitted node about its disk. The nodes that `S4` gave up are left out there, only under this successor. There are **no checkpoints yet** ([why](#a-node-that-comes-back)), and the journals and the view only grow.
 - **Nothing is done twice.** B's ledger has every ID and object that the old authority gave out, so a request with one is `STALE`. `Node.EarlierAnswer` gives what the call with an ID was told, or that no slot had it. No client asks it yet: whether it is the same request, only the bytes of the grant show. A call that was open at C when it stopped ended in doubt (`EIO`); if its `COMMIT` was durable, its effect is in the view.
 - **No old read.** The newest cut that a client saw counts for its authority only, and sessions end at the install. A read that got its data before the stop began before any write of the new authority.
 - **Reads begin with the first write.** A reply has to name a certificate, and a new authority has none (`ErrNoPublishedCut`), as the first one of a volume. So behind `V1` a client that only reads gets `UNAVAILABLE` until somebody writes. *Open:* C makes one write without effect, or a reply may name the last certificate of the predecessor.
@@ -184,6 +184,18 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 - **Transactions are not taken over.** `SuccessorServer` refuses a node that has them. `origintxn` wants a higher registry revision of a successor, and a takeover may keep it, as the registry did not change. That rule stays: it guards the recovery of transactions, which nobody runs here, and to weaken it would help nobody. For the same reason no `origintxn.Takeover` is written: its check goes through that rule, only the recovery of transactions reads it, and what this one rests on is on both disks already (the frames, the seals, and the word of `S4`).
 
 **Shown by** `TestProofServe`: three daemons and a real etcd; clients of B and C write, A is stopped, `S1` to `I4`; then C and B serve, C writes, and has every write that a client was told of.
+
+### A node that comes back
+
+`FollowSuccessor` (T14, first half; no daemon calls it yet). The node of the lost A starts again with its disk. It is in the set of the successor and has no role there. It keeps copies again, so the volume has three once more.
+
+- **What it needs:** etcd, which names the successor, and that file beside its authority file. A person copies it from B or C; the choice at the start wants exactly the hash that etcd names. *Open:* it asks B or C itself.
+- **It keeps copies and nothing else.** A client there gets `UNSUPPORTED` (`ErrKeepsCopies`), and B refuses a request of it. *Why:* its disk may have frames that no survey saw. They have no effect, as nobody was told of them (`S4`). They stay where they are, and nothing here reads them.
+- **B and C take each new launch of it, one at a time,** but never the one that the takeover stopped (`Endpoint.AnyLaunch`). Elsewhere a node expects the first launch that it saw, because an origin may hold a grant. This one never gets one.
+- **B and C cannot come back so:** the authority names their launches (`ErrSuccessorLaunch`). They need a second takeover.
+- **Still no checkpoint.** A's journal is there again, but the producer refuses a volume with a promise (`errPromised`), and a checkpoint could not name the base that the view stands on yet.
+
+**Shown by** `TestProofAComesBack`: A comes back twice, C writes meanwhile, and A has the frames of both. `TestNobodyWhoIsGivenUpAsks`, `TestAnyLaunch`.
 
 ## Without the disk of A
 

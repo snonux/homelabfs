@@ -267,6 +267,25 @@ func TestTheFirstWriteWaitsForNobodyWhoIsGivenUp(t *testing.T) {
 	waits(id(3))
 }
 
+// B takes no request of a node that the takeover gave up, whatever that node believes: its disk holds what nobody looked at. The other
+// nodes ask as before.
+func TestNobodyWhoIsGivenUpAsks(t *testing.T) {
+	r := &Replication{roles: &roleState{}, hash: record.Hash{1}, authority: &record.NormalAuthority{}}
+	planned := errors.New("planned")
+	s := &SessionCarrier{repl: r, planner: func(context.Context, record.NormalControl) (Planning, error) { return Planning{}, planned }}
+	asks := func(from byte, want error) {
+		t.Helper()
+		c := record.NormalControl{Header: record.ControlHeader{Sender: record.Launch{Node: id(from)}}, Payload: record.Request{}}
+		if err := s.request(t.Context(), c); !errors.Is(err, want) {
+			t.Fatalf("a request of node %d: %v", from, err)
+		}
+	}
+	asks(1, planned)
+	r.roles.inherited.Store(&succession{hash: record.Hash{1}, gone: []record.UUID{id(1)}})
+	asks(1, ErrKeepsCopies)
+	asks(3, planned)
+}
+
 // No product code asks a node for the server of a successor: until V1 is whole, only a test does.
 func TestNoProductCodeServesASuccessor(t *testing.T) {
 	seen := 0

@@ -39,6 +39,12 @@ func (s *roleState) succeeds(hash record.Hash) *succession {
 // without says that nobody waits for a word of node.
 func (k *succession) without(node record.UUID) bool { return k != nil && slices.Contains(k.gone, node) }
 
+// gaveUp says whether the takeover that brought the installed authority gave node up. It may be back, but it only keeps copies.
+func (r *Replication) gaveUp(node record.UUID) bool {
+	hash, ok := r.installedHash()
+	return ok && r.roles.succeeds(hash).without(node)
+}
+
 // begins is roleState.baseline here: the files that the old authority left, in the epoch of a.
 func (k *succession) begins(ctx context.Context, a record.NormalAuthority) (files storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
 	limits = k.limits.WithDefaults().Storage
