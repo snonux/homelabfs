@@ -241,7 +241,7 @@ func TestReviewLargeReturnManyLinks(t *testing.T) {
 			t.Fatalf("WRITE with %d links: %d", links, st)
 		}
 	}
-	for range 3 {
+	for range 4 { // the two, the one that was too many, and one because it could fit only just
 		links--
 		if st, _ := x.nfs(2, 12, x.entry(reviewLong(links))); st != 0 {
 			t.Fatalf("REMOVE: %d", st)
