@@ -33,6 +33,15 @@ func (e *evidence) witnesses(in RecoverInput) error {
 		if c == nil {
 			return fmt.Errorf("%w: a sealed disk for an authority that was never installed before", ErrContradiction)
 		}
+		if c.from != nil {
+			disk, lost, err := c.from.disk(w.Disk)
+			if err != nil {
+				return err
+			}
+			if w.Disk = disk; lost != nil {
+				c.shorts = append(c.shorts, *lost)
+			}
+		}
 		c.disks = append(c.disks, w.Disk)
 		for _, raw := range w.Ledger {
 			g, err := decodeGrant(raw)
@@ -42,7 +51,11 @@ func (e *evidence) witnesses(in RecoverInput) error {
 			if w.Disk.Node != c.authority.Sequencer.Node || g.ref.Creator != c.authority.Sequencer || g.header.Slot.Authority != c.hash {
 				return fmt.Errorf("%w: a ledger with a grant that is not its sequencer's", ErrContradiction)
 			}
-			c.ledger = append(c.ledger, g)
+			if old := g.header.Slot.Serial <= c.base(); old != c.below(g.ref) {
+				return fmt.Errorf("%w: the grant of slot %d is on the other side of the start's source cut than its slot", ErrContradiction, g.header.Slot.Serial)
+			} else if !old {
+				c.ledger = append(c.ledger, g)
+			}
 		}
 	}
 	return nil
@@ -51,7 +64,7 @@ func (e *evidence) witnesses(in RecoverInput) error {
 // open returns the only grant behind the last chosen slot, if it is the next one and there
 // is exactly one.
 func (c *lineage) open() (ref record.NormalRef, one bool) {
-	last := uint64(0)
+	last := c.base()
 	for ref := range c.chosen {
 		last = max(last, c.grants[ref].header.Slot.Serial)
 	}
@@ -102,7 +115,7 @@ func (c *lineage) fencedBefore(in RecoverInput, node record.UUID) bool {
 // of its own of whatever kind, a grant to it, or a disk that names one of its frames.
 func (c *lineage) alive(node record.UUID) bool {
 	own := func(s record.OriginStream) bool { return s.Origin == node }
-	if node == c.authority.Sequencer.Node || node == c.authority.OwnerPartner.Node || slices.ContainsFunc(c.streams, own) {
+	if c.from != nil && slices.Contains(c.from.alive, node) || node == c.authority.Sequencer.Node || node == c.authority.OwnerPartner.Node || slices.ContainsFunc(c.streams, own) {
 		return true
 	}
 	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
@@ -202,6 +215,9 @@ func (c *lineage) whole(d selection.Disk) error {
 			have = c.ends[i].Frames
 		}
 		for n, ref := range e.Frames {
+			if c.below(ref) {
+				continue
+			}
 			switch ref.Kind {
 			case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
 				if have[n] != ref {

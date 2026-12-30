@@ -303,16 +303,21 @@ func TestReview6aTheTraceOfAReplica(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := origintxn.RecoverPrefix(runningEvidence(t, in, 0), p)
-		if err != nil {
-			t.Fatal(err)
-		}
 		y, err := r.StartFacts(p.Cut, startImages)
 		if err != nil || !slices.Contains(y.Start.Alive[0].Nodes, c) {
 			t.Fatalf("the recovery there does not say that C is alive: %v", err)
 		}
-		if _, err := got.StartFacts(p.Cut, startImages); !errors.Is(err, origintxn.ErrUnsupported) {
-			t.Errorf("a start is made from the prefix, which cannot say that C is alive: %v", err)
+		// The prefix cannot say that C is alive. Its start (6b) is one that a recovery reads on
+		// behind, and the seal of C's disk then adds it.
+		s, _, err := w.startInside(runningEvidence(t, in, 0), p)
+		if err != nil || slices.Contains(s.Checkpoint.Mixed.Start.Alive[0].Nodes, c) {
+			t.Fatalf("the start of the prefix: %v", err)
+		}
+		if r, err = origintxn.Recover(w.trimmedTo(died, 0, s)); err != nil {
+			t.Fatal(err)
+		}
+		if z, err := r.StartFacts(p.Cut, startImages); err != nil || !reflect.DeepEqual(z, y) {
+			t.Errorf("the recovery from the start inside does not say that C is alive: %+v %v", z.Start, err)
 		}
 		return nil
 	}

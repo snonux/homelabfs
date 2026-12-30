@@ -23,16 +23,21 @@ type certificate struct {
 }
 
 // certificate notes a SlotSelection in a journal. One that the sequencer of its authority
-// did not create proves nothing and is not counted.
-func (e *evidence) certificate(ref record.NormalRef, p record.SlotSelection) {
+// did not create proves nothing and is not counted. A start inside the authority has the
+// certificate of each slot up to it, so one behind its cuts is a second one, which A does not write.
+func (e *evidence) certificate(ref record.NormalRef, p record.SlotSelection) error {
 	c := e.chains[p.Slot.Authority]
 	if c == nil || ref.Creator != c.authority.Sequencer {
-		return
+		return nil
+	}
+	if p.Slot.Serial <= c.base() {
+		return fmt.Errorf("%w: a second certificate of A for slot %d behind the start, which is at slot %d", ErrContradiction, p.Slot.Serial, c.base())
 	}
 	if c.certificates == nil {
 		c.certificates = map[record.NormalRef][]certificate{}
 	}
 	c.certificates[p.Grant] = append(c.certificates[p.Grant], certificate{ref, p})
+	return nil
 }
 
 // certifiable reports whether A's certificates may stand for choices that the journal of
@@ -169,9 +174,9 @@ func (c *lineage) ended(g grant) bool {
 	return c.endsAt != nil && g.header.Slot.Serial > *c.endsAt && c.othersWrite(g)
 }
 
-// last is the serial of the last slot in c's cut, zero for none.
+// last is the serial of the last slot in c's cut, that of a start inside c or zero for none.
 func (c *lineage) last() uint64 {
-	last := uint64(0)
+	last := c.base()
 	for _, slot := range c.cut {
 		last = max(last, slot.Serial)
 	}
@@ -252,6 +257,9 @@ func (c *lineage) keeps(in RecoverInput) (copies, places []Equivalent) {
 		}
 		if !c.copied(in, node) && c.decidedAlone(node) {
 			kept.Frames = slices.Clone(c.journals[node])
+			if c.from != nil {
+				kept.Frames = c.handOn(node, nil)
+			}
 			copies = append(copies, kept)
 		}
 	}

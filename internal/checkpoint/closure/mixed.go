@@ -96,6 +96,9 @@ func typedDeps(payload any) []record.NormalRef {
 // facts is the recovered history at K; History in facts or meta must match. The highest
 // serials of earlier authorities are in no stream of v and come from facts.
 func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosureCheckpoint, error) {
+	if facts.Version == 3 && facts.Place != v.Cut { // no recovery proves this one later
+		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a start inside an authority at another slot than its facts are of")
+	}
 	m, err := capture(v, meta, true)
 	if err != nil {
 		return record.MixedClosureCheckpoint{}, err
@@ -107,7 +110,7 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 	if !phase {
 		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a mixed checkpoint needs a phase slot")
 	}
-	if facts.Version != 1 && facts.Version != 2 {
+	if facts.Version < 1 || facts.Version > 3 {
 		return record.MixedClosureCheckpoint{}, fmt.Errorf("closure capture: a mixed checkpoint needs the recovered history")
 	}
 	if meta.History != (record.Hash{}) && facts.History != (record.Hash{}) && meta.History != facts.History {
