@@ -72,7 +72,7 @@ func (w *rebuildWorld) submits(command fsapi.Command) (o *origin.Origin, id reco
 	w.t.Helper()
 	a := w.nodes[roleA].r
 	command.Mount = w.authority.Volumes[0].Volume
-	q, object, err := w.clients[roleA].claim(clientCall{fsapi.NewRequest(fsapi.Cred{}), command}, originStream(w.authority, a.local.Node, a.roles.cfg.Journal), nil)
+	q, object, err := w.clients[roleA].claim(clientCall{request: fsapi.NewRequest(fsapi.Cred{}), command: command}, originStream(w.authority, a.local.Node, a.roles.cfg.Journal), nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}

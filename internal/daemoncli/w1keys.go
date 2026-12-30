@@ -208,9 +208,9 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
 	if c.AllOriginTakeover {
-		attempts, _ := grants.(participant.Attempts)                                                                                                          // the client of the grants
-		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, EmergencyChanged: emergencyChanged, FrontEnd: hasLabNFSKey(c)} // T6, T9
-		r.EtcdGate = c.AllOriginEtcdGate                                                                                                                      // T13
+		attempts, _ := grants.(participant.Attempts)                                                                                                           // the client of the grants
+		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, EmergencyChanged: emergencyChanged, FrontEnd: frontEndStays(c)} // T6, T9
+		r.EtcdGate = c.AllOriginEtcdGate                                                                                                                       // T13
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
@@ -225,7 +225,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		}
 		if c.AllOriginNFSLab {
 			r.Client.Barriers, r.Client.ReplyTimeout, r.Client.LabMount = true, labReplyTimeout, c.AllOriginNFSLabMount
-			r.Client.LabRestart = c.AllOriginNFSLabRestart
+			r.Client.LabRestart, r.Client.LabTakeover = c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover
 			r.Client.LabNFS, r.Client.Numbered = !c.AllOriginNFSLabMount, !c.AllOriginNFSLabMount
 		}
 	}

@@ -137,8 +137,12 @@ func (s *roleState) rootOf(a record.NormalAuthority, hash record.Hash) fsapi.Obj
 // brought here. False: no slot of it ever had the ID, so nothing was done. It is not done again either way: A's ledger has the ID
 // for good, and a request with it is Stale. That the caller means the same request, only the bytes of Answer.Grant show.
 func (n *Node) EarlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
-	hash, ok := n.repl.installedHash()
-	k := n.repl.roles.succeeds(hash)
+	return n.repl.earlierAnswer(ctx, operation)
+}
+
+func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
+	hash, ok := r.installedHash()
+	k := r.roles.succeeds(hash)
 	if !ok || k == nil {
 		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
 	}

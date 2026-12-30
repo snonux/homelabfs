@@ -266,7 +266,7 @@ func TestClientWithoutSessionSendsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := clientCall{fsapi.NewRequest(fsapi.Cred{}), fsapi.Command{Operation: fsapi.Create, Mount: c.authority.Volumes[0].Volume, Parent: root, Name: "file", Mode: 0o644, Flags: clientFlags}}
+	call := clientCall{request: fsapi.NewRequest(fsapi.Cred{}), command: fsapi.Command{Operation: fsapi.Create, Mount: c.authority.Volumes[0].Volume, Parent: root, Name: "file", Mode: 0o644, Flags: clientFlags}}
 	if r := c.clients[roleC].mutate(call); r.Code != fsapi.Unavailable {
 		t.Fatalf("a call without a session: %v", r.Code)
 	}

@@ -20,7 +20,7 @@ func (c *clientWorld) unlinks(i int, name string, object fsapi.ObjectID) record.
 	c.t.Helper()
 	k := c.clients[i]
 	stream := originStream(c.authority, c.nodes[i].launch.Node, k.repl.roles.cfg.Journal)
-	call := clientCall{fsapi.NewRequest(fsapi.Cred{}), fsapi.Command{Operation: fsapi.Create, Mount: stream.Volume, Parent: c.rootOf(i), Name: name, Flags: clientFlags}}
+	call := clientCall{request: fsapi.NewRequest(fsapi.Cred{}), command: fsapi.Command{Operation: fsapi.Create, Mount: stream.Volume, Parent: c.rootOf(i), Name: name, Flags: clientFlags}}
 	q, _, err := k.claim(call, stream, nil)
 	if err != nil {
 		c.t.Fatal(err)

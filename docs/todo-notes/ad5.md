@@ -146,9 +146,9 @@ Before anybody uses it on a volume that is needed:
 - If B or C told a controller of a new launch of A before its own promise, and is started again before that launch's join record came, attempts wait with `discovery`.
 - B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
 - No node serves clients from a checkpoint that it fetched (PR 88, `replicaView`: it only reads, and its keys exclude `all_origin_takeover`). With `all_origin_nfs_lab_restart` B has none of C's journal, so there is no takeover on such a volume until B gets a copy.
-- A node with a mount or with transactions is refused. A successor serves none of both.
+- A node with transactions is refused, and one with a mount that has no [key for it](../design/Lab-mount.md#over-a-takeover).
 - Below the write floor the first write of the successor gets no slot, and reads stay `UNAVAILABLE`.
-- Nobody asks `Node.EarlierAnswer` yet, so a client with an open call from before gets `EIO`.
+- Only the lab mount asks for the answers of before (`earlierAnswer`). A client of another path with an open call from before gets `EIO`.
 - `takeover-plan` does not show `CANNOT_SERVE`; `takeover-start` does.
 - `ReadGuest` looks at who may write the file, not at who owns it.
 - Nothing raises a policy in etcd; one cluster ID takes one authority file.
@@ -158,4 +158,7 @@ Before anybody uses it on a volume that is needed:
 - **2026-12-30** T14: A comes back behind a takeover and keeps copies, a second takeover goes from B to C and A, checkpoints go on, all by commands alone and reviewed ([report](../reviews/REVIEW-ad5-t14.md), [part 21](../spec/Takeover/21-a-node-that-comes-back.md)). The first takeover ran in three FreeBSD VMs with the real broker over QEMU, to `FINISHED`: `tools/cloud/takeover.sh`.
 - Open of T14: B1 and B2 of the report, `errCheckpointLineage`, and a start of a daemon in the guest where the pair lives.
 
-Next: T15 (cold start), and a mounted volume over a takeover.
+- **2026-12-30** A mounted volume over a takeover: key `all_origin_nfs_lab_takeover`, off by default ([Over a takeover](../design/Lab-mount.md#over-a-takeover)). In one process real NFS calls at C go on over a takeover without an error, and none is lost or done twice; behind a second takeover a client mounts at A. DECIDED (safest default): a change in doubt has no answer until its outcome is known, a sync is asked for again inside the daemon, B passes no calls on, and the key excludes a restart with data and the larger volume. Reviewed ([report](../reviews/REVIEW-ad5-mount.md)).
+- Open of it: one test of `^TestLab|^TestReviewLab|^Test(Who|Nobody|Every)` in `normalnode` was red once beside three daemon tests and three VMs; its name was not kept, and 25 more runs under load passed. A run in VMs with a Linux client; C or B restarted under the first authority stays out, as with every lab mount; A's clients mount anew at C.
+
+Next: T15 (cold start), and the VM run of the mount over a takeover.
