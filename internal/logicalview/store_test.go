@@ -389,3 +389,19 @@ func TestUnstage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A view keeps at most 256 versions: each one costs a snapshot of memory.
+func TestVersionLimit(t *testing.T) {
+	for versions, want := range map[int]error{1: fsapi.Invalid, 256: nil, 257: fsapi.Invalid} {
+		c, _, _ := viewConfig(t)
+		c.Limits.MaxSnapshotBytes, c.Limits.MaxClaimBytes = 4<<10, 4<<10
+		c.Limits.Versions = versions
+		v, err := logicalview.New(t.Context(), c)
+		if !errors.Is(err, want) || (err == nil) != (want == nil) {
+			t.Errorf("%d versions: %v", versions, err)
+		}
+		if v != nil {
+			_ = v.Close()
+		}
+	}
+}

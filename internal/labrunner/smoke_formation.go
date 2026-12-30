@@ -32,8 +32,12 @@ type SmokeEtcd struct {
 	Key       string   `json:"key"`
 }
 
-// SmokeFormedBytes is the size of a volume on three nodes. The daemon has no key for it.
-const SmokeFormedBytes = 64 << 10
+// The two sizes of a volume on three nodes. The daemon has no key for a number: the larger one
+// is all_origin_nfs_lab_large, and only it has room for the changes of L06.
+const (
+	SmokeFormedBytes = 64 << 10
+	SmokeFormedLarge = 512 << 10
+)
 
 // SmokeFormedSeconds is the least time for the steps that make and end such a volume: create
 // starts three daemons one after the other, and L10 waits for the end of each.
@@ -67,8 +71,8 @@ func (p Plan) checkSmokeFormation(v SmokeVolume) error {
 		return errors.New("a formation excludes live.daemon_facts: its daemons say nothing of their use and host, and no clean L10 removes such a volume")
 	case len(v.Replicas) != 3 || len(f.Addresses) != 3:
 		return fmt.Errorf("a formation has three replicas with an address each: %s has %d and %d", v.ID, len(v.Replicas), len(f.Addresses))
-	case v.MaxBytes != SmokeFormedBytes:
-		return fmt.Errorf("a volume on three nodes has %d bytes, not %d", SmokeFormedBytes, v.MaxBytes)
+	case v.MaxBytes != SmokeFormedBytes && v.MaxBytes != SmokeFormedLarge:
+		return fmt.Errorf("a volume on three nodes has %d or %d bytes, not %d", SmokeFormedBytes, SmokeFormedLarge, v.MaxBytes)
 	case v.Epoch != 1:
 		return fmt.Errorf("a new volume on three nodes has epoch 1, not %d", v.Epoch)
 	case f.Port < 1024 || f.Port > 65535 || f.Port == v.NFSPort || f.Port == 2049:

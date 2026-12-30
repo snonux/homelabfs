@@ -9,7 +9,9 @@ import (
 	"context"
 	"errors"
 
+	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
@@ -37,3 +39,39 @@ func mountFront(ctx context.Context, client *normalnode.Client) (nfsfront.Config
 type labRefusal struct{ end labEnd }
 
 func (r labRefusal) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, r.end.Failed() }
+
+// largeViewLimits are serveViewLimits for all_origin_nfs_lab_large: 512 KiB instead of 64,
+// and 255 changes instead of 63. A keeps a version and a claim of every change until the run
+// ends, so this is room for some databases and no way to a volume for use.
+var largeViewLimits = func() logicalview.Limits {
+	l := serveViewLimits
+	l.MaxSnapshotBytes, l.Versions, l.Claims, l.Identities = 512<<10, 256, 256, 1024
+	return l
+}()
+
+// largeRoles gives A's view these limits and the budget to be held and recovered: 172
+// MiB and 649 MiB of accounting, of which a run uses a part.
+func largeRoles(r *normalnode.RoleConfig) error {
+	r.Limits = largeViewLimits
+	view, recovery, err := r.Limits.Room()
+	if err != nil {
+		return err
+	}
+	config := serveBudgetConfig(64 << 20)
+	for class, more := range map[admission.Class]uint64{admission.Memory: view, admission.Recovery: recovery} {
+		pool := &config.Pools[class]
+		for _, l := range []*admission.Resources{&pool.Global, &pool.PerPeer, &pool.PerVolume} {
+			l.Bytes, l.OwnerRAM = l.Bytes+more, l.OwnerRAM+more // beside what else is in the class
+		}
+	}
+	r.Budget, err = admission.New(config)
+	return err
+}
+
+// labLogicalBytes is how much a volume of the lab export takes.
+func labLogicalBytes(c Config) int64 {
+	if c.AllOriginNFSLabLarge {
+		return largeViewLimits.MaxSnapshotBytes
+	}
+	return serveViewLimits.MaxSnapshotBytes
+}
