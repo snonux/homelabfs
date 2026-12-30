@@ -10,7 +10,7 @@ if [ "$(nproc)" -ge 16 ]; then limit=60m; else limit=6h; fi
 limit=${PART_LIMIT:-$limit}
 p=$1 k=$2
 shift 2
-D=$(mktemp -d "${TMPDIR:-/tmp}/parts.XXXX")
+D=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXX") # short: a daemon's socket path may have 107 bytes
 go test "$@" -c -o "$D/t" "./$p" >"$D/build" 2>&1 || { echo "$p: build failed"; tail -20 "$D/build"; exit 1; }
 cd "$p" || exit 2
 "$D/t" -test.list . | grep -E '^(Test|Example|Fuzz)' | sort >"$D/list"

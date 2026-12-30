@@ -14,7 +14,7 @@ import (
 )
 
 // The adapter itself forms a volume on three FreeBSD VMs with the real daemon and mounts it in
-// a Rocky VM: create, L01 and L10 as whole steps, and between them the real probe's L02 to L05
+// a Rocky VM: create, L01 and L10 as whole steps, and between them the real probe's L02 to L06
 // with L07 and L08. The etcd is that of TestLabSmokeThreeVMs in internal/daemoncli, which starts
 // this test. Not whole are the steps that write, since their check reads the journal of a
 // volume of one node, and so L07 and L08, which want the record of L06.
@@ -29,7 +29,7 @@ func TestFormationThreeVMs(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", socket)
 	id := "hfs-smoke-" + trial.RunID + "-" + trial.Owner
 	v := labrunner.SmokeVolume{ID: id, Guest: trial.Guest, Owner: trial.Owner, Epoch: 1, GuestMount: guestRoot + "/" + id, HostDir: labrunner.SmokeHostDir(trial.RunID, id),
-		Export: "/", NFSServer: trial.Addresses[trial.Owner], NFSPort: trial.Port, NFSClient: trial.Addresses[trial.Guest], MaxBytes: labrunner.SmokeFormedBytes,
+		Export: "/", NFSServer: trial.Addresses[trial.Owner], NFSPort: trial.Port, NFSClient: trial.Addresses[trial.Guest], MaxBytes: labrunner.SmokeFormedLarge,
 		GuestSSH: machines[trial.Guest], HostSSH: machines[trial.Owner], Formation: &labrunner.SmokeFormation{Port: 7640, Etcd: trial.Etcd}}
 	for name := range machines {
 		if name != trial.Guest {
@@ -64,7 +64,7 @@ func TestFormationThreeVMs(t *testing.T) {
 		Targets: []labrunner.Target{{Name: trial.Guest, Host: trial.Owner, Kernel: strings.TrimSpace(read(Guest, "uname -r")), Packages: "sha256:" + hex.EncodeToString(packages[:])}},
 		Live: &labrunner.LivePlan{KnownHosts: "keys", Probe: "probe", Candidate: "candidate", DeploymentEvidence: "deployment", Volumes: []labrunner.SmokeVolume{v},
 			MaxOperations: 1000, UID: 21001, GID: 21001, DeniedUID: 21002, FailedRun: true, ReplicaInspect: true}}}
-	for _, name := range vmSteps {
+	for _, name := range treeSteps {
 		l.req.Plan.Steps = append(l.req.Plan.Steps, labrunner.Step{ID: name + "-0", Test: name, Contract: "live-smoke-v1:" + name + ":" + id, TimeoutSeconds: 200})
 	}
 	// The runner's journal of a run in which no step failed: here no runner writes one.
@@ -114,7 +114,7 @@ func TestFormationThreeVMs(t *testing.T) {
 	}
 	daemon, err := tr.daemon(within(t, time.Minute), v)
 	must(t, err)
-	writeAndCompare(t, tr, v, daemon.NFS, m.Device, m)
+	writeAndCompare(t, tr, v, daemon.NFS, m.Device, m, treeSteps, 100)
 
 	if r := step("L10", 10*time.Minute); r.VolumeDeleted || !strings.Contains(r.Message, "nothing removes a volume of three nodes") {
 		t.Errorf("a clean L10: %+v", r)

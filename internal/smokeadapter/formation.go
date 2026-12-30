@@ -293,7 +293,8 @@ func clusterFile(planHash string, v labrunner.SmokeVolume, nodes []formed) ([]by
 	return json.Marshal(c)
 }
 
-// formedConfig is the config.json of one node. No key names the size of the volume.
+// formedConfig is the config.json of one node. The larger volume has a key, which the other's
+// configuration does not name.
 func formedConfig(planHash string, v labrunner.SmokeVolume, n formed, control string) ([]byte, error) {
 	e := v.Formation.Etcd
 	return json.Marshal(struct {
@@ -321,9 +322,10 @@ func formedConfig(planHash string, v labrunner.SmokeVolume, n formed, control st
 		LabListen     string   `json:"all_origin_nfs_lab_listen"`
 		LabClient     string   `json:"all_origin_nfs_lab_client"`
 		Inspect       bool     `json:"all_origin_replica_inspect"`
+		Large         bool     `json:"all_origin_nfs_lab_large,omitempty"`
 	}{1, n.id, volumeID(planHash, v.ID), control, v.HostDir + "/volume", v.HostDir + "/mountpoint",
 		true, control + "/authority", v.HostDir + "/cluster.json", v.Formation.Port, true, planID("promises", planHash, v.ID),
-		e.Endpoints, e.CA, e.Cert, e.Key, true, true, true, true, true, n.address + ":" + strconv.Itoa(v.NFSPort), v.NFSClient, true})
+		e.Endpoints, e.CA, e.Cert, e.Key, true, true, true, true, true, n.address + ":" + strconv.Itoa(v.NFSPort), v.NFSClient, true, v.MaxBytes == labrunner.SmokeFormedLarge})
 }
 
 // The end of a volume on three nodes. Only the preservation gets there: it stops the daemons

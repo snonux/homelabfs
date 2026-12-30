@@ -289,6 +289,7 @@ type fakeConfig struct {
 	AllOrigin bool   `json:"all_origin"`
 	Authority string `json:"all_origin_authority"`
 	LabListen string `json:"all_origin_nfs_lab_listen"`
+	LabLarge  bool   `json:"all_origin_nfs_lab_large"`
 }
 
 // fakeDaemon answers like the daemon, as far as the adapter reads it.
@@ -333,6 +334,9 @@ func fakeDaemon(dir string, args []string) {
 	ready := filepath.Join(dir, "serving")
 	if c.AllOrigin {
 		c.Listen, c.Bytes = c.LabListen, labrunner.SmokeFormedBytes
+		if c.LabLarge {
+			c.Bytes = labrunner.SmokeFormedLarge
+		}
 	}
 	switch args[0] {
 	case "authority-install":
