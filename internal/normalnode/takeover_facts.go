@@ -99,7 +99,7 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 // the node; ErrPlanHangs is another look that still runs.
 func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
-	out := takeover.Facts{By: f.self, Registry: f.registry}
+	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.ReportLast}
 	if g := n.EtcdGate(); g != nil {
 		out.Gate, out.Etcd = true, g.saw.Load()
 	}

@@ -147,7 +147,7 @@ func TestTheInstallUpToTheActivation(t *testing.T) {
 		t.Errorf("etcd has %+v, %+v", g, o.Activation)
 	}
 	e := ReadEtcd(t.Context(), s.client, id(volume))
-	if l := e.Blocks(next, hash, 1); len(l) > 0 || e.Live() != nil {
+	if l := e.Blocks(next, hash, 1); len(l) != 1 || l[0].Name != BlockSecond || e.Live() != nil { // until T14
 		t.Errorf("against the successor stand %v and attempt %v", l, e.Live())
 	}
 	d.over("the same launch", s, a)

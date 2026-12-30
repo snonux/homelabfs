@@ -59,6 +59,8 @@ const (
 	// Of the controller alone.
 	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
 	BlockNoGate           = "NO_ETCD_GATE"
+	BlockOlderBuild       = "OLDER_BUILD"
+	BlockSecond           = "SECOND_TAKEOVER"
 	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"

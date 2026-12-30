@@ -38,6 +38,9 @@ type TakeoverFacts struct {
 	Launches  []Launch      `wire:"max=1024,sort"`
 	Work      []JournalWork `wire:"max=1024"` // each journal and copy there that has any
 	Detail    string        `wire:"max=128"`
+	// Asks is the highest ask of kind 54 that the node knows (ReportAsk.What). A build from before the field says nothing,
+	// which is zero.
+	Asks uint8 `wire:"tail"`
 }
 
 // FactsBlock is one thing at the node that stands against a takeover. The reader takes neither field for
@@ -57,7 +60,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {

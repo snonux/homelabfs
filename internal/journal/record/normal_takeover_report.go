@@ -43,6 +43,9 @@ const (
 	ReportStored                    // I3: store the authority of that recovery beside the installed one, or say whether it is there
 )
 
+// ReportLast is the highest of them. Each node says it before anything is closed (TakeoverFacts.Asks).
+const ReportLast = ReportStored
+
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
 // is the part at Offset. Where bytes are wanted both are zero until the first part said them.

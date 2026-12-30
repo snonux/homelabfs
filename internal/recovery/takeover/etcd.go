@@ -106,6 +106,9 @@ const (
 // revision. An attempt that has the volume is not among it: see Live.
 func (e Etcd) Blocks(a record.NormalAuthority, hash record.Hash, registry uint64) []Line {
 	var l lines
+	if !first(a) {
+		l.add(BlockSecond, "none yet: a copy into a new volume keeps the files", "manifest version %d and epoch %d say that something came before this authority. Its first slot stands on the files of the one before, and a takeover can build a view from an empty volume only", a.ManifestVersion, a.Volumes[0].Epoch)
+	}
 	if e.Err != nil {
 		l.unread(e.Err)
 		return l

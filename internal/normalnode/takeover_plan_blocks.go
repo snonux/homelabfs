@@ -65,6 +65,7 @@ const (
 	BlockNoGrant      = takeover.BlockNoGrant
 	BlockNoActivation = takeover.BlockNoActivation
 	BlockNotFirst     = takeover.BlockNotFirst
+	BlockSecond       = takeover.BlockSecond
 	BlockGrant        = takeover.BlockGrant
 	BlockActivation   = takeover.BlockActivation
 	BlockTwoWrites    = takeover.BlockTwoWrites

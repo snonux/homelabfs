@@ -34,6 +34,7 @@ func largestFacts(t testing.TB) TakeoverFacts {
 	f := factsOf(t)
 	f.Authority, f.Members, f.Blocks, f.Answered, f.Launches, f.Work = factsAuthority(t, 4096), nil, nil, nil, nil, nil
 	id := func(i int) UUID { return UUID{1, byte(i >> 8), byte(i)} }
+	f.Asks = 255
 	for i := range 64 {
 		f.Members = append(f.Members, id(i))
 	}
@@ -78,6 +79,34 @@ func TestTakeoverFactsRoundTrip(t *testing.T) {
 	}
 }
 
+// The facts of a build from before Asks end without it, and those of this one add one byte. A zero there would be a second form.
+func TestTakeoverFactsOfAnOlderBuild(t *testing.T) {
+	_, back := stepHeader()
+	f := factsOf(t)
+	older := orderEnvelope(byte(ControlTakeoverFactsKind), back, plain(nil, reflect.ValueOf(f)))
+	got, err := DecodeControl(older)
+	if err != nil || !reflect.DeepEqual(got.Payload, f) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if again, err := EncodeControl(got); err != nil || !bytes.Equal(again, older) {
+		t.Fatal("not the bytes of the older build", err)
+	}
+	f.Asks = ReportLast
+	now, err := EncodeControl(NormalControl{back, f})
+	if err != nil || len(now) != len(older)+1 {
+		t.Fatalf("%d bytes behind %d, %v", len(now), len(older), err)
+	}
+	if got, err = DecodeControl(now); err != nil || !reflect.DeepEqual(got.Payload, f) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for what, last := range map[string][]byte{"zero": {0}, "two bytes": {ReportLast, 0}} {
+		body := append(plain(nil, reflect.ValueOf(factsOf(t))), last...)
+		if got, err := DecodeControl(orderEnvelope(byte(ControlTakeoverFactsKind), back, body)); err == nil || got.Payload != nil {
+			t.Errorf("%s is taken: %+v", what, got)
+		}
+	}
+}
+
 // One more than each limit, and what a state does not have, is refused on both sides by the field's name.
 func TestTakeoverFactsLimits(t *testing.T) {
 	_, back := stepHeader()
@@ -88,6 +117,7 @@ func TestTakeoverFactsLimits(t *testing.T) {
 		{"Ask", func(f *TakeoverFacts) { f.Ask = UUID{} }},
 		{"State", func(f *TakeoverFacts) { f.State = 0 }},
 		{"State", func(f *TakeoverFacts) { f.State = 5 }},
+		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Asks: 1} }},
 		{"State", func(f *TakeoverFacts) { f.State = FactsBusy }},
 		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsNotSaid, Room: true} }},
 		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsRefused, Term: 1} }},
