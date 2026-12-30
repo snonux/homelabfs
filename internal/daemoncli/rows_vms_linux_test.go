@@ -154,10 +154,11 @@ func (x *takeoverVMs) rowsHold(at int, others ...int) {
 		x.t.Errorf("%d clients wrote records", len(said))
 	}
 	for client, r := range said {
-		for _, fault := range r.judge(client, got) {
+		faults, late := r.judge(client, got)
+		for _, fault := range faults {
 			x.t.Error(fault)
 		}
-		x.t.Logf("client %s: %d of %d records and %d of %d renames were confirmed", client, len(r.logDone), len(r.logSent), len(r.nameDone), len(r.nameSent))
+		x.t.Logf("client %s: %d of %d records and %d of %d renames were confirmed. Without an answer, and over a later record that has one: %v", client, len(r.logDone), len(r.logSent), len(r.nameDone), len(r.nameSent), late)
 	}
 }
 
@@ -335,10 +336,10 @@ func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	}
 	x.heals(2, wireOff)
 	x.until("a plan without a block", x.unblocked)
-	attempt := x.begins("")
 	if n := x.copied(0, 2); n != lacking || n == 0 {
-		t.Errorf("C has %d bytes of A's journal as the takeover begins, and had %d as it was cut off", n, lacking)
+		t.Errorf("C has %d bytes of A's journal before the takeover, and had %d as it was cut off", n, lacking)
 	}
+	attempt := x.begins("")
 	x.sees = func(step string, n int) {
 		if n != confirmed && step != "V1" && step != "" {
 			t.Errorf("C confirmed %d calls before step V1: at %s", n-confirmed, step)
@@ -375,6 +376,7 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 	x.gate(0, etcdgate.Superseded)
 	pause(x.fences.Pause, "is paused")
 
+	before := x.confirmed(1) + x.confirmed(2)
 	x.approves(want, attempt)
 	ctx, cancel := context.WithCancel(t.Context())
 	var carrier sync.WaitGroup
@@ -387,7 +389,6 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 		}
 		return nil
 	})
-	before := x.confirmed(1) + x.confirmed(2)
 	said := ""
 	for end := time.Now().Add(rowPaused); time.Now().Before(end); time.Sleep(5 * time.Second) {
 		lag, err := x.lag(2)
@@ -500,7 +501,7 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	x.rowsHold(2, 1)
 }
 
-// R08: A and B lose their power together, and only B's guest comes back. What B had in its memory alone is gone, and A's disk too, so
+// R08: A and B lose their power together, and only B's guest comes back. What B had in its memory alone is gone, and A's disk is out of reach, so
 // nobody can know that nothing is missing: no takeover begins, nobody serves, and nothing is made up.
 func TestLabRowLostHistoryThreeVMs(t *testing.T) {
 	x := newRowVMs(t)

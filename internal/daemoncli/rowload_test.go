@@ -32,7 +32,7 @@ func rowName(client string, n int) string { return client + "r" + itoa(n) }
 func rowPlace(n int) int64 { return int64((n-1)/2) * rowSize }
 
 func rowRecord(client string, n int) string {
-	return fmt.Sprintf("%-*s\n", rowSize-1, fmt.Sprintf("write %d of %s", n, client))
+	return strings.Repeat(fmt.Sprintf("write %d of %s;", n, client), rowSize)[:rowSize-1] + "\n" // so a half of it shows
 }
 
 // rowClient counts the calls that it began and those that ended, well or not.
@@ -249,8 +249,9 @@ func (r rowsSaid) asked(client string) (names []string) {
 
 // judge says what is wrong with what a node shows of the client. At each place is the last write that was confirmed there, or one that
 // has no answer: such a call may count late, or not at all, but never in part. The file has one name, that of the last rename that
-// counted or of one that was sent behind it.
-func (r rowsSaid) judge(client string, got rowsShown) (faults []string) {
+// counted or of one that was sent behind it. late are the places where a call without an answer stands over a later one that was
+// confirmed: it came late, or the later one is lost, and nobody can tell which.
+func (r rowsSaid) judge(client string, got rowsShown) (faults []string, late []int) {
 	fault := func(text string, args ...any) { faults = append(faults, fmt.Sprintf(text, args...)) }
 	content, places := got.Logs[client], (lastOf(r.logSent)+1)/2
 	if len(r.logDone) == 0 || len(r.nameDone) == 0 {
@@ -270,6 +271,9 @@ func (r rowsSaid) judge(client string, got rowsShown) (faults []string) {
 		good := empty(at) && !sure
 		if string(at) == rowRecord(client, first) {
 			good = !slices.Contains(r.logDone, second) || !slices.Contains(r.logDone, first)
+			if good && slices.Contains(r.logDone, second) {
+				late = append(late, first)
+			}
 		} else if string(at) == rowRecord(client, second) {
 			good = slices.Contains(r.logSent, second)
 		}
@@ -287,7 +291,7 @@ func (r rowsSaid) judge(client string, got rowsShown) (faults []string) {
 	if len(names) != 1 || names[0] < lastOf(r.nameDone) || names[0] > lastOf(r.nameSent) {
 		fault("the file of %s has the names %v, the last rename that counted is %d and the last one sent %d", client, names, lastOf(r.nameDone), lastOf(r.nameSent))
 	}
-	return faults
+	return faults, late
 }
 
 // The judge takes what a crash can leave, and finds each fault that it is there for.
@@ -314,6 +318,7 @@ func TestRowJudge(t *testing.T) {
 		"in part":                     {w(2) + w(4)[:20] + gap[20:] + w(5), []string{"br3"}, false},
 		"in doubt and in part":        {w(2) + w(4) + w(5)[:20] + gap[20:], []string{"br3"}, false},
 		"in doubt, and only its size": {w(2) + w(4) + gap, []string{"br3"}, false},
+		"a half of each":              {w(2) + w(4)[:30] + w(3)[30:] + w(5), []string{"br3"}, false},
 		"in the wrong place":          {w(2) + w(2) + w(5), []string{"br3"}, false},
 		"one that was never sent":     {w(2) + w(4) + w(6), []string{"br3"}, false},
 		"one record more":             {w(2) + w(4) + w(5) + w(5), []string{"br3"}, false},
@@ -323,11 +328,12 @@ func TestRowJudge(t *testing.T) {
 		"no name":                     {w(2) + w(4) + w(5), nil, false},
 		"a name that was never sent":  {w(2) + w(4) + w(5), []string{"br4"}, false},
 	} {
-		if f := said.judge("b", rowsShown{Logs: map[string][]byte{"b": []byte(x.log)}, Names: x.names}); (len(f) == 0) != x.good {
-			t.Errorf("%s: %q", what, f)
+		f, late := said.judge("b", rowsShown{Logs: map[string][]byte{"b": []byte(x.log)}, Names: x.names})
+		if (len(f) == 0) != x.good || (len(late) != 0) != strings.Contains(what, "late") {
+			t.Errorf("%s: %q, late %v", what, f, late)
 		}
 	}
-	if len(rowsSaid{}.judge("b", rowsShown{})) == 0 {
+	if f, _ := (rowsSaid{}).judge("b", rowsShown{}); len(f) == 0 {
 		t.Error("a client that did nothing is good")
 	}
 }

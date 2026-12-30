@@ -151,6 +151,7 @@ func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 		return bytes
 	}
 	const installed = " ROOT\n"
+	fetched := func(has string) bool { return strings.Contains(has, "STAGED") || strings.Contains(has, installed) }
 	halves := 0
 	for n := range rowCuts {
 		heal()
@@ -161,7 +162,7 @@ func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 			// B has every frame of A now, and nobody writes. So what still comes is the checkpoint.
 			before := came()
 			for range 20 {
-				if came() >= before+rowPart {
+				if came() >= before+rowPart || fetched(v.stage()) {
 					return nil
 				}
 			}
@@ -172,8 +173,10 @@ func TestLabRowResyncInterruptedThreeVMs(t *testing.T) {
 		t.Logf("cut %d. B has of the checkpoint:\n%s", n+1, has)
 		if got, err := v.inspects(1, at); err == nil {
 			t.Fatalf("B has a view and lacks frames of C: %+v", got)
+		} else {
+			t.Log(err)
 		}
-		if strings.Contains(has, "STAGED") || strings.Contains(has, installed) {
+		if fetched(has) {
 			break
 		}
 		if strings.Contains(has, "INTENT") {

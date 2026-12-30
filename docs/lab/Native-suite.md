@@ -8,7 +8,7 @@
 > clients that write while a node, its links or etcd fail).
 
 Status, 2026-12-30: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). Since then nine rows have tests with writing
+machine and on three FreeBSD VMs (section 6). Since then ten rows have tests with writing
 clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
 
@@ -197,16 +197,17 @@ and second addresses go, our daemons end by their supervisor; f3's settings stay
 of this machine; nothing of it is a run on the lab. The VMs, the takeover and its fence host are those of
 [`takeover.sh`](../Cloud-handoff.md) (`ad5`). At B and C two clients call the core inside the daemon and write all the time. The second one
 writes each place of a file twice, with other text, and gives another file one name after the other. Its judge (`rowsSaid.judge`)
-takes a call without an answer as done or not done, and never as done in part.
+takes a call without an answer as done or not done, and never as done in part. Such a call may also come late, over a
+later one that was confirmed; that looks like a loss of the later one, so the log names each such place.
 
 | Test | Row | What it shows | What it does not |
 |---|---|---|---|
-| `LaggingSuccessor` | R04, R01, R02 | C is cut off and lacks A's newest frames, B's disk is slow. A loses its power with calls of B's client open. C takes over with B, confirms nothing before the last step, and has every confirmed call then. Open ones count once or not at all | a call that was repeated with nothing behind it (it leaves no trace); which bytes were in B's memory alone: only that A had no word yet that they were synced |
-| `PausedOwner` | F02 | A's guest hangs during the takeover, goes on once and finds its authority ended for good. Then it hangs as the broker presses its power button: the takeover waits, however long. As the guest goes on it stops, and C serves | a client at A that reads or has files open |
+| `LaggingSuccessor` | R04, R01, R02 | C is cut off and lacks A's newest frames, B's disk is slow. A loses its power with calls of B's client open. C takes over with B, confirms nothing before the last step (as looked at every 2 seconds), and has every confirmed call then. Open ones count once or not at all | a call that was repeated with nothing behind it (it leaves no trace); which bytes were in B's memory alone: only that A had no word yet that they were synced |
+| `PausedOwner` | F02 | A's guest hangs, and C begins a takeover. A goes on once and finds its authority ended for good. Then it hangs as the broker presses its power button: the takeover waits, however long. As the guest goes on it stops, and C serves | a client at A that reads or has files open |
 | `EtcdAndLinks` | F04, F03 | the leader of three etcd members dies hard: writes go on. Without a majority nothing is confirmed. A without etcd, and A with etcd but without the other nodes: nothing is confirmed. After each the same authority goes on, and nobody reserved a takeover | the request for a fence: a takeover starts only by a person here |
 | `LostHistory` | R08 | A and B lose their power, B comes back without its memory: no takeover begins at B or C, nothing is confirmed | the way out by accepted loss |
 | `PartnerDies` | R10 | B loses its power during a takeover: the attempt ends by the name of B's new launch, the volume stays closed | the other participants: the controller is in `TestLabTakeoverControllerDiesThreeVMs` |
-| `ResyncInterrupted` | D04 | B is ordered to fetch A's checkpoint while C is out of its reach, and the link is cut in the middle of the fetch again and again. B gives no view before all is there, and then the same digest as A. Clients write through the NFS mounts of A and C meanwhile | a journal that was trimmed: no daemon trims here. The order also reaches B only behind all frames of A before it |
+| `ResyncInterrupted` | D04 | B is ordered to fetch A's checkpoint while C is out of its reach, and the link is cut in the middle of the fetch again and again. The checkpoint is one chunk, so the fetch begins it anew each time. B gives no view before all is there, and then the same digest as A. Clients write through the NFS mounts of A and C meanwhile | a journal that was trimmed: no daemon trims here. The order also reaches B only behind all frames of A before it |
 | `SlowReplica` | D05 | C's disk is slow and C falls behind; B's client goes on, and C has all afterwards | the bound of a queue, and the reserve of the retention |
 
 F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R03, R05 and R07 (a node that comes back after a takeover, `ad5` T14), R09 and
