@@ -361,7 +361,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
 		},
 		"the controller of a takeover, as digests: the view of the next authority, made of this disk": {
-			"takeover_choice.go nodeReport.makes: r.view",
+			"takeover_choice.go nodeReport.makesOf: r.view",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

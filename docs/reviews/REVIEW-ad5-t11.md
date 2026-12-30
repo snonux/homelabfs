@@ -4,6 +4,8 @@
 
 **Verdict: PASS with conditions.** I found no way to lose an answered write, to give two nodes two cuts, or to take the recovery of a dead attempt for that of a living one. One finding is serious: a large volume with a checkpoint passes the plan, is closed, and never gets past `L1`. No daemon sets the option, so it does not block the merge. It blocks T12.
 
+**Cured 2026-12-30:** all five, each marked below with its commits.
+
 | # | Finding | Severity | Due |
 | --- | --- | --- | --- |
 | H1 | A choice that takes longer than about 3.5 minutes never ends, and a volume that the plan lets through can need more | high | before T12, and before any daemon sets `CloseConfig.Survey` |
@@ -24,23 +26,35 @@ The end is `WAITING(choice:<node>)`, "goes on by itself". It does not, in this a
 
 **Cure:** index choices, results, selections and adoptions by their grant in `Select`, and the certificates by grant in `nextview` and `resolved`; decide once for each ask and hand the decision to `Build` within the package's rule. Keep the `Look` over a try that ended with BUSY. Then measure an ask at 288 MiB of small writes on 2 GiB, time and heap. If it is still too long, the plan has to count all slots from slot 1. The plan's text "one takeover takes 4,096 behind a checkpoint" is untrue for the view now in any case.
 
+**Cured** in `d10a17cf9` (evidence by its grant, one decision for each ask; the same result as the old algorithm in 6,000 random histories and the seeded models), `09010121a` (what a node made is kept for the next try, and counts only behind a new look at its disk) and `e55d85b34` (the measurement). 16,384 slots: 0.17 s for one `Select`. A whole ask at 257 MiB of small writes, 15,000 slots: 102 s and 0.8 GiB in use. So the plan needs no count from slot 1 ([numbers](../spec/Takeover/13-building-the-messages.md#what-a-report-takes)). Open there: a daemon has no memory limit for Go.
+
+`TestReviewT11AChoiceLongerThanOneTryEnds` is green. Its door on paper now keeps what it made by the question without the `Look`, as the node does; that the real node does so show `TestAChoiceThatCameTooLateIsKept` and `TestAKeptChoiceIsForOneQuestion`.
+
 ## H2: a second takeover
 
 `emptyTrust` and `EmptyBaseline` give the empty volume of whatever authority is there. The first grant of a successor names the files that it inherited, so `nextview.follows` refuses, and the attempt ends with `no-view` behind `C1`. That is closed and not wrong. But the plan does not see it: `AUTHORITY_NOT_FIRST` is given only if etcd has no grant or activation, and the setting of a successor is known, as it is kept. Today no successor can be installed. By reading, no test. **Cure:** until T14, a block in the plan and in `D1` for an authority that is not `first`.
 
 The first authority itself is safe: `authority-first` begins with an empty volume, a trim excludes `all_origin_retirement`, and the authority of an emergency exit has another setting digest (*not known*), which the plan names.
 
+**Cured** in `c6489e53a`: `SECOND_TAKEOVER`, in the plan and at each look of `D1`, also if etcd does not answer.
+
 ## H3: the build of the other node
 
 `ReportAsk.What` was `1:6`. A node with the takeover key and the build before T11 cannot decode ask 7, so the controller hears no answer. That is found behind `C1`. C can get the new build and the next attempt goes on. B cannot: started again it is another launch than the authority names, and `D1` refuses that (`OTHER_LAUNCH_OVER`). `TakeoverFacts` says nothing of what a node can answer. By reading. **Cure:** the facts name the highest ask that the node knows, and `D1` wants 9.
+
+**Cured** in `c6489e53a`: `TakeoverFacts.Asks`, and `D1` refuses less than its own build has (11 today) as `OLDER_BUILD`.
 
 ## H4: why the graph is not closed
 
 Part 19 and the comment at `resolved.Recovery` say that B's acceptances were only in its RAM, so that no disk has a closed graph. For a write of B or C it is **A** that accepts, in its own journal, and the copies have it. In the test world every acceptance that a certificate names is on the disk (`TestReviewT11TheAcceptancesAreOnTheDisk`). B accepts only writes of A's own clients, and today no cut has one. `VerifyNormalGraph` does refuse the recovery, but because `Recovery` names only ends ("omitted typed dependency"). A good reason is the size: a chain from slot 1 has several frames for each slot and the list takes 4,096. **Cure:** the text. T12 needs its own statement of what it checks instead: the digest of the survey, the cut made again, and the payload.
 
+**Cured** in `625f591da` and with the text of part 19.
+
 ## H5: the size of the recovery
 
 It does **not** grow with the slots: each cut has one result, one certificate, and the few grants without a choice. It has one source and one name for each journal with a frame. 2,062 journals fit into 1 MiB (`TestReviewT11HowManyJournalsFit`). By the limit of a report B and C have about 410 together. The journals of A's node are in it too, and neither the plan nor `D1` counts them. A node that was started some 1,600 times under one authority and wrote each time would end as `recovery-too-large` behind `C1`. **Cure:** count all streams here in `planDisk.reports`.
+
+**Cured** in `625f591da`: a node takes 1,024 journals with a frame, those of A too, and the plan leaves 24 of them. Two nodes fit even with none in common.
 
 ## What I attacked and what held
 
