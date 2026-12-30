@@ -36,7 +36,7 @@ func reviewUntil(t *testing.T, what string, ok func() bool) {
 // full view has to refuse the change all the same before a sync is refused, which ends the run.
 func TestReviewHeldSyncsBeyondTheClaims(t *testing.T) {
 	w := newRetireMount(t, 90401, 1)
-	f := w.labMountWorld.file("file")
+	f := w.file("file")
 	w.writesSynced(f, "one")
 	if err := w.round(); err != nil {
 		t.Fatal(err)

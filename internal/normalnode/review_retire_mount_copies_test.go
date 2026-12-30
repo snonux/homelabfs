@@ -18,7 +18,7 @@ func TestReviewSyncStaysOverABadCopy(t *testing.T) {
 	for i, what := range []string{"damaged", "another frame"} {
 		t.Run(what, func(t *testing.T) {
 			w := newRetireMount(t, 90410+uint64(i), 1)
-			f := w.labMountWorld.file("file")
+			f := w.file("file")
 			w.writesSynced(f, "one")
 			w.net.settle()
 			cl := w.closureOfA()
@@ -82,7 +82,7 @@ func TestReviewMountUnderLoad(t *testing.T) {
 	const writers, rounds = 6, 40
 	files := make([]fsapi.ObjectID, writers)
 	for i := range files {
-		files[i] = w.labMountWorld.file(fmt.Sprint("file ", i))
+		files[i] = w.file(fmt.Sprint("file ", i))
 	}
 	want := make([]string, writers)
 	faults := make(chan error, writers)
@@ -160,7 +160,7 @@ func TestReviewMountUnderLoad(t *testing.T) {
 // pass makes room. It is what Core-client-release.md has, and more than Lab-mount.md says.
 func TestReviewFullViewAfterAFailedPass(t *testing.T) {
 	w := newRetireMount(t, 90430, 16)
-	f := w.labMountWorld.file("file")
+	f := w.file("file")
 	for n := w.published(); n < 63; n++ {
 		w.writesSynced(f, fmt.Sprint(n))
 	}
