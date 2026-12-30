@@ -9,9 +9,9 @@
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
 > 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover;
 > 12 the table of operations; 13 the store of proven starts; 14 how a node makes and proves one;
-> 15 how the nodes agree on them; 16 the recovery that begins at one.
+> 15 how the nodes agree on them; 16 the recovery that begins at one; 17 the trim below it.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 16 are built, off by default, in Go only. No daemon sets them.
+Status: 2026-12-30. Items 2, 3 and 8 to 17 are built, off by default, in Go only. No daemon sets them.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -457,7 +457,9 @@ The rest is a plan.
       it a start yet. So for 6e an agreed start says nothing about a node that was not there: that one
       has to get the start itself before anything below it goes.
     - *The next authority* goes on from the last agreed start and not from the last one of its A. So no
-      node stays behind for good because A had made one more.
+      node stays behind for good because A had made one more. The start that its takeover began at (item 11) counts as
+      agreed for every node that has that record: the new A may not have heard of it, and what lies before it may be
+      trimmed everywhere.
     - *Which frames.* The node's own journal and its copies, as the sources hand them out: all of that is
       durable. Each stream is read from the frame at the cut of the start on, and up to 32 MiB of it is
       kept. The streams are the same on each node, so that bound falls at the same frame. A takes no slot
@@ -472,8 +474,7 @@ The rest is a plan.
       each, up to a minute. All this work, the sending too, runs beside the steps of the catch-up and ends
       with its round. A hanging connection to one node holds the questions to the others until its send
       times out.
-    - *What it does not do.* Nothing is trimmed, B's pin does not look at starts, and no recovery begins
-      at one in a daemon. The evidence of a takeover (item 11) has no way to a third node yet: that
+    - *What it does not do.* No recovery begins at one in a daemon. The evidence of a takeover (item 11) has no way to a third node yet: that
       node waits by name (`WAITING(takeover)`), and so does A. A takeover in a daemon refuses a node with
       `runs` altogether, so whoever builds that has to hand the evidence on.
 
@@ -499,6 +500,14 @@ The rest is a plan.
       of them, in no order. That is so without a start too: a copy only adds to what the own journals say. An anchor
       of a resync is not one of these, so a copy with older frames below it has a gap, and the recovery waits. A
       damaged frame in a copy blocks it too, also in one of an authority before the start.
+    - *The cut end of a copy* (`run_recovery_cut_copy.go`). A power cut can leave the last frame of a copy half written.
+      The receiver sets that aside when it opens the copy, but nobody opens the copies of an authority that is over.
+      So the recovery leaves it out itself, by the same rules (`segment.FindOwnCutEnd`), if no receiver checkpoint in
+      the node's own journal confirms it and the start does not have it. Else it is damage, and the recovery waits.
+      Such an end, also one that the receiver set aside, still says that its origin had the frame. So the origin's own journal has
+      to have a frame there that begins so (zeros in the end are parts that were not written back), unless the copy has it by now or the start covers it. If not, that disk is in
+      an older state or was not handed in: `WAITING(disk)`.
+      It waits too where zeros stand in place of the end of the frame, as the opening of a copy does.
     - *Serials.* The successor counts on from the highest serial of each authority. What the journals do not say
       any more, the start does (`Highest`).
     - *A second try* takes the start that the kept takeover names (item 11), though the nodes agreed on a later one since.
@@ -510,3 +519,36 @@ The rest is a plan.
     Checked over real nodes by `TestARecoveryBeginsAtTheAgreedStart` (two takeovers in a row, each trimmed, also with the
     power cut within the trim, against the full replay), `TestATakeoverGoesOnFromTheStartItBeganAt` and
     `TestTheLastAgreedStartOfAllNodes`. No daemon hands in a store of starts.
+
+17. **The trim below an agreed start** (6e2, `retention_start.go`). It is the trim of every journal and copy
+    ([W3](../Checkpoints-W3-daemon-retention.md)) with other evidence: a `startLeaser` in place of the published checkpoint
+    and its archive. All else that keeps a frame stays: what the other nodes confirmed, this node's own evidence,
+    the delivery lag, the certificates, B's pin, and the pins of the caller's survey.
+    - *What lets a frame go.* The last start of which this node noted that all nodes keep it, and only one of the installed
+      authority. Each node takes its own store's word, so nobody asks A for a lease. A node that is behind trims
+      less. A recovery takes the last agreed start of all stores, so it never begins below.
+    - *How far.* To the frame before the one at the start's cut. That one stays: the proof of the next start and the
+      recovery read on from it, and a node that has a copy keeps one frame of it, so that it can say that it had one.
+      A stream that the start does not list loses nothing. Only the cuts of a start are used, since no recovery
+      proves the rest of its manifest.
+    - *In place of the archive.* Before a frame goes, this node reads the whole start with its images from its store.
+      If it cannot, nothing goes.
+    - *What a start stands for:* the categories checkpoint, home, transaction and result. No transaction is open at it, and it
+      has each answer that a client may ask for again. The other categories need a survey, or nothing goes.
+    - *Two passes, one start.* A release is written in one pass and carried out in a later one, and both must
+      name the same evidence. A busy A gets a new start agreed in between. So a pass goes on under the start that this node's
+      latest release names, as long as frames of that release are here.
+    - *B's pin* ends at the last agreed start too: no recovery asks for a slot below it. That has no effect beside a trim yet,
+      since `newCatchUp` refuses a trim together with the release of B's slots. Whoever lifts that has to pin what B's
+      role still holds in its RAM as well: once those frames are trimmed, B can never release the slot.
+    - *While a takeover runs* a node trims nothing: a pass needs an installed authority, and a sealed or promised
+      node has none. A start of an earlier authority lets nothing go under the next one.
+    - *Left:* journals of an authority that is over, old starts and old records of takeovers (6e3); a start for a node
+      with a new store, and a handoff behind a start (6e4). A closure checkpoint must not trim on a node with
+      transactions, since a recovery there reads only starts: whoever adds the key sees to that.
+
+    Checked over three nodes with real trims, each recovery against the full replay of the untrimmed disks:
+    `TestTheNodesTrimBelowTheAgreedStarts` (two authorities), `TestPowerCutInATrimBelowAStart` (the power of one node or of all
+    goes before each sync), `TestWhatHoldsATrimBelowAStart`, `TestATrimGoesOnUnderTheStartOfItsRelease`,
+    `TestAnAgreedStartEndsBsPin`, and for the cut end `TestARecoveryLeavesOutTheCutEndOfACopy` and
+    `TestAnEndSetAsideShowsWhatItsOriginHad`. Attacks: `TestReview6e2…`. No daemon sets a `startLeaser`.

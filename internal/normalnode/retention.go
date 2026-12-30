@@ -121,6 +121,9 @@ type RetentionEvidence struct {
 	Pins       []retention.Pin
 	Surveyed   []retention.Category
 	Holds      retention.RecoveryHolds
+
+	// start stands for Checkpoint, Manifest and Inputs in a chain with transactions (retention_start.go).
+	start *trimStart
 }
 
 // RetentionObservation is the loop's state. Passes counts finished passes.
@@ -364,12 +367,7 @@ func (g *retentionGC) passOn(ctx context.Context, target gcTarget) (p gcPass) {
 	}()
 	ev := lease.Evidence()
 	t := &gcTrim{g: g, target: target, authority: authority, hash: hash, generation: generation, lease: lease, ev: ev}
-	in := ev.Inputs
-	in.Authority = authority
-	if !slices.Contains(in.Required, t.stream()) {
-		in.Required = append(slices.Clone(in.Required), t.stream())
-	}
-	if t.m, err = ckpt.VerifyObject(ev.Manifest, ev.Checkpoint, in); err != nil {
+	if err := t.verify(); err != nil {
 		return gcPass{err: err}
 	}
 	if target.copies != nil {
@@ -382,6 +380,20 @@ func (g *retentionGC) passOn(ctx context.Context, target gcTarget) (p gcPass) {
 		return t.run(ctx, in, src, &p)
 	})
 	return p
+}
+
+// verify takes the start or the closure checkpoint of the evidence.
+func (t *gcTrim) verify() (err error) {
+	if t.ev.start != nil {
+		return t.begins(t.ev.start)
+	}
+	in := t.ev.Inputs
+	in.Authority = t.authority
+	if !slices.Contains(in.Required, t.stream()) {
+		in.Required = append(slices.Clone(in.Required), t.stream())
+	}
+	t.m, err = ckpt.VerifyObject(t.ev.Manifest, t.ev.Checkpoint, in)
+	return err
 }
 
 // installed is the authority that a pass may run under.
@@ -414,6 +426,7 @@ type gcTrim struct {
 	lease      RetentionLease
 	ev         RetentionEvidence
 	m          record.ClosureCheckpoint
+	start      *trimStart // nil: m is a published checkpoint
 }
 
 // gcTarget is what one pass trims. The zero value is the loop's own stream.
@@ -442,6 +455,9 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	}
 	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src, other)
 	if err != nil {
+		return false, err
+	}
+	if err := t.goesOn(ctx, in, src); err != nil {
 		return false, err
 	}
 	if t.g.repl != nil {
@@ -523,8 +539,8 @@ func (t *gcTrim) decide(ctx context.Context, in delivery.Input, src *segment.Ori
 	if src.Remnant() {
 		from = low - 1 // the end of the instance that is partly unlinked
 	}
-	if err := t.lease.VerifyArchive(ctx, t.stream(), from, through); err != nil {
-		return gcDecision{}, fmt.Errorf("retention archive: %w", err)
+	if err := t.proven(ctx, t.stream(), from, through); err != nil {
+		return gcDecision{}, err
 	}
 	return gcDecision{grant: grant, through: through, lag: rep.Lag}, nil
 }
@@ -555,6 +571,9 @@ func (t *gcTrim) checkReplicas(known []record.Launch) error {
 // is still retained here it must be exactly the one the checkpoint names.
 func (t *gcTrim) sourceCut(in delivery.Input) (record.SourceCut, error) {
 	i := slices.IndexFunc(t.m.Sources, func(c record.SourceCut) bool { return c.Stream == t.stream() })
+	if i < 0 && t.start != nil {
+		return record.SourceCut{Stream: t.stream()}, nil // no frame of the start's history is in it, or names one in it: nothing goes yet
+	}
 	if i < 0 {
 		return record.SourceCut{}, fmt.Errorf("retention: the checkpoint does not list the stream")
 	}
@@ -584,8 +603,12 @@ func inventoryOf(stream record.OriginStream, src *segment.OriginSource) (out []r
 // archived is the origin's protected release: the end of the checkpoint's
 // contiguous archive of the stream from low, the first frame still here (what
 // lies below went under an earlier release). With an unresolved grant or an
-// open transaction it is 0: which frames those need is not derived yet.
+// open transaction it is 0: which frames those need is not derived yet. A start has no archive, and
+// needs the frame at its cut; a copy that ends below keeps its last frame.
 func (t *gcTrim) archived(low, through uint64) uint64 {
+	if t.start != nil {
+		return max(through, 1) - 1
+	}
 	if len(t.m.Unresolved) > 0 || len(t.m.Decisions) > 0 {
 		return 0
 	}
