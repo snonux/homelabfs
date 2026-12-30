@@ -113,15 +113,28 @@ func TestReplicaSteps(t *testing.T) {
 	}
 	oracle := func(checkpoint uint64, digest string) { m.req.Checkpoint, m.req.OracleDigest = checkpoint, digest }
 
-	// The time beside one question for a case that asks until its time is up: more on a
-	// machine where the first look, with nothing to wait for, took longer.
-	spare := 5 * time.Second
-	naps := func() string { return fmt.Sprintf("%.1f", 0.3*spare.Seconds()) } // too long for all that is still to ask
+	// late is a case that asks until its time is up, with want as the reason. On a busy machine
+	// the time may end inside the first look, which then has no reason but that, or an answer
+	// that the node gives once (early): again, with twice the time. nap is a pause of the node
+	// too long for all that is still to ask.
+	late := func(t *testing.T, first func(nap string) string, want string, early ...string) labrunner.SmokeReceipt {
+		t.Helper()
+		for spare := 5 * time.Second; ; spare *= 2 {
+			m.answers(t, digest, first(fmt.Sprintf("%.1f", 0.3*spare.Seconds())))
+			r, err := m.ask(t, "L07", spare)
+			ended := func(why string) bool { return strings.Contains(r.Message, why) }
+			if err == nil && spare < long && slices.ContainsFunc(append(early, "was not asked: too little time is left"), ended) {
+				continue
+			}
+			unproven(t, r, err, want)
+			return r
+		}
+	}
+	always := func(first string) func(string) string { return func(string) string { return first } }
 	t.Run("caught up", func(t *testing.T) {
 		m.answers(t, digest, "")
-		before, start := len(m.sent(t)), time.Now()
+		before := len(m.sent(t))
 		r, err := m.ask(t, "L07", long)
-		spare = max(spare, 2*time.Since(start))
 		proven(t, r, err, newestSlot)
 		if again := m.sent(t); len(again) != before {
 			t.Errorf("scripts were sent: %q", again[before:])
@@ -144,44 +157,37 @@ func TestReplicaSteps(t *testing.T) {
 		proven(t, r, err, newestSlot)
 	})
 	t.Run("another slot behind", func(t *testing.T) { // whatever slot 26 has
-		m.answers(t, digest, `newest=27`)
-		r, err := m.ask(t, "L07", spare)
-		unproven(t, r, err, "at its newest slot 27, the records of the steps give")
+		r := late(t, always(`newest=27`), "at its newest slot 27, the records of the steps give")
 		if r.Checkpoint != 0 || r.OracleDigest != "" || len(r.Replicas) != 0 {
 			t.Errorf("a checkpoint nobody found: %+v", r)
 		}
 	})
 	// The volume moves on after the answer about slot 27: 26 was the newest, and is no more.
 	t.Run("a slot published during the search", func(t *testing.T) {
-		m.answers(t, digest, `[ -e asked.f0.27 ] && [ $3.$n != 27.1 ] && newest=28`)
-		r, err := m.ask(t, "L07", spare)
-		unproven(t, r, err, "at its newest slot 28, the records of the steps give")
+		late(t, always(`[ -e asked.f0.27 ] && [ $3.$n != 27.1 ] && newest=28`), "at its newest slot 28, the records of the steps give")
 	})
 	t.Run("no time for a second search", func(t *testing.T) {
-		m.answers(t, digest, `newest=27; [ -e asked.f0.28 ] && [ $(wc -l <asked.f0.28) -gt 1 ] && { newest=100; sleep `+naps()+`; }`)
-		r, err := m.ask(t, "L07", spare)
-		unproven(t, r, err, "at its newest slot 27, the records of the steps give")
+		late(t, func(nap string) string {
+			return `newest=27; [ -e asked.f0.28 ] && [ $(wc -l <asked.f0.28) -gt 1 ] && { newest=100; sleep ` + nap + `; }`
+		}, "at its newest slot 27, the records of the steps give")
 	})
 	t.Run("the words inside another error", func(t *testing.T) {
-		m.answers(t, digest, `newest=30
+		late(t, always(`newest=30
 [ $1.$3.$n = f0.27.1 ] && no "replication not READY: the authority ended during the rebuild: normalnode: A has not published this slot as far as it told this node: slot 27, and A is at 26"
-[ $1.$3.$n = f0.31.1 ] && no "A has not published this slot as far as it told this node: slot 31, and A published none"`)
-		r, err := m.ask(t, "L07", spare)
-		unproven(t, r, err, "at its newest slot 30, the records of the steps give")
+[ $1.$3.$n = f0.31.1 ] && no "A has not published this slot as far as it told this node: slot 31, and A published none"`), "at its newest slot 30, the records of the steps give",
+			"the authority ended during the rebuild", "and A published none")
 	})
 	// The last round may have no time for every node; what they said before is the reason.
 	t.Run("two that are never there", func(t *testing.T) {
-		m.answers(t, digest, `[ $1 = f0 ] || { [ $n -gt 1 ] && sleep `+naps()+`; no "replication not READY"; }`)
-		r, err := m.ask(t, "L07", spare)
-		unproven(t, r, err, "async-catchup (f1: ")
+		r := late(t, func(nap string) string {
+			return `[ $1 = f0 ] || { [ $n -gt 1 ] && sleep ` + nap + `; no "replication not READY"; }`
+		}, "async-catchup (f1: ")
 		if strings.Count(r.Message, "replication not READY") != 2 || strings.Contains(r.Message, "%!") {
 			t.Errorf("%q", r.Message)
 		}
 	})
 	t.Run("nothing published", func(t *testing.T) {
-		m.answers(t, digest, `newest=0`)
-		r, err := m.ask(t, "L07", spare)
-		unproven(t, r, err, "nothing is published yet")
+		late(t, always(`newest=0`), "nothing is published yet")
 	})
 	for name, tc := range map[string]struct{ first, want string }{
 		"never there":        {`[ $1 = f2 ] && no "replication not READY"`, "async-catchup (f2: "},
@@ -195,10 +201,16 @@ func TestReplicaSteps(t *testing.T) {
 		"no positions":       {`[ $1 = f2 ] && { echo '{"node":"'$node'","volume":"'$2'","slot":26,"digest":"'$digest'"}'; exit; }`, "does not say certificate"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m.answers(t, digest, tc.first)
 			before := len(m.calls(t))
-			r, err := m.ask(t, "L07", spare)
-			unproven(t, r, err, tc.want)
+			var r labrunner.SmokeReceipt
+			if name == "never there" {
+				r = late(t, always(tc.first), tc.want)
+			} else { // one answer decides: it ends long before
+				m.answers(t, digest, tc.first)
+				var err error
+				r, err = m.ask(t, "L07", long)
+				unproven(t, r, err, tc.want)
+			}
 			if !slices.Equal(r.Checks, []string{"sync-contract"}) || len(r.Replicas) != 2 {
 				t.Errorf("%q, %+v", r.Checks, r.Replicas)
 			}

@@ -17,6 +17,7 @@ type NFS struct {
 	Enabled        bool   `json:"enabled"`
 	Listen         string `json:"listen"`
 	Client         string `json:"client"`
+	SecondClient   string `json:"second_client,omitempty"` // only of a lab mount
 	MaxConnections int    `json:"max_connections"`
 	LogicalBytes   int64  `json:"logical_bytes"`
 	Epoch          uint64 `json:"epoch"`

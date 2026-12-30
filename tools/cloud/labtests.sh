@@ -14,6 +14,10 @@ mods=("${mods[@]%.py}")
 JOBS=${JOBS:-$(($(nproc) * 3 / 4 + 1))}
 export L CAP='' LIMIT=${LIMIT:-600}
 L=$(mktemp -d "${TMPDIR:-/tmp}/labtests.XXXX")
+# Some tests take a HOME of their own: without these a test that builds a tool would
+# compile everything from nothing (test_power_cut.py: 20 s of all CPUs for each of its tests).
+GOCACHE=$(go env GOCACHE) GOMODCACHE=$(go env GOMODCACHE)
+export GOCACHE GOMODCACHE
 if systemd-run --user --scope -q -p MemoryMax=4G true 2>/dev/null; then
 	CAP='systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=kill'
 else

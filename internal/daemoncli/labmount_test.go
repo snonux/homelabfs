@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"net"
@@ -129,6 +130,80 @@ func TestLabMountExportsWithoutB(t *testing.T) {
 	}
 }
 
+// Two guests with an address each, at both nodes. At A each sends the same call under the
+// same transaction ID; the second is told that the file is there. A third address gets no
+// answer, and without the key nor does the second (TestLabMountOneGuest).
+func TestLabMountTwoGuests(t *testing.T) {
+	x := startLabMounts(t, func(c *Config) { c.AllOriginNFSLabSecondClient = "127.0.0.2" })
+	guarded := append(be32(opaque(opaque(nil, x.root), []byte("claim")), 1), make([]byte, 6*4)...)
+	other := map[int]*rpcClient{}
+	for _, m := range []int{0, 2} {
+		other[m] = x.dialFrom("127.0.0.2", m)
+		if !bytes.Equal(other[m].mountRoot(t), x.root) {
+			t.Fatal("another root for the second guest")
+		}
+		x.refuses("127.0.0.3", m)
+		if n := x.answers(m).nfs; n.Client != "127.0.0.1" || n.SecondClient != "127.0.0.2" || n.MaxConnections != 8 {
+			t.Errorf("daemon %d: %+v", m, n)
+		}
+	}
+	const guardedExists = 17
+	x.rpc[0].xid, other[0].xid = 77, 77
+	first, _ := x.nfs(0, 8, guarded)
+	body, err := other[0].call(100003, 3, 8, guarded)
+	if err != nil || len(body) < 4 || first != 0 || binary.BigEndian.Uint32(body) != guardedExists {
+		t.Fatalf("the same CREATE from two guests: %d, then %x, %v", first, body, err)
+	}
+	x.rpc[0].xid, other[0].xid = 77, 77 // each sends it again
+	first, _ = x.nfs(0, 8, guarded)
+	if body, err = other[0].call(100003, 3, 8, guarded); err != nil || first != 0 || binary.BigEndian.Uint32(body) != guardedExists {
+		t.Fatalf("sent again: %d, then %x, %v", first, body, err)
+	}
+	file := x.create(0, "file")
+	mine := x.rpc
+	x.rpc = [3]*rpcClient{0: other[0], 2: other[2]}
+	if st := x.write(2, file, "from the second guest"); st != 0 {
+		t.Fatal("WRITE", st)
+	}
+	x.rpc = mine
+	for range labConnections - 1 { // the first guest has all its connections, and the second still gets in
+		_ = x.dialFrom("127.0.0.1", 0).mountRoot(t)
+	}
+	_ = x.dialFrom("127.0.0.2", 0).mountRoot(t)
+	if st, got := x.read(0, file); st != 0 || got != "from the second guest" {
+		t.Fatalf("READ: %d %q", st, got)
+	}
+}
+
+func TestLabMountOneGuest(t *testing.T) {
+	x := startLabMounts(t)
+	for _, m := range []int{0, 2} {
+		x.refuses("127.0.0.2", m)
+	}
+}
+
+// dialFrom connects to daemon m from another address of the loopback.
+func (x *labMounts) dialFrom(address string, m int) *rpcClient {
+	x.t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(address)}, Timeout: 5 * time.Second}
+	conn, err := d.Dial("tcp", x.configs[m].AllOriginNFSLabListen)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	x.t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	return &rpcClient{conn: conn, r: bufio.NewReader(conn), xid: 0x855000}
+}
+
+func (x *labMounts) refuses(address string, m int) {
+	x.t.Helper()
+	before := x.serves[m].lab.server.Stats().Refused
+	if body, err := x.dialFrom(address, m).call(100003, 3, 0, nil); err == nil {
+		x.t.Fatalf("daemon %d answers %s: %x", m, address, body)
+	}
+	x.await("a refusal", func() bool { return x.serves[m].lab.server.Stats().Refused == before+1 })
+}
+
 // Without the session between A and C both answer an error for good, never
 // "later": a kernel client would wait for that without end.
 func TestLabMountSessionLost(t *testing.T) {
@@ -178,6 +253,12 @@ func TestLabMountWithoutAListenerAtC(t *testing.T) {
 }
 
 func TestLabMountKey(t *testing.T) {
+	second := func(address string) func(*Config) {
+		return func(c *Config) {
+			withLabMount(c, "127.0.0.1:20490")
+			c.AllOriginNFSLabSecondClient = address
+		}
+	}
 	refusedConfigs(t, map[string]func(*Config){
 		"the mount alone": func(c *Config) {
 			withRetention(c)
@@ -189,6 +270,17 @@ func TestLabMountKey(t *testing.T) {
 			c.AllOriginNFSLabLarge, c.AllOriginNFSLabMount = true, false
 		},
 		"large alone": func(c *Config) { c.AllOriginNFSLabLarge = true },
+		"a second guest without the mount": func(c *Config) {
+			withLabNFS(c, "127.0.0.1:20490")
+			c.AllOriginNFSLabSecondClient = "127.0.0.2"
+		},
+		"a second guest alone":              func(c *Config) { c.AllOriginNFSLabSecondClient = "127.0.0.2" },
+		"the same guest twice":              second("127.0.0.1"),
+		"a second guest of another kind":    second("10.77.0.14"),
+		"a second guest of another family":  second("::1"),
+		"a second guest that is a net":      second("127.0.0.0/8"),
+		"a second guest that is everyone":   second("0.0.0.0"),
+		"a second guest with a mapped name": second("::ffff:127.0.0.2"),
 	})
 	c := newServeCluster(t).configs[0]
 	withLabMount(&c, "127.0.0.1:20490")

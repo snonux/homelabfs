@@ -17,8 +17,8 @@
 all three profiles. By the rule in section 2 the choice is **P2**. The mounts
 were soft and on one host (section 7); Hard mounts from
 Rocky's kernel confirm P2 ([NFS7 r8](lab/results/20261223-nfs7-r8/README.md)). Two mounts at
-two nodes of one shared volume [keep its bounds too](design/Lab-mount.md#with-an-attribute-cache), in VMs; two guests
-are still to be shown.
+two nodes of one shared volume [keep its bounds too](design/Lab-mount.md#with-an-attribute-cache), in VMs, and
+[two guests](design/Lab-mount.md#two-guests) read there what the other saved.
 
 ## 2. Chosen profile
 
