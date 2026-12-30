@@ -64,7 +64,7 @@ func controlLimit(kind uint16) (limit int, what string) {
 		return MaxTransactionControl, "transaction control size"
 	case kind == ControlOrderKnownKind || kind == ControlOrderCertificatesKind:
 		return MaxOrderControl, "order control size"
-	case kind >= ControlStepAskKind && kind <= ControlTakeoverFactsKind:
+	case kind >= ControlStepAskKind && kind <= ControlReportPartKind:
 		return MaxStepControl, "step control size"
 	}
 	return 0, ""

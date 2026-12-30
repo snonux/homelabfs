@@ -32,9 +32,13 @@ type CloseConfig struct {
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
+	// Survey is S1 to S5, and needs Exclusion. Nil ends the attempt behind C4.
+	Survey *SurveyConfig
 }
 
-func (c *CloseConfig) whole() bool { return c == nil || c.Selected != nil && c.Exclusion.whole() }
+func (c *CloseConfig) whole() bool {
+	return c == nil || c.Selected != nil && c.Exclusion.whole() && c.Survey.whole() && (c.Survey == nil || c.Exclusion != nil)
+}
 
 // selected: without a selected slot there is no promise, and so no takeover. That is refused before
 // anything is reserved or stopped.
@@ -221,8 +225,10 @@ func (a *Attempt) notBuilt() (step, reason string) {
 		return "D5", closeNotBuilt
 	case a.c.cfg.Close != nil && a.c.cfg.Close.Exclusion == nil && done(participant.StepRights) == len(seen{}.pair):
 		return "C2", exclusionNotBuilt
-	case done(codeC4) > 0:
+	case done(codeC4) > 0 && a.c.cfg.Close.Survey == nil:
 		return "C4", surveyNotBuilt
+	case done(codeS5) > 0:
+		return "S5", selectionNotBuilt
 	}
 	return "", ""
 }

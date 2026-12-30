@@ -1,0 +1,391 @@
+package takeover
+
+// S1 to S5 (task ad5, T8b; docs/spec/Takeover/19-the-successor.md, "The survey"): each of the two nodes of the pair seals
+// its report and keeps that of the other one, and both have the same frames of every journal. Then every old launch is
+// excluded, and every one without a report has something that stands for it, or the attempt waits.
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+)
+
+const (
+	codeS1 uint16 = 49
+	codeS2 uint16 = 50
+	codeS3 uint16 = 51
+	codeS4 uint16 = 52
+	codeS5 uint16 = 53
+)
+
+// selectionNotBuilt is why an attempt ends behind S5.
+const selectionNotBuilt = "selection-not-built"
+
+// SurveyConfig lets a controller go on behind C4. No daemon has one.
+type SurveyConfig struct {
+	// Ask sends one ask (ReportSessions). It returns when ctx ends.
+	Ask func(context.Context, ReportCall) (record.ReportPart, error)
+	// Equivalents proves what stands for the report of each launch of c.Missing (S4). Nil proves nothing: then the attempt
+	// waits for a report that a lost A never gives.
+	Equivalents func(context.Context, Survey) ([]selection.Equivalent, error)
+}
+
+func (s *SurveyConfig) whole() bool { return s == nil || s.Ask != nil }
+
+// Survey is what S1 to S3 found.
+type Survey struct {
+	Authority record.NormalAuthority
+	Promise   record.TransitionPromise
+	Sets      []survey.Set    // of the pair, each kept at both nodes
+	Excluded  []record.Launch // every old launch but the two that report. C4 closed each
+	Missing   []record.Launch // those of them that no report speaks of
+}
+
+// surveyed is what this process knows of the survey. All of it is at the nodes too.
+type surveyed struct {
+	sets map[record.UUID]survey.Set
+	kept map[record.UUID][]record.NormalRef // where a node keeps the report of the other one
+}
+
+// surveyor is the action of S1 to S5.
+type surveyor struct{ discoverer }
+
+var _ transition.Surveyor = surveyor{}
+
+func (s surveyor) Perform(ctx context.Context, r transition.Request) (out transition.Outcome, err error) {
+	a := s.a
+	if out, ok, err := a.noEmergency(ctx); !ok || err != nil {
+		return out, err
+	}
+	if r.Step.Code > codeS2 { // S1 and S2 hear from the node itself that it was started again
+		if out, err := a.recheck(ctx); err != nil || out.Hold != transition.Running || out.Superseded {
+			return out, err
+		}
+	} else if out, ok, err := a.unchanged(ctx); !ok || err != nil {
+		return out, err
+	}
+	var ev []transition.Evidence
+	switch r.Step.Code {
+	case codeS1:
+		a.survey.forget(*r.Instance)
+		ev, err = a.reportOf(ctx, *r.Instance)
+	case codeS2:
+		delete(a.survey.kept, *r.Instance)
+		ev, err = a.keptAt(ctx, *r.Instance)
+	case codeS3:
+		ev, err = a.excluded(ctx)
+	case codeS4:
+		err = a.equivalents(ctx)
+	case codeS5:
+		ev, err = a.surveyCloses(ctx)
+	default:
+		err = errNotBuilt
+	}
+	if err != nil {
+		return a.surveyEnds(ctx, err)
+	}
+	return transition.Outcome{Evidence: ev}, nil
+}
+
+// Verify asks again for what the evidence is of, unless this process just had it from the node.
+func (s surveyor) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	var now []transition.Evidence
+	var err error
+	switch r.Step.Code {
+	case codeS1:
+		now, err = s.a.reportOf(ctx, *r.Instance)
+	case codeS2:
+		now, err = s.a.keptAt(ctx, *r.Instance)
+	case codeS3:
+		now, err = s.a.excluded(ctx)
+	case codeS4:
+		err = s.a.equivalents(ctx)
+	case codeS5:
+		now, err = s.a.surveyCloses(ctx)
+	}
+	if end := new(surveyEnd); errors.As(err, &end) {
+		return false, nil // the step rule names the step whose evidence is gone
+	}
+	if err != nil {
+		return false, waitOf(err)
+	}
+	return slices.EqualFunc(transition.SortEvidence(now), transition.SortEvidence(ev), sameEvidence), nil
+}
+
+// surveyEnd is an error that ends the attempt.
+type surveyEnd struct {
+	action participant.AskAction
+	reason string
+	error
+}
+
+func (e *surveyEnd) Unwrap() error { return e.error }
+
+func person(reason string, err error) error {
+	return &surveyEnd{participant.AskNeedsOperator, reason, err}
+}
+
+// surveyEnds ends the attempt for err or waits, by name.
+func (a *Attempt) surveyEnds(ctx context.Context, err error) (transition.Outcome, error) {
+	a.detail = reasonText(err.Error())
+	end := new(surveyEnd)
+	if errors.As(err, &end) {
+		return a.stop(ctx, end.action, end.reason)
+	}
+	if ctx.Err() != nil {
+		return transition.Outcome{}, ctx.Err()
+	}
+	return transition.Outcome{}, waitOf(err)
+}
+
+// waitOf is err as a wait: nothing of the survey is lost by asking again.
+func waitOf(err error) error {
+	if WaitReason(err) != "" {
+		return err
+	}
+	return &passing{"survey", err}
+}
+
+// asks is err of an ask at a node, by its name. launch is the one whose report it was about.
+func asks(node record.UUID, launch record.Launch, err error) error {
+	says, other := new(reportSays), new(handedOn)
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &other):
+		return person("other-launch:"+node.String(), err)
+	case !errors.As(err, &says):
+		return &passing{noAnswerOf + node.String(), err}
+	}
+	switch says.part.State {
+	case record.ReportTooLarge:
+		return person("report-too-large:"+launch.Incarnation.String(), err)
+	case record.ReportPerson, record.ReportRefused:
+		return person("refused-by:"+node.String(), err)
+	}
+	return &passing{"report:" + launch.Incarnation.String(), err}
+}
+
+func (s *surveyed) forget(node record.UUID) {
+	delete(s.sets, node)
+	clear(s.kept)
+}
+
+// courier is the way to the nodes under the promise of the attempt.
+func (a *Attempt) courier() (c Courier, p record.TransitionPromise, err error) {
+	stored, err := a.c.cfg.Asks.Promises(a.id)
+	if err == nil && (len(stored) != 1 || a.seen == nil) {
+		err = fmt.Errorf("takeover: a survey under %d promises", len(stored))
+	}
+	if err != nil {
+		return c, p, err
+	}
+	call := ReportCall{Authority: a.cmd.Authority, Closure: a.seen.authority.Closure}
+	call.Ask.Attempt, call.Ask.Promise = a.id, sha256.Sum256(stored[0].Promise)
+	p, err = record.DecodeTransitionPromise(stored[0].Promise)
+	return Courier{Ask: a.c.cfg.Close.Survey.Ask, NewID: a.c.cfg.NewID, Wait: a.c.wait, Call: call}, p, err
+}
+
+// pairAt gives the launch of the pair at node, and the other one.
+func (a *Attempt) pairAt(node record.UUID) (it, other record.Launch) {
+	it, other = a.seen.pair[0], a.seen.pair[1]
+	if it.Node != node {
+		it, other = other, it
+	}
+	return it, other
+}
+
+// setOf is the whole report of a node, as that node has it. What comes is checked here before anybody else gets it.
+func (a *Attempt) setOf(ctx context.Context, node record.UUID) (s survey.Set, err error) {
+	if s, ok := a.survey.sets[node]; ok {
+		return s, nil
+	}
+	way, p, err := a.courier()
+	if err != nil {
+		return s, err
+	}
+	it, _ := a.pairAt(node)
+	if s, err = way.Report(ctx, a.seen.authority, p, it); err != nil {
+		return s, err
+	}
+	switch {
+	case s.Reporter() != it:
+		return s, person("other-launch:"+node.String(), fmt.Errorf("the report is of launch %s", s.Reporter().Incarnation))
+	case s.Unknown():
+		return s, person("report-unknown:"+node.String(), errors.New("the disk of this node has a mark: it can have lost a write that somebody was told of, and only a person can decide"))
+	case len(s.Refs)*record.NormalRefSize > record.MaxReportPart:
+		return s, person("report-too-large:"+it.Incarnation.String(), fmt.Errorf("it has %d frames", len(s.Refs)))
+	}
+	if a.survey.sets == nil {
+		a.survey.sets = map[record.UUID]survey.Set{}
+	}
+	a.survey.sets[node] = s
+	return s, nil
+}
+
+// reportOf is S1 at one node.
+func (a *Attempt) reportOf(ctx context.Context, node record.UUID) ([]transition.Evidence, error) {
+	s, err := a.setOf(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	return frameEvidence(s.Refs)
+}
+
+func frameEvidence(refs []record.NormalRef) (out []transition.Evidence, err error) {
+	for _, ref := range refs {
+		at, err := record.EncodeNormalRef(ref)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, transition.Evidence{Class: transition.ClassFrame, Digest: ref.SHA256, Locator: at})
+	}
+	return out, nil
+}
+
+// keptAt is S2 at one node: it keeps the report of the other one, and has every frame that the other one has.
+func (a *Attempt) keptAt(ctx context.Context, node record.UUID) ([]transition.Evidence, error) {
+	if refs, ok := a.survey.kept[node]; ok {
+		return frameEvidence(refs)
+	}
+	it, other := a.pairAt(node)
+	if _, err := a.setOf(ctx, node); err != nil { // a node keeps no report before its own
+		return nil, err
+	}
+	s, err := a.setOf(ctx, other.Node)
+	if err != nil {
+		return nil, err
+	}
+	way, _, err := a.courier()
+	if err != nil {
+		return nil, err
+	}
+	refs, err := way.Keep(ctx, s, it)
+	if err != nil {
+		return nil, err
+	}
+	if err := way.Bring(ctx, s, other, it); err != nil {
+		return nil, err
+	}
+	if a.survey.kept == nil {
+		a.survey.kept = map[record.UUID][]record.NormalRef{}
+	}
+	a.survey.kept[node] = refs
+	return frameEvidence(refs)
+}
+
+// excluded is S3: each launch of which the reports speak is closed by C4, beside those that C4 knew. The evidence is
+// what C3 had of it. A fence stands for no report.
+func (a *Attempt) excluded(ctx context.Context) (out []transition.Evidence, err error) {
+	s, err := a.surveyNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, set := range s.Sets {
+		for _, r := range set.Records {
+			if r.Origin != set.Reporter() && !slices.Contains(s.Excluded, r.Origin) {
+				return nil, &passing{"exclusion:" + r.Origin.Incarnation.String(), fmt.Errorf("launch %s of node %s began once, and nothing shows that it is over", r.Origin.Incarnation, r.Origin.Node)}
+			}
+		}
+	}
+	for _, r := range a.log.Records() {
+		if r.Type != transition.TypeComplete || r.Step != codeC3 {
+			continue
+		}
+		for _, e := range r.Evidence {
+			if e.Class == transition.ClassFence || e.Class == transition.ClassExclusion {
+				out = append(out, e)
+			}
+		}
+	}
+	return slices.CompactFunc(transition.SortEvidence(out), sameEvidence), nil // C3 can have been done twice
+}
+
+func sameEvidence(x, y transition.Evidence) bool {
+	return x.Class == y.Class && x.Digest == y.Digest && string(x.Locator) == string(y.Locator)
+}
+
+// surveyNow is all that is known now. The launches are those that C4 looks for, so one that somebody told of since is
+// among them only if it is closed too.
+func (a *Attempt) surveyNow(ctx context.Context) (s Survey, err error) {
+	if ok, err := a.closeStands(ctx); err != nil || !ok {
+		return s, errors.Join(err, &passing{"discovery", errors.New("not every launch that is known now was closed at C4")})
+	}
+	inventory, err := a.inventory(ctx)
+	if err != nil {
+		return s, err
+	}
+	s.Authority = a.seen.authority
+	if _, s.Promise, err = a.courier(); err != nil {
+		return s, err
+	}
+	speaks := map[record.Launch]bool{}
+	for _, l := range a.seen.pair {
+		set, err := a.setOf(ctx, l.Node)
+		if err != nil {
+			return s, err
+		}
+		s.Sets = append(s.Sets, set)
+		for _, r := range set.Records {
+			speaks[r.Origin] = true
+		}
+	}
+	for _, l := range launchesOf(inventory) {
+		if l != a.seen.pair[0] && l != a.seen.pair[1] {
+			s.Excluded = append(s.Excluded, l)
+		}
+		if !speaks[l] {
+			s.Missing = append(s.Missing, l)
+		}
+	}
+	return s, nil
+}
+
+// equivalents is S4. Without a proof for each launch that is missing the attempt waits for its report. A person can bring
+// the disk back, or end the attempt.
+func (a *Attempt) equivalents(ctx context.Context) error {
+	s, err := a.surveyNow(ctx)
+	if err != nil || len(s.Missing) == 0 {
+		return err
+	}
+	var proven []selection.Equivalent
+	if by := a.c.cfg.Close.Survey.Equivalents; by != nil {
+		if proven, err = by(ctx, s); err != nil && WaitReason(err) != "" {
+			return err
+		}
+	}
+	for _, l := range s.Missing {
+		if err != nil || !slices.ContainsFunc(proven, func(e selection.Equivalent) bool { return e.Missing == l && e.Proof != selection.FrontierUnproven }) {
+			return &passing{"report:" + l.Incarnation.String(), errors.Join(fmt.Errorf("nobody has a report of launch %s of node %s, and nothing proves what it did", l.Incarnation, l.Node), err)}
+		}
+	}
+	return nil
+}
+
+// surveyCloses is S5: S4 again, and both reports are where S2 put them. The evidence is the last frame of each report,
+// which ends it.
+func (a *Attempt) surveyCloses(ctx context.Context) ([]transition.Evidence, error) {
+	if err := a.equivalents(ctx); err != nil {
+		return nil, err
+	}
+	var ends []record.NormalRef
+	for _, l := range a.seen.pair {
+		if _, err := a.keptAt(ctx, l.Node); err != nil {
+			return nil, err
+		}
+		s, err := a.setOf(ctx, l.Node)
+		if err != nil {
+			return nil, err
+		}
+		ends = append(ends, s.Refs[len(s.Refs)-1])
+	}
+	return frameEvidence(ends)
+}

@@ -85,7 +85,7 @@ Taking the key away opens no gate that an answer [stopped](12-participant-messag
 
 ## The report of a node
 
-Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `normalnode/takeover_report*.go`, `takeover_forward.go`). A library: no message asks for it and no daemon calls it. Messages and controller are T8b.
+Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `normalnode/takeover_report*.go`, `takeover_forward.go`). The messages below ask a daemon with the key for it (T8b); the controller that sends them is in [part 19](19-the-successor.md#the-survey), and no daemon has that.
 
 - **When.** The control root holds exactly this attempt's promise in every volume, no emergency is on, and each right that this launch had is stopped and has ended. A launch that never installed the authority had none.
 - **One report for one attempt**, over all later launches. It has a close report for each start in the control directory. That of the launch that reports comes last and ends the set, so a part of it is never taken for the whole. A repeat reads the disk again and holds it against the report. Work behind it, or a frame that is gone, refuses.
@@ -97,7 +97,26 @@ Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `no
 - **Forwarding** wants the node's own report first. A whole report of another node goes in as kind 17, frame by frame. What is there already is not written again. Another report of the same node for the attempt is refused (`ErrOtherReport`). The answer names the ends of the reporter's journals that no copy here has. A launch syncs what earlier ones left once, and forwards by the look of its own report: its journals take nothing but reports then.
 - **A lost A is not needed** for the reports of B and C. What A issued is then for `S4` to prove.
 
-**Left for T8b:** kinds 54 and 55 or bit 0, and the controller's `S1` to `S5`; the end of the daemon waits for a report that runs; fetching what a forwarder lacks; a report over a trimmed journal without frames or over the checkpoint of a resync; the RAM of B's kept roles, which the report calls lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+**Open, before `T11`:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+
+## The messages of S1 and S2
+
+Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
+
+| Ask (kind 54) wants | The node | Answer (kind 55) |
+| --- | --- | --- |
+| 1 its report (`S1`) | seals, or reads what it sealed | the frames |
+| 2 keep this report (`S2`) | writes it into its own journal | where each frame is kept |
+| 3 what it has of others | reads its copies and checkpoint | their last frames |
+| 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
+| 5 store these frames | puts them into its copy | nothing |
+
+- **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
+- **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
+- **Parts:** 512 KiB in one message, 256 MiB in one whole. Each part names the whole by digest and length, and the receiver checks the digest before it uses a byte. A node holds one whole that comes and one that goes; another ask takes their place, and the controller begins again. An ask that comes twice does nothing twice.
+- **States:** told, more, BUSY (ask again), REFUSED, not said (with the reason), too large, a person. The work goes on if the session ends, up to the end of the daemon, which waits for it.
+- **What is brought is not trusted.** A report has to be one, whole and under this promise. A frame goes through the checks of catch-up: the journal has to be of this authority and of another node, the frames follow each other, and one that differs from what the copy has is a conflict that a person ends. **What no check shows:** a journal has no chain of digests, and a report names only the last frame. So the frames before it are the word of the admitted node that sent them.
+- **Limits:** 2,945 frames of a report, so 2,945 starts of a node. A copy cannot begin in the middle: if a trim released the first frames at one node and the other has none, `S2` waits.
 
 ## The key `all_origin_etcd_gate`
 
@@ -114,5 +133,5 @@ Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `no
 - **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
 - **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
 - **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
-- Reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 54 and 55 are free for them.
+- `I3` on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

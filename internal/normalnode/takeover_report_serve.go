@@ -1,0 +1,280 @@
+package normalnode
+
+// The asks of S1 and S2 at this node (task ad5, T8b; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
+// and S2"): what the library of takeover_report.go makes goes out in parts, and what the controller brings comes in in
+// parts and is checked as a whole before a byte of it is used.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+)
+
+const (
+	// frameBatch is how much of frames goes at once. A batch has one frame at least, and maxFrameBatch with it.
+	frameBatch    = 4 << 20
+	maxFrameBatch = frameBatch + record.MaxFrame + 4
+	// maxKeptFrames is the most frames that one report can have, so that where they are kept fits one part.
+	maxKeptFrames = record.MaxReportPart / record.NormalRefSize
+)
+
+// errOtherLaunch: the pair of the attempt has a launch of this node that is over.
+var errOtherLaunch = errors.New("another launch of this node was asked")
+
+// AskReport is the ask of a controller at this node itself. It goes through the same door as one on a session.
+func (n *Node) AskReport(ctx context.Context, authority record.Hash, closure record.UUID, q record.ReportAsk) (record.ReportPart, error) {
+	if n.takeover == nil {
+		return record.ReportPart{}, ErrNoTakeover
+	}
+	id := n.lifetime.Identity()
+	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	return n.takeover.door.Report(ctx, self, participant.ReportRequest{From: self, Authority: authority, Closure: closure, Ask: q}, n.answerReport), nil
+}
+
+// answerReport is participant.Reporter at this node.
+func (n *Node) answerReport(ctx context.Context, q participant.ReportRequest) record.ReportPart {
+	p, err := n.promiseOf(q)
+	if err != nil {
+		return reportFailure(err)
+	}
+	r, done, err := n.reportFor(ctx, p)
+	if err != nil {
+		return reportFailure(err)
+	}
+	defer done()
+	return r.answer(ctx, q.Ask)
+}
+
+// promiseOf is the promise that q names, as this node has it. The ask brings no promise: one that this node did not give
+// would be refused anyhow.
+func (n *Node) promiseOf(q participant.ReportRequest) (none record.TransitionPromise, err error) {
+	id := n.lifetime.Identity()
+	if q.Ask.To != (record.Launch{Node: id.Node, Incarnation: id.Incarnation}) {
+		return none, errOtherLaunch
+	}
+	a, hash, ok := n.takeoverAuthority()
+	if !ok || hash != q.Authority || a.Closure != q.Closure {
+		return none, fmt.Errorf("%w: the authority here is another one than that of the ask", ErrReportEarly)
+	}
+	for _, v := range a.Volumes {
+		f, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume})
+		if err != nil {
+			return none, err
+		}
+		if f.Promise != nil && f.Promise.Transition == q.Ask.Attempt && sha256.Sum256(f.PromiseBytes) == q.Ask.Promise {
+			return *f.Promise, nil
+		}
+	}
+	return none, fmt.Errorf("%w: it gave no such promise to this attempt, or another one later", ErrReportEarly)
+}
+
+// whole is something that goes in parts: pieces with their lengths before them. They are not put together, as a
+// report can take 256 MiB.
+type whole struct {
+	key    string
+	pieces [][]byte
+	total  uint64
+	digest record.Hash
+}
+
+func wholeOf(key string, pieces ...[]byte) *whole {
+	w := &whole{key: key}
+	h := sha256.New()
+	for _, p := range pieces {
+		_, _ = h.Write(p)
+		w.pieces, w.total = append(w.pieces, p), w.total+uint64(len(p))
+	}
+	h.Sum(w.digest[:0])
+	return w
+}
+
+// framed puts its length before each frame.
+func framed(frames [][]byte) (out [][]byte) {
+	for _, f := range frames {
+		out = append(out, binary.BigEndian.AppendUint32(nil, uint32(len(f))), f)
+	}
+	return out
+}
+
+// from is the part at offset.
+func (w *whole) from(offset uint64) (out []byte) {
+	for _, p := range w.pieces {
+		if offset >= uint64(len(p)) {
+			offset -= uint64(len(p))
+			continue
+		}
+		p = p[offset:]
+		out, offset = append(out, p[:min(len(p), record.MaxReportPart-len(out))]...), 0
+		if len(out) == record.MaxReportPart {
+			break
+		}
+	}
+	return out
+}
+
+// transfers are what one launch has of the things that go in parts, one each way. They are gone with it, and
+// whoever asked begins again.
+type transfers struct {
+	out *whole
+	in  incoming
+}
+
+// incoming is a thing that comes. left is what it left once it was taken, for an ask that comes twice.
+type incoming struct {
+	key    string
+	digest record.Hash
+	have   []byte
+	left   *whole
+}
+
+// keyOfReport tells the things of one attempt apart.
+func keyOfReport(q record.ReportAsk) string {
+	key := fmt.Sprintf("%x %x %d %d", q.Attempt, q.Promise, q.What, q.Through)
+	if q.Stream != nil {
+		key += fmt.Sprintf(" %x", *q.Stream)
+	}
+	if q.After != nil {
+		key += fmt.Sprintf(" %x", *q.After)
+	}
+	return key
+}
+
+func (r *nodeReport) answer(ctx context.Context, q record.ReportAsk) record.ReportPart {
+	if q.Gives() {
+		return r.takes(ctx, q)
+	}
+	w := r.memory().parts.out
+	if key := keyOfReport(q); w == nil || w.key != key || q.Offset == 0 && q.What == record.ReportHolds {
+		pieces, err := r.gives(ctx, q)
+		if err != nil {
+			return reportFailure(err)
+		}
+		w = wholeOf(key, pieces...)
+		r.memory().parts.out = w
+	}
+	if w.total > record.MaxReportWhole {
+		return reportFailure(fmt.Errorf("%w: %d bytes in all", survey.ErrTooLarge, w.total))
+	}
+	if q.Total != 0 && (q.Digest != w.digest || q.Total != w.total || q.Offset >= w.total) {
+		return reportFailure(errors.New("it is another one now than when the first part was asked for"))
+	}
+	return w.part(q.Offset)
+}
+
+func (w *whole) part(offset uint64) record.ReportPart {
+	return record.ReportPart{State: record.ReportTold, Digest: w.digest, Total: w.total, Offset: offset, Bytes: w.from(offset)}
+}
+
+// gives makes what an ask wants to have.
+func (r *nodeReport) gives(ctx context.Context, q record.ReportAsk) ([][]byte, error) {
+	switch q.What {
+	case record.ReportSeal:
+		out, err := r.seal(ctx)
+		return framed(out.Set.Frames), err
+	case record.ReportHolds:
+		h, err := r.holdings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := record.EncodeReportHoldings(h)
+		return [][]byte{raw}, err
+	case record.ReportRead:
+		frames, err := r.readFrames(ctx, *q.Stream, q.After, q.Through)
+		return framed(frames), err
+	}
+	return nil, fmt.Errorf("normalnode: nothing is given for an ask of %d", q.What)
+}
+
+// takes puts one part behind those that are there, and uses the whole once its digest is right. A part that is there
+// already changes nothing, and one that comes too early neither: the answer says which one is next.
+func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.ReportPart {
+	in, key := &r.memory().parts.in, keyOfReport(q)
+	if in.key != key || in.digest != q.Digest {
+		*in = incoming{key: key, digest: q.Digest}
+	}
+	if in.left != nil {
+		return in.left.part(0)
+	}
+	if q.What == record.ReportStore && q.Total > maxFrameBatch {
+		return reportFailure(fmt.Errorf("%w: %d bytes of frames at once", survey.ErrTooLarge, q.Total))
+	}
+	if q.Offset == uint64(len(in.have)) {
+		in.have = append(in.have, q.Bytes...)
+	}
+	if have := uint64(len(in.have)); have < q.Total {
+		return record.ReportPart{State: record.ReportMore, Digest: q.Digest, Total: q.Total, Offset: have}
+	}
+	raw := in.have
+	in.have = nil // whatever comes of it, a repeat brings it again
+	if uint64(len(raw)) != q.Total || sha256.Sum256(raw) != q.Digest {
+		return reportFailure(errors.New("the parts that came are not the whole that was named"))
+	}
+	left, err := r.uses(ctx, q, raw)
+	if err != nil {
+		return reportFailure(err)
+	}
+	in.left = wholeOf(key, left)
+	return in.left.part(0)
+}
+
+func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (left []byte, err error) {
+	frames, err := splitSeal(raw)
+	if err != nil {
+		return nil, errors.New("what came are no frames")
+	}
+	if q.What == record.ReportStore {
+		return nil, r.storeFrames(ctx, *q.Stream, frames)
+	}
+	if len(frames) > maxKeptFrames {
+		return nil, fmt.Errorf("%w: it has %d frames", survey.ErrTooLarge, len(frames))
+	}
+	got, err := r.forward(ctx, frames)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range got.Refs {
+		one, err := record.EncodeNormalRef(ref)
+		if err != nil {
+			return nil, err
+		}
+		left = append(left, one...)
+	}
+	return left, nil
+}
+
+// reportFailure is what the controller is told of an error.
+func reportFailure(err error) record.ReportPart {
+	out := record.ReportPart{State: record.ReportNotSaid, Detail: reportText(err)}
+	if errors.Is(err, survey.ErrTooLarge) {
+		out.State = record.ReportTooLarge
+		return out
+	}
+	for _, person := range []error{errSealDamaged, ErrTwoReports, ErrOtherReport, ErrNoOwnJournal, errCopyConflict, survey.ErrBroken, survey.ErrSet} {
+		if errors.Is(err, person) {
+			out.State = record.ReportPerson
+		}
+	}
+	return out
+}
+
+// reportText is an error as it fits ReportPart.Detail.
+func reportText(err error) string {
+	text := strings.Map(func(r rune) rune {
+		if r < ' ' || r > '~' {
+			return ' '
+		}
+		return r
+	}, err.Error())
+	if len(text) > record.MaxReportText {
+		text = text[:record.MaxReportText-3] + "..."
+	}
+	return text
+}
