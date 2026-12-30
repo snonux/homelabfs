@@ -109,7 +109,5 @@ func TestReviewGoesOnReturnsWithoutB(t *testing.T) {
 		x.rpc[2].xid += uint32(1000 * (i + 1))
 	}
 	x.turns(file, 2, 70)
-	if s := x.checkpoints(0); s.ProvenCut < 150 {
-		t.Errorf("%+v", s)
-	}
+	x.await("a checkpoint of the last turns", func() bool { return x.checkpoints(0).ProvenCut >= 150 }) // 0 between a checkpoint and its proof
 }
