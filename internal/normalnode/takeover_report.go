@@ -59,7 +59,7 @@ type nodeReport struct {
 	// mostReports are the bytes of reports and seals that it keeps in memory, zero is three times most, or maxSealed.
 	mostReports int64
 	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
-	batch       int // of frames that go at once, zero is frameBatch
+	batch       int   // of frames that go at once, zero is frameBatch
 }
 
 // reportFor holds the preconditions of a report against this node, and keeps every other one away until done.

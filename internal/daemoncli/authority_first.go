@@ -97,6 +97,12 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var warning string // before the file is there, as it reads one more file
+	if o.ordered {
+		if warning, err = gateNote(ctx, o); err != nil {
+			return err
+		}
+	}
 	if err := normalnode.InstallAuthorityFile(o.dst, a); err != nil {
 		return err
 	}
@@ -106,10 +112,8 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	}
 	if o.ordered {
 		report["next"] = orderedNext
-		if note, err := gateNote(ctx, o); err != nil {
-			return err
-		} else if note != "" {
-			report["warning"] = note
+		if warning != "" {
+			report["warning"] = warning
 		}
 	}
 	return json.NewEncoder(output).Encode(report)

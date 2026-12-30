@@ -128,7 +128,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `streamLock`: the transaction service | each of its calls | yes, and `OriginChoice` too: [transactions at A](#transactions-at-a) |
 | `SharedJournal.Exclusive`: the receiver's checkpoints (`catchUpRound.flush`) and the reserve of releases (`CatchUp.reserve`), in the stream of each node | the catch-up | **none** (C50) |
 | `SharedJournal.Exclusive`: the releases, the trim and its cleaning (`gcTrim`) | the trim | **none** (C50) |
-| `SharedJournal.Exclusive`: the report of this node (`nodeReport.write`) | `S1` of a takeover | none, for all have ended: it comes after the promise, the drain of every right and the end of the writers above. It writes close reports and no work |
+| `SharedJournal.Exclusive`: the report of this node, and the one that it keeps of the other node (`nodeReport.write`) | `S1` and `S2` of a takeover | none, for all have ended: it comes after the promise, the drain of every right and the end of the writers above, which holds for the life of the launch. It writes close reports and forwarded ones, and no work |
 | `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
 | `closure.checkSyncHolder` | the sweep while a barrier is queued or issued, denying waiting writes if overdue | yes, through `checkHolder` |
 | `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |

@@ -38,7 +38,9 @@ type reportDisk struct {
 }
 
 // mostWork is how much work this node reads for a report, counted by record.WorkOf.
-func (r *nodeReport) mostWork() int64 { return cmp.Or(r.most, record.MaxReportWork+record.ReportWorkMargin) }
+func (r *nodeReport) mostWork() int64 {
+	return cmp.Or(r.most, record.MaxReportWork+record.ReportWorkMargin)
+}
 
 // errReportRoom: the reports on this disk are more than this node takes into its memory. That is not its work, and no
 // other limit counts them. Three reports that each passed maxReport always have room: only they count, each as its reporter
