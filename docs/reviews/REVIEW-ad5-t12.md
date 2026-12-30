@@ -194,7 +194,11 @@ The comment names this danger for the mode and takes the access time instead, bu
 
 ## H3: a look without a time
 
-`TestReviewT12cTheLookOfC3HasTheTimeOfALook`, **red**. `Facts`, `Emergency` and `Selected` have one minute each (`one_look.go`), as a disk that hangs does not hear the end of a context. `Exclusion.Look` has none. It reads the join records and the floors of this node under the locks of their stores, which a write to a disk that hangs keeps. Then `takeover-start` does not come back, and `takeover-end` gets no turn. **Cure:** put it into `CloseConfig.bounded`, like `Selected`.
+`TestReviewT12cTheLookOfC3HasTheTimeOfALook`, **red**. `Facts`, `Emergency` and `Selected` have one minute each (`one_look.go`), as a disk that hangs does not hear the end of a context. `Exclusion.Look` has none. It reads the join records and the floors of this node under the locks of their stores, which a write to a disk that hangs keeps. Then `takeover-start` does not come back, and `takeover-end` gets no turn.
+
+**Cured** 2026-12-30: `CloseConfig.bounded` has `Look` and `Domains`, which reads the same records at `C4`. A look that is not finished is `WAITING(discovery)`, never `CANNOT_FENCE`; behind `D3` it ends no attempt (`TestADiskThatHangsInTheLookOfC3IsAWait`).
+
+**Cure:** put it into `CloseConfig.bounded`, like `Selected`.
 
 ## H4: reads need room for a write
 
