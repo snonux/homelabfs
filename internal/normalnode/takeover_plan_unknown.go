@@ -75,14 +75,23 @@ func (d planDisk) discovery(a record.NormalAuthority) transition.Discovery {
 	return in
 }
 
-// needsMoreTime is for a plan that had too little of it.
-const needsMoreTime = "make the plan again when the disk is less busy. If as many frames stay unread then, the journals here are too long for a plan, and only a release behind a checkpoint makes them shorter"
+// needsMoreTime is for a plan that had too little of it, needsQuietDisk for its checkpoint, which each look verifies from the
+// beginning.
+const (
+	needsMoreTime  = "make the plan again: it goes on where this one stopped, as long as this daemon runs; what a look read counts for an hour. If the number does not go down from plan to plan, see to the disk of this node"
+	needsQuietDisk = "make the plan again when the disk is less busy"
+)
 
-// left is how many frames were certainly not read. There can be more in a stream of which none was.
+// goesOn is the reason of a look that had too little time. It is short, as another node hears 128 bytes of it.
+func (d planDisk) goesOn() string {
+	return fmt.Sprintf("%v; the next look goes on there, with at least %d frames left", errPlanTime, d.left())
+}
+
+// left is how many frames are left to read. There can be more in a stream whose directory was not listed.
 func (d planDisk) left() (n uint64) {
 	for _, s := range d.streams {
-		if s.err != nil && s.seen > s.first {
-			n += s.seen - s.first
+		if s.err != nil {
+			n += s.unread
 		}
 	}
 	return n

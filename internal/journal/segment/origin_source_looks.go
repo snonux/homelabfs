@@ -80,13 +80,14 @@ func (l *OriginLooks) expire() {
 	}
 }
 
-// Left is how many frames of stream are there and not verified yet, as far as a look listed them.
+// Left is how many frames a stream that is not verified yet has left to read: those that are not verified, and all of them
+// once more for whoever wants what they say.
 func (l *OriginLooks) Left(stream record.OriginStream) uint64 {
 	k := l.streams[stream]
 	if k == nil || k.source != nil {
 		return 0
 	}
-	return k.layout.frames - min(k.progress.frames(), k.layout.frames)
+	return 2*k.layout.frames - min(k.progress.frames(), k.layout.frames)
 }
 
 func (l originLayout) equal(o originLayout) bool {

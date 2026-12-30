@@ -25,6 +25,7 @@ const planGrace = 3 * time.Second
 // planLooks lets one look at the disk run at a time.
 type planLooks struct {
 	grace time.Duration // zero is planGrace
+	kept  planKept      // of the look that runs, or of the next one
 
 	mu    sync.Mutex
 	since time.Time
@@ -90,7 +91,7 @@ func (p *planLooks) end(then time.Time) error {
 // planDiskInTime is planDisk, or what the RAM knows and planDisk.hangs. It returns planGrace
 // behind ctx at the latest.
 func (n *Node) planDiskInTime(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	return n.diskInTime(ctx, nil, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDisk(ctx, a, hash) })
+	return n.diskInTime(ctx, nil, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept) })
 }
 
 // stop is that of planLooks.begin.

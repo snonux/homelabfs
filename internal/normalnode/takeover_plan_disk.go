@@ -3,7 +3,7 @@ package normalnode
 // What this node's disk and RAM say of the slots, for a takeover plan (task ad5, T3). The
 // frames are read from the end of each stream, first until one names a slot, since a stream
 // has its slots in their order; then whole, for the transactions and for the certainty that
-// none is missing. Nothing is opened for it: an open syncs and can create. What a node has not opened is in
+// none is missing. What the looks before read is not read again (takeover_plan_kept.go). Nothing is opened for it: an open syncs and can create. What a node has not opened is in
 // takeover_unopened.go.
 
 import (
@@ -29,6 +29,12 @@ const (
 	planSlots = 4096
 	// planSlotsLeft are kept free for the slots that the old authority still takes between the plan and C1.
 	planSlotsLeft = 512
+	// slotsUnderWay and workUnderWay are what is left once this node is stopped. A can live, and what it sent before comes in as
+	// copies until S2. It opens a slot only behind the certificate of the one before, which takes a node beside it: with
+	// both stopped that is one slot more than they know. A has 64 claims at most (serveViewLimits), so even one slot for each of
+	// them fits, with 128 KiB of work.
+	slotsUnderWay = 64
+	workUnderWay  = 8 << 20
 	// planStartsLeft are for the starts of this node between the plan and its report. Each needs a place in that.
 	planStartsLeft  = 64
 	planStreamLines = 24
@@ -50,17 +56,20 @@ type planStream struct {
 	stream         record.OriginStream
 	src            *segment.OriginSource // nil: there is no way to read it
 	first, through uint64
+	end            uint64 // the last frame that is there; through is the last one that is known
 	slot           uint64
-	seen           uint64 // the lowest frame read, as they come from the end; 0 for none
+	unread         uint64 // the frames left to read; for a journal that nobody opened to be verified, too, which reads each twice
+	facts          frameFacts
 	err            error
 	own            bool              // of this node; only a look at journals that nobody opened says it
 	work           uint64            // what a report counts of its frames (record.WorkOf), as far as they were read
 	workEnd        *record.NormalRef // the last frame of them
 }
 
-// planDisk is what was read. unknown is why there may be more streams than these.
+// planDisk is what is known of the disk. unknown is why there may be more streams than these.
 type planDisk struct {
 	self          record.UUID // the node of this disk
+	kept          *planKept   // what the looks before learned, and this one; only during the look
 	hangs         error       // nothing was read, as the disk does not return
 	stopped       bool        // a step stopped this node before the look: no write here comes behind it
 	busy          bool        // or as another look still runs: this one did not begin
@@ -113,11 +122,12 @@ func (n *Node) stoppedUnder(authority record.Hash) bool {
 	})
 }
 
-// limits are how many slots and how much work a takeover takes of this disk. The margins are for what is written up to C1, and
-// a node that is stopped writes nothing: else a volume that used them since D1 would be refused at D5, though all of it fits.
+// limits are how many slots and how much work a takeover takes of this disk. The margins are for what is written up to C1. A
+// node that is stopped writes nothing, and keeps only the room for what A has under way: else a volume that used
+// the margins since D1 would be refused at D5, though all of it fits.
 func (d planDisk) limits() (slots uint64, work int64) {
 	if d.stopped {
-		return planSlots, record.MaxReportWork + record.ReportWorkMargin
+		return planSlots - slotsUnderWay, record.MaxReportWork + record.ReportWorkMargin - workUnderWay
 	}
 	return planSlots - planSlotsLeft, record.MaxReportWork
 }
@@ -131,8 +141,17 @@ func (d planDisk) mostStarts() int {
 	return record.MaxReportStarts - planStartsLeft
 }
 
+// planDisk is a look that reads every frame itself.
 func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	d, c := n.planMemory(hash), n.catchUp.Load()
+	return n.planDiskFrom(ctx, a, hash, &planKept{})
+}
+
+// planDiskFrom goes on where the looks before stopped, which left kept. Only one look at a time may have that.
+func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash record.Hash, kept *planKept) (d planDisk) {
+	c := n.catchUp.Load()
+	d = n.planMemory(hash)
+	d.kept = kept
+	defer func() { d.kept = nil }()
 	d.stopped = n.stoppedUnder(hash)
 	if c == nil {
 		d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
@@ -146,6 +165,7 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 		}
 	}
 	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
+	kept.begins(hash, now.installs)
 	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash)
 	lost, _ := c.lostFrames(ctx) // now, in case that the time is over behind the journals
 	if still {
@@ -204,6 +224,10 @@ func (c *CatchUp) lostFrames(ctx context.Context) (bool, error) {
 
 // readAll reads every stream, first for the slots of all, as those need the least time.
 func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
+	if d.kept == nil {
+		d.kept = &planKept{}
+		d.kept.begins(hash, 0)
+	}
 	for i := range d.streams {
 		d.read(ctx, &d.streams[i], hash, true)
 	}
@@ -213,6 +237,7 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 			s.err = errors.Join(s.err, errPlanTrimmed)
 		}
 	}
+	d.gather()
 }
 
 // covers is whether the checkpoint has the stream up to frame n. An older one than the trim does not.
@@ -267,44 +292,22 @@ func (c *CatchUp) isRoundOf(r *catchUpRound, a record.NormalAuthority) bool {
 	return err == nil && ok && r.generation == generation && hash == installed
 }
 
-// read goes back through s, with slotOnly as far as the last frame that names a slot. A stream
-// that could not be read once is not read again.
+// read reads what nobody read yet of s, with slotOnly as far as the last frame that names a slot. A stream
+// that could not be read once is not read again in this look.
 func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, slotOnly bool) {
 	if s.src == nil || errors.Is(s.err, errPlanTime) {
 		return
 	}
-	first, err := s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
-		s.through, s.seen = max(s.through, ref.Sequence), ref.Sequence
-		if !slotOnly {
-			d.weigh(s, raw, ref)
-		}
-		named, err := d.frame(s, raw, ref, hash)
-		return !slotOnly || !named, err
-	})
-	s.first = first
+	k := d.kept.of(s)
+	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, ref record.NormalRef) (frameFacts, error) { return d.factsOf(s, raw, ref, hash) })
+	k.tell(s)
+	k.settle()
 	switch {
 	case err == nil:
 	case onlyTheEnd(err):
 		s.err = errors.Join(s.err, errPlanTime)
 	default:
 		s.err, s.src = errors.Join(s.err, fmt.Errorf("a frame cannot be read: %w", err)), nil
-	}
-}
-
-// weigh counts one frame for the bounds of a report.
-func (d *planDisk) weigh(s *planStream, raw []byte, ref record.NormalRef) {
-	if !segment.RecoveryKind(ref.Kind) {
-		d.work += record.WorkOf(raw)
-		s.work += uint64(record.WorkOf(raw))
-		if s.workEnd == nil { // they come from the end
-			s.workEnd = &ref
-		}
-	}
-	if ref.Stream.Origin == d.self {
-		if d.wrote == nil {
-			d.wrote = map[record.UUID]bool{}
-		}
-		d.wrote[ref.Creator.Incarnation] = true
 	}
 }
 
@@ -362,41 +365,6 @@ func onlyTheEnd(err error) bool {
 		return onlyTheEnd(e.Unwrap())
 	}
 	return err == context.Canceled || err == context.DeadlineExceeded
-}
-
-// frame notes what one frame says, and whether it names a slot of the authority hash.
-func (d *planDisk) frame(s *planStream, raw []byte, ref record.NormalRef, hash record.Hash) (named bool, err error) {
-	if ref.Kind >= record.TxnSessionKind && ref.Kind <= record.TxnCompleteKind && d.transaction == "" {
-		d.transaction = fmt.Sprintf("frame %d of origin %s, journal %s", ref.Sequence, ref.Stream.Origin, ref.Stream.Journal)
-	}
-	n, err := record.DecodeNormal(raw)
-	if err != nil {
-		return false, err
-	}
-	if s.own && ref.Kind == record.NormalFrontierKind {
-		if err := d.word(n); err != nil {
-			return false, err
-		}
-	}
-	for _, dep := range transition.TransactionDependencies([]any{n.Payload}) {
-		same := func(x transition.Dependency) bool { return x.Kind == dep.Kind && slices.Equal(x.Volumes, dep.Volumes) }
-		if !slices.ContainsFunc(d.dependencies, same) {
-			d.dependencies = append(d.dependencies, dep)
-		}
-	}
-	slot, named, err := slotOf(n.Payload)
-	_, selected := n.Payload.(record.SlotSelection)
-	if p, ok := n.Payload.(record.NormalResult); ok {
-		slot, named, selected = p.Selected.Slot, true, true
-	}
-	if err != nil || !named || slot.Authority != hash {
-		return false, err
-	}
-	s.slot, d.slot = max(s.slot, slot.Serial), max(d.slot, slot.Serial)
-	if selected {
-		d.selected = max(d.selected, slot.Serial)
-	}
-	return true, nil
 }
 
 // planCheckpoint is the current checkpoint of this node's own store, nil if there is none, and

@@ -154,7 +154,7 @@ func TestFactsOfANodeThatOpenedNoJournal(t *testing.T) {
 	before := diskFiles(t, u.disk)
 	for range 2 {
 		f := u.facts(u.n)
-		if !slices.Equal(factNames(f), []string{BlockNoSlot, BlockNamelessEnd}) || !slices.Equal(f.Members, []record.UUID{id(13)}) || !slices.Equal(f.Answered, []record.UUID{id(92)}) || !f.Room {
+		if !slices.Equal(factNames(f), []string{BlockRetirement, BlockNoSlot, BlockNamelessEnd}) || !slices.Equal(f.Members, []record.UUID{id(13)}) || !slices.Equal(f.Answered, []record.UUID{id(92)}) || !f.Room {
 			t.Fatalf("%q members %v answered %v room %v", factNames(f), f.Members, f.Answered, f.Room)
 		}
 	}
@@ -317,7 +317,7 @@ func TestALookThatHangsHoldsUpNobody(t *testing.T) {
 	u.n.takeover.looks.grace = 20 * time.Millisecond
 	ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer end()
-	if f, err := u.n.ownFacts(ctx); err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs}) {
+	if f, err := u.n.ownFacts(ctx); err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{BlockDiskHangs, BlockRetirement}) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	close(free)

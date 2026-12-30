@@ -41,8 +41,9 @@ func factNames(f takeover.Facts) (out []string) {
 	return slices.Compact(out)
 }
 
-// noJournals is what a node of these tests always names: it has neither journals nor a checkpoint.
-var noJournals = []string{BlockNamelessEnd, BlockDiscovery}
+// noJournals is what a node of these tests always names: it has no roles, so no permanent ledger, and neither journals nor a
+// checkpoint.
+var noJournals = []string{BlockRetirement, BlockNamelessEnd, BlockDiscovery}
 
 // A node says what it runs under, and after a step of a takeover that it was stopped by an attempt that it
 // names: that alone is no block, while a plan has it as one. A closed floor is one.
