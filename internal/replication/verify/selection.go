@@ -55,6 +55,11 @@ func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*fact
 	if err := v.checkSlot(g, e, f); err != nil {
 		return f, err
 	}
+	if v.ends(g, e) != g.OriginLaunch {
+		if err := v.checkEnd(g, e, f); err != nil {
+			return f, err
+		}
+	}
 	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
 	if s.Choice.Creator != g.OriginLaunch {
 		seal, err := v.checkSuccessor(g, f, s.Choice, s.Acceptance)
@@ -101,7 +106,7 @@ func (v *Verifier) checkChoice(g logicalview.Stage, e logicalview.Evidence, f *f
 	if e.NoEffect != (s.Outcome == outcomeNoEffect) {
 		return reject(fsapi.Invalid, "NO_EFFECT requires a selected DECLINE and COMMIT forbids it")
 	}
-	if !originDurable(g, e.Sources, s.Choice) {
+	if !originDurable(g, e.Sources, s.Choice, v.ends(g, e)) {
 		return reject(fsapi.Unavailable, "origin choice is not durable on the origin")
 	}
 	return nil
@@ -145,32 +150,28 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 		return err
 	}
 	// Who declined in the place of an earlier launch writes the result too.
-	own := ref.Creator == g.OriginLaunch
 	choice := f.selection.Choice.Creator
 	if ref.Creator != choice && (choice != g.OriginLaunch || !v.finishes(g, ref)) || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
 		return reject(fsapi.Invalid, "result not protected by the origin for this selection")
 	}
-	if !originDurable(g, e.Sources, ref) {
+	if !originDurable(g, e.Sources, ref, ref.Creator) {
 		return reject(fsapi.Unavailable, "result is not durable on the origin")
 	}
 	for _, accepted := range e.Acceptances {
 		var a record.MemoryAcceptance
 		if f.decode(accepted, &a) == nil && a.Phase == phaseResult && a.Target == ref {
-			if own {
-				return nil
-			}
-			_, err := v.checkSuccessor(g, f, ref, accepted)
-			return err
+			return nil
 		}
 	}
 	return reject(fsapi.Unavailable, "missing RESULT_ACCEPT from the memory recipient")
 }
 
 // originDurable requires coverage through ref held by the launch of O that
-// wrote it.
-func originDurable(g logicalview.Stage, sources []record.SourceCoverage, ref record.NormalRef) bool {
+// wrote it, or by ends. That is the one which wrote the slot's result: if it is
+// a successor it goes on in the same journal, so it speaks for all before it.
+func originDurable(g logicalview.Stage, sources []record.SourceCoverage, ref record.NormalRef, ends record.Launch) bool {
 	for _, s := range sources {
-		if s.Stream == g.Origin && s.Holder == ref.Creator && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= ref.Sequence {
+		if s.Stream == g.Origin && (s.Holder == ref.Creator || s.Holder == ends) && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= ref.Sequence {
 			return true
 		}
 	}

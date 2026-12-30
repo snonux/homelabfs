@@ -38,7 +38,8 @@ type finishedSlot struct {
 	cut         record.SelectedRef
 	outcome     uint8
 	resultValue *record.GrantResult // instead of the grant's
-	next        *record.NormalGrant // the grant of the slot behind it, as A gave it to old
+	published   bool
+	later       map[uint64]record.NormalGrant // of the slots behind it, as A gave them to old
 }
 
 func (h *finishedSlot) Frame(ref record.NormalRef) ([]byte, bool) { return h.frames.Frame(ref) }
@@ -82,7 +83,7 @@ func (h *finishedSlot) appends(s record.OriginStream, creator record.Launch, op 
 func openWrite(t *testing.T, v *viewWorld, slot uint64, chosen bool) *finishedSlot {
 	t.Helper()
 	v.net.settle()
-	h := &finishedSlot{t: t, frames: verify.FrameMap{}, streams: map[record.OriginStream][]record.NormalRef{}, authority: v.authority, old: v.nodes[roleC].launch, outcome: 1}
+	h := &finishedSlot{t: t, frames: verify.FrameMap{}, streams: map[record.OriginStream][]record.NormalRef{}, authority: v.authority, later: map[uint64]record.NormalGrant{}, old: v.nodes[roleC].launch, outcome: 1}
 	var err error
 	if h.hash, err = record.NormalAuthorityHash(h.authority); err != nil {
 		t.Fatal(err)
@@ -104,8 +105,8 @@ func openWrite(t *testing.T, v *viewWorld, slot uint64, chosen bool) *finishedSl
 			if err != nil {
 				t.Fatal(err)
 			}
-			if g, ok := f.Payload.(record.NormalGrant); ok && g.Slot.Serial == slot+1 {
-				h.next = &g
+			if g, ok := f.Payload.(record.NormalGrant); ok && g.Slot.Serial > slot {
+				h.later[g.Slot.Serial] = g
 			}
 			if !done {
 				done = h.takes(h.hold(raw), f.Payload, slot, chosen)
@@ -180,6 +181,11 @@ func (h *finishedSlot) chooses(by record.Launch, outcome uint8) {
 }
 
 func (h *finishedSlot) results(by record.Launch) {
+	h.accept(3, h.resultOf(by))
+	h.published = true
+}
+
+func (h *finishedSlot) resultOf(by record.Launch) record.NormalRef {
 	value := h.g.Result
 	if h.outcome == 2 {
 		value = h.g.NoEffectResult
@@ -187,7 +193,7 @@ func (h *finishedSlot) results(by record.Launch) {
 	if h.resultValue != nil {
 		value = *h.resultValue
 	}
-	h.accept(3, h.appends(h.c, by, h.g.Operation, record.NormalResult{Grant: h.grant, Selected: h.cut, Value: value}))
+	return h.appends(h.c, by, h.g.Operation, record.NormalResult{Grant: h.grant, Selected: h.cut, Value: value})
 }
 
 // proves returns next's report of C's journal as it is now, and A's seal for it.
@@ -220,7 +226,7 @@ func (h *finishedSlot) proves(next record.Launch) (recovery.Report, record.Lifet
 		switch p := reviewBootstrapRecord(t, h.frames, ref).Payload.(type) {
 		case record.NormalGrant:
 			f := recovery.Yes
-			if ref == h.grant {
+			if ref == h.grant && !h.published {
 				f = recovery.No
 			}
 			l.Grants = append(l.Grants, recovery.LedgerGrant{Ref: ref, Origin: p.Origin, Selected: f, ResultProtected: f, Published: f})
@@ -262,24 +268,27 @@ func (h *finishedSlot) forges(next record.Launch, change func(*record.LifetimeRe
 	h.seals(s)
 }
 
-// goesOn writes the slot behind h's as next's own, in a journal of its own.
-func (h *finishedSlot) goesOn(next record.Launch) {
+// goesOn writes the slot behind h's as by's own, in journal.
+func (h *finishedSlot) goesOn(by record.Launch, journal record.UUID) {
 	h.t.Helper()
-	g := *h.next
 	cut := h.cut
-	g.Predecessor, g.OriginLaunch = &cut, next
-	g.Origin.Journal = id(99)
+	g, ok := h.later[cut.Slot.Serial+1]
+	if !ok {
+		h.t.Fatal("no later write in this history")
+	}
+	g.Predecessor, g.OriginLaunch = &cut, by
+	g.Origin.Journal = journal
 	g.Cuts = slices.Clone(g.Cuts)
 	for i := range g.Cuts {
 		g.Cuts[i].Selected = cut
 	}
 	h.g, h.c, h.outcome = g, g.Origin, 1
 	h.grant = h.appends(h.a, h.authority.Sequencer, g.Operation, g)
-	h.part = h.appends(h.c, next, g.Operation, record.OriginFragment{GrantBytes: h.frames[h.grant]})
+	h.part = h.appends(h.c, by, g.Operation, record.OriginFragment{GrantBytes: h.frames[h.grant]})
 	h.prepared = h.accept(1, h.grant)
-	h.chooses(next, 1)
+	h.chooses(by, 1)
 	h.selects()
-	h.results(next)
+	h.results(by)
 }
 
 // replays rebuilds the view of B from h, through h's last slot.
@@ -295,6 +304,11 @@ func (h *finishedSlot) replays(v *viewWorld) (*logicalview.Store, error) {
 	return r.replay(h.t.Context(), h.cut, baseline, hash, h)
 }
 
+// noEffect says that the claim of slot in s ended without effect.
+func noEffect(s *logicalview.Store, slot uint64) bool {
+	return slices.ContainsFunc(s.Claims(), func(c logicalview.Claim) bool { return c.Stage.Slot.Serial == slot && c.Evidence.NoEffect })
+}
+
 func successorWorld(t *testing.T, seed uint64) *viewWorld {
 	t.Helper()
 	v := newViewWorld(t, seed)
@@ -307,7 +321,8 @@ func successorWorld(t *testing.T, seed uint64) *viewWorld {
 
 // C's next launch finishes the write that its last one left open: it declines
 // one that was only staged, and writes the result of a COMMIT, whether A had
-// selected that before C stopped or not. After it C goes on in a new journal.
+// selected that before C stopped or not. After it C goes on behind its report in
+// the same journal, or in a new one.
 func TestReplicaTakesASlotThatASuccessorFinished(t *testing.T) {
 	v := successorWorld(t, 7681)
 	next := record.Launch{Node: v.nodes[roleC].launch.Node, Incarnation: id(201)}
@@ -338,7 +353,7 @@ func TestReplicaTakesASlotThatASuccessorFinished(t *testing.T) {
 		for _, slot := range []uint64{1, 2} { // slot 1 has the check of the whole graph too
 			h := build(slot)
 			if name != "declined" {
-				h.goesOn(next)
+				h.goesOn(next, []record.UUID{h.c.Journal, id(99)}[slot-1])
 			}
 			s, err := h.replays(v)
 			if err != nil {
@@ -349,7 +364,7 @@ func TestReplicaTakesASlotThatASuccessorFinished(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "declined" { // the root and the files of the slots before
-				if uint64(got.Objects) != slot || !s.Claims()[slot-1].Evidence.NoEffect {
+				if uint64(got.Objects) != slot || !noEffect(s, slot) {
 					t.Fatalf("slot %d: a declined write left %d objects", slot, got.Objects)
 				}
 			} else if got.Digest != v.want[slot+1] {
@@ -417,7 +432,7 @@ func TestReplicaRefusesASlotWithoutTheProofOfTheSuccessor(t *testing.T) {
 			h.chooses(next, 2)
 			h.selects()
 			h.results(other)
-		}, fsapi.Unavailable, "origin choice is not durable"},
+		}, fsapi.Invalid, "names other launches"},
 		"seal behind the receipt for the DECLINE": {false, func(h *finishedSlot) {
 			r, s := h.proves(next)
 			h.hold(r.Raw)
@@ -476,6 +491,10 @@ func TestReplicaRefusesASlotWithoutTheProofOfTheSuccessor(t *testing.T) {
 			h.forges(next, func(_ *record.LifetimeReport, s *record.LifetimeSeal) { s.Grants = s.Grants[:len(s.Grants)-1] })
 			commits(h, next)
 		}, fsapi.Invalid, "says otherwise about this grant"},
+		"seal from before the slot": {true, func(h *finishedSlot) {
+			h.forges(next, func(_ *record.LifetimeReport, s *record.LifetimeSeal) { s.IssuedThrough-- })
+			commits(h, next)
+		}, fsapi.Invalid, "says otherwise about this grant"},
 		"report of another attempt": {true, func(h *finishedSlot) {
 			h.forges(next, func(_ *record.LifetimeReport, s *record.LifetimeSeal) { s.Attempt = id(95) })
 			commits(h, next)
@@ -483,7 +502,7 @@ func TestReplicaRefusesASlotWithoutTheProofOfTheSuccessor(t *testing.T) {
 		"report without the staged grant": {false, func(h *finishedSlot) {
 			h.forges(next, func(r *record.LifetimeReport, _ *record.LifetimeSeal) { r.Fragments = r.Fragments[:len(r.Fragments)-1] })
 			declines(h, next)
-		}, fsapi.Invalid, "does not list the staged grant"},
+		}, fsapi.Invalid, "who staged the grant"},
 		"DECLINE though the report has the old COMMIT": {true, func(h *finishedSlot) {
 			h.forges(next, func(_ *record.LifetimeReport, s *record.LifetimeSeal) { s.Unresolved = []record.NormalRef{h.grant} })
 			declines(h, next)
@@ -549,7 +568,7 @@ func TestReplicaSuccessorNeedsTheJournals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := check(t.Context(), snapshot.Image, c); !errors.Is(err, fsapi.Invalid) || !strings.Contains(err.Error(), "result not protected by the origin") {
+	if err := check(t.Context(), snapshot.Image, c); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "origin choice is not durable") {
 		t.Fatal("checked without the journals:", err)
 	}
 }

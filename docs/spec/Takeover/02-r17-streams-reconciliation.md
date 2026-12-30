@@ -321,6 +321,8 @@ O finished, in these forms (`replication/verify/successor.go`):
 
 - `staged`: the DECLINE and the result are of S.
 - `pending`, `decline`: the COMMIT or DECLINE is of `Old`, the result of S.
+- `staged` without the grant on O's disk: the fragment, the DECLINE and the
+  result are of S. The frame codec must take such a fragment first.
 
 O is neither A's nor B's node. All of the following must hold, or the slot is
 refused:
@@ -335,18 +337,32 @@ refused:
    in `Unresolved` if and only if S declined it.
 3. The report that the seal lists for O's stream is held and agrees with the
    seal. It lists the fragment, and behind it as `Choices` exactly the selected
-   choice of `Old`, or none if S declined, and no result. It lies before every
+   choice of `Old`, or none if S declined, and no result. If the fragment is of
+   S, the report lists none without a result instead. It lies before every
    frame of S for this slot.
 4. The result is the grant's fixed value for the certificate's outcome.
 
 Decisions (fail closed): a second seal for O within one slot is refused, so
 also the re-seal of the [worked example](#origin-only-and-replica-only-reconciliation),
 until a daemon can write one. So is a seal in another stream than the grant's
-(a closure of several volumes). The evidence of such a slot names two sources of
-O's stream: S through the result, and `Old` through its last frame of the slot.
+(a closure of several volumes). The evidence of such a slot names one source of
+O's stream, as A's own does: S through the result. S goes on in the stream, so
+it speaks for the frames of `Old` too. A view takes any launch of O's node there
+and leaves the proof to the verifier.
 A's sequencer accepts none of this: `verify.Config.Journals` is nil there.
 
-A journal belongs to the launch that A's grants name in it, not to who wrote
+**S goes on in the same journal** with its own writes. Behind a slot that it
+finished nothing more is needed. If `Old` left none open, the first slot of S in
+the journal needs the seal and the report too (`verify.CheckHandover`): exactly
+one seal for O in A's stream between the grant of the last slot of `Old` (behind
+a checkpoint: A's last frame in it) and the grant of S, with `Unresolved` empty
+and `IssuedThrough` below the slot; the report between the last frame of `Old`
+and the first of S, without a write that was not published. A checkpoint whose
+source ends in the report, or that lists a slot of S there, is A's word for the
+change. Without this another writer within a journal is refused, and `Old` never
+writes again.
+
+A journal belongs to the launches that A's grants name in it, not to who wrote
 its last frame. A checkpoint shows that by its slots, and for older slots by
 its claim artifacts.
 

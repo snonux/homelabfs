@@ -192,7 +192,9 @@ func (s *Store) validateEvidence(g Stage, e Evidence) error {
 		if !s.validOrigin(source.Stream) || source.Last.Stream != source.Stream || source.Last.Sequence != source.Through || source.Through == 0 || !source.Holder.Node.Valid() || !source.Holder.Incarnation.Valid() {
 			return fsapi.Invalid
 		}
-		if source.Stream == g.Origin && source.Holder == g.OriginLaunch {
+		// Another launch of the node may hold the stream too: a successor goes on in
+		// it. That it is one, the external verifier checks.
+		if source.Stream == g.Origin && source.Holder.Node == g.OriginLaunch.Node {
 			originDurable = true
 		}
 	}

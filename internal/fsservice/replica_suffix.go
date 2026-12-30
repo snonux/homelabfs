@@ -121,7 +121,7 @@ func (s publishedSlot) claim(ctx context.Context, before storage.Image, h Replic
 	if err != nil {
 		return logicalview.Claim{}, fmt.Errorf("grant of slot %d: %w", s.cut.Slot.Serial, err)
 	}
-	e, err := s.evidence(h, g.OriginLaunch)
+	e, err := s.evidence(h)
 	if err != nil {
 		return logicalview.Claim{}, fmt.Errorf("slot %d: %w", s.cut.Slot.Serial, err)
 	}
@@ -145,8 +145,9 @@ func (s publishedSlot) claim(ctx context.Context, before storage.Image, h Replic
 // behind the choice in the origin's journal, and its receipt, behind that of
 // the choice. A copy is fed from the verified prefix of the origin's journal,
 // which the origin synced, so a result held here says as much about the
-// origin's disk as the DURABLE that A saw.
-func (s publishedSlot) evidence(h ReplicaHistory, origin record.Launch) (logicalview.Evidence, error) {
+// origin's disk as the DURABLE that A saw. If a successor wrote it, it holds
+// the frames of the launch before it in that journal too, as A has it.
+func (s publishedSlot) evidence(h ReplicaHistory) (logicalview.Evidence, error) {
 	p := s.selection
 	raw, ok := h.After(p.Choice, func(f record.NormalRecord) bool {
 		r, ok := f.Payload.(record.NormalResult)
@@ -170,36 +171,7 @@ func (s publishedSlot) evidence(h ReplicaHistory, origin record.Launch) (logical
 	if err != nil {
 		return logicalview.Evidence{}, err
 	}
-	sources := []record.SourceCoverage{sourceThrough(result)}
-	if result.Creator != origin {
-		last, err := lastOfOrigin(h, p, origin)
-		if err != nil {
-			return logicalview.Evidence{}, err
-		}
-		sources = append(sources, sourceThrough(last))
-	}
 	return logicalview.Evidence{NoEffect: p.Outcome == 2, Selected: s.cut, Proof: s.proof, Result: raw,
-		Sources: sources, Acceptances: []record.NormalRef{p.Acceptance, receipt}}, nil
-}
-
-func sourceThrough(last record.NormalRef) record.SourceCoverage {
-	return record.SourceCoverage{Stream: last.Stream, Holder: last.Creator, Through: last.Sequence, Last: last}
-}
-
-// lastOfOrigin is the last frame of a slot that the launch which the grant
-// names wrote itself, in a slot that its successor finished: its choice, or
-// the fragment if it had not chosen. The successor held the journal through
-// the result, the origin through this frame, and a view asks for both.
-func lastOfOrigin(h verify.Frames, p record.SlotSelection, origin record.Launch) (record.NormalRef, error) {
-	if p.Choice.Creator == origin {
-		return p.Choice, nil
-	}
-	_, c, err := heldPayload[record.OriginChoice](h, p.Choice)
-	if err != nil {
-		return record.NormalRef{}, err
-	}
-	if len(c.Fragment) != 1 {
-		return record.NormalRef{}, fsapi.Stale
-	}
-	return c.Fragment[0], nil
+		Sources:     []record.SourceCoverage{{Stream: result.Stream, Holder: result.Creator, Through: result.Sequence, Last: result}},
+		Acceptances: []record.NormalRef{p.Acceptance, receipt}}, nil
 }
