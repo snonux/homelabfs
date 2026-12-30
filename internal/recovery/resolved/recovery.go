@@ -88,7 +88,7 @@ func encode(r *record.NormalRecovery) ([]byte, error) {
 	if n := max(len(r.Graph), len(r.Sources), len(r.Unresolved), len(r.Equivalents)); n > 4096 {
 		return nil, fmt.Errorf("%w: it names %d frames", ErrTooLarge, n)
 	}
-	raw, err := record.EncodeNormalRecovery(*r)
+	raw, err := record.EncodeNormalRecovery(r)
 	if err == nil && len(raw) > maxRecovery {
 		err = fmt.Errorf("%w: it has %d bytes", ErrTooLarge, len(raw))
 	}
@@ -218,7 +218,7 @@ func (b *builder) givenUp(r *record.NormalRecovery) error {
 	for _, l := range b.Both.Basis.GivenUp {
 		b.name(ends...)
 		b.name(b.Promise.Exclusions...)
-		r.Equivalents = append(r.Equivalents, record.ReportEquivalent{Missing: l, FrontierProof: slices.Clone(ends), Promise: b.Promise, IssuedThrough: r.IssuedThrough, Sources: sources})
+		r.Equivalents = append(r.Equivalents, record.ReportEquivalent{Missing: l, FrontierProof: slices.Clone(ends), Promise: b.Promise, IssuedThrough: r.IssuedThrough, Sources: slices.Clone(sources)})
 	}
 	return nil
 }

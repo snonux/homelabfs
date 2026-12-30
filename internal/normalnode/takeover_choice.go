@@ -136,8 +136,10 @@ func (r *nodeReport) makes(ctx context.Context, q record.ReportChoice) (m madeCh
 	switch {
 	case errors.Is(err, resolved.ErrTooLarge):
 		return m, choiceEnds("recovery-too-large", err)
-	case err != nil:
+	case errors.Is(err, resolved.ErrLacks):
 		return m, endsHere("recovery-lacks-frames", err)
+	case err != nil:
+		return m, endsHere("recovery-invalid", err)
 	}
 	m.recovery = recovery
 	m.says.Through, m.says.Recovery = s.Input.Frontier.Through, sha256.Sum256(payload)
@@ -236,7 +238,7 @@ func (m madeChoice) kept(self record.Launch) (*record.NormalRef, error) {
 			if !ok || had.Authority.Volumes[0].Epoch != m.recovery.Authority.Volumes[0].Epoch {
 				continue
 			}
-			payload, err := record.EncodeNormalRecovery(had)
+			payload, err := record.EncodeNormalRecovery(&had)
 			if err != nil {
 				return nil, err
 			}

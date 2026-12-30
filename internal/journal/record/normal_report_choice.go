@@ -1,5 +1,11 @@
 package record
 
+import (
+	"bytes"
+	"errors"
+	"slices"
+)
+
 // What the two nodes of a takeover choose behind the survey (L1 to M4; docs/spec/Takeover/19-the-successor.md, "The choice at
 // both nodes"; task ad5, T11). Neither record is stored, and neither proves anything: each node finds everything on
 // its own disk.
@@ -99,6 +105,26 @@ func (c ReportChosen) check() error {
 	return nil
 }
 
-// EncodeNormalRecovery gives the canonical payload of a NormalRecovery, whose SHA-256 is ReportChosen.Recovery. The frame
-// around it differs at each node.
-func EncodeNormalRecovery(r NormalRecovery) ([]byte, error) { return marshal(r) }
+// EncodeNormalRecovery puts the lists of r in their one order, and gives its canonical payload, whose SHA-256 is
+// ReportChosen.Recovery. The frame around it differs at each node.
+func EncodeNormalRecovery(r *NormalRecovery) ([]byte, error) {
+	err := errors.Join(sortSet(r.Sources), sortSet(r.Graph), sortSet(r.Unresolved), sortSet(r.Results), sortSet(r.Equivalents))
+	for _, e := range r.Equivalents {
+		err = errors.Join(err, sortSet(e.FrontierProof), sortSet(e.Sources))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return marshal(*r)
+}
+
+// sortSet sorts a list of a record as its codec wants it.
+func sortSet[T any](all []T) (err error) {
+	keys := func(v T) []byte {
+		k, e := sortKey(v)
+		err = errors.Join(err, e)
+		return k
+	}
+	slices.SortFunc(all, func(x, y T) int { return bytes.Compare(keys(x), keys(y)) })
+	return err
+}

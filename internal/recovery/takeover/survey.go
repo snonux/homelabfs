@@ -126,6 +126,19 @@ type surveyEnd struct {
 
 func (e *surveyEnd) Unwrap() error { return e.error }
 
+// EndName is what an attempt that ends by err shows, and empty if err ends none.
+func EndName(err error) string {
+	end := new(surveyEnd)
+	if !errors.As(err, &end) {
+		return ""
+	}
+	s := Stand{Hold: transition.NeedsOperator, Reason: end.reason}
+	if end.action == participant.AskQuarantined {
+		s.Hold = transition.Quarantined
+	}
+	return s.Name()
+}
+
 func person(reason string, err error) error {
 	return &surveyEnd{participant.AskNeedsOperator, reason, err}
 }
