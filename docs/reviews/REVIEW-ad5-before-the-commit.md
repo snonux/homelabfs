@@ -64,3 +64,16 @@ This takes a disk that lost two things that it had synced. But the text says "no
 - **2:** the launch that the authority names for the node has to have a frame: `TestReviewCommitTheJournalOfTheNamedLaunchIsGone`. A's node has none that is named.
 - **3:** `AsksLast` is one higher.
 - **4:** part 21 and the comment say it. That no early look asks for the room of a base stays open.
+
+## Second look
+
+By the reviewer, 2026-12-30: commit dd4d504bf alone. **Verdict: PASS.** Findings 1 to 3 are cured. Nothing is due before the merge.
+
+- **Is a disk that lost something passed over as empty now?** Not by the rule for empty journals. Only the launch that the authority names can have acted, and it has to have a frame here. If its journal is gone, empty, cut or damaged in the first frame, or begins later, the missing copy counts. A trimmed journal begins behind 1, and one that was not read in time has an error: both count too. What does pass is a *later* launch's journal that lost all its frames. That launch had no right, so no client was told of anything in it. New: `TestReviewCommitAJournalThatLostItsFrames`, seven cases.
+- **The limit that stays:** a disk set back to just behind `I3` has the first frame of the named launch and nothing else, and looks like one that never served. That is the limit of part 21, "as long as a disk keeps what it synced".
+- **`openedUnder`:** right. It also skips a journal of which a trim took every frame, which its comment does not say. The promise proves nothing by the frame, so no harm.
+- **`AsksLast`:** right. Low, older than this change: part 18 explains the numbers up to 15 only.
+- **The turned tests** ask for what the cure promises. `turns` still keeps the order: the second one waits until the first was handled. `cutsNext` passes over a journal with one frame; the new case "I3, and its own frame" cuts that one, so nothing is lost by it.
+- **Text, low:** part 21 names `ErrNoOwnJournal` for a journal without a frame. That error is for no journal at all; one that is only empty is refused by the plan (`WAITING(discovery)`, or no frame for `C2`). Both refuse.
+
+**Ran:** the new test, plain. **Not checked:** the runs of the author, real daemons, two builds.

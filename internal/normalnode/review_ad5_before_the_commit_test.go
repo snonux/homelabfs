@@ -96,3 +96,37 @@ func TestReviewCommitTheJournalOfTheNamedLaunchIsGone(t *testing.T) {
 		t.Fatal(d.all(), d.doubt())
 	}
 }
+
+// Second look. What an own journal lost is not passed over as an empty one: neither the frames of the named launch, whatever is left of its
+// journal, nor the first ones of a later launch. A later one that lost all of its frames had nothing that a client was told of.
+func TestReviewCommitAJournalThatLostItsFrames(t *testing.T) {
+	later := func(u *unopened) record.OriginStream { return originStream(u.auth, id(2), id(66)) }
+	for name, x := range map[string]struct {
+		ruin func(*unopened)
+		all  bool
+	}{
+		"the named one is empty":            {func(u *unopened) { u.must(os.Remove(u.at(u.own, 1))) }, false},
+		"the named one has a cut first one": {func(u *unopened) { u.write(u.at(u.own, 1), nil) }, false},
+		"the named one has a damaged one":   {func(u *unopened) { u.flip(u.at(u.own, 1)) }, false},
+		"the named one lacks its first":     {func(u *unopened) { u.must(os.Rename(u.at(u.own, 1), u.at(u.own, 2))) }, false},
+		"a later one lacks its first": {func(u *unopened) {
+			u.write(u.at(later(u), 2), ownFrame(u.t, later(u), 2))
+			u.must(os.Remove(u.at(later(u), 1)))
+		}, false},
+		"a later one lacks all of its":       {func(u *unopened) { u.must(os.Remove(u.at(later(u), 1))) }, true},
+		"a later one has a cut first behind": {func(u *unopened) { u.write(u.at(later(u), 1), nil) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUnopened(t)
+			u.onlyOpened()
+			raw, err := record.EncodeNormal(receiver.OpeningOf(later(u), record.Launch{Node: id(2), Incarnation: id(22)}, trimLimits))
+			u.must(err)
+			u.write(u.at(later(u), 1), raw)
+			x.ruin(u)
+			u.c.journals.cuts.Store(true)
+			if d := u.looksUnder(underSuccessor(u)); d.all() != x.all {
+				t.Errorf("%t: %v", d.all(), d.doubt())
+			}
+		})
+	}
+}
