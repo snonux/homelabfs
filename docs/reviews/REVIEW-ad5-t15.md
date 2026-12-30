@@ -29,7 +29,7 @@ On branch `ad5-cold`, 2026-12-30, each with the test named above unless it says 
 | 2 | **Cured.** `heldMost` tells the first reason that does not pass | `e67cc0e73` |
 | 3 | **Text done.** The way on ends at `I4` in both warnings, `NeedsCold` and part 21. Since the last commit it opens again with the first write of the successor (`TestAColdStartOfASuccessor`); between the two it stays closed for good (`TestReviewT15DownBehindEachStep/I4-3`) | `9105ae119`, `0023b6a92` |
 | 4 | **Cured.** `proveNext`: the present launch gets a recorded stop of its own, with an approval. The test is `TestReviewT15AIsBack` now. On the way: an approval counted only at the next question to the broker | `0ad723a89`, `060b0cfc3` |
-| 5 | **Text only.** Rule 3 of T2 takes no end without a seal that names it, and five places have to know that end. **The cure is open, due before T16;** its test still shows it | `f1167f7ec` |
+| 5 | **Cured,** behind the same keys: the report names the cut end, and it is no mark if no word on either disk denies it ([part 13](../spec/Takeover/13-building-the-messages.md#an-end-that-was-never-written)). The test is `TestReviewT15AnOwnEndThatIsCut` now, turned round | `f6eed35d1` |
 | 6 | **Text done,** rule 7. The better one, to ask A's node, is not built | `9105ae119` |
 | 7 | **Cured.** `AsksLast` is one higher | `2014af6c7` |
 

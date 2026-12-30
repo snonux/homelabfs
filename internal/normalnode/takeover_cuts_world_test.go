@@ -153,6 +153,23 @@ func (r *reported) beganAnother(eighths int) bool {
 	return false
 }
 
+// leaves puts on the disks what else is cut, and gives how many cut ends there are.
+func (power *cutWrites) leaves(b, c *reported, both bool) (want int) {
+	b.t.Helper()
+	if power.at == 0 {
+		want = 1
+		if kind := []*reported{b, c}[power.role-1].losesTheLast(); kind != record.NormalResultKind {
+			b.t.Fatalf("the last frame is of kind %d", kind)
+		}
+	} else if power.gone {
+		want = 1
+		if other := []*reported{b, c}[2-power.role]; both && other.beganAnother(power.eighths) {
+			want = 2
+		}
+	}
+	return want
+}
+
 // survivesTheCut lets both clients work until the power is gone, takes the disks of B and C through the reports to the view, and gives how
 // many cut ends the reports have. A's disk is gone, as in each takeover by the pair.
 func (power *cutWrites) survivesTheCut(t *testing.T, seed uint64, both bool) (cuts, want int) {
@@ -165,17 +182,7 @@ func (power *cutWrites) survivesTheCut(t *testing.T, seed uint64, both bool) (cu
 	w.works(4)
 	b, c := w.reported()
 	b.cuts, c.cuts = true, true
-	if power.at == 0 {
-		want = 1
-		if kind := []*reported{b, c}[power.role-1].losesTheLast(); kind != record.NormalResultKind {
-			t.Fatalf("the last frame is of kind %d", kind)
-		}
-	} else if power.gone {
-		want = 1
-		if other := []*reported{b, c}[2-power.role]; both && other.beganAnother(power.eighths) {
-			want = 2
-		}
-	}
+	want = power.leaves(b, c, both)
 	p := pairOfNodes(t, b, c)
 	sets, err := p.exchange(b, c)
 	if err != nil {
