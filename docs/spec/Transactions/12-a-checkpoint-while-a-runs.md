@@ -222,16 +222,25 @@ The rest is a plan.
     - *It may have only ordinary slots.* The first mixed checkpoint needs a phase slot, or it could
       be an ordinary one. Behind a start there is no such choice.
     - *The typed graph* (`record.VerifyJournalTxnGraphBehind`) has the frames behind the start.
-      Three kinds of frames name something below it, and the start says what that is: a claim or a
-      floor names its session, a bind names the affinity, the first grant names the start's slot.
-      Two things stay open there, and the prefix checks them: that the results which a floor lists
-      from below are those of its session, and that a floor names the last one before it. A
-      successor repeats sessions and floors frame by frame, and the start does not say how far
-      it had come. An acceptance that a memory holder wrote later for a slot of the start is
-      left out.
+      What they name below it is held against what the start says: the session of a claim, a floor
+      or a close, the results that a floor lists (each answer that it retires, and no other), the
+      affinity of a bind, and the start's slot. No grant may have the operation of a write or a
+      transaction from below. An acceptance that a memory holder wrote later for a slot of the
+      start is left out.
+    - *What is checked less than from the baseline.* The start does not say it, so a fault of A in
+      one of these passes: which frame a floor or a close names as the one before (its number is
+      checked, by the prefix); which copy of the affinity a bind names; any other dependency on a
+      frame below; and a session, a floor or the request number of an ordinary write that was used
+      below already. No recovery reads the first three, and A's own tables refuse the last. The
+      list is held by `TestReview6bNextAnotherValueInAFrame`.
+    - *Each link trusts the one before.* Without a start each checkpoint in P is derived anew from
+      P's first frame. With one, an error in its facts goes on through every later link, and most
+      such errors nothing notices (`TestReview6bNextAMistakeInAStart`). Only item 4 stands against
+      it: each node proves for itself, and A compares the digests. An error that all nodes make
+      alike is not found.
 
     Checked by `TestTheNextStartInsideTheSameAuthority`: over random histories, from earlier starts
     and in chains of up to 21, the same facts as from the baseline, and a recovery from the last of
     the chain has the history of the full replay. The images by `TestServiceStartsInsideAnAuthority`.
     Three in a row over the disks of real nodes by `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.
-    Refusals: `TestRefusedNextStartsInsideTheSameAuthority`.
+    Refusals: `TestRefusedNextStartsInsideTheSameAuthority`. Attacks: `TestReview6bNext…`.

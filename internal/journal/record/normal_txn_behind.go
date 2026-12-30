@@ -11,10 +11,15 @@ import (
 // item 10). The graph has no frame of below its source cuts. A frame may name one of those, and
 // the rules then see it as the start states it: a session with its floors, the affinity, the slot
 // that the start is at. No transaction is open at a start, so all else that a transaction names
-// lies behind it. Two things are not checked here, and the recovery that proves the checkpoint
-// does it: that the results a floor lists from below are those of its session, and that a floor or
-// a close names the last floor. A successor repeats the sessions of the authorities before, one
-// frame each, and the start does not say how far it had come.
+// lies behind it.
+//
+// The start does not say all, so less is checked than from the first frame on. Of a floor or a
+// close the frame that it names as the one before is not known, only that its number is one that
+// the session had: a successor repeats the sessions of the authorities before, one frame each, and
+// the start does not say how far it had come. The recovery that proves the checkpoint holds the
+// number against the last one. Nobody checks which copy of the affinity a bind names, any other
+// dependency on a frame below, or that a session, a floor or the request number of an ordinary
+// write is not one that was used below.
 func VerifyJournalTxnGraphBehind(recovery NormalRecovery, frames map[NormalRef][]byte, start MixedClosureCheckpoint) error {
 	from, err := belowStart(start, recovery.Authority)
 	if err != nil {
@@ -31,6 +36,8 @@ type txnBelow struct {
 	opened   map[NormalRef]TxnSession     // by the frame that opened it
 	floors   map[fsapi.SessionID][]uint64 // of each of them, with zero for none
 	affinity TxnAffinity
+	results  map[NormalRef]RequestID // the answers that no floor covers yet, by their frame in P
+	used     map[UUID]bool           // the operations of all writes and transactions
 }
 
 func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, error) {
@@ -43,7 +50,7 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 		return nil, failure("normal graph behind a checkpoint that is no start inside an authority")
 	}
 	b := &txnBelow{cut: m.Place, through: map[OriginStream]uint64{}, opened: map[NormalRef]TxnSession{}, floors: map[fsapi.SessionID][]uint64{},
-		affinity: TxnAffinity{Closure: start.Manifest.Closure, ManifestVersion: 1}}
+		affinity: TxnAffinity{Closure: start.Manifest.Closure, ManifestVersion: 1}, results: map[NormalRef]RequestID{}, used: map[UUID]bool{}}
 	if len(m.Affinity) > 0 { // one operation for each member volume, the start has it whole or not at all
 		for _, v := range a.Volumes {
 			b.affinity.Members = append(b.affinity.Members, v.Volume)
@@ -64,7 +71,59 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 			b.floors[txnSessionID(open)] = append(b.floors[txnSessionID(open)], f.Floor)
 		}
 	}
+	if m.Start == nil || len(m.Start.Evidence) != len(m.Answers) {
+		return nil, failure("normal graph behind a start without the frames of its answers")
+	}
+	for i, a := range m.Answers {
+		ref, err := NormalReference(m.Start.Evidence[i].Result)
+		if err != nil {
+			return nil, err
+		}
+		if b.has(ref) { // one of an authority before is in no floor of this one
+			b.results[ref] = a.ID.Request
+		}
+	}
+	for _, x := range m.Identities {
+		b.used[x.Operation] = true
+	}
 	return b, nil
+}
+
+// fresh refuses a grant with the operation of a write or a transaction of below the start.
+func (b *txnBelow) fresh(graph map[NormalRef]NormalRecord) error {
+	if b == nil {
+		return nil
+	}
+	for _, r := range graph {
+		if _, ok := grantOf(r); ok && b.used[r.Operation] {
+			return failure("normal operation of below the start allocated another grant")
+		}
+	}
+	return nil
+}
+
+// terminal puts the results of below the start that a floor from previous to next lists into
+// numbers, and refuses one that is not of its range or is missing.
+func (b *txnBelow) terminal(f TxnFloor, id fsapi.SessionID, numbers map[uint64]NormalRef) error {
+	if b == nil {
+		return nil
+	}
+	in := func(r RequestID) bool { return r.Session == id && r.Number > f.PreviousFloor && r.Number <= f.NewFloor }
+	for _, ref := range f.Terminal {
+		if !b.has(ref) {
+			continue
+		}
+		if r, ok := b.results[ref]; !ok || !in(r) {
+			return failure("normal transaction floor terminal result outside its range")
+		}
+		numbers[b.results[ref].Number] = ref
+	}
+	for _, r := range b.results {
+		if in(r) && numbers[r.Number] == (NormalRef{}) {
+			return failure("normal transaction floor misses a claimed number's result")
+		}
+	}
+	return nil
 }
 
 // has reports whether ref lies below the start.

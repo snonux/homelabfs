@@ -100,8 +100,11 @@ func verifyTxnSessions(x txnIndex) error {
 
 func txnFloorTerminal(x txnIndex, f TxnFloor, id fsapi.SessionID) error {
 	numbers := map[uint64]NormalRef{}
+	if err := x.from.terminal(f, id, numbers); err != nil {
+		return err
+	}
 	for _, ref := range f.Terminal {
-		if x.from.has(ref) { // so is its claim
+		if x.from.has(ref) {
 			continue
 		}
 		r := payloadOf[TxnResult](x, ref)

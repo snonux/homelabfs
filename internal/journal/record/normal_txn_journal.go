@@ -34,6 +34,9 @@ func verifyJournalTxnGraph(recovery NormalRecovery, frames map[NormalRef][]byte,
 	if err := from.outside(decoded); err != nil {
 		return err
 	}
+	if err := from.fresh(decoded); err != nil {
+		return err
+	}
 	absent, err := impliedAcceptances(recovery.Authority, decoded)
 	if err != nil {
 		return err
