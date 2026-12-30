@@ -88,7 +88,7 @@ func TestAReportInACopyIsNoConflict(t *testing.T) {
 	d.papers[id(nodeC)].cuts = []record.SourceCut{{Stream: streamOf(b), Anchor: 1, Through: uint64(n)}}
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.stops(a); got == atS5 || strings.HasPrefix(got, "QUARANTINED") {
+	if got := s.stops(a); got == atI4 || strings.HasPrefix(got, "QUARANTINED") {
 		t.Fatal(got, a.detail) // the frame differs from B's own one, which S5 finds in this fake
 	}
 }
@@ -99,7 +99,7 @@ func TestTheEvidenceOfS5(t *testing.T) {
 	d := surveyed3(t)
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.run(a); got != atS5 {
+	if got := s.run(a); got != atI4 {
 		t.Fatal(got, a.detail)
 	}
 	var digest []transition.Evidence
@@ -153,7 +153,7 @@ func TestTheControllerLetsTheFramesGo(t *testing.T) {
 	d := surveyed3(t)
 	s := d.atC()
 	a := s.start(d.command())
-	if got := s.run(a); got != atS5 {
+	if got := s.run(a); got != atI4 {
 		t.Fatal(got, a.detail)
 	}
 	for node, set := range a.survey.sets {
@@ -202,8 +202,8 @@ func TestTheTwoNodesTogetherHaveTooMuch(t *testing.T) {
 			t.Fatalf("B %v, C %v: %+v", x.atB, x.atC, l)
 		}
 	}
-	// Once both have answered a step of this attempt, or of the one whose place it takes, the margin is over.
-	mine, before, full := id(70), id(71), uint64(record.MaxReportWork+record.ReportWorkMargin)
+	// Once both have answered a step of this attempt, or of the one whose place it takes, only what is under way is left of the margin.
+	mine, before, full := id(70), id(71), uint64(record.MaxReportWork+record.ReportWorkMargin-record.ReportWorkUnderWay)
 	for _, x := range []struct {
 		atB, atC []record.UUID
 		work     uint64

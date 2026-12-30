@@ -101,6 +101,7 @@ type guest struct {
 	codec.Target
 	daemons            []record.Launch // those that are open
 	generations, views []record.UUID
+	again              bool // the question is that of I5
 	mayStop            bool // else the broker is only asked for what it recorded
 }
 

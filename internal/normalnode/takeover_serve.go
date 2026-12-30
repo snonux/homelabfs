@@ -5,6 +5,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 
@@ -58,4 +59,39 @@ func (n *Node) ServeTakeovers(ctx context.Context, log *slog.Logger, h TakeoverH
 func (n *Node) takeoverEnds(s *transport.TakeoverSession) participant.Ends {
 	i, id := s.Info(), n.lifetime.Identity()
 	return participant.Ends{Cluster: id.Cluster, Session: i.Session, Self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, Peer: record.Launch{Node: i.Peer, Incarnation: i.Incarnation}}
+}
+
+// ErrServeNotBuilt is the answer to the ask of V1 at a node without a SuccessorServer. The attempt then waits for good
+// (WAITING(serve-not-built)), and nobody serves.
+var ErrServeNotBuilt = errors.New("normalnode: this node has nothing that serves a successor authority")
+
+// ActivatedSuccessor is what V1 asks this node to serve. When it is handed over, the node has checked all of it against its own
+// disk: the recovery, the manifest and the stored authority are of this attempt, and the activation is kept here, synced.
+type ActivatedSuccessor struct {
+	Attempt   record.UUID
+	Authority record.NormalAuthority
+	Hash      record.Hash // of Authority
+	// Predecessor is the authority that ended, whose survey the view is made of.
+	Predecessor record.Hash
+	Activation  record.SeenActivation
+	Recovery    record.NormalRef // the NormalRecovery in the journal of this node
+	Manifest    record.NormalRef // the TransitionManifest there
+	Survey      record.Hash      // the digest of S5
+	View        record.Hash      // nextview.View.Digest of the view that both nodes made at M4
+	Through     uint64           // the last slot of the predecessor that the view has
+}
+
+// Served is what a node serves. Its launch is the one that answers.
+type Served struct {
+	Authority record.Hash
+	Launch    record.Launch
+	Last      uint64      // the last slot of the predecessor that the view has (Through)
+	View      record.Hash // of the view that the roles began with
+}
+
+// SuccessorServer makes the roles of this node serve a successor (V1). It is asked at C, the next partner, before B, the next
+// sequencer. ServeSuccessor is idempotent: the same successor again gives the same answer and begins nothing twice. It returns nil only
+// once the node serves. Any error is a wait, and the same is asked again; so an end of ctx may leave it half done.
+type SuccessorServer interface {
+	ServeSuccessor(ctx context.Context, s ActivatedSuccessor) (Served, error)
 }

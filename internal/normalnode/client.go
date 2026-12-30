@@ -330,7 +330,7 @@ func (c *Client) Root() (fsapi.ObjectID, error) {
 	if err != nil {
 		return fsapi.ObjectID{}, fmt.Errorf("%w: %w", fsapi.Unavailable, err)
 	}
-	return fsapi.ObjectID{Home: a.Volumes[0].Volume, Allocation: authorityID(hash, "ROOT")}, nil
+	return c.repl.roles.rootOf(a, hash), nil
 }
 
 // authorityID is an ID that every node derives from the installed authority.

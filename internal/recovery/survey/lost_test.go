@@ -80,7 +80,7 @@ func (w *lostWorld) without() (Attempt, []Report) {
 
 func (w *lostWorld) decides(a Attempt, reports []Report) selection.Decision {
 	w.t.Helper()
-	d, err := Decide(a, reports)
+	d, err := decides(w.t, a, reports)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestWhatGivesASequencerUp(t *testing.T) {
 			if !errors.Is(err, c.want) || (len(proven) == 1) != (c.want == nil) || c.want == ErrNotProven && errors.Is(err, ErrOwnWrites) {
 				t.Fatalf("S4 has %v, %v", proven, err)
 			}
-			if d, err := Decide(a, reports); err != nil || d.Ready() != (c.want == nil) {
+			if d, err := decides(t, a, reports); err != nil || d.Ready() != (c.want == nil) {
 				t.Fatalf("%v, %+v", err, d.Blocks)
 			}
 		})

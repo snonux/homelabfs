@@ -36,7 +36,7 @@ After that it submits its one request, if it has one, and calls `EndExpired` eve
 It ends when nothing is open **that it can end**, releases the lock and names what stays: records that contradict each other never close, and holding the store beside them would keep all three guests down. If it is killed, the next run goes on; until then every launch of that guest stays refused.
 
 **Who may call it:** root on f3, by hand, on the command line. No socket, no network, no node, no daemon in a guest, no timer and no start script of f3. The
-request, the plan and the enrolment are files that the operator names; how they travel from the controller is step 7 and open. The command line must not name a
+request, the plan and the enrolment are files that the operator names. How the calls of `C3` travel between the controller's node and here is built and not wired: `internal/recovery/exclusion/brokerfiles`, one file per ask and one per answer, which a person or a script carries. `broker-run` does not read them yet. The command line must not name a
 guest: the helper would count the process as that guest, and no exit could be proven. A second run is refused by the lock.
 
 **What it refuses,** besides what the broker refuses already:

@@ -323,8 +323,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		},
 		// S1 and S2 of a takeover. reportFor lets nobody come here before the promise closed the authority and each right of this
 		// launch is drained, and endWork ended the writers above for the life of this launch. The frames are OriginCloseReports, and for
-		// S2, by forward, the ForwardedReports that keep those of the other node. Nobody reads either as work.
-		"after every right has ended: the reports of a takeover, and nothing else": {
+		// S2, by forward, the ForwardedReports that keep those of the other node. M2 and M3 write a NormalRecovery behind them. Nobody
+		// reads any of these as work.
+		"after every right has ended: the reports of a takeover and its recovery, and nothing else": {
 			"takeover_report.go nodeReport.write: j.Exclusive",
 		},
 		"A's own origin, under OriginChoice": {
@@ -358,6 +359,23 @@ func TestWhoShowsACut(t *testing.T) {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
 			"published_seal.go closure.publishedEvidence: machine.Coverage",
+		},
+		"the controller of a takeover, as digests: the view of the next authority, made of this disk": {
+			"takeover_choice.go nodeReport.makesOf: r.view",
+		},
+		"the roles of a successor at V1, which begin with what the old authority left: no reply, and reads of it pass the gates of the new authority": {
+			"successor_roles.go inheritedTrust.same: view.Digest",
+			"successor_roles.go inheritedTrust.same: view.Parts",
+			"successor_roles.go roleState.rootOf: view.Inherited",
+			"successor_roles.go succession.begins: view.Inherited",
+			"successor_roles.go succession.opens: view.Digest",
+			"successor_roles.go succession.opens: view.Succeed",
+			"successor_serve.go nodeReport.inherits: r.view",
+			"successor_serve.go nodeReport.inherits: view.Digest",
+			"successor_serve.go nodeReport.inherits: view.Through",
+		},
+		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
+			"successor_roles.go Node.EarlierAnswer: view.Answer",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

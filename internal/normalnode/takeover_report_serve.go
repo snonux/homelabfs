@@ -1,6 +1,6 @@
 package normalnode
 
-// The asks of S1 and S2 at this node (task ad5, T8b; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
+// The asks of S1 to V1 at this node (task ad5, T8b, T11 and T12; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
 // and S2"): what the library of takeover_report.go makes goes out in parts, and what the controller brings comes in in
 // parts and is checked as a whole before a byte of it is used.
 
@@ -40,6 +40,9 @@ func (n *Node) AskReport(ctx context.Context, authority record.Hash, closure rec
 
 // answerReport is participant.Reporter at this node.
 func (n *Node) answerReport(ctx context.Context, q participant.ReportRequest) record.ReportPart {
+	if again, ok := n.reportAgain(ctx, q); ok {
+		return again
+	}
 	p, err := n.promiseOf(q)
 	if err != nil {
 		return reportFailure(err)
@@ -49,6 +52,7 @@ func (n *Node) answerReport(ctx context.Context, q participant.ReportRequest) re
 		return reportFailure(err)
 	}
 	defer done()
+	r.asker = q.From
 	return r.answer(ctx, q.Ask)
 }
 
@@ -147,6 +151,7 @@ func keyOfReport(q record.ReportAsk) string {
 }
 
 func (r *nodeReport) answer(ctx context.Context, q record.ReportAsk) record.ReportPart {
+	r.forgetsOther()
 	if q.Gives() {
 		return r.takes(ctx, q)
 	}
@@ -225,6 +230,15 @@ func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.Repor
 }
 
 func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (left []byte, err error) {
+	if q.What >= record.ReportActivated {
+		return r.activates(ctx, q.What, raw)
+	}
+	if q.What >= record.ReportManifest {
+		return r.installs(ctx, q.What, raw)
+	}
+	if q.What >= record.ReportSelect {
+		return r.choice(ctx, q.What, raw)
+	}
 	if q.What == record.ReportSurvey {
 		said, err := record.DecodeReportSaid(raw)
 		if err != nil {
@@ -273,15 +287,17 @@ func reportFailure(err error) record.ReportPart {
 }
 
 // reportText is an error as it fits ReportPart.Detail.
-func reportText(err error) string {
-	text := strings.Map(func(r rune) rune {
+func reportText(err error) string { return plainText(err.Error(), record.MaxReportText) }
+
+func plainText(text string, most int) string {
+	text = strings.Map(func(r rune) rune {
 		if r < ' ' || r > '~' {
 			return ' '
 		}
 		return r
-	}, err.Error())
-	if len(text) > record.MaxReportText {
-		text = text[:record.MaxReportText-3] + "..."
+	}, text)
+	if len(text) > most {
+		text = text[:most-3] + "..."
 	}
 	return text
 }

@@ -13,26 +13,41 @@ import (
 // waits for a running one no longer than ctx. Frames that come later are not among them. A
 // trim that runs meanwhile can take frames away; then it ends with an error.
 func (s *OriginSource) EachBack(ctx context.Context, do func(data []byte, ref record.NormalRef) (more bool, err error)) (first uint64, err error) {
-	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+	first, next, err := s.BoundsWithin(ctx)
+	if err != nil {
 		return 0, err
 	}
-	first, next := s.first, s.next
-	s.mu.Unlock()
-	for n := next; n > first; n-- {
+	_, err = s.EachBackIn(ctx, first, next-1, do)
+	return first, err
+}
+
+// EachBackIn is EachBack from frame last down to frame first, for a reader that has the others already. With an
+// error, at is the frame that could not be read, or not be reached in the time of ctx.
+func (s *OriginSource) EachBackIn(ctx context.Context, first, last uint64, do func(data []byte, ref record.NormalRef) (more bool, err error)) (at uint64, err error) {
+	for n := last; n >= max(first, 1); n-- {
 		if err := ctx.Err(); err != nil {
-			return first, err
+			return n, err
 		}
-		data, err := s.readFrame(ctx, n-1)
+		data, err := s.readFrame(ctx, n)
 		if err != nil {
-			return first, err
+			return n, err
 		}
 		ref, err := record.NormalReference(data)
 		if err != nil {
-			return first, err
+			return n, err
 		}
 		if more, err := do(data, ref); err != nil || !more {
-			return first, err
+			return n, err
 		}
 	}
-	return first, nil
+	return 0, nil
+}
+
+// BoundsWithin gives the verified suffix, which ends before next. It waits for a running append no longer than ctx.
+func (s *OriginSource) BoundsWithin(ctx context.Context) (first, next uint64, err error) {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return 0, 0, err
+	}
+	defer s.mu.Unlock()
+	return s.first, s.next, nil
 }

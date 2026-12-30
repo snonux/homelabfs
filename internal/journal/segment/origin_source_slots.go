@@ -52,8 +52,8 @@ type slotFrame struct {
 // finishesUncounted names the kinds that finish a transaction or a recovery, and
 // those a participant writes before it installs an authority: they must not wait
 // for the peers that only this install names. Their room is not counted here. A run
-// of the phase engine has the room of its frames (KeepRun); no node writes the others
-// to an own stream yet, and a writer must add its steps here first.
+// of the phase engine has the room of its frames (KeepRun). The report of a takeover and its recovery go
+// into an own stream of a node that is stopped for good, so no slot waits for that room.
 func finishesUncounted(kind uint16) bool {
 	switch kind {
 	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind,

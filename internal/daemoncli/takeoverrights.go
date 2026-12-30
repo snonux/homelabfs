@@ -175,6 +175,10 @@ func (e *controllerEtcd) Reserve(ctx context.Context, q coord.ReserveRequest) (c
 	return asController(ctx, e, func(c takeover.RightsClient) (coord.AttemptRecord, error) { return c.Reserve(ctx, q) })
 }
 
+func (e *controllerEtcd) Activate(ctx context.Context, q coord.ActivateRequest) (coord.ActivatedClosure, error) {
+	return asController(ctx, e, func(c takeover.RightsClient) (coord.ActivatedClosure, error) { return c.Activate(ctx, q) })
+}
+
 // CheckController asks for the rights of the controller, and that etcd refuses them to the certificate of the daemon. The
 // configuration compares the two only by their names, and etcd can give both users the same role.
 func (e *controllerEtcd) CheckController(ctx context.Context, volume fsapi.UUID) error {

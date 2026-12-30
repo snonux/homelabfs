@@ -139,6 +139,7 @@ func VerifyOriginAnchorBasis(a OriginAnchor, stream record.OriginStream, basis [
 type originLayout struct {
 	frames, highFrame uint64
 	seals, anchors    []uint64
+	marks             uint64 // of every name with its size and its file (markOf)
 }
 
 // originPlan is a verified file layout: the top segment starts at instance
@@ -426,7 +427,10 @@ func (s *OriginSource) verifyLower(ctx context.Context, p originPlan) error {
 			}
 		}
 	}
-	for _, seal := range p.lower {
+	for i, seal := range p.lower {
+		if s.progress.hasLower(i, seal) {
+			continue
+		}
 		h := sha256.New()
 		size := uint64(0)
 		for n := seal.first; n <= seal.last; n++ {
@@ -443,6 +447,7 @@ func (s *OriginSource) verifyLower(ctx context.Context, p originPlan) error {
 		if size != seal.bytes || !bytes.Equal(h.Sum(nil), seal.sha256[:]) {
 			return fmt.Errorf("origin source sealed instance digest: %w", ErrCorrupt)
 		}
+		s.progress.addLower(seal)
 	}
 	return nil
 }

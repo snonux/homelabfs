@@ -65,11 +65,19 @@ type heldNode struct {
 	cfg    Config
 	grants *moodyGrants
 	auth   record.NormalAuthority
+	mu     *sync.Mutex // a node that runs asks attemptsOver, which reads auth: change it by change
+}
+
+// change sets the authority, or a part of it, that etcd has the attempts over.
+func (h *heldNode) change(set func(*record.NormalAuthority)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set(&h.auth)
 }
 
 func newHeldNode(t *testing.T, takeover *TakeoverOptions) *heldNode {
 	t.Helper()
-	h := &heldNode{t: t, grants: &moodyGrants{}}
+	h := &heldNode{t: t, grants: &moodyGrants{}, mu: new(sync.Mutex)}
 	h.cfg, _ = setup(t)
 	h.cfg.Transport.Network = transport.TCP{}  // setup's checks a first launch only
 	h.cfg.Transport.Timeout = 30 * time.Second // as in the daemon: an ask has two thirds of it
@@ -109,6 +117,8 @@ func countersOf(attempt record.UUID) uint64 {
 type attemptsOver struct{ *heldNode }
 
 func (e *attemptsOver) GetAttempt(_ context.Context, attempt fsapi.UUID) (coord.AttemptRecord, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	hash, err := record.NormalAuthorityHash(e.auth)
 	counters := cluster.History{Epoch: countersOf(attempt), CoordinatorTerm: countersOf(attempt)}
 	a := coord.Attempt{Attempt: attempt, Controller: coord.Launch{Node: asker.Node, Incarnation: asker.Incarnation}, Trigger: coord.TriggerSequencer, Predecessors: []string{hex.EncodeToString(hash[:])}}

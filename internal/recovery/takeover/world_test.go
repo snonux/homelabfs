@@ -106,7 +106,7 @@ func newWorld(t *testing.T) *world {
 	}
 	for _, by := range []record.Launch{launch(nodeB, lifeB), launch(nodeC, lifeC)} {
 		w.nodes[by.Node] = &node{keeps: map[transition.Key]answerOfNode{}, seen: map[transition.Key]record.Launch{},
-			facts: Facts{By: by, Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Etcd: 7, Registry: 1, Epoch: 1, Term: 1}}
+			facts: Facts{By: by, Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.ReportLast, Etcd: 7, Registry: 1, Epoch: 1, Term: 1}}
 	}
 	return w
 }
@@ -283,7 +283,8 @@ type client struct {
 	*coord.MemoryClient
 	before func(call string)
 	// reserve, when set, stands for the transaction.
-	reserve func(context.Context, coord.ReserveRequest) (coord.AttemptRecord, error)
+	reserve  func(context.Context, coord.ReserveRequest) (coord.AttemptRecord, error)
+	activate func(context.Context, coord.ActivateRequest) (coord.ActivatedClosure, error) // so too
 	// bend changes what a read gives.
 	bend func(*coord.Observation, *coord.ReservationRecord)
 }
@@ -328,6 +329,14 @@ func (c *client) Reserve(ctx context.Context, r coord.ReserveRequest) (coord.Att
 		return c.reserve(ctx, r)
 	}
 	return c.MemoryClient.Reserve(ctx, r)
+}
+
+func (c *client) Activate(ctx context.Context, q coord.ActivateRequest) (coord.ActivatedClosure, error) {
+	c.did("activate")
+	if c.activate != nil {
+		return c.activate(ctx, q)
+	}
+	return c.MemoryClient.Activate(ctx, q)
 }
 
 // clock does not let anybody wait. onWait sees each wait of an attempt.

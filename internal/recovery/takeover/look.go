@@ -50,6 +50,10 @@ type Facts struct {
 	Launches []record.Launch
 	// Work is how much it has of each journal, its own ones and its copies.
 	Work []record.JournalWork
+	Asks uint8 // the highest one of S1 to V1 that it knows (record.ReportAsk), 0 for a build from before that is said
+	// Activated is the activation that it keeps on its disk (normalnode.SuccessorFiles.KeepActivation), nil for none. One that it
+	// cannot read is a block.
+	Activated *record.SeenActivation
 }
 
 // seen is what a look without a line found.
@@ -99,6 +103,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	}
 	if err != nil {
 		l.facts(err, BlockPartner, "start the daemon of that node and see to the network between the two", "node "+other.String())
+		l.succeeded(ReadEtcd(ctx, c.cfg.Etcd, s.volume()), cmd.Authority) // B can be gone since a takeover activated its authority
 		return s, l, ctx.Err()
 	}
 	s.launches = [2]record.Launch{here.By, there.By}
@@ -123,8 +128,9 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
 	l = append(l, s.etcd.Blocks(s.authority, cmd.Authority, here.Registry)...)
 	if s.etcd.Err == nil {
-		err = errors.Join(c.kept(ctx, &l, s), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
+		err = errors.Join(c.kept(ctx, &l, s), c.committedBefore(ctx, &l, s, here, there), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
 	}
+	c.behindASuccessor(ctx, &l, s)
 	return s, l, errors.Join(err, ctx.Err())
 }
 
@@ -182,14 +188,14 @@ func (l *lines) launches(s *seen, here, there Facts) {
 }
 
 // together: S2 brings each node what the other has, and then each has to report all of it. Of one node alone its own blocks
-// say it. The margin is for what is written up to C1: nothing, once both have answered a step of one of attempts, which are those
+// say it. The margin is for what is written up to C1: little, once both have answered a step of one of attempts, which are those
 // against this authority.
 func (l *lines) together(attempts []record.UUID, here, there Facts) {
 	most := uint64(record.MaxReportWork)
 	if slices.ContainsFunc(attempts, func(id record.UUID) bool {
 		return slices.Contains(here.Answered, id) && slices.Contains(there.Answered, id)
 	}) {
-		most += record.ReportWorkMargin
+		most += record.ReportWorkMargin - record.ReportWorkUnderWay
 	}
 	if n := together(here.Work, there.Work); n > most {
 		l.add(BlockReport, "none: one takeover takes no more, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files",
@@ -227,6 +233,9 @@ func (l *lines) node(cmd Command, f Facts) {
 	if !f.Gate {
 		l.add(BlockNoGate, NeedsGate, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
 	}
+	if f.Asks < record.ReportLast {
+		l.add(BlockOlderBuild, "a person: C can be started with the build of this node, and then the command given again. "+RestartCost, "node %s runs a build that knows the asks of a takeover up to %d, and this one needs %d: behind C1 it could not go on, with the volume closed", at, f.Asks, record.ReportLast)
+	}
 	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
 	if !f.Room && !hangs {
 		l.add(BlockRoom, "a person: one can go only if etcd does not name it and no attempt goes on that may still activate it", "node %s has no room for one more successor authority", at)
@@ -242,14 +251,15 @@ func (c *Controller) kept(ctx context.Context, l *lines, s seen) error {
 	return err
 }
 
+const needsRestored = "a person, and there is no way out yet: etcd was restored from an old copy, so nothing that it gives can be trusted"
+
 // restored finds the traces of an etcd that was set back (F12): counters that somebody has already,
 // and attempts that were reserved once and are not there. Nothing in transitions/ is ever deleted.
 func (c *Controller) restored(ctx context.Context, l *lines, s seen, nodes ...Facts) error {
-	const needs = "a person, and there is no way out yet: etcd was restored from an old copy, so nothing that it gives can be trusted"
 	epoch, term := s.etcd.Next(s.volume())
 	above := func(who string, e, t uint64) {
 		if s.etcd.Policy != nil && (epoch <= e || term <= t) {
-			l.add(BlockRestored, needs, "a reservation would get epoch %d and term %d, and %s has %d and %d", epoch, term, who, e, t)
+			l.add(BlockRestored, needsRestored, "a reservation would get epoch %d and term %d, and %s has %d and %d", epoch, term, who, e, t)
 		}
 	}
 	reserved := map[record.UUID]int64{} // 0 is any revision
@@ -270,12 +280,12 @@ func (c *Controller) restored(ctx context.Context, l *lines, s seen, nodes ...Fa
 		rec, readErr := c.cfg.Etcd.GetAttempt(ctx, id)
 		switch want := reserved[id]; {
 		case errors.Is(readErr, coord.ErrNotFound):
-			l.add(BlockRestored, needs, "attempt %s was reserved, and etcd does not have it", id)
+			l.add(BlockRestored, needsRestored, "attempt %s was reserved, and etcd does not have it", id)
 		case readErr != nil:
 			l.unread(readErr)
 			return err
 		case want != 0 && rec.Revision != want:
-			l.add(BlockRestored, needs, "attempt %s was reserved at revision %d, and etcd has it at %d", id, want, rec.Revision)
+			l.add(BlockRestored, needsRestored, "attempt %s was reserved at revision %d, and etcd has it at %d", id, want, rec.Revision)
 		}
 	}
 	return err

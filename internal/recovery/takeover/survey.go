@@ -26,9 +26,6 @@ const (
 	codeS5 uint16 = 53
 )
 
-// selectionNotBuilt is why an attempt ends behind S5.
-const selectionNotBuilt = "selection-not-built"
-
 // SurveyConfig lets a controller go on behind C4. No daemon has one.
 type SurveyConfig struct {
 	// Ask sends one ask (ReportSessions). It returns when ctx ends.
@@ -97,6 +94,9 @@ func (s surveyor) Perform(ctx context.Context, r transition.Request) (out transi
 
 // Verify asks again for what the evidence is of, unless this process just had it from the node.
 func (s surveyor) Verify(ctx context.Context, r transition.Request, ev []transition.Evidence) (bool, error) {
+	if s.a.past {
+		return true, nil
+	}
 	var now []transition.Evidence
 	var err error
 	switch r.Step.Code {
@@ -128,6 +128,19 @@ type surveyEnd struct {
 }
 
 func (e *surveyEnd) Unwrap() error { return e.error }
+
+// EndName is what an attempt that ends by err shows, and empty if err ends none.
+func EndName(err error) string {
+	end := new(surveyEnd)
+	if !errors.As(err, &end) {
+		return ""
+	}
+	s := Stand{Hold: transition.NeedsOperator, Reason: end.reason}
+	if end.action == participant.AskQuarantined {
+		s.Hold = transition.Quarantined
+	}
+	return s.Name()
+}
 
 func person(reason string, err error) error {
 	return &surveyEnd{participant.AskNeedsOperator, reason, err}
@@ -322,6 +335,11 @@ func (a *Attempt) excluded(ctx context.Context) (out []transition.Evidence, err 
 			}
 		}
 	}
+	return a.exclusions(), nil
+}
+
+// exclusions are what C3 has in the log.
+func (a *Attempt) exclusions() (out []transition.Evidence) {
 	for _, r := range a.log.Records() {
 		if r.Type != transition.TypeComplete || r.Step != codeC3 {
 			continue
@@ -332,7 +350,7 @@ func (a *Attempt) excluded(ctx context.Context) (out []transition.Evidence, err 
 			}
 		}
 	}
-	return slices.CompactFunc(transition.SortEvidence(out), sameEvidence), nil // C3 can have been done twice
+	return slices.CompactFunc(transition.SortEvidence(out), sameEvidence) // C3 can have been done twice
 }
 
 func sameEvidence(x, y transition.Evidence) bool {
@@ -414,8 +432,8 @@ func (a *Attempt) givenUp(ctx context.Context) (out []transition.Evidence, err e
 }
 
 // surveyCloses is S5: S4 again, both reports are where S2 put them, and both disks make the same survey. The evidence is the
-// last frame of each report, which ends it, and the digest of the survey, which stands once for both nodes. T11 hands
-// that to each of them, and neither uses another survey.
+// last frame of each report, which ends it, and the digest of the survey, which stands once for both nodes. L1
+// hands that to each of them, and neither uses another survey.
 func (a *Attempt) surveyCloses(ctx context.Context) ([]transition.Evidence, error) {
 	basis, err := a.equivalents(ctx)
 	if err != nil {

@@ -35,21 +35,46 @@ type Input struct {
 	Proof    []byte
 	Survey   selection.Input
 	Grants   Grants
+	// Decided is what Decide made of Survey, for a caller who needs the cut too. Then Build takes the survey from there and not
+	// the one above. Nil: Build decides itself.
+	Decided *Decided
 }
 
+// Decided is a survey with what was selected from it. Only Decide makes one, so a cut comes with its own survey and its
+// blocks, and Build looks at them.
+type Decided struct {
+	survey   selection.Input
+	decision selection.Decision
+}
+
+// Decide selects the cut of in. Nobody may change in, nor what this gives, before Build is done.
+func Decide(in selection.Input) *Decided { return &Decided{in, selection.Select(in)} }
+
+// Decision is the cut, or the blocks against one.
+func (d *Decided) Decision() selection.Decision { return d.decision }
+
 // Build repeats every decided write of in.Old and returns what the next authority begins
-// with. It decides the cut itself (selection.Select), so that no caller can hand in a cut whose
-// blocks it did not look at. An error leaves nothing behind.
+// with. The cut is of selection.Select, here or in Decide, so that no caller can hand in a cut whose
+// blocks nobody looked at. An error leaves nothing behind.
 func Build(ctx context.Context, in Input) (*View, error) {
+	if in.Decided != nil {
+		in.Survey = in.Decided.survey
+	}
 	hash, err := in.ofOld()
 	if err != nil {
 		return nil, err
 	}
-	d := selection.Select(in.Survey)
+	if in.Decided == nil {
+		in.Decided = Decide(in.Survey)
+	}
+	d := in.Decided.decision
 	if !d.Ready() {
 		return nil, fmt.Errorf("%w: %v", ErrNotSelected, d.Blocks)
 	}
-	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}}
+	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}, certificates: map[record.NormalRef]record.NormalRef{}}
+	for _, s := range slices.Backward(in.Survey.Selections) { // the first one of each grant stays
+		b.certificates[s.Grant] = s.Ref
+	}
 	if err := b.start(ctx); err != nil {
 		return nil, err
 	}
@@ -78,6 +103,8 @@ type builder struct {
 	slots []selection.Slot
 	fold  *logicalview.Fold
 	view  *View
+	// certificates are those that the disks have, by their grant.
+	certificates map[record.NormalRef]record.NormalRef
 	// What the grant of the next slot must name.
 	baseline record.Hash         // zero after a checkpoint, until its first grant
 	previous *record.SelectedRef // nil before slot 1
@@ -203,12 +230,11 @@ func (b *builder) covers() (err error) {
 
 // certificate is the one that a disk has of the grant ref. Select took no second one.
 func (b *builder) certificate(ref record.NormalRef, serial uint64) *record.SelectedRef {
-	for _, s := range b.in.Survey.Selections {
-		if s.Grant == ref {
-			return &record.SelectedRef{Slot: record.OrderedSlot{Authority: b.hash, Sequencer: b.in.Old.Sequencer, Serial: serial}, Certificate: s.Ref}
-		}
+	is, ok := b.certificates[ref]
+	if !ok {
+		return nil
 	}
-	return nil
+	return &record.SelectedRef{Slot: record.OrderedSlot{Authority: b.hash, Sequencer: b.in.Old.Sequencer, Serial: serial}, Certificate: is}
 }
 
 func (b *builder) slot(ctx context.Context, i int) error {

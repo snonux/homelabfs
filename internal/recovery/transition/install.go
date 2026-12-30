@@ -179,10 +179,10 @@ func (in *Install) Perform(ctx context.Context, r Request) (Outcome, error) {
 		if err != nil {
 			return Outcome{}, err
 		}
-		return Outcome{Evidence: etcdEvidence(read)}, nil
+		return Outcome{Evidence: EtcdEvidence(read)}, nil
 	}
 	if r.Step.Code == codeI1 {
-		h, reason := checkSuccessor(s, p, r.Header)
+		h, reason := CheckSuccessor(s, p, r.Header)
 		if reason != "" {
 			return Outcome{Hold: NeedsOperator, Reason: reason}, nil
 		}
@@ -220,7 +220,7 @@ func (in *Install) request(r Request, p Pair, s Successor) (record.Launch, Insta
 	}
 	switch r.Step.Code {
 	case codeI2:
-		m, err := buildManifest(in.cfg.Log, r, p, s)
+		m, err := BuildManifest(in.cfg.Log, r, p, s)
 		return to, InstallRequest{Manifest: &m}, Outcome{}, err
 	case codeI3:
 		inst, err := in.installation(r, p, s)
@@ -329,14 +329,14 @@ func (in *Install) Verify(ctx context.Context, r Request, ev []Evidence) (bool, 
 	}
 	switch r.Step.Code {
 	case codeI1:
-		h, reason := checkSuccessor(s, p, r.Header)
+		h, reason := CheckSuccessor(s, p, r.Header)
 		return reason == "" && sameEvidence(ev, []Evidence{{Class: ClassAuthority, Digest: h}}), nil
 	case codeI4:
 		read, ok, err := in.cfg.Activator.Activation(ctx, r.Attempt)
 		if err != nil || !ok || read.Owner != p.A {
 			return false, err
 		}
-		return sameEvidence(ev, etcdEvidence(read)), nil
+		return sameEvidence(ev, EtcdEvidence(read)), nil
 	}
 	to, req, hold, err := in.request(r, p, s)
 	if err != nil || hold.Hold != Running {
@@ -350,12 +350,12 @@ func (in *Install) Verify(ctx context.Context, r Request, ev []Evidence) (bool, 
 	return ok && sameEvidence(ev, SortEvidence(want)), nil
 }
 
-// checkSuccessor is the I1 rule. The successor binds M1's pair, its hash is
+// CheckSuccessor is the I1 rule. The successor binds M1's pair, its hash is
 // new, the predecessors are exactly the header's, it has the fences of each, the
 // promise closes one of them, and every successor volume's epoch equals the promise epoch and
 // exceeds that of every predecessor holding the volume (RC01 G-P3). It
 // returns the authority hash, or a hold reason.
-func checkSuccessor(s Successor, p Pair, h AttemptHeader) (record.Hash, string) {
+func CheckSuccessor(s Successor, p Pair, h AttemptHeader) (record.Hash, string) {
 	a := s.Authority
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil || a.Sequencer != p.A || a.OwnerPartner != p.B || p.A.Node == p.B.Node {
@@ -385,10 +385,10 @@ func checkSuccessor(s Successor, p Pair, h AttemptHeader) (record.Hash, string) 
 	return hash, ""
 }
 
-// buildManifest assembles the kind-18 manifest from recorded evidence: the
+// BuildManifest assembles the kind-18 manifest from recorded evidence: the
 // D2 attempt reservation, the I1 successor hash, the M2/M3 recovery refs, and
 // the successor input. Every retry builds the identical manifest.
-func buildManifest(log Recorded, r Request, p Pair, s Successor) (record.TransitionManifest, error) {
+func BuildManifest(log Recorded, r Request, p Pair, s Successor) (record.TransitionManifest, error) {
 	m := record.TransitionManifest{Transition: s.Promise.Transition, Trigger: uint8(r.Header.Trigger), Promise: s.Promise,
 		Sequencer: p.A, Partner: p.B, Reports: sortedRefs(s.Reports), Fences: sortedHashes(s.Fences),
 		Predecessors: sortedHashes(r.Header.Predecessors), Frontend: FrontendFor(r.Attempt)}
@@ -432,7 +432,8 @@ func reservation(log Recorded, attempt record.UUID) (record.Hash, uint64, error)
 	return record.Hash{}, 0, fmt.Errorf("%w: D2 attempt reservation", ErrPlan)
 }
 
-func etcdEvidence(r EtcdRead) []Evidence {
+// EtcdEvidence is that of I4.
+func EtcdEvidence(r EtcdRead) []Evidence {
 	return []Evidence{{Class: ClassEtcd, Digest: r.Value, Locator: binary.BigEndian.AppendUint64(slices.Clone(r.Key), r.Revision)}}
 }
 

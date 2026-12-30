@@ -97,6 +97,8 @@ func everyLine() []against {
 		{"no room here", fact(nodeB, func(f *Facts) { f.Room = false }), BlockRoom, false},
 		{"C runs without the etcd gate", fact(nodeC, func(f *Facts) { f.Gate = false }), BlockNoGate, false},
 		{"this node runs without the etcd gate", fact(nodeB, func(f *Facts) { f.Gate = false }), BlockNoGate, false},
+		{"C is of a build from before it told its asks", fact(nodeC, func(f *Facts) { f.Asks = 0 }), BlockOlderBuild, false},
+		{"C knows the asks up to C1 only", fact(nodeC, func(f *Facts) { f.Asks = record.ReportLast - 1 }), BlockOlderBuild, false},
 		{"C has a block", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "TRANSACTION"}} }), "TRANSACTION", false},
 		{"C has no slot", fact(nodeC, func(f *Facts) { f.Blocks = []Line{{Name: "NEEDS_OPERATOR(no-selected-slot)"}} }), "NEEDS_OPERATOR(no-selected-slot)", false},
 		{"C has a slow disk", fact(nodeC, func(f *Facts) { f.Blocks, f.Room, f.Members = []Line{{Name: BlockDiskHangs}}, false, nil }), BlockDiskHangs, true},
@@ -119,9 +121,25 @@ func everyLine() []against {
 	}
 }
 
+// second is a node set whose authority came from a takeover, and the command that names it.
+func second(w *world, _ *seat, c *Command) {
+	w.t.Helper()
+	next := w.authority
+	next.ManifestVersion = 2
+	hash, err := record.NormalAuthorityHash(next)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for _, n := range w.nodes {
+		n.facts.Authority = next
+	}
+	c.Authority = hash
+}
+
 // Each refusal has its name, and nothing is written for it: not on the disk, not in etcd, not at a node.
 func TestARefusedCommandWritesNothing(t *testing.T) {
 	rows := append(everyLine(),
+		against{what: "a takeover made this authority", set: second, want: BlockSecond},
 		against{what: "another volume", set: func(_ *world, _ *seat, c *Command) { c.Volume = id(9) }, want: BlockVolume},
 		against{what: "another authority", set: func(_ *world, _ *seat, c *Command) { c.Authority[0]++ }, want: BlockAuthority},
 		against{what: "another lost node", set: func(_ *world, _ *seat, c *Command) { c.LostNode = id(nodeC) }, want: BlockLostNode},
@@ -195,8 +213,8 @@ func (w *world) reservedByNow() (record.UUID, error) {
 // Only a node of the authority that is not A can give the command, and B only in the launch with the RAM.
 func TestWhereACommandIsRefused(t *testing.T) {
 	w := newWorld(t)
-	w.nodes[id(nodeA)] = &node{facts: Facts{By: launch(nodeA, lifeA), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Registry: 1}}
-	w.nodes[id(8)] = &node{facts: Facts{By: launch(8, 38), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Registry: 1}}
+	w.nodes[id(nodeA)] = &node{facts: Facts{By: launch(nodeA, lifeA), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.ReportLast, Registry: 1}}
+	w.nodes[id(8)] = &node{facts: Facts{By: launch(8, 38), Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.ReportLast, Registry: 1}}
 	for _, c := range []struct {
 		self record.Launch
 		want string

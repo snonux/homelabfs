@@ -97,7 +97,7 @@ Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `no
 - **Forwarding** wants the node's own report first. A whole report of another node goes in as kind 17, frame by frame. What is there already is not written again. Another report of the same node for the attempt is refused (`ErrOtherReport`). The answer names the ends of the reporter's journals that no copy here has. A launch syncs what earlier ones left once, and forwards by the look of its own report: its journals take nothing but reports then.
 - **A lost A is not needed** for the reports of B and C. What A issued is then for `S4` to prove ([part 19](19-the-successor.md#without-the-disk-of-a)). For that the launch of B that the authority names says that its RAM is lost only if it accepted a write of A's own. It says that it kept it if it did not, also if it never had a right, and whatever starts B had before.
 
-**Open, before `T11`:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+**Open:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
 
 ### What a report takes
 
@@ -109,16 +109,38 @@ One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
 | **256 MiB of work** in the journals and copies of a node, **with what `S2` brings:** of each journal the longer copy of the two nodes. Each frame counts its bytes and 1 KiB | all of it is in memory at once | the same. The plan knows one node alone; `D1` adds up both |
 | **64 MiB** for one report as it travels, and for all reports and seals of one attempt that a node keeps in memory; so **21 MiB** for one report, as a node has three of them: its own in the journal and as the seal, and the other one. It grows with the starts that wrote times the journals: about 209 starts that wrote. Only the bytes of the reports themselves count, so two that each pass fit at `S2` | memory | the same. The plan counts 2 KiB for each start, and 512 bytes for each journal in each start that wrote |
 | 64 MiB for the names that earlier attempts left | memory. An attempt leaves about 4 MiB at the limit of starts and journals, else some KiB | `report-too-large` at `S1`. No plan counts it: that authority is closed already |
-| 4,096 own journals, 4,096 slots behind a checkpoint | the lists of the format | `REPORT_TOO_LARGE`, `TOO_MANY_SLOTS` |
+| 4,096 own journals | the list of a report | `REPORT_TOO_LARGE` |
+| **1,024 journals with a frame** at one node, copies and those of A too; the plan leaves 24 | the facts for `D1`, and the `NormalRecovery`: 2,062 fit into its 1 MiB, so those of both nodes, whatever they have in common | `REPORT_TOO_LARGE` |
+| 4,096 slots behind a checkpoint, or from slot 1 without one | how it was before the view of a successor [always began at slot 1](19-the-successor.md#the-choice-at-both-nodes). With a checkpoint only the work bounds the slots of that view | `TOO_MANY_SLOTS` |
 
-- **Margin:** the old authority serves up to `C1`. So a report reads 32 MiB more than the plan and `D1` let through, and they leave 512 of the slots. A node that answered a step is stopped for good, and nothing is written behind that: from then on it counts with the full limits, and so does the controller once both nodes answered for its attempt or for the one that it supersedes. So `D5`, and `D1` of the next attempt, take a volume that used the margin. Not if the attempt between them ended with only one node stopped: then more than 256 MiB for both is refused. **Of the starts 64 are left** in the same way (2,881 in the plan and `D1`); a node that starts more often than that behind `C1` can still come above the number, and then stays closed.
+- **Margin:** the old authority serves up to `C1`. So a report reads 32 MiB more than the plan and `D1` let through, and they leave 512 of the slots. A node that answered a step is stopped for good and writes nothing behind that. What A has still comes in as copies until `S2`: the one slot behind the last certificate, as the next one takes a node beside A, and all by which the copies of A's stream are behind ([below](#how-far-the-copies-of-a-can-be-behind)). So from then on a node counts with the full limits less 64 slots and 8 MiB. The controller, which adds up both nodes, leaves the same 8 MiB of the 288 once both answered for its attempt or for the one that it supersedes. So `D5`, and `D1` of the next attempt, take a volume that used the margin. Not if the attempt between them ended with only one node stopped: then more than 256 MiB for both is refused. **Of the starts 64 are left** in the same way (2,881 in the plan and `D1`), and 8 at a stopped node (2,937 at `D5`), as it can be started again before its report. Once a promise of that node closed the authority none are left: to refuse the report then would keep nobody from anything. A node that starts more often than that can still come above the number, and then stays closed.
 - **It fits a node with 2 GiB.** Measured 2026-12-30 with a survey of both nodes at 288 MiB of work: a heap of 0.4 GiB with frames of 270 bytes, 0.9 GiB with real fragments of 3 KB. Without the 1 KiB for each frame the small ones came to 1.6 GiB. A report of 214 MiB, which was allowed before, took 1.5 GiB more. Not measured: a whole daemon at both limits, and FreeBSD.
+- **A choice at the limit fits too,** so no plan counts the slots from slot 1. Measured 2026-12-30 with `TestAChoiceOfManySlots`, on a simulated disk in memory and four shared CPUs, one ask at one node:
+
+  | Volume | Disk read and compared | First ask | Same ask again | Heap in use |
+  | --- | --- | --- | --- | --- |
+  | 15,000 slots of 12 bytes (257 MiB of work) | 73 s | 102 s | 67 s | 0.8 GiB |
+  | 4,096 slots of 11.5 KB (249 MiB) | 18 s | 27 s | 18 s | 0.4 GiB |
+
+  A small write has some 17.5 KiB of work, so about 15,000 slots are the most in 256 MiB, and 17,000 with the margin: below the 32,768 IDs of the ledger. A try of the controller lasts about 3.5 minutes. On a slower disk only the reading has to fit it, as [the rest is kept](19-the-successor.md#the-choice-at-both-nodes). **Open:** a daemon sets Go no memory limit, so its heap can grow to twice what is in use before it is collected. On 2 GiB it needs one (`GOMEMLIMIT`) before a daemon sets `CloseConfig.Survey`.
 - **What that means for a large volume:** each write of the volume is on each node once, as its own or as a copy, and nothing is trimmed beside `all_origin_retirement`. So a volume that took more than about 256 MiB of writes under one authority **cannot be taken over**, with a checkpoint too. The plan says so, and nobody closes it. More needs a survey that does not have every frame in memory. **Open, before `T11` is offered for real volumes.**
+
+#### How far the copies of A can be behind
+
+A gives up claims and memory over the copies on its own disk, and no grant waits for a copy of A's stream at B or C. So nothing bounds how far these are behind (`TestReviewKeptK2ACanBeFarAheadOfTheCopies`: 300 slots while nobody has a frame). At `D5` B and C do not know it either: the slots of their own writes stand in their own journals, those of A's clients only in A's.
+
+*In numbers:* a small write is 5 frames and 11,160 bytes of work in A's stream, so 8 MiB are some 750 of them; of writes with 64 KiB, by calculation, some 110. A delivers at most 256 frames a second of a stream to a node. So a healthy copy is a second behind, 0.5 MiB with small writes; more than 51 small writes a second make it fall back; and to bring 8 MiB of them takes 15 s in which A lives behind `D5`. From an A that is dead nothing comes at all.
+
+**Decided 2026-12-30: the margin stays 8 MiB, and `D5` does not read the lag.**
+
+- *A larger one is no bound either,* and `D5` pays for it: of the 32 MiB it takes away what a volume may have written since `D1`. With 16 MiB that would be 16 and not 24, some 1,500 small writes and not 2,250, for another 15 s of a late copy.
+- *The lag* only A knows, and `D5` runs because nobody can ask A. The RAM of B names a frame of A for each write that it accepted, so a number of frames could be had; but behind `D3` both nodes are stopped, and a refusal at `D5` opens nothing again.
+- **What makes it certain** is at the receiver: a stopped node takes no more frames of A than its report has room for. For the takeover that is the same as a power cut at A a moment earlier. Not built. **Due before the key is set on a volume that can come within 8 MiB of the limit.** Until then such a volume, with an A that lives and copies that are that far behind, can end with `report-too-large` behind `C1`.
 - All reports and seals above their limit are refused before they are written. Of an earlier attempt only the names of the frames are kept, and what they say. A frontier is the word for every frame of a journal up to its end, so `Retained` is empty: with the three frames of each write in it a launch could report no more than 1,365 writes.
 
 ## The messages of S1 and S2
 
-Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
+Two control bodies on the takeover session, also for `S5` to `V1`, **built** 2026-12-30 (T8b, asks 7 to 9 T11, 10 to 13 T12: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
 
 | Ask (kind 54) wants | The node | Answer (kind 55) |
 | --- | --- | --- |
@@ -128,6 +150,13 @@ Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.R
 | 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
 | 5 store these frames | puts them into its copy, up to the reserve of its disk | nothing |
 | 6 the survey of both nodes (`S5`) | keeps what the other one says beside its report and what `S4` proved, and makes the survey from its disk | [one digest](19-the-successor.md#one-digest-at-s5) |
+| 7 its choice (`L1`, `L2`) | reads its disk again and [chooses](19-the-successor.md#the-choice-at-both-nodes); writes nothing | five digests, or why not |
+| 8 its recovery (`M2`, `M3`) | the same, and writes the `NormalRecovery` once | the same, and where it is |
+| 9 its view (`M4`, `I4`) | the same, and looks for that recovery | the same as 8 |
+| 10 this manifest (`I2`) | holds it against its own recovery, promise and reports, and [writes it once](19-the-successor.md#the-authority-its-manifest-and-the-activation) | where it is, or why not |
+| 11 store the authority (`I3`, `I4`) | the same, and stores that of its own recovery beside the old one; at `I4` it only looks | the same, and the hash of the authority |
+| 12 keep this activation (`I5`) | the same look, and [keeps it](19-the-successor.md#the-kept-activation) | the digest of what it keeps, or why not |
+| 13 serve (`V1`) | the same as 12, and then [its server](19-the-successor.md#i5-and-v1) serves the successor | the same, and what it serves |
 
 - **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
@@ -152,5 +181,5 @@ Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.R
 - **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
 - **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
 - **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
-- `I3` on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
+- An install into a node that runs, on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

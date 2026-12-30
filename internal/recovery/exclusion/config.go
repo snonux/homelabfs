@@ -120,6 +120,7 @@ const (
 type of struct {
 	attempt record.UUID
 	target  codec.Target
+	again   bool // at I5
 }
 
 // Excluder is C3 for the controller of one node.

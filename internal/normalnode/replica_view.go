@@ -225,6 +225,9 @@ func (r *viewRun) rebuild(ctx context.Context, slot uint64) (*logicalview.Store,
 // baseline is the empty volume that A's view of this authority began from, and
 // the hash by which its grants name it.
 func (r *viewRun) baseline(ctx context.Context) (storage.Snapshot, record.Hash, error) {
+	if r.c.repl.roles.succeeds(r.hash) != nil {
+		return storage.Snapshot{}, record.Hash{}, fmt.Errorf("%w: this authority came of a takeover, and began with the files of the one before", errViewStart)
+	}
 	empty, ok := r.cfg.Committed.(EmptyBaseline)
 	if !ok || !empty.Shared {
 		return storage.Snapshot{}, record.Hash{}, fmt.Errorf("%w: only A knows the baseline", errViewStart)

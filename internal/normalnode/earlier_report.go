@@ -102,6 +102,7 @@ func (r *Replication) unconfirmed() (absent, silent []fsapi.UUID) {
 	}
 	for _, node := range r.authority.Admitted {
 		switch {
+		case r.roles.succeeds(r.hash).without(node): // S4 proved what its disk could have said, and it may never come back
 		case r.confirmed[node] || node == r.local.Node && r.checked == r.hash:
 		case slices.Contains(ready, node):
 			silent = append(silent, node)

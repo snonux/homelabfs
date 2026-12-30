@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -260,7 +261,7 @@ func TestTheDaemonBesideAnInstalledCheckpoint(t *testing.T) {
 	if _, err := b.CopyExtent(ctx, w.own(roleA).Stream()); err != nil {
 		t.Errorf("the extent of A's copy: %v", err)
 	}
-	streams, err := b.planStreams(ctx, a)
+	streams, err := b.planStreams(ctx, a, closurestore.CheckCurrent)
 	if err != nil {
 		t.Error(err)
 	}
@@ -273,7 +274,7 @@ func TestTheDaemonBesideAnInstalledCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&Node{journal: w.disks[roleB]}).planCheckpoint(ctx, a, hash); err == nil {
+	if _, err := (&Node{journal: w.disks[roleB]}).planCheckpoint(ctx, a, hash, closurestore.CheckCurrent); err == nil {
 		t.Error("takeover-plan judges the checkpoint")
 	}
 	if p := b.repl.PartnerPin(); p != nil || b.repl.pinFull(stream, nil, 1) {

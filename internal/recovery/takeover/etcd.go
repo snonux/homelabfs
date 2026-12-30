@@ -106,6 +106,9 @@ const (
 // revision. An attempt that has the volume is not among it: see Live.
 func (e Etcd) Blocks(a record.NormalAuthority, hash record.Hash, registry uint64) []Line {
 	var l lines
+	if !first(a) {
+		l.add(BlockSecond, "none yet: a copy into a new volume keeps the files", "manifest version %d and epoch %d say that something came before this authority. Its first slot stands on the files of the one before, and a takeover can build a view from an empty volume only", a.ManifestVersion, a.Volumes[0].Epoch)
+	}
 	if e.Err != nil {
 		l.unread(e.Err)
 		return l
@@ -189,8 +192,24 @@ func first(a record.NormalAuthority) bool {
 	return a.ManifestVersion == 1 && !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Epoch != 1 })
 }
 
+// succeeded: etcd has an authority activated that a takeover made of the one of this hash. No later attempt can end that again.
+func (l *lines) succeeded(e Etcd, hash record.Hash) bool {
+	if e.Activation == nil {
+		return false
+	}
+	x, old := e.Activation.Activation, hex.EncodeToString(hash[:])
+	if x.Authority == old || !slices.Contains(x.Lineage, old) {
+		return false
+	}
+	l.add(BlockSucceeded, "go on with that one: no takeover of the old authority can be made any more. "+RestartCost, "attempt %s activated authority %s in place of this one", x.Attempt, x.Authority)
+	return true
+}
+
 // records compares grant and activation with the authority. Both come from one write.
 func (l *lines) records(e Etcd, o record.NormalAuthority, hash record.Hash) {
+	if l.succeeded(e, hash) {
+		return
+	}
 	g, a, v := e.Grant, e.Activation, o.Volumes[0]
 	needs := needsRegister
 	if !first(o) {

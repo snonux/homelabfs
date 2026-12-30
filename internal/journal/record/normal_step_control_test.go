@@ -191,6 +191,9 @@ func plain(b []byte, v reflect.Value) []byte {
 		return plain(append(b, 1), v.Elem())
 	case reflect.Struct:
 		for i := range v.NumField() {
+			if v.Type().Field(i).Tag.Get("wire") == "tail" && v.Field(i).IsZero() {
+				continue
+			}
 			b = plain(b, v.Field(i))
 		}
 	case reflect.Array, reflect.Slice, reflect.String:

@@ -38,7 +38,7 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 // newestMinor is the version 1.x that this build reads of a kind of record.
 func newestMinor(magic string) uint16 {
 	if magic == askMagic {
-		return askMinorTold
+		return askMinorAgain
 	}
 	return 0
 }
