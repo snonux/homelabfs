@@ -23,7 +23,10 @@ one client address, a node that ran before does not start again. The log says
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none
 ```
 
-`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabMountGoesOnThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`,
+A client can also take [the profile of a guest](../NFS6-result.md#2-chosen-profile), `actimeo=1,lookupcache=positive`:
+faster, and [up to about a second old](#with-an-attribute-cache).
+
+`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabMountGoesOnThreeVMs`, `TestLabMountCachedThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`,
 `TestLabRestartGoesOnThreeVMs`, and
 `TestSnapshotThreeVMs` with snapshots).
 
@@ -246,7 +249,7 @@ is as before.
 ## What a client sees of the other one
 
 - After an answer, a new open at the other mount finds the change (close-to-open). This
-  needs `noac` and `lookupcache=none`; without them an old answer can last some seconds.
+  needs `noac` and `lookupcache=none` for every look; [the profile of a guest](#with-an-attribute-cache) keeps it for an open.
 - **A client that keeps a file open for writing can go on reading its old pages**, also
   with `noac`: measured on Rocky 5.14.0-741. NFS promises no more. The page cache of a
   guest is outside the guarantee
@@ -259,6 +262,23 @@ is as before.
   it does not prove the need for it.
 
 This is no proof of G-08. FUSE mounts of a shared volume stay refused.
+
+### With an attribute cache
+
+Measured 2026-12-30 by `TestLabMountCachedThreeVMs` with the profile of a guest: one mount at A changes
+something while the other, at C, looks at it all the time, then the other way round, also after B has
+stopped. The daemon does nothing for this; it is the rule of the Linux client.
+
+| What the other client does | Oldest answer, in s after the change returned | It may rely on |
+| --- | --- | --- |
+| Opens the file and reads it, asks for a name that did not exist | 0 | the change is there |
+| Opens a name that another file was moved to, lists the folder | 0, with the control too | no more than a second |
+| `stat`, reads a file that it had open, looks at a name that was removed | 0.08 | no more than a second |
+
+- On these emulated machines a change takes about a second, and most cached answers have run out when it
+  returns. So 0.08 s is not the worst case; that is the second of `actimeo=1`. The control shows that the test sees old answers: with `actimeo=4` they were up to 3.06 s old.
+- Rename, removal and `stat` are thus no signal between two clients within that second. Use a new open.
+- Both mounts are on one guest, each with its own cache, since the export admits one address.
 
 ## Limits
 
