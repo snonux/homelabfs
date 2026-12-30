@@ -43,6 +43,8 @@ type Config struct {
 	Clock  fencebroker.Clock // nil is the clock of this machine
 	Call   time.Duration     // for one call to QEMU, zero is the broker's own limit
 	Say    func(format string, args ...any)
+	// Open opens the store of the broker. This package names no way that skips the checks of a real broker's store: a test hands it in.
+	Open func(dir, copyDir string) (*filestore.Copied, error)
 }
 
 // Host runs the broker and supervises the VMs.
@@ -78,6 +80,9 @@ func New(cfg Config) (*Host, error) {
 	}
 	if h.cfg.Say == nil {
 		h.cfg.Say = func(string, ...any) {}
+	}
+	if cfg.Open == nil {
+		return nil, errors.New("fencehost: nothing opens the store")
 	}
 	if len(cfg.Names) == 0 || len(cfg.Names) > len(codec.EnrolledNames) {
 		return nil, fmt.Errorf("fencehost: %d VMs", len(cfg.Names))
@@ -172,7 +177,7 @@ func (h *Host) restart() error {
 		h.store, h.broker = nil, nil
 	}
 	open := func() (*filestore.Copied, error) {
-		return filestore.OpenCopiedUnprivileged(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
+		return h.cfg.Open(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
 	}
 	s, err := open()
 	// A program that this process starts at the same moment has a copy of the lock's file until its exec.

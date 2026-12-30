@@ -24,6 +24,7 @@ import (
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
@@ -177,7 +178,7 @@ func (x *takeoverVMs) starts3() {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
 	var err error
-	if x.fences, err = fencehost.New(fencehost.Config{Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: x.t.Logf}); err != nil {
+	if x.fences, err = fencehost.New(fencehost.Config{Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: x.t.Logf, Open: filestore.OpenCopiedUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
 	x.t.Cleanup(func() { // off, for the next run needs them so; what is on their disks stays
