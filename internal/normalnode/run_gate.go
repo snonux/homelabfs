@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -65,6 +66,8 @@ type RunGateConfig struct {
 	// CleanLimit is how long a transaction waits for the word of one cache domain. Zero is
 	// cleanLimit.
 	CleanLimit time.Duration
+	// Later says whether a full view will soon have room (publishingView). Nil: it will not.
+	Later func() bool
 }
 
 // RunDomain is one cache domain's word before a transaction: Clean is nil only if the
@@ -140,7 +143,9 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		return fmt.Errorf("node B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, fsapi.NoSpace)
 	}
 	if r.Transaction {
-		if err := g.c.View.RoomForTransaction(); err != nil {
+		if err := g.c.View.RoomForTransaction(); errors.Is(err, logicalview.ErrFull) && g.c.Later != nil && g.c.Later() {
+			return fmt.Errorf("the view has no room yet: %w", fsapi.Unavailable)
+		} else if err != nil {
 			return fmt.Errorf("the view: %w", err)
 		}
 		for i := range g.c.Domains {

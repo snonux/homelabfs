@@ -7,7 +7,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -120,13 +119,16 @@ func TestReviewSocketsAStrangeLockFile(t *testing.T) {
 }
 
 // Finding 1. Listen binds first and sets the mode after it, and between the two the socket has the mode that the umask leaves. A daemon that dies there, or whose
-// chmod the power cut took away, leaves a dead socket that no start removes.
-func TestReviewSocketsShowsADeathBeforeTheMode(t *testing.T) {
+// chmod the power cut took away, leaves a dead socket, which goes as well (cured).
+func TestReviewSocketsADeathBeforeTheMode(t *testing.T) {
 	for _, mode := range []os.FileMode{0o755, 0o700} { // umask 022 and 077
 		c := testConfig(t)
 		deadSocket(t, c.SocketPath, mode)
-		if err := RemoveStaleSocket(c.SocketPath); err == nil || !strings.Contains(err.Error(), "with mode 0600") {
-			t.Fatalf("finding 1 is cured, turn this round: %v", err)
+		if err := RemoveStaleSocket(c.SocketPath); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(c.SocketPath); !os.IsNotExist(err) {
+			t.Fatal("it stays:", err)
 		}
 	}
 }

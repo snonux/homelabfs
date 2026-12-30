@@ -76,7 +76,7 @@ func (h *history) follows(look coord.GateLook) string {
 		back = back || keys[i] < h.keys[i]
 	}
 	if back {
-		h.back = fmt.Sprintf("etcd went back from revision %d to %d: it was restored from an old copy, and what it forgot is not known; a person has to look (etcd-accept)", h.revision, look.Revision)
+		h.back = fmt.Sprintf("etcd went back from revision %d to %d (grant, activation, reservation, withdrawal: from %v to %v): it was restored from an old copy, and what it forgot is not known; a person has to look (etcd-accept)", h.revision, look.Revision, h.keys, keys)
 		return h.back
 	}
 	h.store, h.revision, h.keys = look.Store, look.Revision, keys

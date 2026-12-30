@@ -75,8 +75,9 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 		return nil, fsapi.Busy
 	case s.ledger.state(claim) != 0:
 		return nil, fsapi.Stale
-	case s.fullForTransaction():
-		return nil, fsapi.NoSpace
+	}
+	if err := s.fullForTransaction(); err != nil {
+		return nil, err
 	}
 	if err := s.verify(ctx, ReadObservation, Stage{}, Evidence{}); err != nil {
 		return nil, err
@@ -85,9 +86,15 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	return s.transaction, nil
 }
 
-func (s *Store) fullForTransaction() bool {
+func (s *Store) fullForTransaction() error {
 	l := s.config.Limits
-	return len(s.versions) >= l.Versions || len(s.ledger.ids) >= l.ledger() || l.Ledger > 0 && s.ledger.full(l.Ledger)
+	switch {
+	case len(s.ledger.ids) >= l.ledger() || l.Ledger > 0 && s.ledger.full(l.Ledger):
+		return fsapi.NoSpace
+	case len(s.versions) >= l.Versions:
+		return ErrFull
+	}
+	return nil
 }
 
 // RoomForTransaction says by name why ReserveTransaction would refuse for want of room,
@@ -99,10 +106,10 @@ func (s *Store) RoomForTransaction() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.transaction == nil && s.fullForTransaction() {
-		return fsapi.NoSpace
+	if s.transaction != nil {
+		return nil
 	}
-	return nil
+	return s.fullForTransaction()
 }
 
 // Images returns owned copies of the visible images the transaction plans

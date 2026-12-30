@@ -25,7 +25,7 @@ daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-
 
 The first slot of a successor follows the last one of the authority before. So the next takeover needs that view, and a report has the journals of one epoch only.
 
-- **B and C have it in memory** since `V1`, as long as they run, and as a file beside the authority, synced before they install it (`saveBase`). A node that cannot write it does not serve, and `V1` waits; nothing looks for that room before `I4` (*open*). A base of an earlier successor stays and is never read again. *Why:* no journal of the new epoch says what it began with, so with both nodes down it would be gone.
+- **B and C have it as a file** beside the authority since `I3`, synced ([before the commit](#before-the-commit), `saveBase`), and in memory since `V1`, as long as they run. A node that cannot write it answers no `I3`, so without the room nothing is committed. `V1` finds the same bytes there and only syncs them. A base of an earlier successor stays and is never read again. *Why:* no journal of the new epoch says what it began with, so with both nodes down it would be gone.
 - **The node that came back gets it as a file,** `<authority file>.base-<hash of the successor>`: copied from B or C (`takeover-base` writes it there again and names it). It has the files, the ledger, the last slot, each earlier answer and the name of the history before. Both write the same bytes. *Instead of:* the journals of the epoch before, from which it would have to make the view. Its own ones can have frames that the survey of the first takeover did not know, and it was at no survey.
 - **It is held against itself and then against the other node.** The reader makes the digest of the view again and compares it with the one in the file. A base of another history has another digest behind `L1` than that of the other node, and the grants of the epoch name the files (`BaselineHash`). The answers alone are guarded only by the sum of the file.
 - **From there all is as in the first takeover:** the survey, the choice, the manifest and the activation. The kept activation has the whole lineage, and the controller compares what etcd has of it, the nearest one.
@@ -62,6 +62,21 @@ T15, 2026-12-30 (`takeover/cold.go`). All three nodes were down and start again.
 10. **A write that the power cut** leaves the beginning of a frame at the end of an own journal of B or C. It is taken for a frame that was never written, if no word on either disk says otherwise ([part 13](13-building-the-messages.md#an-end-that-was-never-written)); then the start is as any other. A frame that B has a copy of and C's disk has only the beginning of is `QUARANTINED`. Other damage waits with `discovery` for a person. **Do not run `journal-repair-tail`:** the end that it sets aside is a mark that nothing clears. A cut end in a *copy* is set aside at the start by itself, unless this node confirmed that frame.
 11. **A cold start may follow a cold start** that did not finish (`--supersede`). The guests that went down meanwhile need their proofs too.
 
+### Before the commit
+
+From `I4` on the volume has only the successor. If a node of the pair ends before the first write of C, a moment behind `V1`, the next takeover reads its disk. Without what follows that disk looks like one that lost what it had, and nobody passes over that. Until 2026-12-30 the volume was then closed for good.
+
+- **At `I3` each node of the pair writes, in this order:** the authority, the join record of its launch under it, [the base](#the-base), and the first frame of its journal in the new epoch (`OriginOpen`), each synced. Only then it answers. An `I3` that only looks, and so `I4`, wants to find all of them (`no-successor`).
+- **None of it is a right.** etcd does not name the authority yet, the node answers as the stopped one that it is, and the epoch was reserved for this attempt alone. If the attempt ends before `I4`, nobody reads them again. They stay, one authority and one base for each such attempt, up to the 16 files; nothing deletes them (*open*).
+- **Without room at `I3`** nothing is committed, but the volume is closed since `C1`, and it waits until a person makes room. The first look counts the files only, and asks for no free space (*open*).
+- **A build that does not prepare** is refused before anything is stopped (`OLDER_BUILD`, `AsksLast`).
+- **So no rule is weaker for a lost journal.** A node of the pair whose own journal has no frame under the successor is refused as before (without any journal `ErrNoOwnJournal`, else by the plan). A journal without a whole frame is of a launch that ended, or had no room, before its first one: it is passed over beside one that has a frame. *Instead of:* a proof that no launch ever joined, which is a proof that something is absent.
+- **A copy of the other node's journal may lack** at a node of the pair, as no session opened. It is no doubt if the launch that the authority names for this node has a frame here, and the node's own journals are there from frame 1 and have only frames that no write needs: `OriginOpen`, `NormalFrontier`, recovery (`passesAbsent`). *Why:* a node that was told of a write, or told a client of one, has a frame of it in its own journal, before it says so. A copy that is there and damaged is a doubt as ever.
+- **No slot was selected under it,** and the promise has to name a frame. It names the first one of an own journal (`openedUnder`). Only under an authority that came of a takeover: a first authority without a slot is a volume that was never written, `no-selected-slot`.
+- **A's node is needed, as for each takeover of a successor.** It was away in the usual case. So bring it back first with `takeover-base` ([above](#the-return)), then give the command about the new authority, with `--cold` if nobody serves. The command says so before it begins.
+
+**Shown by** `TestAColdStartBehindTheCommit` (`I4`, `I5`, `V1`; both down, or C alone), `TestOneEndsAroundTheFirstWrite` (B's node or C's, at once and 30 ms later), `TestTwoColdStartsBehindACommit`, `TestReviewT15DownBehindEachStep`; the parts: `TestAMissingCopyAtANodeThatNeverServed`, `TestIdleKinds`, `TestTheFirstFrameUnderASuccessor`. **Not shown:** a real broker or guest, and a disk without room.
+
 ### The cold start of a successor
 
 Nodes go down behind a takeover, and start again. B's node was the sequencer there, so it is the lost one, and C's node and A's are the pair. If C runs on in the launch that the successor names, it is the takeover as ever; else `--cold` says so.
@@ -76,8 +91,6 @@ Nodes go down behind a takeover, and start again. B's node was the sequencer the
 **Shown by** `TestAColdStartOfASuccessor` (all three down, C alone, B alone, B and C; led by C or by A), `TestAColdStartWithAnAThatWasAway`, `TestATakeoverBehindAColdStart`: real daemons and a real etcd, every acknowledged write, and new ones.
 
 **Not covered:**
-
-- **An end between the commit and the first write of a successor.** From `I4` until C has made its first write, a moment behind `V1`, the end of **one** of the two closes the volume for good; up to `I4` the next cold start takes over. The base lies on their disks only since `V1`, and no journal has a frame of the new epoch, which looks like a disk that lost them. The warning of the command says it. *What a cure needs:* the base before the commit (`I3`), and a proof that no launch named by the authority ever joined under it.
 
 - **An A that never comes back.** The next pair of a successor is C's node and A's. Without A it would need the former sequencer as B', which [RC16](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b) excludes. So bring A's node back as soon as it can.
 

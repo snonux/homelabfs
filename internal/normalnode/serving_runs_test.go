@@ -598,6 +598,7 @@ func TestWhoRunsTheService(t *testing.T) {
 			"serving_runs.go closureRuns.watchRights: service.Recheck",
 		},
 		"ends it, or tells": {
+			"run_retire.go CatchUp.takeBelow: service.Before", // reads its memory
 			"run_roles.go closureRuns.Frame: r.service",
 			"run_roles.go closureRuns.Frame: service.Frames",
 			"run_roles.go closureRuns.ResultAcceptance: r.service",
@@ -637,6 +638,7 @@ func TestWhoRunsTheService(t *testing.T) {
 		"The manifest of a takeover names the partner's launch, and an ask of I2 or I3 says whether to write; both open no service": {
 			"takeover_install.go nodeReport.against: m.Partner",
 			"takeover_install.go nodeReport.installed: q.Writes",
+			"successor_prepare.go nodeReport.prepares: q.Writes",
 		},
 		"B's roles, which the End steps under PartnerMemory": {
 			"run_partners.go KeptPartners.For: p.Partner",

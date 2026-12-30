@@ -20,12 +20,14 @@ import (
 type coldAgain struct {
 	*coldLab
 	second record.Hash
+	from   int      // the node of its sequencer, which is the next one to be lost
+	to     int      // and of its partner
 	names  []string // each file that a client was told of
 }
 
 func newColdAgain(t *testing.T) *coldAgain {
 	t.Helper()
-	l := &coldAgain{coldLab: newColdLab(t)}
+	l := &coldAgain{from: 1, to: 2, coldLab: newColdLab(t)}
 	second, copied := l.comesBack()
 	for _, name := range copied {
 		l.brings(name)
@@ -52,7 +54,7 @@ func (l *coldAgain) copied() {
 }
 
 func (l *coldAgain) named2() []string {
-	return []string{"--volume", l.configs[0].VolumeID, "--lost-node", l.configs[1].NodeID, "--authority", hexHash(l.second)}
+	return []string{"--volume", l.configs[0].VolumeID, "--lost-node", l.configs[l.from].NodeID, "--authority", hexHash(l.second)}
 }
 
 // ends stops the daemon of node m, and the broker records the stop of its guest under the successor.
@@ -68,7 +70,7 @@ func (l *coldAgain) endsHere(m int) {
 	slices.SortFunc(members, func(a, b record.UUID) int { return slices.Compare(a[:], b[:]) })
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.rig.Fence(l.node(m), record.Authority{Volume: uuidN(7), Generation: h.Generation, Configuration: h.Configuration, Epoch: h.Epoch, Owner: l.node(1), Partner: l.node(2),
+	l.rig.Fence(l.node(m), record.Authority{Volume: uuidN(7), Generation: h.Generation, Configuration: h.Configuration, Epoch: h.Epoch, Owner: l.node(l.from), Partner: l.node(l.to),
 		Members: members, CoordinatorTerm: h.CoordinatorTerm, OwnerIncarnation: uuidN(91), PartnerIncarnation: uuidN(92)})
 }
 
@@ -164,7 +166,7 @@ func TestAColdStartOfASuccessor(t *testing.T) {
 // A was away since the first takeover, and B and C go down. C has the base on its disk, and gives it to the A that comes back now. No copy of
 // any journal of this epoch is at A, and none of A's is at C.
 func TestAColdStartWithAnAThatWasAway(t *testing.T) {
-	l := &coldAgain{coldLab: newColdLab(t), names: []string{"of1", "of2", "of the second authority"}}
+	l := &coldAgain{from: 1, to: 2, coldLab: newColdLab(t), names: []string{"of1", "of2", "of the second authority"}}
 	l.second, _ = l.comesBack()
 	l.lost = l.node(1)
 	l.endsHere(1)
@@ -188,7 +190,7 @@ func TestAColdStartWithAnAThatWasAway(t *testing.T) {
 // A comes back behind a cold start like any lost A, and then B is lost. The next takeover ends, though C was started twice before it got
 // this authority: of the first of the two launches only the authority before knows the end.
 func TestATakeoverBehindAColdStart(t *testing.T) {
-	l := &coldAgain{coldLab: newColdLab(t), names: []string{"of1", "of2"}}
+	l := &coldAgain{from: 1, to: 2, coldLab: newColdLab(t), names: []string{"of1", "of2"}}
 	for m := range 3 {
 		l.goesDown(m)
 	}
