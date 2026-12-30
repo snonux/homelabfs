@@ -93,7 +93,8 @@ needs.
 
 - **Get started:** [motivation](docs/Motivation-and-goals.md),
   [direction](docs/Direction.md), [progress report](docs/Progress-report.md).
-- **Use:** [NFS guest path](docs/NFS-guest-path.md),
+- **Use:** [before use on real machines](docs/Deployment-readiness.md#before-use-on-the-real-machines),
+  [NFS guest path](docs/NFS-guest-path.md),
   [Kubernetes canaries](docs/Kubernetes-and-migration.md),
   [filesystem semantics](docs/Filesystem-semantics.md).
 - **Understand:** [architecture](docs/Architecture.md),
