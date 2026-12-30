@@ -400,9 +400,10 @@ The rest is a plan.
       (`ErrNoPlace`), nor where a frame is not there; it goes back slot by slot then. An A that is
       further behind makes several in a row. If one of several volumes has no slot among the first 400
       of an authority, that authority never gets a start.
-    - *A frame that is missing* at A. `make` says so beside the start or beside `ErrNoPlace`. For the slot that
-      A is in that is as it should be. A frame that is gone for good stops every start behind it, and
-      whoever calls `make` has to see that the same slot is short again and again.
+    - *A frame that is missing* at A. `make` names the lowest slot that is short of one, beside the start or
+      beside `ErrNoPlace`. For the slot that A is in that is as it should be. A frame that is gone for
+      good stops every start behind it, and whoever calls `make` has to see that the same slot is
+      named again and again. Each such call reads all slots down to it again.
     - *What A has to say* is the authority, K, the start that it began from, and its digest
       (`madeStart`). No way to another node is built.
     - *The others' part* (`prove`). A node makes the start at K from its own evidence. If it finds the

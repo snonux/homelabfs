@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	mixed "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/startproof"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -54,9 +55,10 @@ type startProver struct {
 // make is A's part: it makes and keeps the next start of a, the authority that runs, at the newest slot
 // that gives one, and at most maxStartSlots behind the last start. startproof.ErrNoPlace: there is none.
 //
-// short says that a slot above the start, or above the last one if err is ErrNoPlace, is not whole on
-// this disk (fsapi.Unavailable). At a slot that A is still in that is as it should be. If it stays while
-// the slots go on, a frame is missing here for good, and no start behind it will ever be made.
+// short names the lowest slot above the start, or above the last one if err is ErrNoPlace, that is not
+// whole on this disk (fsapi.Unavailable). At a slot that A is still in that is as it should be. If it
+// stays the same while the slots go on, a frame is missing here for good, and no start behind it will
+// ever be made.
 func (p *startProver) make(ctx context.Context, a record.NormalAuthority) (out madeStart, short, err error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -95,11 +97,11 @@ func (p *startProver) make(ctx context.Context, a record.NormalAuthority) (out m
 			return out, short, nil
 		case ctx.Err() != nil:
 			return out, short, ctx.Err()
+		case errors.Is(err, mixed.ErrNoCut):
+			return out, short, err // a volume has no slot up to here, so it has none at a lower one
 		case errors.Is(err, startproof.ErrNoPlace):
 		case errors.Is(err, fsapi.Unavailable):
-			if short == nil {
-				short = err
-			}
+			short = fmt.Errorf("slot %d: %w", k, err)
 			err = fmt.Errorf("%w: %w", startproof.ErrNoPlace, err)
 		default:
 			return out, short, err

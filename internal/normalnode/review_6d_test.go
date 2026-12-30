@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/startproof"
@@ -147,7 +148,7 @@ func TestReview6dMakeSaysThatAFrameIsMissing(t *testing.T) {
 		}
 		return own, err
 	}
-	if m, short, err := p.make(t.Context(), w.authority); gone != 1 || !errors.Is(short, fsapi.Unavailable) {
+	if m, short, err := p.make(t.Context(), w.authority); gone != 1 || !errors.Is(short, fsapi.Unavailable) || !strings.Contains(short.Error(), fmt.Sprintf("slot %d:", first.Serial+2)) {
 		t.Errorf("%d frames are gone, the next start is at slot %d: %v, %v", gone, m.Serial, short, err)
 	}
 }
