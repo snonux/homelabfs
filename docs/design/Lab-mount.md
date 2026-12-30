@@ -23,7 +23,7 @@ one client address, a node that ran before does not start again. The log says
 vers=3,proto=tcp,port=PORT,mountport=PORT,mountproto=tcp,nolock,hard,timeo=600,retrans=2,noac,lookupcache=none
 ```
 
-`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
+`tools/cloud/three-nodes.sh` runs it (`TestLabMountThreeVMs`, `TestLabMountGoesOnThreeVMs`, `TestLabRestartThreeVMs`, `TestLabRestartUnderLoadThreeVMs`, and
 `TestSnapshotThreeVMs` with snapshots).
 
 ## How a call travels

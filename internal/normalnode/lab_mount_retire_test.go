@@ -30,7 +30,7 @@ func newRetireMount(t *testing.T, seed, every uint64) *retireMount {
 	copies := copiesFor(c)
 	copies.asInventory()
 	w := &retireMount{&labMountWorld{clientWorld: c}, &retireWorld{claimWorld: &claimWorld{clientWorld: c, disk: newStoreDisk(t, vfs.Config{Seed: seed, DataLoss: vfs.Random, NamespaceLoss: vfs.Random})}, copies: copies, every: every}}
-	w.p = w.producerAt(roleA, w.retireWorld.disk, every)
+	w.p = w.producerAt(roleA, w.disk, every)
 	t.Cleanup(func() { stopProducer(t, w.p) })
 	w.opensB()
 	var err, rootErr error
@@ -87,7 +87,7 @@ func TestLabMountBeyondItsView(t *testing.T) {
 	w := newRetireMount(t, 90301, 16)
 	files, want := []fsapi.ObjectID{}, map[fsapi.ObjectID]string{}
 	for i := range 5 {
-		files = append(files, w.labMountWorld.file(fmt.Sprint("file ", i)))
+		files = append(files, w.file(fmt.Sprint("file ", i)))
 	}
 	var kept, frames, claims int
 	for n := range 294 {
@@ -123,7 +123,7 @@ func TestLabMountBeyondItsView(t *testing.T) {
 // sync, and not on the word of another node.
 func TestSyncStaysUntilACopies(t *testing.T) {
 	w := newRetireMount(t, 90302, 1)
-	f := w.labMountWorld.file("file")
+	f := w.file("file")
 	w.writesSynced(f, "one")
 	w.net.settle()
 	cl := w.closureOfA()
@@ -159,7 +159,7 @@ func TestSyncStaysUntilACopies(t *testing.T) {
 // first, so no sync that a mount sends is ever refused, which would end the run.
 func TestLabMountFullViewComesBeforeTheSyncs(t *testing.T) {
 	w := newRetireMount(t, 90303, 1000) // no checkpoint gets due
-	f := w.labMountWorld.file("file")
+	f := w.file("file")
 	n := 0
 	for ; ; n++ {
 		r := w.do(fsapi.Command{Operation: fsapi.Write, Object: f, Data: []byte{byte(n)}})
@@ -176,7 +176,7 @@ func TestLabMountFullViewComesBeforeTheSyncs(t *testing.T) {
 	if n < 55 || w.mount.Failed() {
 		t.Fatalf("full after %d changes, failed %t", n, w.mount.Failed())
 	}
-	w.p = func() *checkpointer { stopProducer(t, w.p); return w.producerAt(roleA, w.retireWorld.disk, 1) }()
+	w.p = func() *checkpointer { stopProducer(t, w.p); return w.producerAt(roleA, w.disk, 1) }()
 	if err := w.round(); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestLabMountFullViewComesBeforeTheSyncs(t *testing.T) {
 // A change that comes to a full view waits for the pass that is due, and has one effect.
 func TestLabMountWaitsForRoom(t *testing.T) {
 	w := newRetireMount(t, 90304, 16)
-	f := w.labMountWorld.file("file")
+	f := w.file("file")
 	for n := w.published(); n < 63; n++ {
 		w.writesSynced(f, fmt.Sprint(n))
 	}

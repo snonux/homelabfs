@@ -165,7 +165,7 @@ func checkFirstConfig(c, first Config, prior []Config, dst string) error {
 
 func checkFirstKeys(c Config) error {
 	if !c.AllOriginClientIO || c.AllOriginPort == 0 || c.AllOriginCluster == "" ||
-		c.AllOriginReadiness || c.AllOriginCheckpoints && !(c.AllOriginNFSLabMount && c.AllOriginRetirement) || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+		c.AllOriginReadiness || c.AllOriginCheckpoints && (!c.AllOriginNFSLabMount || !c.AllOriginRetirement) || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
 		return errors.New("authority-first needs all_origin_client_io with a static cluster and port, without readiness, emergency, accept-loss or trim, and with checkpoints only beside all_origin_nfs_lab_mount and all_origin_retirement")
 	}
 	return nil

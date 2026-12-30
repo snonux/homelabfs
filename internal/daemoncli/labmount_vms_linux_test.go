@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 )
@@ -67,29 +68,83 @@ rmdir "$e"
 echo "ROUND $3 OK"
 `
 
+// mountBoth forms the volume and mounts it on the client VM at A and at C.
+func (v *labVMs) mountBoth() (a, c string, umount func()) {
+	v.t.Helper()
+	v.form()
+	v.logged(0, labReady)
+	v.logged(2, labReady)
+	v.logged(1, labIsB)
+	a, c = v.dir+"/a", v.dir+"/c"
+	v.on(3, nil, "umask 022; mkdir "+a+" "+c+
+		" && mount -t nfs -o "+labMountOptions+" "+v.addresses[0]+":/ "+a+
+		" && mount -t nfs -o "+labMountOptions+" "+v.addresses[2]+":/ "+c)
+	mounted := true
+	v.t.Cleanup(func() {
+		if mounted { // the test failed: free the VM for the next run
+			_ = v.vm(context.Background(), "ssh", v.names[3], "umount -f -l "+a+" "+c).Run()
+		}
+	})
+	return a, c, func() {
+		mounted = false
+		v.on(3, nil, "umount "+a+" && umount "+c)
+	}
+}
+
+// labSaves saves a file by rename, as an editor does, and adds a line to a log, each with an
+// fsync, now through one mount and now through the other, and reads both through the other.
+// Arguments: the two mounts, the first and the last turn.
+const labSaves = `import os, sys, time
+mounts, first, last = sys.argv[1:3], int(sys.argv[3]), int(sys.argv[4])
+def put(path, flags, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | flags, 0o644)
+    assert os.write(fd, data) == len(data)
+    os.fsync(fd)
+    os.close(fd)
+slowest = 0
+for n in range(first, last):
+    here, there = mounts[n % 2], mounts[1 - n % 2]
+    data, start = (b"turn %d " % n) * 400, time.time()
+    put(here + "/new", os.O_EXCL, data)
+    os.rename(here + "/new", here + "/saved")
+    put(here + "/log", os.O_APPEND, b"%d\n" % n)
+    slowest = max(slowest, time.time() - start)
+    assert open(there + "/saved", "rb").read() == data, n
+    assert open(there + "/log").read() == "".join("%d\n" % i for i in range(n + 1)), n
+    assert sorted(os.listdir(there)) == ["log", "saved"], n
+print("SAVES %d to %d OK, slowest turn %.1f s" % (first, last, slowest))
+`
+
+// A volume with retirement takes more changes than A's view has room for (63), from a stock
+// Linux kernel, through both mounts and also after B has stopped. The authority comes from the
+// commands that an operator uses.
+func TestLabMountGoesOnThreeVMs(t *testing.T) {
+	v := startLabVMs(t, func(c *Config, listen string) { withLabMount(c, listen); withLabRetirement(c) })
+	a, c, umount := v.mountBoth()
+	saves := func(first, last int) {
+		t.Helper()
+		out := v.on(3, strings.NewReader(labSaves), "python3 - "+a+" "+c+" "+itoa(first)+" "+itoa(last))
+		if !bytes.Contains(out, []byte("SAVES "+itoa(first)+" to "+itoa(last)+" OK")) {
+			t.Fatalf("%s", out)
+		}
+		t.Logf("%s", out)
+	}
+	saves(0, 60) // each turn is four changes or more
+	v.term(1)
+	saves(60, 100)
+	umount()
+	v.notOver(0)
+	v.notOver(2)
+	v.term(2)
+	v.term(0)
+}
+
 // The shared volume on a stock Linux kernel: a Rocky VM mounts it at A and at C,
 // on two FreeBSD VMs, and ordinary programs change it at one and read it at the
 // other, both ways round, also after B has stopped.
 func TestLabMountThreeVMs(t *testing.T) {
 	v := startLabVMs(t, withLabMount)
-	v.form()
-	v.logged(0, labReady)
-	v.logged(2, labReady)
-	v.logged(1, labIsB)
-	a, c := v.dir+"/a", v.dir+"/c"
-	v.on(3, nil, "umask 022; mkdir "+a+" "+c+
-		" && mount -t nfs -o "+labMountOptions+" "+v.addresses[0]+":/ "+a+
-		" && mount -t nfs -o "+labMountOptions+" "+v.addresses[2]+":/ "+c)
-	mounted := true
-	umount := func() {
-		mounted = false
-		v.on(3, nil, "umount "+a+" && umount "+c)
-	}
-	defer func() {
-		if mounted { // the test failed: free the VM for the next run
-			_ = v.vm(t.Context(), "ssh", v.names[3], "umount -f -l "+a+" "+c).Run()
-		}
-	}()
+	a, c, umount := v.mountBoth()
 	t.Logf("kernel client:\n%s", v.on(3, nil, "uname -r; grep "+v.dir+" /proc/mounts"))
 	round := func(from, to, name string) {
 		t.Helper()
