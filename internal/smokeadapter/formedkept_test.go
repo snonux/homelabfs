@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -84,14 +85,17 @@ func TestNodesThatAreNotReady(t *testing.T) {
 	m := formedWriting(t, "")
 	m.req.Plan.Steps = labrunner.SmokeSteps(m.req.Plan, 60)
 	m.adapter.pause = 0
+	var took time.Duration // of an L01 that waits for nobody: a slow machine needs more beside the questions
 	for name, tc := range map[string]struct{ first, want string }{
 		"another tree at B": {`[ $1 = f2 ] && digest=` + strings.Repeat("d", 64), "f2: at slot 1 it has not the expected tree"},
 		"another volume":    {`[ $1 = f1 ] && set -- $1 ` + nodeIDs["f0"] + ` $3`, "f1: not an answer to the question"},
 	} {
 		m.nodesHave(t, tc.first)
+		start := time.Now()
 		if r, err := m.step(t, "L01"); err != nil || r.Success || slices.Contains(r.Checks, "replicas-ready") || !strings.Contains(r.Message, "not proven: replicas-ready (") || !strings.Contains(r.Message, tc.want) {
 			t.Errorf("%s: %q, %v", name, r.Message, err)
 		}
+		took = max(took, time.Since(start))
 	}
 	for _, operation := range treeSteps { // L09 wants their records
 		if r, err := m.step(t, operation); err != nil || !r.Success {
@@ -100,11 +104,11 @@ func TestNodesThatAreNotReady(t *testing.T) {
 	}
 	m.nodesHave(t, silent)
 	m.req.Operation, m.req.Step.ID = "L01", "L01-0"
-	if r, err := m.adapter.handle(within(t, (askSeconds+8)*1e9), m.req); err != nil || r.Success || !strings.Contains(r.Message, "replicas-ready (f2: ") {
+	if r, err := m.adapter.handle(within(t, askSeconds*time.Second+max(8*time.Second, 3*took)), m.req); err != nil || r.Success || !strings.Contains(r.Message, "replicas-ready (f2: ") {
 		t.Errorf("L01, B silent: %q, %v", r.Message, err)
 	}
 	m.req.Operation, m.req.Step.ID = "L09", "L09-0"
-	if r, err := m.adapter.handle(within(t, (askSeconds+12)*1e9), m.req); err != nil || slices.Contains(r.Checks, "bounded-lag") || !strings.Contains(r.Message, "bounded-lag (f2: ") || !slices.Contains(r.Checks, "bounded-mix") {
+	if r, err := m.adapter.handle(within(t, askSeconds*time.Second+max(12*time.Second, 4*took)), m.req); err != nil || slices.Contains(r.Checks, "bounded-lag") || !strings.Contains(r.Message, "bounded-lag (f2: ") || !slices.Contains(r.Checks, "bounded-mix") {
 		t.Errorf("L09, B silent: %q, %q, %v", r.Checks, r.Message, err)
 	}
 }
