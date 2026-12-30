@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -38,15 +39,20 @@ type viewWorld struct {
 	hook []*copyReads                     // of each node
 }
 
-// copyReads calls a hook before it opens a file of a copy.
+// copyReads calls a hook before it opens a file of a copy, and another one before a file of a
+// checkpoint, with its name.
 type copyReads struct {
 	*vfs.Simulator
-	reads hook[func()]
+	reads       hook[func()]
+	checkpoints hook[func(name string)]
 }
 
 func (d *copyReads) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
 	if f := d.reads.get(); f != nil && flag == os.O_RDONLY && strings.HasPrefix(name, "replica-v3/") {
 		f()
+	}
+	if f := d.checkpoints.get(); f != nil && flag == os.O_RDONLY && (strings.HasPrefix(name, closurestore.Root+"/") || strings.HasPrefix(name, "replica-gated-v3/")) {
+		f(name)
 	}
 	return d.Simulator.Open(ctx, name, flag, mode)
 }
@@ -54,7 +60,12 @@ func (d *copyReads) Open(ctx context.Context, name string, flag int, mode fs.Fil
 // overDisks makes a world whose nodes have the journals of the daemon, on hooked disks.
 func overDisks(t *testing.T, seed uint64, options ClientOptions) (w *clientWorld, disks []*copyReads) {
 	t.Helper()
-	w = newClientWorldLimited(t, seed, options, simLimits, func(c *RoleConfig) {
+	return overDisksLimited(t, seed, options, simLimits)
+}
+
+func overDisksLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits) (w *clientWorld, disks []*copyReads) {
+	t.Helper()
+	w = newClientWorldLimited(t, seed, options, limits, func(c *RoleConfig) {
 		disks = append(disks, &copyReads{Simulator: c.Journals.(SegmentJournals).Backend.(*vfs.Simulator)})
 		c.Journals = NewSharedJournals(disks[len(disks)-1], segment.OriginLimits{Instance: trimLimits.Instance})
 	})
@@ -69,7 +80,7 @@ func overViews(t *testing.T, w *clientWorld, disks []*copyReads) *viewWorld {
 			Dial: func(context.Context, fsapi.UUID) (*transport.Conn, error) {
 				return nil, errors.New("no bulk in this world")
 			},
-			Report: func(string, record.UUID, error) {}})
+			Interval: time.Millisecond, Space: roomy, Report: func(string, record.UUID, error) {}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,30 +128,35 @@ func labViews(t *testing.T, seed uint64) (*labMountWorld, *viewWorld) {
 // fed brings the copies of node i up to date.
 func (v *viewWorld) fed(i int) {
 	v.t.Helper()
+	for j := range v.nodes {
+		if i != j {
+			v.fedOf(i, j)
+		}
+	}
+}
+
+// fedOf brings node i's copy of the journal of node j up to date.
+func (v *viewWorld) fedOf(i, j int) {
+	v.t.Helper()
 	v.net.settle()
-	for j, n := range v.nodes {
-		if i == j {
-			continue
+	at := [2]int{i, j}
+	if v.read[at] == nil {
+		cur, err := v.svc[j].current().own.Cursor(v.t.Context(), nil)
+		if err != nil {
+			v.t.Fatal(err)
 		}
-		at := [2]int{i, j}
-		if v.read[at] == nil {
-			cur, err := v.svc[j].current().own.Cursor(v.t.Context(), nil)
-			if err != nil {
-				v.t.Fatal(err)
-			}
-			v.read[at] = cur
+		v.read[at] = cur
+	}
+	for {
+		frame, _, err := v.read[at].Next(v.t.Context())
+		if errors.Is(err, io.EOF) {
+			return
 		}
-		for {
-			frame, _, err := v.read[at].Next(v.t.Context())
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err == nil {
-				_, err = v.svc[i].ingest(v.t.Context(), n.launch.Node, frame)
-			}
-			if err != nil {
-				v.t.Fatal(err)
-			}
+		if err == nil {
+			_, err = v.svc[i].ingest(v.t.Context(), v.nodes[j].launch.Node, frame)
+		}
+		if err != nil {
+			v.t.Fatal(err)
 		}
 	}
 }
@@ -693,7 +709,7 @@ func TestReplicaViewNeedsWholeJournals(t *testing.T) {
 	}
 }
 
-// A node with a checkpoint, and one with runs.
+// A slot below the installed checkpoint, and a node with runs.
 func TestReplicaViewRefusesAnotherStart(t *testing.T) {
 	w := newRebuildWorld(t, 7609)
 	w.meets()
@@ -701,8 +717,8 @@ func TestReplicaViewRefusesAnotherStart(t *testing.T) {
 	w.b.roles.cfg.runs = nil
 	_, _, generation, _ := w.b.installedAt()
 	w.c.round.generation = generation
-	if _, _, err := w.c.replicaView(t.Context(), 2); !errors.Is(err, errViewStart) || !strings.Contains(err.Error(), "has a checkpoint") {
-		t.Fatal("a node with an installed checkpoint", err)
+	if _, _, err := w.c.replicaView(t.Context(), 2); !errors.Is(err, errViewStart) || !strings.Contains(err.Error(), "slot 2 is below the cut of the checkpoint that this node installed, slot 3") {
+		t.Fatal("a slot that the installed checkpoint covers", err)
 	}
 	w.b.roles.cfg.runs = &runsConfig{}
 	if _, _, err := w.c.replicaView(t.Context(), 2); !errors.Is(err, errViewStart) || !strings.Contains(err.Error(), "transactions") {

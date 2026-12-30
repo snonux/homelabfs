@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -22,7 +23,9 @@ import (
 // STAGED says that the verifier accepted the manifest, so its inputs are not needed again: A may
 // have given up the predecessor since. All the bytes are checked again.
 func (r *Receiver) FinishResync(ctx context.Context, room func(context.Context, uint64) error) (bool, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return false, err
+	}
 	defer r.resyncMu.Unlock()
 	if r.pendingRoot != nil {
 		root, err := r.adoptPublished(ctx, 0)

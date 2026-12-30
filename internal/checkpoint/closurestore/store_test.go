@@ -978,3 +978,47 @@ func TestReadCurrentManifestLength(t *testing.T) {
 		}
 	}
 }
+
+// The reader reads the checkpoint that it was opened at, and knows when CURRENT moved on.
+func TestReaderOfTheCurrentCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t, vfs.Config{}, 7)
+	if r, err := OpenCurrent(ctx, f.w, f.s.cluster, f.s.closure); r != nil || err != nil {
+		t.Fatal("nothing is published", r, err)
+	}
+	if err := f.checkpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenCurrent(ctx, f.w, f.s.cluster, f.s.closure)
+	if err != nil || r.Checkpoint().Digest != f.s.current.Digest {
+		t.Fatal(r, err)
+	}
+	ref := r.Checkpoint().Manifest.Baseline
+	if raw, err := r.Get(ctx, ref); err != nil || Reference(raw) != ref {
+		t.Fatal(err)
+	}
+	if before, err := r.Before(ctx); before != nil || err != nil {
+		t.Fatal("the first one has none before it", err)
+	}
+	if still, err := r.Current(ctx); !still || err != nil {
+		t.Fatal(still, err)
+	}
+	if err := f.checkpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if still, err := r.Current(ctx); still || err != nil {
+		t.Fatal(still, err)
+	}
+	next, err := OpenCurrent(ctx, f.w, f.s.cluster, f.s.closure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := next.Before(ctx)
+	if err != nil || before == nil || before.Checkpoint != r.Checkpoint().Manifest.Checkpoint {
+		t.Fatal(before, err)
+	}
+	ref.SHA256[0] ^= 1
+	if _, err := next.Get(ctx, ref); !errors.Is(err, ErrCorrupt) {
+		t.Fatal(err)
+	}
+}

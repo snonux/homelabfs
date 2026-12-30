@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -50,8 +51,7 @@ func (r *Receiver) readInstalled(ctx context.Context, limit time.Duration) (*ins
 // breaks notes that the installed checkpoint does not read. If the disk is the reason, it changed
 // bytes that were synced, which leaves the trace of a loss (lostnote.go).
 func (r *Receiver) breaks(ctx context.Context, damage error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	r.installed, r.broken = r.named(ctx), damage
 	if !segment.NotTheDisk(damage) {
 		r.doubt = true
@@ -94,8 +94,7 @@ func (r *Receiver) namedLate(ctx context.Context) {
 	if root == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	r.installed = root
 	r.reopenResynced(ctx)
 }
@@ -184,7 +183,9 @@ func (r *Receiver) InstalledBroken() (record.Hash, bool) {
 // (FinishResync can, if a copy names the stage), the manifest or a chunk; a later checkpoint
 // replaces those. room is Resync.Room.
 func (r *Receiver) MendInstalled(ctx context.Context, room func(context.Context, uint64) error) (bool, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return false, err
+	}
 	defer r.resyncMu.Unlock()
 	if r.broken == nil {
 		return false, nil

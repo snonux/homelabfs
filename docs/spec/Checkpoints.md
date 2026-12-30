@@ -51,7 +51,9 @@ the way is in the replica's log as `replica resync`. The replica needs room on i
 
 **A replica with a bad disk.** A checkpoint that went bad on the replica is written again from what
 the replica still has of it, or replaced by the next one that you order. Until then the replica
-confirms nothing that rests on it. A damaged copy of another node's journal is replaced too. The
+confirms nothing that rests on it. A damaged copy of another node's journal is replaced
+too, but only after a restart: the replica looks for that damage only when it starts. On the
+[lab mount](../design/Lab-mount.md#a-volume-that-goes-on) B and C cannot restart, so a resync there cures only a lag. The
 damaged files stay on the disk, in `replica-gated-v3/.../damaged-*` and `replica-v3/divergent-evidence/`, and
 the disk keeps the note of a loss (`replica-lost-v3`). If the damaged copy is that of A's journal, the
 replica does not see the order. If the replica cannot repair the checkpoint, A may refuse a new
@@ -73,13 +75,15 @@ With an error it prints nothing and nothing was ordered, unless the text says `o
 **The key.** `all_origin_replica_resync` (bool) needs `all_origin_retirement` and `all_origin_admin`.
 Set it on every node or on none: a node without it does not follow an order. It excludes:
 
-- `all_origin_replica_inspect`, which reads every journal from its first frame;
 - `all_origin_readiness`, and with it a restart pass, `all_origin_transition` and `all_origin_takeover`:
   they judge the frames on a replica's disk, and nobody has shown that they judge one right that gave frames up;
 - `all_origin_emergency` and `all_origin_accept_loss`, for the same reason;
 - `all_origin_snapshot_holder`, whose snapshots can need the older frames;
 - `all_origin_nameless_end`: its checkpoints have another format, and no test has sent one to a replica;
-- the `all_origin_nfs_lab` keys and `trim`, which do not go with checkpoints or with `all_origin` anyway.
+- `all_origin_nfs_lab_restart`: there node C keeps no copies and B none of C's, so a resync has no use yet;
+- `all_origin_nfs_lab` without `_mount`, and `trim`, which do not go with checkpoints or with `all_origin` anyway.
+
+It goes with the lab mount, also the larger one, [on a volume that goes on](../design/Lab-mount.md#a-volume-that-goes-on).
 
 **On the wire**, to the [replication-serve socket](Administration.md#replication-serve-socket-155), in one line each:
 

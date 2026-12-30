@@ -55,6 +55,9 @@ type RangedReplay struct {
 	Suffix  PublishedSuffix
 	Check   CheckPublication
 	Confirm func(context.Context) error
+	// ToLookAt makes the view one of ReplayGenesis: it takes no further write, and its
+	// claims are copies, which Close does not wait for.
+	ToLookAt bool
 }
 
 // RestorePublished restores one settled ranged checkpoint, then checks
@@ -77,6 +80,7 @@ func RestorePublished(ctx context.Context, c Config, r io.Reader, proof []byte, 
 		releaseArenas(s.recovery)
 		return nil, err
 	}
+	s.replayed = replay.ToLookAt
 	return s, nil
 }
 

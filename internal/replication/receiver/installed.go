@@ -33,8 +33,7 @@ func (r *Receiver) adoptPublished(ctx context.Context, limit time.Duration) (*in
 	if !pending && r.broken == nil {
 		return root, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.lockInstall()()
 	if !pending {
 		r.reads(ctx, root)
 	} else if err := r.finishInstall(ctx, root); err != nil {
@@ -64,10 +63,10 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 
 // ReopenCopy returns the copy of a journal of origin when none is open for readers. An install
 // closes every copy that it looks at, also one that it does not change, and opens them again
-// behind the root pointer. If it failed before that, nobody else does until a frame comes. Nil
-// if r has no copy of origin's; one that is not usable now is an error. One that rests on an
-// installed checkpoint that does not read is returned: its frames are whole, and one of them may
-// name the checkpoint that replaces the damaged one.
+// behind the root pointer, or when it fails. One that did not open then stays closed until a frame
+// comes. Nil if r has no copy of origin's; one that is not usable now is an error. One that rests
+// on an installed checkpoint that does not read is returned: its frames are whole, and one of them
+// may name the checkpoint that replaces the damaged one.
 func (r *Receiver) ReopenCopy(ctx context.Context, origin record.UUID) (*segment.OriginSource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -162,6 +161,32 @@ func InstalledManifest(ctx context.Context, b segment.Backend, a record.NormalAu
 	}
 	m, err := r.readManifest(ctx, root.d)
 	return root.d, m, err == nil, err
+}
+
+// Root is what the gated root pointer names: a checkpoint, and the frame with the policy by which
+// it was installed.
+type Root struct {
+	Checkpoint record.Hash
+	Manifest   record.ClosureCheckpoint
+	Policy     record.NormalRef
+}
+
+// InstalledRoot returns what the gated root pointer names, nil if no pointer was published. It
+// reads the pointer and the manifest only, so it says nothing of the other files.
+func InstalledRoot(ctx context.Context, b segment.Backend, a record.NormalAuthority) (*Root, error) {
+	if len(a.Volumes) != 1 {
+		return nil, fmt.Errorf("receiver: installed root of %d volumes, not one", len(a.Volumes))
+	}
+	r := &Receiver{cfg: Config{Backend: b, Authority: a}, vol: a.Volumes[0]}
+	d, policy, present, err := r.readPointerFile(ctx)
+	if err != nil || !present {
+		return nil, err
+	}
+	m, err := r.readManifest(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	return &Root{Checkpoint: d, Manifest: m, Policy: policy}, nil
 }
 
 // InstalledFiles is the checkpoint that the gated root pointer names, to be served

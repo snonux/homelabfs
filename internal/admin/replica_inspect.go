@@ -55,6 +55,15 @@ type ReplicaInspection struct {
 	Digest          string            `json:"digest"`
 	Objects         int               `json:"objects"`
 	Bytes           uint64            `json:"bytes"`
+	// Checkpoint is the one that the node's view began from. It is absent if that began with the
+	// empty volume, and then the answer is what it was before this field.
+	Checkpoint CheckpointOfView `json:"checkpoint,omitzero"`
+}
+
+// CheckpointOfView names a checkpoint by its digest and by the last slot that it covers.
+type CheckpointOfView struct {
+	SHA256 string `json:"sha256"`
+	Slot   uint64 `json:"slot"`
 }
 
 // CertificateOfSlot names the frame with which A selected the slot.
@@ -74,6 +83,8 @@ func (i ReplicaInspection) answers(r ReplicaInspectRequest) error {
 		return errors.New("the replica inspection has no node, digest or certificate")
 	case min(i.Received, i.Durable, i.Applied) < i.Slot || min(i.JournalReceived, i.JournalDurable) < i.Certificate.Sequence:
 		return errors.New("the replica inspection has a position before its slot")
+	case i.Checkpoint != (CheckpointOfView{}) && (checkHash(i.Checkpoint.SHA256) != nil || i.Checkpoint.Slot == 0 || i.Checkpoint.Slot > i.Slot):
+		return errors.New("the replica inspection begins with a checkpoint that is none, or behind its slot")
 	}
 	return nil
 }
