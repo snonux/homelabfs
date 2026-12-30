@@ -124,6 +124,7 @@ type replicationServe struct {
 	log              *slog.Logger
 	opts             serveOptions
 	roles            *normalnode.RoleConfig // the role state handed to Start
+	unused           fsapi.UUID             // the journal ID that continueJournal replaced, or zero
 	grants           *coord.Client          // all_origin_etcd grant client, or nil
 	reopening        *reopeningGrants       // in its place with all_origin_takeover, or nil
 	formation        *firstFormation

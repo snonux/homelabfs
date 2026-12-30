@@ -160,7 +160,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && r.Away() != away {
 			if away = !away; away {
 				l.facts.saw(labAway)
-				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart; it can come back once")
+				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart")
 			} else if !r.Failed() {
 				l.facts.saw(labServes)
 				s.log.Info("lab NFS: node C is back with its data")

@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -16,10 +17,10 @@ type SerialFrontiers struct {
 	Published    *record.SelectedRef
 }
 
-// SerialHistory covers the first reconciliation of one remote origin
-// under continuous A. The caller supplies the complete synced journal
-// from position one, plus every other durable assertion known to A. This
-// path has no prior seals, trim, owner writes or transactions. A report
+// SerialHistory covers a reconciliation of one remote origin under continuous
+// A. The caller supplies the complete synced journal from position one, plus
+// every other durable assertion known to A. This path has no trim, owner
+// writes or transactions, and no prior seals but those of Returns. A report
 // cannot establish continuity or publication.
 type SerialHistory struct {
 	Authority  record.NormalAuthority
@@ -33,9 +34,15 @@ type SerialHistory struct {
 	// by A, in position order. Only fully published B and C histories
 	// can use it. Nil preserves the single-origin restriction.
 	Partner []Frame
-	// FirstReturn is Ledger.FirstReturn. With a Partner it stays unused: the grant to
+	// Settled is Ledger.Settled. With a Partner it stays unused: the grant to
 	// stage must be the only open one, and Origin the only origin.
-	FirstReturn bool
+	Settled bool
+	// Returns are the reports of the returns that the origin completed before, in order;
+	// the last one is by Origin itself. A's seal of each is in Frames. Before are all
+	// frames of the origin's stream by launches before Origin, and these reports.
+	// Both exclude a Partner. See serial_returns.go.
+	Returns [][]byte
+	Before  map[record.NormalRef][]byte
 }
 
 // Reconcile derives grant decisions from the bytes A would have to
@@ -60,9 +67,12 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	if err != nil || att.Old != h.Origin {
 		return stop(Quarantined, "ledger-exclusion")
 	}
-	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, FirstReturn: h.FirstReturn && h.Partner == nil, Assertions: slices.Clone(h.Assertions),
+	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Settled: h.Settled && h.Partner == nil, Assertions: slices.Clone(h.Assertions),
 		RetainedFrames: make(map[record.NormalRef][]byte)}
-	b := serialBuilder{l: &l, partner: h.Partner, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
+	b := serialBuilder{l: &l, partner: h.Partner, before: h.Before, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
+	if !b.launchesOf(h.Origin, h.Returns) || h.Partner != nil && len(h.Returns) != 0 {
+		return stop(Quarantined, "ledger-returns")
+	}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {
 		if reason == "ledger-scope" {
 			return stop(Waiting, reason)
@@ -78,6 +88,11 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 			return stop(Quarantined, "ledger-partner")
 		}
 		l = old
+	}
+	if len(h.Returns) != 0 {
+		if l, err = b.lastLedger(); err != nil {
+			return stop(Quarantined, "ledger-returns")
+		}
 	}
 	out := Reconcile(l, s)
 	if out.Hold == Running && !b.matches(h.Frames, s) {
@@ -97,6 +112,16 @@ func (h SerialHistory) fits(s Submission) bool {
 		return false
 	}
 	left -= len(h.Partner)
+	if len(h.Before) > left {
+		return false
+	}
+	left -= len(h.Before)
+	for _, raw := range h.Before {
+		if len(raw) > room {
+			return false
+		}
+		room -= len(raw)
+	}
 	for _, frames := range [][]Frame{h.Frames, h.Partner} {
 		for _, f := range frames {
 			if len(f.Raw) > room {
@@ -123,6 +148,10 @@ func (h SerialHistory) fits(s Submission) bool {
 
 type serialBuilder struct {
 	partner   []Frame
+	before    map[record.NormalRef][]byte
+	launches  []record.Launch    // of the origin, in order; the last one is l.Old
+	returns   []record.NormalRef // the report that begins each launch but the first
+	now       int                // the launch that A's stream has come to
 	l         *Ledger
 	hash      record.Hash
 	front     SerialFrontiers
@@ -132,6 +161,8 @@ type serialBuilder struct {
 }
 
 type serialClaim struct {
+	raw                []byte
+	adopted            *record.Adoption // a seal let the next launch end it
 	grant              record.NormalGrant
 	prepared, accepted record.NormalRef
 	selection          *record.SelectedRef
@@ -154,11 +185,16 @@ func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string 
 		}
 		switch p := r.Payload.(type) {
 		case record.NormalGrant:
-			if p.OriginLaunch != b.l.Old && (b.partner == nil || p.OriginLaunch != b.l.Authority.OwnerPartner) {
+			if p.OriginLaunch != b.launches[b.now] && (b.partner == nil || p.OriginLaunch != b.l.Authority.OwnerPartner) {
 				return "ledger-scope"
 			}
 			if !b.grant(ref, r.Operation, p) {
 				return "ledger-grant"
+			}
+			b.current.raw = f.Raw
+		case record.LifetimeSeal:
+			if !b.seal(p) {
+				return "ledger-seal"
 			}
 		case record.MemoryAcceptance:
 			if !b.accept(f, r.Operation, p) {
@@ -171,6 +207,9 @@ func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string 
 		default:
 			return "ledger-scope"
 		}
+	}
+	if b.now != len(b.launches)-1 {
+		return "ledger-seal"
 	}
 	return ""
 }
@@ -203,14 +242,14 @@ func (b *serialBuilder) accept(f Frame, op record.UUID, p record.MemoryAcceptanc
 		}
 		c.prepared = f.Ref
 	case 2:
-		if g.Choice != nil || p.Target.Creator != c.grant.OriginLaunch {
+		if g.Choice != nil || !c.adopted.Holds(c.grant.Slot, c.grant.OriginLaunch, p.Target.Creator) {
 			return false
 		}
 		c.accepted = f.Ref
 		c.choice = p.Target
 		g.Choice = &p.Target
 	case 3:
-		if c.selection == nil || g.ResultProtected == Yes || p.Target.Creator != c.grant.OriginLaunch || p.Target.Sequence <= g.Choice.Sequence {
+		if c.selection == nil || g.ResultProtected == Yes || !c.adopted.Holds(c.grant.Slot, c.grant.OriginLaunch, p.Target.Creator) || p.Target.Sequence <= g.Choice.Sequence {
 			return false
 		}
 		g.ResultProtected = Yes
@@ -253,15 +292,17 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 		frames[f.Ref] = f.Raw
 	}
 	for _, r := range s.Reports {
-		// First restart supports only ordinary fragment, choice and
-		// result frames, and those of syncs. Reconcile already proved distinct positions
-		// within 1..VerifiedThrough and exact equality at the end.
-		// Even a single unlisted position needs a wider recovery path.
-		if uint64(len(r.Frames)) != r.Payload.VerifiedThrough {
+		// This path supports only ordinary fragment, choice and
+		// result frames, those of syncs, and the reports of earlier returns.
+		// Reconcile already proved exact equality at the end, and distinct positions
+		// for the frames of Old. Even a single unlisted position needs a wider recovery path.
+		stream := maps.Clone(r.Frames)
+		maps.Copy(stream, b.before)
+		if uint64(len(stream)) != r.Payload.VerifiedThrough || len(stream) != len(r.Frames)+len(b.before) || !b.inOrder(stream, r.Stream) {
 			return false
 		}
-		for ref, raw := range r.Frames {
-			if ref.Creator != s.Old || !b.originOrder(ref, raw) && !b.syncOrder(ref, raw, r) {
+		for ref, raw := range stream {
+			if !slices.Contains(b.returns, ref) && !b.originOrder(ref, raw) && !b.syncOrder(ref, raw, stream) {
 				return false
 			}
 			frames[ref] = raw
@@ -276,7 +317,8 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 		graph.Graph = append(graph.Graph, record.RecoveryNode{Frame: ref, Dependencies: slices.Compact(deps)})
 	}
 	slices.SortFunc(graph.Graph, func(x, y record.RecoveryNode) int { return compareRef(x.Frame, y.Frame) })
-	return record.VerifyNormalGraph(graph, frames) == nil
+	authority, err := record.EncodeNormalAuthority(b.l.Authority)
+	return err == nil && record.VerifyNormalGraphAuthorities(graph, frames, [][]byte{authority}) == nil
 }
 
 // A result follows the origin's own choice, even before A emits its
@@ -303,25 +345,26 @@ func (b *serialBuilder) originOrder(ref record.NormalRef, raw []byte) bool {
 
 // syncOrder checks a client's sync. A captures its cut with no slot open, so it
 // is that of the last result before it in the stream. This holds with one origin
-// only, so B's writes beside it are refused. The one source is Old's own prefix.
-func (b *serialBuilder) syncOrder(ref record.NormalRef, raw []byte, r Report) bool {
+// only, so B's writes beside it are refused. The one source is the prefix of the launch
+// that wrote it. stream has all frames.
+func (b *serialBuilder) syncOrder(ref record.NormalRef, raw []byte, stream map[record.NormalRef][]byte) bool {
 	f, err := record.DecodeNormal(raw)
 	p, ok := f.Payload.(record.NormalBarrier)
 	if err != nil || !ok || b.partner != nil {
 		return false
 	}
 	var last record.NormalRef
-	for _, result := range r.Payload.Results {
-		if result.Sequence < ref.Sequence && result.Sequence > last.Sequence {
+	for result := range stream {
+		if result.Kind == record.NormalResultKind && result.Sequence < ref.Sequence && result.Sequence > last.Sequence {
 			last = result
 		}
 	}
-	f, err = record.DecodeNormal(r.Frames[last])
+	f, err = record.DecodeNormal(stream[last])
 	result, ok := f.Payload.(record.NormalResult)
-	if err != nil || !ok || !soleOriginSync(p, ref, last, result.Selected, b.hash, b.l.Old, b.l.Authority.Sequencer) {
+	if err != nil || !ok || !soleOriginSync(p, ref, last, result.Selected, b.hash, ref.Creator, b.l.Authority.Sequencer) {
 		return false
 	}
-	_, held := r.Frames[p.Sources[0].Last]
+	_, held := stream[p.Sources[0].Last]
 	return held
 }
 
@@ -355,11 +398,13 @@ func OpenTail(frames []Frame) int {
 }
 
 // LastFrames are the bytes that A may lack of the stream: the frames of its last write,
-// and its last frame if that is a sync. Any other sync was complete, so A has it.
+// and its last frame if that is a sync. Any other sync was complete, so A has it. Before
+// them come the reports of all earlier returns, for A to compare with its own.
 func LastFrames(frames []Frame) (out [][]byte) {
 	for i := len(frames) - 1; i >= 0; i-- {
 		_, sync := frames[i].Record.Payload.(record.NormalBarrier)
-		if !sync || i == len(frames)-1 {
+		_, report := frames[i].Record.Payload.(record.LifetimeReport)
+		if !report && (!sync || i == len(frames)-1) {
 			out = append(out, frames[i].Raw)
 		}
 		if _, ok := frames[i].Record.Payload.(record.OriginFragment); ok {
@@ -367,27 +412,31 @@ func LastFrames(frames []Frame) (out [][]byte) {
 		}
 	}
 	slices.Reverse(out)
-	return out
+	return append(Returned(frames), out...)
 }
 
-// OnlySyncsBeside reports whether frames, the whole stream of old in order, hold
-// three frames for each of the writes and beside them only syncs. A report names
-// the frames of the writes alone, so only its sender can look at the others.
-func OnlySyncsBeside(frames []Frame, writes int, hash record.Hash, old, sequencer record.Launch) bool {
+// OnlySyncsBeside reports whether frames, a whole stream in order, hold three
+// frames for each write that has a result and beside them only syncs, and the reports
+// that begin a later launch. A report names the frames of the writes alone, so only
+// its sender can look at the others.
+func OnlySyncsBeside(frames []Frame, hash record.Hash, sequencer record.Launch) bool {
 	var last record.NormalRef
 	var cut record.SelectedRef
-	syncs := 0
+	writes, others := 0, 0
 	for i, f := range frames {
 		switch p := f.Record.Payload.(type) {
 		case record.NormalResult:
 			last, cut = f.Ref, p.Selected
+			writes++
+		case record.LifetimeReport:
+			others++
 		case record.NormalBarrier:
-			if !soleOriginSync(p, f.Ref, last, cut, hash, old, sequencer) || p.Sources[0].Through > uint64(i) ||
+			if !soleOriginSync(p, f.Ref, last, cut, hash, f.Ref.Creator, sequencer) || p.Sources[0].Through > uint64(i) ||
 				frames[p.Sources[0].Through-1].Ref != p.Sources[0].Last {
 				return false
 			}
-			syncs++
+			others++
 		}
 	}
-	return len(frames) == 3*writes+syncs
+	return writes > 0 && len(frames) == 3*writes+others
 }

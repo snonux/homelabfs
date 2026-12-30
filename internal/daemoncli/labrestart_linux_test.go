@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"encoding/binary"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +62,7 @@ func (x *labMounts) back(m *coord.Memory, o serveOptions, boot int) {
 func (x *labMounts) again(what string, call func() bool) {
 	x.t.Helper()
 	x.await(what, func() bool {
+		_ = x.rpc[0].conn.Close() // A takes four at a time
 		x.rpc[0] = dialRPC(x.t, x.configs[0].AllOriginNFSLabListen)
 		return call()
 	})
@@ -126,10 +129,8 @@ func TestLabRestartServesTheData(t *testing.T) {
 	}
 	x.create(0, "three")
 	x.stopOne(2)
-	x.await("the end", func() bool { return strings.Contains(x.logs[0].String(), labOver) })
-	if st, _ := x.read(0, first); st != 5 {
-		t.Fatalf("READ after C's second stop: %d", st)
-	}
+	x.back(m, o, 9)
+	x.goesOn(first, "AGAIN!")
 }
 
 // A lost session costs C's export too, but not the run: C's next launch goes on.
@@ -213,7 +214,8 @@ func TestLabRestartUnderAWaitingClient(t *testing.T) {
 	}
 }
 
-// A start that cannot bring C back is refused before it uses up the one return.
+// A start that cannot bring C back is refused before it counts, as A takes no launch after
+// one that failed.
 func TestLabRestartRefusesInTime(t *testing.T) {
 	x, m, o := restartLab(t)
 	file := x.create(0, "file")
@@ -256,7 +258,27 @@ func TestLabRestartRefusesInTime(t *testing.T) {
 	x.back(m, o, 8)
 	x.again("A's client", func() bool { _, ok := x.tryRead(0, file); return ok })
 	x.stopOne(2)
-	start(2, 9, "only its second start")
+	start(2, 8, "must be rebooted")
+
+	entries := func() string { // where C's journals are
+		t.Helper()
+		var dirs []string
+		err := filepath.WalkDir(filepath.Join(x.configs[2].ControlDir, "normal-journal"), func(path string, d fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, ".hfsn") && !slices.Contains(dirs, filepath.Dir(path)) {
+				dirs = append(dirs, filepath.Dir(path))
+			}
+			return err
+		})
+		if err != nil || len(dirs) != 1 {
+			t.Fatalf("C has %d journals, want one for all its launches: %v", len(dirs), err)
+		}
+		return dirs[0]
+	}
+	second := filepath.Join(filepath.Dir(entries()), "00112233-4455-4677-8899-aabbccddeeff")
+	if err := os.Mkdir(second, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start(2, 9, "only one can go on")
 }
 
 func TestLabRestartKey(t *testing.T) {

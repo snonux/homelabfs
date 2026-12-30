@@ -9,17 +9,17 @@ CONSTANTS MaxOps, Scenario, OwnerOrigin, ThirdOrigin, LossNode, DiskNode,
    boot of every node, "partner" is B loss under a continuous A. "unstaged"
    is the one restart of X under a continuous A with a launch-exact route for a
    grant that never reached X's disk; there DiskNode "X" sets X's disk back
-   unnoticed instead of losing it. *)
+   unnoticed instead of losing it. "twice" is the same with a second return. *)
 ASSUME /\ MaxOps \in {2,3}
        /\ Scenario \in {"overwrite","append","create","rename","truncate","chmod","transaction"}
-       /\ Transition \in {"none","crash","handoff","reboot","partner","unstaged"}
+       /\ Transition \in {"none","crash","handoff","reboot","partner","unstaged","twice"}
        /\ PairA \in {"atomic","B","C"}
        /\ After \in {"none","return","loss"}
        /\ (Transition="reboot" => LossNode="none" /\ DiskNode="none")
        /\ (Transition="partner" => LossNode="B" /\ DiskNode="none" /\ OwnerOrigin /\ PairA="atomic" /\ After="none")
-       /\ (Transition="unstaged" => LossNode="X" /\ DiskNode \in {"none","X"} /\ MaxOps=2
+       /\ (Transition \in {"unstaged","twice"} => LossNode="X" /\ DiskNode \in {"none","X"} /\ MaxOps=2
               /\ ~OwnerOrigin /\ ~ThirdOrigin /\ PairA="atomic" /\ After="none")
-       /\ (Seed="granted" => Transition="unstaged")
+       /\ (Seed="granted" => Transition \in {"unstaged","twice"})
        /\ (After="return" => Transition="crash" /\ LossNode="A")
        /\ (After="loss" => Transition \in {"crash","reboot"})
        /\ Seed \in {"fresh","published","replied","pending","decline","staged","result","granted"}
@@ -905,12 +905,12 @@ OldRequest(i) ==
    0 none, 1 reported, 2 sealed, 3 installed. rt.rep: disk levels the
    reconciling launch works from, its report plus its own later frames; the
    real disk is never consulted again. rt.first: the report alone, the only one
-   of the attempt because X returns once. rt.unres: the seal's Unresolved.
+   of the attempt: an earlier launch has nothing open, see ReturnsAgain. rt.unres: the seal's Unresolved.
    rt.inst: newest installed launch. rt.ack:
    under "unexcluded", the acceptances the old launch still holds. rt.ok: no DECLINE contradicted a durable
    COMMIT. rt.strict: see RouteStrict. rt.seen: witness-only fact. *)
-Route == Transition="unstaged"
-LastLaunch == 1
+Route == Transition \in {"unstaged","twice"}
+LastLaunch == IF Transition="twice" THEN 2 ELSE 1
 XOps == {i \in Granted: Origin(i)="X"}
 (* A lost launch may go on writing until it is positively excluded; under the
    mutation "unexcluded" it does so beside its successor. *)
@@ -987,7 +987,7 @@ XRetain(i,l) ==
 (* X's disk is set back, or loses its synced end, and does not say so. It shows
    when the stream is next opened, so only after the old launch is excluded. *)
 SetBack ==
-    /\ (DiskNode="X" /\ ~diskLost /\ ~up["X"] /\ originFenced /\ inc["X"]=0) = TRUE
+    /\ (DiskNode="X" /\ ~diskLost /\ ~up["X"] /\ originFenced /\ inc["X"]<LastLaunch) = TRUE
     /\ \E i \in XOps: \E level \in 0..2:
          /\ (level<disk["X"][i]) = TRUE
          /\ disk' = [disk EXCEPT !["X"][i]=level]
@@ -999,8 +999,11 @@ SetBack ==
         dependencyReady, retrySeen, conflictSeen, lateAck, readBeforeApply, readCut,
         readOnNewOwner, readOK, publishOK, selectionOK, recoveryOK, rt>>
     /\ UNCHANGED extVars
+(* X returns again only if its last return was completed: A installed that launch, and
+   every slot of the launches before it is published. *)
+ReturnsAgain == inc["X"]=0 \/ (rt.phase=3 /\ \A i \in XOps: rt.launch[i]<inc["X"] => grant[i]<=visible)
 XRestart ==
-    /\ (~up["X"] /\ "X" \in known /\ inc["X"]<LastLaunch) = TRUE
+    /\ (~up["X"] /\ "X" \in known /\ inc["X"]<LastLaunch /\ ReturnsAgain) = TRUE
     /\ (OldActive /\ OwnerRunning /\ (originFenced \/ Bug="unexcluded")) = TRUE
     /\ up' = [up EXCEPT !["X"]=TRUE]
     /\ inc' = [inc EXCEPT !["X"]=@+1]
@@ -1062,10 +1065,10 @@ XInstall ==
         retrySeen, conflictSeen, lateAck, readBeforeApply, readCut, readOnNewOwner,
         readOK, publishOK, selectionOK, recoveryOK>>
     /\ UNCHANGED extVars
-(* The successor is lost too, at any of its steps. X does not return again: what
-   it left open stays open and keeps its slot. *)
+(* A successor is lost too, at any of its steps. X returns again only under
+   ReturnsAgain; else what it left open stays open and keeps its slot. *)
 XLoseAgain ==
-    /\ (up["X"] /\ inc["X"]=LastLaunch) = TRUE
+    /\ (up["X"] /\ inc["X"]>=1) = TRUE
     /\ up' = [up EXCEPT !["X"]=FALSE]
     /\ eligible' = eligible \ {"X"}
     /\ originFenced' = FALSE
@@ -1167,6 +1170,8 @@ WitnessReached ==
       [] Witness="loss" -> gen=1 /\ lostOps#{} /\ regGen=0 /\ idRefused /\ readOnNewOwner
       [] Witness \in {"unstaged","unstaged-accepted"} -> visible=MaxOps /\ (Witness="unstaged-accepted" => rt.seen) /\ \E i \in Ops: rt.launch[i]=0 /\ rt.frag[i]=1 /\ rt.by[i]=1 /\ choice[i]="decline" /\ status[i]="NO_EFFECT" /\ i \in replied
       [] Witness="unstaged-lost" -> ~up["X"] /\ inc["X"]=1 /\ originFenced /\ visible=1 /\ \E i \in XOps: rt.launch[i]=0 /\ rt.frag[i]=1 /\ rt.first[i]=0 /\ disk["X"][i]=1 /\ choice[i]="none" /\ i \in Current
+      [] Witness="twice" -> visible=MaxOps /\ \E i \in Ops: rt.launch[i]=1 /\ rt.frag[i]=2 /\ rt.by[i]=2 /\ choice[i]="decline" /\ status[i]="NO_EFFECT" /\ i \in replied
+      [] Witness="twice-late" -> visible=MaxOps /\ inc["X"]=2 /\ "X" \in eligible /\ \E i \in Ops: rt.launch[i]=0 /\ rt.frag[i]=1 /\ rt.by[i]=1 /\ i \in replied
       [] Witness="unstaged-short" -> diskLost /\ rt.phase=1 /\ ~LedgerAgrees /\ \E i \in XOps: rt.rep[i]=0 /\ choice[i]="commit" /\ ram[i]=2
       [] OTHER -> FALSE
 WitnessAbsent == ~WitnessReached

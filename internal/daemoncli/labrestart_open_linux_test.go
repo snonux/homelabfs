@@ -5,6 +5,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -67,9 +68,26 @@ func (j *cutJournal) Append(ctx context.Context, frame []byte) (record.NormalRef
 	return ref, err
 }
 
+// again arms the journal of C's next launch or of the same one, after a cut or none.
+func (c *cutJournals) again(kind uint16, behind bool) {
+	c.mu.Lock()
+	c.hit, c.dead = make(chan struct{}), make(chan struct{})
+	c.mu.Unlock()
+	c.arm(kind, behind)
+}
+
+// of is o for a launch of C with this journal.
+func (c *cutJournals) of(o serveOptions) serveOptions {
+	o.wrapJournals = func(j normalnode.Journals) normalnode.Journals { c.Journals = j; return c }
+	return o
+}
+
 func (c *cutJournals) end() error {
-	close(c.hit)
-	<-c.dead
+	c.mu.Lock()
+	hit, dead := c.hit, c.dead
+	c.mu.Unlock()
+	close(hit)
+	<-dead
 	return errors.New("the test ended this node")
 }
 
@@ -79,7 +97,7 @@ func cutLab(t *testing.T) (*labMounts, *coord.Memory, serveOptions, *cutJournals
 	c := &cutJournals{hit: make(chan struct{}), dead: make(chan struct{})}
 	testOrderedOptions = func(m int, o *serveOptions) {
 		if m == 2 {
-			o.wrapJournals = func(j normalnode.Journals) normalnode.Journals { c.Journals = j; return c }
+			*o = c.of(*o)
 		}
 	}
 	t.Cleanup(func() { testOrderedOptions = nil })
@@ -99,7 +117,10 @@ func (x *labMounts) endAt(c *cutJournals, m int, proc uint32, args []byte) {
 	timer := time.AfterFunc(300*time.Millisecond, func() { close(c.dead) }) // C is stopping by then
 	defer timer.Stop()
 	x.stopOne(2)
-	x.await("A's word", func() bool { return strings.Contains(x.logs[0].String(), "node C is gone") })
+	x.await("A's word", func() bool {
+		log := x.logs[0].String()
+		return strings.LastIndex(log, "node C is gone") > strings.LastIndex(log, "node C is back")
+	})
 }
 
 // Node C stops at each step of a write, sent by either client. The write is there
@@ -198,6 +219,58 @@ func TestLabRestartEndsAnUnsavedWrite(t *testing.T) {
 			})
 		}
 	}
+}
+
+// C comes back many times: after a stop at each step of a write and of a sync, after no
+// change at all, and after a plain stop. Each launch ends what the one before it left open.
+func TestLabRestartAgainAndAgain(t *testing.T) {
+	x, m, o, c := cutLab(t)
+	file := x.create(0, "file")
+	if st := x.write(0, file, "before"); st != 0 {
+		t.Fatalf("WRITE: %d", st)
+	}
+	has, boot := "before", 7
+	for i, tc := range []struct {
+		kind    uint16 // 0: nothing is under way
+		behind  bool
+		happens bool
+	}{
+		{record.NormalFragmentKind, false, false},
+		{0, false, false}, // the launch that ended a write it never had wrote nothing else
+		{record.NormalFragmentKind, false, false},
+		{record.NormalFragmentKind, true, false},
+		{record.NormalResultKind, false, true},
+		{record.NormalBarrierKind, false, true},
+		{record.NormalChoiceKind, false, false},
+		{record.NormalBarrierKind, true, true},
+		{record.NormalResultKind, true, true},
+		{record.NormalChoiceKind, true, true},
+		{0, false, false},
+	} {
+		data := fmt.Sprintf("new%03d", i)
+		if tc.kind == 0 {
+			x.stopOne(2)
+			x.await("A's word", func() bool {
+				log := x.logs[0].String()
+				return strings.LastIndex(log, "node C is gone") > strings.LastIndex(log, "node C is back")
+			})
+		} else {
+			c.again(tc.kind, tc.behind)
+			x.endAt(c, i%2*2, 7, x.writeArgs(file, data))
+		}
+		if tc.happens {
+			has = data
+		}
+		boot++
+		x.back(m, c.of(o), boot)
+		x.await("C's return", x.allReady)
+		x.again("A's client", func() bool { got, ok := x.tryRead(0, file); return ok && x.same(got, has) })
+		x.dial(2)
+		if st, got := x.read(2, file); st != 0 || got != has {
+			t.Fatalf("return %d: READ at C: %d %q, want %q", i, st, got, has)
+		}
+	}
+	x.goesOn(file, has)
 }
 
 // The frames of a write with the most data that the mount takes at once fit too.

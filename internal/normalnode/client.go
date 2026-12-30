@@ -59,7 +59,7 @@ type ClientOptions struct {
 	// LabMount reserves client dispatch for the lab export of a kernel NFS
 	// client, instead of LabNFS (lab_mount.go). All three peers must have it.
 	LabMount bool
-	// LabRestart lets the node of a LabMount come back once with its data, under
+	// LabRestart lets the node of a LabMount come back with its data, under
 	// the A and B that run on (restart_published.go). All three peers must have it.
 	LabRestart bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
