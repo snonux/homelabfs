@@ -184,11 +184,6 @@ func TestLabMountKey(t *testing.T) {
 			c.AllOriginNFSLabLarge, c.AllOriginNFSLabMount = true, false
 		},
 		"large alone": func(c *Config) { c.AllOriginNFSLabLarge = true },
-		"large with a restart": func(c *Config) {
-			withLabMount(c, "127.0.0.1:20490")
-			c.AllOriginNFSLabLarge, c.AllOriginNFSLabRestart = true, true
-			c.AllOriginReadiness, c.AllOriginRetention, c.AllOriginReplicaInspect = true, false, false
-		},
 	})
 	c := newServeCluster(t).configs[0]
 	withLabMount(&c, "127.0.0.1:20490")

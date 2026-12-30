@@ -92,7 +92,7 @@ func (c *cutJournals) end() error {
 }
 
 // cutLab is restartLab with the journal of C's first launch in the test's hand.
-func cutLab(t *testing.T) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
+func cutLab(t *testing.T, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
 	t.Helper()
 	c := &cutJournals{hit: make(chan struct{}), dead: make(chan struct{})}
 	testOrderedOptions = func(m int, o *serveOptions) {
@@ -101,7 +101,7 @@ func cutLab(t *testing.T) (*labMounts, *coord.Memory, serveOptions, *cutJournals
 		}
 	}
 	t.Cleanup(func() { testOrderedOptions = nil })
-	x, m, o := restartLab(t)
+	x, m, o := restartLab(t, more...)
 	return x, m, o, c
 }
 

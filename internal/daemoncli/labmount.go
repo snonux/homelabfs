@@ -42,10 +42,11 @@ func (r labRefusal) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, r.end.
 
 // largeViewLimits are serveViewLimits for all_origin_nfs_lab_large: 512 KiB instead of 64,
 // and 255 changes instead of 63. A keeps a version and a claim of every change until the run
-// ends, so this is room for some databases and no way to a volume for use.
+// ends, so this is room for some databases and no way to a volume for use. Dependencies has
+// room for a source of each launch of C, of which there are transport.MaxReturns+1.
 var largeViewLimits = func() logicalview.Limits {
 	l := serveViewLimits
-	l.MaxSnapshotBytes, l.Versions, l.Claims, l.Identities = 512<<10, 256, 256, 1024
+	l.MaxSnapshotBytes, l.Versions, l.Claims, l.Identities, l.Dependencies = 512<<10, 256, 256, 1024, 128
 	return l
 }()
 
