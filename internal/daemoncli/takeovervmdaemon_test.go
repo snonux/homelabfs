@@ -63,6 +63,7 @@ func TestTakeoverVMDaemon(t *testing.T) {
 		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir)}
 		go x.writes(ctx)
 		go x.answers(ctx)
+		go x.rows(ctx)
 	}
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
@@ -112,6 +113,7 @@ func (x *vmLoad) writes(ctx context.Context) {
 			fmt.Println("done", x.name, n)
 			refused = ""
 		} else {
+			fmt.Println("ended", x.name, n) // with an error
 			refused = x.tells(refused, err)
 		}
 		n++
