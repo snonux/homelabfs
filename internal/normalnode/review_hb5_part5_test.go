@@ -36,7 +36,7 @@ func TestReviewHB5Part5BIsTwoCheckpointsBehind(t *testing.T) {
 
 // One byte of the installed checkpoint goes bad on B's disk after the resync is complete. A
 // later checkpoint is what cures that, so a request for it must be able to replace the bad one:
-// in the same lifetime, and behind a restart. RED on purpose: neither works.
+// in the same lifetime, and behind a restart. It was red before the fix.
 func TestReviewHB5Part5ADamagedInstalledCheckpointIsReplaced(t *testing.T) {
 	t.Parallel()
 	for i, restart := range []bool{false, true} {
@@ -314,7 +314,7 @@ func TestReviewHB5Part5ManyOperators(t *testing.T) {
 }
 
 // B's copy of C has a frame that went bad, and is closed since the restart: the replica that
-// needs a resync most. RED on purpose: one closed copy stops the whole install.
+// needs a resync most. It was red before the fix: one closed copy stopped the install.
 func TestReviewHB5Part5ADamagedCopyIsReplaced(t *testing.T) {
 	t.Parallel()
 	w := newResyncWorld(t, 6360).opened()
