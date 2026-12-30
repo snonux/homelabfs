@@ -46,6 +46,7 @@ type takeoverVMs struct {
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
 	// at is the node whose controller works and which has the client afterwards, lost the one that is replaced, and next the third one.
 	at, lost, next int
+	owner          bool                             // the first owner has a client too
 	runs           byte                             // of the broker, so far
 	again          [3]bool                          // the daemon was started again
 	said           syncBuffer                       // by the fence host
@@ -114,7 +115,7 @@ func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Cleanup(x.clean)
 	x.flags = x.formationDirs()
 	for m := range x.configs {
-		x.launches(m, m != 0)
+		x.launches(m, m != 0 || x.owner)
 	}
 	x.auth = x.formOrdered()
 	var err error

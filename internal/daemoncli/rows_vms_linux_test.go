@@ -119,6 +119,21 @@ func (x *takeoverVMs) letter(m int) string { return path.Base(x.client(m)) }
 // served, rest meanwhile. One that is not served says nothing new either.
 func (x *takeoverVMs) rowsHold(at int, others ...int) {
 	x.t.Helper()
+	clients := ""
+	for m := range x.configs {
+		if r := x.rowsOf(m); len(r.logSent) != 0 {
+			clients += x.letter(m)
+		}
+	}
+	if len(clients) != 2 {
+		x.t.Errorf("the clients %q wrote records", clients)
+	}
+	x.rowsShow(at, clients, others...)
+}
+
+// rowsShow is rowsHold for the clients with these letters, and says what node at shows of them.
+func (x *takeoverVMs) rowsShow(at int, clients string, others ...int) (got rowsShown) {
+	x.t.Helper()
 	dir := x.client(at)
 	for _, m := range append(others, at) {
 		x.on(m, nil, "touch "+x.client(m)+"/rows-hold")
@@ -134,24 +149,18 @@ func (x *takeoverVMs) rowsHold(at int, others ...int) {
 		})
 	}
 	ask, said := rowsShown{Logs: map[string][]byte{}}, map[string]rowsSaid{}
-	for m := range x.configs {
-		if r := x.rowsOf(m); len(r.logSent) != 0 {
-			client := x.letter(m)
-			said[client], ask.Logs[client] = r, nil
-			ask.Names = append(ask.Names, rowsAsked(client)...)
-		}
+	for _, c := range clients {
+		client := string(c)
+		said[client], ask.Logs[client] = rowsOf(x.logs[(c-'a')%3].String(), client), nil
+		ask.Names = append(ask.Names, rowsAsked(client)...)
 	}
 	raw, err := json.Marshal(ask)
 	if err != nil {
 		x.t.Fatal(err)
 	}
 	x.on(at, bytes.NewReader(raw), "rm -f "+dir+"/rows-shown; cat >"+dir+"/rows-read.part && mv "+dir+"/rows-read.part "+dir+"/rows-read")
-	var got rowsShown
 	if err := json.Unmarshal(x.on(at, nil, "for i in $(jot 150); do test -s "+dir+"/rows-shown && exec cat "+dir+"/rows-shown; sleep 1; done; exit 1"), &got); err != nil || got.Error != "" {
 		x.t.Fatalf("%v %s", err, got.Error)
-	}
-	if len(said) != 2 {
-		x.t.Errorf("%d clients wrote records", len(said))
 	}
 	for client, r := range said {
 		faults, late := r.judge(client, got)
@@ -160,6 +169,22 @@ func (x *takeoverVMs) rowsHold(at int, others ...int) {
 		}
 		x.t.Logf("client %s: %d of %d records and %d of %d renames were confirmed. Without an answer, and over a later record that has one: %v", client, len(r.logDone), len(r.logSent), len(r.nameDone), len(r.nameSent), late)
 	}
+	return got
+}
+
+// rests waits until both clients at m, which are told to hold, have no call open and send no other one.
+func (x *takeoverVMs) rests(m int) {
+	x.t.Helper()
+	sent := -1
+	x.until("clients that rest at "+x.names[m], func() error {
+		r := x.rowsOf(m)
+		n := len(x.writes(m, "sent")) + len(r.logSent) + len(r.nameSent)
+		if open := x.rowsOpen(m); len(open) != 0 || n != sent {
+			sent = n
+			return fmt.Errorf("%d calls, open %v", n, open)
+		}
+		return nil
+	})
 }
 
 // rowsOpen are the calls of the clients at m that are sent and have no answer. Each of the two has one at most: a later one says that the
@@ -304,9 +329,16 @@ func (x *takeoverVMs) blocked(block string, others ...string) {
 // R04, R01 and R02: C is cut off from both others while A and the client of B go on, and B has a slow disk. Then A loses its power, with
 // calls of B's client open and the end of its journal not on B's disk, as far as A knows. C, which lacks much of A's journal, takes over
 // with B. It confirms nothing before the last step opens it. The open calls count or do not, and nothing that was confirmed is gone.
+//
+// The clients of C have no call open as C is cut off, and ask again behind it. A node that is away with a write open keeps its slot, and
+// then A refuses every other write until it is back or there is a new authority (WAITING(slot-holder)). So B could not go on.
 func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
+	hold := x.client(2) + "/hold " + x.client(2) + "/rows-hold"
+	x.on(2, nil, "touch "+hold)
+	x.rests(2)
 	x.cuts(2, wireOff)
+	x.on(2, nil, "rm "+hold)
 	x.quiet("C is cut off", 2)
 	if err := x.fences.SlowDisk(t.Context(), x.names[1], vmSlowDisk); err != nil {
 		t.Fatal(err)
