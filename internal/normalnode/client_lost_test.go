@@ -280,7 +280,7 @@ func TestRequestQueuedAfterItsSessionClosed(t *testing.T) {
 	}
 	command := fsapi.Command{Operation: fsapi.Create, Mount: stream.Volume, Parent: root, Name: "late", Mode: 0o644, Flags: clientFlags}
 	late := func(session fsapi.UUID) record.UUID {
-		wire, _, err := c.clients[roleC].claim(clientCall{fsapi.NewRequest(fsapi.Cred{}), command}, stream, nil)
+		wire, _, err := c.clients[roleC].claim(clientCall{request: fsapi.NewRequest(fsapi.Cred{}), command: command}, stream, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -334,7 +334,7 @@ func TestClientSessionEndsBeforeTheCallWaits(t *testing.T) {
 			r.mu.Unlock()
 			ended = true
 		}}
-		call := clientCall{fsapi.NewRequest(fsapi.Cred{}), fsapi.Command{Operation: operation, Mount: c.authority.Volumes[0].Volume, Object: root}}
+		call := clientCall{request: fsapi.NewRequest(fsapi.Cred{}), command: fsapi.Command{Operation: operation, Mount: c.authority.Volumes[0].Volume, Object: root}}
 		run := k.read
 		if operation == fsapi.Create {
 			call.command = fsapi.Command{Operation: operation, Mount: call.command.Mount, Parent: root, Name: "file", Mode: 0o644, Flags: clientFlags}

@@ -28,10 +28,27 @@ type OrderCertificates struct {
 	Certificates [][]byte `wire:"min=1,max=256"`
 }
 
-// OrderControl reports whether payload is one of kinds 47 and 48.
+// OrderStart is kind 58, A to every other node of the authority: A made the start of a recovery at slot Serial and
+// keeps it (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 15). The node is to make
+// it too, from its own frames. Base is the start that it was made from, absent for the first baseline.
+// With Base A also says that it noted that one as kept by every node.
+type OrderStart struct {
+	Serial uint64 `wire:"min=1"`
+	Base   *Hash
+	Digest Hash
+}
+
+// OrderStartProven is kind 59, the answer to A: the digest that the sender found for the start at slot Serial.
+// If it is A's, the sender keeps that start durably.
+type OrderStartProven struct {
+	Serial uint64 `wire:"min=1"`
+	Digest Hash
+}
+
+// OrderControl reports whether payload is one of kinds 47, 48, 58 and 59.
 func OrderControl(payload any) bool {
 	switch payload.(type) {
-	case OrderKnown, OrderCertificates:
+	case OrderKnown, OrderCertificates, OrderStart, OrderStartProven:
 		return true
 	}
 	return false
@@ -43,6 +60,10 @@ func orderPayload(kind uint16) any {
 		return OrderKnown{}
 	case ControlOrderCertificatesKind:
 		return OrderCertificates{}
+	case ControlOrderStartKind:
+		return OrderStart{}
+	case ControlOrderStartProvenKind:
+		return OrderStartProven{}
 	}
 	return nil
 }
@@ -53,6 +74,10 @@ func orderControlKind(payload any) uint16 {
 		return ControlOrderKnownKind
 	case OrderCertificates:
 		return ControlOrderCertificatesKind
+	case OrderStart:
+		return ControlOrderStartKind
+	case OrderStartProven:
+		return ControlOrderStartProvenKind
 	}
 	return 0
 }
@@ -62,7 +87,7 @@ func controlLimit(kind uint16) (limit int, what string) {
 	switch {
 	case transactionControlKind(kind):
 		return MaxTransactionControl, "transaction control size"
-	case kind == ControlOrderKnownKind || kind == ControlOrderCertificatesKind:
+	case kind == ControlOrderKnownKind || kind == ControlOrderCertificatesKind || kind == ControlOrderStartKind || kind == ControlOrderStartProvenKind:
 		return MaxOrderControl, "order control size"
 	case kind >= ControlStepAskKind && kind <= ControlFenceSaidKind:
 		return MaxStepControl, "step control size"

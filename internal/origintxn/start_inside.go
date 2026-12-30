@@ -60,6 +60,19 @@ func (b *inside) anchor(s record.OriginStream) uint64 {
 	return max(b.sources[s].Through, 1)
 }
 
+// At is the last frame of stream that the start covers, nil if it has none or s is nil.
+func (s *Start) At(stream record.OriginStream) *record.NormalRef {
+	if s == nil {
+		return nil
+	}
+	for _, c := range s.Checkpoint.Manifest.Sources {
+		if c.Stream == stream {
+			return c.Last
+		}
+	}
+	return nil
+}
+
 // goesOn refuses a prefix that leaves out a stream of the start that it begins at, or ends at or
 // below the start.
 func (p Prefix) goesOn(from *inside, cuts map[record.OriginStream]record.SourceCut) error {

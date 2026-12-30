@@ -22,13 +22,14 @@ var ErrNotNext = errors.New("the start does not go on from the last one that is 
 // Starts keeps the starts inside an authority that this node proved, in their order
 // (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 13).
 //
-// It has two directories. In parts is a file for the frame of each checkpoint, for its table of
+// It has three directories. In parts is a file for the frame of each checkpoint, for its table of
 // operations, for each image and for each payload of an image, each named by its own hash. In
 // digests is a file for each start, with the start's digest and the name of its frame. That file is
 // the commit: it is written once all parts are durable. So a power cut leaves the starts of before,
 // or the new one as well and whole. Parts that no digest names are what is left of a Keep that was
 // cut; the next Keep removes them. Nothing else is removed yet. The loss of the last digest file
-// looks the same, and cannot be seen here (ErrCorrupt).
+// looks the same, and is seen only if agreed names that start (ErrCorrupt). In agreed is a file for
+// each start of which this node knows that every node keeps it (Agree).
 //
 // origintxn.Start asks that the digest comes from no store that the checkpoint comes from. That is
 // about a checkpoint that somebody else made: a digest beside it says nothing. This store is the
@@ -43,6 +44,8 @@ var ErrNotNext = errors.New("the start does not go on from the last one that is 
 type Starts struct {
 	files        // the digests
 	parts  files // only its directory is used
+	agreed files // the notes of Agree
+	last   int   // of kept, the last one with such a note, or -1
 	images storage.Limits
 	kept   []keptStart     // as names
 	named  map[string]bool // the parts of kept
@@ -62,6 +65,7 @@ type keptStart struct {
 	digest           record.Hash
 	predecessor      *record.Hash
 	highest          map[record.Hash]uint64 // of each authority in line
+	sources          []record.SourceCut
 }
 
 // part is one file of parts. A payload is named by storage.PayloadDigest, all else by SHA-256.
@@ -76,7 +80,7 @@ func OpenStarts(ctx context.Context, b Backend, dir string, limits StartLimits) 
 	if limits.Bytes == 0 {
 		limits.Bytes = 1 << 30
 	}
-	s := &Starts{images: limits.Images, named: map[string]bool{}, loose: map[string]bool{}}
+	s := &Starts{images: limits.Images, last: -1, named: map[string]bool{}, loose: map[string]bool{}}
 	var notes []startNote
 	if err := s.open(ctx, b, path.Join(dir, "digests"), limits.Limits, func(raw []byte) error {
 		n, err := decodeStartNote(raw)
@@ -101,6 +105,9 @@ func OpenStarts(ctx context.Context, b Backend, dir string, limits StartLimits) 
 		if err := s.reopen(ctx, n); err != nil {
 			return nil, fmt.Errorf("start %x: %w", n.digest[:4], err)
 		}
+	}
+	if err := s.agreed.open(ctx, b, path.Join(dir, "agreed"), Limits{Records: s.limits.Records}, s.reagree); err != nil {
+		return nil, fmt.Errorf("the agreed starts: %w", err)
 	}
 	return s, nil
 }
@@ -193,7 +200,7 @@ func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []stora
 	if err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
-	if i := slices.IndexFunc(s.kept, func(x keptStart) bool { return x.digest == k.digest }); i >= 0 {
+	if i := s.at(k.digest); i >= 0 {
 		if _, _, err := s.whole(ctx, i); err != nil {
 			return fmt.Errorf("keepstore: start %x: %w", k.digest[:4], err)
 		}
@@ -250,7 +257,7 @@ func (s *Starts) LoadDigest(ctx context.Context, digest record.Hash) (*origintxn
 	if s.err != nil {
 		return nil, nil, false, s.err
 	}
-	i := slices.IndexFunc(s.kept, func(k keptStart) bool { return k.digest == digest })
+	i := s.at(digest)
 	if i < 0 {
 		return nil, nil, false, nil
 	}

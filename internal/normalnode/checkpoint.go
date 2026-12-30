@@ -707,7 +707,12 @@ func firstOf(s CheckpointStream) uint64 {
 
 // eachFrame hands the durable frames of s to do, until it says false or they end.
 func eachFrame(ctx context.Context, s CheckpointStream, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
-	cursor, err := s.Source.Cursor(ctx, nil)
+	return eachFrameBehind(ctx, s.Source, nil, do)
+}
+
+// eachFrameBehind is eachFrame behind the frame after, or from the first one if that is nil.
+func eachFrameBehind(ctx context.Context, src CheckpointSource, after *record.NormalRef, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
+	cursor, err := src.Cursor(ctx, after)
 	if err != nil {
 		return err
 	}

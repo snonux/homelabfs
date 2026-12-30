@@ -43,11 +43,14 @@ const maxMountHandles = 256
 // nothing, creation of a file that may exist, times of "now", and Sync.
 //
 // A change whose outcome is in doubt, or whose barrier failed, ends it and the
-// session with A for good, and the lab run with it.
+// session with A for good, and the lab run with it. With ClientOptions.LabTakeover it waits instead
+// (lab_mount_takeover.go).
 type LabMount struct {
 	client *Client
 	header record.ControlHeader // A to C, fixed by bind
 	server atomic.Pointer[func([]byte) []byte]
+	quit   context.Context // Quit ends it
+	quits  context.CancelFunc
 
 	mu      sync.Mutex
 	bound   bool
@@ -77,12 +80,12 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if c == nil || c.mount == nil {
 		return nil, fsapi.Unsupported
 	}
-	a, _, err := c.repl.clientAuthority()
+	a, hash, err := c.repl.clientAuthority()
+	if err == nil {
+		err = c.mountsHere(a, hash)
+	}
 	if err != nil {
 		return nil, err
-	}
-	if c.repl.local == a.Sequencer || c.repl.local == a.OwnerPartner {
-		return nil, fsapi.Unsupported
 	}
 	m := c.mount
 	m.mu.Lock()
@@ -90,7 +93,7 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 		m.mu.Unlock()
 		return nil, fsapi.Stale
 	}
-	if !m.bound {
+	if !m.bound && !c.survives {
 		h, err := c.labHeader()
 		if err != nil {
 			m.mu.Unlock()
@@ -107,7 +110,7 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.returned { // the volume has a history, and its root perhaps another mode
+	if c.returned || c.survives && !record.FirstAuthority(a) { // the volume has a history, and its root perhaps another mode
 		if r := m.run(ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}); r.Code != fsapi.OK {
 			return nil, r.Code
 		}
@@ -143,7 +146,11 @@ func (m *LabMount) Dispatch(ctx context.Context, r *fsapi.Request, q fsapi.Comma
 func (m *LabMount) Failed() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.failed && m.bound && !m.client.labLive(m.header) {
+	gone := m.bound && !m.client.labLive(m.header)
+	if m.client.survives {
+		gone = m.leads()
+	}
+	if !m.failed && gone {
 		m.end()
 	}
 	return m.failed
@@ -158,10 +165,16 @@ func (m *LabMount) Lost() {
 
 // end needs m.mu. A learns of it by the end of the session.
 func (m *LabMount) end() {
-	if !m.failed {
-		m.failed = true
-		m.client.repl.CloseSession(m.header.Session)
+	if m.failed {
+		return
 	}
+	m.failed = true
+	if m.client.survives { // no header was bound
+		if h, err := m.client.labHeader(); err == nil {
+			m.header = h
+		}
+	}
+	m.client.repl.CloseSession(m.header.Session)
 }
 
 func (m *LabMount) call(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
@@ -387,7 +400,11 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	if done {
 		return fsapi.Result{}
 	}
-	r := m.run(ctx, cred, q)
+	run := m.run
+	if m.client.survives {
+		run = m.syncs
+	}
+	r := run(ctx, cred, q)
 	switch r.Code {
 	case fsapi.OK:
 	case fsapi.NotFound, fsapi.Stale, fsapi.Invalid:
@@ -402,10 +419,17 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	return r
 }
 
-// run is one command of the client path. An admitted one is never left.
 func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	if m.client.survives {
+		return m.over(ctx, cred, q)
+	}
+	return m.once(ctx, cred, q, nil)
+}
+
+// once is one command of the client path. An admitted one is never left.
+func (m *LabMount) once(ctx context.Context, cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
 	r := fsapi.NewRequest(cred)
-	if err := m.client.dispatch(ctx, r, q, record.RequestID{}); err != nil {
+	if err := m.client.admit(ctx, r, q, clientJob{clientCall: clientCall{doubt: d}}); err != nil {
 		return failed(err)
 	}
 	out, err := r.Completion().Wait(context.WithoutCancel(ctx))

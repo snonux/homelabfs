@@ -18,6 +18,7 @@ type view struct {
 	snapshots        bool // SnapshotAsk and SnapshotAnswer admitted (AdmitSnapshotRecords)
 	barriers         bool // client sync admitted (AdmitClientBarriers)
 	placement        bool // placement exchange admitted (AdmitPlacementSummaries)
+	goesOn           bool // the lab frontend goes on over a takeover (AdmitLabTakeover)
 	incoming         bool
 	sender, receiver record.Launch
 	// senderRoles and receiverRoles are the declared roles (zero before READY).
@@ -98,7 +99,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, barriers: a.barriers, placement: a.placement, incoming: d == transport.Incoming}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, barriers: a.barriers, placement: a.placement, goesOn: a.goesOn, incoming: d == transport.Incoming}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -138,8 +139,8 @@ func (v view) controlRoles(payload any) error {
 	case record.StageChunk:
 		return v.stage(v.receiver, Sequencer, Origin)
 	case record.Request, record.Cancel:
-		if v.session.frontend && !frontendPair(v.auth.authority, v.sender, v.receiver) {
-			return fmt.Errorf("only C accepts lab mutations")
+		if v.session.frontend && !v.clientsNode() {
+			return fmt.Errorf("only C accepts lab mutations, and behind a takeover only the partner")
 		}
 		return v.need(Origin, Sequencer)
 	case record.RequestReply, record.CancelReply, record.Published:
@@ -188,6 +189,10 @@ func (v view) placementOrTransaction(payload any) error {
 		return v.partners(v.receiver, v.sender)
 	case record.OrderCertificates:
 		return v.partners(v.sender, v.receiver)
+	case record.OrderStart:
+		return v.starts(v.sender)
+	case record.OrderStartProven:
+		return v.starts(v.receiver)
 	}
 	return fmt.Errorf("unknown control body")
 }
@@ -226,6 +231,20 @@ func (v view) partners(a, b record.Launch) error {
 		return fmt.Errorf("session not READY")
 	case a != v.auth.authority.Sequencer || b != v.auth.authority.OwnerPartner:
 		return fmt.Errorf("not between the installed sequencer and its owner partner")
+	}
+	return nil
+}
+
+// starts (r15 6d) admits what A and any other node tell each other about the starts of a recovery. The
+// sessions are only between nodes of the authority.
+func (v view) starts(a record.Launch) error {
+	switch {
+	case !v.session.order:
+		return fmt.Errorf("the one order is not negotiated on this session")
+	case !v.session.ready:
+		return fmt.Errorf("session not READY")
+	case a != v.auth.authority.Sequencer:
+		return fmt.Errorf("not to or from the installed sequencer")
 	}
 	return nil
 }

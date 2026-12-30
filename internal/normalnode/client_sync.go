@@ -53,10 +53,10 @@ func (c *Client) syncCall(call clientCall) fsapi.Result {
 	case fsapi.DirectoryDurability:
 		scope = origin.DirectorySync
 	}
-	return c.syncBarrier(ctx, scope)
+	return c.syncBarrier(ctx, scope, call.doubt)
 }
 
-func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope) fsapi.Result {
+func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope, d *doubt) fsapi.Result {
 	a, _, err := c.repl.clientAuthority()
 	if err != nil {
 		return failed(err)
@@ -76,9 +76,15 @@ func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope) fsa
 	}
 	c.syncs++
 	if _, err := o.SubmitBarrier(sending(ctx), id, scope); err != nil {
+		if d != nil {
+			d.lost = syncLost(err)
+		}
 		return failed(err)
 	}
 	st, err := o.WaitBarrier(ctx, id)
+	if d != nil {
+		d.lost = err != nil && syncLost(err)
+	}
 	if err != nil || st.State != origin.BarrierDone {
 		return failed(err)
 	}

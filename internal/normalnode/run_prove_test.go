@@ -38,7 +38,7 @@ func (w *powerWorld) provers(d *takeoverDisks) (out [3]*startProver) {
 		out[i] = &startProver{takeovers: d, starts: s, first: fsservice.TransactionRecovery{
 			Evidence: origintxn.RecoverInput{Baseline: base, OwnWrites: true, OthersWrites: true},
 			Images:   []storage.Snapshot{image}, Limits: limits, MaxBytes: a.cfg.Limits.WithDefaults().MaxSnapshotBytes,
-		}, frames: func(_ context.Context, a record.NormalAuthority) ([]origintxn.Journal, error) {
+		}, frames: func(_ context.Context, a record.NormalAuthority, _ *origintxn.Start) (streamFrames, error) {
 			own := slices.Clone(w.whileARuns().Journals)
 			for i, j := range own {
 				own[i].Frames = slices.DeleteFunc(slices.Clone(j.Frames), func(raw []byte) bool {
@@ -46,10 +46,16 @@ func (w *powerWorld) provers(d *takeoverDisks) (out [3]*startProver) {
 					return err != nil || ref.Stream.Epoch != a.Volumes[0].Epoch
 				})
 			}
-			return own, nil
+			return streamFrames{journals: own}, nil
 		}}
 	}
 	return out
+}
+
+// makeNext makes the next start behind the last one that p keeps, whoever else has that.
+func (p *startProver) makeNext(ctx context.Context, a record.NormalAuthority) (madeStart, error, error) {
+	last, _ := p.starts.Last()
+	return p.make(ctx, a, last.Digest)
 }
 
 // A makes starts while it runs, and each other node proves them for itself, in order and later. After
@@ -64,7 +70,7 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	}
 	p := w.provers(d)
 	ctx := t.Context()
-	if _, _, err := p[0].make(ctx, w.authority); !errors.Is(err, startproof.ErrNoPlace) {
+	if _, _, err := p[0].makeNext(ctx, w.authority); !errors.Is(err, startproof.ErrNoPlace) {
 		t.Fatalf("a start of nothing: %v", err)
 	}
 	transactions := 0
@@ -84,7 +90,7 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	}
 	make := func(i int) madeStart {
 		t.Helper()
-		m, _, err := p[i].make(ctx, w.authority)
+		m, _, err := p[i].makeNext(ctx, w.authority)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +107,7 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	first := w.authority
 	work("five", "own", true)
 	one := make(0)
-	if _, _, err := p[0].make(ctx, first); !errors.Is(err, startproof.ErrNoPlace) {
+	if _, _, err := p[0].makeNext(ctx, first); !errors.Is(err, startproof.ErrNoPlace) {
 		t.Fatalf("a second start at one slot: %v", err)
 	}
 	prove(1, first, one)
@@ -156,21 +162,21 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	prove(2, second, five)
 	lost := *p[2]
 	lost.takeovers = noTakeovers{}
-	if _, err := lost.evidence(ctx, second, five.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(takeover)") {
+	if _, _, err := lost.evidence(ctx, second, five.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(takeover)") {
 		t.Fatalf("without what the second authority began from: %v", err)
 	}
 
 	// The recovery of the second authority may have begun at a start itself: then it is proven from there.
 	x := lost
 	x.takeovers = begunAt{d, two.Digest}
-	in, err := x.evidence(ctx, second, four.Authority, two.Digest)
+	in, _, err := x.evidence(ctx, second, four.Authority, two.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s, _, err := startproof.Make(ctx, in, four.Serial); err != nil || s.Digest != four.Digest {
 		t.Fatalf("behind a takeover that began at a start: %v", err)
 	}
-	if _, err := x.evidence(ctx, second, four.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(start)") {
+	if _, _, err := x.evidence(ctx, second, four.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(start)") {
 		t.Fatalf("from the first baseline behind such a takeover: %v", err)
 	}
 
@@ -226,7 +232,7 @@ func TestStartsBeforeTheFirstSession(t *testing.T) {
 			if err := w.published(w.asks(own), own); err != nil {
 				t.Fatal(err)
 			}
-			m, short, err := p[0].make(t.Context(), w.authority)
+			m, short, err := p[0].makeNext(t.Context(), w.authority)
 			if err != nil || short != nil || m.Base != last.Digest {
 				t.Fatalf("%+v: %v, %v", m, short, err)
 			}
@@ -258,7 +264,7 @@ func TestANodeDoesNotVouchForADamagedStart(t *testing.T) {
 		t.Fatal("dark")
 	}
 	p := w.provers(newTakeoverDisks(w))
-	m, _, err := p[0].make(t.Context(), w.authority)
+	m, _, err := p[0].makeNext(t.Context(), w.authority)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +306,7 @@ func TestAStartHasNotTooManyFrames(t *testing.T) {
 	p := w.provers(newTakeoverDisks(w))
 	p[0].frameLimit = 40
 	for last := uint64(0); ; {
-		m, short, err := p[0].make(t.Context(), w.authority)
+		m, short, err := p[0].makeNext(t.Context(), w.authority)
 		if errors.Is(err, startproof.ErrNoPlace) && last > 0 {
 			return
 		}
@@ -335,7 +341,7 @@ func TestAMakesSeveralStartsWhenItIsBehind(t *testing.T) {
 	var starts []madeStart
 	back := false
 	for {
-		m, _, err := p[0].make(t.Context(), w.authority)
+		m, _, err := p[0].makeNext(t.Context(), w.authority)
 		if errors.Is(err, startproof.ErrNoPlace) {
 			break
 		}
@@ -374,10 +380,4 @@ func (b begunAt) Load(ctx context.Context, a record.Hash) (origintxn.Takeover, b
 	t, ok, err := b.takeoverDisks.Load(ctx, a)
 	t.Start, t.Baseline = b.start, record.Hash{}
 	return t, ok, err
-}
-
-type noTakeovers struct{}
-
-func (noTakeovers) Load(context.Context, record.Hash) (origintxn.Takeover, bool, error) {
-	return origintxn.Takeover{}, false, nil
 }

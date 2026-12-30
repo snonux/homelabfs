@@ -15,6 +15,10 @@ import (
 // Every node that has these slots finds the same place, whatever else its journals have by then:
 // a stream with nothing of these slots is left out, and Within takes its frames away too.
 //
+// Between those frames lie the checkpoints that a receiver writes of its copies (NormalFrontier), and they name
+// frames of other streams. Each stream is read up to those too. None of them is of a later slot: A grants
+// one only when the result of the slot before is protected, so all that is named here was written before that.
+//
 // It only finds the place. That the slots are whole is for RecoverPrefix to say.
 func PrefixAt(a record.NormalAuthority, from *Start, journals []Journal, serial uint64) (Prefix, error) {
 	hash, err := record.NormalAuthorityHash(a)
@@ -30,6 +34,7 @@ func PrefixAt(a record.NormalAuthority, from *Start, journals []Journal, serial 
 		}
 	}
 	var p Prefix
+	frontiers := map[record.OriginStream][]decoded{}
 	for _, j := range journals {
 		for _, raw := range j.Frames {
 			d, err := decode(raw)
@@ -38,6 +43,9 @@ func PrefixAt(a record.NormalAuthority, from *Start, journals []Journal, serial 
 			}
 			if !c.has(d.ref.Stream) {
 				continue
+			}
+			if d.ref.Kind == record.NormalFrontierKind {
+				frontiers[d.ref.Stream] = append(frontiers[d.ref.Stream], d)
 			}
 			slot, ok, err := slotNamed(d)
 			if err != nil {
@@ -62,8 +70,39 @@ func PrefixAt(a record.NormalAuthority, from *Start, journals []Journal, serial 
 	if p.Cut.Slot.Serial == 0 {
 		return Prefix{}, fmt.Errorf("%w: no certificate of A for slot %d", ErrWaiting, serial)
 	}
+	widen(cuts, frontiers, func(stream record.OriginStream) (record.SourceCut, bool) {
+		return record.SourceCut{Stream: stream, Anchor: b.anchor(stream)}, c.has(stream)
+	})
 	p.Sources = slices.SortedFunc(maps.Values(cuts), func(x, y record.SourceCut) int { return compareSources(x.Stream, y.Stream) })
 	return p, nil
+}
+
+// widen moves cuts on until they have all that the frontiers within them name. first is the cut of a stream
+// that has none yet, and whether it is one of the authority. That each named frame is here is for RecoverPrefix.
+func widen(cuts map[record.OriginStream]record.SourceCut, frontiers map[record.OriginStream][]decoded, first func(record.OriginStream) (record.SourceCut, bool)) {
+	for more := true; more; {
+		more = false
+		for stream, list := range frontiers {
+			frontiers[stream] = slices.DeleteFunc(list, func(d decoded) bool {
+				if d.ref.Sequence > cuts[stream].Through {
+					return false
+				}
+				for _, ref := range typedRefs(d.rec.Payload) {
+					s, listed := cuts[ref.Stream]
+					if !listed {
+						if s, listed = first(ref.Stream); !listed {
+							continue
+						}
+					}
+					if ref.Sequence > s.Through {
+						s.Through, s.Last, more = ref.Sequence, &ref, true
+						cuts[ref.Stream] = s
+					}
+				}
+				return true
+			})
+		}
+	}
 }
 
 // slotNamed is the slot that a frame of the slot itself names: its grant, fragment, choice,
