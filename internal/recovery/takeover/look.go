@@ -59,6 +59,22 @@ type seen struct {
 
 func (s seen) volume() record.UUID { return s.authority.Volumes[0].Volume }
 
+// lookAtBegun: C4 reads the logs of all earlier attempts for their launches. One that cannot be read, or does not name its pair,
+// has to be known before a node is stopped, and before A is. An attempt begins with what they say too, so an earlier directory
+// that is moved away is not missed.
+func (c *Controller) lookAtBegun(ctx context.Context, l *lines, volume record.UUID, old record.Hash) error {
+	known, err := c.begun(ctx, volume, old)
+	switch {
+	case err == nil:
+		c.tells(old, known)
+	case errors.Is(err, transition.ErrNoPair):
+		l.add(BlockDiscovery, NeedsNoPair, "%v", err)
+	case !l.damaged(err):
+		return errors.Join(err, ctx.Err())
+	}
+	return nil
+}
+
 // look gives every line that it finds. own is the attempt that looks, zero before there is one. An
 // error is the end of ctx or of a log.
 func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
@@ -94,15 +110,8 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
 	l.selected(ctx, c.cfg.Close, s.authority)
-	// C4 reads the logs of all earlier attempts for their launches. One that cannot be read, or does not name its pair, has to be
-	// known before a node is stopped, and before A is.
-	switch known, err := c.begun(ctx, s.volume(), cmd.Authority); {
-	case err == nil: // so the attempt begins with them too, and an earlier directory that is moved away is not missed
-		c.tells(cmd.Authority, known)
-	case errors.Is(err, transition.ErrNoPair):
-		l.add(BlockDiscovery, NeedsNoPair, "%v", err)
-	case err != nil && !l.damaged(err):
-		return s, l, errors.Join(err, ctx.Err())
+	if err := c.lookAtBegun(ctx, &l, s.volume(), cmd.Authority); err != nil {
+		return s, l, err
 	}
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
