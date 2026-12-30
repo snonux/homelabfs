@@ -17,7 +17,7 @@ import (
 
 // carries brings each ask of the daemon at m to the fence host and the answer back, as a person or a script does, until ctx ends.
 // dir is the folder of the exchange on the VM. It says what went wrong once, and goes on: a daemon waits and asks again.
-func (x *takeoverVMs) carries(ctx context.Context, m int, dir string) { //nolint:unused // the test uses it as soon as a daemon asks (ad5, T12)
+func (x *takeoverVMs) carries(ctx context.Context, m int, dir string) {
 	local, brought, said := x.t.TempDir(), map[string]bool{}, ""
 	for ; ctx.Err() == nil; time.Sleep(time.Second) {
 		err := x.carry(ctx, m, dir, local, brought)
@@ -28,7 +28,7 @@ func (x *takeoverVMs) carries(ctx context.Context, m int, dir string) { //nolint
 	}
 }
 
-func (x *takeoverVMs) carry(ctx context.Context, m int, dir, local string, brought map[string]bool) error { //nolint:unused // as carries
+func (x *takeoverVMs) carry(ctx context.Context, m int, dir, local string, brought map[string]bool) error {
 	// A half written ask has another name (.new-*), and ls does not show it.
 	out, err := x.vm(ctx, "ssh", x.names[m], "cd "+dir+"/ask 2>/dev/null && set -- $(ls) && [ $# -gt 0 ] && exec tar -cf - \"$@\"; exit 0").Output()
 	if err != nil {
@@ -61,7 +61,7 @@ func (x *takeoverVMs) carry(ctx context.Context, m int, dir, local string, broug
 }
 
 // unpackAsks writes the files of an archive that are not in dir yet.
-func unpackAsks(archive []byte, dir string) error { //nolint:unused // as carries
+func unpackAsks(archive []byte, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

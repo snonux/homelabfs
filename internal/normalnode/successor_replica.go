@@ -48,6 +48,9 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 	if self == a.Sequencer.Node || self == a.OwnerPartner.Node {
 		return false, ErrSuccessorLaunch
 	}
+	if err := n.join(ctx, a, c.Hash); err != nil { // as before any install: the next takeover may have to stop this very launch
+		return false, err
+	}
 	if err := t.successors.keepsFollowed(ctx, etcd, c); err != nil {
 		return false, err
 	}
@@ -80,6 +83,9 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 	}
 	return true, nil
 }
+
+// HasStoredSuccessor says whether a successor lies beside the authority file, by its name only.
+func (n *Node) HasStoredSuccessor() (bool, error) { return HasSuccessorFiles(n.authorityFile) }
 
 // onlyCopies says whether this node only keeps copies under the authority hash.
 func (r *Replication) onlyCopies(hash record.Hash) bool {

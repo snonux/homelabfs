@@ -315,6 +315,8 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 		return t.acceptEtcd(ctx, r)
 	case admin.OpTakeoverFloors:
 		return t.settleFloors(ctx, r)
+	case admin.OpTakeoverBase:
+		return t.savesBase(ctx)
 	case admin.OpTakeoverEnd:
 		volume, attempt, err := twoIDs(r.Volume, r.Attempt)
 		if err != nil {

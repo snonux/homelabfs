@@ -65,6 +65,7 @@ type takeoverFence struct {
 	node   normalnode.FenceOptions
 	broker exclusion.Broker
 	orders *approvals.Orders
+	base   func(ctx context.Context) ([]string, error) // makes the file for a node that comes back
 	settle func(ctx context.Context, isNew bool) error
 	lacks  func(ctx context.Context) ([]string, error) // the guests without a floor here
 }

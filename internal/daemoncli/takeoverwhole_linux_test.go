@@ -38,6 +38,8 @@ type wholeLab struct {
 	p    *proof
 	rig  *exclusiontest.Rig
 	dirs [3]string
+	at   int         // the daemon whose controller works
+	lost record.UUID // the node that it takes the role of
 
 	mu   sync.Mutex // of the rig, which is made for one goroutine
 	away bool       // nobody answers for the broker
@@ -59,7 +61,8 @@ var wholeBegan = time.Now()
 
 func newWholeLab(t *testing.T) *wholeLab {
 	t.Helper()
-	l := &wholeLab{commandLab: newCommandLab(t)}
+	l := &wholeLab{commandLab: newCommandLab(t), at: 2}
+	l.lost = l.node(0)
 	l.settings = record.SettingsManifest(false)
 	l.retirement(true)
 	l.gated()
@@ -97,12 +100,21 @@ func (l *wholeLab) fenced(m int) string {
 	l.t.Helper()
 	dir := filepath.Join(l.t.TempDir(), "fence")
 	guest := filepath.Join(l.t.TempDir(), "guest-launch")
-	raw, err := exclusion.EncodeGuest(l.rig.Guest(l.node(m)).Target)
-	if err = errors.Join(err, os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "allowlist"), l.rig.Allowlist, 0o600), os.WriteFile(guest, raw, 0o600)); err != nil {
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "allowlist"), l.rig.Allowlist, 0o600)); err != nil {
 		l.t.Fatal(err)
 	}
+	l.boots(m, guest)
 	l.set(m, func(c *Config) { c.AllOriginTakeoverFenceDir, c.AllOriginTakeoverGuestLaunch = dir, guest })
 	return dir
+}
+
+// boots is the host, which says to the guest of node m which launch it is.
+func (l *wholeLab) boots(m int, guest string) {
+	l.t.Helper()
+	raw, err := exclusion.EncodeGuest(l.rig.Guest(l.node(m)).Target)
+	if err = errors.Join(err, os.WriteFile(guest, raw, 0o600)); err != nil {
+		l.t.Fatal(err)
+	}
 }
 
 // opts is the released daemon with a quicker clock for C3.
@@ -140,7 +152,7 @@ func (l *wholeLab) broker() {
 		for ctx.Err() == nil {
 			l.mu.Lock()
 			if !l.away {
-				if _, err := brokerfiles.Serve(ctx, l.dirs[2], l.rig.Client()); err != nil && ctx.Err() == nil {
+				if _, err := brokerfiles.Serve(ctx, l.dirs[l.at], l.rig.Client()); err != nil && ctx.Err() == nil {
 					l.t.Errorf("the broker: %v", err)
 				}
 			}
@@ -165,36 +177,42 @@ func (l *wholeLab) approves(want *admin.TakeoverApproval, attempt string) {
 		l.t.Fatal(err)
 	}
 	l.mu.Lock()
-	run, err := l.rig.Run(l.t.Context(), id, l.rig.Guests[0].Target)
+	run, err := l.rig.Run(l.t.Context(), id, l.rig.Guest(l.lost).Target)
 	l.mu.Unlock()
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	raw, err := json.Marshal(approvals.Approval{Version: 1, Attempt: attempt, Number: want.Number, Run: run.String(), PlanSHA256: hex.EncodeToString(exclusiontest.PlanDigest[:]),
 		Target: approvals.Target{VM: want.VM, Node: want.Node, Incarnation: want.Incarnation, Launch: want.Launch}})
-	name := filepath.Join(l.dirs[2], want.File)
+	name := filepath.Join(l.dirs[l.at], want.File)
 	if err = errors.Join(err, os.WriteFile(name+".new", raw, 0o600), os.Rename(name+".new", name)); err != nil {
 		l.t.Fatal(err)
 	}
 }
 
-// waitsForAPerson is the approval that the status of C names for the stop of the guest of A.
+// waitsForAPerson is the approval that the status of the controller names for the stop of the guest of the lost node.
 func (l *wholeLab) waitsForAPerson() *admin.TakeoverApproval {
 	l.t.Helper()
-	c := l.comesTo(2, "the wait for a person", func(c *admin.TakeoverController) bool { return c.Approval != nil })
-	target := approvals.TargetOf(l.rig.Guest(l.node(0)).Target)
-	if a := c.Approval; c.State != "WAITING("+takeover.WaitsForApproval+l.configs[0].NodeID+")" || c.Step != "C3" || a.VM != target.VM || a.Node != target.Node || a.Incarnation != target.Incarnation ||
+	c := l.comesTo(l.at, "the wait for a person", func(c *admin.TakeoverController) bool { return c.Approval != nil })
+	target := approvals.TargetOf(l.rig.Guest(l.lost).Target)
+	if a := c.Approval; c.State != "WAITING("+takeover.WaitsForApproval+l.lost.String()+")" || c.Step != "C3" || a.VM != target.VM || a.Node != target.Node || a.Incarnation != target.Incarnation ||
 		a.Launch != target.Launch || a.File != "approval/"+c.Attempt+"-1" || !strings.Contains(c.Needs, "approval/") || !c.Runs || c.Over {
 		l.t.Fatalf("%+v, %+v", c, a)
 	}
 	return c.Approval
 }
 
-// isOver waits for the end of the attempt at C: with the race detector each look at the whole disk takes long.
+// isOver waits for the end of the attempt: with the race detector each look at the whole disk takes long.
 func (l *wholeLab) isOver() (c *admin.TakeoverController) {
 	l.t.Helper()
+	said := ""
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if c = l.controller(2); c.Over && !c.Runs { // it is over a moment before its work ends
+		c = l.controller(l.at)
+		if now := c.State + " " + c.Detail + c.LastError; now != said {
+			said = now
+			l.t.Logf("%s: %s", c.Step, now)
+		}
+		if c.Over && !c.Runs { // it is over a moment before its work ends
 			return c
 		}
 	}

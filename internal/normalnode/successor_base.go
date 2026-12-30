@@ -7,6 +7,7 @@ package normalnode
 //	<authority file>.base-<SHA-256 of the successor, 64 hex digits>
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -21,7 +22,8 @@ import (
 )
 
 const (
-	baseInfix = ".base-"
+	baseInfix     = ".base-"
+	baseTempInfix = ".base-new-" // of a write that did not end
 	// maxBaseBytes is above all that a view can have: its files are in memory whole.
 	maxBaseBytes = 4 << 30
 )
@@ -41,6 +43,41 @@ func (n *Node) WriteBase(ctx context.Context, w io.Writer) error {
 		return fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
 	}
 	return k.view.WriteBase(contextWriter{ctx, w}, hash)
+}
+
+// SaveBase puts the base of the installed authority beside its file, in the place where a node looks for it that comes back, and
+// names what such a node needs: the file of the authority and this one. A base that is there is replaced, by the same bytes.
+func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
+	hash, ok := n.repl.installedHash()
+	switch {
+	case n.takeover == nil:
+		return nil, ErrNoTakeover
+	case n.takeover.successors == nil:
+		return nil, n.takeover.noSuccessor
+	case !ok || n.repl.roles.succeeds(hash) == nil:
+		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
+	}
+	var raw bytes.Buffer
+	if err := n.WriteBase(ctx, &raw); err != nil {
+		return nil, err
+	}
+	s := n.takeover.successors
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok, err := s.load(hash); err != nil || !ok {
+		return nil, errors.Join(fmt.Errorf("%w: %s", ErrSuccessorAbsent, s.path(hash)), err)
+	}
+	if err := s.sweepOf(baseTempInfix); err != nil {
+		return nil, err
+	}
+	temp, err := writePrivateTempAs(s.name+baseTempInfix, raw.Bytes(), s.syncFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.rename(temp, s.BasePath(hash)); err != nil {
+		return nil, errors.Join(fmt.Errorf("base: %w", err), os.Remove(temp))
+	}
+	return []string{s.path(hash), s.BasePath(hash)}, s.syncNames(filepath.Dir(s.name))
 }
 
 type contextWriter struct {

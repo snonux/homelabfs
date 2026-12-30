@@ -124,6 +124,11 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	if !slices.Contains(r.lifetimes, self) {
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
 	}
+	if n.repl.onlyCopies(hash) {
+		// This node came back behind the takeover that made this authority. Under it no launch of this node had a right or a client, and
+		// what the ones before had ended with the authority before. So none is left that S3 would have to know as over.
+		r.lifetimes = []record.Launch{self}
+	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
 	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before
 	// it could do, nor it without a right. So it says that its RAM is lost only if it accepted one: beside the word that A had

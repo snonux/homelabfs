@@ -6,7 +6,10 @@ package daemoncli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -20,8 +23,12 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/fencehost"
 )
 
@@ -74,8 +81,16 @@ func newTakeoverVMs(t *testing.T) *takeoverVMs {
 	if err := x.fences.Enrol(uuidN(1), members...); err != nil {
 		t.Fatal(err)
 	}
+	for m := range x.configs {
+		all.Go(func() { x.handsIn(m) })
+	}
+	all.Wait()
+	if t.Failed() {
+		t.FailNow()
+	}
 	x.keys = func(m int, c *Config, e *etcdMembers) {
 		c.AllOriginNFSLabClient = ""
+		c.AllOriginTakeoverFenceDir, c.AllOriginTakeoverGuestLaunch = x.fence(), x.dir+"/guest/launch"
 		c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey = x.dir+"/controller.crt", x.dir+"/controller.key"
 		c.AllOriginEtcdCert, c.AllOriginEtcdKey = x.dir+"/daemon.crt", x.dir+"/daemon.key"
 		for _, user := range []string{"daemon", "controller"} {
@@ -102,6 +117,33 @@ func newTakeoverVMs(t *testing.T) *takeoverVMs {
 		t.Fatal(err)
 	}
 	return x
+}
+
+func (x *takeoverVMs) fence() string { return x.dir + "/fence" }
+
+// handsIn gives node m what its host knows: the allowlist, and which launch of which guest it is. The latter comes with the machine
+// (kenv) and stands in a memory file system, so nothing of it outlives a boot.
+func (x *takeoverVMs) handsIn(m int) {
+	x.t.Helper()
+	x.on(m, nil, "mkdir -m 700 "+x.fence()+" "+x.dir+"/guest && mount -t tmpfs tmpfs "+x.dir+"/guest")
+	x.put(m, "fence/allowlist", bytes.NewReader(x.fences.Allowlist()))
+	is := strings.Fields(string(x.on(m, nil, "kenv smbios.system.uuid; kenv smbios.system.serial")))
+	if len(is) != 2 {
+		x.t.Errorf("%s does not know its launch: %q", x.names[m], is)
+		return
+	}
+	target := codec.Target{Launch: codec.NodeLaunch{Node: nodeOf(x.t, x.configs[m])}}
+	incarnation, launch, _ := strings.Cut(is[1], ".")
+	_, err1 := hex.Decode(target.VM[:], []byte(strings.ReplaceAll(is[0], "-", "")))
+	_, err2 := hex.Decode(target.Launch.Incarnation[:], []byte(incarnation))
+	_, err3 := hex.Decode(target.Launch.Launch[:], []byte(launch))
+	raw, err4 := exclusion.EncodeGuest(target)
+	started, err5 := x.fences.Target(x.names[m])
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil || started != target {
+		x.t.Errorf("%s says that it is %+v, and the host started %+v: %v", x.names[m], target, started, err)
+		return
+	}
+	x.put(m, "guest/launch", bytes.NewReader(raw))
 }
 
 func (x *takeoverVMs) client(m int) string { return x.dir + "/" + []string{"a", "b", "c"}[m] }
@@ -267,14 +309,14 @@ func (x *takeoverVMs) holdsAll() {
 	}
 }
 
-// Node A dies under clients of B and C. Today the takeover ends behind D5, as the later steps are no part of a daemon yet.
+// Node A dies under clients of B and C, and C takes the volume over with B.
 func TestLabTakeoverThreeVMs(t *testing.T) {
 	x := newTakeoverVMs(t)
 	x.ready()
 	t.Log("A loses its power")
 	x.gone[0] = true
 	x.host("cut", 0)
-	x.takesOver()
+	x.takesOver(nil)
 }
 
 // The same with an A that lives and reaches neither the other nodes nor etcd, while the disk of B is slow.
@@ -287,8 +329,9 @@ func TestLabTakeoverCutOffThreeVMs(t *testing.T) {
 	t.Log("the disk of B is slow, and A is cut off")
 	x.gone[0] = true // it may end by itself
 	x.cutOff(0)
-	x.takesOver()
-	t.Logf("the daemon of A lives: %s", x.on(0, nil, "ps -p $(cat "+x.dir+"/pid) >/dev/null && echo yes || echo no"))
+	x.takesOver(func() {
+		t.Logf("the daemon of A lives: %s", x.on(0, nil, "ps -p $(cat "+x.dir+"/pid) >/dev/null && echo yes || echo no"))
+	})
 }
 
 // ready waits until all three serve, both clients have written each file twice, C holds that and nothing blocks a takeover there.
@@ -307,6 +350,9 @@ func (x *takeoverVMs) ready() {
 	x.goesOn(1, 2*vmFiles)
 	x.goesOn(2, 2*vmFiles)
 	x.holdsAll()
+	for m := range x.configs {
+		x.homelabfs(m, "takeover-floors --config "+x.dir+"/config.json --volume "+uuidN(7).String()+" --new-guests")
+	}
 	x.until("a plan without a block", func() error {
 		blocks, err := x.plan(2)
 		if err == nil && len(blocks) != 0 {
@@ -331,10 +377,13 @@ func (x *takeoverVMs) cutOff(m int) {
 		"! nc -z -w 2 "+other+" 7640 && ! nc -z -w 2 "+hostFromVM+" "+port)
 }
 
-// takesOver begins the takeover at C and waits for its end. From then on no write of a client is confirmed.
-func (x *takeoverVMs) takesOver() {
+// takesOver has C take the volume over: takeover-start, a carrier to the fence host, and the approval that the status asks for.
+// Before the approval no write of a client is confirmed, and wait is called there. Behind the end C has all that a client was told of,
+// and goes on.
+func (x *takeoverVMs) takesOver(wait func()) {
 	x.t.Helper()
 	var r admin.TakeoverReply
+	began := time.Now()
 	x.until("takeover-start", func() error { // a slow disk can take the time of the plan
 		out, err := x.try(2, nil, x.program()+"takeover-start"+x.named())
 		if err == nil {
@@ -346,17 +395,19 @@ func (x *takeoverVMs) takesOver() {
 		return nil
 	})
 	x.t.Log("attempt ", r.Attempt)
-	x.until("the takeover", func() error {
-		lag, err := x.lag(2)
-		if err != nil {
-			return err
+	ctx, cancel := context.WithCancel(x.t.Context())
+	var carrier sync.WaitGroup
+	carrier.Go(func() { x.carries(ctx, 2, x.fence()) })
+	defer func() { cancel(); carrier.Wait() }()
+
+	var want admin.TakeoverApproval
+	x.comesTo(r.Attempt, "the wait for a person", func(c *admin.TakeoverController) bool {
+		if c.Approval != nil {
+			want = *c.Approval
 		}
-		if c := lag.Takeover.Controller; c == nil || c.State != throughD5 || c.Attempt != r.Attempt || len(c.Stopped) != 2 {
-			return fmt.Errorf("%+v", c)
-		}
-		return nil
+		return c.Approval != nil
 	})
-	x.t.Log("B and C are stopped")
+	x.t.Logf("B and C are stopped, and C waits for %s, %v after the command", want.File, time.Since(began).Round(time.Second))
 	before := [3]int{1: len(x.writes(1, "done")), 2: len(x.writes(2, "done"))}
 	time.Sleep(10 * time.Second)
 	for m, n := range before {
@@ -364,4 +415,80 @@ func (x *takeoverVMs) takesOver() {
 			x.t.Errorf("%s confirms writes behind its stop", x.names[m])
 		}
 	}
+	if wait != nil {
+		wait()
+	}
+	x.approves(want, r.Attempt)
+	x.comesTo(r.Attempt, "the end", func(c *admin.TakeoverController) bool { return c.Over })
+	x.t.Logf("the takeover is FINISHED, %v after the command", time.Since(began).Round(time.Second))
+	if out, err := x.vm(x.t.Context(), "list").Output(); err != nil || !strings.Contains(string(out), x.names[0]+" port") || strings.Contains(lineOf(string(out), x.names[0]), "running") {
+		x.t.Errorf("the VM of A is not off: %v\n%s", err, out)
+	}
+	x.goesOn(2, 2*vmFiles)
+	x.holdsAll()
+	if n := len(x.writes(1, "done")); n != before[1] {
+		x.t.Errorf("%s has the order now, and confirmed %d writes to its own client", x.names[1], n-before[1])
+	}
+	x.t.Logf("C has all that both clients wrote, and goes on, %v after the command", time.Since(began).Round(time.Second))
+}
+
+func lineOf(text, name string) string {
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(line, name+" ") {
+			return line
+		}
+	}
+	return ""
+}
+
+// comesTo waits until the attempt at C is as is says, with the patience of until for each step: with a slow disk one can take minutes.
+// An end other than FINISHED is a failure, whatever is waited for.
+func (x *takeoverVMs) comesTo(attempt, what string, is func(*admin.TakeoverController) bool) {
+	x.t.Helper()
+	said := ""
+	for done := false; !done; {
+		x.until(what, func() error {
+			lag, err := x.lag(2)
+			if err != nil {
+				return err
+			}
+			c := lag.Takeover.Controller
+			if c == nil || c.Attempt != attempt {
+				return fmt.Errorf("%+v", c)
+			}
+			if c.Over && c.State != "FINISHED" {
+				x.t.Fatalf("%s: %+v", what, c)
+			}
+			now := c.Step + " " + c.State
+			if done = is(c); !done && now == said {
+				return fmt.Errorf("%+v", c)
+			}
+			if now != said {
+				x.t.Logf("%s: %s", now, c.Detail)
+			}
+			said = now
+			return nil
+		})
+	}
+}
+
+// approves is the person at the fence host and at C: the plan of a run, and the paper for the one stop that C asks for.
+func (x *takeoverVMs) approves(want admin.TakeoverApproval, attempt string) {
+	x.t.Helper()
+	run, plan := uuidN(77), sha256.Sum256([]byte("the takeover of this test"))
+	target := approvals.Target{VM: want.VM, Node: want.Node, Incarnation: want.Incarnation, Launch: want.Launch}
+	raw, err1 := json.Marshal(approvals.Approval{Version: 1, Attempt: attempt, Number: want.Number, Run: run.String(), PlanSHA256: hex.EncodeToString(plan[:]), Target: target})
+	id, err2 := fsapi.ParseUUID(attempt)
+	stops, err3 := target.Codec()
+	of, err4 := x.fences.Target(x.names[0])
+	if err := errors.Join(err1, err2, err3, err4); err != nil || stops != of {
+		x.t.Fatalf("C wants to stop %+v, and A is %+v: %v", stops, of, err)
+	}
+	if err := x.fences.Plan(run, id, plan); err != nil {
+		x.t.Fatal(err)
+	}
+	x.fences.Approve(raw, fencehost.Approval{Run: run, Attempt: id, Target: stops})
+	name := x.fence() + "/" + want.File
+	x.on(2, bytes.NewReader(raw), "umask 077; cat >"+name+".new && mv "+name+".new "+name)
+	x.t.Log("approved: ", want.File)
 }

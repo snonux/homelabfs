@@ -1,13 +1,16 @@
 # Ownership, fencing and takeover, part 21: a node that comes back
 
-Task `ad5`, T14, first half, 2026-12-30, behind [the successor of part 19](19-the-successor.md). It is called by tests only: no
-daemon does it yet. *Decided under the owner's delegation; the owner may override.*
+Task `ad5`, T14, first half, 2026-12-30, behind [the successor of part 19](19-the-successor.md). A
+daemon does it only with the [keys of a whole takeover](19-the-successor.md#the-keys-of-a-whole-takeover). *Decided under the owner's delegation; the owner may override.*
 
 ## The return
 
-`FollowSuccessor` (T14, first half; no daemon calls it yet). The node of the lost A starts again with its disk. It is in the set of the successor and has no role there. It keeps copies again, so the volume has three once more.
+`FollowSuccessor`. The node of the lost A starts again with its disk. It is in the set of the successor and has no role there. It keeps copies again, so the volume has three once more.
 
 - **What it needs:** etcd, which names the successor, and that file beside its authority file. A person copies it from B or C; the choice at the start wants exactly the hash that etcd names. With it comes [the base](#the-base), without which it keeps copies too but cannot take part in a takeover. *Open:* it asks B or C itself.
+- **What a person does:** start the guest again, with [a grant of the broker](11-broker-process.md) and a new guest file. Give `takeover-base` at B or C and copy the two files that it prints beside the authority file of A. Start A's daemon.
+- **At the start** the daemon asks etcd only if a stored successor lies beside its authority file; so a volume without a takeover starts as before. If etcd does not answer or names what is not here, nothing is installed, and the daemon tries again.
+- **It writes a join record** under the successor before it installs it, as at any install, so the next takeover can stop this launch.
 - **It keeps the activation** as B and C do (`KeepActivation`), before the install.
 - **No false loss.** Its last checkpoint, of the old authority, covers copies that no receiver opens any more. They are no loss, and that checkpoint counts for no later report.
 - **It keeps copies and nothing else.** A client there gets `UNSUPPORTED` (`ErrKeepsCopies`), and B refuses a request of it. *Why:* its disk may have frames that no survey saw. They have no effect, as nobody was told of them (`S4`). They stay where they are, and nothing here reads them.
@@ -25,6 +28,7 @@ The first slot of a successor follows the last one of the authority before. So t
 - **The node that came back gets it as a file,** `<authority file>.base-<hash of the successor>`: `Node.WriteBase` at B or C writes the files, the ledger, the last slot, each earlier answer and the name of the history before. Both write the same bytes. *Instead of:* the journals of the epoch before, from which it would have to make the view. Its own ones can have frames that the survey of the first takeover did not know, and it was at no survey.
 - **It is held against itself and then against the other node.** The reader makes the digest of the view again and compares it with the one in the file. A base of another history has another digest behind `L1` than that of the other node, and the grants of the epoch name the files (`BaselineHash`). The answers alone are guarded only by the sum of the file.
 - **From there all is as in the first takeover:** the survey, the choice, the manifest and the activation. The kept activation has the whole lineage, and the controller compares what etcd has of it, the nearest one.
+- **Its earlier launches need no fence.** The report of the node that came back names only its present launch (`onlyCopies`). No launch of it had a right under this authority, and what they had before ended with the authority before.
 - **A limit:** a node that was away for two takeovers keeps no activation of the first, so it does not follow (`ErrOtherActivation`). With three nodes there is no second takeover without it.
 
-**Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn.
+**Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn. `TestOneCommandRunsASecondTakeover`: the same by commands alone, `takeover-start` at A, up to `FINISHED`.
