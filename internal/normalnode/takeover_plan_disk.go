@@ -51,7 +51,7 @@ type planStream struct {
 	seen           uint64 // the lowest frame read, as they come from the end; 0 for none
 	err            error
 	own            bool   // of this node; only a look at journals that nobody opened says it
-	work           uint64 // bytes of its frames that a report counts, as far as they were read
+	work           uint64 // what a report counts of its frames (record.WorkOf), as far as they were read
 }
 
 // planDisk is what was read. unknown is why there may be more streams than these.
@@ -69,7 +69,7 @@ type planDisk struct {
 	selected      uint64 // the highest of which a certificate is known here
 	transaction   string // the first frame of one, or empty
 	dependencies  []transition.Dependency
-	work          int64                // bytes of the frames that a report of this disk reads, as far as they were read
+	work          int64                // the same of all that a report of this disk reads
 	wrote         map[record.UUID]bool // the launches of this node that have a frame here
 	begun         int                  // the starts of this node, as a report has one record for each
 	starts        error                // why they cannot be listed
@@ -237,8 +237,8 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 // weigh counts one frame for the bounds of a report.
 func (d *planDisk) weigh(s *planStream, raw []byte, ref record.NormalRef) {
 	if !segment.RecoveryKind(ref.Kind) {
-		d.work += int64(len(raw))
-		s.work += uint64(len(raw))
+		d.work += record.WorkOf(raw)
+		s.work += uint64(record.WorkOf(raw))
 	}
 	if ref.Stream.Origin == d.self {
 		if d.wrote == nil {
@@ -266,7 +266,7 @@ func (d planDisk) reports() error {
 	case d.begun > record.MaxReportStarts:
 		return fmt.Errorf("this node was started %d times under its control directory, and a report has room for %d", d.begun, record.MaxReportStarts)
 	case d.work > record.MaxReportWork:
-		return fmt.Errorf("the journals and copies here have more than %d MiB of frames", record.MaxReportWork>>20)
+		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", record.MaxReportWork>>20)
 	case own > maxReportJournals:
 		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
 	case size > maxReport:

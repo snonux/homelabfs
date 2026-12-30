@@ -15,9 +15,11 @@ const (
 	// MaxReportStarts is the most frames of one report, which has one for each start of its node: where they are kept has to
 	// fit one part.
 	MaxReportStarts = MaxReportPart / NormalRefSize
-	// MaxReportWork is the most frames of work, in bytes, that the disk of a node may have when a takeover begins, with what S2
-	// brings from the other one.
-	MaxReportWork = 256 << 20
+	// MaxReportWork is the most work that the disk of a node may have when a takeover begins, with what S2 brings from the other
+	// one: the bytes of its frames, and ReportFrameRoom for each. A report has all of them in memory, and of a small frame its
+	// name takes more there than its bytes. So a node with 2 GiB makes one, whatever the size of the frames.
+	MaxReportWork   = 256 << 20
+	ReportFrameRoom = 1 << 10
 )
 
 // What a ReportAsk wants. ReportKeep, ReportStore and ReportSurvey bring bytes to the node, the others get some.

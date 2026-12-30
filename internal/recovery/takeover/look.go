@@ -186,7 +186,7 @@ func (l *lines) launches(s *seen, here, there Facts) {
 func (l *lines) together(here, there Facts) {
 	if n := together(here.Work, there.Work); n > record.MaxReportWork {
 		l.add(BlockReport, "none: one takeover takes no more, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files",
-			"the two nodes together have %d MiB of frames, and a report behind C1 reads %d: then the volume would stay closed", n>>20, record.MaxReportWork>>20)
+			"the two nodes together have %d MiB of frames, each with 1 KiB more, and a report behind C1 reads %d: then the volume would stay closed", n>>20, record.MaxReportWork>>20)
 	}
 }
 

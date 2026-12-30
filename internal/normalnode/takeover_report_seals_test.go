@@ -146,7 +146,7 @@ func TestAReportCountsNoReport(t *testing.T) {
 	s := newSmall(t, vfs.Lose, vfs.Lose)
 	var work int64
 	for _, raw := range s.frames() {
-		work += int64(len(raw))
+		work += record.WorkOf(raw)
 	}
 	r := s.launch(nil)
 	r.most = work - 1
@@ -326,9 +326,9 @@ func TestThePlanCountsWhatAReportReads(t *testing.T) {
 	s := newSmall(t, vfs.Lose, vfs.Lose)
 	other := originStream(s.auth, id(4), id(61))
 	s.copies(other, 2)
-	work := int64(len(ownFrame(t, other, 1)) + len(ownFrame(t, other, 2)))
+	work := record.WorkOf(ownFrame(t, other, 1)) + record.WorkOf(ownFrame(t, other, 2))
 	for _, raw := range s.frames() {
-		work += int64(len(raw))
+		work += record.WorkOf(raw)
 	}
 	if d := s.launch(nil).look(t.Context()); d.work != work || len(d.wrote) != 1 || d.self != id(2) || d.reports() != nil {
 		t.Fatalf("%d bytes, not %d; %d launches, %v", d.work, work, len(d.wrote), d.reports())

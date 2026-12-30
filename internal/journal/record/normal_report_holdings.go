@@ -1,10 +1,13 @@
 package record
 
-// JournalWork is how many bytes of frames one disk has of a journal, without what a recovery wrote.
+// JournalWork is how much one disk has of a journal, counted as for MaxReportWork, without what a recovery wrote.
 type JournalWork struct {
 	Stream OriginStream
 	Bytes  uint64
 }
+
+// WorkOf is what frame counts for in MaxReportWork.
+func WorkOf(frame []byte) int64 { return int64(len(frame)) + ReportFrameRoom }
 
 // ReportHoldings are what a node has of the journals of others, for S2 of a takeover (ReportHolds). It is no evidence
 // and is stored nowhere: with it a controller finds which frames the other node of the pair lacks.

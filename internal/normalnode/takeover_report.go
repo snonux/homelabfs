@@ -55,7 +55,7 @@ type nodeReport struct {
 	remembers *reportMemory
 	copies    func(context.Context) (ingester, error) // what puts the frames of others into the copies here
 	room      func(int, receiver.CopyFrame) bool      // for one more frame in a copy that openCopies opened; nil is always
-	most      int64                                   // bytes of work that it reads, zero is record.MaxReportWork and the margin
+	most      int64                                   // work that it reads (record.WorkOf), zero is record.MaxReportWork and the margin
 	// mostReports are the bytes of reports and seals that it keeps in memory, zero is three times most, or maxSealed.
 	mostReports int64
 	batch       int // of frames that go at once, zero is frameBatch

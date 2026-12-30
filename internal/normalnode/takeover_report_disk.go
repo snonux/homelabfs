@@ -32,7 +32,7 @@ type reportDisk struct {
 	whole []survey.Set
 	torn  []*segment.OwnCutEnd
 	seals []keptSeal
-	left  int64 // what may still be read of work
+	left  int64 // what may still be read of work (record.WorkOf)
 	room  int64 // what may still be kept of reports and seals
 }
 
@@ -40,7 +40,7 @@ type reportDisk struct {
 // by then than the plan counted.
 const reportMargin = 32 << 20
 
-// mostWork is how many bytes of frames of work this node reads for a report.
+// mostWork is how much work this node reads for a report, counted by record.WorkOf.
 func (r *nodeReport) mostWork() int64 { return cmp.Or(r.most, record.MaxReportWork+reportMargin) }
 
 // errReportRoom: the reports on this disk are more than this node takes into its memory. That is not its work, and no
@@ -154,8 +154,8 @@ func (r *nodeReport) framesOf(ctx context.Context, s planStream, out *reportDisk
 	}
 	_, err = s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		if !segment.RecoveryKind(ref.Kind) { // a report must not keep its own repeat away, nor another one that is kept
-			if out.left -= int64(len(raw)); out.left < 0 {
-				return false, fmt.Errorf("%w: more than %d bytes of work", survey.ErrTooLarge, r.mostWork())
+			if out.left -= record.WorkOf(raw); out.left < 0 {
+				return false, fmt.Errorf("%w: more than %d bytes of work, each frame with 1 KiB more", survey.ErrTooLarge, r.mostWork())
 			}
 			j.Frames = append(j.Frames, raw)
 			return true, nil
