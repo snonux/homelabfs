@@ -22,7 +22,8 @@ carries production, so no window opens there until Paul decides how lab work goe
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-What no test has yet: a node that returns after a takeover (`ad5`, T14 and T15), so R03, R05, R06, R07, R09 and F05 have
+What no test here has yet: a node that returns after a takeover, which only the takeover's own `TestLabTakeoverTwiceThreeVMs` has
+(`ad5`, T14), and the start of all nodes (T15), so R03, R05, R06, R07, R09 and F05 have
 no more than their part of window 1, if any.
 
 In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
@@ -210,5 +211,5 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `ResyncInterrupted` | D04 | B is ordered to fetch A's checkpoint while C is out of its reach, and the link is cut in the middle of the fetch again and again. The checkpoint is one chunk, so the fetch begins it anew each time. B gives no view before all is there, and then the same digest as A. Clients write through the NFS mounts of A and C meanwhile | a journal that was trimmed: no daemon trims here. The order also reaches B only behind all frames of A before it |
 | `SlowReplica` | D05 | C's disk is slow and C falls behind; B's client goes on, and C has all afterwards | the bound of a queue, and the reserve of the retention |
 
-F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R03, R05 and R07 (a node that comes back after a takeover, `ad5` T14), R09 and
+F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R03, R05 and R07 (a node that comes back after a takeover; `TestLabTakeoverTwiceThreeVMs` has a part of it), R09 and
 F05 (all nodes start again, T15), and R06 (several volumes on three nodes).

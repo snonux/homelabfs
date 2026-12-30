@@ -76,7 +76,8 @@ func (x *rowClient) makes(ctx context.Context, name string) (object fsapi.Object
 }
 
 // rows begins when the file "rows" is there. It says "log?" before a record is sent and "log!" once it is confirmed, and the same
-// with "name" for a rename, where "name!" also comes when the client found the new name.
+// with "name" for a rename, where "name!" also comes when the client found the new name. "gone" says that the file had lost its name
+// before the client first asked for the next one.
 func (load *vmLoad) rows(ctx context.Context) {
 	x := &rowClient{vmLoad: load}
 	for {
@@ -129,9 +130,10 @@ func vmBreath(ctx context.Context) bool {
 	}
 }
 
-// renames gives the file its name n, once: a call without an answer is not repeated before the old name is seen.
+// renames gives the file its name n, once: a call without an answer is not repeated before the old name is seen. The first call must
+// find the old name, or a rename that counted is lost or an older one counted twice, which the names hide as they come again.
 func (x *rowClient) renames(ctx context.Context, n int) bool {
-	for ; ctx.Err() == nil; vmBreath(ctx) {
+	for first := true; ctx.Err() == nil; vmBreath(ctx) {
 		root, err := x.serve.node.Client().Root()
 		if err != nil {
 			continue
@@ -143,6 +145,10 @@ func (x *rowClient) renames(ctx context.Context, n int) bool {
 		if _, err = x.call(ctx, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: rowName(x.name, n-1), Destination: root, DestinationMount: uuidN(7), NewName: rowName(x.name, n), NoReplace: true}); err == nil {
 			return true
 		}
+		if first && errors.Is(err, fsapi.NotFound) {
+			fmt.Println("gone", x.name, n)
+		}
+		first = false
 		for ; ctx.Err() == nil; vmBreath(ctx) {
 			if err := look(rowName(x.name, n)); err == nil {
 				return true
@@ -219,10 +225,10 @@ func (x *rowClient) shows(ctx context.Context, ask rowsShown) (rowsShown, error)
 }
 
 // rowsSaid is what a client said of its calls.
-type rowsSaid struct{ logSent, logDone, nameSent, nameDone []int }
+type rowsSaid struct{ logSent, logDone, nameSent, nameDone, gone []int }
 
 func rowsOf(said, client string) (r rowsSaid) {
-	into := map[string]*[]int{"log?": &r.logSent, "log!": &r.logDone, "name?": &r.nameSent, "name!": &r.nameDone}
+	into := map[string]*[]int{"log?": &r.logSent, "log!": &r.logDone, "name?": &r.nameSent, "name!": &r.nameDone, "gone": &r.gone}
 	for line := range strings.Lines(said) {
 		var word, of string
 		var n int
@@ -250,7 +256,8 @@ func rowsAsked(client string) (names []string) {
 
 // judge says what is wrong with what a node shows of the client. At each place is the last write that was confirmed there, or one that
 // has no answer: such a call may count late, or not at all, but never in part. The file has one name, that of the last rename that
-// counted or of one that was sent behind it. late are the places where a call without an answer stands over a later one that was
+// counted or of one that was sent behind it. Names come again after rowNames renames, so just as many lost ones show only by the records
+// that are lost with them. late are the places where a call without an answer stands over a later one that was
 // confirmed: it came late, or the later one is lost, and nobody can tell which.
 func (r rowsSaid) judge(client string, got rowsShown) (faults []string, late []int) {
 	fault := func(text string, args ...any) { faults = append(faults, fmt.Sprintf(text, args...)) }
@@ -282,6 +289,9 @@ func (r rowsSaid) judge(client string, got rowsShown) (faults []string, late []i
 			fault("the place of the writes %d and %d of %s, confirmed or not (%v), has %q", first, second, client, sure, at)
 		}
 	}
+	if len(r.gone) != 0 {
+		fault("the file of %s had lost its name before the renames %v", client, r.gone)
+	}
 	var names []string
 	for _, name := range got.Names {
 		if strings.HasPrefix(name, client+"r") {
@@ -301,7 +311,7 @@ func (r rowsSaid) judge(client string, got rowsShown) (faults []string, late []i
 // The judge takes what a crash can leave, and finds each fault that it is there for.
 func TestRowJudge(t *testing.T) {
 	said := rowsOf("log? b 1\nlog! b 1\nlog? b 2\nlog! b 2\nname? b 1\nname! b 1\nother b 7\nlog? c 9\nlog? b 3\nlog? b 4\nlog! b 4\nname? b 2\nname! b 2\nlog? b 5\nname? b 3\n", "b")
-	if fmt.Sprint(said) != "{[1 2 3 4 5] [1 2 4] [1 2 3] [1 2]}" {
+	if fmt.Sprint(said) != "{[1 2 3 4 5] [1 2 4] [1 2 3] [1 2] []}" {
 		t.Fatal(said)
 	}
 	if rowName("b", 9) != "br1" || fmt.Sprint(rowsAsked("b")) != "[br0 br1 br2 br3 br4 br5 br6 br7]" {
@@ -336,6 +346,10 @@ func TestRowJudge(t *testing.T) {
 		if (len(f) == 0) != x.good || (len(late) != 0) != strings.Contains(what, "late") {
 			t.Errorf("%s: %q, late %v", what, f, late)
 		}
+	}
+	said = rowsOf("log? b 1\nlog! b 1\nname? b 1\nname! b 1\nname? b 2\ngone b 2\nname! b 2\n", "b")
+	if f, _ := said.judge("b", rowsShown{Logs: map[string][]byte{"b": []byte(w(1))}, Names: []string{"br2"}}); len(f) != 1 {
+		t.Errorf("a name that was gone: %q", f)
 	}
 	if f, _ := (rowsSaid{}).judge("b", rowsShown{}); len(f) == 0 {
 		t.Error("a client that did nothing is good")
