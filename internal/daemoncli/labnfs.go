@@ -112,6 +112,19 @@ func labClient(key, value string, listen netip.Addr) (netip.Addr, error) {
 	return a, nil
 }
 
+// labConnections is how many connections a kernel client has at once: one for its mount, one
+// while it mounts or unmounts, and room for those that a power cut left behind.
+const labConnections = 4
+
+// connections is the limit of all clients together, so one that uses its share leaves the
+// other one its own. Zero is the front end's default: the M1 client has one.
+func (n *labNFSSettings) connections() int {
+	if !n.mount {
+		return 0
+	}
+	return labConnections * len(n.clients())
+}
+
 // clients are all addresses that the export admits.
 func (n *labNFSSettings) clients() []netip.Addr {
 	if n.second.IsValid() {
@@ -262,7 +275,11 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 		l.facts.relay.Store(r)
 	}
 	l.facts.serves(ctx, s.log)
-	s.log.Info("lab NFS export ready", "listen", l.listen.String(), "clients", l.clients())
+	facts := []any{"listen", l.listen.String(), "client", l.client.String()}
+	if l.second.IsValid() {
+		facts = append(facts, "second_client", l.second.String())
+	}
+	s.log.Info("lab NFS export ready", facts...)
 	return nil
 }
 
@@ -293,6 +310,7 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 	}
 	c.Enabled, c.Volume, c.Root, c.IOBytes, c.Clients, c.Authority = true, root.Home, root, labIOBytes, l.clients(), l.auth
 	c.AllowUnreservedPorts = testNFSLoopback && testNFSUnreservedPorts
+	c.MaxConnections = l.connections()
 	server, err := newNFSFront(c)
 	if err != nil {
 		return false, err

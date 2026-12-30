@@ -58,8 +58,8 @@ func (s *Server) relay(ctx context.Context, c *call) []byte {
 // server does not serve, or stopped to while the call ran. It keeps no answer
 // for a retransmission, since it does not know which client asked: two clients
 // of the relay may use one transaction ID for the same call. The relay front
-// end knows them and answers a retransmission itself, from its own duplicate
-// request cache, which cannot be turned off.
+// end knows them and answers the retransmission of a call that changes something
+// itself, from its own duplicate request cache, which cannot be turned off.
 func (s *Server) Relayed(record []byte) []byte {
 	s.mu.Lock()
 	closed := s.closed

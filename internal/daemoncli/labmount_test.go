@@ -143,7 +143,7 @@ func TestLabMountTwoGuests(t *testing.T) {
 			t.Fatal("another root for the second guest")
 		}
 		x.refuses("127.0.0.3", m)
-		if n := x.answers(m).nfs; n.Client != "127.0.0.1" || n.SecondClient != "127.0.0.2" {
+		if n := x.answers(m).nfs; n.Client != "127.0.0.1" || n.SecondClient != "127.0.0.2" || n.MaxConnections != 8 {
 			t.Errorf("daemon %d: %+v", m, n)
 		}
 	}
@@ -166,6 +166,10 @@ func TestLabMountTwoGuests(t *testing.T) {
 		t.Fatal("WRITE", st)
 	}
 	x.rpc = mine
+	for range labConnections - 1 { // the first guest has all its connections, and the second still gets in
+		_ = x.dialFrom("127.0.0.1", 0).mountRoot(t)
+	}
+	_ = x.dialFrom("127.0.0.2", 0).mountRoot(t)
 	if st, got := x.read(0, file); st != 0 || got != "from the second guest" {
 		t.Fatalf("READ: %d %q", st, got)
 	}

@@ -290,10 +290,13 @@ Either guest may mount A, C or both. There is no third.
 - **Both are trusted alike.** AUTH_SYS lets each of them claim any user, and nothing in the volume is one guest's alone.
 - **Each guest gets its own answers.** A client that hears nothing sends a call again under the same number, and the
   front end then gives the first answer again. It tells the guests apart by address. C does not see who asked at A, so it
-  keeps no answers for those calls; A's front end does, for every call that it passes on. Until 2026-12-30 C kept
+  keeps no answers for those calls; A's front end does, for every call that changes something. Until 2026-12-30 C kept
   them all under one name, and the second of two guests with the same call and number could have got the first one's answer.
 - **Tested** with two Rocky kernels at A and C by `TestLabMountTwoGuestsThreeVMs` (five VMs, so not in `three-nodes.sh`).
-- **One guest makes a file.** Of two that create one name with `O_EXCL` at the same time, one gets it, whatever node each uses.
+- **One guest makes a file.** Of two that create one name with `O_EXCL` at the same time, at most one gets it, whatever node each uses.
+  Neither does if C stops just then: the guest whose call was under way may find its own file there.
+- **An open file of the other guest.** Removing it leaves the other with `ESTALE`. Linux keeps such a file as `.nfs…` only for its own programs.
+- **Connections:** four for each address, counted together. A guest that takes all eight, as with `nconnect`, locks the other out.
 - **Not more than that.** No locks between guests, and [the rules above](#with-an-attribute-cache) on what is seen when.
   Two guests must not write one file at the same time.
 - **A slow call of one guest at A holds up the other there:** A passes on one call at a time.
@@ -305,7 +308,7 @@ Either guest may mount A, C or both. There is no third.
 | Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers. [With retirement](#a-volume-that-goes-on): some thousands, by size, at most 32,768 |
 | Volume | 64 KiB, or 512 KiB [with the key](#a-larger-volume); [removed files keep their space](Core-client-io.md#defaults-taken) |
 | One READ or WRITE | 16 KiB |
-| Clients | one address, or [two](#two-guests) |
+| Clients | one address, or [two](#two-guests); 4 connections, or 8 |
 | Locks | none (`nolock`) |
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
