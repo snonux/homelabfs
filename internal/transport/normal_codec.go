@@ -321,7 +321,7 @@ const (
 
 // maxRestartOpen bounds RestartOpen: a report, a proof and one write's frames, or a seal
 // and a grant.
-const maxRestartOpen = 512 << 10
+const maxRestartOpen = 512<<10 + MaxReturns*64<<10
 
 // MaxReturns bounds how often an origin may come back: RestartOpen has a report of each.
 const MaxReturns = 64

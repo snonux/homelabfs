@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"encoding/binary"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,6 +259,26 @@ func TestLabRestartRefusesInTime(t *testing.T) {
 	x.again("A's client", func() bool { _, ok := x.tryRead(0, file); return ok })
 	x.stopOne(2)
 	start(2, 8, "must be rebooted")
+
+	entries := func() string { // where C's journals are
+		t.Helper()
+		var dirs []string
+		err := filepath.WalkDir(filepath.Join(x.configs[2].ControlDir, "normal-journal"), func(path string, d fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, ".hfsn") && !slices.Contains(dirs, filepath.Dir(path)) {
+				dirs = append(dirs, filepath.Dir(path))
+			}
+			return err
+		})
+		if err != nil || len(dirs) != 1 {
+			t.Fatalf("C has %d journals, want one for all its launches: %v", len(dirs), err)
+		}
+		return dirs[0]
+	}
+	second := filepath.Join(filepath.Dir(entries()), "00112233-4455-4677-8899-aabbccddeeff")
+	if err := os.Mkdir(second, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start(2, 9, "only one can go on")
 }
 
 func TestLabRestartKey(t *testing.T) {

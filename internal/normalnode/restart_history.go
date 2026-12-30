@@ -17,6 +17,7 @@ type orderedLocalDisk struct {
 	order map[record.Launch]int
 }
 
+// PriorLaunches are the launches of this node before this one, numbered from 1.
 func (n *Node) PriorLaunches() map[record.Launch]int {
 	order := map[record.Launch]int{}
 	for i, p := range n.lifetime.Earlier() {
