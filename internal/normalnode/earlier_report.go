@@ -93,14 +93,14 @@ func (r *Replication) confirmLocked(s *session) {
 	r.confirmed[s.peer.Node] = true
 }
 
-// unconfirmed lists, on an A that looks itself (takeJournal), the nodes the authority names
+// unconfirmed lists, on an A that looks itself (takeJournal) or has runs, the nodes the authority names
 // that did not say yet that they looked for earlier data: absent ones have no
 // READY session now, silent ones have one. A looks itself. Once a node said it,
 // its later absence changes nothing.
 func (r *Replication) unconfirmed() (absent, silent []fsapi.UUID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil && r.earlier == nil {
+	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil && r.earlier == nil && r.roles.cfg.runs == nil {
 		return nil, nil
 	}
 	ready := []fsapi.UUID{r.local.Node}

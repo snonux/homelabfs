@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -17,6 +18,21 @@ import (
 // Transactions part 6, item 8, D1: a node whose journals may hold phase slots says so in
 // cluster.json before its first install, so that an older build will not start there, and to
 // A, which grants no run before every node said it.
+
+// allSaidTheMark gives an A with runs the word of every node, in the worlds without the
+// client path: their nodes have no journal root to look at and so say nothing. The worlds with
+// it say it themselves, or their tests do.
+func allSaidTheMark(r *Replication) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.runs == nil || r.roles.cfg.planner != nil || r.earlier != nil {
+		return
+	}
+	r.checked, r.confirmed = r.hash, map[fsapi.UUID]bool{}
+	for _, node := range r.authority.Admitted {
+		r.confirmed[node] = true
+	}
+}
 
 func bindingOf(t *testing.T, dir string) (version uint64) {
 	t.Helper()

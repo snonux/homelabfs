@@ -355,11 +355,11 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		n.services = append(n.services, startOwnSlotWatch(r, time.Now, slotHolderWait/10))
 	}
 	n.startPlacementExchange()
-	if n.emergencyActive {
-		return nil // no normal authority in an active emergency: unready
-	}
 	if err := n.markPhaseSlots(ctx, c); err != nil {
 		return err
+	}
+	if n.emergencyActive {
+		return nil // no normal authority in an active emergency: unready
 	}
 	return n.installAtStart(ctx, clusterID)
 }

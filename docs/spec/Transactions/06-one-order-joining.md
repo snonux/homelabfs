@@ -192,7 +192,9 @@ owner's delegation, and the owner may override.
      `PIN_FULL` (part 9, item 4, P4). Task 4m5 requires `RoleConfig.runs` and a matching capacity
      policy for the installed authority. No daemon supplies them. The connection needs no
      larger messages for it: a chunk travels in pieces, so the daemon's limits do
-     (`TestReplicaCheckpointAcrossBulk`). The resync that an operator
+     (`TestReplicaCheckpointAcrossBulk`). That is the resync only: the format allows one
+     phase frame of up to 8 MiB, the daemon's message is 1 MiB, and what bounds such a frame below
+     that is to be shown before the key. The resync that an operator
      asks for (`all_origin_replica_resync`) does not meet this: it excludes runs, and A writes no
      checkpoint of a chain with phase slots yet (`errCutRuns`).
      Two more from the review of that pin, before the key:
@@ -224,10 +226,10 @@ owner's delegation, and the owner may override.
      disk, and it needs something that a build before it already refuses, for an older build
      cannot have the look.
      *D1, cured:* a node whose journals may hold phase slots notes it in its `cluster.json`
-     before its first install: version 2 with the fields of version 1
+     before the first install of its launch: version 2 with the fields of version 1
      (`cluster.Lifetime.MarkPhaseSlots`, `Node.markPhaseSlots`). Every build before it takes no
-     version but 1 and ends its start there, whatever keys it has; `8203bd29f` and `7328e78dc`
-     were tried. A build that knows the mark sets the whole look by it, with no key; a marked
+     version but 1, and its daemon ends its start there, whatever keys it has; `8203bd29f` and
+     `7328e78dc` were tried. A build that knows the mark sets the whole look by it, with no key; a marked
      node with neither runs nor a look takes no authority. A node says the mark to A with its look
      (rule 4 beside its own in `EarlierDataChecked`), and an A with runs grants nothing, no
      ordinary write either, before every node that the authority names said it. Defaults taken: a
@@ -236,9 +238,15 @@ owner's delegation, and the owner may override.
      and not at the first run; nothing takes it back. So the key goes on only when every node has
      a build that knows the mark, and from then on no node goes back to an older one.
      *What it does not cover:* a `cluster.json` that somebody puts back from an older copy has no
-     mark; and a node of an older build that a later authority brings in gets copies of A's older
-     frames before it said anything. It gets no grant, and the marked nodes refuse a chain with
-     phase slots under an A without runs, but its own disk has no mark.
+     mark. The offline commands of an older build (`journal-repair-tail`, `journal-witness`,
+     `authority-replace`) do not read it. And an unmarked node that a later authority brings in,
+     of an older build or of a new one without the key, gets copies of A's older frames
+     before it said anything: A grants nothing while it is silent, but its own disk has no
+     mark, so its next launch looks as before. So the key must be on at a node before an
+     authority names it.
+     *What one sees of a mistake:* an A of an older build cannot decode the word of a marked node,
+     and their session ends each time after it was ready. A marked node without the key in an
+     ordered or replica-only boot, which has no look, takes no authority and says so.
      From the review of 4d-6, with the whole look (`phaseLook`), which the key sets on every node
      without runs; the look was the default for one commit and went behind its switch again:
      *K1, cured (4d-6, second step):* a start read every frame of its journal root twice, and a node
