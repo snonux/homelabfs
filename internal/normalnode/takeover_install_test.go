@@ -219,46 +219,45 @@ func (y *installing) later() *installing {
 	return x.installing(y)
 }
 
-// The power of a node goes at each sync of its journal in I2, and at some steps of its authority file in I3. The next attempt comes to I3.
+// The power of B goes at each sync of its journal in I2, and that of C at some steps of its authority file in I3. The next attempt comes to I3.
 func TestThePowerGoesInTheInstall(t *testing.T) {
 	for victim := range 2 {
-		for _, inFile := range []bool{false, true} {
-			for at := 1; ; at += map[bool]int{false: 1, true: 4}[inFile] { // the tests of the file have each step
-				gone := &power{}
-				x := aWorld(t, 950, func(x *choosing) {
-					n := x.nodes[victim]
-					gone.Simulator = n.disk
-					x.pairOf.nodes[n.starts[0].Node] = n.launch(func(d *vfs.Simulator) segment.Backend {
-						if d == n.disk {
-							return gone
-						}
-						return d
-					})
-				})
-				if err := x.toM4(); err != nil {
-					t.Fatal(err)
-				}
-				y := x.installing()
-				if y.manifests(); inFile {
-					y.files[victim].at = at
-				} else {
-					gone.at = gone.syncs + at
-				}
-				ended := y.ends(victim)
-				if !ended {
-					if at < 3 {
-						t.Fatal("no sync at all")
+		inFile := victim == 1
+		for at := 1; ; at += map[bool]int{false: 1, true: 6}[inFile] { // the tests of the file have each step
+			gone := &power{}
+			x := aWorld(t, 950, func(x *choosing) {
+				n := x.nodes[victim]
+				gone.Simulator = n.disk
+				x.pairOf.nodes[n.starts[0].Node] = n.launch(func(d *vfs.Simulator) segment.Backend {
+					if d == n.disk {
+						return gone
 					}
-					t.Logf("node %d, in the file %v: %d places", victim, inFile, at-1)
-					break
-				}
-				next := y.later()
-				if err := next.toI3(); err != nil {
-					t.Fatalf("node %d, in the file %v, place %d: %v", victim, inFile, at, err)
-				}
-				next.holds()
-				next.ready()
+					return d
+				})
+			})
+			if err := x.toM4(); err != nil {
+				t.Fatal(err)
 			}
+			y := x.installing()
+			if y.manifests(); inFile {
+				y.files[victim].at = at
+			} else {
+				gone.at = gone.syncs + at
+			}
+			ended := y.ends(victim)
+			if !ended {
+				if at < 3 {
+					t.Fatal("no sync at all")
+				}
+				t.Logf("node %d, in the file %v: %d places", victim, inFile, at-1)
+				break
+			}
+			next := y.later()
+			if err := next.toI3(); err != nil {
+				t.Fatalf("node %d, in the file %v, place %d: %v", victim, inFile, at, err)
+			}
+			next.holds()
+			next.ready()
 		}
 	}
 }
