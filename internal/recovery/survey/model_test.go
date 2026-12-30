@@ -5,6 +5,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
+	"git.buetow.org/homelabfs/internal/recovery/selection/squaretest"
 )
 
 const seeds = 300
@@ -18,7 +19,7 @@ func TestWholeDisksSelectTheHistory(t *testing.T) {
 		h := newHistory(t, seed)
 		h.run()
 		h.crash()
-		d, err := Decide(h.attempt(), h.reports())
+		d, err := decides(t, h.attempt(), h.reports())
 		if err != nil || !d.Ready() {
 			t.Fatalf("seed %d: %v %+v", seed, err, d.Blocks)
 		}
@@ -68,7 +69,7 @@ func losses(t *testing.T, change func(*selection.Input)) (violations, ready, wai
 		if change != nil {
 			change(&in)
 		}
-		d := selection.Select(in)
+		d := squaretest.Same(t, in)
 		switch {
 		case d.Ready():
 			ready++

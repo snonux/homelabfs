@@ -153,12 +153,16 @@ func (b *builder) source(last record.NormalRef) record.SourceCoverage {
 // certificate is that of the highest slot of which this disk has one. The disk of a lost A can have had higher ones, and
 // the grant of the next slot names each of them.
 func (b *builder) certificate() (out *record.SelectedRef) {
+	serials := make(map[record.NormalRef]uint64, len(b.Input.Grants))
+	for _, g := range b.Input.Grants {
+		serials[g.Ref] = g.Serial
+	}
 	for _, s := range b.Input.Selections {
-		i := slices.IndexFunc(b.Input.Grants, func(g selection.Grant) bool { return g.Ref == s.Grant })
-		if i < 0 || !b.has[s.Ref] || out != nil && out.Slot.Serial >= b.Input.Grants[i].Serial {
+		serial, ok := serials[s.Grant]
+		if !ok || !b.has[s.Ref] || out != nil && out.Slot.Serial >= serial {
 			continue
 		}
-		out = &record.SelectedRef{Slot: record.OrderedSlot{Authority: b.Input.Authority, Sequencer: b.Old.Sequencer, Serial: b.Input.Grants[i].Serial}, Certificate: s.Ref}
+		out = &record.SelectedRef{Slot: record.OrderedSlot{Authority: b.Input.Authority, Sequencer: b.Old.Sequencer, Serial: serial}, Certificate: s.Ref}
 	}
 	if out != nil {
 		b.name(out.Certificate)

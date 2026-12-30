@@ -1,6 +1,8 @@
 package selection
 
 import (
+	"bytes"
+	"cmp"
 	"fmt"
 	"sort"
 
@@ -23,20 +25,24 @@ type closure struct {
 
 type state struct {
 	in       Input
+	index    index
 	blocks   map[Block]bool
 	grants   map[uint64]Grant
+	last     map[record.Launch]uint64 // by lastSerials
 	choices  map[record.NormalRef]Choice
 	closures map[record.Launch]closure
 	sources  []record.SourceCoverage
+	covers   map[record.OriginStream][]int // sources by their stream, in their order
 	disks    map[record.UUID]Disk
-	absence  bool   // every admitted disk was there to contradict a seal, or only that of a lost sequencer was not
-	selected uint64 // the highest slot that a disk names as selected
+	ends     map[record.OriginStream]End // the first one of each journal in disks
+	absence  bool                        // every admitted disk was there to contradict a seal, or only that of a lost sequencer was not
+	selected uint64                      // the highest slot that a disk names as selected
 }
 
 // Select resolves the verified survey into one ordered cut or block reasons.
 // It is pure: the same Input always gives the same Decision.
 func Select(in Input) Decision {
-	s := &state{in: in, blocks: map[Block]bool{}, grants: map[uint64]Grant{},
+	s := &state{in: in, index: indexOf(in), blocks: map[Block]bool{}, grants: map[uint64]Grant{},
 		choices: map[record.NormalRef]Choice{}, closures: map[record.Launch]closure{}, disks: map[record.UUID]Disk{}}
 	for _, c := range in.Choices {
 		s.choices[c.Ref] = c
@@ -73,7 +79,10 @@ func (s *state) sortedBlocks() []Block {
 		if a.Reason != b.Reason {
 			return a.Reason < b.Reason
 		}
-		return a.Detail < b.Detail
+		if a.Detail != b.Detail {
+			return a.Detail < b.Detail
+		}
+		return cmp.Or(bytes.Compare(a.Origin.Node[:], b.Origin.Node[:]), bytes.Compare(a.Origin.Incarnation[:], b.Origin.Incarnation[:])) < 0
 	})
 	return out
 }

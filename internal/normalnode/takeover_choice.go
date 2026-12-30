@@ -138,7 +138,8 @@ func (r *nodeReport) makes(ctx context.Context, q record.ReportChoice) (m madeCh
 	if err != nil {
 		return m, err
 	}
-	recovery, payload, err := s.Recovery(d.Cut)
+	cut := d.Decision().Cut
+	recovery, payload, err := s.Recovery(cut)
 	switch {
 	case errors.Is(err, resolved.ErrTooLarge):
 		return m, choiceEnds("recovery-too-large", err)
@@ -149,10 +150,10 @@ func (r *nodeReport) makes(ctx context.Context, q record.ReportChoice) (m madeCh
 	}
 	m.recovery = recovery
 	m.says.Through, m.says.Recovery = s.Input.Frontier.Through, sha256.Sum256(payload)
-	if m.says.Cut, err = resolved.CutDigest(s.Input, d.Cut); err != nil {
+	if m.says.Cut, err = resolved.CutDigest(s.Input, cut); err != nil {
 		return m, err
 	}
-	v, err := r.view(ctx, s)
+	v, err := r.view(ctx, s, d)
 	if err != nil && ctx.Err() == nil {
 		err = endsHere("no-view", err)
 	}
@@ -163,7 +164,7 @@ func (r *nodeReport) makes(ctx context.Context, q record.ReportChoice) (m madeCh
 }
 
 // decides is L1 and L2: the frontier and each slot below it, or the first reason against it.
-func (r *nodeReport) decides(b bothDisks, q record.ReportChoice) (s resolved.Survey, d selection.Decision, err error) {
+func (r *nodeReport) decides(b bothDisks, q record.ReportChoice) (s resolved.Survey, d *nextview.Decided, err error) {
 	if err = resolved.CheckSuccessor(r.authority, q.Successor, r.promise, [2]record.Launch{b.sets[0].Reporter(), b.sets[1].Reporter()}); err != nil {
 		return s, d, choiceEnds("successor-authority", err)
 	}
@@ -174,8 +175,8 @@ func (r *nodeReport) decides(b bothDisks, q record.ReportChoice) (s resolved.Sur
 	if s.Grants, err = nextview.FromDisks(b.Disks); err != nil {
 		return s, d, err
 	}
-	d = selection.Select(s.Input)
-	return s, d, blocked(d)
+	d = nextview.Decide(s.Input)
+	return s, d, blocked(d.Decision())
 }
 
 // blocked names the first reason against a cut. A contradiction comes before all others.
@@ -201,7 +202,7 @@ func blocked(d selection.Decision) error {
 }
 
 // view is the view of the next authority, from slot 1 on. It is not kept: whoever installs builds it again.
-func (r *nodeReport) view(ctx context.Context, s resolved.Survey) (*nextview.View, error) {
+func (r *nodeReport) view(ctx context.Context, s resolved.Survey, d *nextview.Decided) (*nextview.View, error) {
 	if r.settings.empty == nil {
 		return nil, errors.New("only the lost sequencer knew the root of its empty volume: the clients have to be on at this node (all_origin_client_io)")
 	}
@@ -210,7 +211,7 @@ func (r *nodeReport) view(ctx context.Context, s resolved.Survey) (*nextview.Vie
 		return nil, err
 	}
 	return nextview.Build(ctx, nextview.Input{Old: s.Old, NamelessEnd: r.settings.namelessEnd, Limits: r.settings.limits, Empty: &empty,
-		Verifier: emptyTrust{}, Survey: s.Input, Grants: s.Grants})
+		Verifier: emptyTrust{}, Decided: d, Grants: s.Grants})
 }
 
 // emptyTrust takes the empty volume that this node made itself. Each grant names its hash, so nothing is repeated on another

@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/recovery/selection/squaretest"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -242,6 +243,7 @@ func (w *clientWorld) input(disks []survey.Disk, k *baseline.Baseline) nextview.
 	if in.Survey, err = survey.InputOf(a, reports); err != nil {
 		w.t.Fatal(err)
 	}
+	squaretest.Same(w.t, in.Survey)
 	if in.Grants, err = nextview.FromDisks(disks); err != nil {
 		w.t.Fatal(err)
 	}
