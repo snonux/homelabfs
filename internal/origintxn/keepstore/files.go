@@ -194,7 +194,8 @@ func (s *files) list(ctx context.Context) (retErr error) {
 		}
 	}
 	slices.Sort(s.names)
-	if s.first, err = s.begins(ctx); err != nil {
+	coming := false
+	if s.first, coming, err = s.begins(ctx); err != nil {
 		return err
 	}
 	before := slices.IndexFunc(s.names, func(name string) bool { n, _ := numberOf(name); return n >= s.first })
@@ -202,13 +203,19 @@ func (s *files) list(ctx context.Context) (retErr error) {
 		before = len(s.names)
 	}
 	s.stale, s.names = s.names[:before:before], s.names[before:]
-	if s.first > 1 && len(s.names) == 0 {
+	if coming && len(s.stale) > 0 {
+		return fmt.Errorf("%w: %s is before the record that the store is to begin at", ErrCorrupt, s.stale[0])
+	}
+	if s.first > 1 && len(s.names) == 0 && !coming {
 		return fmt.Errorf("%w: record %d, the first one behind those that were removed, is gone", ErrCorrupt, s.first)
 	}
 	for i, name := range s.names {
 		if n, _ := numberOf(name); n != s.first+i {
 			return fmt.Errorf("%w: %s is where record %d belongs", ErrCorrupt, name, s.first+i)
 		}
+	}
+	if coming {
+		return s.settle(ctx)
 	}
 	return nil
 }

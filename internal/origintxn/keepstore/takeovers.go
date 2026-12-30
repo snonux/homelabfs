@@ -69,12 +69,9 @@ func (s *Takeovers) Keep(ctx context.Context, t origintxn.Takeover) error {
 	if err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
-	k, err := s.fits(t, raw)
+	k, err := s.takes(t, raw)
 	if err != nil {
-		return fmt.Errorf("keepstore: %w", err)
-	}
-	if s.first > 1 && s.of(k.successor) < 0 && slices.ContainsFunc(s.kept, func(x keptTakeover) bool { return x.behind(k) }) {
-		return fmt.Errorf("keepstore: takeover by %x: %w", k.successor[:4], ErrOver)
+		return err
 	}
 	before := len(s.names)
 	if err := s.put(ctx, [][]byte{raw}); err != nil {
@@ -84,6 +81,33 @@ func (s *Takeovers) Keep(ctx context.Context, t origintxn.Takeover) error {
 		s.kept = append(s.kept, k)
 	}
 	return nil
+}
+
+// takes is fits, and what is over.
+func (s *Takeovers) takes(t origintxn.Takeover, raw []byte) (keptTakeover, error) {
+	k, err := s.fits(t, raw)
+	if err != nil {
+		return k, fmt.Errorf("keepstore: %w", err)
+	}
+	if s.first > 1 && s.of(k.successor) < 0 && slices.ContainsFunc(s.kept, func(x keptTakeover) bool { return x.behind(k) }) {
+		return k, fmt.Errorf("keepstore: takeover by %x: %w", k.successor[:4], ErrOver)
+	}
+	return k, nil
+}
+
+// would reports whether Keep takes t, but for the room.
+func (s *Takeovers) would(t origintxn.Takeover) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	raw, err := encodeTakeover(t)
+	if err != nil {
+		return fmt.Errorf("keepstore: %w", err)
+	}
+	_, err = s.takes(t, raw)
+	return err
 }
 
 // Load returns the evidence that successor began from, and false if none is kept.

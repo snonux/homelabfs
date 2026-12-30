@@ -329,8 +329,8 @@ The rest is a plan.
       of those operations. Both refuse a start without its table; the recovery waits.
       A handoff keeps only the frame of its checkpoint, so it refuses a start as `UNSUPPORTED`.
       Behind a start there is no other checkpoint either (version 1 is refused there), so an authority
-      whose history begins at a start cannot be handed off, only taken over. 6e has to settle that
-      before the first trim, for example with a handoff that carries the table too.
+      whose history begins at a start cannot be handed off, only taken over. That stays so
+      ([part 14](14-a-start-for-another-node.md), item 6).
     - *What a producer has to keep* (6d): the frame, this table and the images, all three durable
       before the digest is. Each new start writes the whole table again. Once the journals are
       trimmed nothing can make a lost table again, and a recovery waits for good.
@@ -452,9 +452,8 @@ The rest is a plan.
       It takes no second word of that node for the start. A new round of the catch-up asks anew, with the
       same frames, so with the same answer.
     - *A node that comes later* with a new store of starts, or that lost its own, lacks the agreed start.
-      Then no start of the authority is agreed, and both sides say `WAITING(start)`. Nothing brings
-      it a start yet. So for 6e an agreed start says nothing about a node that was not there: that one
-      has to get the start itself before anything below it goes.
+      Then no start of the authority is agreed, and both sides say `WAITING(start)`. [Part 14](14-a-start-for-another-node.md)
+      brings it one.
     - *The next authority* goes on from the last agreed start and not from the last one of its A. So no
       node stays behind for good because A had made one more. The start that its takeover began at (item 11) counts as
       agreed for every node that has that record: the new A may not have heard of it, and what lies before it may be
@@ -542,8 +541,8 @@ The rest is a plan.
       role still holds in its RAM as well: once those frames are trimmed, B can never release the slot.
     - *While a takeover runs* a node trims nothing: a pass needs an installed authority, and a sealed or promised
       node has none. A start of an earlier authority lets nothing go under the next one.
-    - *What else goes behind a start* (6e3): [part 13](13-what-goes-behind-a-start.md). *Left:* a start for a node
-      with a new store, and a handoff behind a start (6e4). A closure checkpoint must not trim on a node with
+    - *What else goes behind a start* (6e3): [part 13](13-what-goes-behind-a-start.md). *A start for a node
+      with a new store* (6e4): [part 14](14-a-start-for-another-node.md). A closure checkpoint must not trim on a node with
       transactions, since a recovery there reads only starts: whoever adds the key sees to that.
 
     Checked over three nodes with real trims, each recovery against the full replay of the untrimmed disks:
