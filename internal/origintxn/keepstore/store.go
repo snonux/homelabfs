@@ -10,7 +10,7 @@
 // removed: that belongs to the trim below a checkpoint. No daemon opens a store yet.
 //
 // Takeovers keeps, in a directory of its own and by the same rules, the whole evidence of each
-// takeover, for the nodes that did not lead it.
+// takeover, for the nodes that did not lead it. Starts keeps each start that the node proved.
 package keepstore
 
 import (

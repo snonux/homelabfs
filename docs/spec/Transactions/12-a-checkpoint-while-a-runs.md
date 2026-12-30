@@ -8,9 +8,9 @@
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
 > 9 its images; 10 the next one in the same authority; 11 the evidence of each takeover;
-> 12 the table of operations.
+> 12 the table of operations; 13 the store of proven starts; 14 how a node makes and proves one.
 
-Status: 2026-12-30. Items 2, 3 and 8 to 12 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3 and 8 to 14 are built, off by default, in Go only and with no caller.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -53,7 +53,7 @@ The rest is a plan.
    same authority. The value differs from that of a build before 2026-12-30. That breaks nothing:
    it is read only with `runs`, which no daemon sets.
 
-4. **Who proves** (default taken, not built). Each node that may lead a recovery proves for
+4. **Who proves** (default taken; one node's part is built, item 14). Each node that may lead a recovery proves for
    itself: it reads the prefix from its own disk, its own journal and its copies of the others',
    from the last start that it proved. It makes the checkpoint from that, and writes the digest
    down durably. A does the same and takes nothing from its running state. Two things must be
@@ -101,8 +101,9 @@ The rest is a plan.
      be made in that authority, from the baseline or behind a start: the capture gives the graph
      rules no installed authorities, and they refuse every seal without them. If the node that
      returned had staged a write that A then declined, the prefix and a recovery refuse as well
-     (`a fragment encloses another origin's grant`). Both fail closed. 6d has to solve it, or a
-     long-lived authority with one return in it is never trimmed.
+     (`a fragment encloses another origin's grant`). Both fail closed. No daemon can get there: a
+     return with data needs the client's `Sync`, and a node refuses that beside `runs`. Whoever
+     lifts that refusal has to solve this first.
    - *4096 sessions,* closed ones too, and *4096 answers* that no floor has retired. The second is
      the client's to bound. The first needs a rule for when a tombstone may go; until then it is
      refused as today.
@@ -117,10 +118,15 @@ The rest is a plan.
    - *6c, the identities outside the frame.* Built for a start, item 12.
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
      the checkpoint, the table and the images. This replaces the older plan of facts from a
-     running A. It installs none of them where B's pin (part 9, item 4) reads what a checkpoint
-     covers: that would release frames before 6e.
+     running A. What one node does is built: it makes or proves a start from its own frames (item
+     14) and keeps it (item 13). Not built is what joins the nodes in a daemon: reading the frames
+     that are durable on a node (its own journal, and the copies that the catch-up wrote), A's word
+     to the others, and the comparison of the digests. It must install none of the starts where B's
+     pin (part 9, item 4) reads what a checkpoint covers: that would release frames before 6e.
    - *6e, the trim below a start:* only once every such node has all of 6d durably, with a power
-     cut test between each two steps (part 11, item 6). It must not trust the fields that no
+     cut test between each two steps (part 11, item 6). That all have the same start must be durable
+     itself: A keeps its start before anybody compares, so its last one can be one on which the nodes
+     differ, and neither a recovery nor a trim may rest on that. It must not trust the fields that no
      recovery proves (part 10, item 7, 5f). In each journal the frame at the cut stays, own
      journal or copy (item 8). A node that trims its copies of an authority keeps durably that it
      had some: the seal of its disk is all that says that it was alive.
@@ -201,9 +207,8 @@ The rest is a plan.
      these images and stands every check of item 8. A recovery refuses other images than the start
      names. No later recovery proves them, so a producer must have the images, the checkpoint and
      the start's digest durable before it trims anything.
-   - *Not every prefix makes a start.* The capture refuses a place that no phase slot
-     of the same authority lies before (a session or a floor is one too), and one where a volume has no
-     finished slot yet. A producer has to choose a later K then.
+   - *Not every prefix makes a start.* The capture refuses a place where a
+     volume has no finished slot yet. A producer has to choose another K then (item 14).
    - *What a prefix does not do.* It proves no other images and keeps no evidence for a later
      recovery, so it refuses `Offered`, `Captured`, `Retain` and `Accept`.
 
@@ -229,8 +234,9 @@ The rest is a plan.
       names the digest of the manifest before it. `StartInside` refuses one that names another
       start than its own prefix began at, or none. A start inside an earlier authority, or at the
       end of one, may be named and need not be; a producer names it always (item 4).
-    - *It may have only ordinary slots.* The first mixed checkpoint needs a phase slot, or it could
-      be an ordinary one. Behind a start there is no such choice.
+    - *It may have only ordinary slots.* So may the first start inside an authority, before any session.
+      Only a mixed checkpoint that is no start (version 1), or one behind a whole authority, needs a
+      phase slot, or it could be an ordinary one.
     - *The typed graph* (`record.VerifyJournalTxnGraphBehind`) has the frames behind the start.
       What they name below it is held against what the start says: the session of a claim, a floor
       or a close, the results that a floor lists (each answer that it retires, and no other), the
@@ -323,7 +329,7 @@ The rest is a plan.
       of those operations. Both refuse a start without its table; the recovery waits.
       A handoff keeps only the frame of its checkpoint, so it refuses a start as `UNSUPPORTED`.
       Behind a start there is no other checkpoint either (version 1 is refused there), so an authority
-      whose history begins at a start cannot be handed off, only taken over. 6d has to settle that
+      whose history begins at a start cannot be handed off, only taken over. 6e has to settle that
       before the first trim, for example with a handoff that carries the table too.
     - *What a producer has to keep* (6d): the frame, this table and the images, all three durable
       before the digest is. Each new start writes the whole table again. Once the journals are
@@ -338,3 +344,85 @@ The rest is a plan.
     Checked by `TestTheOperationsOfAStartAreOutsideItsFrame` (up to 100,000),
     `TestAnotherTableOfOperationsIsRefused` and, over a simulated history that goes on behind 5,000
     older operations, `TestAStartBehindMoreThan4096Operations`.
+
+13. **The store of proven starts** (6d). `keepstore.Starts` keeps each start inside an authority that
+    this node proved, in a directory of its own. No daemon opens it.
+    - *What it has.* In `parts` a file for the frame, for the table of operations (item 12), for each
+      image and for each payload of an image, each named by its own hash. An image has only the hashes
+      of the files' bytes, so without the payloads no recovery could begin there. In `digests` a
+      numbered file for each start, with the start's digest and the hash of its frame.
+    - *The order.* All parts are durable before the digest is written, and the digest is the commit. A
+      power cut leaves the starts of before, or the new one as well and whole. Parts that no digest
+      names are left from a `Keep` that was cut, and the next one removes them. Nothing else is
+      removed; that is for 6e.
+    - *Each start goes on from the last one* of its authority: it names that one as its `Predecessor`
+      and lies behind it, else `ErrNotNext`. The first start of an authority names any kept one of the
+      authorities before, or none. The A of the new authority may have had one less than this node, and
+      then the chain goes on without that one. Nothing was trimmed for it, since not all had it. It
+      stays in the store. If the new start knows less of an authority than a kept one has, slots
+      are lost, and it is refused (`ErrDiffer`).
+      Another start at a slot that has one, another closure and another line of authorities are
+      refused as `ErrDiffer`. A start behind a whole authority (version 2) is refused.
+    - *What vouches for it.* It is the node's own note of what its own prefix proved. `Keep` must get
+      only what `StartInside` gave, and no node may take the directory of another one for its own: the
+      code cannot see either. On the way back the digest finds damage, no more. Whether the proof was
+      right is for the comparison of item 4, for which `Digest` gives the digest of a slot.
+    - *Reading.* `Load` gives the last start with its table and images, and `LoadDigest` the one with
+      that digest, each hash checked. Damage is an error, by name, and never gives another start.
+      Opening reads the digests, frames and images, and looks whether each other part is there. A
+      payload that a new start shares with an earlier one is read again before the new start rests on it.
+    - *What it cannot see.* The loss of the last digest file looks like a `Keep` that was cut: then
+      the start before it is the last one, and the next `Keep` removes the parts of the lost one. 6e
+      has to know that before it trims.
+    - *Its size.* 1 GiB by default over all files, and 4096 starts; more is refused as `ErrFull`, with
+      nothing written. A payload or image that did not change is there once. Frame and table are
+      written anew each time, so 20 starts with a full table (item 12) fill it. The images and
+      payloads of a start are in RAM as a whole, as everywhere in a recovery.
+
+    Checked by the tests of `keepstore` (power cuts at each step, damaged and missing parts, starts
+    that do not follow, limits), and by `TestStartsOfAServiceAreKept`: over two authorities each start
+    is made from the one that came back from the disk, and a recovery from there with nothing left
+    below has the files of the full replay.
+
+14. **How a node makes and proves a start** (6d). `startproof.Make` gives the start at a slot K from the
+    node's own frames and from what they are read behind: the first baseline, the evidence of the
+    takeover (item 11), or a start with its images. `normalnode.startProver` puts it together with the
+    stores. No daemon makes one.
+    - *The same on each node.* `origintxn.PrefixAt` ends each stream at its last frame of a slot up to
+      K and leaves out a stream that has none. An acceptance does not count, since it can come later.
+      So the place does not depend on what else a node has by then, or on what it lost below its start.
+      The fields of the manifest that nobody reads of a start (`Checkpoint`, `Baseline`, `Catalog`,
+      `Payload`, `Ledgers`) are made of the authority, K, the images and the table. No artifact with
+      the name in `Baseline` exists.
+    - *A's part* (`make`). It takes the newest slot that gives a start, at most 400 slots and about
+      3,000 frames behind the last one (item 5), and keeps the start. Where a transaction is open,
+      between the halves of the affinity, and before each volume has a slot there is none
+      (`ErrNoPlace`), nor where a frame is not there; it goes back slot by slot then. An A that is
+      further behind makes several in a row. If one of several volumes has no slot among the first 400
+      of an authority, that authority never gets a start.
+    - *A frame that is missing* at A. `make` names the lowest slot that is short of one, beside the start or
+      beside `ErrNoPlace`. For the slot that A is in that is as it should be. A frame that is gone for
+      good stops every start behind it, and whoever calls `make` has to see that the same slot is
+      named again and again. Each such call reads all slots down to it again.
+    - *What A has to say* is the authority, K, the start that it began from, and its digest
+      (`madeStart`). No way to another node is built.
+    - *The others' part* (`prove`). A node makes the start at K from its own evidence. If it finds the
+      same digest it keeps the start. If not, it keeps nothing and says so by name, with its own
+      digest: that is what stops a trim. A node that missed a start waits by name
+      (`WAITING(start)`) and proves the missed ones first, in their order. Of an authority that ended
+      since it can do so only if it has that one's frames up to there. If it has not, it stays behind for
+      as long as the chain goes on from that start: then the A has to go on from an older one that all have,
+      which `make` cannot do yet. A node reads its kept start whole before it gives the digest again.
+    - *Behind a takeover* the new A goes on from the last start that it has. A node that has a later
+      one of the authority before proves from the one that A names. `WAITING(takeover)`: the evidence
+      of the takeover is not on this node.
+    - *What the caller has to see to.* The frames that it hands in are durable on this node. One that
+      a power cut takes would be missing at the cut of a kept start, and a recovery from there waits.
+      And every node reads the same first baseline.
+
+    Checked by `TestEachNodeProvesTheSameStart`: over two authorities and two volumes, at each slot, a
+    node that has everything and one that has nothing below its last start and nothing behind K make
+    the same bytes, and a recovery from there has the history of the full replay. By
+    `TestProveStartWaitsForAWholeSlot`, each frame missing once. Over the frames of real nodes, with a
+    takeover, a node that lags and one that is ahead: `TestNodesProveTheStartsOfARunningAuthority`,
+    `TestAMakesSeveralStartsWhenItIsBehind`; before any session: `TestStartsBeforeTheFirstSession`.
