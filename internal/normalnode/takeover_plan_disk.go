@@ -25,7 +25,9 @@ import (
 )
 
 const (
-	// planSlots is the most that one NormalRecovery lists as results (wire max=4096).
+	// planSlots is how many slots may follow a checkpoint. It was made for a view that begins there. That of a successor begins at
+	// slot 1, whatever this node has, and what bounds that one is the work (record.MaxReportWork): a slot has some 17 KiB of it at
+	// the least, so no more than about 15,000 come through, and those fit (part 13, "What a report takes").
 	planSlots = 4096
 	// planSlotsLeft are kept free for the slots that the old authority still takes between the plan and C1.
 	planSlotsLeft = 512
@@ -34,6 +36,8 @@ const (
 	// both stopped that is one slot more than they know. A has 64 claims at most (serveViewLimits), so even one slot for each of
 	// them fits.
 	slotsUnderWay = 64
+	// planJournalsLeft are for the journals that come between the plan and C1.
+	planJournalsLeft = 24
 	// planStartsLeft are for the starts of this node between the plan and its report. Each needs a place in that.
 	planStartsLeft  = 64
 	planStreamLines = 24
@@ -129,6 +133,15 @@ func (d planDisk) limits() (slots uint64, work int64) {
 		return planSlots - slotsUnderWay, record.MaxReportWork + record.ReportWorkMargin - record.ReportWorkUnderWay
 	}
 	return planSlots - planSlotsLeft, record.MaxReportWork
+}
+
+// mostJournals is the same for the journals with a frame, those of A too. The recovery names each one, and in its 1 MiB fit 2,062
+// (resolved.maxRecovery): those of two nodes, even if they had none in common.
+func (d planDisk) mostJournals() int {
+	if d.stopped {
+		return record.MaxFactsJournals
+	}
+	return record.MaxFactsJournals - planJournalsLeft
 }
 
 // mostStarts is the same for the starts. A stopped node can be started again too, but its authority may be closed already, and
@@ -320,8 +333,11 @@ const (
 // reports is why this node could not make its report (S1), as far as what was read shows. It is asked before C1, as behind
 // that the old authority is closed for good.
 func (d planDisk) reports() error {
-	own := 0
+	own, all := 0, 0
 	for _, s := range d.streams {
+		if s.through > 0 {
+			all++
+		}
 		if s.stream.Origin == d.self && s.stream.Journal.Valid() {
 			own++
 		}
@@ -336,6 +352,8 @@ func (d planDisk) reports() error {
 		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", most>>20)
 	case own > maxReportJournals:
 		return fmt.Errorf("this node has %d journals of its own, and a report lists %d", own, maxReportJournals)
+	case all > d.mostJournals():
+		return fmt.Errorf("the journals and copies here with a frame are %d, and the recovery of two nodes names %d of each, of which %d are left for later ones", all, record.MaxFactsJournals, record.MaxFactsJournals-d.mostJournals())
 	case size > maxReport:
 		return fmt.Errorf("this node was started %d times and %d of its launches wrote %d journals, and a report of that has up to %d MiB of %d", d.begun, len(d.wrote), own, size>>20, maxReport>>20)
 	}

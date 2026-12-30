@@ -202,6 +202,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
 			}
 		}, []string{BlockReport}},
+		{"more journals of A than a recovery names", func(f *planFacts) { f.disk.streams = manyJournals(f, record.MaxFactsJournals-planJournalsLeft+1) }, []string{BlockReport}},
 		{"more starts than a report has room for", func(f *planFacts) {
 			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
 			for i := range 1000 {
@@ -299,6 +300,36 @@ func TestPlanOutOfTime(t *testing.T) {
 	p := f.plan(time.Unix(0, 0))
 	if !slices.Equal(planNames(p.Blocks), []string{BlockDiscovery}) || p.Verdict != admin.PlanBlocked || !strings.Contains(p.Blocks[0].Reason, "at least 7 frames") || !slices.Contains(planNames(p.NotKnown), UnknownFrames) || p.Found.Slots.All || p.Found.Slots.Streams[0].Unknown == "" {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// manyJournals are the journals of f and more of A, with a frame in n of them.
+func manyJournals(f *planFacts, n int) []planStream {
+	out := slices.Clone(f.disk.streams)
+	for i := len(out); i < n; i++ {
+		s := out[0]
+		s.stream.Journal = record.UUID{2, byte(i >> 8), byte(i)}
+		out = append(out, s)
+	}
+	empty := out[0]
+	empty.stream.Journal, empty.through = planID(51), 0
+	return append(out, empty)
+}
+
+// Up to the limit a node reports, and one that is stopped may have used the margin.
+func TestPlanTakesAsManyJournalsAsARecoveryNames(t *testing.T) {
+	most := record.MaxFactsJournals - planJournalsLeft
+	for n, stopped := range map[int]bool{most: false, most + 1: true, record.MaxFactsJournals: true} {
+		f := planGood(t)
+		f.disk.streams, f.disk.stopped = manyJournals(&f, n), stopped
+		if err := f.disk.reports(); err != nil {
+			t.Errorf("%d journals, stopped %v: %v", n, stopped, err)
+		}
+	}
+	f := planGood(t)
+	f.disk.streams, f.disk.stopped = manyJournals(&f, record.MaxFactsJournals+1), true
+	if f.disk.reports() == nil {
+		t.Error("more than the facts of a node tell")
 	}
 }
 

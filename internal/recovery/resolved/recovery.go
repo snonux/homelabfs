@@ -59,8 +59,9 @@ func CutDigest(in selection.Input, cut []selection.Slot) (out record.Hash, err e
 
 // Recovery makes the payload of the NormalRecovery of the two nodes, and shows that each frame that it names is on this disk with
 // its bytes. Both write the same payload, so the holder of a source is always the next sequencer. The graph has the frames
-// that it names and no frame that those name in turn: an acceptance of B was only ever in its memory, and a certificate names one,
-// so no disk has a closed graph. That a slot is decided rightly shows the survey, whose frames the sources bind.
+// that it names and none that those name in turn, though the disks have them: each slot has several frames, the first slot is
+// 1, and the list takes 4,096. So record.VerifyNormalGraph refuses it. Whoever checks one makes it again from the
+// disk: the digest of the survey, whose frames the sources bind, the cut, and then this payload, byte for byte.
 func (s Survey) Recovery(cut []selection.Slot) (record.NormalRecovery, []byte, error) {
 	b := builder{Survey: s, has: s.frames(), named: map[record.NormalRef]bool{}}
 	r := record.NormalRecovery{Authority: s.Next, Predecessors: []record.NormalAuthority{s.Old}, IssuedThrough: s.Input.Frontier.Through}
