@@ -77,6 +77,7 @@ type frameFacts struct {
 	dependencies   []factDependency
 	words          []factWord // of an own journal (planDisk.words)
 	launches       []record.UUID
+	creators       []record.Launch // of the frames of whichever node (Node.TakeoverCreators)
 	work           uint64
 	workEnd        *record.NormalRef
 	sum            record.Hash // of the bytes of the last of them
@@ -116,6 +117,11 @@ func (f *frameFacts) then(older frameFacts) {
 	for _, l := range older.launches {
 		if !slices.Contains(f.launches, l) {
 			f.launches = append(f.launches, l)
+		}
+	}
+	for _, l := range older.creators {
+		if !slices.Contains(f.creators, l) {
+			f.creators = append(f.creators, l)
 		}
 	}
 }
@@ -310,7 +316,9 @@ func (k *keptStream) settle() {
 		}
 		out = append(out, f)
 	}
-	k.spans = slices.DeleteFunc(out, func(f keptFacts) bool { return len(f.dependencies)+len(f.words)+len(f.launches) > keptMost })
+	k.spans = slices.DeleteFunc(out, func(f keptFacts) bool {
+		return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators) > keptMost
+	})
 }
 
 // tell gives s what is known of its frames, and how many are left to read.
@@ -341,6 +349,7 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash
 	if !segment.RecoveryKind(ref.Kind) {
 		f.work, f.workEnd = uint64(record.WorkOf(raw)), &ref
 	}
+	f.creators = []record.Launch{ref.Creator}
 	if ref.Stream.Origin == d.self {
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}

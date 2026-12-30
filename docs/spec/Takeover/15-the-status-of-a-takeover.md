@@ -28,6 +28,7 @@
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
 | `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd; `own-journal-unreadable`: an own journal is damaged, and an attempt was begun whose promise it [may have](13-building-the-messages.md#the-steps-of-t6). Keep the directory, put that one file back from a copy that has it, and restart; without one the node waits for a successor |
+| `JOIN_RECORD` | One other node of the authority that runs, with this build and the settings of the fence broker: this launch has no right before that node has its [join record](11-broker-process.md#the-join-record-at-the-nodes). Then it passes. If the error names a file or another record of this launch, a person looks and keeps it |
 | `EMERGENCY` | The end of the emergency, by its own procedure, then a restart |
 | `OTHER` | `error` and the log say what failed |
 
@@ -156,7 +157,8 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `POLICY_CHANGED_MEANWHILE` | the policy changed between the first and the last read: make the plan again |
 | `NO_POLICY`, `VOLUME_NOT_IN_POLICY`, `OTHER_RECOVERY_GENERATION`, `SET_CHANGED`, `OTHER_REGISTRY_REVISION` | the policy is not that of the authority and of this node's registry |
 | `NO_GRANT`, `NO_ACTIVATION`, `AUTHORITY_NOT_FIRST` | F3: also a first authority has to be registered before. The last one beside them if its manifest version or an epoch is not 1: then etcd lost something, and nobody registers it again |
-| `NO_BASE` | the manifest version or an epoch of the authority is not 1, so a takeover made it, and this node does not have [what it began with](19-the-successor.md#the-base-of-a-second-takeover). Until T14 this was `SECOND_TAKEOVER`, against every takeover of a successor |
+| `NO_BASE` | the manifest version or an epoch of the authority is not 1, so a takeover made it, and this node does not have [what it began with](21-a-node-that-comes-back.md#the-base). Until T14 this was `SECOND_TAKEOVER`, against every takeover of a successor |
+| `NO_FLOOR` | only with the [keys of a whole takeover](19-the-successor.md#the-keys-of-a-whole-takeover): `takeover-floors` at this node, while all three nodes run |
 | `OTHER_GRANT`, `OTHER_ACTIVATION`, `GRANT_WITHOUT_ITS_ACTIVATION`, `EPOCH_NOT_ABOVE`, `ATTEMPT_LIVE` | grant (with its owner and launch) and activation are for exactly this authority and of one write; the next epoch is above; no attempt has the volume that is not the active one |
 | `SUCCESSOR_ACTIVE` | etcd has no successor of this authority activated. Else a takeover of it is done, and no other can be made: go on with the authority that the line names. `SUCCESSOR_LAUNCH_OVER` or `SUCCESSOR_OF_ANOTHER_NODE` beside it say [who can](19-the-successor.md#i5-and-v1) |
 | `NEEDS_OPERATOR(etcd-restored)`, `KEPT_ACTIVATION_UNREADABLE` | only for a takeover, not in the plan: etcd lacks [an activation that a node keeps](19-the-successor.md#the-kept-activation), or that cannot be read |

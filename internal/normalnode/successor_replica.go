@@ -1,6 +1,6 @@
 package normalnode
 
-// The node of a lost A behind a takeover (task ad5, T14; docs/spec/Takeover/19-the-successor.md, "A node that comes back"). It is
+// The node of a lost A behind a takeover (task ad5, T14; docs/spec/Takeover/21-a-node-that-comes-back.md). It is
 // admitted by the successor and neither its sequencer nor its partner. It keeps copies again, and has no right that the disk
 // with its old data could be asked about: no client, no request.
 

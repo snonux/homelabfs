@@ -286,9 +286,9 @@ func TestNobodyWhoIsGivenUpAsks(t *testing.T) {
 	asks(3, planned)
 }
 
-// No product code asks a node for the server of a successor: until V1 is whole, only a test does.
+// One place in the product asks a node for the server of a successor, and that one runs behind the keys of the fence broker alone.
 func TestNoProductCodeServesASuccessor(t *testing.T) {
-	seen := 0
+	seen, behindTheKeys := 0, 0
 	err := filepath.WalkDir("../..", func(path string, e fs.DirEntry, err error) error {
 		if err == nil && e.IsDir() && e.Name() == ".git" {
 			return fs.SkipDir
@@ -306,13 +306,17 @@ func TestNoProductCodeServesASuccessor(t *testing.T) {
 		seen++
 		ast.Inspect(f, func(n ast.Node) bool {
 			if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "SuccessorServer" {
+				if path == "../../internal/daemoncli/takeoverfence.go" {
+					behindTheKeys++
+					return true
+				}
 				t.Errorf("%s names SuccessorServer", path)
 			}
 			return true
 		})
 		return nil
 	})
-	if err != nil || seen < 500 {
-		t.Fatal(seen, err)
+	if err != nil || seen < 500 || behindTheKeys != 1 {
+		t.Fatal(seen, behindTheKeys, err)
 	}
 }

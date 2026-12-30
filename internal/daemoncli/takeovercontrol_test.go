@@ -149,7 +149,7 @@ func TestNoTakeoverControlWithoutTheKey(t *testing.T) {
 // Only a test can let an attempt begin, or stand between a controller and its disk or the nodes that it asks: no line of the
 // daemon sets either field, but for those that hand it on.
 func TestNothingButATestBeginsATakeover(t *testing.T) {
-	if o := defaultServeOptions; o.unfinishedTakeover || o.takeoverSeams.disk != nil || o.takeoverSeams.asks != nil {
+	if o := defaultServeOptions; o.unfinishedTakeover || o.takeoverSeams.disk != nil || o.takeoverSeams.asks != nil || o.takeoverSeams.fence != nil {
 		t.Fatal("the released daemon begins one, or has a seam")
 	}
 	files, err := filepath.Glob("*.go")
@@ -174,8 +174,8 @@ func TestNothingButATestBeginsATakeover(t *testing.T) {
 	}
 	want := map[string][]string{
 		"unfinishedTakeover": {"replserve.go", "takeovercontrol.go"}, // its declaration, and the one read
-		// The field and its type, the declaration of that type, and the read of each of the two seams.
-		"takeoverSeams": {"replserve.go", "replserve.go", "takeovercontrol.go", "takeovercontrol.go", "takeovercontrol.go"},
+		// The field and its type, the declaration of that type, and the read of each of the three seams.
+		"takeoverSeams": {"replserve.go", "replserve.go", "takeovercontrol.go", "takeovercontrol.go", "takeovercontrol.go", "takeoverfence.go"},
 	}
 	if !reflect.DeepEqual(uses, want) {
 		t.Fatalf("%v, want %v", uses, want)

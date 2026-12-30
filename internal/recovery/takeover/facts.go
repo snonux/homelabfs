@@ -160,7 +160,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	return f.bounded(), nil
 }
 
-// Question is one question to another node. Authority and Closure are what the asker runs under.
+// Question is one question to another node, or something that it has to keep. Authority and Closure are what the asker runs under.
 type Question struct {
 	ID        record.UUID // of this question
 	Node      record.UUID
@@ -171,28 +171,66 @@ type Question struct {
 
 // Facts asks once, on a session of its own. Every error is a wait: the node said nothing of itself.
 func (q Question) Facts(ctx context.Context) (Facts, error) {
-	e, c, err := q.Dial(ctx, q.Node)
+	asked, m, err := q.sends(ctx, record.TakeoverQuestion{Ask: q.ID})
 	if err != nil {
 		return Facts{}, err
 	}
-	defer func() { _ = c.Close() }() // the answer is there or not, whatever the close says
-	if e.Peer.Node != q.Node {
-		return Facts{}, fmt.Errorf("the session is with node %s", e.Peer.Node)
-	}
-	asked := record.TakeoverQuestion{Ask: q.ID}
-	if err := c.Send(ctx, q.Authority, q.Closure, asked); err != nil {
-		return Facts{}, err
-	}
-	m, err := c.Receive(ctx)
-	if err != nil {
-		return Facts{}, ended(ctx, c, err)
-	}
-	h := record.ControlHeader{Authority: q.Authority, Closure: q.Closure, Session: e.Session, Sender: e.Self, Receiver: e.Peer}
-	answer, err := record.CheckFacts(record.NormalControl{Header: h, Payload: asked}, m)
+	answer, err := record.CheckFacts(asked, m)
 	if err != nil {
 		return Facts{}, err
 	}
 	return factsOf(answer)
+}
+
+// sends gives the message that was sent, and what came back, which nobody has checked.
+func (q Question) sends(ctx context.Context, payload any) (asked, answer record.NormalControl, err error) {
+	e, c, err := q.Dial(ctx, q.Node)
+	if err != nil {
+		return asked, answer, err
+	}
+	defer func() { _ = c.Close() }() // the answer is there or not, whatever the close says
+	if e.Peer.Node != q.Node {
+		return asked, answer, fmt.Errorf("the session is with node %s", e.Peer.Node)
+	}
+	if err := c.Send(ctx, q.Authority, q.Closure, payload); err != nil {
+		return asked, answer, err
+	}
+	if answer, err = c.Receive(ctx); err != nil {
+		return asked, answer, ended(ctx, c, err)
+	}
+	h := record.ControlHeader{Authority: q.Authority, Closure: q.Closure, Session: e.Session, Sender: e.Self, Receiver: e.Peer}
+	return record.NormalControl{Header: h, Payload: payload}, answer, nil
+}
+
+// Fence asks for one of the things that C3 needs of a node, or brings it, and gives the bytes of the answer. What the store
+// of that node says comes back as the same error. Every other one is a wait.
+func (q Question) Fence(ctx context.Context, ask record.FenceAsk) ([]byte, error) {
+	ask.Ask = q.ID
+	asked, m, err := q.sends(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	a, err := record.CheckFence(asked, m)
+	if err != nil {
+		return nil, err
+	}
+	floor := ask.What == record.FenceFloor || ask.What == record.FenceKeepFloor
+	switch detail := reasonText(a.Detail); {
+	case a.State == record.FenceTold:
+		return a.Bytes, nil
+	case a.State == record.FenceRefused:
+		return nil, errors.New("that node does not take this one for a node of its authority")
+	case a.State == record.FenceLost && floor:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrFloorLost, detail)
+	case a.State == record.FenceNever && floor:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrNoFloor, detail)
+	case a.State == record.FenceConflict && floor:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrFloorConflict, detail)
+	case a.State == record.FenceConflict:
+		return nil, fmt.Errorf("%w: at that node: %s", participant.ErrJoinConflict, detail)
+	default:
+		return nil, fmt.Errorf("that node could not say it: %s", detail)
+	}
 }
 
 // ended names what a build without the question does with it: it ends the session, and has no words for it.

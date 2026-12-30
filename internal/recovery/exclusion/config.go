@@ -63,10 +63,10 @@ type View struct {
 	Mounted bool
 }
 
-// Orders are what a person approved for an attempt.
+// Orders are what a person approved for an attempt. An error of takeover.WaitFor keeps its name, which says for whom the attempt waits.
 type Orders interface {
-	// Run is the run whose plan the broker has for this attempt.
-	Run(ctx context.Context, attempt record.UUID) (record.UUID, error)
+	// Run is the run whose plan the broker has for this attempt. about is the launch that the broker is to be asked about.
+	Run(ctx context.Context, attempt record.UUID, about codec.Target) (record.UUID, error)
 	// Stop gives the digest of that plan and the authorization of one stop. earlier are the authorizations that this
 	// attempt used for the guest. Each stop needs one of its own.
 	Stop(ctx context.Context, o Order, earlier []record.Artifact) (plan record.Hash, authorization record.Artifact, err error)
@@ -94,8 +94,8 @@ type Config struct {
 	// Allowlist are the exact bytes that this node was given. They pin the broker's key and the guests.
 	Allowlist []byte
 	// Runs are all daemon launches that ever had a right or a view under the authority, of every node: also a C that was
-	// started again before anybody took part in a takeover, and a later launch of A. A join record is written before a launch
-	// gets a right, so the records of all nodes are this list. If one of them cannot be read, that is an error.
+	// started again before anybody took part in a takeover, and a later launch of A. A join record is at B or C before a launch
+	// gets a right, so the records of these two are this list. If one of them cannot be read, that is an error.
 	Runs func(context.Context, record.NormalAuthority) ([]Run, error)
 	// Creators are the launches that wrote the frames in the journals and copies of this node under the authority. Each has
 	// to be one of Runs. An error if one cannot be read.
@@ -155,7 +155,7 @@ func New(cfg Config) (*Excluder, error) {
 
 // Exclusion is the whole of it for takeover.CloseConfig.
 func (e *Excluder) Exclusion() *takeover.Exclusion {
-	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}}
+	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}, Look: e.Look}
 }
 
 func (e *Excluder) enrolled(t codec.Target) bool {

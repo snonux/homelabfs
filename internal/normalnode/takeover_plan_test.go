@@ -72,6 +72,11 @@ func TestPlanWithoutABlock(t *testing.T) {
 	if !strings.Contains(p.Note, "promises nothing about a later moment") {
 		t.Fatal(p.Note)
 	}
+	second := planGood(t) // a takeover came before; etcd and the base are here
+	second.authority.ManifestVersion = 2
+	if b := second.plan(time.Unix(0, 0)).Blocks; len(b) != 0 {
+		t.Errorf("of a successor: %+v", b)
+	}
 	want := []string{UnknownSlotsOfA, UnknownTransactionsOfA, UnknownDiskOfA, UnknownLifeOfA, UnknownBroker, UnknownOther, UnknownFrontEnds, UnknownController, UnknownClaims}
 	if got := planNames(p.NotKnown); !slices.Equal(got, want) {
 		t.Fatalf("not known: %v", got)
@@ -357,7 +362,6 @@ func TestPlanBlocksOfEtcd(t *testing.T) {
 		{"no activation", func(f *planFacts) { f.etcd.activation = nil }, []string{BlockNoActivation}},
 		{"not the first, no grant", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.grant = 2, nil }, []string{BlockNotFirst, BlockNoGrant}},
 		{"not the first, no activation", func(f *planFacts) { f.authority.ManifestVersion, f.etcd.activation = 2, nil }, []string{BlockNotFirst, BlockNoActivation}},
-		{"a takeover came before, and etcd is whole", func(f *planFacts) { f.authority.ManifestVersion = 2 }, nil},
 		{"a takeover came before, and etcd is away", func(f *planFacts) {
 			f.authority.ManifestVersion = 2
 			f.etcd = planEtcd{err: coord.ErrUnavailable}

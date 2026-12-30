@@ -233,7 +233,7 @@ is never lowered, neither to 7 nor to 3.
 
 Feature bit 4 (value 16) is that of the takeover session (`ad5` T6, 2026-12-25). Its descriptor has
 `features` = 18: bits 1 and 4, no records. It is a session of its own beside the normal one, whose descriptor does not change, and
-it alone carries the control kinds 49 to 51, on the control class
+it alone carries the control kinds 49 to 57, on the control class
 ([Takeover, part 12](Takeover/12-participant-messages.md#the-takeover-session)). Only an `Endpoint` with
 `Config.Takeover` (off by default) dials and takes it, `DialTakeover` and `AcceptTakeover`; any other refuses it as before. No Negotiator names it.
 

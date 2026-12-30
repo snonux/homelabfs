@@ -1,7 +1,8 @@
 package normalnode
 
 // V1 at a node (task ad5, T12; docs/spec/Takeover/19-the-successor.md, "What serves behind the activation"): the process that stopped
-// for a takeover serves the authority that etcd activated. Nothing here is reached without Node.SuccessorServer, which no daemon calls.
+// for a takeover serves the authority that etcd activated. Nothing here is reached without Node.SuccessorServer, which only a daemon
+// with the keys of the fence broker calls (daemoncli/takeoverfence.go).
 
 import (
 	"context"
@@ -46,6 +47,8 @@ type successorServer struct {
 	stop context.CancelFunc
 	work func(context.Context, *serveRun) (Served, error) // serves, but in a test
 
+	writer sync.WaitGroup // writesFirst, which begins before the done of its try and ends with ctx
+
 	mu   sync.Mutex
 	last *serveRun
 	over bool
@@ -63,7 +66,7 @@ type serveRun struct {
 }
 
 // SuccessorServer lets this node serve the successor of a takeover. etcd is read with a quorum. Whoever calls it says that this node
-// may do so: no daemon does, and nothing changes before the first ServeSuccessor.
+// may do so (daemoncli/takeoverfence.go), and nothing changes before the first ServeSuccessor.
 func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 	t := n.takeover
 	switch {
@@ -189,6 +192,7 @@ func (t *takeoverStart) endServing(then time.Time) error {
 	defer timer.Stop()
 	select {
 	case <-r.done:
+		v.writer.Wait()
 		return nil
 	case <-timer.C:
 	}
@@ -209,12 +213,18 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 		return Served{}, err
 	}
 	k, err := v.inherits(ctx, r, p)
+	if err == nil {
+		err = v.n.join(ctx, s.Authority, s.Hash) // under the successor this launch has other rights, and another takeover closes them
+	}
 	if err != nil {
 		return Served{}, err
 	}
 	for {
 		err := v.enters(ctx, s, k)
 		if !errors.Is(err, participant.ErrAsked) && !errors.Is(err, participant.ErrOtherInstall) {
+			if err == nil && v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
+				v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
+			}
 			return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, err
 		}
 		r.waitsNow()

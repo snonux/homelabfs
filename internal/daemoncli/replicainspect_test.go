@@ -27,7 +27,14 @@ func TestReplicaInspectKey(t *testing.T) {
 	clientIO := func(c *Config) { withRetention(c); c.AllOriginClientIO = true }
 	checkpoints := func(c *Config) { clientIO(c); c.AllOriginCheckpoints = true }
 	takes := map[string]func(*Config){
-		"client io":      clientIO,
+		"client io":   clientIO,
+		"checkpoints": checkpoints,
+		"retirement":  func(c *Config) { checkpoints(c); c.AllOriginRetirement = true },
+		"resync":      withReplicaResync,
+		"a mount that goes on": func(c *Config) {
+			withLabMount(c, "127.0.0.1:20490")
+			c.AllOriginRetention, c.AllOriginCheckpoints, c.AllOriginRetirement = true, true, true
+		},
 		"the lab export": func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
 		"the lab mount":  func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
 	}
@@ -35,8 +42,6 @@ func TestReplicaInspectKey(t *testing.T) {
 		"no catch-up":          func(c *Config) { c.AllOriginAdmin = true },
 		"no client io":         withRetention,
 		"no admin socket":      func(c *Config) { clientIO(c); c.AllOriginAdmin = false },
-		"checkpoints":          checkpoints,
-		"retirement":           func(c *Config) { checkpoints(c); c.AllOriginRetirement = true },
 		"nameless end":         func(c *Config) { checkpoints(c); c.AllOriginRetirement, c.AllOriginNamelessEnd = true, true },
 		"snapshot holder":      func(c *Config) { clientIO(c); c.AllOriginSnapshotHolder = "h" },
 		"snapshot checkpoints": func(c *Config) { withSnapshotCheckpoints(c); c.AllOriginClientIO = true },

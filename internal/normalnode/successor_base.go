@@ -1,7 +1,7 @@
 package normalnode
 
-// The base of an authority that came of a takeover, as a file (task ad5, T14; docs/spec/Takeover/19-the-successor.md, "The base of a second
-// takeover"). B and C made that view of their disks, and have it as long as they run. The node that comes back was not there. It takes the
+// The base of an authority that came of a takeover, as a file (task ad5, T14; docs/spec/Takeover/21-a-node-that-comes-back.md, "The
+// base"). B and C made that view of their disks, and have it as long as they run. The node that comes back was not there. It takes the
 // file from one of them:
 //
 //	<authority file>.base-<SHA-256 of the successor, 64 hex digits>

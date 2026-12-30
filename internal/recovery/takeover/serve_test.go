@@ -309,15 +309,28 @@ func TestTheBrokerDoesNotConfirm(t *testing.T) {
 		t.Fatal(got, d.order)
 	}
 	d.b.says = nil
-	d.b.knows = append(d.b.knows, launch(nodeA, 77)) // and a launch that nobody closed
-	if got := s.waits(a); got != "WAITING(discovery)" || len(d.order) != 0 {
-		t.Fatal(got, d.order)
-	}
-	d.b.knows = nil
 	if got := s.run(a); got != served {
 		t.Fatal(got, a.detail)
 	}
 	d.done("behind the wait", a)
+}
+
+// A launch that nobody closed is named behind C4: nobody serves, also if it is not named any more.
+func TestALaunchThatIsNamedBehindTheCommit(t *testing.T) {
+	d := serving(t)
+	s := d.atC()
+	a := s.start(d.command())
+	d.b.says = func() error { d.b.knows = append(d.b.knows, launch(nodeA, 77)); return errors.New("later") }
+	if got := s.waits(a); got == "" || len(d.order) != 0 {
+		t.Fatal(got, d.order)
+	}
+	d.b.says = nil
+	for range 2 {
+		if got := s.waits(a); got != "WAITING(discovery)" || len(d.order) != 0 {
+			t.Fatal(got, d.order)
+		}
+		d.b.knows = nil
+	}
 }
 
 // An emergency, a command to end, or a word of a node that is none ends the attempt behind I4. The next command does not begin another one:

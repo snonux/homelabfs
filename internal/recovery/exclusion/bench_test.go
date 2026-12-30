@@ -152,6 +152,11 @@ func (b *bench) promise(attempt byte) []byte {
 	return raw
 }
 
+// joins gives a later launch its join record.
+func (b *bench) joins(l record.Launch, g codec.Target) {
+	b.runs = append(b.runs, exclusion.Run{Daemon: l, Guest: g, Generations: []record.UUID{id(70)}})
+}
+
 // attempt begins one up to its promise, and gives what C3 is asked with. Open are A's rights and whatever else is given.
 func (b *bench) attempt(n byte, open ...record.Launch) takeover.Case {
 	b.t.Helper()

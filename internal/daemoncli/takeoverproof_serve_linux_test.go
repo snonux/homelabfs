@@ -50,6 +50,7 @@ func newServeProof(t *testing.T) *proof {
 type activated struct {
 	*surveying
 	asks [3]normalnode.ActivatedSuccessor // of each node of the pair
+	root *fsapi.Attr                      // of the volume before A was gone
 }
 
 // toI4 has A gone, and the takeover done up to the activation.
@@ -57,8 +58,11 @@ func (p *proof) toI4() *activated {
 	t := p.t
 	t.Helper()
 	first := p.firstCertificate()
+	root := p.must(2, fsapi.Command{Operation: fsapi.Getattr, Object: p.root(2)}).Attr
 	p.stopOne(0)
-	return p.leads(2, 60, first)
+	x := p.leads(2, 60, first)
+	x.root = root
+	return x
 }
 
 // leads is a whole attempt up to I4 with daemon m as its controller, instead of the ones named. first is a certificate that the promise
@@ -170,12 +174,34 @@ func TestProofServe(t *testing.T) {
 		return p.serves[1].node.Replication().Ready() == nil && p.serves[2].node.Replication().Ready() == nil
 	})
 	p.await("the first write", func() bool { return p.serves[1].node.Replication().FirstWriteWait() == nil })
-	if _, err := p.call(2, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: p.root(2), Name: "of1", Unreferenced: true}); !errors.Is(err, fsapi.Unavailable) {
-		t.Errorf("a read has no certificate to name before the first write of an authority: %v", err)
-	}
+	x.readsWithoutAWrite()
 	x.goesOn()
 	x.kept()
 	x.remembers(before)
+}
+
+// readsWithoutAWrite: a client that only reads gets what was there. The write that C makes for it changes the ctime of the root alone.
+func (x *activated) readsWithoutAWrite() {
+	x.t.Helper()
+	p, look := x.p, func() (*fsapi.Attr, error) {
+		r, err := x.p.call(2, clientRoot, fsapi.Command{Operation: fsapi.Getattr, Object: x.p.root(2)})
+		if err == nil && r.Code != fsapi.OK {
+			err = r.Code
+		}
+		return r.Attr, err
+	}
+	var now *fsapi.Attr
+	p.await("a read behind V1 without a write", func() (ok bool) { a, err := look(); now = a; return err == nil })
+	was := *x.root
+	was.Ctime, was.Revision = now.Ctime, now.Revision
+	if *now != was {
+		x.t.Errorf("the root is %+v, and it was %+v", *now, *x.root)
+	}
+	for _, name := range []string{"of1", "of2"} {
+		if p.reads(2, name) == "" {
+			x.t.Errorf("%s is empty", name)
+		}
+	}
 }
 
 // B or C starts again behind V1: the first version says that it waits for another takeover.

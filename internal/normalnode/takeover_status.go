@@ -109,6 +109,8 @@ func heldNeeds(reason, floor string) string {
 		return "see to the disk and keep it, as only it knows what was written; then restart this daemon: only a new start finds that out" + notAtB
 	case HeldGeneration:
 		return "make all_origin_promise_generation and the authority file name the same generation; never change the store"
+	case HeldJoin:
+		return "one other node of the authority that runs, with this build and with the settings of the fence broker; then it passes by itself. If the error names a file or another record of this launch: a person, who keeps it"
 	case HeldEarlierData:
 		return "keep the journal directory; only the authority that the data belongs to, or one that follows it, takes it"
 	case HeldStartupFloor:

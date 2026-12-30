@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
@@ -59,7 +60,9 @@ const installPrefix = "root-"
 // spool file and would have to repeat it. An error leaves what a later call
 // finishes; a stage in Kept is no error.
 func (r *Receiver) RetireResync(ctx context.Context) (RetiredResync, error) {
-	r.resyncMu.Lock()
+	if err := ctxlock.Lock(ctx, &r.resyncMu); err != nil {
+		return RetiredResync{}, err
+	}
 	defer r.resyncMu.Unlock()
 	var out RetiredResync
 	n, spoolErr := r.retireTemps(ctx, segment.OriginSpool)

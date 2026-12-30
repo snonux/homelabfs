@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -37,9 +38,12 @@ func withReplicaResync(c *Config) {
 func TestReplicaResyncKey(t *testing.T) {
 	for name, set := range map[string]func(*Config){
 		"alone":           func(*Config) {},
+		"inspection":      withReplicaInspect,
 		"the etcd watch":  func(c *Config) { withEtcd(c); c.AllOriginEtcdWatch = true },
 		"placement":       func(c *Config) { c.AllOriginPlacement = true },
 		"an admin policy": func(c *Config) { c.AllOriginAdminPolicy = "/policy.json" },
+		"the lab mount":   func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
+		"the larger one":  func(c *Config) { withLabMount(c, "127.0.0.1:20490"); withLabLarge(c) },
 	} {
 		if err := resyncConfigured(t, set); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -49,9 +53,8 @@ func TestReplicaResyncKey(t *testing.T) {
 		"no retirement":   func(c *Config) { c.AllOriginRetirement = false },
 		"no checkpoints":  func(c *Config) { c.AllOriginRetirement, c.AllOriginCheckpoints = false, false },
 		"no admin socket": func(c *Config) { c.AllOriginAdmin = false },
-		"inspection":      withReplicaInspect,
 		"the lab export":  func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
-		"the lab mount":   func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
+		"the lab restart": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabRestart = true },
 		"trim":            func(c *Config) { c.Trim = true },
 		"readiness":       func(c *Config) { c.AllOriginReadiness = true },
 		"transition":      func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
@@ -240,6 +243,7 @@ func resyncCluster(t *testing.T, m int) (s *catchUpCluster, hold, end *copyHold,
 	s, hold, end, opts = newCheckpointCluster(t), &copyHold{open: make(chan struct{})}, &copyHold{open: make(chan struct{})}, everyFourSlots()
 	for i := range s.configs {
 		withReplicaResync(&s.configs[i])
+		withReplicaInspect(&s.configs[i])
 		writeAllOrigin(t, configName(s.configs[i]), s.configs[i])
 	}
 	opts.assemble = func(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig) {
@@ -350,6 +354,7 @@ func TestReplicaResyncThreeDaemons(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.resynced(m, writer, out.Bytes(), end)
+			s.inspectedAll(m)
 			s.restartedAfter(m, writer, opts)
 		})
 	}
@@ -374,6 +379,77 @@ func (s *catchUpCluster) resynced(m, writer int, printed []byte, end *copyHold) 
 	}
 }
 
+// inspectOnce runs replica-inspect for daemon m once.
+func (s *catchUpCluster) inspectOnce(m int, slot uint64) (got admin.ReplicaInspection, err error) {
+	s.t.Helper()
+	var out bytes.Buffer
+	args := []string{"replica-inspect", "--config", configName(s.configs[m]), "--volume", s.configs[m].VolumeID, "--slot", fmt.Sprint(slot)}
+	if err := Run(s.t.Context(), args, &out, io.Discard); err != nil {
+		if out.Len() != 0 {
+			s.t.Errorf("daemon %d printed %q beside %v", m, out.String(), err)
+		}
+		return got, err
+	}
+	return got, json.Unmarshal(out.Bytes(), &got)
+}
+
+// inspectedAll is inspectedAt for the newest slot, which it looks for. Daemon m also has the view at
+// the end of its checkpoint, and refuses a slot before that.
+func (s *catchUpCluster) inspectedAll(m int) {
+	s.t.Helper()
+	newest := s.checkpoints(0).ProvenCut
+	for ; ; newest++ {
+		if _, err := s.inspectOnce(0, newest+1); err != nil {
+			if !strings.Contains(err.Error(), "A has not published this slot") {
+				s.t.Fatal(err)
+			}
+			break
+		}
+	}
+	from := s.inspectedAt(m, newest, 14)
+	if _, err := s.inspectOnce(m, from.Slot-1); err == nil || !strings.Contains(err.Error(), "below the cut") {
+		s.t.Fatal(err)
+	}
+	if got, err := s.inspectOnce(m, from.Slot); err != nil || got.Checkpoint != from {
+		s.t.Fatalf("%+v, %v", got, err)
+	}
+}
+
+// inspectedAt is inspectedBy all three daemons.
+func (s *catchUpCluster) inspectedAt(m int, newest uint64, objects int) admin.CheckpointOfView {
+	s.t.Helper()
+	return s.inspectedBy([]int{0, m, 3 - m}, m, newest, objects)
+}
+
+// inspectedBy wants one digest of the slot newest, with so many objects at least, from A and the
+// other daemons in who. Daemon m begins its view at the checkpoint that it installed, and says so.
+func (s *catchUpCluster) inspectedBy(who []int, m int, newest uint64, objects int) admin.CheckpointOfView {
+	s.t.Helper()
+	var answers [3]admin.ReplicaInspection
+	var errs [3]error
+	var asked sync.WaitGroup
+	for _, n := range who {
+		asked.Go(func() { // a replica may not have the newest frames yet
+			for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if answers[n], errs[n] = s.inspectOnce(n, newest); errs[n] == nil || time.Now().After(end) {
+					return
+				}
+			}
+		})
+	}
+	asked.Wait()
+	for _, n := range who {
+		if got := answers[n]; errs[n] != nil || got.Digest != answers[0].Digest || got.Objects < objects {
+			s.t.Fatalf("daemon %d at slot %d: %+v, %v; A: %+v", n, newest, got, errs[n], answers[0])
+		}
+	}
+	from := answers[m].Checkpoint
+	if from.SHA256 != s.installed(m) || from.Slot == 0 || from.Slot >= newest || answers[3-m].Checkpoint != (admin.CheckpointOfView{}) {
+		s.t.Fatalf("the views begin at %+v and %+v, slot %d", from, answers[3-m].Checkpoint, newest)
+	}
+	return from
+}
+
 // restartedAfter restarts daemon m alone. Under the same authority its new launch installs the
 // authority and gets no session, with or without a resync, and the others go on.
 func (s *catchUpCluster) restartedAfter(m, writer int, opts serveOptions) {
@@ -384,6 +460,9 @@ func (s *catchUpCluster) restartedAfter(m, writer int, opts serveOptions) {
 	s.await("the restarted replica's install", func() bool { return s.serves[m].node.Replication().Installed() })
 	if got := s.installed(m); got != d {
 		s.t.Fatalf("the checkpoint after the restart is %q, not %s", got, d)
+	}
+	if got, err := s.inspectOnce(m, s.checkpoints(0).ProvenCut); err == nil || !strings.Contains(err.Error(), "replication not READY") {
+		s.t.Fatalf("a replica without a session tells of its view: %+v, %v", got, err)
 	}
 	s.must(writer, createCommand(s.root(writer), "after the restart"))
 	if got := s.must(writer, fsapi.Command{Operation: fsapi.Lookup, Parent: s.root(writer), Name: "away 11", Unreferenced: true}); got.Attr.Object == (fsapi.ObjectID{}) {

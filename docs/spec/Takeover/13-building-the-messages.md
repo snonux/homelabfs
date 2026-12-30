@@ -85,7 +85,7 @@ Taking the key away opens no gate that an answer [stopped](12-participant-messag
 
 ## The report of a node
 
-Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `normalnode/takeover_report*.go`, `takeover_forward.go`). The messages below ask a daemon with the key for it (T8b); the controller that sends them is in [part 19](19-the-successor.md#the-survey), and no daemon has that.
+Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `normalnode/takeover_report*.go`, `takeover_forward.go`). The messages below ask a daemon with the key for it (T8b); the controller that sends them is in [part 19](19-the-successor.md#the-survey), which a daemon has only with [two keys](19-the-successor.md#the-keys-of-a-whole-takeover).
 
 - **When.** The control root holds exactly this attempt's promise in every volume, no emergency is on, and each right that this launch had is stopped and has ended. A launch that never installed the authority had none.
 - **One report for one attempt**, over all later launches. It has a close report for each start in the control directory. That of the launch that reports comes last and ends the set, so a part of it is never taken for the whole. A repeat reads the disk again and holds it against the report. Work behind it, or a frame that is gone, refuses.
@@ -122,7 +122,7 @@ One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
   | 15,000 slots of 12 bytes (257 MiB of work) | 73 s | 102 s | 67 s | 0.8 GiB |
   | 4,096 slots of 11.5 KB (249 MiB) | 18 s | 27 s | 18 s | 0.4 GiB |
 
-  A small write has some 17.5 KiB of work, so about 15,000 slots are the most in 256 MiB, and 17,000 with the margin: below the 32,768 IDs of the ledger. A try of the controller lasts about 3.5 minutes. On a slower disk only the reading has to fit it, as [the rest is kept](19-the-successor.md#the-choice-at-both-nodes). **Open:** a daemon sets Go no memory limit, so its heap can grow to twice what is in use before it is collected. On 2 GiB it needs one (`GOMEMLIMIT`) before a daemon sets `CloseConfig.Survey`.
+  A small write has some 17.5 KiB of work, so about 15,000 slots are the most in 256 MiB, and 17,000 with the margin: below the 32,768 IDs of the ledger. A try of the controller lasts about 3.5 minutes. On a slower disk only the reading has to fit it, as [the rest is kept](19-the-successor.md#the-choice-at-both-nodes). Without a limit the heap can grow to twice what is in use before it is collected, so a daemon that has the survey [sets Go one](19-the-successor.md#the-keys-of-a-whole-takeover).
 - **What that means for a large volume:** each write of the volume is on each node once, as its own or as a copy, and nothing is trimmed beside `all_origin_retirement`. So a volume that took more than about 256 MiB of writes under one authority **cannot be taken over**, with a checkpoint too. The plan says so, and nobody closes it. More needs a survey that does not have every frame in memory. **Open, before `T11` is offered for real volumes.**
 
 #### How far the copies of A can be behind
@@ -181,5 +181,5 @@ Two control bodies on the takeover session, also for `S5` to `V1`, **built** 202
 - **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
 - **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
 - **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
-- An install into a node that runs, on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
+- An install into a node that runs, on such a session: bit 0 and other `features` values, decided with T12. 54 and 55 are [reports](#the-messages-of-s1-and-s2), 56 and 57 [join records and floors](11-broker-process.md#the-join-record-at-the-nodes).
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

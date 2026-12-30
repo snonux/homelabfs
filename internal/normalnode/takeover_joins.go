@@ -1,0 +1,344 @@
+package normalnode
+
+// The join records at a node, and what else C3 of a takeover needs of each node to ask a fence broker (exclusion.Config; task
+// ad5, T10 and T12; docs/spec/Takeover/11-broker-process.md, "The join record at the nodes").
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// FenceOptions are in TakeoverOptions. Allowlist are the exact bytes of codec.EncodeAllowlist, and Guest is the launch of
+// the guest that this daemon runs in, as the host handed it in at this very boot (exclusion.ReadGuest).
+type FenceOptions struct {
+	Allowlist []byte
+	Guest     codec.Target
+}
+
+// ErrNoJoin refuses an install: this launch has no right under an authority before its join record is at this node and at
+// another one of the authority.
+var ErrNoJoin = errors.New("normalnode: the join record of this launch is not known to be at another node of the authority")
+
+// ErrFenceHangs: an ask about a join record or a floor is at a disk that does not return.
+var ErrFenceHangs = errors.New("normalnode: an ask about a join record or a floor does not return")
+
+// fenceSide is what a node with FenceOptions has.
+type fenceSide struct {
+	cluster record.UUID
+	self    record.Launch
+	guest   codec.Target
+	allow   codec.Allowlist
+	joins   *participant.JoinStore
+	floors  *participant.FloorStore
+	route   TakeoverRoute // to bring a record; a test sets another one
+	askTime time.Duration
+	pause   time.Duration // between two tries to bring a record
+
+	place chan struct{} // the one ask of another node that is at the stores
+	ends  sync.Mutex    // guards ended
+	ended bool          // end has the place for good
+	life  context.Context
+	stop  context.CancelFunc
+	work  sync.WaitGroup // the records that are being brought
+
+	mu        sync.Mutex
+	over      bool // nothing is brought any more
+	confirmed map[record.Hash]bool
+	next      map[record.Hash]joinTry
+}
+
+// joinTry is a try that failed.
+type joinTry struct {
+	at  time.Time // of the next one
+	err error
+}
+
+// startFence opens the two stores. One that cannot be read refuses the start, as the answer store does.
+func (n *Node) startFence(ctx context.Context, root *vfs.OS, cluster record.UUID, o *TakeoverOptions, pause time.Duration) (*fenceSide, error) {
+	if o.Fence == nil {
+		return nil, nil
+	}
+	allow, err := codec.DecodeAllowlist(o.Fence.Allowlist)
+	if err != nil {
+		return nil, fmt.Errorf("allowlist of the fence broker: %w", err)
+	}
+	id, g := n.lifetime.Identity(), o.Fence.Guest
+	f := &fenceSide{cluster: cluster, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, guest: g, allow: allow, askTime: n.askTime, pause: pause,
+		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}}
+	switch {
+	case o.FrontEnd:
+		return nil, errors.New("normalnode: a join record cannot say which views a mounted front end has: no fence broker beside one")
+	case !g.Launch.Incarnation.Valid() || !g.Launch.Launch.Valid() || g.Launch.Node != id.Node || !f.enrolled(g):
+		return nil, errors.New("normalnode: the launch of the guest is of no guest that the allowlist has for this node in this cluster")
+	}
+	if f.joins, err = participant.OpenJoinStore(ctx, root, cluster); err != nil {
+		return nil, fmt.Errorf("join records: %w", err)
+	}
+	n.services = append(n.services, f.joins)
+	if f.floors, err = participant.OpenFloorStore(ctx, root, cluster, ed25519.PublicKey(allow.AttestationKey[:])); err != nil {
+		return nil, fmt.Errorf("floors of the guests: %w", err)
+	}
+	f.life, f.stop = context.WithCancel(context.WithoutCancel(ctx))
+	n.services = append(n.services, f.floors, f)
+	return f, nil
+}
+
+func (f *fenceSide) enrolled(t codec.Target) bool {
+	return slices.ContainsFunc(f.allow.Targets, func(x codec.EnrolledTarget) bool {
+		return x.VM == t.VM && x.Node == t.Launch.Node && x.Cluster == f.cluster
+	})
+}
+
+// end lets no other node at the stores any more, and waits for the one that is there until then.
+func (f *fenceSide) end(then time.Time) error {
+	if f == nil {
+		return nil
+	}
+	f.stop()
+	f.ends.Lock()
+	defer f.ends.Unlock()
+	if f.ended {
+		return nil
+	}
+	t := time.NewTimer(time.Until(then))
+	defer t.Stop()
+	select {
+	case f.place <- struct{}{}:
+		f.ended = true
+		return nil
+	case <-t.C:
+		return ErrFenceHangs
+	}
+}
+
+// Close waits for the records that are being brought, which end with it.
+func (f *fenceSide) Close() error {
+	f.stop()
+	f.mu.Lock()
+	f.over = true
+	f.mu.Unlock()
+	f.work.Wait()
+	return nil
+}
+
+// mayHaveRights is nil once the record of this launch under an authority is where every controller finds it. Every install asks.
+func (f *fenceSide) mayHaveRights(authority record.Hash) error {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.confirmed[authority] {
+		return ErrNoJoin
+	}
+	return nil
+}
+
+// join writes the join record of this launch under a, here first, and brings it to the other nodes. It returns nil once one of
+// them has synced it. A controller is at B or C and reads both of them: a launch of A is at the one that has it, and a launch of
+// B or C at its own node too. To wait for both others would let one node that is away keep every other one out.
+func (n *Node) join(ctx context.Context, a record.NormalAuthority, by record.Hash) error {
+	f := n.takeover.fence
+	if f == nil || f.mayHaveRights(by) == nil {
+		return nil
+	}
+	f.mu.Lock()
+	last, tried := f.next[by]
+	f.mu.Unlock()
+	if tried && time.Now().Before(last.at) {
+		return last.err
+	}
+	err := f.brings(ctx, a, by)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		f.confirmed[by] = true
+		delete(f.next, by)
+		return nil
+	}
+	err = fmt.Errorf("%w: %w", ErrNoJoin, err)
+	if ctx.Err() == nil {
+		f.next[by] = joinTry{time.Now().Add(f.pause), err}
+	}
+	return err
+}
+
+func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by record.Hash) error {
+	if len(a.Admitted) != 3 || !slices.Contains(a.Admitted, f.self.Node) {
+		return fmt.Errorf("the authority has to be of three nodes, with this one")
+	}
+	// The daemon launch is its own serving generation: it is fixed before any right, no other launch has it, and it ends with this one.
+	j := participant.Join{Authority: by, Daemon: f.self, Guest: f.guest, Generation: f.self.Incarnation}
+	if err := f.joins.Keep(ctx, j); err != nil {
+		return err
+	}
+	raw, err := participant.EncodeJoin(f.cluster, j)
+	if err != nil {
+		return err
+	}
+	others := slices.DeleteFunc(slices.Clone(a.Admitted), func(node record.UUID) bool { return node == f.self.Node })
+	said := make(chan error, len(others))
+	if !f.goes(others, func(ctx context.Context, node record.UUID) {
+		_, err := f.asks(ctx, f.route, node, by, a.Closure, record.FenceAsk{What: record.FenceJoin, Bytes: raw})
+		if err != nil {
+			err = fmt.Errorf("node %v: %w", node, err)
+		}
+		said <- err
+	}) {
+		return errors.New("this node ends")
+	}
+	var all error
+	for range others {
+		select {
+		case err := <-said:
+			if err == nil {
+				return nil
+			}
+			all = errors.Join(all, err)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return all
+}
+
+// goes runs one for each node by itself: the slower one is not waited for, and goes on.
+func (f *fenceSide) goes(nodes []record.UUID, one func(context.Context, record.UUID)) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.over {
+		return false
+	}
+	for _, node := range nodes {
+		f.work.Go(func() {
+			ctx, end := context.WithTimeout(f.life, f.askTime)
+			defer end()
+			one(ctx, node)
+		})
+	}
+	return true
+}
+
+func (f *fenceSide) asks(ctx context.Context, r TakeoverRoute, node record.UUID, authority record.Hash, closure record.UUID, ask record.FenceAsk) ([]byte, error) {
+	id, err := r.NewID()
+	if err != nil {
+		return nil, err
+	}
+	return takeover.Question{ID: id, Node: node, Authority: authority, Closure: closure, Dial: r.Dial}.Fence(ctx, ask)
+}
+
+// dialNode opens a takeover session for this node itself, at the port that it listens on. A join comes before anything else has a route.
+func (n *Node) dialNode(ctx context.Context, peer record.UUID) (participant.Ends, participant.Carrier, error) {
+	if n.endpoint == nil {
+		return participant.Ends{}, nil, errors.New("this node does not listen yet")
+	}
+	own, err := n.endpoint.Address()
+	if err != nil {
+		return participant.Ends{}, nil, err
+	}
+	to, ok := n.registry.Node(peer)
+	if !ok || len(to.Addresses) == 0 {
+		return participant.Ends{}, nil, fmt.Errorf("node %v has no address in the registry", peer)
+	}
+	c, err := n.endpoint.DialTakeover(ctx, peer, netip.AddrPortFrom(to.Addresses[0], own.Port()))
+	if err != nil {
+		return participant.Ends{}, nil, err
+	}
+	return n.takeoverEnds(c), c, nil
+}
+
+func randomAsk() (id record.UUID, err error) {
+	_, err = rand.Read(id[:])
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	return id, err
+}
+
+// tellFence answers another node. Who is no node of the authority that is known here learns nothing but that. One ask at a time
+// is at the stores: beside a disk that hangs every other one ends in its time.
+func (n *Node) tellFence(ctx context.Context, h record.ControlHeader, ask record.FenceAsk) record.FenceSaid {
+	f := n.takeover.fence
+	if a, _, ok := n.takeoverAuthority(); ok && !slices.Contains(a.Admitted, h.Sender.Node) {
+		return record.FenceSaid{State: record.FenceRefused}
+	}
+	if f == nil {
+		return record.FenceSaid{State: record.FenceNotSaid, Detail: participant.NoFence}
+	}
+	late := record.FenceSaid{State: record.FenceNotSaid, Detail: "the disk of this node did not answer in time, or this node ends"}
+	select {
+	case f.place <- struct{}{}:
+	case <-f.life.Done():
+		return late
+	case <-ctx.Done():
+		return late
+	}
+	out := make(chan record.FenceSaid, 1)
+	go func() {
+		defer func() { <-f.place }()
+		out <- f.says(ctx, h, ask)
+	}()
+	select {
+	case said := <-out:
+		return said
+	case <-ctx.Done():
+		return late
+	}
+}
+
+func (f *fenceSide) says(ctx context.Context, h record.ControlHeader, ask record.FenceAsk) record.FenceSaid {
+	var raw []byte
+	var err error
+	switch ask.What {
+	case record.FenceJoin:
+		err = f.keepJoin(ctx, h, ask.Bytes)
+	case record.FenceJoins:
+		var all []participant.Join
+		if all, err = f.joins.Joins(ctx, h.Authority); err == nil {
+			raw, err = participant.EncodeJoins(f.cluster, all)
+		}
+	case record.FenceFloor:
+		raw, err = f.floors.Floor(ctx, *ask.VM)
+	case record.FenceKeepFloor:
+		err = f.floors.Keep(ctx, *ask.VM, ask.Bytes)
+	}
+	if err == nil {
+		return record.FenceSaid{State: record.FenceTold, Bytes: raw}
+	}
+	out := record.FenceSaid{State: record.FenceNotSaid, Detail: plainText(err.Error(), record.MaxReportText)}
+	switch {
+	case errors.Is(err, participant.ErrNoFloor):
+		out.State = record.FenceNever
+	case errors.Is(err, participant.ErrFloorLost):
+		out.State = record.FenceLost
+	case errors.Is(err, participant.ErrFloorConflict), errors.Is(err, participant.ErrJoinConflict):
+		out.State = record.FenceConflict
+	}
+	return out
+}
+
+// keepJoin takes only the record of the launch that brings it, about the authority of the header. One of a guest that this node
+// does not know would later stop every takeover here.
+func (f *fenceSide) keepJoin(ctx context.Context, h record.ControlHeader, raw []byte) error {
+	j, err := participant.DecodeJoin(f.cluster, raw)
+	switch {
+	case err != nil:
+		return err
+	case j.Daemon != h.Sender || j.Authority != h.Authority:
+		return errors.New("a join record of another launch or another authority")
+	case !f.enrolled(j.Guest):
+		return errors.New("the allowlist of this node does not have the guest of the join record")
+	}
+	return f.joins.Keep(ctx, j)
+}

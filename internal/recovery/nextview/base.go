@@ -1,6 +1,6 @@
 package nextview
 
-// A View as a file (task ad5, T14; docs/spec/Takeover/19-the-successor.md, "The base of a second takeover"): what a node needs that was
+// A View as a file (task ad5, T14; docs/spec/Takeover/21-a-node-that-comes-back.md, "The base"): what a node needs that was
 // not there when the view was made. Its journals of the old authority may lack frames, so it cannot make the view itself.
 
 import (

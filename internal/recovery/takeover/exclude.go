@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -42,6 +43,21 @@ type Excluder interface {
 	Again(ctx context.Context, c Case) ([]transition.Evidence, error)
 	// Verify reads the proofs again, also those of Again. It asks nobody. A zero node is every node.
 	Verify(ctx context.Context, attempt, node record.UUID, ev []transition.Evidence) (bool, error)
+}
+
+// fences: what C3 could never do is said before anybody is stopped. At D1 it is a refusal, and at D5 the attempt waits or ends by it.
+func (l *lines) fences(ctx context.Context, cfg *CloseConfig, s seen) {
+	if cfg == nil || cfg.Exclusion == nil || cfg.Exclusion.Look == nil || !s.pair[0].Node.Valid() {
+		return
+	}
+	err := cfg.Exclusion.Look(ctx, s.authority, s.pair)
+	switch reason := WaitReason(err); {
+	case err == nil:
+	case reason == "discovery" || strings.HasPrefix(reason, FloorUnknown): // it can pass, and at D5 it must not end the attempt
+		l.add(BlockDiscovery, "see to what that node cannot read", "what C3 needs is not known now (%s): %v", reason, err)
+	default:
+		l.add(BlockCannotFence, "a person: see to the guest or the floor that reason names, before anything is stopped. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
+	}
 }
 
 // WaitFor is an error that ends nothing: the attempt waits by the name reason, and err is what it shows.

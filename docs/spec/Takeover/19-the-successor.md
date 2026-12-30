@@ -1,12 +1,12 @@
 # Ownership, fencing and takeover, part 19: what a successor begins with
 
-> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, `I1` to `I4`, which store and activate the authority, `I5` and `V1`, which have both nodes keep the activation and serve, and how a node serves it. A library; no daemon calls it.
+> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it, `L1` to `M4`, in which both nodes choose from it, `I1` to `I4`, which store and activate the authority, `I5` and `V1`, which have both nodes keep the activation and serve, and how a node serves it. A daemon calls it only with [two keys](#the-keys-of-a-whole-takeover), off by default.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; `I5` and `V1`; The kept activation; What serves behind the activation; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey, with one digest at `S5`; The choice at both nodes; The authority, its manifest and the activation; `I5` and `V1`; The kept activation; What serves behind the activation; The keys of a whole takeover; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
-`S1` to `S5` of the controller, **built** 2026-12-30 (T8b: `internal/recovery/takeover/survey*.go`, `report_ask.go`) behind the option `CloseConfig.Survey`, which no daemon sets: without it an attempt ends behind `C4` as before. *Decided under the owner's delegation; the owner may override.*
+`S1` to `S5` of the controller, **built** 2026-12-30 (T8b: `internal/recovery/takeover/survey*.go`, `report_ask.go`) behind the option `CloseConfig.Survey`, which a daemon sets only with [its keys](#the-keys-of-a-whole-takeover): without it an attempt ends behind `C4` as before. *Decided under the owner's delegation; the owner may override.*
 
 - **`S1`, each node of the pair:** its report, over the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2). **`S2`, each:** it keeps the report of the other one, and has every frame that the other has: the journals of that node up to its report, and each copy of anybody else's. So both have the longest copy of A's journal. The evidence is the frames themselves. Before a frame is brought it looks for two things: a copy or a checkpoint that has **more** of a journal than its own node reports is a conflict, since that node confirmed the frame once and its disk was set back; and what both nodes have together, of each journal the longer copy, has to fit a report, or no later attempt could report.
 - **`S3`:** every launch that a report tells of is closed by `C4`. A fence stands for no report.
@@ -57,7 +57,7 @@
 - **What both get:** the digest of `S5`, the base, and the authority of the successor (`resolved.Successor`: the pair of `D1`, the epoch and term of the promise, the configuration that `D2` reserved, the fences of `C3`). A node checks that authority against its promise. **The launches given up and the word about A's own clients are not sent again:** each node has them beside its seals since `S5`, and the digest of `S5` names them. So no second word can come.
 - **What the recovery says:** the successor and its predecessor, the last slot that was issued, the highest certificate on the disks, for each journal how far it is read, the grants without a choice, the result of the last slot (it binds those before it), and one equivalent for each launch given up. Its payload is byte for byte the same at both nodes. It names at most 4,096 frames and has at most 1 MiB. **Each frame that it names was on that disk with the right bytes when it was written** (N5): another byte in a copy changes the digest of the survey or is damage, and the node ends the attempt by name. The graph is not closed, though the disks have what is missing: `Graph` names only the ends of each journal and what decides, as a chain from slot 1 has several frames for each slot and the list takes 4,096. So `VerifyNormalGraph` refuses it, and T12 may not ask for that. **What T12 holds it against instead** is what the node makes again from its own disk: the digest of the survey, the cut, and the payload byte for byte.
 - **The base is always slot 1,** also if a node has a checkpoint: each journal has to be there from its first frame anyway. So both views have the same IDs, and nobody has to bring a checkpoint to the other node. Another base is refused.
-- **The certificate that the promise names** has to be in the survey. Whoever fills `CloseConfig.Selected` takes it from a copy of A's journal at B or C, or the attempt ends with `recovery-lacks-frames`.
+- **The certificate that the promise names** has to be in the survey. So `Node.TakeoverSelected` takes that of the highest slot from the copies of A's journals at the node of the controller, synced; another one ends the attempt with `recovery-lacks-frames`. A copy that cannot be read is a wait, never "none".
 - **What a node needs for a view:** `all_origin_client_io` (else only A knew the root of the empty volume) and `all_origin_retirement` (a permanent ledger). The configuration makes the first one certain: `all_origin_takeover` needs the second, and that needs the first by way of `all_origin_checkpoints`, or the daemon does not start (`TestReviewNoTakeoverWithoutClientIO`). A node built in another way without one of them ends the attempt with `no-view` before anything is written.
 - **Repeat and crash:** a repeat finds the recovery of its attempt by the epoch, which was reserved for that attempt alone, and writes nothing. A frame that no sync covers is no receipt. A node that is started again ends the attempt. The next one passes over what is left: recovery frames behind a report are no work, change no survey, and count only for the names that a report keeps in memory.
 - **Behind `M4`** comes [the install](#the-authority-its-manifest-and-the-activation). The view is not kept: `I4` builds it again, and `V1` has to.
@@ -79,7 +79,7 @@
 
 `other-launch`, `refused-by` and `report-too-large` are as in [the survey](#the-survey).
 
-**A second takeover** has another base than the empty volume: [what the authority before began with](#the-base-of-a-second-takeover). A node without it is a reason against the takeover before anything is closed ([`NO_BASE`](15-the-status-of-a-takeover.md#the-plan-of-a-takeover)), and behind `S5` the end `no-base`.
+**A second takeover** has another base than the empty volume: [what the authority before began with](21-a-node-that-comes-back.md#the-base). A node without it is a reason against the takeover before anything is closed ([`NO_BASE`](15-the-status-of-a-takeover.md#the-plan-of-a-takeover)), and behind `S5` the end `no-base`.
 
 **Open:** the union of two ledgers is not built, so `ledgers-differ` is an end. It cannot come of two honest nodes with one base. Each ask reads the whole disk and has all frames in memory, as the [reports](13-building-the-messages.md#what-a-report-takes) do.
 
@@ -87,7 +87,7 @@
 
 `I1` to `I4` of the controller, **built** 2026-12-30 (T12, first part: `internal/recovery/takeover/install.go` and `activate.go`, `normalnode/takeover_install.go`), behind the same option `CloseConfig.Survey`. *Decided under the owner's delegation; the owner may override.*
 
-> **From `I4` on there is no way back.** The old authority is history, and nobody serves the new one yet. So no daemon may set `CloseConfig.Survey` before a node [can serve it](#i5-and-v1): the volume would stay closed for good.
+> **From `I4` on there is no way back.** The old authority is history. So who sets `CloseConfig.Survey` has every node [serve the successor](#what-serves-behind-the-activation): else the volume would stay closed for good.
 
 | Step | What happens | Evidence |
 | --- | --- | --- |
@@ -121,7 +121,7 @@
 
 ## `I5` and `V1`
 
-**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which [is built](#what-serves-behind-the-activation) and no daemon has. So an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
+**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which a daemon has only with [its keys](#the-keys-of-a-whole-takeover). At a node without it an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
 
 | Step | What happens | Evidence |
 | --- | --- | --- |
@@ -149,7 +149,7 @@
 | `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. `discovery` also if a launch of A came up behind `C4` that nobody closed |
 | `WAITING(serve-not-built)` | the end of this build |
 
-**Open:** the server and its roles from the view; which authority a node starts with; a launch of the activation that is over, a second takeover (T14); `authority-register` over a successor (T14); [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) that are about the server.
+**Open:** which authority a node starts with; a launch of the activation that is over, a second takeover (T14); `authority-register` over a successor (T14); [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) that are about the server.
 
 ## The kept activation
 
@@ -163,7 +163,7 @@ Etcd can come back from a copy that was made before `I4`. The old authority look
 
 ## What serves behind the activation
 
-The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/successor_serve.go` and `successor_roles.go`). `Node.SuccessorServer` gives it, and only tests call that: a list test holds every daemon to it. *Decided under the owner's delegation; the owner may override.*
+The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/successor_serve.go` and `successor_roles.go`). `Node.SuccessorServer` gives it, and one place in the daemon calls that, behind [the keys](#the-keys-of-a-whole-takeover): a list test holds it to that one. *Decided under the owner's delegation; the owner may override.*
 
 **One ask, `ServeSuccessor`,** first at C and then at B, in the process that stopped for the attempt. It names the attempt, the authority, the activation, the recovery and manifest of that node, the survey and the view. The node takes nothing of it on trust, in this order:
 
@@ -175,41 +175,38 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 - **Only this way is open.** An authority over a disk with earlier data is refused as before ([duty 6a](../../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). The exception is bound to this one hash, and holds because the disk was read whole and all of it is in the view. So the node says that it looked, and B grants nothing before C said the same.
 - **C serves** once it has the successor and says SERVING; its session with B is `READY` only after B. Clients get answers behind [the etcd gate](08-rc01-close-and-notes.md) alone, which opens by its own look for the new hash and never again for the old one.
 - **An ask that stands in the way of its own work** gets a wait (`ErrServeWaits`): the ask of the controller has the door, and the install needs it. The work goes on, and the next ask gets the result. The same ask of a node that serves gets the same answer; another one is refused.
-- **Nobody waits for A.** A write needs the disks of B and C. One place waited for all three: the first write waits for the word of each admitted node about its disk. The nodes that `S4` gave up are left out there, only under this successor. There are **no checkpoints yet** ([why](#a-node-that-comes-back)), and the journals and the view only grow.
+- **Nobody waits for A.** A write needs the disks of B and C. One place waited for all three: the first write waits for the word of each admitted node about its disk. The nodes that `S4` gave up are left out there, only under this successor. There are **no checkpoints yet** ([why](21-a-node-that-comes-back.md)), and the journals and the view only grow.
 - **Nothing is done twice.** B's ledger has every ID and object that the old authority gave out, so a request with one is `STALE`. `Node.EarlierAnswer` gives what the call with an ID was told, or that no slot had it. No client asks it yet: whether it is the same request, only the bytes of the grant show. A call that was open at C when it stopped ended in doubt (`EIO`); if its `COMMIT` was durable, its effect is in the view.
 - **No old read.** The newest cut that a client saw counts for its authority only, and sessions end at the install. A read that got its data before the stop began before any write of the new authority.
-- **Reads begin with the first write.** A reply has to name a certificate, and a new authority has none (`ErrNoPublishedCut`), as the first one of a volume. So behind `V1` a client that only reads gets `UNAVAILABLE` until somebody writes. *Open:* C makes one write without effect, or a reply may name the last certificate of the predecessor.
+- **Reads begin with the first write, and C makes that one.** A reply has to name a certificate, and a new authority has none (`ErrNoPublishedCut`), as the first one of a volume. So C sets the access time of the root to what it is, by the way of any client's call, until a slot of the new authority is there, of whomever (`successor_first_write.go`). Only the ctime of the root moves. *Instead of:* a reply that names the last certificate of the predecessor, which every check of a reply would have to take.
 - **B takes no calls of clients,** as every sequencer today (`9d5`): they go to C.
 - **A start behind the activation serves nothing.** The authority names launches, so a new launch of B or C is not in it (`ErrSuccessorLaunch`), and the floor keeps the old authority out. It is a clear wait until another takeover (T14), and the same for a crash between `I4` and `V1`. *Instead of:* a view from the disk for the new launch, which would need an authority that names it.
 - **Transactions are not taken over.** `SuccessorServer` refuses a node that has them. `origintxn` wants a higher registry revision of a successor, and a takeover may keep it, as the registry did not change. That rule stays: it guards the recovery of transactions, which nobody runs here, and to weaken it would help nobody. For the same reason no `origintxn.Takeover` is written: its check goes through that rule, only the recovery of transactions reads it, and what this one rests on is on both disks already (the frames, the seals, and the word of `S4`).
 
 **Shown by** `TestProofServe`: three daemons and a real etcd; clients of B and C write, A is stopped, `S1` to `I4`; then C and B serve, C writes, and has every write that a client was told of.
 
-### A node that comes back
+## The keys of a whole takeover
 
-`FollowSuccessor` (T14, first half; no daemon calls it yet). The node of the lost A starts again with its disk. It is in the set of the successor and has no role there. It keeps copies again, so the volume has three once more.
+**Built** 2026-12-30 (T12, last part: `internal/daemoncli/takeoverfence.go`, `exclusion/approvals`). With both keys one `takeover-start` goes from `D1` to `FINISHED`. Without them nothing changes, and it stays `TAKEOVER_NOT_BUILT`. *Decided under the owner's delegation; the owner may override.*
 
-- **What it needs:** etcd, which names the successor, and that file beside its authority file. A person copies it from B or C; the choice at the start wants exactly the hash that etcd names. With it comes [the base](#the-base-of-a-second-takeover), without which it keeps copies too but cannot take part in a takeover. *Open:* it asks B or C itself.
-- **It keeps the activation** as B and C do (`KeepActivation`), before the install.
-- **No false loss.** Its last checkpoint, of the old authority, covers copies that no receiver opens any more. They are no loss, and that checkpoint counts for no later report.
-- **It keeps copies and nothing else.** A client there gets `UNSUPPORTED` (`ErrKeepsCopies`), and B refuses a request of it. *Why:* its disk may have frames that no survey saw. They have no effect, as nobody was told of them (`S4`). They stay where they are, and nothing here reads them.
-- **B and C take each new launch of it, one at a time,** but never the one that the takeover stopped (`Endpoint.AnyLaunch`). Elsewhere a node expects the first launch that it saw, because an origin may hold a grant. This one never gets one.
-- **B and C cannot come back so:** the authority names their launches (`ErrSuccessorLaunch`). For the volume that is the next takeover: B is lost, C leads, and the node that came back is its partner.
-- **Still no checkpoint.** A's journal is there again, but the producer refuses a volume with a promise (`errPromised`), and a checkpoint could not name the base that the view stands on yet.
+| Key | What it names |
+| --- | --- |
+| `all_origin_takeover_fence_dir` | a directory of the daemon's user alone (0700), outside of `control_dir`: `allowlist`, the exact bytes of `codec.EncodeAllowlist`; `ask/` and `answer/`, the calls to the broker [as files](11-broker-process.md#c3-at-the-node), which its host carries; `approval/` |
+| `all_origin_takeover_guest_launch` | the file with the [launch of this guest](11-broker-process.md#the-join-record-at-the-nodes), which the host makes anew at each boot of the guest, best in a memory file system |
 
-### The base of a second takeover
+- **Both or neither, on every node, from its first start on.** Who ran in which guest is written before a launch has a right, so a later start cannot bring it. They need `all_origin_takeover` with both controller files and `all_origin_etcd_gate`, and exclude the lab NFS keys: such a mount would go on under the successor. All is read at the start, and a fault stops it by the name of the key.
+- **What cannot be fenced is refused before a node is stopped.** The look of `D1` and `D5` goes through `C3` up to its first question: `CANNOT_FENCE` for a guest without a record, a lost floor, or an earlier launch in the guest of the pair; `WAITING(discovery)` while a node does not say it. No broker is asked for it, so its absence shows only at `C3`.
+- **`takeover-floors`, once at each node while all three run.** It writes the first [floor](11-broker-process.md#the-join-record-at-the-nodes) of each guest; in a new cluster with `--new-guests`, a person's word that no broker ever stopped one. Both other nodes have to answer, so with A lost it is too late and nothing can be fenced. So each `takeover-plan` of a node without one is blocked by `NO_FLOOR`. It is audited, and changes no floor that is there.
+- **The approval.** When `C3` needs a person, the attempt is `WAITING(approval:<node>)`, and `replication-lag` has `takeover.controller.approval`: the file, the guest launch, whether it is for a stop, and why the last file did not count. A person writes `approval/<attempt>-<number>` under another name and renames it:
+  `{"version":1,"attempt":UUID,"number":N,"run":UUID,"plan_sha256":HEX,"target":{"vm":UUID,"node":UUID,"incarnation":UUID,"launch":UUID}}`.
+  `run` and `plan_sha256` are of the plan that the broker was started with. It is strict JSON, a regular file of the daemon's user that nobody else can write.
+- **It counts for exactly that attempt, run and launch, and once.** The number is in the file too, so a copy under the next name approves nothing. The SHA-256 of the file is the authorization in the request, and its number is in the authorization's ID: so the log of the asks says which numbers are used, also if a file was removed or written anew. A stop after `UNKNOWN` needs the next number. **The first one is needed before the first question too,** though that stops nothing: the broker answers only about a run that it has.
+- **Who can write in the directory is trusted** for what the broker does not sign ([duties](../../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers)), and for the approval.
+- **Memory:** the daemon sets Go a soft limit of five eighths of the memory of its system, 1.25 GiB of 2, unless `GOMEMLIMIT` is set.
 
-The first slot of a successor follows the last one of the authority before. So the next takeover needs that view, and a report has the journals of one epoch only.
+**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of. The join records and floors are the real ones; only the clock of `C3` is quicker. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
 
-- **B and C have it in memory** since `V1`, as long as they run. Whoever was started again is no part of the pair for another reason (its launch).
-- **The node that came back gets it as a file,** `<authority file>.base-<hash of the successor>`: `Node.WriteBase` at B or C writes the files, the ledger, the last slot, each earlier answer and the name of the history before. Both write the same bytes. *Instead of:* the journals of the epoch before, from which it would have to make the view. Its own ones can have frames that the survey of the first takeover did not know, and it was at no survey.
-- **It is held against itself and then against the other node.** The reader makes the digest of the view again and compares it with the one in the file. A base of another history has another digest behind `L1` than that of the other node, and the grants of the epoch name the files (`BaselineHash`). The answers alone are guarded only by the sum of the file.
-- **From there all is as in the first takeover:** the survey, the choice, the manifest and the activation. The kept activation has the whole lineage, and the controller compares what etcd has of it, the nearest one.
-- **A limit:** a node that was away for two takeovers keeps no activation of the first, so it does not follow (`ErrOtherActivation`). With three nodes there is no second takeover without it.
-
-**Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn.
-
-**The first return is shown by** `TestProofAComesBack`: A comes back twice, C writes meanwhile, and A has the frames of both. `TestNobodyWhoIsGivenUpAsks`, `TestAnyLaunch`.
+**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; [a daemon of A that starts again behind `I4`](11-broker-process.md#the-join-record-at-the-nodes); the daemon side of [a node that comes back](21-a-node-that-comes-back.md), and checkpoints behind a takeover.
 
 ## Without the disk of A
 

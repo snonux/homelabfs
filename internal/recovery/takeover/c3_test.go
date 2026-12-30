@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
@@ -277,4 +278,26 @@ func oldAuthority(a record.NormalAuthority) record.Authority {
 	v := a.Volumes[0]
 	return record.Authority{Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Owner: a.Sequencer.Node, Partner: a.OwnerPartner.Node, Members: v.Replicas,
 		CoordinatorTerm: 1, OwnerIncarnation: a.Sequencer.Incarnation, PartnerIncarnation: a.OwnerPartner.Incarnation}
+}
+
+// What C3 could never do is a refusal of the command: no node is stopped, and nothing is reserved. A node that does not answer now
+// is a wait and not that end.
+func TestWhatCannotBeFencedStopsNobody(t *testing.T) {
+	for what, x := range map[string]struct {
+		set  func(*whole)
+		want string
+	}{
+		"A has no join record":     {func(w *whole) { w.runs[0].Guest = codec.Target{} }, BlockCannotFence},
+		"nobody knows who ran":     {func(w *whole) { w.runs = w.runs[1:] }, BlockDiscovery},
+		"C ran in this guest once": {func(w *whole) { r := w.runs[2]; r.Daemon = LaunchOf(NodeC, 40); w.runs = append(w.runs, r) }, BlockCannotFence},
+	} {
+		w := newWhole(t)
+		x.set(w)
+		_, err := w.Sit(LaunchOf(NodeC, LifeC), NewStageDisk(t, 2)).Begin()
+		refused := new(Refused)
+		if !errors.As(err, &refused) || len(refused.Lines) != 1 || refused.Lines[0].Name != x.want {
+			t.Errorf("%s: %v", what, err)
+		}
+		w.stops(0, 0, 0)
+	}
 }

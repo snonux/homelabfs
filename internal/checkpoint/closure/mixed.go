@@ -105,7 +105,8 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 	if meta.Start != nil && facts.Version != 3 {
 		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a checkpoint behind a start inside an authority that is no such start itself")
 	}
-	m, err := capture(v, meta, true)
+	inside := facts.Version == 3
+	m, err := capture(v, meta, true, inside)
 	if err != nil {
 		return record.MixedClosureCheckpoint{}, err
 	}
@@ -113,7 +114,7 @@ func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosu
 	for _, s := range m.Slots {
 		phase = phase || s.Grant.Kind != record.NormalGrantKind
 	}
-	if !phase && meta.Start == nil {
+	if !phase && !inside { // it could be an ordinary one. A start inside an authority could not
 		return record.MixedClosureCheckpoint{}, refuse(RuleDecisions, "a mixed checkpoint needs a phase slot")
 	}
 	if facts.Version < 1 || facts.Version > 3 {

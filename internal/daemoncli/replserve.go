@@ -96,6 +96,8 @@ type serveOptions struct {
 	snapshotCheckpoints func(*normalnode.CheckpointOptions)
 	// wrapJournals puts something between the roles and their journals. Only tests set it.
 	wrapJournals func(normalnode.Journals) normalnode.Journals
+	// bulk takes the place of dial, which opens a bulk connection to peer. Only tests set it.
+	bulk func(ctx context.Context, peer fsapi.UUID, dial normalnode.BulkDialer) (*transport.Conn, error)
 	// endSteps takes the place of the node's EndSteps. Only tests set it.
 	endSteps func(*normalnode.Node) error
 	// unfinishedTakeover lets takeover-start begin an attempt, which this version cannot finish. No configuration, flag or
@@ -138,6 +140,7 @@ type replicationServe struct {
 	lab              *labNFS             // all_origin_nfs_lab, or nil
 	takeover         *takeoverControl    // all_origin_takeover, or nil
 	takeoverLogs     takeoverLogs        // takeover for the facts of the node, once it is whole
+	fence            *takeoverFence      // all_origin_takeover_fence_dir, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -321,6 +324,9 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 	if err == nil {
 		newRoot, err = s.openJournal(ctx, c)
 	}
+	if err == nil {
+		s.fence, err = s.openTakeoverFence(ctx, c)
+	}
 	if err == nil { // again, now that a start with trim can see this node's journal
 		err = checkTrimData(ctx, c)
 	}
@@ -383,7 +389,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 		s.snapshotCheckpoints(r.Checkpoints)
 	}
 	if r.Takeover != nil {
-		r.Takeover.Pause, r.Takeover.Begun = startupPauseTicks*s.opts.tick, s.begunHere(c)
+		r.Takeover.Pause, r.Takeover.Begun, r.Takeover.Fence = startupPauseTicks*s.opts.tick, s.begunHere(c), s.fence.options()
 		if s.emergency != nil { // with the boot gate or without it
 			r.Takeover.Barred = s.emergency.StillNormal(s.opts.timeout / 6) // three looks of an ask take three quarters of its time at most
 		}

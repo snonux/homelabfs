@@ -106,7 +106,7 @@ func newWorld(t *testing.T) *world {
 	}
 	for _, by := range []record.Launch{launch(nodeB, lifeB), launch(nodeC, lifeC)} {
 		w.nodes[by.Node] = &node{keeps: map[transition.Key]answerOfNode{}, seen: map[transition.Key]record.Launch{},
-			facts: Facts{By: by, Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.ReportLast, Etcd: 7, Registry: 1, Epoch: 1, Term: 1}}
+			facts: Facts{By: by, Authority: w.authority, Members: []record.UUID{id(volume)}, Room: true, Gate: true, Asks: record.AsksLast, Etcd: 7, Registry: 1, Epoch: 1, Term: 1}}
 	}
 	return w
 }

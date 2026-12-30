@@ -25,6 +25,8 @@ func stepPayloads() []any {
 		record.TakeoverQuestion{Ask: uid(40)},
 		record.ReportAsk{Ask: uid(40), Attempt: uid(41), Promise: record.Hash{2}, To: to, What: record.ReportSeal},
 		record.ReportPart{Ask: uid(40), State: record.ReportBusy, By: to},
+		record.FenceAsk{Ask: uid(40), What: record.FenceJoins},
+		record.FenceSaid{Ask: uid(40), State: record.FenceRefused, By: to},
 	}
 }
 

@@ -171,7 +171,14 @@ func (h *Host) restart() error {
 		}
 		h.store, h.broker = nil, nil
 	}
-	s, err := filestore.OpenCopiedUnprivileged(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
+	open := func() (*filestore.Store, error) {
+		return filestore.OpenCopiedUnprivileged(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
+	}
+	s, err := open()
+	// A program that this process starts at the same moment has a copy of the lock's file until its exec.
+	for until := time.Now().Add(5 * time.Second); errors.Is(err, filestore.ErrLocked) && time.Now().Before(until); s, err = open() {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err != nil {
 		return err
 	}

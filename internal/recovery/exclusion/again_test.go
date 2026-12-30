@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -62,7 +63,7 @@ func TestI5AsksTheBrokerOnce(t *testing.T) {
 // ordered, although the guest of A runs again. Once they are back it goes on.
 func TestI5WaitsForTheBroker(t *testing.T) {
 	b := newBench(t)
-	if _, err := b.rig.Run(t.Context(), id(8)); err != nil {
+	if _, err := b.rig.Run(t.Context(), id(8), codec.Target{}); err != nil {
 		t.Fatal(err)
 	}
 	old := b.rig.Keep()
