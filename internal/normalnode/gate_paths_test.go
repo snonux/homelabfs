@@ -380,6 +380,10 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_serve.go nodeReport.inherits: view.Digest",
 			"successor_serve.go nodeReport.inherits: view.Through",
 		},
+		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
+			"takeover_plan_disk.go Node.planMemory: k.view",
+			"takeover_plan_disk.go Node.planMemory: view.Through",
+		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Node.EarlierAnswer: view.Answer",
 		},
