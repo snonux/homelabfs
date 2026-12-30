@@ -53,14 +53,13 @@ func TestReviewForgedSyncInsideCsJournal(t *testing.T) {
 	if out, err := a.firstPublishedSeal(t.Context(), x, s.Attestation, reports[0].Raw, record.Time{}); err != nil || out.Hold != recovery.Running {
 		t.Fatalf("A alone: %+v, %v: does it see the frame now?", out, err)
 	}
-	writes := len(reports[0].Payload.Results)
-	if recovery.OnlySyncsBeside(scan.Frames, writes, hash, s.Old, c.authority.Sequencer) {
+	if recovery.OnlySyncsBeside(scan.Frames, hash, c.authority.Sequencer) {
 		t.Error("C reports a journal whose completed sync is altered")
 	}
-	if !recovery.OnlySyncsBeside(good, writes, hash, s.Old, c.authority.Sequencer) {
+	if !recovery.OnlySyncsBeside(good, hash, c.authority.Sequencer) {
 		t.Error("C refuses its own journal")
 	}
-	if recovery.OnlySyncsBeside(good, writes+1, hash, s.Old, c.authority.Sequencer) || recovery.OnlySyncsBeside(good[1:], writes, hash, s.Old, c.authority.Sequencer) {
+	if recovery.OnlySyncsBeside(slices.Delete(slices.Clone(good), 1, 2), hash, c.authority.Sequencer) || recovery.OnlySyncsBeside(good[1:], hash, c.authority.Sequencer) {
 		t.Error("C takes a journal with a gap")
 	}
 }

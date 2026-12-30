@@ -65,8 +65,10 @@ func (t *RestartSeal) applyPublished(ctx context.Context, x serialExclusion, rea
 			}
 		}
 		t.adopted = cl
-		t.certificate, err = cl.finishLeft(ctx, p, sub.Reports[0], added)
-		return err
+		if t.certificate, err = cl.finishLeft(ctx, p, sub.Reports[0], added); err != nil || t.certificate != nil {
+			return err
+		}
+		return cl.completed(t)
 	})
 	if err != nil || !activate || t.certificate != nil { // with a certificate Finish admits it
 		return err
@@ -95,8 +97,9 @@ func (t *RestartSeal) publishedTip(ctx context.Context, cl *closure, j *SharedJo
 	}
 	f, err := record.DecodeNormal(out.Seal)
 	p, ok := f.Payload.(record.LifetimeSeal)
-	if err != nil || !ok || p.State != 2 || len(p.Reports) != 1 || p.Reports[0] != t.report || len(p.Grants) == 0 ||
-		!x.unfinished && (len(p.Unresolved) != 0 || len(p.Retained) != 3*len(p.Grants)) || uint64(len(p.Grants)+len(h.Partner)/3) != p.IssuedThrough {
+	earlier := int(p.IssuedThrough) - len(p.Grants) - len(h.Partner)/3 // serialSeal has counted them
+	if err != nil || !ok || p.State != 2 && len(h.Returns) == 0 || len(p.Reports) != 1 || p.Reports[0] != t.report || len(p.Grants) == 0 && len(h.Returns) == 0 ||
+		!x.unfinished && (len(p.Unresolved) != 0 || len(p.Retained) != 3*len(p.Grants)) || earlier < 0 || earlier != 0 && len(h.Returns) == 0 {
 		return zero, ErrNotReady
 	}
 	return p, nil

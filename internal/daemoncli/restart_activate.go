@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -205,13 +206,13 @@ func (d *installReplica) acceptsReport(s recovery.Submission) bool {
 	// What is beside three frames for each write is a client's sync. A only counts
 	// those, as it never sees the bytes here.
 	a, h, ok := (normalnode.RestartSessions{Node: d.exchange.node}).Candidate()
-	n, last := len(r.Payload.Results), r.Payload.Last
-	if !ok || !d.published() || n == 0 || uint64(len(d.frames)) != p.Through || last == nil || last.Sequence != p.Through {
+	last := r.Payload.Last
+	if !ok || !d.published() || uint64(len(d.frames)) != p.Through || last == nil || last.Sequence != p.Through {
 		return false
 	}
 	open := recovery.OpenTail(d.frames)
-	return (open == 0 || d.exchange.service.labRestarts()) &&
-		recovery.OnlySyncsBeside(d.frames[:len(d.frames)-open], n, h, s.Old, a.Sequencer)
+	return (open == 0 || d.exchange.service.labRestarts()) && recovery.ReturnedInOrder(d.frames, d.exchange.node.PriorLaunches()) &&
+		recovery.OnlySyncsBeside(d.frames[:len(d.frames)-open], h, a.Sequencer)
 }
 
 // Release sets the frame aside that the previous launch was writing when it stopped, once
@@ -286,7 +287,7 @@ func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (
 	buf = append(append(buf, s.Attestation...), s.Reports[0].Raw...)
 	if d.exchange.service.labRestarts() {
 		tag = transport.RestartOpen
-		buf = transport.JoinRestart(append([][]byte{s.Attestation, s.Reports[0].Raw}, recovery.LastFrames(d.frames)...)...)
+		buf = transport.JoinRestart(slices.Concat([][]byte{s.Attestation, s.Reports[0].Raw}, recovery.LastFrames(d.frames))...)
 	}
 	raw, err := d.exchange.roundTrip(ctx, tag, buf)
 	if err != nil {

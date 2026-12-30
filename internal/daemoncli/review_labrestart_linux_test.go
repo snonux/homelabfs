@@ -25,8 +25,8 @@ func (x *labMounts) reviewWaits(file []byte, d time.Duration) (bool, uint32) {
 	return true, 0
 }
 
-// C's second launch dies before A bound to it. There is no third, so A's clients
-// must not wait for one.
+// C's second launch dies before A bound to it. A had taken it, so A's clients wait for a
+// third one, past the limit of the return, and that one serves.
 func TestReviewSecondLaunchEndsBeforeItServes(t *testing.T) {
 	x, m, o := restartLab(t)
 	file := x.create(0, "file")
@@ -34,11 +34,11 @@ func TestReviewSecondLaunchEndsBeforeItServes(t *testing.T) {
 	x.await("A's word", func() bool { return strings.Contains(x.logs[0].String(), "node C is gone") })
 	x.back(m, o, 8)
 	x.stopOne(2) // at once: the restart pass is over when back returns
-	x.limit = 8 * o.timeout
-	x.await("the end at A", func() bool { return strings.Contains(x.logs[0].String(), labOver) })
-	if waits, st := x.reviewWaits(file, time.Second); waits || st != 5 {
+	if waits, st := x.reviewWaits(file, 7*o.timeout); !waits {
 		t.Errorf("waits=%v status=%d", waits, st)
 	}
+	x.back(m, o, 9)
+	x.goesOn(file, "")
 }
 
 // B is away when C comes back.

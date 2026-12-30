@@ -60,6 +60,7 @@ func (x *labMounts) back(m *coord.Memory, o serveOptions, boot int) {
 func (x *labMounts) again(what string, call func() bool) {
 	x.t.Helper()
 	x.await(what, func() bool {
+		_ = x.rpc[0].conn.Close() // A takes four at a time
 		x.rpc[0] = dialRPC(x.t, x.configs[0].AllOriginNFSLabListen)
 		return call()
 	})
@@ -126,10 +127,8 @@ func TestLabRestartServesTheData(t *testing.T) {
 	}
 	x.create(0, "three")
 	x.stopOne(2)
-	x.await("the end", func() bool { return strings.Contains(x.logs[0].String(), labOver) })
-	if st, _ := x.read(0, first); st != 5 {
-		t.Fatalf("READ after C's second stop: %d", st)
-	}
+	x.back(m, o, 9)
+	x.goesOn(first, "AGAIN!")
 }
 
 // A lost session costs C's export too, but not the run: C's next launch goes on.
@@ -213,7 +212,8 @@ func TestLabRestartUnderAWaitingClient(t *testing.T) {
 	}
 }
 
-// A start that cannot bring C back is refused before it uses up the one return.
+// A start that cannot bring C back is refused before it counts, as A takes no launch after
+// one that failed.
 func TestLabRestartRefusesInTime(t *testing.T) {
 	x, m, o := restartLab(t)
 	file := x.create(0, "file")
@@ -256,7 +256,7 @@ func TestLabRestartRefusesInTime(t *testing.T) {
 	x.back(m, o, 8)
 	x.again("A's client", func() bool { _, ok := x.tryRead(0, file); return ok })
 	x.stopOne(2)
-	start(2, 9, "only its second start")
+	start(2, 8, "must be rebooted")
 }
 
 func TestLabRestartKey(t *testing.T) {

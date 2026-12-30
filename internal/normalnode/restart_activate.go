@@ -154,6 +154,14 @@ func (t *RestartSeal) ActivateOpen(ctx context.Context, report record.Hash, adde
 
 // Both paths retain the authority lease through the endpoint pin.
 func (t *RestartSeal) admitSuccessor(ctx context.Context, next record.Launch) error {
+	if err := t.admit(ctx, next); err != nil {
+		return err
+	}
+	t.sessions.Node.Client().cameBack()
+	return nil
+}
+
+func (t *RestartSeal) admit(ctx context.Context, next record.Launch) error {
 	n := t.sessions.Node
 	r := n.repl
 	r.mu.Lock()

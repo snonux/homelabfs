@@ -26,6 +26,7 @@ type serialExclusion struct {
 	emptyOnly      bool     // the live path has no witness for other durable lengths
 	unfinished     bool     // old may have left one write or one sync open; its successor ends the write
 	tail           [][]byte // with unfinished: the last frames of old's journal, which A may lack
+	returned       [][]byte // with unfinished: the reports of its earlier returns in that journal
 }
 
 // firstSerialSeal runs under the closure lifetime lock with the input
@@ -115,7 +116,7 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, err
 	}
 	front := &recovery.SerialFrontiers{Next: next, Issued: issued, Published: c.view.Frontiers().Visible}
-	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, FirstReturn: x.unfinished, Frontiers: front,
+	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, Settled: x.unfinished, Frontiers: front,
 		Assertions: slices.Concat(x.assertions, c.stated.assertions())}
 	cursor, err := j.Cursor(ctx, nil)
 	if err != nil {
@@ -154,7 +155,7 @@ func grantToStage(h recovery.SerialHistory, d recovery.Reconciliation) []byte {
 // and says nothing about the disk. The report has checked that the grant is one to stage.
 func (c *closure) neverSaved(h recovery.SerialHistory, s recovery.Submission, ref record.NormalRef) bool {
 	left, ok := c.machine.LeftBy(h.Origin)
-	if !h.FirstReturn || !ok || left.Grant == nil || left.Selected || ref.Kind != record.NormalFragmentKind || ref.Creator != h.Origin {
+	if !h.Settled || !ok || left.Grant == nil || left.Selected || ref.Kind != record.NormalFragmentKind || ref.Creator != h.Origin {
 		return false
 	}
 	grant, err := record.NormalReference(left.Grant)
@@ -178,10 +179,16 @@ func (c *closure) retainedHistory(h recovery.SerialHistory, s recovery.Submissio
 	seen := make(map[record.NormalRef]bool)
 	for _, f := range h.Frames {
 		held, ok := c.frames.Frame(f.Ref)
+		if !ok {
+			held, ok = c.returns.seal(f.Ref)
+		}
 		if !ok || !bytes.Equal(held, f.Raw) {
 			return false
 		}
 		seen[f.Ref] = true
+	}
+	for ref := range h.Before { // these are A's own bytes
+		seen[ref] = true
 	}
 	for _, f := range h.Partner {
 		held, ok := c.frames.Frame(f.Ref)

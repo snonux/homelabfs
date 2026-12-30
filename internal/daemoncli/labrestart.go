@@ -4,7 +4,8 @@ package daemoncli
 // default; docs/design/Lab-mount.md, "Node C comes back"). Node C stops, starts
 // again after a boot with --restart, and serves the same files, while A and B run
 // on. A checks C's journal against its own memory first: every write in it must be
-// published, but for one that C left open. The machinery is the ordered restart
+// published, but for one that C left open. C can do so again and again, as long as each
+// return was completed. The machinery is the ordered restart
 // (w1restart.go); this key only lets it run beside the mount's clients.
 
 import (
@@ -19,7 +20,9 @@ import (
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // checkLabRestart validates the key. The ordered restart compares C's journal
@@ -36,10 +39,34 @@ func checkLabRestart(c Config) error {
 	return nil
 }
 
+// continueJournal makes this start go on in the journal that the starts before it wrote
+// (Takeover part 2, G-04). A knows C's data as one stream. The restart pass finishes that
+// before the node's origin opens the journal, on its first READY session with A.
+func (s *replicationServe) continueJournal(ctx context.Context, a record.NormalAuthority, node fsapi.UUID) error {
+	streams, err := normalnode.EarlierStreams(ctx, s.journal, a, node, s.roles.Journal)
+	if err != nil || len(streams) == 0 { // without one the restart pass finds nothing to bring back
+		return err
+	}
+	if len(streams) != 1 {
+		return fmt.Errorf("this node has %d journals, and only one can go on", len(streams))
+	}
+	s.unused, s.roles.Journal = s.roles.Journal, streams[0].Journal
+	return nil
+}
+
+// ownJournal is the one that the restart pass must not take for an earlier one: that of this
+// launch, unless it goes on in the old one.
+func (s *replicationServe) ownJournal() fsapi.UUID {
+	if s.unused.Valid() {
+		return s.unused
+	}
+	return s.roles.Journal
+}
+
 func (s *replicationServe) labRestarts() bool { return s.lab != nil && s.lab.again }
 
 // checkLabReturn looks, before a launch is recorded, at what would make this
-// node's one return fail: the ordered restart takes only the second launch, so a
+// node's return fail: A takes no launch after one that failed, so a
 // start that cannot succeed would cost the run its data. It is no evidence. The
 // restart pass checks all of it again.
 func (s *replicationServe) checkLabReturn(ctx context.Context, c Config, node, boot fsapi.UUID) error {
@@ -49,8 +76,11 @@ func (s *replicationServe) checkLabReturn(ctx context.Context, c Config, node, b
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("all_origin_nfs_lab_restart: "+format+". Nothing was changed", args...)
 	}
-	if s.lab.launches != 1 {
-		return refuse("this node has started %d times before, and only its second start can bring the data back", s.lab.launches)
+	if s.lab.launches < 1 {
+		return refuse("this node has never started before, so it has no data to bring back")
+	}
+	if s.lab.launches > transport.MaxReturns {
+		return refuse("this node came back %d times, and that is the limit", transport.MaxReturns)
 	}
 	a, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority)
 	if err != nil || !ok {
@@ -72,6 +102,9 @@ func (s *replicationServe) checkLabReturn(ctx context.Context, c Config, node, b
 		if _, err := s.grants.Observe(ctx, a.Volumes[0].Volume); err != nil {
 			return refuse("the etcd gives no answer: %v", err)
 		}
+	}
+	if err := s.continueJournal(ctx, a, node); err != nil {
+		return refuse("%v", err)
 	}
 	at, err := s.restartAddress(node)
 	if err != nil {

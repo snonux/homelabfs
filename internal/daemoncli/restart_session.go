@@ -33,7 +33,7 @@ func (s *replicationServe) restartAddress(peer record.UUID) (netip.AddrPort, err
 	return netip.AddrPortFrom(a.Addr(), uint16(s.opts.restartPort)), nil
 }
 
-// returnLimit bounds one restart exchange. A lab mount's C has no other start, and it
+// returnLimit bounds one restart exchange. For a lab mount's C a failed one is final, and it
 // scans and syncs its journal in between. One silent step of it has the longest time
 // that the transport allows, a minute.
 func (s *replicationServe) returnLimit() time.Duration {
@@ -71,6 +71,9 @@ func (s *replicationServe) acceptRestart(ctx context.Context) {
 		}
 		s.report("restart session", c.Info().Peer, s.confirmRestart(ctx, c))
 		_ = c.Close()
+		if s.labRestarts() { // RestartSessions.Negotiate knows whether a next launch may come
+			s.recoveryEndpoint.ForgetIncarnation(c)
+		}
 	}
 }
 
@@ -88,7 +91,7 @@ func (s *replicationServe) confirmRestart(ctx context.Context, c *transport.Conn
 	if f.Kind != transport.Status || len(f.Body) != 32 {
 		return normalnode.ErrNotReady
 	}
-	if s.labRestarts() { // C's one return began: from now on its clients here wait for a limited time
+	if s.labRestarts() { // a return of C began: from now on its clients here wait for a limited time
 		s.node.Client().ReturnWithin(limit + 2*s.opts.timeout)
 	}
 	if err := c.Send(ctx, transport.StatusReply, f.Binding, f.Session, f.Body); err != nil {
@@ -150,7 +153,7 @@ func (x *restartExchange) dial(ctx context.Context, peer record.UUID) (*transpor
 // every connection. A failed exchange after the handshake stays final.
 //
 // After a power cut A learns only by its own time limit that the old session is
-// gone. A lab mount's C has no other start, so it asks for twice that long.
+// gone. For a lab mount's C a failed return is final, so it asks for twice that long.
 func (x *restartExchange) connectSequencer(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) (*transport.Conn, error) {
 	limit := x.service.opts.timeout
 	if x.service.labRestarts() {

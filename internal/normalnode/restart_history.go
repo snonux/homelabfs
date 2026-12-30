@@ -17,7 +17,7 @@ type orderedLocalDisk struct {
 	order map[record.Launch]int
 }
 
-func (n *Node) priorLaunches() map[record.Launch]int {
+func (n *Node) PriorLaunches() map[record.Launch]int {
 	order := map[record.Launch]int{}
 	for i, p := range n.lifetime.Earlier() {
 		order[record.Launch{Node: p.Node, Incarnation: p.Incarnation}] = i + 1
