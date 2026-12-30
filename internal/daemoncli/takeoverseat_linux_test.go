@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -41,6 +42,10 @@ const (
 	seatPoint  = "point"   // before each point that the helper comes to, on its standard output
 	seatWrites = "writes"  // argument of the helper: a client in it writes all the time
 	nowhere    = "nowhere" // the point of a helper that nobody kills
+
+	// seatBefore is how many writes a client makes at most before the attempt begins. Each is 10 to 25 frames on each disk, and
+	// every plan reads them all: on a busy machine a command that is refused for its time would never come through.
+	seatBefore = 40
 )
 
 // TestTakeoverSeatHelper is a daemon that can have the controller. What puts an end to it is code of this test only.
@@ -64,7 +69,7 @@ func TestTakeoverSeatHelper(t *testing.T) {
 	}
 	fmt.Println("launch", serve.node.Identity().Incarnation)
 	if args[0] == seatWrites {
-		go victimClient(ctx, serve)
+		go victimClient(ctx, serve, func(done int) bool { return done >= seatBefore && !x.began.Load() })
 	} else {
 		go reportsServing(ctx, serve)
 	}
@@ -96,12 +101,14 @@ func seatOptions() serveOptions {
 // trap kills its own process at one point.
 type trap struct {
 	at       string
+	began    atomic.Bool // it came to a point
 	mu       sync.Mutex
 	attempts []string // in the order of their first write
 }
 
 func (x *trap) comes(point string) {
 	fmt.Println(seatPoint, point)
+	x.began.Store(true)
 	if point == x.at {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		select {}
@@ -206,6 +213,7 @@ type seat struct {
 	p      *proof // its launches and clients
 	m      int
 	client string // of the helper: quiet or seatWrites
+	began  atomic.Bool
 }
 
 // seatPlan is how a seat is made.
@@ -273,6 +281,7 @@ func (s *seat) serve(plan seatPlan, policy int64) {
 	s.register(policy)
 	s.opens()
 	if plan.writes {
+		s.p.holds = s.waits
 		s.p.write(3 - s.m)
 	}
 	if s.client == seatWrites {
@@ -319,6 +328,18 @@ func (s *seat) start(m int, more ...string) (admin.TakeoverReply, string, error)
 		args = append(args, "--on-b")
 	}
 	return s.give(m, "takeover-start", args...)
+}
+
+// waits says that the client of this process has made its writes, and no attempt has begun yet.
+func (s *seat) waits() bool {
+	if s.began.Load() || s.p.acknowledged(3-s.m) < seatBefore {
+		return false
+	}
+	s.p.mu.Lock()
+	first := s.p.victims[0]
+	s.p.mu.Unlock()
+	s.began.Store(len(first.said(seatPoint)) > 0)
+	return !s.began.Load()
 }
 
 // points are those that the present launch of the controller came to.
@@ -431,21 +452,27 @@ func (s *seat) atD5(attempt string) {
 	s.honest()
 }
 
-// begun gives the command until it begins an attempt. Each refusal before that has to pass by itself.
-func (s *seat) begun(m int, more ...string) (attempt string) {
+// begins gives the command until it is not refused for something that passes by itself: such a refusal has written nothing.
+func (s *seat) begins(m int, more ...string) (r admin.TakeoverReply, last error) {
 	s.t.Helper()
 	eventually(s.t, "the command begins", func() error {
-		r, _, err := s.start(m, more...)
-		if errors.Is(err, errTakeoverRefused) && !slices.ContainsFunc(r.Refused, func(l admin.PlanLine) bool { return !passes(l) }) {
+		r, _, last = s.start(m, more...)
+		if errors.Is(last, errTakeoverRefused) && !slices.ContainsFunc(r.Refused, func(l admin.PlanLine) bool { return !passes(l) }) {
 			return fmt.Errorf("%+v", r.Refused)
 		}
-		if err != nil {
-			s.t.Fatalf("%s: %+v, %v", nameOf(m), r, err)
-		}
-		attempt = r.Attempt
 		return nil
 	})
-	return attempt
+	return r, last
+}
+
+// begun is begins for an attempt that nothing kills before the command has its answer.
+func (s *seat) begun(m int, more ...string) (attempt string) {
+	s.t.Helper()
+	r, err := s.begins(m, more...)
+	if err != nil {
+		s.t.Fatalf("%s: %+v, %v", nameOf(m), r, err)
+	}
+	return r.Attempt
 }
 
 // goesOn is the way on after an end at C. Whoever does it knows only what C says: the command without a name is refused with
