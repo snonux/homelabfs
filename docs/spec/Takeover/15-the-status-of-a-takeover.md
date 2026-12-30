@@ -84,6 +84,7 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 | `runs`, `over` | this process goes on with it by itself; nobody ever does. **With neither, nobody goes on until a command does** |
 | `detail` | what was read or said behind a wait |
 | `stopped` | every node that this controller stopped or may have, under this authority (rule 13). If one can be missing, as the logs of an attempt are gone or cannot be read, `needs` says so in every state |
+| `reserved` | etcd has the reservation of an attempt under this authority, or may have it as its answer is not known. That alone [ends the etcd gate](08-rc01-close-and-notes.md#t2-detection) of every node, so an attempt that is over then needs a person, also without a node in `stopped` |
 | `last_error`, `last_error_at` | the last call that failed, also if a later one went well |
 | `directory` | the one damaged directory, below `control_dir`, only while the last call failed by it. With no command at work a person moves it out and keeps it; the next command opens the log again |
 | `command`, `command_since` | one that is at work. If that stays for longer than four minutes, a disk hangs |

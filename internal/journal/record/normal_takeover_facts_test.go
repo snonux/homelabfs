@@ -26,7 +26,7 @@ func factsAuthority(t testing.TB, lineage int) []byte {
 // factsOf is a whole answer; the launch that looked is the sender.
 func factsOf(t testing.TB) TakeoverFacts {
 	return TakeoverFacts{Ask: fixtureUUID(0xe7), State: FactsTold, By: Launch{fixtureUUID(9), fixtureUUID(10)}, Authority: factsAuthority(t, 1), Members: []UUID{fixtureUUID(2)},
-		Blocks: []FactsBlock{{"TRANSACTION", "frame 3"}, {"DISK_HANGS", ""}}, Room: true, Registry: 1, Epoch: 2, Term: 3, Answered: []UUID{fixtureUUID(6), fixtureUUID(7)},
+		Blocks: []FactsBlock{{"TRANSACTION", "frame 3"}, {"DISK_HANGS", ""}}, Room: true, Gate: true, Etcd: 1 << 63, Registry: 1, Epoch: 2, Term: 3, Answered: []UUID{fixtureUUID(6), fixtureUUID(7)},
 		Launches: []Launch{{fixtureUUID(5), fixtureUUID(8)}, {fixtureUUID(5), fixtureUUID(9)}, {fixtureUUID(9), fixtureUUID(8)}}}
 }
 
@@ -90,6 +90,9 @@ func TestTakeoverFactsLimits(t *testing.T) {
 		{"State", func(f *TakeoverFacts) { f.State = FactsBusy }},
 		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsNotSaid, Room: true} }},
 		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsRefused, Term: 1} }},
+		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsRefused, Gate: true} }},
+		{"State", func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Etcd: 1} }},
+		{"Etcd", func(f *TakeoverFacts) { f.Gate = false }},
 		{"By", func(f *TakeoverFacts) { f.By.Incarnation = UUID{} }},
 		{"Authority", func(f *TakeoverFacts) { f.Authority = make([]byte, MaxFactsAuthority+1) }},
 		{"Authority", func(f *TakeoverFacts) { f.Authority = f.Authority[:len(f.Authority)-1] }},

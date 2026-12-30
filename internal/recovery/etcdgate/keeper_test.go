@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -52,6 +53,7 @@ type fakeNode struct {
 	holds       error
 	epoch, term uint64
 	open, ended record.Hash
+	saw         uint64
 	onClose     func()
 	life        byte
 }
@@ -70,6 +72,7 @@ func (n *fakeNode) Raise(_ context.Context, _ record.UUID, g coord.Allocation) e
 	n.epoch, n.term = g.Grant.History.Epoch, g.Grant.History.CoordinatorTerm
 	return nil
 }
+func (n *fakeNode) Saw(store uint64) { n.saw = store }
 func (n *fakeNode) Close() {
 	n.open = record.Hash{}
 	if n.onClose != nil {
@@ -129,7 +132,9 @@ type world struct {
 // GateLook gives the memory store an ID, as etcd has one.
 func (w *world) GateLook(ctx context.Context, volume, node fsapi.UUID) (coord.GateLook, error) {
 	look, err := w.reader.GateLook(ctx, volume, node)
-	look.Store = w.store
+	if err == nil {
+		look.Store = w.store
+	}
 	return look, err
 }
 
@@ -159,6 +164,9 @@ func newWorld(t *testing.T) *world {
 // start is the daemon's: the log and a Keeper.
 func (w *world) start() {
 	w.t.Helper()
+	if w.k != nil {
+		w.heard()
+	}
 	if w.log != nil {
 		_ = w.log.Close()
 	}
@@ -207,6 +215,16 @@ func (w *world) reserve(attempt byte) {
 
 func (w *world) round() { w.k.Round(w.t.Context()) }
 
+// heard waits until Changed has heard all.
+func (w *world) heard() []string {
+	for talks := true; talks; time.Sleep(time.Millisecond) {
+		w.k.mu.Lock()
+		talks = w.k.telling
+		w.k.mu.Unlock()
+	}
+	return w.changes
+}
+
 func (w *world) is(state string) Status {
 	w.t.Helper()
 	s := w.k.Status()
@@ -249,6 +267,9 @@ func TestShortOutageEndsOpen(t *testing.T) {
 	w.etcd.SetQuorum(false)
 	w.round()
 	w.is(Closed)
+	if w.node.saw != 0 {
+		t.Fatalf("the node saw etcd %x in a look that failed", w.node.saw)
+	}
 	if records != 0 || !slices.Equal(w.kinds(), oneOutage[:2]) {
 		t.Fatalf("closed after %d records; %v", records, w.kinds())
 	}
@@ -262,6 +283,9 @@ func TestShortOutageEndsOpen(t *testing.T) {
 	look, err := w.reader.GateLook(t.Context(), id(5), id(4))
 	if err != nil || look.Withdrawal == nil || look.Withdrawal.Withdrawal.Request != 2 || look.Withdrawal.Withdrawal.Ordinal != 3 || !slices.Equal(w.kinds(), oneOutage) {
 		t.Fatalf("%+v, %v, %v", look.Withdrawal, err, w.kinds())
+	}
+	if w.node.saw != w.store {
+		t.Fatalf("the node saw etcd %x", w.node.saw)
 	}
 	if s := w.k.Status(); s.Closings != 1 || !strings.Contains(s.Cause, "etcd was not read") || s.Waits != "" {
 		t.Fatalf("%+v", s)
@@ -595,7 +619,7 @@ func TestAnotherAuthority(t *testing.T) {
 	w.etcd.SetQuorum(true)
 	w.round()
 	w.is(Open)
-	if want := []string{Open, Superseded, Unconfirmed, Open, Closed, Open}; !slices.Equal(w.changes, want) {
+	if want := []string{Open, Superseded, Unconfirmed, Open, Closed, Open}; !slices.Equal(w.heard(), want) {
 		t.Fatalf("%v", w.changes)
 	}
 }

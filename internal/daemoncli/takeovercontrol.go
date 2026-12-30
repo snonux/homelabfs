@@ -36,6 +36,8 @@ type takeoverControl struct {
 	patience   time.Duration
 	unfinished bool             // serveOptions.unfinishedTakeover
 	runner     *takeover.Runner // without the certificate of a controller it gives turns only
+	gate       *etcdGate        // nil without its key
+	facts      func(context.Context, record.UUID) (takeover.Facts, error)
 
 	// The rest is nil without that certificate.
 	root *vfs.OS
@@ -66,7 +68,8 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if !c.AllOriginTakeover {
 		return nil, nil
 	}
-	t := &takeoverControl{c: c, log: s.log, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover}
+	t := &takeoverControl{c: c, log: s.log, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate,
+		facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})}
 	if c.AllOriginTakeoverEtcdCert == "" {
 		t.runner, err = takeover.NewRunner(ctx, takeover.RunnerConfig{Clock: transport.WallClock(), Patience: t.patience})
 		return t, err
@@ -142,7 +145,7 @@ func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights 
 	if seam := s.opts.takeoverSeams.asks; seam != nil {
 		seam(&ask)
 	}
-	ctl, err := takeover.New(takeover.Config{Facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID}), Emergency: s.node.TakeoverEmergency,
+	ctl, err := takeover.New(takeover.Config{Facts: t.facts, Emergency: s.node.TakeoverEmergency,
 		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID, Ask: ask,
 		Forgot: t.forgot, Progress: func(at takeover.Stand) { t.tell(at); progress(at) }})
 	if err != nil {
@@ -291,7 +294,10 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 		turn.Reread(ctx) // each command opens the logs again, also one that is refused before it looks
 		return reply, &takeover.Refused{Lines: []takeover.Line{*l}}
 	}
-	if r.Operation == admin.OpTakeoverEnd {
+	switch r.Operation {
+	case admin.OpEtcdAccept:
+		return t.acceptEtcd(ctx, r)
+	case admin.OpTakeoverEnd:
 		volume, attempt, err := twoIDs(r.Volume, r.Attempt)
 		if err != nil {
 			return reply, err
@@ -378,7 +384,7 @@ func (t *takeoverControl) status() *admin.TakeoverController {
 
 func shownController(at takeover.At) *admin.TakeoverController {
 	s := at.Stand
-	out := &admin.TakeoverController{State: "NO_ATTEMPT", Runs: at.Runs, Command: at.Command, CommandSince: shownTime(at.Begun)}
+	out := &admin.TakeoverController{State: "NO_ATTEMPT", Runs: at.Runs, Reserved: s.Reserved, Command: at.Command, CommandSince: shownTime(at.Begun)}
 	if s.Attempt.Valid() || s.Over {
 		out.State, out.Step, out.Since, out.Over = s.Name(), s.Step, shownTime(at.Since), s.Over
 		out.Detail, out.Directory, out.Needs = cutText(s.Detail), s.Dir, s.Needs()

@@ -124,7 +124,8 @@ type Takeover struct {
 // (docs/spec/Takeover/18-building-the-controller.md, "9e"). It waits for no disk and for no etcd. State is NO_ATTEMPT,
 // LOG_UNREADABLE (then Directory is the one to look at, if it is one), or that of the attempt; Since is when it became that, or
 // when this launch first saw it. Runs says that this process goes on with it by itself, and Over that nobody ever does. Stopped are
-// the nodes whose old authority the attempt has stopped or may have. LastError is of the last call that failed, also if a later
+// the nodes whose old authority the attempt has stopped or may have; Reserved says that etcd has its reservation or may have it,
+// which ends the etcd gate of every node. LastError is of the last call that failed, also if a later
 // one went well. Command is one that is at work, since CommandSince.
 type TakeoverController struct {
 	State        string   `json:"state"`
@@ -135,6 +136,7 @@ type TakeoverController struct {
 	Over         bool     `json:"over"`
 	Detail       string   `json:"detail,omitempty"`
 	Stopped      []string `json:"stopped,omitempty"`
+	Reserved     bool     `json:"reserved,omitempty"`
 	LastError    string   `json:"last_error,omitempty"`
 	LastErrorAt  string   `json:"last_error_at,omitempty"`
 	Directory    string   `json:"directory,omitempty"`
@@ -190,11 +192,14 @@ type EtcdWatch struct {
 
 // EtcdGate is the gate of a node with all_origin_etcd_gate (docs/spec/Takeover/08-rc01-close-and-notes.md). State is
 // UNCONFIRMED (never open under this authority), OPEN, CLOSED or SUPERSEDED (closed for good, an attempt began). Cause is
-// what closed it last, Waits why it is not open now, Checked the last answer of etcd, Closings a count of this launch.
+// what closed it last, Waits why it is not open now, Checked the last answer of etcd, Closings a count of this launch. Etcd and
+// Revision are the ID of the etcd that answered then, and how far it was: etcd-accept names them.
 type EtcdGate struct {
 	State    string `json:"state"`
 	Since    string `json:"since"`
 	Checked  string `json:"checked,omitempty"`
+	Etcd     string `json:"etcd,omitempty"`
+	Revision int64  `json:"revision,omitempty"`
 	Cause    string `json:"cause,omitempty"`
 	Waits    string `json:"waits,omitempty"`
 	Closings uint64 `json:"closings"`

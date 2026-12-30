@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
@@ -28,6 +29,7 @@ var ErrEtcdGate = errors.New("normalnode: the etcd gate is closed")
 // EtcdGate is closed at first. It is open for one authority. A nil one is always open.
 type EtcdGate struct {
 	node *Node
+	saw  atomic.Uint64 // see Saw
 
 	mu      sync.RWMutex // held for reading while a call is ended
 	open    record.Hash  // zero while closed
@@ -173,6 +175,9 @@ func (g *EtcdGate) Installed() (a record.NormalAuthority, hash record.Hash, ok b
 	}
 	return *r.authority, r.hash, true
 }
+
+// Saw notes the ID of the etcd that the last look saw, 0 if it failed, for what this node says of itself (ownFacts).
+func (g *EtcdGate) Saw(store uint64) { g.saw.Store(store) }
 
 // Local is this launch.
 func (g *EtcdGate) Local() record.Launch { return g.node.repl.local }

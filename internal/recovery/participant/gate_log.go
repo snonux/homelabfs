@@ -23,6 +23,7 @@ const GateDirectory = "gate-v1"
 const (
 	gateSuffix = ".hfsnfrq"
 	gateTemp   = "next" + tmpSuffix
+	gateAside  = "damaged-" // before the name of a file that OpenGateLog set aside
 )
 
 // maxGateRecords bounds the files: an etcd that comes and goes makes three of them each time. The
@@ -42,11 +43,15 @@ type GateLog struct {
 
 	mu      sync.Mutex // never held over the disk
 	records []fence.Record
+
+	aside []error // written by OpenGateLog alone
 }
 
 var _ fence.RecordLog = (*GateLog)(nil)
 
-// OpenGateLog reads the whole log. What is damaged, or what it does not know, refuses it and stays.
+// OpenGateLog reads the whole log. A launch opens it once, so every record there is of an earlier one and decides
+// nothing for this one: a file that cannot be read is set aside (Aside), or it would keep the daemon from its start. A
+// directory of another version or another cluster refuses the log and stays.
 func OpenGateLog(ctx context.Context, root Root, cluster record.UUID) (_ *GateLog, err error) {
 	if root == nil || !cluster.Valid() {
 		return nil, fmt.Errorf("%w: configuration of the gate's log", ErrInvalid)
@@ -59,7 +64,7 @@ func OpenGateLog(ctx context.Context, root Root, cluster record.UUID) (_ *GateLo
 		return nil, err
 	}
 	if err = l.newerElsewhere(ctx, "gate-v", GateDirectory); err == nil {
-		err = l.Reopen(ctx)
+		err = l.reopen(ctx, l.setAside)
 	}
 	if err != nil {
 		return nil, errors.Join(err, l.Close())
@@ -71,9 +76,33 @@ func (l *GateLog) dir() string { return GateDirectory + "/" + l.cluster.String()
 
 func gateName(ordinal uint64) string { return fmt.Sprintf("r%020d%s", ordinal, gateSuffix) }
 
+// Aside is what OpenGateLog set aside: each file by its new name, and why. The bytes are as they were.
+func (l *GateLog) Aside() []error { return slices.Clone(l.aside) }
+
+// setAside gives a damaged file a name that no record has.
+func (l *GateLog) setAside(ctx context.Context, d *Damaged, name string, taken map[string]bool) error {
+	to := gateAside + name
+	for taken[to] {
+		to = gateAside + to
+	}
+	taken[to] = true
+	if err := l.root.Rename(ctx, d.Path, l.dir()+"/"+to); err != nil {
+		return errors.Join(d, err)
+	}
+	l.aside = append(l.aside, &Damaged{l.dir() + "/" + to, d.err})
+	return l.root.SyncDir(ctx, l.dir())
+}
+
+// refuseDamage is for a log that this launch may have written itself.
+func refuseDamage(_ context.Context, d *Damaged, _ string, _ map[string]bool) error { return d }
+
 // Reopen reads the log again, and with it whether the last write is there. What it finds is synced
-// before it is trusted.
-func (l *GateLog) Reopen(ctx context.Context) error {
+// before it is trusted. Damage refuses it: the file can be of this launch.
+func (l *GateLog) Reopen(ctx context.Context) error { return l.reopen(ctx, refuseDamage) }
+
+type onDamage func(ctx context.Context, d *Damaged, name string, taken map[string]bool) error
+
+func (l *GateLog) reopen(ctx context.Context, damaged onDamage) error {
 	l.writes.Lock()
 	defer l.writes.Unlock()
 	if l.lock == nil {
@@ -89,7 +118,7 @@ func (l *GateLog) Reopen(ctx context.Context) error {
 	if len(clusters) != 1 || clusters[0] != l.cluster {
 		return corrupt("gate records of another cluster")
 	}
-	found, err := l.load(ctx)
+	found, err := l.load(ctx, damaged)
 	if err != nil {
 		return err
 	}
@@ -98,16 +127,20 @@ func (l *GateLog) Reopen(ctx context.Context) error {
 	return nil
 }
 
-func (l *GateLog) load(ctx context.Context) ([]fence.Record, error) {
+func (l *GateLog) load(ctx context.Context, damaged onDamage) ([]fence.Record, error) {
 	entries, err := l.list(ctx, l.dir())
 	if err != nil {
 		return nil, err
 	}
+	taken := map[string]bool{}
+	for _, e := range entries {
+		taken[e.Name] = true
+	}
 	var found []fence.Record
 	for _, e := range entries {
 		name := l.dir() + "/" + e.Name
-		if e.Name == gateTemp && e.Info.Mode.IsRegular() {
-			continue // never renamed, so never a record
+		if strings.HasPrefix(e.Name, gateAside) || e.Name == gateTemp && e.Info.Mode.IsRegular() {
+			continue // the temporary file was never renamed, so it never was a record
 		}
 		raw, damage, err := l.read(ctx, name, e.Info, maxRecordBytes)
 		if err != nil {
@@ -121,7 +154,10 @@ func (l *GateLog) load(ctx context.Context) ([]fence.Record, error) {
 			damage = corrupt("name of a gate record")
 		}
 		if damage != nil {
-			return nil, &Damaged{name, damage}
+			if err := damaged(ctx, &Damaged{name, damage}, e.Name, taken); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		found = append(found, r)
 	}

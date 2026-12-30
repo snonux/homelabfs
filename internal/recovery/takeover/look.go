@@ -38,6 +38,8 @@ type Facts struct {
 	// Blocks are what a plan at that node would name. That it is stopped is one only if no attempt of
 	// Answered stopped it.
 	Blocks   []Line
+	Gate     bool   // it closes its gate at the first look at etcd that fails or finds an attempt (all_origin_etcd_gate)
+	Etcd     uint64 // the ID of the etcd that this gate saw at its last look, 0 if that failed. No takeover reads it
 	Room     bool   // for one more successor beside its authority file (normalnode.SuccessorFiles.Room)
 	Registry uint64 // the revision of its registry
 	Epoch    uint64 // the floor of its promises for the closure, with Term (promise.Floor.Effective)
@@ -202,6 +204,9 @@ func (l *lines) node(cmd Command, f Facts) {
 		l.add(BlockDiscovery, "see to what that node cannot read", "node %s cannot say which volumes depend on one another", at)
 	default:
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "node %s ties %d volumes together", at, len(f.Members))
+	}
+	if !f.Gate {
+		l.add(BlockNoGate, "all_origin_etcd_gate on every node, from their next planned start on. "+RestartCost, "node %s runs without the etcd gate: nothing would stop its calls while the attempt goes on", at)
 	}
 	hangs := slices.ContainsFunc(f.Blocks, func(b Line) bool { return b.Name == BlockDiskHangs }) // then nobody could count
 	if !f.Room && !hangs {

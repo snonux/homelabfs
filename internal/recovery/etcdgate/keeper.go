@@ -9,7 +9,6 @@ package etcdgate
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -28,6 +27,7 @@ type Node interface {
 	Holds(authority record.Hash) error
 	Floor(volume record.UUID) (epoch, term uint64, err error)
 	Raise(ctx context.Context, volume record.UUID, grant coord.Allocation) error
+	Saw(store uint64) // the etcd of the last look, 0 if that failed
 	Close()
 	End(authority record.Hash)
 	Open(authority record.Hash)
@@ -66,6 +66,7 @@ type Status struct {
 	Cause    string    // what closed the gate last
 	Waits    string    // why it is not open now
 	Closings uint64    // since the start of this node
+	Etcd     Etcd      // that answered last
 }
 
 // Config is all that a Keeper needs.
@@ -75,13 +76,14 @@ type Config struct {
 	Recorder Recorder
 	Log      Log
 	Pause    time.Duration // between two looks
-	Changed  func(Status)  // after each change of State, or nil
+	Changed  func(Status)  // hears of each change of State, from a goroutine of its own, or nil
 }
 
-// Keeper is used by one goroutine, but for Status.
+// Keeper is used by one goroutine, but for Status and Accept.
 type Keeper struct {
 	cfg       Config
-	hash      record.Hash // the authority that the rest is about
+	turn      chan struct{} // has an element while a Round or a part of Accept is at work, which own all down to seen
+	hash      record.Hash   // the authority that the rest is about
 	gate      *fence.ServingGate
 	confirmed bool   // the gate was open once
 	checked   bool   // etcd takes what this node records
@@ -89,14 +91,19 @@ type Keeper struct {
 	ended     bool   // superseded
 	seen      history
 
-	mu     sync.Mutex
-	status Status
+	mu      sync.Mutex
+	status  Status
+	untold  []Status // for Changed, at most mostUntold
+	telling bool     // a goroutine calls Changed
 }
+
+// mostUntold bounds what waits for a Changed that does not return. The oldest is left out: the last one is what counts.
+const mostUntold = 16
 
 // New returns a Keeper. The gate of its node is closed.
 func New(cfg Config) *Keeper {
 	cfg.Node.Close()
-	return &Keeper{cfg: cfg, status: Status{State: Unconfirmed, Since: time.Now()}}
+	return &Keeper{cfg: cfg, turn: make(chan struct{}, 1), status: Status{State: Unconfirmed, Since: time.Now()}}
 }
 
 // Status may be asked at any time.
@@ -125,6 +132,10 @@ func (k *Keeper) Run(ctx context.Context) {
 // Round looks and does what follows, and looks once more if etcd was asked for something in between: the gate opens
 // only on what a look found after that.
 func (k *Keeper) Round(ctx context.Context) {
+	_ = k.alone(ctx, func() error { k.round(ctx); return nil })
+}
+
+func (k *Keeper) round(ctx context.Context) {
 	if k.look(ctx) {
 		k.look(ctx)
 	}
@@ -147,6 +158,7 @@ func (k *Keeper) look(ctx context.Context) (again bool) {
 	if err != nil && ctx.Err() != nil {
 		return false // this node ends; that says nothing about etcd
 	}
+	k.cfg.Node.Saw(look.Store) // 0 after an error
 	cause, attempt := k.judge(a, hash, look, err)
 	switch {
 	case attempt || k.ended:
@@ -230,15 +242,14 @@ func (k *Keeper) mend(ctx context.Context) error {
 func (k *Keeper) supersede(ctx context.Context, a record.NormalAuthority, look coord.GateLook, cause string) {
 	k.cfg.Node.End(k.hash)
 	v := a.Volumes[0]
-	if !k.ended {
+	switch {
+	case !k.ended:
 		k.ended = true
 		k.say(Superseded, cause, cause)
-		err := k.detect(ctx, cause)
-		if err == nil && k.gate != nil {
-			err = k.gate.Revalidate(ctx, fence.Revalidation{Volumes: []fence.VolumeCounters{k.counters(v, look, 0, 0)}})
-		}
-		if err != nil && !errors.Is(err, fence.ErrRediscover) {
-			k.say(Superseded, "", err.Error())
+		k.notes(ctx, v, look, cause)
+	case k.pending != "": // the disk did not take it before
+		if k.notes(ctx, v, look, cause); k.pending == "" {
+			k.say(Superseded, "", k.Status().Cause)
 		}
 	}
 	if g := look.Grant; g != nil && g.Grant.History.Epoch > v.Epoch {
@@ -250,6 +261,16 @@ func (k *Keeper) supersede(ctx context.Context, a record.NormalAuthority, look c
 			k.say(Superseded, "", err.Error())
 		}
 	}
+}
+
+// notes writes the detection of an attempt. What fails stays pending.
+func (k *Keeper) notes(ctx context.Context, v record.NormalVolume, look coord.GateLook, cause string) {
+	if err := k.detect(ctx, cause); err != nil {
+		k.say(Superseded, "", err.Error())
+		return
+	}
+	// It writes nothing: a grant after the installed one ends the gate of the records too. The gate of this node ended before.
+	_ = k.gate.Revalidate(ctx, fence.Revalidation{Volumes: []fence.VolumeCounters{k.counters(v, look, 0, 0)}})
 }
 
 // tryOpen opens the gate if all three conditions hold, on a look that names the installed authority.
@@ -347,10 +368,31 @@ func (k *Keeper) say(state, cause, waits string) {
 		k.status.Cause = short(cause)
 	}
 	k.status.Waits = short(waits)
-	now := k.status
-	k.mu.Unlock()
-	if changed && k.cfg.Changed != nil {
-		k.cfg.Changed(now)
+	defer k.mu.Unlock()
+	if !changed || k.cfg.Changed == nil {
+		return
+	}
+	k.untold = append(k.untold, k.status)
+	k.untold = k.untold[max(0, len(k.untold)-mostUntold):]
+	if !k.telling {
+		k.telling = true
+		go k.tell()
+	}
+}
+
+// tell calls Changed for what is untold, in order. No look waits for it: a listener that hangs would keep the gate open.
+func (k *Keeper) tell() {
+	for {
+		k.mu.Lock()
+		if len(k.untold) == 0 {
+			k.telling = false
+			k.mu.Unlock()
+			return
+		}
+		next := k.untold[0]
+		k.untold = k.untold[1:]
+		k.mu.Unlock()
+		k.cfg.Changed(next)
 	}
 }
 

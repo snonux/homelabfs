@@ -24,6 +24,21 @@ and no ordinary outage that leaves a gate closed for good. Findings 1 to 4 are d
 | 9 | Low, text | T2 counts the first failure of *each* read and of the watch. Only the gate's own look closes it: a failed read of the floor's client or of `all_origin_etcd_watch` does not. The own look comes within a second, so this is enough, but part 08 should say it | any time | one sentence |
 | 10 | Low | A damaged file in `gate-v1` keeps the daemon from its start, though records of an earlier launch decide nothing for this one. A restart is what costs most here | before the key is used outside a test | only report damage in a file of an earlier launch, or say in part 08 that the directory may be moved away |
 
+## Cures (author, 2026-12-30)
+
+One line per finding, with its commit. The tests with `Shows` in their names were turned round and lost that word.
+
+1. `c5fd8af0`: `judge` waits while the reservation is that of the installed authority (epoch, generation, configuration); any other one still ends the gate. `TestReviewT13TheSuccessorWaitsForItsActivation`, `TestAnotherAttemptEndsASuccessorBeforeItsActivation`. The rest is T12's, and part 08 says it: only stored at `I3`, in the roles after a read that shows `I4`.
+2. `42624c55`: `etcd-accept`, audited; it opens nothing and is refused for what can be told to be wrong (part 08, *The way back after a restored etcd*). `TestARestoredEtcdIsAccepted`, `TestAnEtcdThatForgotIsRefused`, `TestEtcdGateAcceptsARestoredEtcd`, `TestEtcdGateAcceptsNothingWithoutEachNode`, `TestWhatANodeSaysAgainstAnEtcd`. **Left:** a copy older than the last activation has no way back, and two etcds with one ID cannot be told apart. Beside it `01eca1f8`: `takeover-start` refuses (`NO_ETCD_GATE`) while B or C runs without the key; `TestARefusedTakeoverCommandAtADaemon`, `TestFactsSayTheEtcdGate`.
+3. Cured before, in `da54f13e`.
+4. `c5fd8af0`: whoever hears of the gate has a goroutine of its own. It keeps the last 16 states, not only the newest, so that the log shows each closing. `TestReviewT13ABlockedListenerKeepsNoGateOpen`.
+5. `c4576dbe`: the stand and `takeover.controller.reserved` say it, and such an end needs a person; the texts of both commands and parts 08, 12 and 18 name `D2`. `TestAReservedAttemptNeedsAPerson`, `TestTakeoverKeepsEveryWrite`.
+6. `9a5946bd`: A asks the gate again behind each read. `TestReviewT13NoAnswerOfAReadBehindTheClosedGateOfA`.
+7. `9a5946bd`: both are gated. `TestReviewT13AClosedATakesNoSync`, `TestReviewT13AStopTellsNoHeldSuccess`.
+8. `c5fd8af0`: a detection that was not written is tried again. `TestReviewT13ASupersededDetectionIsWrittenLater`.
+9. Part 08 says that only the gate's own look closes it. Text only.
+10. `0be24212`: a damaged file of an earlier launch is renamed to `damaged-<name>`, with a warning. `TestGateLogRefusesWhatItCannotRead`, `TestGateLogCannotSetAside`.
+
 ## The questions
 
 - **A write or read acknowledged behind a closed gate:** no at B and C. `finishGated` ends a call under the read lock, so nothing ends

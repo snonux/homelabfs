@@ -57,6 +57,7 @@ const (
 
 	// Of the controller alone.
 	BlockRoom             = "NO_ROOM_FOR_SUCCESSOR"
+	BlockNoGate           = "NO_ETCD_GATE"
 	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
@@ -216,10 +217,13 @@ type Stand struct {
 	Stopped []record.UUID
 	// Unsure: there was an attempt of which no log here says any more whom it asked. So Stopped may lack one.
 	Unsure bool
+	// Reserved: etcd has the reservation of an attempt over the authority, or may have it, as its answer is not known. That alone
+	// ends the etcd gate of every node, before any node is asked to stop.
+	Reserved bool
 	// Owner is the attempt that has the volume in the log of this node, if that is another one. Only End says it.
 	Owner record.UUID
-	// Person: somebody has to look. An attempt that is over needs nobody only if it stopped no node or if
-	// another attempt has the volume, as that one now has the nodes too.
+	// Person: somebody has to look. An attempt that is over needs nobody only if it stopped no node and reserved nothing, or
+	// if another attempt has the volume, as that one now has the nodes too.
 	Person bool
 }
 
@@ -231,6 +235,9 @@ func (s Stand) String() string {
 	}
 	for i, n := range s.Stopped {
 		out += [...]string{"; asked to stop, and stopped until a successor is installed: ", ", "}[min(i, 1)] + n.String()
+	}
+	if s.Reserved {
+		out += "; it is reserved in etcd or may be, which ends the etcd gate of every node"
 	}
 	if s.Unsure {
 		out += "; there was an attempt of which nobody here knows whom it stopped"
@@ -254,11 +261,19 @@ func (s Stand) Name() string {
 
 // Needs is what a person does.
 func (s Stand) Needs() string {
-	if s.Unsure {
-		return s.needs() + ". " + NeedsUnsure
+	out := s.needs()
+	if s.Reserved && s.Person {
+		out = strings.TrimSuffix(out, ".") + ". " + NeedsReserved
 	}
-	return s.needs()
+	if s.Unsure {
+		out = strings.TrimSuffix(out, ".") + ". " + NeedsUnsure
+	}
+	return out
 }
+
+// NeedsReserved is said of an attempt that is over and has, or may have, its reservation in etcd: also if no node was asked to
+// stop, the volume does not go on.
+const NeedsReserved = "The volume serves nothing until a later attempt finishes: a reservation in etcd ends the etcd gate of each node for good (etcd_gate.state)"
 
 // NeedsUnsure is said wherever it is not known who was stopped, whatever else a person has to do.
 const NeedsUnsure = "No log here says whom an attempt before asked to stop, as its logs are gone or cannot be read: the status of each node says whether it is stopped (takeover.stopped)"
@@ -319,19 +334,26 @@ const (
 
 // complete adds what the asks of this node say, over every attempt that counts.
 func (s Stand) complete(asked []participant.AskedAttempt, counts func(participant.AskFound) bool) Stand {
-	s.Stopped = nil
+	s.Stopped, s.Reserved = nil, false
 	for _, a := range asked {
 		if counts(a.Found) {
 			s.Stopped = append(s.Stopped, a.Stops...)
+			s.Reserved = s.Reserved || mayBeReserved(a)
 		}
 	}
 	slices.SortFunc(s.Stopped, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 	s.Stopped = slices.Compact(s.Stopped)
 	other := s.Reason == participant.AskReservedElse || strings.HasPrefix(s.Reason, reservedBy) || strings.HasPrefix(s.Reason, supersededBy)
-	none := len(s.Stopped) == 0 && !s.Unsure
+	none := len(s.Stopped) == 0 && !s.Unsure && !s.Reserved
 	nobody := s.Superseded && (other || none) || s.Reason == reasonEnded && none
 	s.Person = s.Over && !nobody
 	return s
+}
+
+// mayBeReserved is false only for an attempt that lost before it had the volume. The log has no word of a transaction whose answer
+// did not come, so every other end counts.
+func mayBeReserved(a participant.AskedAttempt) bool {
+	return a.Reserved != nil || len(a.Stops) > 0 || a.End == nil || a.End.Action != participant.AskSuperseded
 }
 
 // under is every attempt that was to end the authority.

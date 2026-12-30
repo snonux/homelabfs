@@ -1,7 +1,7 @@
 package normalnode
 
-// Attacks of the independent review of T13 on the gate of a node (docs/reviews/REVIEW-ad5-t13.md). A test with Shows in its name
-// passes while the finding is there; the cure turns it round.
+// Attacks of the independent review of T13 on the gate of a node (docs/reviews/REVIEW-ad5-t13.md). The cures turned round those that
+// showed a finding.
 
 import (
 	"context"
@@ -27,9 +27,9 @@ func gatedWorldWith(t *testing.T, seed uint64, options ClientOptions) (*clientWo
 	return c, gates
 }
 
-// Sync is a request too, and the closed gate of A takes it: refuseGated is only on the way of a REQUEST. What stops most of them is the
-// read ahead of it. No daemon has both today (Sync is of the lab front ends, which exclude retirement, which the gate needs).
-func TestReviewT13ShowsAClosedATakesASync(t *testing.T) {
+// Sync is a request too, and does not pass refuseGated. The read ahead of it is refused at a closed A, and here the gate closes behind that
+// read: A takes no cut either, and the caller hears at once that nothing was done.
+func TestReviewT13AClosedATakesNoSync(t *testing.T) {
 	c, gates := gatedWorldWith(t, 7500, ClientOptions{Barriers: true})
 	if code := c.creates(roleC, "x"); code != fsapi.OK {
 		t.Fatal(code)
@@ -46,17 +46,26 @@ func TestReviewT13ShowsAClosedATakesASync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := c.code(r); code != fsapi.OK {
-		t.Fatalf("cured: %v", code)
+	if code := c.code(r); code != fsapi.Unavailable {
+		t.Fatal(code)
 	}
 	if gates[roleA].opened(c.nodes[roleA].r.hashNow()) {
 		t.Fatal("the gate of A is open")
 	}
+	c.net.lose.set(nil)
+	gates[roleA].Open(c.nodes[roleA].r.hashNow())
+	r, err = c.dispatch(roleC, fsapi.Command{Operation: fsapi.Sync, Object: c.rootOf(roleC), Durability: fsapi.DirectoryDurability})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := c.code(r); code != fsapi.OK {
+		t.Fatalf("after the gate opened: %v", code)
+	}
 }
 
-// A repeat of a numbered mutation waits in the queue behind the gate, and the node stops: finishStopped tells the success that the
-// closed gate held. No daemon has both today.
-func TestReviewT13ShowsAStopTellsAHeldSuccess(t *testing.T) {
+// A repeat of a numbered mutation waits in the queue behind the gate, and the node stops: both calls end in doubt, as the closed gate
+// held the success.
+func TestReviewT13AStopTellsNoHeldSuccess(t *testing.T) {
 	c, gates := gatedWorldWith(t, 7510, ClientOptions{Numbered: true})
 	k := c.clients[roleC]
 	session, err := k.MutationSession()
@@ -76,8 +85,8 @@ func TestReviewT13ShowsAStopTellsAHeldSuccess(t *testing.T) {
 	if code := c.code(first); code != fsapi.IO {
 		t.Fatal(code)
 	}
-	if code := c.code(again); code != fsapi.OK {
-		t.Fatalf("cured: %v", code)
+	if code := c.code(again); code != fsapi.IO {
+		t.Fatal(code)
 	}
 }
 
@@ -90,8 +99,8 @@ func (s heldReads) Serve(context.Context, record.NormalControl) (record.NormalCo
 	return record.NormalControl{}, nil
 }
 
-// A read that A began before its gate closed is answered after it, however long it takes: the gate is asked before the read alone.
-func TestReviewT13ShowsAnAnswerOfAReadBehindTheClosedGateOfA(t *testing.T) {
+// A read that A began before its gate closed is not answered after it, however long it takes: the gate is asked again behind the read.
+func TestReviewT13NoAnswerOfAReadBehindTheClosedGateOfA(t *testing.T) {
 	c, gates := gatedWorldWith(t, 7520, ClientOptions{})
 	a := c.nodes[roleA].r
 	a.mu.Lock()
@@ -116,8 +125,8 @@ func TestReviewT13ShowsAnAnswerOfAReadBehindTheClosedGateOfA(t *testing.T) {
 	}
 	gates[roleA].Close()
 	close(slow.out)
-	if err := <-done; err != nil {
-		t.Fatalf("cured: %v", err)
+	if err := <-done; !errors.Is(err, ErrEtcdGate) {
+		t.Fatal(err)
 	}
 }
 
