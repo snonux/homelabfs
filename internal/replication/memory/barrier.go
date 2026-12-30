@@ -144,7 +144,7 @@ func (r *Recipient) Barrier(ref record.NormalRef) ([]byte, bool) {
 }
 
 // HeldBarriers lists the barriers that M retains, which ReleaseBarrier may be asked for,
-// in the order of their streams.
+// by their sequence. An authority of a mount has one stream with barriers.
 func (r *Recipient) HeldBarriers() []record.NormalRef {
 	r.mu.Lock()
 	defer r.mu.Unlock()

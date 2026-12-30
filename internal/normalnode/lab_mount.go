@@ -28,6 +28,11 @@ import (
 // within an install, unless the view retires (keptSyncs).
 func maxMountBarriers(l logicalview.Limits) int { return max(64, l.Claims) }
 
+// syncsBehind is the room for syncs of changes that stand before the oldest held one and are
+// retired (keptSyncs): a full queue, the change under way, and as many again for callers that
+// come between LabMount.sync's look at the changes and its place in the queue.
+const syncsBehind = 2 * clientQueue
+
 // maxMountHandles bounds the open handles; the NFS server has one for each
 // READ or WRITE that runs.
 const maxMountHandles = 256
@@ -367,7 +372,8 @@ func (m *LabMount) changeOnce(ctx context.Context, cred fsapi.Cred, q fsapi.Comm
 // A barrier covers the whole volume, and C is its only origin, so one that
 // started after the last change serves every file: no second one is needed. Of
 // callers that come together the first sends it and the others wait. So there are
-// never more barriers than changes, and the client's barrierLimit bounds both.
+// never more barriers than changes, and without retirement the client's barrierLimit
+// bounds both.
 func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	if err := checkSync(q); err != nil {
 		return failed(err)

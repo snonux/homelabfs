@@ -176,6 +176,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 		// of a node that comes back against every frame of the run (serial_returns.go).
 		return c, fmt.Errorf("numbered requests and a restart with data exclude retirement and checkpoints")
 	}
+	// Beside retirement it is for the mount, whose syncs each come behind a change: the frames
+	// of others would stay at A, since only a newer cut takes them.
 	if c.Client.Barriers && c.Client.Checkpoints != nil && !c.Client.Retirement {
 		return c, fmt.Errorf("client Sync beside checkpoints needs retirement")
 	}
@@ -204,6 +206,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabMount {
 		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
 		k.barrierLimit = maxMountBarriers(l)
+		if k.forgets {
+			k.barrierLimit += syncsBehind // keptSyncs
+		}
 		if k.restarts = c.Client.LabRestart; k.restarts && n.lifetime != nil {
 			_, k.returned = n.lifetime.Previous()
 		}

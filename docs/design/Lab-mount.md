@@ -88,20 +88,24 @@ space back; set it on all three nodes or on none.
   (`releaseSyncs`), and its frame with those of the slots below a checkpoint (`framedSlot`). A sync
   without an answer stays at C, and one that A's copy lacks stays at A.
 - **Nothing is deleted from a disk.** The journals and the checkpoints of all nodes only grow.
-- **Why the syncs need no limit of their own.** C sends one only behind a change that no earlier one covers. While
-  A holds a sync its copy lacks it, so A keeps the change behind it as well. There are never more held
-  syncs than changes in the view, and a full view refuses the change first (`keptSyncs`).
+- **Why the syncs do not end the run.** C sends one only behind a change that no earlier one covers. While
+  A holds a sync its copy lacks it, so A keeps the changes behind it as well. Only changes that were in C's queue before the
+  oldest held sync may be gone. A has room for a sync of each change in the view and for 128 more, so a full view refuses the change first (`keptSyncs`).
 - **A full view.** A change waits up to 5 s for room, then the client is told to come again
   (`NFS3ERR_JUKEBOX`) and does so by itself. A checkpoint starts within a second once 32 changes have none, so a
-  client that writes one change after the other hardly meets it.
-- **When it ends all the same.** After 32,768 changes or 32,768 files ever made
-  ([ledger](Core-client-ledger.md)), for good, with `NFS3ERR_NOSPC`; when A's own stream has no room left
-  (`replication-lag`); and when A's disk has [no room for a checkpoint](../spec/Configuration.md#what-a-full-disk-does).
+  client that writes one change after the other hardly meets it. After a checkpoint that failed, or
+  that takes over 30 s, the answer is `NFS3ERR_NOSPC` at once, [as without the mount](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e),
+  until one succeeds. A program sees that as a full disk, and what it saved before is safe.
+- **When it ends all the same,** for good, with `NFS3ERR_NOSPC`. First when A's own stream has 256 MiB: a checkpoint reads all of it
+  and takes no more. A synced change of 4 KiB leaves 14 KB there and one of 12,000 bytes 30 KB (measured 2026-12-30), so that is
+  about 18,900 or 8,900 changes. Else after 32,768 changes or files ever made ([ledger](Core-client-ledger.md)), or when A's
+  disk has [no room for a checkpoint](../spec/Configuration.md#what-a-full-disk-does). A checkpoint also takes longer the longer that stream is.
 - **B may be away,** once A has a copy of its stream. Before that no checkpoint is made.
-- **What it costs.** With the larger volume A reserves 69 MiB more. Three daemons in one process went up and down between 80 and 126 MiB of heap
+- **What it costs.** With the larger volume A reserves 73 MiB more, and 20 MiB more for its recovery. Three daemons in one process went up and down between 80 and 126 MiB of heap
   from the 1,600th of 2,400 changes on.
 - **Not with** `all_origin_nfs_lab_restart` ([why](#why-not-with-a-volume-that-goes-on)), `all_origin_takeover`, the snapshot keys or trim.
-  The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md).
+  The keys stay on for the life of the volume, as [without the mount](../spec/Configuration.md). `authority-first` refuses
+  nodes of which only some have `all_origin_retirement` or `all_origin_nameless_end`.
 
 ## Node C comes back
 
@@ -256,7 +260,7 @@ This is no proof of G-08. FUSE mounts of a shared volume stay refused.
 
 | What | Limit |
 | --- | --- |
-| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers. [With retirement](#a-volume-that-goes-on): 32,768 |
+| Changes in the life of the volume | 63 of the clients and the first one of C, then `NFS3ERR_NOSPC`; 64 barriers. [Larger](#a-larger-volume): 255 in all, 256 barriers. [With retirement](#a-volume-that-goes-on): some thousands, by size, at most 32,768 |
 | Volume | 64 KiB, or 512 KiB [with the key](#a-larger-volume); [removed files keep their space](Core-client-io.md#defaults-taken) |
 | One READ or WRITE | 16 KiB |
 | Clients | one address |

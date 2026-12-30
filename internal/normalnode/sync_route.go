@@ -105,7 +105,9 @@ func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time
 //
 // A mount sends a sync only behind a change that no earlier one covers. A held sync is not
 // in A's copy, so neither is a change behind it, and the view keeps the claim of that one.
-// So there are never more held syncs than claims, and a full view refuses the change first.
+// Only the oldest held sync may have changes before it that are retired and that it does not
+// count as covered: those that were in C's queue before it (syncsBehind). So there are no more
+// held syncs than claims and those, and a full view refuses the change first.
 func (c *closure) keptSyncs() int {
 	if c.copies != nil {
 		return len(c.recipient.HeldBarriers())
