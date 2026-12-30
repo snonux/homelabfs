@@ -171,6 +171,28 @@ func (r *Rig) clone(s *fencebroker.MemStore) *fencebroker.MemStore {
 	return out
 }
 
+// Fence is a stop of the guest of a node that has nothing to do with the attempt of a test, as a person has one recorded
+// before a guest starts again.
+func (r *Rig) Fence(node record.UUID, predecessor record.Authority) {
+	r.T.Helper()
+	recovery := ID(5, byte(len(r.plans)+1))
+	run, err := r.Run(r.T.Context(), recovery)
+	if err != nil {
+		r.T.Fatal(err)
+	}
+	next := predecessor
+	next.Epoch, next.CoordinatorTerm = next.Epoch+1, next.CoordinatorTerm+1
+	raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: run, PolicySHA256: codec.PolicyDigest(), AllowlistSHA256: sha256.Sum256(r.Allowlist), Recovery: recovery,
+		Target: r.Guest(node).Target, Form1: codec.Form1Binding{PlanSHA256: PlanDigest, Predecessors: []record.Authority{predecessor}, Successors: []record.Authority{next}},
+		ServingGenerations: []record.UUID{ID(7, 1)}, Nonce: record.Hash{5, byte(len(r.plans))}, Authorization: artifact(200 + len(r.plans))})
+	if err != nil {
+		r.T.Fatal(err)
+	}
+	if res, err := r.Broker.Submit(r.T.Context(), raw); err != nil || res.Outcome != fencebroker.Completed {
+		r.T.Fatal(res, err)
+	}
+}
+
 func artifact(n int) record.Artifact {
 	return record.Artifact{Kind: 6, ID: ID(6, byte(n)), Length: 9, SHA256: record.Hash{6, byte(n)}}
 }

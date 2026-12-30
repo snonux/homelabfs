@@ -49,6 +49,7 @@ type world struct {
 	ids       byte
 	rights    func(*seat) EtcdClient // nil: the seat has its client all the time
 	close     *CloseConfig           // of every seat that is taken after it was set
+	excludes  func(*seat) *Exclusion // of each seat, in place of the one in close; nil for none
 }
 
 type asked struct {
@@ -413,7 +414,11 @@ func (w *world) open(ctx context.Context, self record.Launch, disk *vfstest.Cut,
 	if w.rights != nil {
 		etcd = w.rights(s)
 	}
-	s.Controller, err = New(Config{Close: w.close, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
+	closes := w.close
+	if w.excludes != nil {
+		closes = &CloseConfig{Selected: w.close.Selected, Exclusion: w.excludes(s)}
+	}
+	s.Controller, err = New(Config{Close: closes, Facts: w.facts, Etcd: etcd, Attempts: attempts, Asks: s.asks, Clock: s.clock, Progress: progress,
 		Forgot: func(a record.UUID) { s.forgot = append(s.forgot, a) },
 		Emergency: func(ctx context.Context) error {
 			if s.hangs != nil {
