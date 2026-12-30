@@ -65,8 +65,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/hb5.md)
 
-- State: Started, most slices on `main`, off by default. A daemon rebuilds its view from the empty volume and its own disk and gives the digest (`all_origin_replica_inspect`).
-- Next: Let a daemon fetch a snapshot, off by default: a key for the transfer apart from `runs`, the way back after it (`RetireResync`), a policy only for a replica that needs one; then going on from the rebuilt view to A's newest cut. The open points are in the last entry of the notes. A write that a successor finished (DECLINE, or the result of an old COMMIT) stays refused until `9d5` lets a successor adopt a slot. Before the first trim: see the notes.
+- State: Started, most slices on `main`, off by default. An operator can have a lagging replica [fetch A's checkpoint](docs/spec/Checkpoints.md#ask-a-replica-to-resync) (`all_origin_replica_resync`), shown with three real daemons. A daemon rebuilds its view from the empty volume and its own disk and gives the digest (`all_origin_replica_inspect`).
+- Next: A daemon that builds a view from the installed checkpoint and goes on to A's newest cut; no daemon reads an installed checkpoint yet. It needs a lab volume with checkpoints that restarts and takeover can live with (`9d5`, `ad5`). Before the first trim: see the notes; their last entries list what is open.
 
 ### ad5: Takeover: another node takes over when the owner fails
 

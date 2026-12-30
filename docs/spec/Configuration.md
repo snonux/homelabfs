@@ -190,8 +190,7 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, beside
   `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core
-  ([design](../design/Core-client-io.md)). Only the lab
-  exports call it. Set it on every node or on none, all of this version.
+  ([design](../design/Core-client-io.md)). Only the lab exports call it. Set it on every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
   (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
@@ -205,8 +204,7 @@ are further keys allowed only with `all_origin:true` and read only by
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
-  **Nothing deletes them yet**, and a restart does not use them.
-  It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  **Nothing deletes them yet**, and a restart does not use them. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
   of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
   notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
