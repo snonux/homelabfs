@@ -142,7 +142,7 @@ func (s Set) check(c scope) error {
 // ended is passed over.
 func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte) ([]Set, error) {
 	var out []Set
-	begin, before := -1, uint64(0)
+	begin, before, by := -1, uint64(0), record.Launch{}
 	for i, raw := range frames {
 		r, ref, err := decode(raw)
 		if err != nil {
@@ -157,8 +157,8 @@ func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte)
 			begin = -1
 			continue
 		}
-		if begin < 0 {
-			begin = i
+		if begin < 0 || c.Reporter != by { // the next launch goes on in this journal, behind what a cut left of the report before
+			begin, by = i, c.Reporter
 		}
 		if c.Origin != c.Reporter {
 			continue

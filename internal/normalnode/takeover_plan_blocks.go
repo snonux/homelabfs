@@ -44,6 +44,7 @@ const (
 	BlockNoSlot       = takeover.BlockNoSlot
 	BlockNoFrame      = takeover.BlockNoFrame
 	BlockLostFrames   = takeover.BlockLostFrames
+	BlockEndAside     = takeover.BlockEndAside
 	BlockTransaction  = takeover.BlockTransaction
 	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
@@ -261,6 +262,9 @@ func (f planFacts) diskBlocks(l *planLines) {
 	}
 	if d.lost {
 		l.add(BlockLostFrames, "a person: keep this disk, and "+receiver.LostRoot+" on it. Nothing clears the trace yet, and without it nobody would know of the loss", "this disk lost frames once or was set back: it has "+receiver.LostRoot+". Its report has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed")
+	}
+	if d.aside != "" {
+		l.add(BlockEndAside, "a person: keep this disk. Nothing clears the mark yet", "an end of journal %s of this node was set aside, and somebody may have been told of what was in it. The report of this node has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed", d.aside)
 	}
 	if d.transaction != "" {
 		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)

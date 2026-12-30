@@ -67,6 +67,11 @@ func (r *nodeReport) lookForSources(ctx context.Context, h *record.ReportHolding
 	}
 	if h != nil {
 		h.Work, h.Most = d.works(), uint64(r.mostWork())
+		for _, s := range d.streams {
+			if s.workEnd != nil && s.stream.Origin != r.self.Node {
+				h.WorkEnds = append(h.WorkEnds, *s.workEnd)
+			}
+		}
 		if d.checkpoint != nil {
 			h.Selected, h.Checkpoint = d.checkpoint.slot, d.checkpoint.sources
 		}

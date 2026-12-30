@@ -148,6 +148,12 @@ Slots and bytes have a margin for what comes between the plan and the report. St
 
 ### G2: see [below](#one-stream-with-several-launches).
 
+### Cures of the second part (2026-12-30)
+
+- **G1:** `shared` leaves out a copy without frames. **G2:** `Find` begins anew where the reporter changes. **G3:** `ReportHoldings.WorkEnds`, the last frame of work of each copy, is held against the report, so `S2` ends as `conflict`. **G4:** the plan and `D1` leave 64 starts. **G5:** the block `NEEDS_OPERATOR(end-set-aside)`, at a node that no step stopped yet. The reviewer's five red tests are green.
+- **The order of the writers** is judged now (`REVIEW-ad5-lost-a.md`, the author's item 3), so that test was turned round and has another name.
+- **Open, as the review says, before `T11`:** a cut end that A settled by its seal; `Survey.Sets` without frames at `S4`; both nodes agree before either acts.
+
 ## The questions
 
 - **Does the digest cover all?** Yes, for what `Pair` gives. Every list has its length before it, every other field has a fixed size, and a frame counts by its hash, whole or as a name. A missing frame of a statement has a flag. The reports are in it by their frames, so a mark, `LostRAM`, the lifetimes and the promise are too. 150 random histories, each with four changes of A's copy at one node: that node refused, or the digest was another one, or the surveys were equal.

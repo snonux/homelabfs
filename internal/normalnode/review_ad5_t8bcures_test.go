@@ -113,7 +113,7 @@ func TestReviewT8bCuresAReportInTheJournalOfTheLaunchBefore(t *testing.T) {
 	again := c.launchAgain()
 	again.current = journal
 	for _, r := range []*nodeReport{again, b.launchAgain()} {
-		if _, _, err := r.pair(t.Context(), agreed); err != nil {
+		if _, err := r.pair(t.Context(), agreed); err != nil {
 			t.Fatal(err)
 		}
 	}

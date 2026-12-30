@@ -18,6 +18,8 @@ type ReportHoldings struct {
 	// Work is of each journal here that has any, the node's own ones too. Most is how much a report of this node reads.
 	Work []JournalWork `wire:"max=8192"`
 	Most uint64
+	// WorkEnds is the last frame of work of each copy. A report of an earlier attempt can stand behind it.
+	WorkEnds []NormalRef `wire:"max=4096"`
 }
 
 // EncodeReportHoldings gives the canonical bytes of h.

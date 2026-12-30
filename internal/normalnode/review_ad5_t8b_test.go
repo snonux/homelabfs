@@ -279,4 +279,17 @@ func TestReviewT8bF4ThePlanTakesMoreStartsThanS2(t *testing.T) {
 	if err := d.reports(); err == nil {
 		t.Fatalf("%d starts are fine for the plan, and S1 and S2 take %d: the volume stays closed behind C1", record.MaxReportStarts+1, record.MaxReportStarts)
 	}
+	// G4: some are left for the starts between the plan and the report, which a stopped node may use up.
+	d.begun = record.MaxReportStarts - planStartsLeft
+	if err := d.reports(); err != nil {
+		t.Fatal(err)
+	}
+	d.begun++
+	if err := d.reports(); err == nil {
+		t.Fatal("no start is left behind the plan")
+	}
+	d.stopped, d.begun = true, record.MaxReportStarts
+	if err := d.reports(); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -7,19 +7,36 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
-// digestAt is what node n answers at S5 from its disk d.
-func (h *history) digestAt(d Disk, own, other Set) ([]Disk, record.Hash, error) {
-	disks, _, err := Pair(h.auth, d, own, other, Said{})
+// saidBy is what the disk d says beside its report, for the node of the report keeper.
+func (h *history) saidBy(d Disk, keeper Set) Said {
+	h.t.Helper()
+	var last []record.NormalRef
+	for _, j := range d.Journals {
+		end, err := j.Last()
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		if end != nil {
+			last = append(last, *end)
+		}
+	}
+	return Said{append(slices.Clone(d.Statements), statementsOf(EndsOfCopies(keeper, last))...), d.Selected}
+}
+
+// digestAt is what a node answers at S5 from its disk d. there is the disk of the other one.
+func (h *history) digestAt(d, there Disk, own, other Set) ([]Disk, record.Hash, error) {
+	disks, reports, err := Pair(h.auth, d, own, other, h.saidBy(there, own))
 	if err != nil {
 		return nil, record.Hash{}, err
 	}
-	out, err := Digest(h.auth, disks, own, other)
+	out, err := Digest(h.auth, Both{Disks: disks, Reports: reports}, own, other)
 	return disks, out, err
 }
 
@@ -46,11 +63,11 @@ func TestReviewT8bCuresTheDigestOverHistories(t *testing.T) {
 			disks[n], sets[n] = h.sealedDisk(n)
 		}
 		b, c := h.behindS2(nB, nC, disks), h.behindS2(nC, nB, disks)
-		pairB, atB, err := h.digestAt(b, sets[nB], sets[nC])
+		pairB, atB, err := h.digestAt(b, c, sets[nB], sets[nC])
 		if err != nil {
 			t.Fatal(seed, err)
 		}
-		pairC, atC, err := h.digestAt(c, sets[nC], sets[nB])
+		pairC, atC, err := h.digestAt(c, b, sets[nC], sets[nB])
 		if err != nil || atB != atC || !reflect.DeepEqual(pairB, pairC) {
 			t.Fatalf("seed %d: %x and %x, %v", seed, atB, atC, err)
 		}
@@ -83,7 +100,7 @@ func TestReviewT8bCuresTheDigestOverHistories(t *testing.T) {
 			case 3:
 				a.Frames = slices.Insert(a.Frames, k, whole[k])
 			}
-			pair, got, err := h.digestAt(c, sets[nC], sets[nB])
+			pair, got, err := h.digestAt(c, b, sets[nC], sets[nB])
 			switch {
 			case err != nil:
 				refused++
@@ -113,8 +130,8 @@ func TestReviewT8bCuresG1AnEmptyCopyOfA(t *testing.T) {
 	later := streamOf(nA)
 	later.Journal = uid(0xbf)
 	b.Journals = append(slices.Clone(b.Journals), Journal{Stream: later})
-	_, atB, noB := h.digestAt(b, sets[nB], sets[nC])
-	_, atC, noC := h.digestAt(c, sets[nC], sets[nB])
+	_, atB, noB := h.digestAt(b, c, sets[nB], sets[nC])
+	_, atC, noC := h.digestAt(c, b, sets[nC], sets[nB])
 	if noB != nil || noC != nil {
 		t.Fatal(noB, noC)
 	}
@@ -219,9 +236,9 @@ func (h *two) surveys() (d [2]selection.Decision) {
 	for i, n := range []int{nB, nC} {
 		other := nB + nC - n
 		at := h.behindS2(n, other, disks)
-		pair, reports, err := Pair(h.auth, at, sets[n], sets[other], Said{})
+		pair, reports, err := Pair(h.auth, at, sets[n], sets[other], h.saidBy(h.behindS2(other, n, disks), sets[n]))
 		if err == nil {
-			digests[i], err = Digest(h.auth, pair, sets[n], sets[other])
+			digests[i], err = Digest(h.auth, Both{Disks: pair, Reports: reports}, sets[n], sets[other])
 		}
 		if err != nil {
 			h.t.Fatal(err)
@@ -323,10 +340,9 @@ func TestReviewT8bCuresG2APartOfAReportBeforeAnother(t *testing.T) {
 	}
 }
 
-// What the survey does not judge: the order of the writers in a stream. A COMMIT of the first launch behind the report of the second
-// one is taken for that launch's choice if A's seal is on no disk. The replay of a replica refuses such a stream. No daemon writes
-// one, as the first launch has ended, and nothing that a client was told of is lost by it.
-func TestReviewT8bCuresTheOrderOfTheWritersIsNotJudged(t *testing.T) {
+// The order of the writers in a stream is judged: a COMMIT of the first launch behind the report of the second one, with A's seal on
+// no disk, makes the disk one that was not read whole. The replay of a replica refuses such a stream too, and no daemon writes one.
+func TestReviewT8bCuresTheOrderOfTheWritersIsJudged(t *testing.T) {
 	h := newTwo(t)
 	h.wrote(h.first, 5)
 	f := h.wrote(h.first, 2)
@@ -335,7 +351,10 @@ func TestReviewT8bCuresTheOrderOfTheWritersIsNotJudged(t *testing.T) {
 	a := &h.nodes[nA].journal
 	*a = (*a)[:len(*a)-1] // the seal was in A's memory alone
 	h.ends(h.first, h.grant, record.OrderedSlot{Authority: h.hash, Sequencer: launchOf(nA), Serial: 2}, f.ref, true, record.GrantResult{AcceptedBytes: 3})
-	if d := h.surveys()[0]; !d.Ready() || len(d.Cut) != 2 || d.Cut[1].Outcome != selection.OutcomeCommit {
-		t.Fatalf("%+v", d)
+	h.sync(nC)
+	d := h.disk(nC)
+	d.Lifetimes = append(d.Lifetimes, h.first)
+	if r, err := Seal(h.auth, h.promise(), d); err != nil || !strings.Contains(r.Disk.Unread, "two writers") {
+		t.Fatal(err, r.Disk.Unread)
 	}
 }

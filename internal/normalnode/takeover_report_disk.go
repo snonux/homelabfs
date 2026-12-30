@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // ErrReportDisk: the disk cannot be read whole now, so no report is written. Another try, or a new start, can end it,
@@ -267,10 +268,20 @@ func (d *reportDisk) behindASeal() string {
 	return ""
 }
 
+// evidenceDisk is a disk as far as names are read from it.
+type evidenceDisk interface {
+	OpenDir(context.Context, string) (vfs.Dir, error)
+}
+
+// evidenceOf are the two directories for the ends of a journal that somebody set aside.
+func evidenceOf(stream record.OriginStream) []string {
+	return []string{segment.TornEvidenceDirectory(stream), segment.SuffixEvidenceDirectory(stream)}
+}
+
 // aside is the mark of an own journal of which an end was set aside, by the repair or by an emergency tool. The name
 // of a cut frame has its place; that of a cut seal has not, and says enough where only a report can be behind the work.
 func (r *nodeReport) aside(ctx context.Context, stream record.OriginStream, out *reportDisk) (string, error) {
-	for _, dir := range []string{segment.TornEvidenceDirectory(stream), segment.SuffixEvidenceDirectory(stream)} {
+	for _, dir := range evidenceOf(stream) {
 		names, err := namesIn(ctx, r.journals.backend, dir)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrReportDisk, err)

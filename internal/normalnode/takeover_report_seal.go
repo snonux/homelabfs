@@ -249,9 +249,7 @@ func (s reportSeals) each(ctx context.Context, visit func(launch record.UUID, fr
 }
 
 // namesIn are the names in dir, none if it is not there.
-func namesIn(ctx context.Context, disk interface {
-	OpenDir(context.Context, string) (vfs.Dir, error)
-}, dir string) (out []string, retErr error) {
+func namesIn(ctx context.Context, disk evidenceDisk, dir string) (out []string, retErr error) {
 	d, err := disk.OpenDir(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

@@ -118,7 +118,8 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 }
 
 // shared are the journals that both nodes have: those of each up to its report, and every copy of anybody else's. One
-// that is empty at its own node has no copy, so its report brings it in.
+// that is empty at its own node has no copy, so its report brings it in. An empty copy of anybody else's stays out: a node makes
+// one before it has a frame, no other node hears of it, and nothing is in it.
 func shared(all []Journal, sets ...Set) (out []Journal, err error) {
 	for _, j := range all {
 		i := slices.IndexFunc(sets, func(s Set) bool { return s.Reporter().Node == j.Stream.Origin })
@@ -127,6 +128,8 @@ func shared(all []Journal, sets ...Set) (out []Journal, err error) {
 			if j, named, err = sets[i].cut(j); err != nil {
 				return nil, err
 			}
+		} else {
+			named = len(j.Frames)+len(j.Left) > 0
 		}
 		if named {
 			out = append(out, j)

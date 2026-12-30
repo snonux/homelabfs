@@ -186,6 +186,7 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"own streams unknown", func(f *planFacts) { f.disk.unknown = errOwnUnknown }, []string{BlockDiscovery}},
 		{"no stream", func(f *planFacts) { f.disk.streams = nil }, []string{BlockDiscovery}},
 		{"another look runs", func(f *planFacts) { f.disk = planDisk{hangs: ErrPlanHangs, unknown: ErrPlanHangs, busy: true} }, []string{BlockDiskHangs, BlockNamelessEnd}},
+		{"an end that was set aside", func(f *planFacts) { f.disk.aside = "a journal" }, []string{BlockEndAside}},
 		{"the trace of a loss", func(f *planFacts) { f.disk.lost = true }, []string{BlockLostFrames}},
 		{"no frame of its own", func(f *planFacts) { f.disk.streams[1].through = 0 }, []string{BlockNoFrame}},
 		{"no journal of its own", func(f *planFacts) { f.disk.streams = f.disk.streams[:1] }, []string{BlockNoFrame}},

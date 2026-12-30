@@ -134,3 +134,20 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-29** Before T10 (review of the cures, 1 to 4): the launches that nodes told go into the log of 9a; the facts read that log for the pair of a moved attempt log; a try to install beside `C1` ends no attempt; the facts read the attempt logs through the store that writes them.
 - **2026-12-29** No slice owns: a way to clear the trace of a loss (`replica-lost-v3`), without which a volume that has it at B or C gets no takeover; room in a full answer store. Seen beside 9f, older: if C dies with a write of its own under way, A refuses all other writes (`WAITING(slot-holder)`) until a new authority. An older build does not start with an audit log that has a takeover line: for the release notes.
 - **2026-12-29** Second look at the last cures: PASS, nothing due before the merge. Before `TAKEOVER_NOT_BUILT` is lifted: L1 and L2 (a status that keeps *not known who was stopped* when both logs of the only attempt were moved away). The report REVIEW-ad5-t3.md is full: the next part goes to another file.
+- **2026-12-30** T7, T8a, T8b, T10, T13, `authority-first --ordered` and the forming of a takeover cluster, each with an independent review and its cures: [T7 and T13](../reviews/REVIEW-ad5-t13.md), [T8a](../reviews/REVIEW-ad5-t8.md), [T8b](../reviews/REVIEW-ad5-t8b.md), [T10](../reviews/REVIEW-ad5-t10.md), [without A's disk](../reviews/REVIEW-ad5-lost-a.md). DECIDED: A's disk is not needed for the writes of clients at B and C; for A's own clients one of four changes to the write path is due before A takes clients under a takeover key ([part 19](../spec/Takeover/19-the-successor.md#without-the-disk-of-a)).
+
+## Open on 2026-12-30
+
+Before T11:
+
+- Nothing keeps a survey smaller than all its frames in memory: a volume with more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
+- Both nodes compare the digest of the survey again before either acts, and get the same `Base`, `Excluded` and equivalents. `SurveyedPair` goes behind the door.
+- A plan does not name yet that B and C need `all_origin_retirement`. `Survey.Sets` has no frames at `S4`. A cut end that A's seal settled still marks a disk.
+
+Before a real use, or without a slice that owns it:
+
+- T10: findings 2, 3, 4, 6, 8 and 10, K2 and K3 ([dates](../spec/Takeover/11-broker-process.md#c3-at-the-node)). A daemon does not fill in who runs where (`Config.Runs`, `Creators`, `Floors`, `Orders`), and a launch that was told of blocks each later attempt until then. It needs step 7 of `mb5`.
+- T12 stores the successor at `I3` and gives rights only after a read that shows `I4`. A node of a takeover cluster that is started again is no member any more until then.
+- Nothing raises a policy in etcd; one cluster ID takes one authority file. A copy of etcd older than the activation has no way back.
+- Nothing clears `replica-lost-v3` or an end that was set aside, and nothing makes room in a full answer store.
+- Release notes: an older build does not start with an audit log that has takeover lines.

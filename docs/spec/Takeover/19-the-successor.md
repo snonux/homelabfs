@@ -27,7 +27,7 @@
 | `WAITING(own-writes:<launch>)` | A is lost, and its own clients can have been told of a write that only its disk has |
 | `WAITING(frames:<node>)`, `(exclusion:<launch>)`, `(discovery)`, no answer | goes on by itself once that is there |
 
-**What each node has then:** `survey.Pair` makes the disks of both nodes out of the disk of either. It seals both reports again, so for the journals of B and C a copy that is not what the other node reported is an error and never a shorter history. T7 begins with it. **For A's journals that shows nothing:** no report has their ends, and none has a frame in the middle of any journal. For these there is the digest.
+**What each node has then:** `survey.Pair` makes the disks of both nodes out of the disk of either. It leaves out an empty copy of A's journals, which a node can have before any frame. It seals both reports again, so for the journals of B and C a copy that is not what the other node reported is an error and never a shorter history. T7 begins with it. **For A's journals that shows nothing:** no report has their ends, and none has a frame in the middle of any journal. For these there is the digest.
 
 ### One digest at `S5`
 

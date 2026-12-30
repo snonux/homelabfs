@@ -76,7 +76,7 @@ func more(s survey.Set, has record.ReportHoldings) error {
 		return stream.Origin == s.Reporter().Node && sequence > through
 	}
 	const why = "its own node reports only %d: that disk was set back, keep both. A write that a client was told of can be missing there"
-	for _, last := range has.Copies {
+	for _, last := range append(slices.Clone(has.Copies), has.WorkEnds...) {
 		if through, _ := s.Through(last.Stream); behind(last.Stream, last.Sequence) && !segment.RecoveryKind(last.Kind) {
 			return conflict(last, fmt.Errorf(why, through))
 		}

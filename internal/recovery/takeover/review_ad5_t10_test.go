@@ -70,7 +70,7 @@ func TestReviewShowsAViewAtBHoldsEveryTakeover(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := s.Waits(a); got != "WAITING(close:"+IDOf(NodeB).String()+")" {
+		if got := s.Waits(a); got != "WAITING("+NewCommand+IDOf(NodeB).String()+")" {
 			t.Fatal(got)
 		}
 		w.stops(0, 0, 0)

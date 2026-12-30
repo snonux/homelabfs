@@ -206,7 +206,7 @@ func TestReportSaidAndHoldings(t *testing.T) {
 			t.Fatalf("%d of %d bytes are taken", n, len(raw))
 		}
 	}
-	holds := ReportHoldings{Copies: []NormalRef{last}, Selected: 4, Checkpoint: cuts, Work: []JournalWork{{reportStream(), 7}}, Most: 9}
+	holds := ReportHoldings{Copies: []NormalRef{last}, Selected: 4, Checkpoint: cuts, Work: []JournalWork{{reportStream(), 7}}, Most: 9, WorkEnds: []NormalRef{last}}
 	if raw, err = EncodeReportHoldings(holds); err != nil {
 		t.Fatal(err)
 	}
