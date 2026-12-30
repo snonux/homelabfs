@@ -19,9 +19,9 @@ func reviewOpusRestore(t *testing.T, seed uint64, mk func(record.ClosureCheckpoi
 	t.Helper()
 	_, r, in := bootstrapFixture(t, seed)
 	checked := 0
-	in.CheckPublished = func(m record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
+	in.CheckPublished = func(m record.ClosureCheckpoint, retired logicalview.RetiredClaims) (logicalview.CheckPublication, error) {
 		check, err := mk(m, func(m record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
-			return fsservice.CheckReplicaPublications(m, in.View.Authority, in.Frames)
+			return fsservice.CheckReplicaPublications(m, retired, in.View.Authority, in.Frames)
 		})
 		if err != nil {
 			return nil, err

@@ -18,7 +18,7 @@ func TestBootstrapEarlyPositions(t *testing.T) {
 	_, r, in := bootstrapFixture(t, 6488)
 	var m record.ClosureCheckpoint
 	var before storage.Image
-	in.CheckPublished = func(root record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
+	in.CheckPublished = func(root record.ClosureCheckpoint, _ logicalview.RetiredClaims) (logicalview.CheckPublication, error) {
 		m = root
 		return func(_ context.Context, image storage.Image, _ logicalview.Claim) error {
 			before = storage.CopyImage(image)
@@ -30,7 +30,7 @@ func TestBootstrapEarlyPositions(t *testing.T) {
 	}
 	c := in.Published.Claims[0]
 	check := func(root record.ClosureCheckpoint) error {
-		verify, err := fsservice.CheckReplicaPublications(root, in.View.Authority, in.Frames)
+		verify, err := fsservice.CheckReplicaPublications(root, nil, in.View.Authority, in.Frames)
 		if err != nil {
 			t.Fatal(err)
 		}

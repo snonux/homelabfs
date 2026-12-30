@@ -516,13 +516,14 @@ the authoritative one, so the bound no longer counts releases.
 
 ## Superseded resync stages
 
-`Receiver.RetireResync` removes them. Nothing calls it yet, as nothing in the
-daemon runs a resync; whoever wires resync calls it after an install and once
-after a start.
+`Receiver.RetireResync` removes them. With `RoleConfig.Resync` (off by default) a
+replica calls it after an install and once after a start, beside its steps. A
+failure is reported and tried again after a minute.
 
 A stage goes, together with its install root `root-<D>`, when the root pointer
 names another stage and the policy in that stage's `INTENT` has a **higher
-serial**. The serial counts per volume and replica and across promotions. E5
+serial**. Without `REASSERT` serials start again with each authority, so a stage under
+the installed one stays while the pointer names one of an earlier one. E5
 allows this from `INSTALLING` on; waiting for the pointer is stricter, because
 until then the older stage is the one that a crash comes back to. So the
 pointer's directory is synced first: after a failed sync the new pointer can be
@@ -549,13 +550,13 @@ visible and still be undone.
 - A second receiver that installs on the same backend could lose a spool file;
   its install fails before the pointer and is repeated.
 - A backend without `Rmdir` keeps the emptied directories.
-- Nothing serves an old checkpoint from its stage or install root today. A
-  holder that does must keep it from being retired while D is advertised.
+- A replica asks only A for a checkpoint, so nobody reads an old one from a stage or
+  install root. A holder that is asked must keep it from being retired meanwhile.
 
 ## Default path
 
-With `Retention` nil nothing calls `ReserveRelease` or the cleanup, and nothing
-at all calls `RetireResync`. Every append
+With `Retention` nil nothing calls `ReserveRelease` or the cleanup, and without
+`RoleConfig.Resync` nothing calls `RetireResync`. Every append
 then checks one boolean more, and every written frame one counter; a cursor compares its position with the base,
 which is 1 without an anchor. The changed error handling at the hard bound
 ("What the caller gets") applies there too.
@@ -566,7 +567,7 @@ the names of the copies it found.
 
 ## Not done
 
-1. A caller for `RetireResync`: it comes with the wiring of resync itself.
+1. A caller for `RetireResync`: done (Superseded resync stages).
 2. Compaction of the anchors of a copy with a RESYNC anchor on top.
 3. **A replica floor in the v1 local trim stays open.** It would be one more
    `storage.FloorHolder` that keeps v1 journal frames until every replica has

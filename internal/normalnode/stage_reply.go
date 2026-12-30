@@ -206,15 +206,22 @@ func (t *catchUpTransport) readStage(ctx context.Context, idle time.Duration, re
 func (t *catchUpTransport) holdPiece(ctx context.Context, req receiver.StageRequest, more func() bool) receiver.StageChunk {
 	none := stageAnswer(req, receiver.StageNotHeld)
 	c := t.catchUp
-	if c == nil || c.roles.runs == nil || c.journals == nil {
+	if c == nil || c.roles.runs == nil && !c.roles.Resync || c.journals == nil {
 		return none
 	}
-	a, hash, _, ok := c.repl.installedAt()
-	if !ok || !c.roles.runs.capacity.permits(hash) {
+	a, hash, generation, ok := c.repl.installedAt()
+	if !ok || c.roles.runs != nil && !c.roles.runs.capacity.permits(hash) {
 		return none
 	}
-	h := t.stageFor(ctx, c.journals.backend, a, hash, req.Checkpoint)
+	named, all := []record.Hash(nil), true
+	if c.roles.Resync && c.self == a.Sequencer {
+		named, all = c.follow.requested.under(generation)
+	}
+	h := t.stageFor(ctx, c.journals.backend, a, hash, req.Checkpoint, named)
 	if h == nil {
+		if !all {
+			return stageAnswer(req, receiver.StageBusy)
+		}
 		return none
 	}
 	got, err := h.piece(ctx, c.journals.backend, req, more)

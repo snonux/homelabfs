@@ -47,7 +47,7 @@ func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*fact
 	if err := v.checkGrant(g, s.Grant, f.grant); err != nil {
 		return f, err
 	}
-	if err := checkChoice(g, e, f); err != nil {
+	if err := v.checkChoice(g, e, f); err != nil {
 		return f, err
 	}
 	if err := checkAcceptances(g, e.Acceptances, s.Acceptance); err != nil {
@@ -56,11 +56,23 @@ func (v *Verifier) selection(g logicalview.Stage, e logicalview.Evidence) (*fact
 	if err := v.checkSlot(g, e, f); err != nil {
 		return f, err
 	}
+	if v.ends(g, e) != g.OriginLaunch {
+		if err := v.checkEnd(g, e, f); err != nil {
+			return f, err
+		}
+	}
+	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
+	if v.finishes(g, s.Choice) {
+		seal, err := v.checkSuccessor(g, f, s.Choice, s.Acceptance)
+		if err != nil {
+			return f, err
+		}
+		roots = append(roots, seal) // no frame of the slot names it
+	}
 	if g.Previous != nil {
 		return f, nil
 	}
 	// Genesis: the typed closure is one slot, so the full graph check is bounded.
-	roots := append([]record.NormalRef{e.Selected.Certificate}, e.Acceptances...)
 	if len(e.Result) != 0 {
 		ref, _ := record.NormalReference(e.Result) // decoded by checkSlot
 		roots = append(roots, ref)
@@ -81,20 +93,21 @@ func (v *Verifier) checkGrant(g logicalview.Stage, ref record.NormalRef, grant r
 }
 
 // checkChoice requires O's own choice and its durable coverage on O. NO_EFFECT
-// is accepted only from DECLINE, and DECLINE never yields effects.
-func checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
+// is accepted only from DECLINE, and DECLINE never yields effects. A DECLINE of
+// a later launch passes here only for checkSuccessor; it never has a COMMIT.
+func (v *Verifier) checkChoice(g logicalview.Stage, e logicalview.Evidence, f *facts) error {
 	s := f.selection
 	if err := f.decode(s.Choice, &f.choice); err != nil {
 		return err
 	}
 	choice := f.choice
-	if !f.adopted.Chooses(g.Slot, g.OriginLaunch, s.Choice.Creator, choice.Choice) || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
+	if !v.mayChoose(g, f, s) || s.Choice.Stream != g.Origin || choice.Grant != s.Grant || choice.Slot != g.Slot || choice.Choice != s.Outcome {
 		return reject(fsapi.Invalid, "choice not made by the origin for this grant")
 	}
 	if e.NoEffect != (s.Outcome == outcomeNoEffect) {
 		return reject(fsapi.Invalid, "NO_EFFECT requires a selected DECLINE and COMMIT forbids it")
 	}
-	if !originDurable(f.adopted, g, e.Sources, s.Choice.Sequence) {
+	if !v.originDurable(g, f, e.Sources, s.Choice, v.ends(g, e)) {
 		return reject(fsapi.Unavailable, "origin choice is not durable on the origin")
 	}
 	return nil
@@ -137,10 +150,10 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 	if err := f.decode(ref, &result); err != nil {
 		return err
 	}
-	if !f.adopted.Ends(g.Slot, g.OriginLaunch, ref.Creator) || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
+	if !v.mayEnd(g, f, ref) || ref.Stream != g.Origin || result.Selected != e.Selected || result.Grant != f.selection.Grant {
 		return reject(fsapi.Invalid, "result not protected by the origin for this selection")
 	}
-	if !originDurable(f.adopted, g, e.Sources, ref.Sequence) {
+	if !v.originDurable(g, f, e.Sources, ref, ref.Creator) {
 		return reject(fsapi.Unavailable, "result is not durable on the origin")
 	}
 	for _, accepted := range e.Acceptances {
@@ -152,10 +165,12 @@ func (v *Verifier) publication(g logicalview.Stage, e logicalview.Evidence, doma
 	return reject(fsapi.Unavailable, "missing RESULT_ACCEPT from the memory recipient")
 }
 
-// originDurable requires coverage held by O itself through sequence.
-func originDurable(a *record.Adoption, g logicalview.Stage, sources []record.SourceCoverage, sequence uint64) bool {
+// originDurable requires coverage through ref held by the launch of O that
+// wrote it, or by ends. That is the one which wrote the slot's result: if it is
+// a successor it goes on in the same journal, so it speaks for all before it.
+func (v *Verifier) originDurable(g logicalview.Stage, f *facts, sources []record.SourceCoverage, ref record.NormalRef, ends record.Launch) bool {
 	for _, s := range sources {
-		if s.Stream == g.Origin && a.Holds(g.Slot, g.OriginLaunch, s.Holder) && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= sequence {
+		if s.Stream == g.Origin && v.mayHold(g, f, s.Holder, ref.Creator, ends) && s.Last.Stream == s.Stream && s.Last.Sequence == s.Through && s.Through >= ref.Sequence {
 			return true
 		}
 	}

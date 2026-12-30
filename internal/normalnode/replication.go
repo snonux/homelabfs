@@ -160,7 +160,10 @@ type Replication struct {
 	// generation counts Install calls (task 255 review round 1): a readiness
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
-	generation    uint64
+	generation uint64
+	// serving is generation while its authority is installed, else 0. Whoever may not wait for mu
+	// asks it (stillInstalled).
+	serving       atomic.Uint64
 	everInstalled bool                 // guarded by mu; an authority was installed in this process
 	ended         map[record.Hash]bool // authorities before one whose recovery began to keep (mayKeep)
 	snapshot      *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
@@ -273,6 +276,7 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	}
 	r.generation++
 	generation := r.generation
+	r.serving.Store(0) // first of all, see stillInstalled
 	r.snapshot.installed(generation)
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
@@ -336,7 +340,15 @@ func (r *Replication) replaceLocked(authority record.NormalAuthority, hash recor
 		return err
 	}
 	r.authority, r.hash, r.reads, r.everInstalled = &authority, hash, reads, true
+	r.serving.Store(r.generation)
 	return nil
+}
+
+// stillInstalled reports whether the authority of the install generation is installed. It takes
+// no lock: an install holds mu while it waits for A's journal, and a receiver asks this under its
+// own lock. A no is final for that generation. After a yes the next install may begin at once.
+func (r *Replication) stillInstalled(generation uint64) bool {
+	return generation != 0 && r.serving.Load() == generation
 }
 
 // onInstalled registers a hook that runs after every change of the installed
@@ -435,6 +447,7 @@ func (r *Replication) readyWithLocked(peer record.Launch) bool {
 func (r *Replication) Close() error {
 	r.mu.Lock()
 	r.closed = true
+	r.serving.Store(0)
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.reads = nil

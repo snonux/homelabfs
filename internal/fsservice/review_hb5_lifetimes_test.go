@@ -28,7 +28,7 @@ func TestReviewHb5SuccessorResultInPredecessorJournal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m.Slots = []record.SlotMapping{slot}
-			pos, err := cutPositions(m)
+			pos, err := cutPositions(m, nil)
 			if err != nil {
 				t.Fatal("the cut of a finished takeover of a journal is refused:", err)
 			}
@@ -47,7 +47,7 @@ func TestReviewHb5SuccessorResultInPredecessorJournal(t *testing.T) {
 func TestReviewHb5EndedBeforeThePredecessorCheckpoint(t *testing.T) {
 	m := lifetimeCut(lifetimeRef(3, 1, 1, 5, kindResult), lifetimeRef(3, 2, 2, 5, kindResult))
 	m.Slots = []record.SlotMapping{reviewHb5Slot(20, lifetimeRef(3, 2, 2, 3, kindPart))}
-	pos, err := cutPositions(m)
+	pos, err := cutPositions(m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestReviewHb5RestartsAroundTheCut(t *testing.T) {
 			for i, part := range tc.slots {
 				m.Slots = append(m.Slots, reviewHb5Slot(uint64(i+1), part))
 			}
-			pos, err := cutPositions(m)
+			pos, err := cutPositions(m, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

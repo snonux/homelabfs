@@ -40,7 +40,7 @@ func TestReviewSlotWithoutPredecessor(t *testing.T) {
 			t.Errorf("%s: %v", x.name, got)
 		}
 	}
-	if pos, err := cutPositions(record.ClosureCheckpoint{}); err == nil && pos.genesis {
+	if pos, err := cutPositions(record.ClosureCheckpoint{}, nil); err == nil && pos.genesis {
 		t.Error("a checkpoint's positions are those of the first slot")
 	}
 }

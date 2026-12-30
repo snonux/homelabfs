@@ -581,7 +581,7 @@ busy machine). The loan stays as large as it was.
 4. `normalnode.BootstrapReplica` opens a private view over an adopted ROOT, claim
    ranges and a complete suffix of ordinary publications, rederived from grants
    and frames past all earlier cuts (not B's receipts in RAM, which no cut has); PREPARED_ACCEPT binds grant, slot, origin.
-   One volume, no open grant at the cut. A node has one journal per lifetime (`replica_lifetimes.go`).
+   One volume, no open grant at the cut. A node has one journal per lifetime, by the grants (`replica_lifetimes.go`); a [slot that a successor finished](Takeover/02-r17-streams-reconciliation.md#a-finished-slot-in-the-replay-of-a-replica) needs A's seal.
    `rebuildReplica` supplies the policy, frames and claims from this node's copies and B's RAM, and the
    frontier from A's word alone, never from a copy. It has no caller; gates are the caller's. No release.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).

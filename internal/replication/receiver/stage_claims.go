@@ -80,14 +80,15 @@ func (r *Receiver) stagedRefs(ctx context.Context, p *stagePlan) ([]record.Artif
 	})
 }
 
-func installedRefs(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) ([]record.ArtifactRef, error) {
+// filedRefs are the artifacts of m and of its baseline, which is the file name and is checked.
+func filedRefs(ctx context.Context, b segment.Backend, name string, m record.ClosureCheckpoint) ([]record.ArtifactRef, error) {
 	a := m.Baseline
 	size := a.Length
 	if size > maxStagePart {
 		size = stagePiece // enough to recognize a ranged baseline
 	}
 	data := make([]byte, size)
-	if err := readVerified(ctx, b, dir+"/"+a.Name, a, data); err != nil {
+	if err := readVerified(ctx, b, name, a, data); err != nil {
 		return nil, err
 	}
 	if !baseline.IsBaseline(data) {
