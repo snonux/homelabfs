@@ -108,3 +108,46 @@ One line per finding. The tests with `F` in their name pass now.
 - **F5**, `efc056bc2`: `D5` takes back the margin once the node is stopped. `TestPlanBlocksOfTheDisk`, `TestTheTwoNodesTogetherHaveTooMuch`. Not if an attempt in between ended with one node stopped (part 13).
 - **F6**, `b5799f6d3`: `survey.Pair` takes `LostRAM` from the last record. `TestReviewLostDiskF6ThePairForgetsThatBKeptItsRAM`.
 - **F7**: B's word and the meaning of `NoOwnWrites`, text in part 19, `05f5b4783`. The sync that is repeated, `11c8c0dc8`: the seal is written again under a new name. `TestReviewLostDiskF7ASyncThatSaysYesAfterItFailed`. A new directory whose own sync failed is not cured: it ends UNKNOWN, as before.
+
+# Before the merge
+
+Independent review of 2026-12-30 of the last cures (`05f5b4783`, `c708d3c1e`, `efc056bc2`, `b5799f6d3`, `11c8c0dc8`, `dcfce939c`, `9538de4ad`, `e3b39a05c`, `609a3b8ee`, `b2a5d6fa4`, `feffcaa60`) and of the merge `b2398e7dd` in `internal/logicalview`, read in `ad5-rh`. No product code was changed. Tests: `internal/normalnode/review_ad5_before_merge_test.go`; both are red until H1 and H2 are cured.
+
+**Verdict: PASS with conditions.** I found no way to lose an answered write, to get two views, or to call something fine that nobody knows. F1 to F7 and G1 to G4 are cured, G5 only in part (H1). H2 is older than these commits; it was found on the way, and it weighs most. No daemon has the controller, so neither holds the merge back by itself. But both tests are red: cure them first, or merge without this branch.
+
+| | Finding | Severity | Due |
+|---|---|---|---|
+| H2 | A node that serves and wrote in an earlier start can make no report, if the random ID of that journal is higher than that of the journal of now | high (availability) | before a daemon goes behind `C1` |
+| H1 | `end-set-aside` does not see an end that was the first frame of its journal | medium (availability) | the same |
+| H3 | `D5` with the full limits: "a stopped node writes nothing" is not so for frames of A | low | T11 |
+
+## H2: the order of the journals
+
+`OriginCloseReport.Frontiers` has to be sorted, and `sealer.records` takes the journals in the order of the disk. A look at a node that opened nothing gives them sorted. A node with a round gives the earlier ones sorted **and its own one behind them** (`planStreams`), and `nameAll` puts the empty ones last. `serveRoles` draws a new random ID at each start. So with one earlier journal that has a frame it fails in half of the cases, with more of them more often: *"journal format 2: duplicate or unsorted set key"*. That is `S1`, behind `C1`. By reading: a new start of that node helps, since it then opens nothing, but it ends the attempt. The tests before had one journal for each node that serves.
+
+**Cure:** sort `out.disk.Journals` by `compareStreams` at the end of `nodeReport.read`. I tried it, and H2 is green with it; I took it out again. Sorting in `sealer.records` would do as well. `Pair` and the digest sort already.
+
+## H1: an end in a journal without a whole frame
+
+`readAside` goes through the journals of the look. The round of a node that serves leaves out a journal without a frame (`SharedJournals.Earlier`). If the power went within the **first** write of a launch and `journal-repair-tail` set that end aside, the plan and `D1` have no word of it, and the report, which lists the directories itself (`nameAll`), is UNKNOWN for good. That is G5 again.
+
+**Cure:** `readAside` takes its journals from `EarlierStreams`, as the report does.
+
+## H3: the margin at D5
+
+`stopped` rests on an answer to `D3` or later that is stored and names this authority. That is right for what this node writes. An answer that was not stored, or one that cannot be read, leaves the margin in place, which is the safe side. But A still runs at `D5`, and `CatchUp.ingest` takes its frames also at a stopped node. A volume with exactly 4,096 slots at `D5` can have one more by `S2`. By reading; I did not measure how many grants A can have open. **Cure:** keep a small margin for A's open grants, and correct the comment at `limits`.
+
+## The questions
+
+- **S4 in the digest.** Right. Class and launches are in it with their number before them, both nodes keep the same `.said`, and `Both.Attempt` takes no other word. `Both.Check` asks the same function as `S4`, so it refuses nothing that `S4` let pass. `OwnDenied` cannot be encoded, and ends the attempt before.
+- **A partner that never served says that its RAM is whole.** Right: `served` is whether this launch ever installed an authority, and the partner is one exact launch.
+- **`EndsOfCopies` and `WorkEnds`.** I found no false conflict. A report ends the work before it looks (`EndWork`), so no work of its node comes behind it. A recovery frame behind the report is said as the end of the report, so the word stays the same when one arrives between two asks. A journal that no report names is a conflict only if there is work in it. No loss is missed that the two disks show: work behind the end is seen at `S2`, below an earlier report too, and once more at `S5`.
+- **A later launch begins with its report about the one before.** Nothing that the product takes today breaks it. If several launches are open the newest one comes first, and that is the last writer; the other reports have the same creator. One stream would be refused: a launch died before its first whole frame, so the next one reports about it, and not about the last writer. A does not accept that (`acceptsReport` wants one report and `ReturnedInOrder`), and nothing is appended before the seal of A. Whoever opens that way has to change `writers` too. What a takeover writes is of a recovery kind and is passed over, also in the journal of another launch.
+- **Empty copies.** Right: left out only if nobody's report names them.
+- **`end-set-aside` at a node whose report would be fine.** No such node, but for the known one. Only a report makes a cut end "no work", and a node with a report has answered a step and is passed over. The known one: a cut end that A settled by its seal. There the report is UNKNOWN too, so the block tells the truth.
+- **The merge.** `logicalview` takes any launch of the origin's node as a holder, as `main` does. `nextview` asks for A's seal for that slot and that launch, before it restores. A seal stands in A's journal before the certificate, and a copy is a prefix, so a healthy disk has it. A trim would take it away; with the takeover key there is none.
+- **Without the takeover key.** Nothing changes in how a node serves. `authority-first --ordered` gives an error before it writes the file and not after. The plan lists two directories more for each journal.
+
+## Not checked
+
+FreeBSD (only `go vet`) and ZFS; real daemons; the names of `C3` in a run (`new-command`), only by reading; memory; the bound for names of earlier attempts (`maxNames`) at its limit; `origintxn` and the other parts of `main` that came with the merge; the author's tests, but for those of `recovery/survey` that I ran once and that pass. My two tests ran plain and with `-race`, which found no race.
