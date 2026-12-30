@@ -4,6 +4,7 @@ package exclusion_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -120,4 +121,24 @@ func TestTheNextLaunchOfThePairIsNotStopped(t *testing.T) {
 	if n := len(b.rig.Sent); n != 1 {
 		t.Fatal(n, "requests")
 	}
+}
+
+// Between two questions, up to an hour, the attempt says what it waits for all the same, and an approval that is there counts at once.
+func TestAnApprovalNeedsNoFurtherQuestion(t *testing.T) {
+	b := newBench(t)
+	c := b.attempt(9)
+	b.rig.Refuse = takeover.WaitFor(takeover.WaitsForApproval+"A", errAway)
+	b.waits(c, 1, takeover.WaitsForApproval+"A", "")
+	for range 3 {
+		if _, err := b.exc.Exclude(t.Context(), c, id(nodeA)); takeover.WaitReason(err) != takeover.WaitsForApproval+"A" {
+			t.Fatal(err)
+		}
+	}
+	b.rig.Refuse = nil
+	for _, says := range []string{"is stored and will be sent", ""} {
+		if _, err := b.exc.Exclude(t.Context(), c, id(nodeA)); !strings.Contains(errText(err), says) || (says == "") != (err == nil) {
+			t.Fatal(err)
+		}
+	}
+	b.counts(1, 1, 1)
 }

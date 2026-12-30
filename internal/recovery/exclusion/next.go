@@ -102,7 +102,7 @@ func (e *Excluder) proveNext(ctx context.Context, c takeover.Case, g guest, n *n
 		return waitClose(g.node(), "exclusion: launch %v of the guest of node %v is over, and the broker is asked about the one before again", n.at.Launch.Launch, g.node())
 	case bad == nil:
 		return e.accept(ctx, c, g, n.nonce, n.answer)
-	case errors.Is(bad, ErrNotStopped):
+	case e.notStopped(c.Attempt, next, bad):
 		return takeover.WaitFor("discovery", n)
 	case reason != "":
 		return takeover.WaitFor(reason, fmt.Errorf("the guest is in launch %v by now, which no join record names: %w", n.at.Launch.Launch, bad))

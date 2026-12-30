@@ -107,7 +107,7 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 	if reason := takeover.WaitReason(err); stale != nil && reason != "" {
 		return takeover.WaitFor(reason, fmt.Errorf("%w; %w", stale, err))
 	}
-	if !errors.Is(err, ErrNotStopped) || !g.mayStop {
+	if !g.mayStop || !e.notStopped(c.Attempt, g, err) {
 		return err
 	}
 	return e.order(ctx, c, g, all)
@@ -117,6 +117,17 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 // Both can be true, as a stop revokes nothing anew behind one that ended UNKNOWN. Of a store that was put back it is a sign too,
 // and there the recorded stop is refused for the same floor.
 var errNotAbove = errors.New("exclusion: the attestation does not raise the floor")
+
+// errPaused: the broker is asked again later.
+var errPaused = errors.New("the broker had no proof")
+
+// notStopped: err is the broker's word that it knows no stop of g, or that was its last word and it is asked again later. Until then a person is
+// waited for by it, and an approval counts at once.
+func (e *Excluder) notStopped(attempt record.UUID, g guest, err error) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return errors.Is(err, ErrNotStopped) || errors.Is(err, errPaused) && e.unstopped[of{attempt, g.Target, g.again}]
+}
 
 func (e *Excluder) openRequest(attempt record.UUID, t codec.Target) (*participant.Exchange, error) {
 	all, err := e.cfg.Asks.Exchanges(attempt)
@@ -294,6 +305,9 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 		delete(e.next, of{c.Attempt, g.Target, g.again})
 		e.mu.Unlock()
 	}
+	e.mu.Lock()
+	e.unstopped[of{c.Attempt, g.Target, g.again}] = errors.Is(err, ErrNotStopped)
+	e.mu.Unlock()
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -367,7 +381,7 @@ func (e *Excluder) pause(attempt record.UUID, g guest, n int) error {
 	defer e.mu.Unlock()
 	now := e.cfg.Clock.Now()
 	if next := e.next[of{attempt, g.Target, g.again}]; now.Before(next) {
-		return waitClose(g.node(), "exclusion: the broker had no proof, and is asked again in %v", next.Sub(now).Round(time.Second))
+		return waitClose(g.node(), "exclusion: %w, and is asked again in %v", errPaused, next.Sub(now).Round(time.Second))
 	}
 	e.next[of{attempt, g.Target, g.again}] = now.Add(min(time.Duration(n+1)*firstPause, mostPause))
 	return nil
