@@ -14,7 +14,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-[ $# -gt 0 ] || set -- EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner"
+[ $# -gt 0 ] || read -ra all <<<"$ALL"
+[ $# -gt 0 ] || set -- "${all[@]}"
+[ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }
+for name in "$@"; do
+	[[ $name =~ ^[A-Za-z]+$ && " $ALL " == *" $name "* ]] || { echo "no such row test: $name"; exit 2; }
+done
 
 # The lock of the other scripts that use these VMs.
 lock=${HFS_VMS:-$HOME/hfs-vms}/native-suite

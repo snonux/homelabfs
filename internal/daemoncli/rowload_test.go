@@ -1,8 +1,9 @@
 package daemoncli
 
 // The second client of the failure rows in VMs (task 205; rows_vms_linux_test.go), beside vmLoad in the same daemon. Its calls show
-// whether one counted twice, in part or not at all: records of one file, each at its own place, and one file that goes from name to
-// name. A call without an answer stays in doubt until the client finds out by reading.
+// whether one was lost, counted in part, or counted again behind a later one: records of one file, two calls for each place, and one
+// file that goes from name to name. A repeat that nothing came after leaves no trace. A rename without an answer stays in doubt until
+// the client finds out by reading; a write without one is not repeated.
 
 import (
 	"context"
@@ -12,24 +13,71 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
-const rowSize = 64 // of a record
+const (
+	rowSize  = 64 // of a record
+	rowLives = 5 * time.Second
+)
 
 func rowLog(client string) string         { return client + "log" }
 func rowName(client string, n int) string { return client + "r" + itoa(n) }
 
+// rowPlace is where write n goes. Each place is written twice, with another text.
+func rowPlace(n int) int64 { return int64((n-1)/2) * rowSize }
+
 func rowRecord(client string, n int) string {
-	return fmt.Sprintf("%-*s\n", rowSize-1, fmt.Sprintf("record %d of %s", n, client))
+	return fmt.Sprintf("%-*s\n", rowSize-1, fmt.Sprintf("write %d of %s", n, client))
+}
+
+// rowClient counts the calls that it began and those that ended, well or not.
+type rowClient struct {
+	*vmLoad
+	begun, ended atomic.Int64
+}
+
+func (x *rowClient) call(ctx context.Context, c fsapi.Command) (fsapi.Result, error) {
+	x.begun.Add(1)
+	defer x.ended.Add(1)
+	return x.vmLoad.call(ctx, c)
+}
+
+// lives says every few seconds that the client is there, and how many calls it began and ended.
+func (x *rowClient) lives(ctx context.Context) {
+	for n := 1; ; n++ {
+		fmt.Println("lives", x.name, n, x.begun.Load(), x.ended.Load())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(rowLives):
+		}
+	}
+}
+
+// makes creates a file, or finds it, however long that takes.
+func (x *rowClient) makes(ctx context.Context, name string) (object fsapi.ObjectID, ok bool) {
+	for {
+		x.begun.Add(1)
+		object, err := x.make(ctx, name)
+		x.ended.Add(1)
+		if err == nil {
+			return object, true
+		}
+		if !vmBreath(ctx) {
+			return object, false
+		}
+	}
 }
 
 // rows begins when the file "rows" is there. It says "log?" before a record is sent and "log!" once it is confirmed, and the same
 // with "name" for a rename, where "name!" also comes when the client found the new name.
-func (x *vmLoad) rows(ctx context.Context) {
+func (load *vmLoad) rows(ctx context.Context) {
+	x := &rowClient{vmLoad: load}
 	for {
 		if _, err := os.Stat(x.dir + "/rows"); err == nil {
 			break
@@ -39,20 +87,13 @@ func (x *vmLoad) rows(ctx context.Context) {
 		}
 	}
 	go x.showsRows(ctx)
-	var file fsapi.ObjectID
-	for _, name := range []string{rowLog(x.name), rowName(x.name, 0)} {
-		for {
-			object, err := x.make(ctx, name)
-			if err == nil {
-				if name == rowLog(x.name) {
-					file = object
-				}
-				break
-			}
-			if !vmBreath(ctx) {
-				return
-			}
-		}
+	go x.lives(ctx)
+	file, ok := x.makes(ctx, rowLog(x.name))
+	if !ok {
+		return
+	}
+	if _, ok := x.makes(ctx, rowName(x.name, 0)); !ok {
+		return
 	}
 	for n := 1; ctx.Err() == nil; n++ {
 		for told := false; ctx.Err() == nil; vmBreath(ctx) { // "rows-hold" stops it between two calls
@@ -64,9 +105,11 @@ func (x *vmLoad) rows(ctx context.Context) {
 				told = true
 			}
 		}
-		fmt.Println("log?", x.name, n)
-		if _, err := x.call(ctx, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: int64(n-1) * rowSize, Data: []byte(rowRecord(x.name, n))}); err == nil {
-			fmt.Println("log!", x.name, n)
+		for _, k := range []int{2*n - 1, 2 * n} {
+			fmt.Println("log?", x.name, k)
+			if _, err := x.call(ctx, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: rowPlace(k), Data: []byte(rowRecord(x.name, k))}); err == nil {
+				fmt.Println("log!", x.name, k)
+			}
 		}
 		fmt.Println("name?", x.name, n)
 		if x.renames(ctx, n) {
@@ -86,7 +129,7 @@ func vmBreath(ctx context.Context) bool {
 }
 
 // renames gives the file its name n, once: a call without an answer is not repeated before the old name is seen.
-func (x *vmLoad) renames(ctx context.Context, n int) bool {
+func (x *rowClient) renames(ctx context.Context, n int) bool {
 	for ; ctx.Err() == nil; vmBreath(ctx) {
 		root, err := x.serve.node.Client().Root()
 		if err != nil {
@@ -118,7 +161,7 @@ type rowsShown struct {
 }
 
 // showsRows answers the file "rows-read", a rowsShown with the clients and the names to look for, with "rows-shown".
-func (x *vmLoad) showsRows(ctx context.Context) {
+func (x *rowClient) showsRows(ctx context.Context) {
 	for ; ctx.Err() == nil; vmBreath(ctx) {
 		raw, err := os.ReadFile(x.dir + "/rows-read")
 		if err != nil {
@@ -140,7 +183,7 @@ func (x *vmLoad) showsRows(ctx context.Context) {
 	}
 }
 
-func (x *vmLoad) shows(ctx context.Context, ask rowsShown) (rowsShown, error) {
+func (x *rowClient) shows(ctx context.Context, ask rowsShown) (rowsShown, error) {
 	got := rowsShown{Logs: map[string][]byte{}}
 	root, err := x.serve.node.Client().Root()
 	if err != nil {
@@ -196,34 +239,42 @@ func lastOf(numbers []int) int {
 	return slices.Max(numbers)
 }
 
-// asked are the names of the client that a node is asked for: all that it can have now, and some that it had.
+// asked are all names that the file of the client had or can have.
 func (r rowsSaid) asked(client string) (names []string) {
-	for n := max(0, lastOf(r.nameDone)-8); n <= lastOf(r.nameSent)+2; n++ {
+	for n := range lastOf(r.nameSent) + 3 {
 		names = append(names, rowName(client, n))
 	}
 	return names
 }
 
-// judge says what is wrong with what a node shows of the client. A record that was confirmed is there. One that was only sent is
-// there or is not, and never in part. The file has one name, that of the last rename that counted or of one that was sent.
+// judge says what is wrong with what a node shows of the client. At each place is the last write that was confirmed there, or one that
+// has no answer: such a call may count late, or not at all, but never in part. The file has one name, that of the last rename that
+// counted or of one that was sent behind it.
 func (r rowsSaid) judge(client string, got rowsShown) (faults []string) {
 	fault := func(text string, args ...any) { faults = append(faults, fmt.Sprintf(text, args...)) }
-	content, sent := got.Logs[client], lastOf(r.logSent)
+	content, places := got.Logs[client], (lastOf(r.logSent)+1)/2
 	if len(r.logDone) == 0 || len(r.nameDone) == 0 {
 		fault("client %s has nothing that was confirmed", client)
 	}
-	if len(content)%rowSize != 0 || len(content) > sent*rowSize {
-		fault("the log of %s has %d bytes for %d records", client, len(content), sent)
+	if len(content)%rowSize != 0 || len(content) > places*rowSize {
+		fault("the log of %s has %d bytes for %d records", client, len(content), places)
 	}
-	for n := 1; n <= sent; n++ {
-		at := content[min(len(content), (n-1)*rowSize):min(len(content), n*rowSize)]
-		if string(at) == rowRecord(client, n) {
-			continue
+	empty := func(b []byte) bool { return strings.Trim(string(b), "\x00") == "" }
+	if n := len(content); n != 0 && empty(content[max(0, n-rowSize):]) {
+		fault("the log of %s has the size of its last record and not the record", client)
+	}
+	for p := range places {
+		at := content[min(len(content), p*rowSize):min(len(content), (p+1)*rowSize)]
+		first, second := 2*p+1, 2*p+2
+		sure := slices.Contains(r.logDone, first) || slices.Contains(r.logDone, second)
+		good := empty(at) && !sure
+		if string(at) == rowRecord(client, first) {
+			good = !slices.Contains(r.logDone, second) || !slices.Contains(r.logDone, first)
+		} else if string(at) == rowRecord(client, second) {
+			good = slices.Contains(r.logSent, second)
 		}
-		if slices.Contains(r.logDone, n) {
-			fault("record %d of %s was confirmed, and %q is there", n, client, at)
-		} else if strings.Trim(string(at), "\x00") != "" {
-			fault("record %d of %s is there in part: %q", n, client, at)
+		if !good {
+			fault("the place of the writes %d and %d of %s, confirmed or not (%v), has %q", first, second, client, sure, at)
 		}
 	}
 	var names []int
@@ -241,30 +292,36 @@ func (r rowsSaid) judge(client string, got rowsShown) (faults []string) {
 
 // The judge takes what a crash can leave, and finds each fault that it is there for.
 func TestRowJudge(t *testing.T) {
-	said := rowsOf("log? b 1\nlog! b 1\nname? b 1\nname! b 1\nother b 7\nlog? c 9\nlog? b 2\nname? b 2\nname! b 2\nlog? b 3\nlog! b 3\nname? b 3\n", "b")
-	if fmt.Sprint(said) != "{[1 2 3] [1 3] [1 2 3] [1 2]}" {
+	said := rowsOf("log? b 1\nlog! b 1\nlog? b 2\nlog! b 2\nname? b 1\nname! b 1\nother b 7\nlog? c 9\nlog? b 3\nlog? b 4\nlog! b 4\nname? b 2\nname! b 2\nlog? b 5\nname? b 3\n", "b")
+	if fmt.Sprint(said) != "{[1 2 3 4 5] [1 2 4] [1 2 3] [1 2]}" {
 		t.Fatal(said)
 	}
 	if fmt.Sprint(said.asked("b")) != "[br0 br1 br2 br3 br4 br5]" {
 		t.Fatal(said.asked("b"))
 	}
-	one, two, three, gap := rowRecord("b", 1), rowRecord("b", 2), rowRecord("b", 3), strings.Repeat("\x00", rowSize)
+	w, gap := func(n int) string { return rowRecord("b", n) }, strings.Repeat("\x00", rowSize)
 	for what, x := range map[string]struct {
 		log   string
 		names []string
 		good  bool
 	}{
-		"all":                {one + two + three, []string{"br3"}, true},
-		"neither in doubt":   {one + gap + three, []string{"br2"}, true},
-		"a lost record":      {one + two, []string{"br3"}, false},
-		"a gap":              {gap + two + three, []string{"br3"}, false},
-		"in part":            {one + two[:20] + gap[20:] + three, []string{"br3"}, false},
-		"in the wrong place": {one + one + three, []string{"br3"}, false},
-		"twice":              {one + two + three + three, []string{"br3"}, false},
-		"a rename undone":    {one + two + three, []string{"br1"}, false},
-		"two names":          {one + two + three, []string{"br2", "br3"}, false},
-		"no name":            {one + two + three, nil, false},
-		"a name of nobody":   {one + two + three, []string{"br4"}, false},
+		"all":                         {w(2) + w(4) + w(5), []string{"br3"}, true},
+		"nothing that is in doubt":    {w(2) + w(4), []string{"br2"}, true},
+		"one in doubt that came late": {w(2) + w(3) + w(5), []string{"br3"}, true},
+		"a confirmed one again":       {w(1) + w(4) + w(5), []string{"br3"}, false},
+		"a lost record":               {w(2), []string{"br3"}, false},
+		"a gap":                       {gap + w(4) + w(5), []string{"br3"}, false},
+		"in part":                     {w(2) + w(4)[:20] + gap[20:] + w(5), []string{"br3"}, false},
+		"in doubt and in part":        {w(2) + w(4) + w(5)[:20] + gap[20:], []string{"br3"}, false},
+		"in doubt, and only its size": {w(2) + w(4) + gap, []string{"br3"}, false},
+		"in the wrong place":          {w(2) + w(2) + w(5), []string{"br3"}, false},
+		"one that was never sent":     {w(2) + w(4) + w(6), []string{"br3"}, false},
+		"one record more":             {w(2) + w(4) + w(5) + w(5), []string{"br3"}, false},
+		"a rename undone":             {w(2) + w(4) + w(5), []string{"br1"}, false},
+		"two names":                   {w(2) + w(4) + w(5), []string{"br2", "br3"}, false},
+		"an old name again":           {w(2) + w(4) + w(5), []string{"br0", "br3"}, false},
+		"no name":                     {w(2) + w(4) + w(5), nil, false},
+		"a name that was never sent":  {w(2) + w(4) + w(5), []string{"br4"}, false},
 	} {
 		if f := said.judge("b", rowsShown{Logs: map[string][]byte{"b": []byte(x.log)}, Names: x.names}); (len(f) == 0) != x.good {
 			t.Errorf("%s: %q", what, f)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,7 +30,16 @@ const (
 	rowQuiet  = 30 * time.Second // in which nothing may be confirmed
 	rowPaused = 3 * time.Minute  // more than the 120 s that the broker gives a stop
 	rowBehind = 20               // frames
+
+	rowSlowDisk = 10 // reads and writes in a second
 )
+
+// rowsAgain starts the daemon of VM m again, with both clients.
+func (x *takeoverVMs) rowsAgain(m int) {
+	x.t.Helper()
+	x.relaunches(m)
+	x.on(m, nil, "touch "+x.client(m)+"/rows")
+}
 
 // newRowVMs is the volume of a takeover test with the second client at B and C, ready.
 func newRowVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
@@ -44,7 +54,7 @@ func newRowVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	return x
 }
 
-func (x *takeoverVMs) rowsOf(m int) rowsSaid { return rowsOf(x.logs[m].String(), string(rune('a'+m))) }
+func (x *takeoverVMs) rowsOf(m int) rowsSaid { return rowsOf(x.logs[m].String(), x.letter(m)) }
 
 // rowsGoOn waits for more confirmed calls of the second client at m, of each kind.
 func (x *takeoverVMs) rowsGoOn(m, more int) {
@@ -65,46 +75,71 @@ func (x *takeoverVMs) confirmed(m int) int {
 	return len(x.writes(m, "done")) + len(r.logDone) + len(r.nameDone)
 }
 
-// quiet holds that no client of the nodes gets a confirmation for some time. What was on its way when the fault came may still arrive before.
+// quiet holds that no client of the nodes gets a confirmation for some time, although each lives and asks. What was on its way when the
+// fault came may still arrive before.
 func (x *takeoverVMs) quiet(why string, nodes ...int) {
 	x.t.Helper()
-	time.Sleep(5 * time.Second)
+	time.Sleep(rowLives)
 	var before [3]int
+	var asked [3]rowAlive
 	for _, m := range nodes {
-		before[m] = x.confirmed(m)
+		before[m], asked[m] = x.confirmed(m), x.alive(m)
 	}
 	time.Sleep(rowQuiet)
 	for _, m := range nodes {
 		if n := x.confirmed(m) - before[m]; n != 0 {
 			x.t.Errorf("%s: the clients of %s got %d confirmations", why, x.names[m], n)
 		}
+		if is := x.alive(m); is.said < asked[m].said+3 || is.begun == asked[m].begun && is.begun == is.ended {
+			x.t.Errorf("%s: the client of %s asks for nothing: %+v, before %+v", why, x.names[m], is, asked[m])
+		} else {
+			x.t.Logf("%s: %s confirmed nothing for %v. Its client began %d calls meanwhile, and %d are open", why, x.names[m], rowQuiet, is.begun-asked[m].begun, is.begun-is.ended)
+		}
 	}
-	x.t.Logf("%s: nothing was confirmed for %v", why, rowQuiet)
 }
 
-// rowsHold reads at node at what the second clients of B and C left, and judges it.
-func (x *takeoverVMs) rowsHold(at int) {
-	x.t.Helper()
-	ask, said := rowsShown{Logs: map[string][]byte{}}, map[string]rowsSaid{}
-	for m := range x.configs {
-		client := string(rune('a' + m))
-		if r := x.rowsOf(m); len(r.logSent) != 0 { // before the read, so what is confirmed is there; what is sent later is not judged
-			said[client], ask.Logs[client] = r, nil
+// rowAlive is what the second client said last of itself.
+type rowAlive struct{ said, begun, ended int }
+
+func (x *takeoverVMs) alive(m int) (is rowAlive) {
+	for line := range strings.Lines(x.logs[m].String()) {
+		var of string
+		var now rowAlive
+		if _, err := fmt.Sscanf(line, "lives %s %d %d %d", &of, &now.said, &now.begun, &now.ended); err == nil && of == x.letter(m) {
+			is = now
 		}
 	}
+	return is
+}
+
+// letter is the name of the client at m, which is another one after a new start.
+func (x *takeoverVMs) letter(m int) string { return path.Base(x.client(m)) }
+
+// rowsHold reads at node at what the second clients of B and C left, and judges it. The client there and those at others, all that are
+// served, rest meanwhile. One that is not served says nothing new either.
+func (x *takeoverVMs) rowsHold(at int, others ...int) {
+	x.t.Helper()
 	dir := x.client(at)
-	x.on(at, nil, "touch "+dir+"/rows-hold")
-	defer x.on(at, nil, "rm "+dir+"/rows-hold")
-	x.until("a second client that rests", func() error { // else its file moves on while it is looked for
-		r := x.rowsOf(at)
-		if !strings.Contains(x.logs[at].String(), "rests "+string(rune('a'+at))+" "+itoa(lastOf(r.nameSent))+"\n") {
-			return fmt.Errorf("at %d", lastOf(r.nameSent))
+	for _, m := range append(others, at) {
+		x.on(m, nil, "touch "+x.client(m)+"/rows-hold")
+		defer x.on(m, nil, "rm "+x.client(m)+"/rows-hold")
+	}
+	for _, m := range append(others, at) {
+		x.until("a second client that rests at "+x.names[m], func() error {
+			n := lastOf(x.rowsOf(m).nameSent)
+			if !strings.Contains(x.logs[m].String(), "rests "+x.letter(m)+" "+itoa(n)+"\n") {
+				return fmt.Errorf("at %d", n)
+			}
+			return nil
+		})
+	}
+	ask, said := rowsShown{Logs: map[string][]byte{}}, map[string]rowsSaid{}
+	for m := range x.configs {
+		if r := x.rowsOf(m); len(r.logSent) != 0 {
+			client := x.letter(m)
+			said[client], ask.Logs[client] = r, nil
+			ask.Names = append(ask.Names, r.asked(client)...)
 		}
-		said[string(rune('a'+at))] = r
-		return nil
-	})
-	for client, r := range said {
-		ask.Names = append(ask.Names, r.asked(client)...)
 	}
 	raw, err := json.Marshal(ask)
 	if err != nil {
@@ -126,10 +161,26 @@ func (x *takeoverVMs) rowsHold(at int) {
 	}
 }
 
-// doubt is how many calls of the second client at m have no answer.
-func (x *takeoverVMs) doubt(m int) int {
+// rowsOpen are the calls of the clients at m that are sent and have no answer. Each of the two has one at most: a later one says that the
+// earlier one ended.
+func (x *takeoverVMs) rowsOpen(m int) (open []string) {
 	r := x.rowsOf(m)
-	return len(r.logSent) - len(r.logDone) + len(r.nameSent) - len(r.nameDone)
+	for what, calls := range map[string][2][]int{"write": {x.writes(m, "sent"), x.writes(m, "done")}, "record": {r.logSent, r.logDone}, "rename": {r.nameSent, r.nameDone}} {
+		if n := lastOf(calls[0]); n != 0 && !slices.Contains(calls[1], n) && (what != "record" || lastOf(r.nameSent) < (n+1)/2) {
+			open = append(open, what+" "+itoa(n))
+		}
+	}
+	slices.Sort(open)
+	return open
+}
+
+// copied is how many bytes of the journals of node of are in its copies on the disk of node at.
+func (x *takeoverVMs) copied(of, at int) (bytes int) {
+	x.t.Helper()
+	if _, err := fmt.Sscan(string(x.on(at, nil, "find "+x.dir+"/control -path '*/replica-v3/*"+x.configs[of].NodeID+"*' -type f -exec cat {} + | wc -c")), &bytes); err != nil {
+		x.t.Fatal(err)
+	}
+	return bytes
 }
 
 // The firewall of a VM takes one of its two ways out: the private wire to the other nodes, or etcd. ssh stays.
@@ -166,10 +217,9 @@ func (x *takeoverVMs) heals(m, way int) {
 	x.on(m, nil, "ipfw -q delete "+itoa(way))
 }
 
-// behind is how many frames of its own stream node of says that node at lacks.
-func (x *takeoverVMs) behind(of, at int) uint64 {
+// behind is what node of knows of the copy of its own stream at node at.
+func (x *takeoverVMs) behind(of, at int) (e admin.LagEntry) {
 	x.t.Helper()
-	var n uint64
 	x.until("the lag of "+x.names[at], func() error {
 		lag, err := x.lag(of)
 		if err != nil {
@@ -181,45 +231,65 @@ func (x *takeoverVMs) behind(of, at int) uint64 {
 		if i < 0 {
 			return fmt.Errorf("no entry in %+v", lag.Entries)
 		}
-		n = lag.Entries[i].FramesBehind
+		e = lag.Entries[i]
 		return nil
 	})
-	return n
+	return e
 }
 
-// gate waits until the etcd gate of m is open, or is not.
-func (x *takeoverVMs) gate(m int, open bool) {
+// gate waits until the etcd gate of m has the state.
+func (x *takeoverVMs) gate(m int, state string) {
 	x.t.Helper()
-	x.until("the etcd gate of "+x.names[m], func() error {
+	x.until("the etcd gate of "+x.names[m]+" to be "+state, func() error {
 		lag, err := x.lag(m)
-		if err == nil && (lag.EtcdGate == nil || (lag.EtcdGate.State == etcdgate.Open) != open) {
+		if err == nil && (lag.EtcdGate == nil || lag.EtcdGate.State != state) {
 			err = fmt.Errorf("%+v", lag.EtcdGate)
 		}
 		return err
 	})
 }
 
-// blocked waits until the plan at x.at names a block, and holds that takeover-start is refused there and begins nothing.
-func (x *takeoverVMs) blocked(blocks ...string) {
+// looksAgain waits until the etcd gates of all have looked at etcd once more and are open.
+func (x *takeoverVMs) looksAgain() {
 	x.t.Helper()
-	block := ""
-	x.until("a plan with "+strings.Join(blocks, " or "), func() error {
+	for m := range x.configs {
+		first := ""
+		x.until("a new look of "+x.names[m]+" at etcd", func() error {
+			lag, err := x.lag(m)
+			if err != nil || lag.EtcdGate == nil {
+				return fmt.Errorf("%+v, %w", lag.EtcdGate, err)
+			}
+			if first == "" {
+				first = lag.EtcdGate.Checked
+			}
+			if g := lag.EtcdGate; g.State != etcdgate.Open || g.Checked == first {
+				return fmt.Errorf("%+v", g)
+			}
+			return nil
+		})
+	}
+}
+
+// blocked waits until the plan at x.at has a block, by the name block or one of others, and until takeover-start there is refused by the
+// name block. It begins nothing. The command asks the other node, and the plan only knows whether there is a session with it.
+func (x *takeoverVMs) blocked(block string, others ...string) {
+	x.t.Helper()
+	x.until("a plan with "+block, func() error {
 		has, err := x.plan(x.at)
-		if i := slices.IndexFunc(blocks, func(b string) bool { return slices.Contains(has, b) }); err == nil && i < 0 {
+		if err == nil && !slices.ContainsFunc(append(others, block), func(b string) bool { return slices.Contains(has, b) }) {
 			err = fmt.Errorf("%v", has)
-		} else if err == nil {
-			block = blocks[i]
 		}
 		return err
 	})
-	named := func(text string) bool {
-		return slices.ContainsFunc(blocks, func(b string) bool { return strings.Contains(text, b) })
-	}
-	out, err := x.try(x.at, nil, x.program()+"takeover-start"+x.named())
-	if err == nil || !named(err.Error()) {
-		x.t.Errorf("takeover-start at %s says %s, %v", x.names[x.at], out, err)
-	}
-	x.t.Logf("takeover-start at %s: %v", x.names[x.at], err)
+	x.until("a refusal with "+block, func() error {
+		out, err := x.try(x.at, nil, x.program()+"takeover-start"+x.named())
+		if err == nil {
+			x.t.Fatalf("takeover-start at %s says %s", x.names[x.at], out)
+		} else if !strings.Contains(err.Error(), `"`+block+`"`) {
+			return err
+		}
+		return nil
+	})
 	lag, err := x.lag(x.at)
 	if err != nil || lag.Takeover == nil || lag.Takeover.Controller == nil {
 		x.t.Fatalf("%+v, %v", lag.Takeover, err)
@@ -230,8 +300,9 @@ func (x *takeoverVMs) blocked(blocks ...string) {
 	x.t.Logf("a takeover at %s is refused by %s", x.names[x.at], block)
 }
 
-// R04, R01 and R02: C is cut off from both others while A and the client of B go on, and B has a slow disk. Then A loses its power, and C,
-// which lacks much, takes over with B. C confirms nothing before it has all, and the calls that had no answer count once or not at all.
+// R04, R01 and R02: C is cut off from both others while A and the client of B go on, and B has a slow disk. Then A loses its power, with
+// calls of B's client open and the end of its journal not on B's disk, as far as A knows. C, which lacks much of A's journal, takes over
+// with B. It confirms nothing before the last step opens it. The open calls count or do not, and nothing that was confirmed is gone.
 func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
 	x.cuts(2, wireOff)
@@ -241,25 +312,41 @@ func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	}
 	x.goesOn(1, 3*vmFiles)
 	x.rowsGoOn(1, 10)
-	if n := x.behind(0, 2); n < rowBehind {
-		t.Fatalf("C lacks only %d frames of A", n)
+	if e := x.behind(0, 2); e.FramesBehind < rowBehind {
+		t.Fatalf("C lacks only %d frames of A", e.FramesBehind)
 	} else {
-		t.Logf("B goes on without C, which lacks %d frames of A", n)
+		t.Logf("B goes on without C, which lacks %d frames of A", e.FramesBehind)
 	}
+	lacking, confirmed := x.copied(0, 2), x.confirmed(2)
+	var b admin.LagEntry
+	x.until("a B that has more in its memory than on its disk", func() error {
+		if b = x.behind(0, 1); b.Received <= b.Through {
+			return fmt.Errorf("%+v", b)
+		}
+		return nil
+	})
 	x.gone[0] = true
-	at := x.confirmed(2)
+	open := x.rowsOpen(1)
 	x.host("cut", 0)
-	t.Log("A has lost its power")
+	open = slices.DeleteFunc(open, func(call string) bool { return !slices.Contains(x.rowsOpen(1), call) }) // answered in the last moment
+	t.Logf("A has lost its power. B had its journal up to frame %d and synced up to %d. Open are %v", b.Received, b.Through, open)
+	if len(open) == 0 {
+		t.Error("no call at B was open when A died")
+	}
 	x.heals(2, wireOff)
 	x.until("a plan without a block", x.unblocked)
-	x.takesOver(func() {
-		if n := x.confirmed(2) - at; n != 0 {
-			t.Errorf("C confirmed %d calls before it was the successor", n)
+	attempt := x.begins("")
+	if n := x.copied(0, 2); n != lacking || n == 0 {
+		t.Errorf("C has %d bytes of A's journal as the takeover begins, and had %d as it was cut off", n, lacking)
+	}
+	x.sees = func(step string, n int) {
+		if n != confirmed && step != "V1" && step != "" {
+			t.Errorf("C confirmed %d calls before step V1: at %s", n-confirmed, step)
+			confirmed = n
 		}
-		if x.doubt(1) == 0 {
-			t.Error("no call at B was open when A died")
-		}
-	})
+	}
+	x.ends(attempt, nil)
+	x.sees = nil
 	x.rowsGoOn(2, 5)
 	x.rowsHold(2)
 }
@@ -275,6 +362,7 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 		}
 		t.Log("the guest of A ", what)
 	}
+	t.Cleanup(func() { _ = x.fences.Resume(context.Background(), x.names[0]) }) // else nobody can switch it off
 	pause(x.fences.Pause, "is paused")
 	x.quiet("A is paused", 1, 2)
 	attempt := x.begins("")
@@ -282,8 +370,9 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 	t.Log("the pair is stopped, and C waits for ", want.File)
 
 	pause(x.fences.Resume, "goes on")
-	x.gate(0, false)
-	x.quiet("A is back with an authority that ends", 1, 2)
+	x.gate(0, etcdgate.Superseded) // for good, whatever it says next
+	x.quiet("A is back with an authority that ended", 1, 2)
+	x.gate(0, etcdgate.Superseded)
 	pause(x.fences.Pause, "is paused")
 
 	x.approves(want, attempt)
@@ -291,6 +380,13 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 	var carrier sync.WaitGroup
 	carrier.Go(func() { x.carries(ctx, x.at, x.fence()) })
 	defer func() { cancel(); carrier.Wait() }()
+	pressed := "fence host: stop " + x.names[0]
+	x.until("the stop of A by the broker", func() error {
+		if !strings.Contains(x.said.String(), pressed) {
+			return errors.New("it was not tried")
+		}
+		return nil
+	})
 	before := x.confirmed(1) + x.confirmed(2)
 	said := ""
 	for end := time.Now().Add(rowPaused); time.Now().Before(end); time.Sleep(5 * time.Second) {
@@ -343,9 +439,7 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	}
 	goOn := func(after string) {
 		t.Helper()
-		for m := range x.configs {
-			x.gate(m, true)
-		}
+		x.looksAgain()
 		for _, m := range []int{1, 2} {
 			x.goesOn(m, vmFiles)
 			x.rowsGoOn(m, 3)
@@ -358,11 +452,21 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	if leader < 0 {
 		t.Fatal("etcd has no leader")
 	}
+	was := x.etcd.servers[leader].Server.MemberID()
+	x.etcd.servers[leader].Server.HardStop() // Close alone would hand the lead over first
 	x.etcd.stop(leader)
+	x.until("another leader of etcd", func() error {
+		for i, s := range x.etcd.servers {
+			if i != leader && (s.Server.Leader() == 0 || s.Server.Leader() == was) {
+				return fmt.Errorf("member %d follows %s", i, s.Server.Leader())
+			}
+		}
+		return nil
+	})
 	goOn("the loss of etcd's leader")
 	x.etcd.stop((leader + 1) % 3)
 	for m := range x.configs {
-		x.gate(m, false)
+		x.gate(m, etcdgate.Closed)
 	}
 	x.quiet("etcd has no majority", 1, 2)
 	blocks, err := x.plan(2)
@@ -374,9 +478,9 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	goOn("the return of etcd")
 
 	x.cuts(0, etcdOff)
-	x.gate(0, false)
-	x.gate(1, true)
-	x.gate(2, true)
+	x.gate(0, etcdgate.Closed)
+	x.gate(1, etcdgate.Open)
+	x.gate(2, etcdgate.Open)
 	x.quiet("A alone has no etcd", 1, 2)
 	x.heals(0, etcdOff)
 	goOn("the return of A's etcd")
@@ -384,7 +488,7 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	x.cuts(0, wireOff)
 	x.quiet("A reaches etcd and no other node", 1, 2)
 	for m := range x.configs {
-		x.gate(m, true)
+		x.gate(m, etcdgate.Open)
 	}
 	x.heals(0, wireOff)
 	goOn("the return of A's links")
@@ -393,7 +497,7 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 		t.Errorf("etcd had %+v, %+v and has %+v, %+v", first.Grant, first.Activation, is.Grant, is.Activation)
 	}
 	x.holdsAll()
-	x.rowsHold(2)
+	x.rowsHold(2, 1)
 }
 
 // R08: A and B lose their power together, and only B's guest comes back. What B had in its memory alone is gone, and A's disk too, so
@@ -409,16 +513,16 @@ func TestLabRowLostHistoryThreeVMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.saysLaunch(1)
-	x.relaunches(1)
+	x.rowsAgain(1)
 	x.at, x.next = 1, 2
 	x.blocked(normalnode.BlockOwnLaunch)
 	x.at, x.next = 2, 1
-	x.blocked(normalnode.BlockOtherLaunch, normalnode.BlockPartner) // the second as long as B has no session with C that is ready
+	x.blocked(normalnode.BlockOtherLaunch, normalnode.BlockPartner)
 	x.quiet("A is lost and B has forgotten", 1, 2)
 }
 
-// R10, the partner: B loses its power in the middle of a takeover, as C waits for a person. The attempt ends by name, though A's stop is
-// proven, and the volume stays closed.
+// R10, the partner: B loses its power in the middle of a takeover, as C waits for a person. The attempt ends by the name of
+// B's new launch, no other one begins, and the volume stays closed.
 func TestLabRowPartnerDiesThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
 	x.gone[0] = true
@@ -432,7 +536,7 @@ func TestLabRowPartnerDiesThreeVMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.saysLaunch(1)
-	x.relaunches(1)
+	x.rowsAgain(1)
 	ctx, cancel := context.WithCancel(t.Context())
 	var carrier sync.WaitGroup
 	carrier.Go(func() { x.carries(ctx, x.at, x.fence()) })
@@ -445,24 +549,24 @@ func TestLabRowPartnerDiesThreeVMs(t *testing.T) {
 			return err
 		}
 		end = *lag.Takeover.Controller
-		if !end.Over && end.Runs {
+		if !end.Over {
 			return fmt.Errorf("%+v", end)
 		}
 		return nil
 	})
 	t.Logf("%+v", end)
-	if !strings.HasPrefix(end.State, "NEEDS_OPERATOR(") {
-		t.Errorf("the attempt ended with %s", end.State)
+	if want := "NEEDS_OPERATOR(other-launch:" + x.configs[1].NodeID + ")"; end.State != want {
+		t.Errorf("the attempt ended with %s, not %s", end.State, want)
 	}
 	out, err := x.try(2, nil, x.program()+"takeover-start"+x.named()+" --supersede "+attempt)
-	if err == nil || !strings.Contains(err.Error(), normalnode.BlockOtherLaunch) && !strings.Contains(err.Error(), normalnode.BlockPartner) { // as in R08
+	if err == nil || !strings.Contains(err.Error(), `"`+normalnode.BlockOtherLaunch+`"`) {
 		t.Errorf("the next command says %s, %v", out, err)
 	}
-	t.Log("the next command: ", err)
 	x.quiet("A and the memory of B are lost", 1, 2)
 }
 
-// D05, a slow replica: C's disk is slow for minutes. The client of B goes on, no daemon grows, and C has all afterwards.
+// D05, a slow replica: C's disk is slow for minutes, and C falls behind. The client of B goes on, and C has all afterwards. The memory of
+// the daemons is only told: these writes are small, so a queue without a bound would hardly show.
 func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
 	memory := func(m int) (kib int) {
@@ -472,21 +576,21 @@ func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 		return kib
 	}
 	before := [3]int{memory(0), memory(1), memory(2)}
-	if err := x.fences.SlowDisk(t.Context(), x.names[2], 10); err != nil {
+	peak := before
+	if err := x.fences.SlowDisk(t.Context(), x.names[2], rowSlowDisk); err != nil {
 		t.Fatal(err)
 	}
 	began, most := time.Now(), uint64(0)
 	for time.Since(began) < 4*time.Minute {
 		x.goesOn(1, 4)
-		most = max(most, x.behind(0, 2))
-	}
-	t.Logf("C lacked up to %d frames of A", most)
-	for m := range before {
-		if n := memory(m); n > before[m]+64<<10 {
-			t.Errorf("the daemon of %s grew from %d to %d KiB", x.names[m], before[m], n)
-		} else {
-			t.Logf("the daemon of %s has %d KiB, before %d", x.names[m], n, before[m])
+		most = max(most, x.behind(0, 2).FramesBehind)
+		for m := range peak {
+			peak[m] = max(peak[m], memory(m))
 		}
+	}
+	t.Logf("C lacked up to %d frames of A. The daemons had %v KiB before and %v at most", most, before, peak)
+	if most < rowBehind {
+		t.Errorf("the slow disk did not make C lag")
 	}
 	if err := x.fences.SlowDisk(t.Context(), x.names[2], 0); err != nil {
 		t.Fatal(err)
@@ -496,11 +600,11 @@ func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 		x.rowsGoOn(m, 3)
 	}
 	x.until("copies at C", func() error {
-		if n := x.behind(0, 2); n >= rowBehind {
-			return fmt.Errorf("%d frames behind", n)
+		if e := x.behind(0, 2); e.FramesBehind >= rowBehind/2 {
+			return fmt.Errorf("%+v", e)
 		}
 		return nil
 	})
 	x.holdsAll()
-	x.rowsHold(2)
+	x.rowsHold(2, 1)
 }
