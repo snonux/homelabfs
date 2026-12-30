@@ -44,8 +44,8 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
 --supersede  an attempt to give up. Every attempt over the volume that etcd or this node still
              has must be named.
 --node-gone  a node of which you know that no controller runs there any more.
---stops-recorded  you know from the fence broker that it recorded the stop of each guest that was
-             started again since the authority began. Without it such a guest is refused (CANNOT_FENCE).
+--stops-recorded  you know from the fence broker that it recorded the stop of each earlier launch
+             of a guest that was started again since the authority began. Without it such a guest is refused (CANNOT_FENCE).
              If it is not true, the attempt waits for that record with the volume closed.
 ` + olderBuildHelp
 

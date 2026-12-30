@@ -385,7 +385,7 @@ func (x *takeoverVMs) comesBack(m int) {
 	if n, err := hex.Decode(x.hash[:], []byte(text)); err != nil || n != len(x.hash) {
 		x.t.Fatalf("no hash in %s: %v", r.Files[0], err)
 	}
-	x.flags = "" // the first launch alone forms
+	x.flags = ""                                                                  // the first launch alone forms
 	x.on(m, nil, "ls -l "+x.dir+"/control/*.sock && rm "+x.dir+"/control/*.sock") // of the daemon that lost its power, as after any such end
 	x.launches(m, true)
 	x.gone[m] = false

@@ -237,6 +237,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	if err == nil {
 		err = v.n.join(ctx, s.Authority, s.Hash) // under the successor this launch has other rights, and another takeover closes them
 	}
+	if err == nil {
+		_, err = v.n.saveBase(ctx, s.Hash, k)
+	}
 	if err != nil {
 		return Served{}, err
 	}
