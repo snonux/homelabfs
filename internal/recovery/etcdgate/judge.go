@@ -32,7 +32,9 @@ func (k *Keeper) judge(a record.NormalAuthority, hash record.Hash, look coord.Ga
 	}
 	v := a.Volumes[0]
 	switch c := k.counters(v, look, 0, 0); {
-	case look.Reservation != nil && (look.Activation == nil || look.Reservation.Reservation.Attempt != look.Activation.Activation.Attempt):
+	case made(look, v):
+		return "the attempt " + look.Reservation.Reservation.Attempt.String() + ", which made the installed authority, is not active yet in etcd", false
+	case pending(look):
 		return "the attempt " + look.Reservation.Reservation.Attempt.String() + " has reserved this volume", true
 	case c.GrantEpoch > v.Epoch:
 		return fmt.Sprintf("etcd has a grant of epoch %d, after that of the installed authority, %d", c.GrantEpoch, v.Epoch), true
@@ -42,6 +44,21 @@ func (k *Keeper) judge(a record.NormalAuthority, hash record.Hash, look coord.Ga
 		return "etcd names another authority for this volume: " + look.Activation.Activation.Authority, false
 	}
 	return "", false
+}
+
+// pending: an attempt has the volume that is not the one of the active authority.
+func pending(look coord.GateLook) bool {
+	return look.Reservation != nil && (look.Activation == nil || look.Reservation.Reservation.Attempt != look.Activation.Activation.Attempt)
+}
+
+// made: that attempt is the one of the authority that is installed here. I3 installs a successor and I4 activates it, and
+// a look can come between the two. Each attempt has an epoch of its own, so a later one is never taken for it.
+func made(look coord.GateLook, v record.NormalVolume) bool {
+	if !pending(look) {
+		return false
+	}
+	h := look.Reservation.Reservation.History
+	return h.Epoch == v.Epoch && h.Generation == v.Generation && h.Configuration == v.Configuration
 }
 
 // follows takes a look that etcd can have come to from the last one, and says why another one cannot be that. A revision never
@@ -89,7 +106,7 @@ func (k *Keeper) counters(v record.NormalVolume, look coord.GateLook, epoch, ter
 	if g := look.Grant; g != nil {
 		c.Granted, c.GrantEpoch, c.GrantTerm = true, g.Grant.History.Epoch, g.Grant.History.CoordinatorTerm
 	}
-	if r := look.Reservation; r != nil && (look.Activation == nil || r.Reservation.Attempt != look.Activation.Activation.Attempt) {
+	if r := look.Reservation; pending(look) && !made(look, v) {
 		c.Granted, c.GrantEpoch, c.GrantTerm = true, max(c.GrantEpoch, r.Reservation.History.Epoch), max(c.GrantTerm, r.Reservation.History.CoordinatorTerm)
 	}
 	return c

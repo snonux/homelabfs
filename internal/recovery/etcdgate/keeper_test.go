@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -159,6 +160,9 @@ func newWorld(t *testing.T) *world {
 // start is the daemon's: the log and a Keeper.
 func (w *world) start() {
 	w.t.Helper()
+	if w.k != nil {
+		w.heard()
+	}
 	if w.log != nil {
 		_ = w.log.Close()
 	}
@@ -206,6 +210,16 @@ func (w *world) reserve(attempt byte) {
 }
 
 func (w *world) round() { w.k.Round(w.t.Context()) }
+
+// heard waits until Changed has heard all.
+func (w *world) heard() []string {
+	for talks := true; talks; time.Sleep(time.Millisecond) {
+		w.k.mu.Lock()
+		talks = w.k.telling
+		w.k.mu.Unlock()
+	}
+	return w.changes
+}
 
 func (w *world) is(state string) Status {
 	w.t.Helper()
@@ -595,7 +609,7 @@ func TestAnotherAuthority(t *testing.T) {
 	w.etcd.SetQuorum(true)
 	w.round()
 	w.is(Open)
-	if want := []string{Open, Superseded, Unconfirmed, Open, Closed, Open}; !slices.Equal(w.changes, want) {
+	if want := []string{Open, Superseded, Unconfirmed, Open, Closed, Open}; !slices.Equal(w.heard(), want) {
 		t.Fatalf("%v", w.changes)
 	}
 }

@@ -1,7 +1,6 @@
 package etcdgate
 
-// Attacks of the independent review of T13 (docs/reviews/REVIEW-ad5-t13.md). A test with Shows in its name passes while the
-// finding is there; the cure turns it round.
+// Attacks of the independent review of T13 (docs/reviews/REVIEW-ad5-t13.md). The cures turned round those that showed a finding.
 
 import (
 	"context"
@@ -13,14 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 )
 
-// I3 installs the successor before I4 activates it (part 06). A look between the two takes the attempt that made this very authority for
-// a foreign one, and ends the gate of the successor for good.
-func TestReviewT13ShowsTheSuccessorEndsBeforeItsActivation(t *testing.T) {
+// I3 installs the successor before I4 activates it (part 06). A look between the two finds the attempt that made this very authority: its gate
+// waits, and opens after I4. The next attempt ends it.
+func TestReviewT13TheSuccessorWaitsForItsActivation(t *testing.T) {
 	w := newWorld(t).opened()
 	w.reserve(40)
 	w.round()
@@ -33,30 +33,59 @@ func TestReviewT13ShowsTheSuccessorEndsBeforeItsActivation(t *testing.T) {
 	next := authorityOf(3, 4, h)
 	hash := hashOf(t, next)
 	w.node.authority, w.node.hash, w.node.epoch, w.node.term = next, hash, h.Epoch, h.CoordinatorTerm // I3
-	w.round()
+	for range 3 {
+		w.round()
+		if s := w.is(Unconfirmed); !strings.Contains(s.Waits, "not active yet") || w.node.ended == hash {
+			t.Fatalf("%+v", s)
+		}
+	}
 	if _, err := w.controller.Activate(t.Context(), coord.ActivateRequest{Attempt: id(40), Authority: hex.EncodeToString(hash[:]), Manifest: strings.Repeat("b1", 32), Sequencer: coordLaunch(launch(3)), Partner: coordLaunch(launch(4)),
 		Activations: []coord.MemberRevision{{Volume: id(5), Revision: look.Activation.Revision}}}); err != nil {
 		t.Fatal(err)
 	}
-	for range 5 {
-		w.round()
-	}
-	if s := w.k.Status(); s.State != Superseded || w.node.ended != hash {
-		t.Fatalf("cured: %+v", s)
+	w.round()
+	w.is(Open)
+	if w.node.ended == hash {
+		t.Fatal("the gate of the successor ended")
 	}
 }
 
-// Whoever hears of the opening and does not return keeps the Keeper from every later look, and the gate stays open without etcd.
-// In the daemon that is a line of the log to a standard error that nobody reads.
-func TestReviewT13ShowsABlockedListenerKeepsTheGateOpen(t *testing.T) {
+// The reservation is that of another attempt: of a later epoch, or of the same epoch in another history. It ends the gate of a successor
+// that is not active yet as any other one.
+func TestAnotherAttemptEndsASuccessorBeforeItsActivation(t *testing.T) {
+	for what, change := range map[string]func(*cluster.History){
+		"an earlier authority": func(h *cluster.History) { h.Epoch-- },
+		"another history":      func(h *cluster.History) { h.Configuration = id(77) },
+	} {
+		w := newWorld(t).opened()
+		w.reserve(40)
+		look, err := w.reader.GateLook(t.Context(), id(5), id(4))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := look.Reservation.Reservation.History
+		change(&h)
+		next := authorityOf(3, 4, h)
+		w.node.authority, w.node.hash = next, hashOf(t, next)
+		w.round()
+		if w.is(Superseded); w.node.ended != w.node.hash {
+			t.Errorf("%s: the gate waits", what)
+		}
+	}
+}
+
+// Whoever hears of the opening and does not return keeps the Keeper from no look: the gate closes with the etcd. In the daemon that is a
+// line of the log to a standard error that nobody reads. Once it returns it hears of the last change.
+func TestReviewT13ABlockedListenerKeepsNoGateOpen(t *testing.T) {
 	w := newWorld(t)
 	w.register()
-	free, opened := make(chan struct{}), make(chan struct{})
+	free, opened, last := make(chan struct{}), make(chan struct{}), make(chan string, 9)
 	w.k.cfg.Changed = func(s Status) {
 		if s.State == Open {
 			close(opened)
 			<-free
 		}
+		last <- s.State
 	}
 	w.k.cfg.Pause = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
@@ -69,23 +98,32 @@ func TestReviewT13ShowsABlockedListenerKeepsTheGateOpen(t *testing.T) {
 	cancel()
 	close(free)
 	<-done
-	if s.State != Open {
-		t.Fatalf("cured: %+v", s)
+	if s.State != Closed {
+		t.Fatalf("%+v", s)
+	}
+	for want := range slices.Values([]string{Open, Closed}) {
+		if got := <-last; got != want {
+			t.Fatalf("heard %s, want %s", got, want)
+		}
 	}
 }
 
-// The detection of an attempt whose write fails is never written: the promise of part 08 holds only for a gate that is not superseded.
-// Nothing opens by it.
-func TestReviewT13ShowsASupersededDetectionIsNotWrittenLater(t *testing.T) {
+// The detection of an attempt whose write fails is written by a later round, also with etcd away, and once.
+func TestReviewT13ASupersededDetectionIsWrittenLater(t *testing.T) {
 	w := newWorld(t).opened()
 	w.reserve(40)
 	w.disk.fail = 1
+	w.round()
+	if s := w.is(Superseded); len(w.log.Records()) != 0 || !strings.Contains(s.Waits, "injected") {
+		t.Fatalf("%+v, %v", s, w.kinds())
+	}
+	w.etcd.SetQuorum(false)
 	for range 5 {
 		w.round()
 		w.is(Superseded)
 	}
-	if n := len(w.log.Records()); n != 0 {
-		t.Fatalf("cured: %d records", n)
+	if s := w.k.Status(); !slices.Equal(w.kinds(), oneOutage[:2]) || !strings.Contains(w.log.Records()[0].Cause, "has reserved this volume") || s.Waits != s.Cause {
+		t.Fatalf("%v, %+v", w.kinds(), s)
 	}
 }
 
