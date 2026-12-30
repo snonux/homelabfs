@@ -113,6 +113,7 @@ func (x *vmLoad) writes(ctx context.Context) {
 			fmt.Println("done", x.name, n)
 			refused = ""
 		} else {
+			fmt.Println("ended", x.name, n) // with an error
 			refused = x.tells(refused, err)
 		}
 		n++

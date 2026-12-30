@@ -181,7 +181,7 @@ func (x *takeoverVMs) rests(m int) {
 // earlier one ended.
 func (x *takeoverVMs) rowsOpen(m int) (open []string) {
 	r := x.rowsOf(m)
-	for what, calls := range map[string][2][]int{"write": {x.writes(m, "sent"), x.writes(m, "done")}, "record": {r.logSent, r.logDone}, "rename": {r.nameSent, r.nameDone}} {
+	for what, calls := range map[string][2][]int{"write": {x.writes(m, "sent"), append(x.writes(m, "done"), x.writes(m, "ended")...)}, "record": {r.logSent, r.logDone}, "rename": {r.nameSent, r.nameDone}} {
 		if n := lastOf(calls[0]); n != 0 && !slices.Contains(calls[1], n) && (what != "record" || lastOf(r.nameSent) < (n+1)/2) {
 			open = append(open, what+" "+itoa(n))
 		}
