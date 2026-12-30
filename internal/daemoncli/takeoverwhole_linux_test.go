@@ -194,7 +194,7 @@ func (l *wholeLab) waitsForAPerson() *admin.TakeoverApproval {
 func (l *wholeLab) isOver() (c *admin.TakeoverController) {
 	l.t.Helper()
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if c = l.controller(2); c.Over {
+		if c = l.controller(2); c.Over && !c.Runs { // it is over a moment before its work ends
 			return c
 		}
 	}

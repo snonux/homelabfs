@@ -157,6 +157,7 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `POLICY_CHANGED_MEANWHILE` | the policy changed between the first and the last read: make the plan again |
 | `NO_POLICY`, `VOLUME_NOT_IN_POLICY`, `OTHER_RECOVERY_GENERATION`, `SET_CHANGED`, `OTHER_REGISTRY_REVISION` | the policy is not that of the authority and of this node's registry |
 | `NO_GRANT`, `NO_ACTIVATION`, `AUTHORITY_NOT_FIRST` | F3: also a first authority has to be registered before. The last one beside them if its manifest version or an epoch is not 1: then etcd lost something, and nobody registers it again |
+| `NO_FLOOR` | only with the [keys of a whole takeover](19-the-successor.md#the-keys-of-a-whole-takeover): `takeover-floors` at this node, while all three nodes run |
 | `SECOND_TAKEOVER` | the manifest version or an epoch of the authority is not 1, so something came before it. Its files are not in its own journals alone, and only T14 can build a view of that |
 | `OTHER_GRANT`, `OTHER_ACTIVATION`, `GRANT_WITHOUT_ITS_ACTIVATION`, `EPOCH_NOT_ABOVE`, `ATTEMPT_LIVE` | grant (with its owner and launch) and activation are for exactly this authority and of one write; the next epoch is above; no attempt has the volume that is not the active one |
 | `SUCCESSOR_ACTIVE` | etcd has no successor of this authority activated. Else a takeover of it is done, and no other can be made: go on with the authority that the line names. `SUCCESSOR_LAUNCH_OVER` or `SUCCESSOR_OF_ANOTHER_NODE` beside it say [who can](19-the-successor.md#i5-and-v1) |
