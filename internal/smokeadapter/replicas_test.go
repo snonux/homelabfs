@@ -113,10 +113,15 @@ func TestReplicaSteps(t *testing.T) {
 	}
 	oracle := func(checkpoint uint64, digest string) { m.req.Checkpoint, m.req.OracleDigest = checkpoint, digest }
 
+	// The time beside one question for a case that asks until its time is up: more on a
+	// machine where the first look, with nothing to wait for, took longer.
+	spare := 5 * time.Second
+	naps := func() string { return fmt.Sprintf("%.1f", 0.3*spare.Seconds()) } // too long for all that is still to ask
 	t.Run("caught up", func(t *testing.T) {
 		m.answers(t, digest, "")
-		before := len(m.sent(t))
+		before, start := len(m.sent(t)), time.Now()
 		r, err := m.ask(t, "L07", long)
+		spare = max(spare, 2*time.Since(start))
 		proven(t, r, err, newestSlot)
 		if again := m.sent(t); len(again) != before {
 			t.Errorf("scripts were sent: %q", again[before:])
@@ -140,7 +145,7 @@ func TestReplicaSteps(t *testing.T) {
 	})
 	t.Run("another slot behind", func(t *testing.T) { // whatever slot 26 has
 		m.answers(t, digest, `newest=27`)
-		r, err := m.ask(t, "L07", 5*time.Second)
+		r, err := m.ask(t, "L07", spare)
 		unproven(t, r, err, "at its newest slot 27, the records of the steps give")
 		if r.Checkpoint != 0 || r.OracleDigest != "" || len(r.Replicas) != 0 {
 			t.Errorf("a checkpoint nobody found: %+v", r)
@@ -149,25 +154,25 @@ func TestReplicaSteps(t *testing.T) {
 	// The volume moves on after the answer about slot 27: 26 was the newest, and is no more.
 	t.Run("a slot published during the search", func(t *testing.T) {
 		m.answers(t, digest, `[ -e asked.f0.27 ] && [ $3.$n != 27.1 ] && newest=28`)
-		r, err := m.ask(t, "L07", 5*time.Second)
+		r, err := m.ask(t, "L07", spare)
 		unproven(t, r, err, "at its newest slot 28, the records of the steps give")
 	})
 	t.Run("no time for a second search", func(t *testing.T) {
-		m.answers(t, digest, `newest=27; [ -e asked.f0.28 ] && [ $(wc -l <asked.f0.28) -gt 1 ] && { newest=100; sleep 1.5; }`)
-		r, err := m.ask(t, "L07", 5*time.Second)
+		m.answers(t, digest, `newest=27; [ -e asked.f0.28 ] && [ $(wc -l <asked.f0.28) -gt 1 ] && { newest=100; sleep `+naps()+`; }`)
+		r, err := m.ask(t, "L07", spare)
 		unproven(t, r, err, "at its newest slot 27, the records of the steps give")
 	})
 	t.Run("the words inside another error", func(t *testing.T) {
 		m.answers(t, digest, `newest=30
 [ $1.$3.$n = f0.27.1 ] && no "replication not READY: the authority ended during the rebuild: normalnode: A has not published this slot as far as it told this node: slot 27, and A is at 26"
 [ $1.$3.$n = f0.31.1 ] && no "A has not published this slot as far as it told this node: slot 31, and A published none"`)
-		r, err := m.ask(t, "L07", 5*time.Second)
+		r, err := m.ask(t, "L07", spare)
 		unproven(t, r, err, "at its newest slot 30, the records of the steps give")
 	})
 	// The last round may have no time for every node; what they said before is the reason.
 	t.Run("two that are never there", func(t *testing.T) {
-		m.answers(t, digest, `[ $1 = f0 ] || { [ $n -gt 1 ] && sleep 1.5; no "replication not READY"; }`)
-		r, err := m.ask(t, "L07", 5*time.Second)
+		m.answers(t, digest, `[ $1 = f0 ] || { [ $n -gt 1 ] && sleep `+naps()+`; no "replication not READY"; }`)
+		r, err := m.ask(t, "L07", spare)
 		unproven(t, r, err, "async-catchup (f1: ")
 		if strings.Count(r.Message, "replication not READY") != 2 || strings.Contains(r.Message, "%!") {
 			t.Errorf("%q", r.Message)
@@ -175,7 +180,7 @@ func TestReplicaSteps(t *testing.T) {
 	})
 	t.Run("nothing published", func(t *testing.T) {
 		m.answers(t, digest, `newest=0`)
-		r, err := m.ask(t, "L07", 3*time.Second)
+		r, err := m.ask(t, "L07", spare)
 		unproven(t, r, err, "nothing is published yet")
 	})
 	for name, tc := range map[string]struct{ first, want string }{
@@ -192,7 +197,7 @@ func TestReplicaSteps(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m.answers(t, digest, tc.first)
 			before := len(m.calls(t))
-			r, err := m.ask(t, "L07", 5*time.Second)
+			r, err := m.ask(t, "L07", spare)
 			unproven(t, r, err, tc.want)
 			if !slices.Equal(r.Checks, []string{"sync-contract"}) || len(r.Replicas) != 2 {
 				t.Errorf("%q, %+v", r.Checks, r.Replicas)
