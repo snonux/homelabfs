@@ -51,7 +51,7 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 		set  Set
 		said Said
 	}{{own, Said{d.Statements, d.Selected}}, {other, said}} {
-		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.Records[0].LostRAM, Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected}
+		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.lostRAM(), Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected}
 		for _, r := range x.set.Records {
 			it.Lifetimes = append(it.Lifetimes, r.Origin)
 		}

@@ -36,6 +36,9 @@ func (s Set) After() uint64 { return s.First + uint64(len(s.Refs)) }
 // Unknown reports whether the disk had a mark: such a report proves nothing, and the closure waits.
 func (s Set) Unknown() bool { return s.Records[len(s.Records)-1].State == 1 }
 
+// lostRAM is what the launch that reports says of its own RAM. The records before the last one are of earlier starts.
+func (s Set) lostRAM() bool { return s.Records[len(s.Records)-1].LostRAM }
+
 // Through is how far the set has the own journal stream, false if it does not name it. A set without any
 // frontier has only empty journals.
 func (s Set) Through(stream record.OriginStream) (uint64, bool) {
@@ -173,7 +176,7 @@ func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte)
 // disk has to have exactly what the set says, and behind it nothing but what a recovery writes. d.Mark is of
 // now: a set that was sealed without one does not stand beside it.
 func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
-	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.Records[len(s.Records)-1].LostRAM, Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected}
+	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.lostRAM(), Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected}
 	if s.Unknown() && d.Mark == "" {
 		sealed.Mark = "the report was sealed with a mark"
 	}
