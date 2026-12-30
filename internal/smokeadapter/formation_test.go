@@ -109,6 +109,7 @@ func threeNodes(t *testing.T) *machines {
 		must(t, os.Symlink(m.path("bin"), m.path("nodes", name, "bin")))
 		m.file(t, "nodes/"+name+"/node", nodeIDs[name])
 	}
+	m.file(t, "nodes/f2/is-b", "")
 	for _, at := range []string{"", "nodes/f1/", "nodes/f2/"} {
 		for _, file := range []string{"ca", "cert", "key"} {
 			m.file(t, at+file, "a file that nobody may read\n")

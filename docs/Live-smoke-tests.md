@@ -280,7 +280,7 @@ Built 2026-12-29 (`internal/smokeadapter/formation.go`). Off unless a volume of 
 ```
 
 The addresses belong to `replicas`, in their order; the owner's is `nfs_server`. The plan then needs
-`replica_inspect` and `failed_run`, no `daemon_facts`, three replicas, epoch 1, `max_bytes` 65536 or 524288 (`create` then sets
+`replica_inspect` and `failed_run`, three replicas, epoch 1, `max_bytes` 65536 or 524288 (`create` then sets
 [`all_origin_nfs_lab_large`](design/Lab-mount.md#a-larger-volume) on each node), and at least 300 s each for `create` and L10.
 
 **Before the run a person** installs the candidate on all three nodes, makes `/var/db/homelabfs-smoke` there, and puts the
@@ -315,7 +315,7 @@ L10, which keeps the volume; and the preservation, after which no daemon runs. T
 - **A replay of the replicated volume's journal** for L02 to L06: today's reads only a volume without replicas, so these steps fail
   on a volume of three nodes, although their probes pass.
 - `replicas-ready` in L01 and `bounded-lag` in L09.
-- An operation that removes a volume of three nodes, and the used bytes and host facts of its daemons (`daemon_facts`), before a clean L10 can pass.
+- An operation that removes a volume of three nodes, before a clean L10 can pass. The used bytes and host facts of its daemons are there [with `daemon_facts`](#what-the-daemon-says-daemon_facts), not yet tried in VMs.
 
 **The mount options are decided:** a smoke volume has one mount, in one guest. So it takes the deployed
 profile (`actimeo=1`, `lookupcache=positive`), as the mount check demands. `noac` and `lookupcache=none` are for two
@@ -334,6 +334,14 @@ pass, and then it removes the volume.** A plan that sets it without `failed_run`
 
 **The daemon does not know**, and the evidence says so under `not_known`: other services of the host, the health of the pool, the
 rest of the memory, who used the space, anything before its first start or between the two answers. `health-before` stays open: before `create` there is no daemon to ask.
+
+**On three nodes** each check holds for every node, and a reason names the node. `create` records what each daemon said and when it was asked.
+
+- Health: each daemon still answers and does its part: C serves the guest, A passes calls on, B says that it has no export. The free space is judged on each node; preflight looks
+  only at the owner's. The generation is the authority's there and survives a restart. So the uptime must be at least the time since `create` asked: then the daemon ran
+  already at that moment. This trusts the controller's clock not to be set back in between; one set forward fails the check.
+- `bounded-resources`: used bytes from A; disk with history, and peak memory, of each node, each within the limits of one node.
+- `retained-inventory`: the used bytes that A says after the last client is gone and before any daemon is stopped.
 
 ## Completion and escalation
 

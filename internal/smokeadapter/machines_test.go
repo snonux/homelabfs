@@ -375,7 +375,11 @@ func fakeDaemon(dir string, args []string) {
 	default:
 		_, err := os.Stat(ready)
 		fail(err)
+		_, none := os.Stat(filepath.Join(dir, "is-b"))
 		if args[0] == "status" {
+			if none == nil {
+				fail(io.ErrUnexpectedEOF) // B shows no volume, and the command wants one
+			}
 			start, err := os.ReadFile(filepath.Join(dir, "restarted"))
 			if err != nil {
 				start = []byte("at-start")
@@ -399,6 +403,10 @@ func fakeDaemon(dir string, args []string) {
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
 		facts, _ := os.ReadFile(filepath.Join(dir, "facts")) // what an earlier daemon does not say
+		if none == nil {
+			fmt.Printf("{\"enabled\":false,\"listen\":%q,\"epoch\":0,\"serving\":false,\"domain_closed\":false,\"root_file_id\":0,\"logical_bytes\":%d,\"open_connections\":0%s}\n", c.Listen, c.Bytes, facts)
+			return
+		}
 		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q%s}\n", c.Listen, root, c.Bytes, connections, digest(string(program)), facts)
 	}
 }

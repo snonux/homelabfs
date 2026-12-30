@@ -239,8 +239,10 @@ func (a adapter) afterProbe(ctx context.Context, t *Transport, v labrunner.Smoke
 		return nil
 	}
 	if t.req.Plan.Live.DaemonFacts {
-		seen, err := resourcesOf(t.req.Plan, v, before, after)
-		_ = f.note("bounded-resources", v.Owner, seen, err)
+		seen, err := t.resources(ctx, v, m, before, after)
+		if err := f.note("bounded-resources", v.Owner, seen, err); err != nil {
+			return err
+		}
 	}
 	if a.health == nil {
 		return nil

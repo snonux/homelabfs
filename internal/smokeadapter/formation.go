@@ -55,6 +55,8 @@ const (
 type peer struct {
 	ConfigSHA256 string `json:"config_sha256"`
 	DaemonPID    int    `json:"daemon_pid"`
+	// Before is there only under live.daemon_facts, and if the daemon answered.
+	Before *hostBefore `json:"before,omitempty"`
 }
 
 // formed is one node of a volume that is being formed.
@@ -362,9 +364,9 @@ func (m made) peersOf(v labrunner.SmokeVolume) error {
 	return nil
 }
 
-// keepFormed is keep for a volume on three nodes. unknown says why the used bytes are not known:
-// these daemons do not say them.
-func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, unknown error, f findings, r *labrunner.SmokeReceipt) error {
+// keepFormed is keep for a volume on three nodes. used is what node A said before any daemon was
+// told to stop, and unknown says why that is not known.
+func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, used *uint64, unknown error, f findings, r *labrunner.SmokeReceipt) error {
 	if unknown != nil {
 		f.lacks("retained-inventory", unknown.Error())
 	}
@@ -374,7 +376,11 @@ func (t *Transport) keepFormed(ctx context.Context, v labrunner.SmokeVolume, m m
 	r.PreservedFailedData = true
 	_ = f.note("clients-stopped", v.Owner, map[string]string{"daemon": "ended"}, nil)
 	r.ClientsStopped = true
-	return f.note("retained-inventory", v.Owner, keptOnDisk{HostDir: v.HostDir, VolumeID: m.VolumeID, MaxBytes: v.MaxBytes, RetainUntil: retainUntil(t.req.Plan)}, nil)
+	k := keptOnDisk{HostDir: v.HostDir, VolumeID: m.VolumeID, MaxBytes: v.MaxBytes, UsedBytes: used, RetainUntil: retainUntil(t.req.Plan)}
+	if used != nil {
+		r.RetainedVolumes = []labrunner.RetainedSmokeVolume{k.retained(v)}
+	}
+	return f.note("retained-inventory", v.Owner, k, nil)
 }
 
 // keepNodes stops every daemon that no earlier L10 told to stop, the owner's first, so that
@@ -387,7 +393,7 @@ func (t *Transport) keepNodes(ctx context.Context, v labrunner.SmokeVolume, m ma
 	slices.Reverse(nodes)
 	recorded := func(n formed) peer {
 		if n.on == Host {
-			return peer{m.ConfigSHA256, m.DaemonPID}
+			return peer{ConfigSHA256: m.ConfigSHA256, DaemonPID: m.DaemonPID}
 		}
 		return m.Peers[n.name]
 	}

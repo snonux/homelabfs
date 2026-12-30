@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/guestmount"
@@ -128,6 +129,10 @@ func (t *Transport) versionsOn(ctx context.Context, m Machine, want labrunner.Ar
 	if v.Version != want.Version {
 		return v, refused("the %s's daemon says version %q, the candidate is %q", m, v.Version, want.Version)
 	}
+	if t.candidate == nil {
+		t.candidate = map[Machine]bool{}
+	}
+	t.candidate[m] = true
 	return v, nil
 }
 
@@ -225,6 +230,8 @@ type daemonFacts struct {
 		VolumeID   string `json:"volume_id"`
 		Generation string `json:"generation"`
 	} `json:"inspect"`
+	// asked and answered are the controller's times before and after nfs-status.
+	asked, answered time.Time
 }
 
 // said are the names without which an answer is refused: decoded, a missing one looks
@@ -291,7 +298,13 @@ func (t *Transport) plainHostDir(v labrunner.SmokeVolume) error {
 // daemon asks the daemon of v. Its configuration is config.json in v's host directory,
 // and the login user must be the daemon's own: the commands check that.
 func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemonFacts, error) {
-	var d daemonFacts
+	return t.daemonOn(ctx, Host, v)
+}
+
+// daemonOn is daemon on any node of v. Only the owner is asked for status: the daemon of node B
+// shows no volume there, and so the command fails.
+func (t *Transport) daemonOn(ctx context.Context, m Machine, v labrunner.SmokeVolume) (daemonFacts, error) {
+	d := daemonFacts{asked: time.Now()}
 	if err := t.plainHostDir(v); err != nil {
 		return d, err
 	}
@@ -299,7 +312,10 @@ func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemon
 		command string
 		to      any
 	}{{"nfs-status", &d.NFS}, {"status", &d.Status}, {"inspect", &d.Volume}} {
-		out, err := t.read(ctx, Host, q.command, fmt.Sprintf("%s %s --config %s/config.json", daemonBinary, q.command, v.HostDir))
+		if q.command == "status" && m != Host {
+			continue
+		}
+		out, err := t.read(ctx, m, q.command, fmt.Sprintf("%s %s --config %s/config.json", daemonBinary, q.command, v.HostDir))
 		if err != nil {
 			return d, err
 		}
@@ -308,6 +324,9 @@ func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemon
 		}
 		if err := json.NewDecoder(bytes.NewReader([]byte(out))).Decode(q.to); err != nil {
 			return d, refused("%s: %w", q.command, err)
+		}
+		if d.answered.IsZero() {
+			d.answered = time.Now()
 		}
 	}
 	return d, nil

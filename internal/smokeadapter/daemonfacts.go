@@ -1,9 +1,11 @@
 package smokeadapter
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"regexp"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
@@ -36,11 +38,13 @@ var errSameLook = errors.New("the daemon has not looked at its file system again
 
 var bootText = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// hostBefore is what the daemon said after create. A daemon has a new generation at every
-// start.
+// hostBefore is what the daemon said after create. A daemon of one node has a new generation
+// at every start. One of three has that of the authority, so for these Asked is there too: when
+// the controller began to ask.
 type hostBefore struct {
 	Generation string      `json:"daemon_generation"`
 	Host       *admin.Host `json:"host"`
+	Asked      time.Time   `json:"asked,omitzero"`
 }
 
 type hostCompared struct {
@@ -50,6 +54,9 @@ type hostCompared struct {
 	MaxLessBytes int64    `json:"max_less_free_bytes"`
 	MinFreeBytes int64    `json:"min_free_bytes"`
 	Unknown      []string `json:"not_known"`
+	// Passed is, for a node of three, the time from Before.Asked to the later answer, rounded up.
+	Passed *int64 `json:"seconds_passed,omitempty"`
+	node   string // its name, or empty for the owner of a volume of one node
 }
 
 // hostKnown says what is missing in a daemon's answer about its host, or nothing.
@@ -75,6 +82,9 @@ func (a adapter) hostUnchanged(ctx context.Context, t *Transport, v labrunner.Sm
 	if err != nil {
 		return hostCompared{Unknown: unknownToDaemon}, err
 	}
+	if v.Formation != nil {
+		return a.nodesUnchanged(ctx, t, v, m)
+	}
 	for n := 0; ; n++ {
 		c, err := t.compareHost(ctx, v, m)
 		if !errors.Is(err, errSameLook) || n == maxLooks || !pauseFor(ctx, a.pause) {
@@ -84,7 +94,7 @@ func (a adapter) hostUnchanged(ctx context.Context, t *Transport, v labrunner.Sm
 }
 
 func (t *Transport) compareHost(ctx context.Context, v labrunner.SmokeVolume, m made) (hostCompared, error) {
-	c := hostCompared{Before: m.Before, Unknown: unknownToDaemon, MaxLessBytes: t.req.Plan.Budget.DiskBytes, MinFreeBytes: t.req.Plan.Live.MinFreeBytes}
+	c := t.since(m.Before)
 	daemon, err := t.daemon(ctx, v)
 	if err != nil {
 		return c, err
@@ -95,6 +105,10 @@ func (t *Transport) compareHost(ctx context.Context, v labrunner.SmokeVolume, m 
 	}
 	c.After.Generation = daemon.Status.Volumes[0].Generation
 	return c, errors.Join(c.sameRun(), c.space())
+}
+
+func (t *Transport) since(before *hostBefore) hostCompared {
+	return hostCompared{Before: before, Unknown: unknownToDaemon, MaxLessBytes: t.req.Plan.Budget.DiskBytes, MinFreeBytes: t.req.Plan.Live.MinFreeBytes}
 }
 
 // sameRun says why both answers are not from one run of host and daemon.
@@ -114,6 +128,9 @@ func (c hostCompared) sameRun() error {
 	if c.Before.Generation == "" || c.After.Generation != c.Before.Generation || c.After.Host.UptimeSeconds < c.Before.Host.UptimeSeconds {
 		return refused("the daemon was started again since create")
 	}
+	if c.Passed != nil && c.After.Host.UptimeSeconds < uint64(*c.Passed) { //nolint:gosec // never negative
+		return refused("the daemon was started again since create: it runs for %d s, and %d s have passed", c.After.Host.UptimeSeconds, *c.Passed)
+	}
 	return nil
 }
 
@@ -127,14 +144,15 @@ func (c hostCompared) space() error {
 	if c.sameRun() != nil {
 		return nil // said already
 	}
+	node := cmp.Or(c.node, "the owner")
 	was, is := *c.Before.Host.FSFreeBytes, *c.After.Host.FSFreeBytes
 	switch {
 	case *c.After.Host.FSAgeSeconds+2 > c.After.Host.UptimeSeconds-c.Before.Host.UptimeSeconds:
 		return refused("%w", errSameLook)
 	case is < uint64(c.MinFreeBytes):
-		return refused("the file system of the owner has %d bytes free, the plan wants %d left", is, c.MinFreeBytes)
+		return refused("the file system of %s has %d bytes free, the plan wants %d left", node, is, c.MinFreeBytes)
 	case was > is && was-is > uint64(c.MaxLessBytes):
-		return refused("the file system of the owner has %d bytes less free than after create, the plan's budget is %d", was-is, c.MaxLessBytes)
+		return refused("the file system of %s has %d bytes less free than after create, the plan's budget is %d", node, was-is, c.MaxLessBytes)
 	}
 	return nil
 }
@@ -142,31 +160,42 @@ func (c hostCompared) space() error {
 // resources is L09's evidence. The look at the disk can be older than the probe; its age
 // says so.
 type resources struct {
-	Before          admin.Usage `json:"before"`
-	After           admin.Usage `json:"after"`
-	MemoryPeakBytes uint64      `json:"daemon_memory_peak_bytes"`
-	MaxUsedBytes    int64       `json:"max_used_bytes"`
-	MaxDiskBytes    int64       `json:"max_disk_bytes"` // the volume's share of the plan's budget
-	MaxMemoryBytes  int64       `json:"max_memory_bytes"`
+	Before          *admin.Usage `json:"before,omitempty"` // only of the owner
+	After           admin.Usage  `json:"after"`
+	MemoryPeakBytes uint64       `json:"daemon_memory_peak_bytes"`
+	MaxUsedBytes    int64        `json:"max_used_bytes"`
+	MaxDiskBytes    int64        `json:"max_disk_bytes"` // the volume's share of the plan's budget
+	MaxMemoryBytes  int64        `json:"max_memory_bytes"`
 }
 
 func resourcesOf(p labrunner.Plan, v labrunner.SmokeVolume, before, after daemonFacts) (resources, error) {
-	r := resources{Before: before.NFS.Usage, After: after.NFS.Usage, MaxUsedBytes: v.MaxBytes, MaxDiskBytes: p.Budget.DiskBytes / int64(len(p.Live.Volumes)), MaxMemoryBytes: p.Budget.HostHeadroomBytes}
-	if h := after.NFS.Host; h != nil {
+	r := useOf(p, v, after)
+	r.Before = &before.NFS.Usage
+	return r, r.within(after.NFS.UsedBytes)
+}
+
+func useOf(p labrunner.Plan, v labrunner.SmokeVolume, d daemonFacts) resources {
+	r := resources{After: d.NFS.Usage, MaxUsedBytes: v.MaxBytes, MaxDiskBytes: p.Budget.DiskBytes / int64(len(p.Live.Volumes)), MaxMemoryBytes: p.Budget.HostHeadroomBytes}
+	if h := d.NFS.Host; h != nil {
 		r.MemoryPeakBytes = h.MemoryPeakBytes
 	}
+	return r
+}
+
+// within says why the volume, with used bytes, or its daemon goes beyond the limits, or nothing.
+func (r resources) within(used *uint64) error {
 	u := r.After
-	if u.UsedBytes == nil || u.DiskBytes == nil || u.HistoryDiskBytes == nil || u.DiskAgeSeconds == nil || r.MemoryPeakBytes == 0 {
-		return r, refused("the daemon does not know all of its use")
+	if used == nil || u.DiskBytes == nil || u.HistoryDiskBytes == nil || u.DiskAgeSeconds == nil || r.MemoryPeakBytes == 0 {
+		return refused("the daemon does not know all of its use")
 	}
 	if *u.DiskAgeSeconds > maxDiskAge {
-		return r, refused("the daemon last looked at the disk %d seconds ago", *u.DiskAgeSeconds)
+		return refused("the daemon last looked at the disk %d seconds ago", *u.DiskAgeSeconds)
 	}
 	limit := uint64(r.MaxDiskBytes)
-	if *u.UsedBytes > uint64(v.MaxBytes) || *u.DiskBytes > limit || *u.HistoryDiskBytes > limit-*u.DiskBytes || r.MemoryPeakBytes > uint64(r.MaxMemoryBytes) {
-		return r, refused("the volume or its daemon uses more than the plan allows")
+	if *used > uint64(r.MaxUsedBytes) || *u.DiskBytes > limit || *u.HistoryDiskBytes > limit-*u.DiskBytes || r.MemoryPeakBytes > uint64(r.MaxMemoryBytes) {
+		return refused("the volume or its daemon uses more than the plan allows")
 	}
-	return r, nil
+	return nil
 }
 
 // lastUsed asks for the used bytes after the last client is gone and before the daemon is
@@ -178,6 +207,9 @@ func (t *Transport) lastUsed(ctx context.Context, v labrunner.SmokeVolume, m mad
 	if atRest {
 		return nil, refused("the daemon had ended before it was asked for the used bytes")
 	}
+	if v.Formation != nil {
+		return t.lastUsedAtA(ctx, v, m)
+	}
 	daemon, err := t.daemon(ctx, v)
 	if err != nil {
 		return nil, err
@@ -186,7 +218,10 @@ func (t *Transport) lastUsed(ctx context.Context, v labrunner.SmokeVolume, m mad
 	if err := errors.Join(daemon.ready(v), daemon.mine(m)); err != nil {
 		return nil, err
 	}
-	used := daemon.NFS.UsedBytes
+	return usedWithin(daemon.NFS.UsedBytes, v)
+}
+
+func usedWithin(used *uint64, v labrunner.SmokeVolume) (*uint64, error) {
 	if used == nil {
 		return nil, refused("the daemon does not know the used bytes")
 	}

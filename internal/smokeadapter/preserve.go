@@ -144,7 +144,7 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 		return err
 	}
 	if v.Formation != nil {
-		return t.keepFormed(ctx, v, m, commands, err, f, r)
+		return t.keepFormed(ctx, v, m, commands, used, err, f, r)
 	}
 	return t.keep(ctx, v, m, atRest, used, err, f, r)
 }
@@ -279,6 +279,11 @@ type keptOnDisk struct {
 	RetainUntil time.Time `json:"retain_until"`
 }
 
+// retained is what the receipt says of a volume that exists and whose used bytes are known.
+func (k keptOnDisk) retained(v labrunner.SmokeVolume) labrunner.RetainedSmokeVolume {
+	return labrunner.RetainedSmokeVolume{ID: v.ID, Guest: v.Guest, Owner: v.Owner, Exists: true, MaxBytes: k.MaxBytes, UsedBytes: int64(*k.UsedBytes), RetainUntil: k.RetainUntil}
+}
+
 // keep stops the daemon, unless it should have ended before, and looks that the volume is
 // whole enough to be opened again: the recorded one, at rest and free. unknown says why used
 // is not known.
@@ -310,7 +315,7 @@ func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, a
 	}
 	if used != nil {
 		k.UsedBytes = used
-		r.RetainedVolumes = []labrunner.RetainedSmokeVolume{{ID: v.ID, Guest: v.Guest, Owner: v.Owner, Exists: true, MaxBytes: v.MaxBytes, UsedBytes: int64(*used), RetainUntil: k.RetainUntil}}
+		r.RetainedVolumes = []labrunner.RetainedSmokeVolume{k.retained(v)}
 	} else {
 		f.lacks("retained-inventory", unknown.Error())
 	}
