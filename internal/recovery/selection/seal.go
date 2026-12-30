@@ -56,7 +56,8 @@ func (s *state) checkDisks() {
 		d, read := s.disks[n]
 		switch {
 		case !read && s.replaced(n):
-			s.absence = false // what else its disk said is unknown
+			// What else its disk said is unknown. Of a lost sequencer it could only deny an end that the origin's own disk lost.
+			s.absence = s.absence && s.ofLost(record.Launch{Node: n})
 		case !read:
 			s.block(ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk")
 		}
@@ -127,8 +128,12 @@ func (s *state) checkStatement(st Statement) {
 }
 
 // absent reports whether the missing choice of g is proven: its origin sealed the
-// lifetime, its disk is whole and without a mark, and no admitted disk is missing.
+// lifetime, its disk is whole and without a mark, and no admitted disk is missing but that of a
+// lost sequencer. Of such a one's own grant the word of its partner proves it (mayBeOpen).
 func (s *state) absent(g Grant) bool {
+	if s.ofLost(g.Origin) {
+		return s.absence && s.closures[g.Origin].equivalent && s.mayBeOpen(g)
+	}
 	d, read := s.disks[g.Origin.Node]
 	return s.closures[g.Origin].direct && s.absence && read && d.Unread == "" && d.Mark == ""
 }

@@ -25,6 +25,9 @@ import (
 // Recover does not see the images of a checkpoint. If images are to be started from, the
 // proof is that of fsservice.RecoverTransactions with the images offered, not Recover alone
 // and so not the VerifyMixed of a transfer.
+//
+// A start inside an authority (version 3) is not proven by a Recover. It comes from
+// Recovered.StartInside, after a RecoverPrefix over the caller's own durable journals.
 type Start struct {
 	Checkpoint record.MixedClosureCheckpoint
 	Digest     record.Hash
@@ -50,6 +53,9 @@ func (s *Start) alive(skipped []record.NormalAuthority, fence record.Hash, node 
 // alive looks at names a candidate here.
 func (c *lineage) traces() record.MixedAlive {
 	nodes := append(slices.Clone(c.authority.Admitted), c.authority.Sequencer.Node, c.authority.OwnerPartner.Node)
+	if c.from != nil {
+		nodes = append(nodes, c.from.alive...)
+	}
 	for _, s := range c.streams {
 		nodes = append(nodes, s.Origin)
 	}
@@ -76,11 +82,12 @@ func (c *lineage) traces() record.MixedAlive {
 // StartFacts is CheckpointFacts for a checkpoint that a later recovery can start at. images
 // are the digests of the images that it then starts from, one for each volume. It is
 // refused where a start would lose something: an open transaction, whose plan no
-// checkpoint carries, and an authority of which nobody had the ledger. After RecoverPrefix it is
-// refused too: a start skips the whole authority, and the slots behind the place would be lost.
+// checkpoint carries, and an authority of which nobody had the ledger. After RecoverPrefix it is a
+// start inside the authority that still runs (version 3), which a recovery reads behind the place.
+// Its Alive has of that authority only the nodes that the prefix shows.
 func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedImage) (record.MixedChain, error) {
-	if r.prefix {
-		return record.MixedChain{}, fmt.Errorf("%w: a start inside an authority that still runs", ErrUnsupported)
+	if r.prefix && place != r.place.Cut {
+		return record.MixedChain{}, fmt.Errorf("%w: a start at slot %d from a prefix up to slot %d", ErrContradiction, place.Slot.Serial, r.place.Cut.Slot.Serial)
 	}
 	if len(r.unledgered) > 0 {
 		return record.MixedChain{}, fmt.Errorf("%w: a start over an authority of which nobody has the ledger", ErrUnsupported)
@@ -90,6 +97,9 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 		return record.MixedChain{}, fmt.Errorf("%w: a start with an open transaction", ErrUnsupported)
 	}
 	m.Version, m.Answers = 2, nil
+	if r.prefix {
+		m.Version, m.Inside = 3, &record.MixedInside{Baseline: r.inside.Baseline, Opened: slices.Clone(r.inside.Opened)}
+	}
 	m.Start = &record.MixedStart{Generation: r.generation, Alive: slices.Clone(r.alive), Images: slices.Clone(images)}
 	for _, t := range r.transactions {
 		if r.retired(t.ID.Request) {
@@ -177,11 +187,14 @@ func (r *Recovered) wanted(cp record.MixedClosureCheckpoint) (record.MixedChain,
 // the reference is read, to tell where it belongs: one without a reference is refused.
 func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	cp, m := in.Start.Checkpoint, in.Start.Checkpoint.Mixed
-	if m.Version != 2 || m.Start == nil {
+	if m.Version != 2 && m.Version != 3 || m.Start == nil || (m.Inside != nil) != (m.Version == 3) {
 		return in, fmt.Errorf("%w: a checkpoint that no recovery can start at", ErrUnsupported)
 	}
 	if d, err := record.MixedClosureCheckpointDigest(cp); err != nil || d != in.Start.Digest {
 		return in, fmt.Errorf("%w: the start is not the checkpoint that was proven", ErrContradiction)
+	}
+	if m.Inside != nil && (cp.Manifest.IssuedThrough != cp.Manifest.Cut.Slot.Serial || len(cp.Manifest.Unresolved) > 0) {
+		return in, fmt.Errorf("%w: a start inside an authority whose sources take in a slot behind it", ErrContradiction)
 	}
 	at, err := r.upTo(in)
 	if err != nil {
@@ -192,6 +205,13 @@ func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	}
 	r.below, r.baseline, r.generation, r.affinity = &m, m.History, m.Start.Generation, slices.Clone(m.Affinity)
 	r.highest, r.alive = slices.Clone(m.Highest), slices.Clone(m.Start.Alive)
+	if m.Inside != nil { // the authority is read on, and says all this again
+		in.inside, r.baseline = insideOf(cp), m.Inside.Baseline
+		r.predecessors = r.predecessors[:at]
+		r.highest = slices.DeleteFunc(r.highest, func(s record.AuthoritySerial) bool { return s.Authority == cp.Manifest.Authority })
+		r.alive = slices.DeleteFunc(r.alive, func(a record.MixedAlive) bool { return a.Authority == cp.Manifest.Authority })
+		at--
+	}
 	for _, s := range m.Sessions {
 		x := recoveredSession{id: sessionID(record.TxnSession{Principal: s.Principal, Anchor: s.Anchor, Nonce: s.Nonce}), operation: s.Operation, creds: s.Creds, closed: s.Closed}
 		for _, f := range s.Floors {
@@ -231,6 +251,9 @@ func (r *Recovered) upTo(in RecoverInput) (at int, err error) {
 			at = i
 			break
 		}
+	}
+	if hash, err := record.NormalAuthorityHash(in.Successor); at < 0 && err == nil && hash == cp.Manifest.Authority {
+		return 0, fmt.Errorf("%w: a prefix of the authority that its start is inside of", ErrUnsupported)
 	}
 	if at < 0 {
 		return 0, fmt.Errorf("%w: a start at an authority that was never installed before", ErrContradiction)
@@ -279,7 +302,8 @@ func (r *Recovered) answered(a record.MixedAnswer, e record.MixedEvidence) (*Rec
 }
 
 // Began is how many of RecoverInput.Predecessors the recovery did not read: those up to
-// its Start, zero without one.
+// its Start, zero without one. One that the Start is inside of counts here, though what lies
+// behind the place is read.
 func (r *Recovered) Began() int {
 	if r.below == nil {
 		return 0
@@ -304,6 +328,13 @@ func (r *Recovered) behind(in RecoverInput, at int) (RecoverInput, error) {
 				kept.Frames = append(kept.Frames, raw)
 			}
 		}
+		if in.inside != nil {
+			var err error
+			in.inside.journals[j.Node] = kept.Frames
+			if kept.Frames, err = in.inside.split(kept.Frames); err != nil {
+				return in, err
+			}
+		}
 		journals = append(journals, kept)
 	}
 	in.Journals = journals
@@ -313,6 +344,16 @@ func (r *Recovered) behind(in RecoverInput, at int) (RecoverInput, error) {
 		}
 	}
 	in.Equivalents = slices.DeleteFunc(slices.Clone(in.Equivalents), func(x Equivalent) bool { return skipped(x.Authority) })
+	for i, x := range in.Equivalents {
+		if in.inside == nil || x.EndsAt != nil || x.Authority != in.Start.Checkpoint.Manifest.Authority {
+			continue
+		}
+		var err error
+		in.Equivalents[i].came = x.Frames
+		if in.Equivalents[i].Frames, err = in.inside.split(x.Frames); err != nil {
+			return in, err
+		}
+	}
 	in.Witnesses = slices.DeleteFunc(slices.Clone(in.Witnesses), func(w Witness) bool { return skipped(w.Authority) })
 	return in, nil
 }

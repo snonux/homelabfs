@@ -2,7 +2,7 @@
 
 > **What:** part 13 of [Ownership, fencing and takeover](../Takeover.md), split from [part 12](12-participant-messages.md) on 2026-12-25 (task `ad5`): the steps in which T6 is built,
 > the slices of its step 6 with what falls due in each, and what is open. The rules of the messages are in part 12, the slices of T9 and T19 (the controller) in [part 18](18-building-the-controller.md). **When:** before building or reviewing a step or slice of T6.
-> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; Open. This summary is not normative; the text below decides.
+> **Sections:** The steps of T6, with what step 8 shows and what not; The slices of step 6, with what 6j does with the sessions; The key `all_origin_takeover`; The report of a node, with what it takes; The messages of S1 and S2, with the question of `S5`; The key `all_origin_etcd_gate`; Open. This summary is not normative; the text below decides.
 
 ## The steps of T6
 
@@ -21,8 +21,11 @@ Each is a change of its own, with its review, and shows that without the key not
 
 **Step 7 at one held node.** The `TestLocalAsker` tests in `normalnode` pass the requester's D3 intent to `Node.AskSelf`. They compare the answer on retry after the first caller leaves, check supersession when the reservation changes between requester and door, and require a failed controller log write to stop both asks and new reservations. Only the participant uses its real answer store. The tests supply D2 and model the controller log in memory. T9 still owns the durable log, reconciliation and the controller.
 
-**The node's own stream promises.** `Startup` gets none today (`nil` in `promiseStartup`), although P3 wants them. That is right as long as no daemon writes a report with a promise into its stream. The first one is written by T8 (`S1`): **T8 hands them to `Startup` before it writes the first**, else a
-control root that was put back is not noticed.
+**The node's own stream promises.** `Startup` wants them (P3), and T8 writes the first report that carries one. So a node with takeover steps reads the close reports in its own journals before it completes its floor, and hands their promises over (`normalnode/takeover_stream_promises.go`). A promise above the control root, or another one at the same counters, quarantines the floor: the control directory was put back. **Built** 2026-12-29.
+
+**A journal that cannot be read** must not keep the node out for good: a power cut can leave one that nothing repairs. The promises of the other journals count as ever. Then the node reads the reservation of each volume (`mayHavePromised`). A promise is given only under a reservation, each one is above those before it, and none is ever deleted. (An etcd that was set back to a copy from before the reservation has forgotten it. If then the control directory was set back too and the journal with the report is damaged, nothing is left that knows of the promise, and the floor completes. So a restored etcd needs a [new generation](07-rc09-rc12-rc01-promise-store.md).) So if none is above the authority, no promise was given, and the floor completes; the same if the one that is there is of the attempt whose promise the control root has at its top. If etcd does not answer, the floor waits for it as for the grant. Else it is `NEEDS_OPERATOR(own-journal-unreadable)`: nothing is installed and no promise is taken until a person puts the file back, or a successor is there. A journal with damage is read again only by the next start, one that the disk failed to read after a pause that doubles, ten times.
+
+A node without the key still hands over none, as it writes no report. If the key is taken away behind a report, a directory that is put back then is not noticed.
 
 ### What step 8 shows
 
@@ -80,6 +83,64 @@ Taking the key away opens no gate that an answer [stopped](12-participant-messag
 
 **First every node gets a build that knows stored answers, then any gets the key; and no node goes back to an older build:** it [would open the gates](12-participant-messages.md#no-older-build). `homelabfs takeover-plan` [says what blocks one](15-the-status-of-a-takeover.md#the-plan-of-a-takeover).
 
+## The report of a node
+
+Steps `S1` and `S2` at one node (T8a, **built** 2026-12-29: `survey/set.go`, `normalnode/takeover_report*.go`, `takeover_forward.go`). The messages below ask a daemon with the key for it (T8b); the controller that sends them is in [part 19](19-the-successor.md#the-survey), and no daemon has that.
+
+- **When.** The control root holds exactly this attempt's promise in every volume, no emergency is on, and each right that this launch had is stopped and has ended. A launch that never installed the authority had none.
+- **One report for one attempt**, over all later launches. It has a close report for each start in the control directory. That of the launch that reports comes last and ends the set, so a part of it is never taken for the whole. A repeat reads the disk again and holds it against the report. Work behind it, or a frame that is gone, refuses.
+- **Order.** The journals take no more work. The disk is read whole and synced. The seal, which is the exact frames, is synced in `takeover-report-v1/` of the control directory. A repeat writes it again under a new name, as a sync that failed can say yes the next time without having written. Then the frames go into the journal of this launch, each synced.
+- **A cut within the report** leaves the beginning of a frame at the end of that journal. The seal has the place, so it is no lost work and no mark. The seals of **all** attempts against this authority count, each under its own promise: a journal takes no work behind the first seal in it, whoever asked. So a cut report marks no later attempt, and neither does its end once `journal-repair-tail` set it aside: the place is in its name. The command reads the seals: what they name counts, but the frame that a seal was made for is no word that somebody has it. A damaged seal is refused, of whatever attempt: put that file back from a copy, and never take it away. A cut frame whose known bytes are wrong is damage by the rule of `hb5`: no report, a person looks.
+- **A mark** makes the report UNKNOWN: a cut end of work, an own end that was set aside or a suffix that was moved, the note of a loss, and **a disk that has less than a seal here says**: every end that a seal names must still be there with the same frame, or the disk was set back. It stays after a repair ([part 1](01-recovery-unit-and-restart.md#t2-short-seal)). So a node that lost its power within a write of work waits for a person. **Not seen:** a journal that is gone as a whole, with others left and no seal that names it.
+- **What is only not known** is no report but an error, and another try or a new start can end it: a read error, a journal that does not open, a checkpoint that cannot be used. A node that lives beside a cut journal of an earlier launch needs a new start first, which costs B its RAM. More [work than the limit](#what-a-report-takes) is an error too, and only a trim ends that, which no closed authority allows; reports do not count, so none keeps its own repeat away. So is a node without any journal of its own: an empty report would say that there was nothing.
+- **What a report takes** is in [the limits](#what-a-report-takes). The plan and `D1` count first, as far as they can.
+- **Forwarding** wants the node's own report first. A whole report of another node goes in as kind 17, frame by frame. What is there already is not written again. Another report of the same node for the attempt is refused (`ErrOtherReport`). The answer names the ends of the reporter's journals that no copy here has. A launch syncs what earlier ones left once, and forwards by the look of its own report: its journals take nothing but reports then.
+- **A lost A is not needed** for the reports of B and C. What A issued is then for `S4` to prove ([part 19](19-the-successor.md#without-the-disk-of-a)). For that the launch of B that the authority names says that its RAM is lost only if it accepted a write of A's own. It says that it kept it if it did not, also if it never had a right, and whatever starts B had before.
+
+**Open, before `T11`:** a report over a trimmed journal without frames, or over the checkpoint of a resync, is still an error (`S1` waits): the [view](19-the-successor.md#t7-the-view-of-a-successor) wants each journal from its first frame, so the report alone would gain nothing. The RAM of B's kept roles: only transactions have any, and no view takes those over; the report goes on to call it lost. **For T10:** each start in the control directory needs an exclusion in `S3`, also one from long ago. **On FreeBSD:** a power cut below the stream on ZFS.
+
+### What a report takes
+
+One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
+
+| Limit | Why | Ends as |
+| --- | --- | --- |
+| **2,945 starts** of a node, also those that failed: a report has a record for each | where the other node keeps them has to fit one answer | `REPORT_TOO_LARGE`, `report-too-large` |
+| **256 MiB of work** in the journals and copies of a node, **with what `S2` brings:** of each journal the longer copy of the two nodes. Each frame counts its bytes and 1 KiB | all of it is in memory at once | the same. The plan knows one node alone; `D1` adds up both |
+| **64 MiB** for one report as it travels, and for all reports and seals of one attempt that a node keeps in memory; so **21 MiB** for one report, as a node has three of them: its own in the journal and as the seal, and the other one. It grows with the starts that wrote times the journals: about 209 starts that wrote. Only the bytes of the reports themselves count, so two that each pass fit at `S2` | memory | the same. The plan counts 2 KiB for each start, and 512 bytes for each journal in each start that wrote |
+| 64 MiB for the names that earlier attempts left | memory. An attempt leaves about 4 MiB at the limit of starts and journals, else some KiB | `report-too-large` at `S1`. No plan counts it: that authority is closed already |
+| 4,096 own journals, 4,096 slots behind a checkpoint | the lists of the format | `REPORT_TOO_LARGE`, `TOO_MANY_SLOTS` |
+
+- **Margin:** the old authority serves up to `C1`. So a report reads 32 MiB more than the plan and `D1` let through, and they leave 512 of the slots. A node that answered a step is stopped for good, and nothing is written behind that: from then on it counts with the full limits, and so does the controller once both nodes answered for its attempt or for the one that it supersedes. So `D5`, and `D1` of the next attempt, take a volume that used the margin. Not if the attempt between them ended with only one node stopped: then more than 256 MiB for both is refused. **Of the starts 64 are left** in the same way (2,881 in the plan and `D1`); a node that starts more often than that behind `C1` can still come above the number, and then stays closed.
+- **It fits a node with 2 GiB.** Measured 2026-12-30 with a survey of both nodes at 288 MiB of work: a heap of 0.4 GiB with frames of 270 bytes, 0.9 GiB with real fragments of 3 KB. Without the 1 KiB for each frame the small ones came to 1.6 GiB. A report of 214 MiB, which was allowed before, took 1.5 GiB more. Not measured: a whole daemon at both limits, and FreeBSD.
+- **What that means for a large volume:** each write of the volume is on each node once, as its own or as a copy, and nothing is trimmed beside `all_origin_retirement`. So a volume that took more than about 256 MiB of writes under one authority **cannot be taken over**, with a checkpoint too. The plan says so, and nobody closes it. More needs a survey that does not have every frame in memory. **Open, before `T11` is offered for real volumes.**
+- All reports and seals above their limit are refused before they are written. Of an earlier attempt only the names of the frames are kept, and what they say. A frontier is the word for every frame of a journal up to its end, so `Retained` is empty: with the three frames of each write in it a launch could report no more than 1,365 writes.
+
+## The messages of S1 and S2
+
+Two control bodies on the takeover session, **built** 2026-12-30 (T8b: `record.ReportAsk` and `ReportPart`, `participant.Door.Report`, `normalnode/takeover_report_serve.go`). Only two kinds were free, so the ask says what it wants. No other session carries them.
+
+| Ask (kind 54) wants | The node | Answer (kind 55) |
+| --- | --- | --- |
+| 1 its report (`S1`) | seals, or reads what it sealed | the frames |
+| 2 keep this report (`S2`) | writes it into its own journal | where each frame is kept |
+| 3 what it has of others | reads its journals, copies and checkpoint | their last frames, how much there is of each journal, and how much it reads |
+| 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
+| 5 store these frames | puts them into its copy, up to the reserve of its disk | nothing |
+| 6 the survey of both nodes (`S5`) | keeps what the other one says beside its report and what `S4` proved, and makes the survey from its disk | [one digest](19-the-successor.md#one-digest-at-s5) |
+
+- **Who is heard:** the controller that etcd names for the reserved attempt, as with a step. The node looks for an emergency before the work and behind it. The ask names the launch, the authority, the closure and the SHA-256 of the promise. The node takes only the promise that it gave. Anybody else gets REFUSED and nothing more.
+- **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
+- **Parts:** 512 KiB in one message, 64 MiB in one whole. Each part names the whole by digest and length, and the receiver checks the digest before it uses a byte. A node holds one whole that comes and one that goes; another ask takes their place, and the controller begins again. An ask that comes twice does nothing twice.
+- **What a node shows of it:** a refused ask is in its log with its asker, as a refused step is, and a report that runs is among the attempts of the status.
+- **States:** told, more, BUSY (ask again), REFUSED, not said (with the reason), too large, a person. The work goes on if the session ends, up to the end of the daemon, which waits for it.
+- **What is brought is not trusted.** A report has to be one, whole and under this promise. A frame goes through the checks of catch-up: the journal has to be of this authority and of another node, the frames follow each other, and one that differs from what the copy has is a conflict that a person ends. **What no check shows:** a journal has no chain of digests, and a report names only the last frame. So the frames before it are the word of the admitted node that sent them, until `S5` holds the two disks against each other.
+- **Limits:** [above](#what-a-report-takes). A copy cannot begin in the middle: if a trim released the first frames at one node and the other has none, `S2` waits.
+
+## The key `all_origin_etcd_gate`
+
+`all_origin_etcd_gate` (bool, needs `all_origin_takeover` with both controller files; on every node or on none): the node stops serving at the first read of etcd that fails, and serves again once etcd confirms its authority and has its withdrawal ([P7](08-rc01-close-and-notes.md#t2-detection)). It serves nothing before `authority-register`. **Then etcd has to run for the volume to serve.** State: `replication-lag.etcd_gate`. Restored etcd: `etcd-accept`.
+
 ## Open
 
 - **The caller of the log (T9):** the log is there ([9a](18-building-the-controller.md#9a-the-log-of-the-asks)), the controller over it is [9b](18-building-the-controller.md#9b-the-controller-up-to-d5). It advances only on a checked and synced answer. After a checked reply the asker finishes the log write even if the caller leaves. After a failed append only `Reconcile` and a new asker go on.
@@ -88,8 +149,8 @@ Taking the key away opens no gate that an answer [stopped](12-participant-messag
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f-1;** 6f-2 for transactions, built.
 - **An answer that cannot be read holds every authority, a successor too.** That stays so (decided 2026-12-25), and only a person ends it: [what they may do](15-the-status-of-a-takeover.md#an-answer-that-cannot-be-read) (C34, written). The way over an exclusion is closed until one can be recorded and shown (T9, T12).
 - **A build before 6a does not know the rule** and would open the gates: [no older build](12-participant-messages.md#no-older-build), and the upgrade order (C33, written). No code cures it.
-- **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)); T8 is next to read them.
-- **The seal of a stopped A that lives (C61, due in T8, before anybody hands in evidence):** the code gives it, proved empty by the code and not by the caller's word; or the refusal of `Recover` says for such a node that it may be ended. Today the recovery waits for the old A (finding 59).
-- A `C2` without a last frame completes nothing ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)). Whether a report that is proved empty may stand for the frame is for T8 to say, with C61.
-- Reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 54 and 55 are free for them.
+- **Whoever uses the last frame or the *none* of a `C2`** takes neither for a frontier or for absence (C32). `C2` itself does not ([T19](18-building-the-controller.md#t19-the-close-c1-c2-and-c4)), and a report does not read them.
+- **A stopped A that lives (C61, done with T8):** `Recover` says that it may be ended once a takeover stopped it, by a new start of that node. There is no seal of it, as what it acted on is in its own journal.
+- **C5, decided with T8: no report stands for the last frame of a `C2`.** An empty one shows only that the disk has nothing, and a journal that is gone looks the same.
+- `I3` on such a session: bit 0 and other `features` values, decided with T12. No kind is free: 54 and 55 are [reports](#the-messages-of-s1-and-s2).
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](12-participant-messages.md#gates-that-stay-stopped).

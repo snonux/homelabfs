@@ -18,7 +18,7 @@ func (s RestartSessions) FormationLinks(m FormationManifest) (FormationLinks, bo
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var links FormationLinks
-	if !r.restartScopeLocked() || m.Authority != r.hash || m.Supersedes != nil ||
+	if r.formationScopeLocked() != nil || m.Authority != r.hash || m.Supersedes != nil ||
 		len(m.Members) != 3 || r.excluded.Load() != nil {
 		return links, false
 	}

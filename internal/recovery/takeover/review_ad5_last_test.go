@@ -6,6 +6,7 @@ package takeover
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 )
 
 // B may have stopped and C has, and a person moved away both logs of the one attempt that there was. The log of the volume still names
-// it, so the controller knows that it does not know. But without an attempt there is no stand, so nobody is told.
-func TestReviewLastShowsNoAttemptHidesTheStoppedNodes(t *testing.T) {
+// it, so the controller knows that it does not know. The stand has no attempt, and says that.
+func TestReviewLastNoAttemptDoesNotHideTheStoppedNodes(t *testing.T) {
 	w, x, a, dir, _ := damagedInAWait(t)
 	if len(x.At().Stand.Stopped) == 0 {
 		t.Fatal("nobody was asked")
@@ -31,8 +32,9 @@ func TestReviewLastShowsNoAttemptHidesTheStoppedNodes(t *testing.T) {
 	if !x.seat.unsure {
 		t.Fatal("the controller does not know that it does not know")
 	}
-	if at.Open != nil || at.Stand.Unsure || at.Stand.Over || at.Stand.Attempt.Valid() {
-		t.Fatalf("cured? %+v", at)
+	if s := at.Stand; at.Open != nil || !s.Unsure || !s.Over || !s.Person || s.Attempt.Valid() || s.Name() != "NEEDS_OPERATOR(attempt-unknown)" ||
+		!strings.Contains(s.Needs(), "the attempt that etcd has") || !strings.Contains(s.Needs(), NeedsUnsure) {
+		t.Fatalf("%+v: %s", at, s.Needs())
 	}
 }
 

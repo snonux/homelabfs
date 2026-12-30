@@ -40,6 +40,7 @@ type planLab struct {
 func newPlanLab(t *testing.T, set func(m int, c *Config)) *planLab {
 	t.Helper()
 	l := &planLab{e: startEtcdMembers(t, 1), catchUpCluster: newClientCluster(t)}
+	l.limit = livePatience
 	for m := range l.configs {
 		l.set(m, takeoverKeys(t, l.e.pki, l.e.endpoints...))
 		if set != nil {
@@ -184,7 +185,8 @@ func (l *planLab) becomes(what string, m int, want ...string) {
 	})
 }
 
-const nameless = normalnode.BlockNamelessEnd // of every node without a checkpoint of A, today
+// nameless is of every node without a checkpoint of A here: the authorities of these tests say nothing.
+const nameless = normalnode.BlockNamelessEnd
 
 func TestTakeoverPlanRefusals(t *testing.T) {
 	l := newPlanLab(t, nil)
@@ -199,6 +201,7 @@ func TestTakeoverPlanRefusals(t *testing.T) {
 	l.blocks("a policy only", 1, l.named(), nameless, normalnode.BlockNoGrant, normalnode.BlockNoActivation)
 	l.register(policy)
 	for _, m := range []int{1, 2} {
+		l.becomes("registered", m, nameless) // no write needs the session between B and C, nor a copy of B's stream at C
 		p := l.blocks("registered", m, l.named(), nameless)
 		if s := p.Found.Slots; s.AtLeast < 6 || s.Selected < 6 || !s.All || s.Checkpoint != 0 || s.After != s.AtLeast || p.Found.Etcd.NextEpoch != 2 || p.Found.Pair == nil || p.Found.Pair.A.Node != l.configs[1].NodeID {
 			t.Fatalf("daemon %d found %+v", m, p.Found)
@@ -374,6 +377,22 @@ func TestTakeoverPlanLaterAuthority(t *testing.T) {
 	l.blocks("registered", 1, l.named(), nameless)
 }
 
+// An authority that says the setting needs no checkpoint for it: B and C have a plan without a
+// block before A made its first one, and a node with the other key refuses.
+func TestTakeoverPlanWithTheSettingInTheAuthority(t *testing.T) {
+	l := newPlanLab(t, func(m int, c *Config) { c.AllOriginNamelessEnd = m == 2 })
+	l.settings = record.SettingsManifest(false)
+	policy := livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
+	l.up(planOptions())
+	l.writes(4)
+	l.register(policy)
+	l.becomes("the setting of A", 1)
+	l.becomes("another setting", 2, nameless)
+	if p := l.plan(2, l.named()...); p.Found.Slots.Checkpoint != 0 || !strings.Contains(p.Blocks[0].Reason, "ran with false, this node runs with true") {
+		t.Fatalf("%+v", p)
+	}
+}
+
 // With a checkpoint of A on its disk a node knows the setting of A and counts from there: then, and
 // only then, a plan has no block. A node with another setting refuses.
 func TestTakeoverPlanWithACheckpoint(t *testing.T) {
@@ -389,7 +408,7 @@ func planWithACheckpoint(t *testing.T, atC bool, want ...string) {
 	l.up(opts)
 	l.writesUntil(1, 0)
 	l.register(policy)
-	l.blocks("A's checkpoint is not here", 2, l.named(), nameless)
+	l.becomes("A's checkpoint is not here", 2, nameless)
 	l.copyCheckpoint(2)
 	// It can cover a last PROGRESS, which its origin owes nobody until the next write.
 	l.writes(2)
@@ -432,7 +451,7 @@ func TestTakeoverPlanFrames(t *testing.T) {
 	l.up(planOptions())
 	l.writes(2)
 	l.register(policy)
-	l.blocks("before", 2, l.named(), nameless)
+	l.becomes("before", 2, nameless) // as in TestTakeoverPlanRefusals, the session and the copy can be late
 	id := l.serves[2].node.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	slot := record.OrderedSlot{Authority: l.hash, Sequencer: l.auth.Sequencer, Serial: 4096}
@@ -442,12 +461,12 @@ func TestTakeoverPlanFrames(t *testing.T) {
 		grant := record.NormalRef{Stream: l.own(0), Sequence: 9, Creator: l.auth.Sequencer, Kind: record.NormalGrantKind, SHA256: record.Hash{1}}
 		return record.MemoryAcceptance{Grant: grant, Slot: s, Origin: l.own(1), Recipient: self, Phase: 1, Target: grant, Dependencies: []record.NormalRef{grant}}
 	}
-	l.frame(2, accept(4096))
-	if p := l.blocks("4096 slots", 2, l.named(), nameless); p.Found.Slots.AtLeast != 4096 {
+	l.frame(2, accept(3584)) // the plan leaves 512 for what is written up to C1
+	if p := l.blocks("3584 slots", 2, l.named(), nameless); p.Found.Slots.AtLeast != 3584 {
 		t.Fatalf("%+v", p.Found.Slots)
 	}
-	l.frame(2, accept(4097))
-	l.blocks("4097 slots", 2, l.named(), normalnode.BlockSlots, nameless)
+	l.frame(2, accept(3585))
+	l.blocks("3585 slots", 2, l.named(), normalnode.BlockSlots, nameless)
 	l.frame(0, planTransaction(l.auth, l.own(2), slot, self))
 	l.becomes("a transaction in the copy of A's stream", 2, normalnode.BlockTransaction, normalnode.BlockSlots, nameless)
 }

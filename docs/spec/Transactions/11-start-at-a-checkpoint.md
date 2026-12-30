@@ -58,8 +58,9 @@ Status: 2026-12-27, built, off by default, in Go only and with no caller. It car
    - making one with an open transaction. Its plan and its prepared redo are in no checkpoint;
      the next recovery aborts or finishes it, and the end after that one can be a start;
    - making one over an authority of which nobody had the ledger (`Recovered.Unledgered`);
-   - proving one inside an authority that went on (part 10, item 7, 5f): a start skips the whole
-     authority ([part 12](12-a-checkpoint-while-a-runs.md), item 6, 6b);
+   - proving one inside an authority that went on (part 10, item 7, 5f): a start of version 2 skips
+     the whole authority. A start inside one is version 3, [part 12](12-a-checkpoint-while-a-runs.md),
+     item 8;
    - making one that is too large for a frame, 8 MiB, or for the tables, 4096 entries;
    - starting at a checkpoint of version 1, with another digest, or at an authority that is not
      among the predecessors;

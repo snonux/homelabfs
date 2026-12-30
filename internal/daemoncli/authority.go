@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -37,8 +38,8 @@ const maxAuthorityInput = 1 << 20
 // name this volume; and only a first install is allowed
 // (normalnode.InstallAuthorityFile). With all_origin_client_io or
 // all_origin_snapshot_checkpoints it also refuses
-// an authority over earlier data of the volume. It runs offline: it never starts,
-// contacts or signals a daemon. A daemon reads the file at its next start,
+// an authority over earlier data of the volume. Beside an ordered launch it asks etcd
+// first (checkRegistered). It never starts, contacts or signals a daemon. A daemon reads the file at its next start,
 // and a running replication-serve without an installed authority at its next
 // dial tick (task 435).
 func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.Writer) error {
@@ -73,6 +74,9 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 	}
 	if err == nil && (c.AllOriginClientIO || c.AllOriginSnapshotCheckpoints) {
 		err = checkEarlierData(ctx, filepath.Join(c.ControlDir, "normal-journal"), a)
+	}
+	if err == nil {
+		err = checkRegistered(ctx, c, a)
 	}
 	if err == nil {
 		err = normalnode.InstallAuthorityFile(c.AllOriginAuthority, a)
@@ -137,7 +141,7 @@ func readAuthority(name string) (record.NormalAuthority, error) {
 }
 
 // checkAuthorityNode requires the authority to admit this node and to name
-// this node's volume.
+// this node's volume. If it says a setting of all_origin_nameless_end, that is the key's.
 func checkAuthorityNode(c Config, a record.NormalAuthority) error {
 	node, err := fsapi.ParseUUID(c.NodeID)
 	if err != nil {
@@ -153,5 +157,5 @@ func checkAuthorityNode(c Config, a record.NormalAuthority) error {
 	if !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Volume == volume }) {
 		return fmt.Errorf("authority does not name volume %s", c.VolumeID)
 	}
-	return nil
+	return nextview.CheckStated(a, c.AllOriginNamelessEnd)
 }

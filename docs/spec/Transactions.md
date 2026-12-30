@@ -57,7 +57,7 @@ column.
 | [9. The recovery over a write of A's own](Transactions/09-one-order-own-writes-recovery.md) | text only: how a successor decides an own slot of A, a seal as one cut of B (Q1), who keeps B's copy of a released slot (P3) |
 | [10. The recovery of a mixed chain](Transactions/10-one-order-mixed-chain.md) | text only: how a successor decides an ordinary slot of another origin, the successor's view and one baseline, what a checkpoint of a chain with phase slots carries, and the steps of slice 5 |
 | [11. A recovery that starts at a checkpoint](Transactions/11-start-at-a-checkpoint.md) | what such a checkpoint carries, who vouches for it, the images, what is refused and what is not built (r15 slice 5e) |
-| [12. A checkpoint while A runs](Transactions/12-a-checkpoint-while-a-runs.md) | the history up to a slot of a living authority, the digest as a chain, who proves, what the format cannot hold, and the steps to a trim (r15 slice 6) |
+| [12. A checkpoint while A runs](Transactions/12-a-checkpoint-while-a-runs.md) | the history up to a slot of a living authority, the digest as a chain, who proves, what the format cannot hold, the steps to a trim, and a start inside an authority (r15 slice 6) |
 
 ## Section map
 

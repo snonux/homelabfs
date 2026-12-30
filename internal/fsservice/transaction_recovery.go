@@ -20,8 +20,9 @@ import (
 // TransactionRecovery is what a successor starts from. Images are the
 // snapshots the first of Evidence.Predecessors was installed over; only their
 // positions are checked, so choosing the right ones is the caller's duty. With
-// Evidence.Start they are the images that were Offered when its checkpoint was proven,
-// and the checkpoint has their digests. Limits and MaxBytes are those of the view.
+// Evidence.Start they are the images that were Offered when its checkpoint was proven, or
+// those of TransactionPrefix.StartInside for a start inside an authority, and the checkpoint
+// has their digests. Limits and MaxBytes are those of the view.
 //
 // Retain makes the copies in Evidence.Equivalents durable, where a later
 // recovery finds them, each completed with what the origin's journal holds
@@ -96,18 +97,8 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if err != nil {
 		return nil, recoveryError(err)
 	}
-	h := &TransactionHistory{recovered: recovered, authorities: map[record.Hash]record.NormalAuthority{}}
-	for _, a := range append(slices.Clone(in.Evidence.Predecessors), in.Evidence.Successor) {
-		hash, err := record.NormalAuthorityHash(a)
-		if err != nil {
-			return nil, err
-		}
-		h.authorities[hash] = a
-	}
-	if err := startImages(in); err != nil {
-		return nil, err
-	}
-	if h.images, err = successorImages(ctx, in, recovered.Began()); err != nil {
+	h, err := historyBase(ctx, in, recovered)
+	if err != nil {
 		return nil, err
 	}
 	effects := recovered.Effects()
@@ -133,6 +124,26 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 		if err := in.Retain(ctx, kept); err != nil {
 			return nil, fmt.Errorf("keep recovery evidence: %w", err)
 		}
+	}
+	return h, nil
+}
+
+// historyBase is recovered with the images that its effects are replayed over.
+func historyBase(ctx context.Context, in TransactionRecovery, recovered *origintxn.Recovered) (*TransactionHistory, error) {
+	h := &TransactionHistory{recovered: recovered, authorities: map[record.Hash]record.NormalAuthority{}}
+	for _, a := range append(slices.Clone(in.Evidence.Predecessors), in.Evidence.Successor) {
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		h.authorities[hash] = a
+	}
+	if err := startImages(in); err != nil {
+		return nil, err
+	}
+	var err error
+	if h.images, err = successorImages(ctx, in, recovered.Began()); err != nil {
+		return nil, err
 	}
 	return h, nil
 }
@@ -176,9 +187,13 @@ func recoveryError(err error) error {
 
 // successorImages moves the first baseline to the successor's epochs. The slot
 // count stays: an image has one receipt for each of its slots. After a start, below which
-// began predecessors are, the base is that of the last of them.
+// began predecessors are, the base is that of the last of them. The prefix of a first authority
+// has no predecessor: its base is its own.
 func successorImages(ctx context.Context, in TransactionRecovery, began int) ([]storage.Snapshot, error) {
-	first, next := in.Evidence.Predecessors[max(began, 1)-1], in.Evidence.Successor
+	first, next := in.Evidence.Successor, in.Evidence.Successor
+	if len(in.Evidence.Predecessors) > 0 {
+		first = in.Evidence.Predecessors[max(began, 1)-1]
+	}
 	if len(in.Images) != len(first.Volumes) {
 		return nil, fmt.Errorf("%w: a recovery needs one image of every member", fsapi.Invalid)
 	}

@@ -28,17 +28,18 @@ import (
 // each with its own control directory and configuration, sharing one
 // static cluster file and one volume ID.
 type serveCluster struct {
-	t       *testing.T
-	configs [3]Config
-	serves  [3]*replicationServe
-	done    [3]chan error
-	cancels [3]func()
-	logs    [3]*syncBuffer
-	pairs   uint64 // earlier pairs: each new one takes a new epoch
+	settings record.Hash // what the authority says of its settings (record.SettingsManifest); zero: nothing
+	t        *testing.T
+	configs  [3]Config
+	serves   [3]*replicationServe
+	done     [3]chan error
+	cancels  [3]func()
+	logs     [3]*syncBuffer
+	pairs    uint64 // earlier pairs: each new one takes a new epoch
 	// published: an A that published closes with Busy, as its view still
 	// retains published claims (normalnode.Replication.Close).
 	published bool
-	limit     time.Duration // of await, 0: 30 s
+	limit     time.Duration // of await and call, 0: 30 s
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -176,7 +177,7 @@ func (s *serveCluster) install(a, b int) record.NormalAuthority {
 		id := s.serves[m].node.Identity()
 		return record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	}
-	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: ids,
+	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, ManifestSHA256: s.settings, Admitted: ids,
 		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1 + s.pairs, Replicas: ids}},
 		Sequencer: launch(a), OwnerPartner: launch(b), FenceLineage: []record.Hash{{1}}}
 	for _, c := range s.configs {

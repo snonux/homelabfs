@@ -72,7 +72,7 @@ const (
 	ClassFrame       uint8 = iota + 1 // normal frame ref
 	ClassAuthority                    // NormalAuthority object
 	ClassExclusion                    // HFSNEXA attestation
-	ClassFence                        // native-vm-stop-v1 attestation
+	ClassFence                        // native-vm-stop-v1 attestation, or a recorded stop
 	ClassEtcd                         // etcd value
 	ClassAcknowledge                  // participant acknowledgement
 	ClassBytes                        // the SHA-256 of bytes that were stored first
@@ -145,6 +145,9 @@ var partnerOnly = []Step{
 // codeI7 is the only per-participant step that may run without an instance
 // (RC02b: no unpublished W head slot at I6).
 const codeI7 uint16 = 103
+
+// codeC3 is the only step that may write a further INTENT (Takeover, part 8, "Bytes first").
+const codeC3 uint16 = 35
 
 // partnerSkipped is the rows a PARTNER attempt never runs: their work is
 // done by I6–I10 or not needed because A is continuous (RC02b).

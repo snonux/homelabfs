@@ -28,6 +28,20 @@ func (o *Origin) ForgetAnswered() {
 	}
 }
 
+// ForgetBarriers drops every barrier that A attested or refused, under the same word of its
+// caller, and returns how many are left. A answers a barrier once, and then takes nothing
+// more for it. One that is uncertain or blocked stays, since A may still hold its cut.
+func (o *Origin) ForgetBarriers() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for id, b := range o.barriers {
+		if b.state == BarrierDone || b.state == BarrierRefused {
+			delete(o.barriers, id)
+		}
+	}
+	return len(o.barriers)
+}
+
 // late reports whether slot can only be one that is over, so that a message about it which
 // matches no operation here has nothing left to say. A opens a slot only after the one before
 // has ended, and a slot with a grant to this origin ends only by this origin's own durable

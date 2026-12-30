@@ -232,8 +232,8 @@ func (c *controller) request(step uint16, to record.Launch) participant.Request 
 	if step == participant.StepPromise || step == participant.StepRights {
 		h, v := c.attempt.Reserved[0].History, c.auth.Volumes[0]
 		raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: c.attempt.Attempt, PredecessorAuthority: c.hash, RegistryRevision: c.auth.RegistryRevision, Epoch: h.Epoch, Term: h.CoordinatorTerm,
-			Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: c.auth.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: c.auth.Admitted[0], Journal: uuidN(6)},
-				Sequence: 1, Creator: record.Launch{Node: c.auth.Admitted[0], Incarnation: uuidN(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}})
+			Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: c.auth.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: c.auth.Sequencer.Node, Journal: uuidN(6)},
+				Sequence: 1, Creator: record.Launch{Node: c.auth.Sequencer.Node, Incarnation: uuidN(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}})
 		if err != nil {
 			c.t.Fatal(err)
 		}

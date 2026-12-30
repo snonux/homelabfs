@@ -1,6 +1,7 @@
 package takeover
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -16,7 +17,7 @@ import (
 
 const atC4 = "WAITING(survey-not-built)"
 
-func waitsFor(node byte) string { return "WAITING(close:" + id(node).String() + ")" }
+func waitsFor(node byte) string { return "WAITING(open-after-C3:" + id(node).String() + ")" }
 
 // broker stands for C3. It has the proofs that a test gives it, and says done for whatever it was asked: what it
 // did not prove is for C4 to find.
@@ -29,11 +30,12 @@ type broker struct {
 	refused map[record.Hash]bool // attestations that the verifier does not take
 	err     error                // of the domains
 	asked   int
+	class   uint8 // of its evidence, 0 for an acknowledgement
 	onAsk   func()
 }
 
-func (b *broker) Participants(context.Context, transition.Request) ([]record.UUID, error) {
-	return []record.UUID{id(nodeA)}, nil
+func (b *broker) StoredBytes(context.Context, record.UUID, record.UUID) ([]record.Hash, error) {
+	return nil, nil
 }
 
 func (b *broker) tells(context.Context, record.NormalAuthority) ([]fence.Domain, error) {
@@ -51,17 +53,17 @@ func (b *broker) tells(context.Context, record.NormalAuthority) ([]fence.Domain,
 }
 
 func (b *broker) evidence() []transition.Evidence {
-	return []transition.Evidence{{Class: transition.ClassAcknowledge, Digest: record.Hash{3}, Locator: make([]byte, 32)}}
+	return []transition.Evidence{{Class: cmp.Or(b.class, transition.ClassAcknowledge), Digest: record.Hash{3}, Locator: make([]byte, 32)}}
 }
 
-func (b *broker) Perform(context.Context, transition.Request) (transition.Outcome, error) {
+func (b *broker) Exclude(context.Context, Case, record.UUID) (transition.Outcome, error) {
 	if b.asked++; b.onAsk != nil {
 		b.onAsk()
 	}
 	return transition.Outcome{Evidence: b.evidence()}, nil
 }
 
-func (b *broker) Verify(context.Context, transition.Request, []transition.Evidence) (bool, error) {
+func (b *broker) Verify(context.Context, record.UUID, record.UUID, []transition.Evidence) (bool, error) {
 	return true, nil
 }
 
@@ -85,7 +87,7 @@ func fenced(t *testing.T) (*world, *broker) {
 	b := &broker{w: w, proofs: []fence.Attestation{proof(launch(nodeA, lifeA), 1)}, refused: map[record.Hash]bool{}}
 	w.close.Exclusion = &Exclusion{Step: b, Verifier: attests{b},
 		Domains: b.tells,
-		Proofs: func(context.Context, record.UUID) ([]fence.Reply, []fence.Attestation, error) {
+		Proofs: func(context.Context, Case) ([]fence.Reply, []fence.Attestation, error) {
 			return b.replies, b.proofs, nil
 		}}
 	return w, b

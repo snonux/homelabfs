@@ -30,16 +30,20 @@ func (c *Client) Observe(ctx context.Context, volume fsapi.UUID) (Observation, e
 	if err != nil {
 		return Observation{}, err
 	}
-	o := Observation{Store: values[0].cluster}
-	if v := values[0]; v.revision != 0 {
-		a, err := c.allocation(v, volume)
+	return c.observation(values[0], values[1], volume)
+}
+
+func (c *Client) observation(grant, activation value, volume fsapi.UUID) (Observation, error) {
+	o := Observation{Store: grant.cluster}
+	if grant.revision != 0 {
+		a, err := c.allocation(grant, volume)
 		if err != nil {
 			return Observation{}, err
 		}
 		o.Grant = &a
 	}
-	if v := values[1]; v.revision != 0 {
-		a, err := c.activation(v, volume)
+	if activation.revision != 0 {
+		a, err := c.activation(activation, volume)
 		if err != nil {
 			return Observation{}, err
 		}

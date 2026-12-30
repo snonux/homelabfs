@@ -18,7 +18,7 @@ func TestLaunchesOfTheAttempts(t *testing.T) {
 	begin := func(id record.UUID, by record.Launch, pred record.Hash, supersedes ...record.UUID) {
 		h := testHeader(TriggerSequencer)
 		h.Predecessors, h.Supersedes = []record.Hash{pred}, supersedes
-		if _, err := w.store.Create(ctx, id, by, h); err != nil {
+		if _, err := w.store.Create(ctx, id, by, h, by); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,8 +53,33 @@ func TestLaunchesOfTheAttempts(t *testing.T) {
 	is("its log is gone", old, launch1, launch2)
 }
 
-// The pair of an attempt stays in its first record, for whoever has lost the log of the asks. A log without one is as before,
-// and a launch that is none is refused before anything is written.
+// A log of a build that did not write the pair says so, unless the log of the asks has the attempt. Damage beside it comes first.
+func TestAnAttemptLogWithoutThePairSaysSo(t *testing.T) {
+	w := newWorld(t)
+	ctx, old, h := t.Context(), fill[record.Hash](0x61), testHeader(TriggerSequencer)
+	h.Predecessors = []record.Hash{old}
+	if _, err := w.store.Create(ctx, testAttempt, launch1, h); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.store.Launches(ctx, volA, old); !errors.Is(err, ErrNoPair) || got != nil {
+		t.Fatal(got, err)
+	}
+	if got, err := w.store.Launches(ctx, volA, old, testAttempt); err != nil || !slices.Equal(got, []record.Launch{launch1}) {
+		t.Fatal(got, err)
+	}
+	if got, err := w.store.Launches(ctx, volA, fill[record.Hash](0x62)); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	if err := w.disk.Mkdir(ctx, w.store.root()+"/attempts/strange", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.Launches(ctx, volA, old); !errors.As(err, new(*DamagedLog)) {
+		t.Fatal(err)
+	}
+}
+
+// The pair of an attempt stays in its first record, for whoever has lost the log of the asks. A launch that is none is
+// refused before anything is written.
 func TestLaunchesOfThePair(t *testing.T) {
 	w := newWorld(t)
 	ctx, old := t.Context(), fill[record.Hash](0x61)

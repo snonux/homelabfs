@@ -2,7 +2,7 @@
 // formats: the stop request (forms 1 and 2), the Ed25519-signed attestation,
 // the broker allowlist, a strict attestation Verifier for the
 // recovery/fence close machine, and the signed recorded stop with its check
-// (recorded.go; nothing outside the broker uses it yet).
+// (recorded.go).
 //
 // The byte layouts are normative in docs/spec/Takeover.md, section "Pinned
 // fence artefact formats (SN18)", and the form-2 binding in

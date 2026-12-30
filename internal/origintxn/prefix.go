@@ -27,8 +27,8 @@ type Prefix struct {
 // It asks for no seal, and that is safe because nothing can be missing: the slots up to the
 // place have no gap, and for each of them the choice and the result of its origin and A's
 // certificate are there. What nobody has seen can only be of a later slot, of which this history says nothing.
-// So it is no evidence for a takeover, and it starts no successor. It says nothing of the nodes
-// that only hold copies, so no start is made from it (StartFacts).
+// So it is no evidence for a takeover, and it starts no successor. A start made from it is one
+// inside the authority: what lies behind the place is still read, see StartFacts.
 //
 // A place with an open transaction is refused: A may be inside its run, and a checkpoint there
 // would have neither its plan nor its redo.
@@ -72,6 +72,7 @@ func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 		return nil, err
 	}
 	r.ownWrites(c)
+	r.place, r.inside = p, record.MixedInside{Baseline: r.baseline, Opened: c.opened}
 	r.pass(c)
 	for _, t := range r.transactions {
 		if t.Outcome == nil {

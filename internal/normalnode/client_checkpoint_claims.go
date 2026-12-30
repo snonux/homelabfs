@@ -213,6 +213,12 @@ func passBytes(l logicalview.Limits) uint64 {
 	return 4*uint64(l.MaxSnapshotBytes) + passLedgerBytes*uint64(l.Ledger) + (2*uint64(l.MaxClaimBytes)+leavingBytes)*uint64(l.Claims)
 }
 
+// RetirementRoom is what A reserves of the class Memory beside the view when it retires: the
+// answers table (reserveAnswers) and one pass (reservePass). Without it no pass starts.
+func RetirementRoom(l logicalview.Limits) uint64 {
+	return passBytes(l) + uint64(l.Ledger)*answerBytes
+}
+
 // leavingBytes is for one claim of a retirement (TestLeavingBytes).
 const leavingBytes = 8 << 10
 

@@ -23,6 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -37,6 +38,10 @@ import (
 // one says that an emergency may have come and gone since the start, which only a new start judges. Every other one is a
 // look that failed, for which a takeover waits; so is each one without the two. FrontEnd is as in
 // PlanOptions, for what this node says to a controller.
+//
+// Begun gives the launches that the logs of this node's controller know under an authority (takeover.Begun). It has to
+// read them through the stores that write them, or a log that grows meanwhile can look damaged. Nil is a node without a
+// controller: it reads them itself.
 type TakeoverOptions struct {
 	Pause       time.Duration
 	Attempts    participant.Attempts
@@ -45,6 +50,7 @@ type TakeoverOptions struct {
 	FrontEnd    bool
 
 	EmergencyChanged func(error) bool
+	Begun            func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error)
 }
 
 // noAttempts is a node without a client for etcd: nobody is the controller of anything.
@@ -92,7 +98,8 @@ const (
 	FloorWaiting      = "WAITING(coordination)"
 	FloorDenied       = "NEEDS_OPERATOR(coordination-denied)"
 	FloorUnreadable   = "NEEDS_OPERATOR(coordination-unreadable)"
-	FloorRefused      = "REFUSED" // by the store itself: Held.Reason has the name
+	FloorOwnJournal   = "NEEDS_OPERATOR(own-journal-unreadable)" // and an attempt can have had a promise that only it knows
+	FloorRefused      = "REFUSED"                                // by the store itself: Held.Reason has the name
 )
 
 // Held is why this node runs without an authority. Reason has been the same from Since on.
@@ -126,14 +133,17 @@ type takeoverStart struct {
 	mu    sync.Mutex // guards held and known; never held over a read
 	held  Held
 	known record.Hash
-	about record.NormalAuthority   // the last one that this node tried to install
-	at    string                   // what installOrHold does now, for the end of the daemon
-	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
+
+	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
+	unread  unreadStreams                              // the last look of it that could not read all
+	about   record.NormalAuthority                     // the last one that this node tried to install
+	at      string                                     // what installOrHold does now, for the end of the daemon
+	etcd    map[record.UUID]etcdSays                   // of the attempts that are shown (readAttempts)
 
 	started  time.Time
 	reader   *attemptWatch
-	attempts participant.Attempts // TakeoverOptions.Attempts, for a plan
-	begun    *transition.Store    // the attempts of the controllers of this node, only to read them for its facts
+	attempts participant.Attempts                                                                          // TakeoverOptions.Attempts, for a plan
+	begun    func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) // TakeoverOptions.Begun
 	looks    planLooks
 
 	isEmergency func(error) bool // TakeoverOptions, nil for none
@@ -146,6 +156,10 @@ type takeoverStart struct {
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
 	floor error     // what the last one left, nil if complete
+
+	root      sealRoot   // the control directory
+	reporting sync.Mutex // held by the one report that is being made (takeover_report.go)
+	reports   reportMemory
 }
 
 // startTakeover opens the answer store. One that cannot be read refuses the start, as the
@@ -162,14 +176,20 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	n.services = append(n.services, root)
-	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(),
+	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(), root: root,
 		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd}
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause
 	}
-	if t.begun, err = transition.NewStore(root, cluster); err != nil {
-		return err
+	if t.begun = o.Begun; t.begun == nil {
+		attempts, err := transition.NewStore(root, cluster)
+		if err != nil {
+			return err
+		}
+		t.begun = func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
+			return takeover.ReadBegun(ctx, root, attempts, cluster, volume, authority)
+		}
 	}
 	if t.answers, err = participant.OpenStore(ctx, root, cluster, n.lifetime.Identity().Node); err != nil {
 		return fmt.Errorf("answers of takeover steps: %w", err)
@@ -366,55 +386,19 @@ var errNoGrants = errors.New("this node has no client for etcd")
 // in this pass, which would wait as long for each volume.
 func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthority) error {
 	t := n.takeover
-	shut := n.promises.Shut(authority) != nil
-	raised, failed := map[fsapi.UUID]bool{}, map[fsapi.UUID]error{}
-	var sent time.Time // of the first read that failed
-	var last error
-	for _, v := range authority.Volumes {
-		l, state := n.floorOf(authority, v)
-		if state == FloorRefused || shut && state == FloorComplete {
-			continue
-		}
-		read, now := &lastRead{GrantReader: n.grants}, time.Now()
-		var grants promise.GrantReader = read
-		if n.grants == nil {
-			read.err, grants = errNoGrants, nil
-		}
-		st, err := n.promises.TryStartup(ctx, l, nil, grants) // its error is the read's, or stays in the store
-		if errors.Is(err, promise.ErrWriting) {               // a step keeps its promise: the try ends as at the door
-			t.next = time.Time{}
-			return fmt.Errorf("%w: %w", participant.ErrAsked, err)
-		}
-		raised[v.Volume] = st == promise.StartupRecoveryOnly
-		if read.err == nil {
-			continue
-		}
-		if failed[v.Volume], last = read.err, read.err; sent.IsZero() {
-			sent = now
-		}
-		if errors.Is(last, coord.ErrUnavailable) || errors.Is(last, errNoGrants) || ctx.Err() != nil {
-			break
-		}
+	own, err := n.readOwnStreams(ctx, authority)
+	if err != nil {
+		t.next = time.Now().Add(t.pause)
+		return fmt.Errorf("%w: %w", ErrPromiseStartup, err)
+	}
+	pass := floorPass{raised: map[fsapi.UUID]bool{}, failed: map[fsapi.UUID]error{}}
+	if err := n.readFloors(ctx, authority, own, &pass); err != nil {
+		t.next = time.Time{}
+		return err
 	}
 	t.next = time.Now().Add(t.pause) // from the end of the reads, which can take long
-	floor, volume, cause := FloorComplete, authority.Volumes[0].Volume, error(nil)
-	for _, v := range authority.Volumes {
-		l, state := n.floorOf(authority, v)
-		err := failed[v.Volume]
-		switch {
-		case state == FloorRefused:
-		case err != nil:
-			state = floorName(n.promises.Unread(l))
-		case state == FloorComplete && raised[v.Volume]:
-			state = FloorRecoveryOnly
-		case state != FloorComplete: // not asked in this pass
-			err = n.promises.Unread(l)
-		}
-		if floorRank[state] > floorRank[floor] {
-			floor, volume, cause = state, v.Volume, err
-		}
-	}
-	t.floorIs(floor, sent, last)
+	floor, volume, cause := n.worstFloor(authority, own, pass)
+	t.floorIs(floor, pass.sent, pass.last)
 	switch {
 	case floor == FloorComplete:
 		return nil
@@ -423,28 +407,107 @@ func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthori
 	case floor == FloorRecoveryOnly:
 		t.next = time.Time{} // the floor is written: the next look compares with it
 	}
-	err := fmt.Errorf("%w: volume %v: %s", ErrPromiseStartup, volume, floor)
+	err = fmt.Errorf("%w: volume %v: %s", ErrPromiseStartup, volume, floor)
 	if cause != nil {
 		err = fmt.Errorf("%w: %w", err, cause)
 	}
-	if last != nil && !errors.Is(cause, last) {
+	if last := pass.last; last != nil && !errors.Is(cause, last) {
 		err = fmt.Errorf("%w. The last read: %w", err, last)
 	}
 	return err
 }
 
+// floorPass is what one pass of completeFloor read of etcd.
+type floorPass struct {
+	raised map[fsapi.UUID]bool
+	failed map[fsapi.UUID]error
+	sent   time.Time // of the first read that failed
+	last   error
+}
+
+// readFloors asks for the grant of each volume. Its error is a step that keeps its promise at this moment.
+func (n *Node) readFloors(ctx context.Context, authority record.NormalAuthority, own ownStreams, pass *floorPass) error {
+	shut := n.promises.Shut(authority) != nil
+	for _, v := range authority.Volumes {
+		l, state := n.floorOf(authority, v)
+		if state == FloorRefused || shut && state == FloorComplete {
+			continue
+		}
+		read, now := &lastRead{GrantReader: n.grants}, time.Now()
+		st, err := n.promises.TryStartup(ctx, l, own.promises, n.grantsBeside(own, read)) // its error is the read's, or stays in the store
+		if errors.Is(err, promise.ErrWriting) {                                           // the try ends as at the door
+			return fmt.Errorf("%w: %w", participant.ErrAsked, err)
+		}
+		pass.raised[v.Volume] = st == promise.StartupRecoveryOnly
+		if read.err == nil {
+			continue
+		}
+		if pass.failed[v.Volume], pass.last = read.err, read.err; pass.sent.IsZero() {
+			if pass.sent = now; own.asked != nil {
+				pass.sent = own.sent
+			}
+		}
+		if errors.Is(read.err, coord.ErrUnavailable) || errors.Is(read.err, errNoGrants) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil
+}
+
+// grantsBeside are the grants for the floor, or nil if none may complete it now: this node has no client, or an own
+// journal may name a promise that nobody knows. The promises that are known count in any case.
+func (n *Node) grantsBeside(own ownStreams, read *lastRead) promise.GrantReader {
+	switch {
+	case own.unread != nil:
+		return nil
+	case n.grants == nil || errors.Is(own.asked, errNoGrants):
+		read.err = errNoGrants
+		return nil
+	case own.asked != nil:
+		read.GrantReader = failedGrants{own.asked}
+	}
+	return read
+}
+
+// worstFloor is the state of the worst volume after a pass, and why.
+func (n *Node) worstFloor(authority record.NormalAuthority, own ownStreams, pass floorPass) (floor string, volume record.UUID, cause error) {
+	floor, volume = FloorComplete, authority.Volumes[0].Volume
+	for _, v := range authority.Volumes {
+		l, state := n.floorOf(authority, v)
+		err := pass.failed[v.Volume]
+		switch {
+		case state == FloorRefused:
+		case own.unread != nil: // also over a floor that another authority completed
+			state, err = FloorOwnJournal, own.unread
+		case err != nil:
+			state = floorName(n.promises.Unread(l))
+		case state == FloorComplete && pass.raised[v.Volume]:
+			state = FloorRecoveryOnly
+		case state != FloorComplete: // not asked in this pass
+			err = n.promises.Unread(l)
+		}
+		if floorRank[state] > floorRank[floor] {
+			floor, volume, cause = state, v.Volume, err
+		}
+	}
+	return floor, volume, cause
+}
+
 // floorRank orders the states of volumes: the node's floor is that of its worst one.
-var floorRank = map[string]int{FloorComplete: 0, FloorRecoveryOnly: 1, FloorWaiting: 2, FloorUnreadable: 3, FloorDenied: 4, FloorRefused: 5}
+var floorRank = map[string]int{FloorComplete: 0, FloorRecoveryOnly: 1, FloorWaiting: 2, FloorUnreadable: 3, FloorDenied: 4, FloorOwnJournal: 5, FloorRefused: 6}
 
 // floorOf is the state of one volume's floor in the store. It is not complete while a read
 // that needs a person was not answered since.
 func (n *Node) floorOf(authority record.NormalAuthority, v record.NormalVolume) (promise.Lineage, string) {
 	l := promise.Lineage{Cluster: authority.Cluster, Generation: authority.RecoveryGeneration, Volume: v.Volume}
+	whole := authority
 	authority.Volumes = []record.NormalVolume{v}
 	err, unread := n.promises.Closed(authority), n.promises.Unread(l)
 	switch {
 	case err != nil && !errors.Is(err, promise.ErrClosed) && !errors.Is(err, promise.ErrIncomplete):
 		return l, FloorRefused
+	case errors.Is(err, promise.ErrIncomplete) && n.takeover.ownJournalHolds(whole):
+		return l, FloorOwnJournal
 	case unread != nil || errors.Is(err, promise.ErrIncomplete):
 		return l, floorName(unread)
 	}

@@ -136,7 +136,7 @@ func (e *Endpoint) installTakeoverLocked(c *Conn) {
 
 // checkStep holds the two rules of the session beside its codec, which lets nothing but the
 // step kinds pass: who dialled asks and the other side replies, and no ask goes onto an old
-// session. A question for the facts of a node is an ask here.
+// session. A question for the facts of a node is an ask here, and so is one about a report.
 func (c *Conn) checkStep(f Frame, d Direction) error {
 	control, err := record.DecodeControl(f.Body)
 	if err != nil || f.Kind != NormalControl {
@@ -144,7 +144,7 @@ func (c *Conn) checkStep(f Frame, d Direction) error {
 	}
 	ask := false
 	switch control.Payload.(type) {
-	case record.StepAsk, record.TakeoverQuestion:
+	case record.StepAsk, record.TakeoverQuestion, record.ReportAsk:
 		ask = true
 	}
 	if outgoing := d == Outgoing; ask != (c.dialled == outgoing) {

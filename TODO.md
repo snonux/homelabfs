@@ -13,7 +13,8 @@
 - Each task has its whole history in `docs/todo-notes/ID.md`. Read the newest
   notes there before you start it; `docs/todo-notes/9d5.md` is long, begin at its end.
 - **lab** marks tasks whose last step only Paul's hosts can do. Everything before it
-  is done in VMs ([Start here](docs/Cloud-handoff.md)).
+  is done in VMs ([Start here](docs/Cloud-handoff.md)). What he has to do before real use is
+  collected in [Deployment readiness](docs/Deployment-readiness.md#before-use-on-the-real-machines).
 - Change a task's state and next step here, in the commit that changes them. Add
   longer notes at the end of its notes file. A finished task moves to Done.
 - A new finding gets a line on the task of its area. It becomes a task of its own
@@ -58,8 +59,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/9d5.md)
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
-  A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)).
-- Next: The command of `ad5` that builds the first authority for an ordered formation, used in the VM test of the restart; a volume without an end (retirement beside the mount); and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a-real-run-needs)).
+  A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)). With retirement beside the mount the volume goes on after 63 or 255 changes, [for some thousands](docs/design/Lab-mount.md#a-volume-that-goes-on), but not yet together with that return.
+- Next: `authority-first --ordered` used in the VM test of the restart; the return of C on a volume that goes on ([what it needs](docs/design/Lab-mount.md#why-not-with-a-volume-that-goes-on)); and an attribute cache for two clients ([list](docs/Live-smoke-tests.md#what-a-real-run-needs)).
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -72,16 +73,16 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
 
-- State: Built and reviewed: T6, T3 (`takeover-plan`), T17 (`authority-register`), T18, T9 (the controller up to `D5`, with `takeover-start`, `takeover-end` and the proof with three daemons, a real etcd and a kill at each point) and T19 (`C1`, `C2`, `C4`, a library; no daemon goes past `D5`). A released daemon refuses `takeover-start` (`TAKEOVER_NOT_BUILT`). No daemon selects a successor or asks for a fence.
-- Next: T7, T8 and T13, and a builder of a first authority for an ordered formation. Then T10 with [what T19 leaves to it](docs/spec/Takeover/18-building-the-controller.md#t19-the-close-c1-c2-and-c4), T11, T12 with [the conditions of T18](docs/design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18), T14 and T15. C89 and C90 before the key, C91 in T12. Fail closed without proof of a fence.
+- State: Built and reviewed, off by default: everything up to `S5`. `takeover-plan`, `takeover-start` and `takeover-end` with the proof over three daemons (a released daemon refuses `takeover-start`: `TAKEOVER_NOT_BUILT`); the close of the old authority (T19), the stop of the old owner by a broker's proof (T10), the reports of the two nodes and one survey that both agree on (T8), the view of a successor (T7), all libraries that no daemon calls. `all_origin_etcd_gate`: the volume serves only while etcd runs (T13). `authority-first --ordered` builds the first authority of an ordered formation, also with `all_origin_takeover`. No daemon selects a successor or asks for a fence.
+- Next: T11 and T12, [what they need first](docs/todo-notes/ad5.md#open-on-2026-12-30); then T14 and T15. The rest of T10 before a real use ([list](docs/spec/Takeover/11-broker-process.md#c3-at-the-node)). C89 and C90 before the key, C91 in T12. Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 
 [notes](docs/todo-notes/r15.md)
 
 - State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), the proof with the captured view of any authority, a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1, R1 to R3 and W1 of the key (part 6, item 8) are met. No daemon sets `runs`.
-  A recovery proves a 3.5 checkpoint that A made while it went on, also with A's own view (5f, `CheckpointInside`, off, no caller). The history up to a slot of an A that still runs is read without a seal (6a, `RecoverPrefix`, off, no caller).
-- Next: The steps of [part 12](docs/spec/Transactions/12-a-checkpoint-while-a-runs.md), item 6: a start inside an authority; the table of identities outside the 3.5 frame, which holds 4096 operations over the whole history today; then the producer, where each node proves the checkpoint from its own disk; and only then a trim below it. Who runs a recovery in a daemon still needs `9d5` and `ad5`. The key also waits for the staging budgets of both peers and for something that an older build refuses (D1). The race runs of the last merges are part of the next full suite.
+  A recovery proves a 3.5 checkpoint that A made while it went on, also with A's own view (5f, `CheckpointInside`, off, no caller). The history up to a slot of an A that still runs is read without a seal (6a, `RecoverPrefix`, off, no caller), and a recovery can begin there and read only what lies behind it (6b, version 3 of the start with its images, off, no caller).
+- Next: The steps of [part 12](docs/spec/Transactions/12-a-checkpoint-while-a-runs.md), item 6: the next checkpoint in an authority behind a start inside it; the evidence of each takeover at every node that proves; the table of identities outside the 3.5 frame, which holds 4096 operations over the whole history today; then the producer, where each node proves the checkpoint from its own disk; and only then a trim below it. Who runs a recovery in a daemon still needs `9d5` and `ad5`. The key also waits for the staging budgets of both peers and for something that an older build refuses (D1). The race runs of the last merges are part of the next full suite.
 
 ### 9b5: Snapshot barrier in the daemon
 
