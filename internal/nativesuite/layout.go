@@ -59,6 +59,8 @@ type Guest struct {
 	Topology
 	Self int
 	Root string
+	// Interface, if set, is what the daemons that Prepare configures keep their replication to.
+	Interface string
 }
 
 // OpenGuest reads ROOT/conf/topology.json and ROOT/conf/self.
