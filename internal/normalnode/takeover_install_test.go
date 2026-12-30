@@ -69,7 +69,8 @@ func (y *installing) manifests() {
 		y.t.Fatal(err)
 	}
 	next := y.choosing.q.Successor
-	m := record.TransitionManifest{Transition: y.promise.Transition, Trigger: record.ManifestSequencer, Promise: y.promise, Successor: ptHash(y.t, next), Sequencer: next.Sequencer, Partner: next.OwnerPartner,
+	// Both nodes of this world were started again, so it is a cold start.
+	m := record.TransitionManifest{Transition: y.promise.Transition, Trigger: record.ManifestCold, Promise: y.promise, Successor: ptHash(y.t, next), Sequencer: next.Sequencer, Partner: next.OwnerPartner,
 		Predecessors: []record.Hash{y.promise.PredecessorAuthority}, Fences: []record.Hash{{7}}, Reservation: record.Hash{9}, ReservationRevision: 5, Frontend: transition.FrontendFor(y.promise.Transition)}
 	for i, s := range b.sets {
 		says, err := y.says(record.ReportView, i)
@@ -295,6 +296,7 @@ func TestTheInstallEnds(t *testing.T) {
 		"another report":                {0, m(func(m *record.TransitionManifest) { m.Reports[0].Sequence++ }), "NEEDS_OPERATOR(manifest-invalid:0)"},
 		"another recovery":              {0, m(func(m *record.TransitionManifest) { m.Recoveries[0].Sequence++; m.Recoveries[1].Sequence++ }), "NEEDS_OPERATOR(manifest-invalid:0)"},
 		"another front-end":             {0, m(func(m *record.TransitionManifest) { m.Frontend = id(99) }), "NEEDS_OPERATOR(manifest-invalid:0)"},
+		"another trigger":               {0, m(func(m *record.TransitionManifest) { m.Trigger = record.ManifestSequencer }), "NEEDS_OPERATOR(manifest-invalid:0)"},
 		"another term":                  {0, m(func(m *record.TransitionManifest) { m.Promise.Term++ }), "NEEDS_OPERATOR(manifest-invalid:0)"},
 		"the hash of another recovery":  {0, func(y *installing) { y.q.Recovery[0]++ }, "NEEDS_OPERATOR(recovery-differs:0)"},
 		"another survey":                {0, func(y *installing) { y.q.Survey[0]++ }, "NEEDS_OPERATOR(survey-changed:0)"},
