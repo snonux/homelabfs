@@ -17,7 +17,7 @@ whose client writes. **S** is the set of admitted nodes, all three. A' and B' ar
 An operator gives a command on B or C. That daemon reserves the volume in etcd, B and C stop taking anything
 under the old authority, and the fence broker on f3 stops A's guest and signs that it did. A's guest then boots once more, only to
 read its disk and report. From all three reports the next history follows; B and C both write it to disk, etcd names
-the new authority, and B serves. **Without the signed proof, without A's report, or without etcd it waits, with no time limit.**
+the new authority, and B serves. **Without the signed proof, without A's report or its proof, or without etcd it waits, with no time limit.**
 So the first version survives a crash of A's daemon, and a crash of A's guest only if the guard or the broker recorded that the guest
 ended. Otherwise it waits, as it does when A's disk is lost.
 

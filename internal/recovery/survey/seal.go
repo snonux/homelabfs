@@ -35,7 +35,7 @@ type Disk struct {
 	// may have acted under the authority: itself, if it lives on, and all before it.
 	Reporter  record.Launch
 	Lifetimes []record.Launch
-	LostRAM   bool
+	LostRAM   bool // of the Reporter; each launch before it lost its own
 	Journals  []Journal
 	// Statements and Selected are what the disk says outside of its journals.
 	Statements []selection.Statement
@@ -303,8 +303,8 @@ func (s *sealer) records(p record.TransitionPromise) error {
 		frontiers = append(frontiers, f)
 	}
 	for _, l := range s.disk.Lifetimes {
-		t := s.lifetimes[l]
-		r := record.OriginCloseReport{Origin: l, Reporter: s.disk.Reporter, Promise: p, State: 3, IssuedThrough: t.issued, LostRAM: s.disk.LostRAM, Continuity: !s.disk.LostRAM}
+		t, lost := s.lifetimes[l], s.disk.LostRAM || l != s.disk.Reporter
+		r := record.OriginCloseReport{Origin: l, Reporter: s.disk.Reporter, Promise: p, State: 3, IssuedThrough: t.issued, LostRAM: lost, Continuity: !lost}
 		switch {
 		case s.out.Disk.Mark != "" || s.out.Disk.Unread != "":
 			r.State, r.Continuity = 1, false

@@ -167,13 +167,12 @@ func refsOf(t *testing.T, disks []survey.Disk) (out [][]record.NormalRef) {
 	return out
 }
 
-// cut wants each write that a client was told of in the cut that these two disks give. What A issued last is taken from
-// them too, which only a test may do (internal/normalnode, lostA). A grant without a choice blocks every cut as long as
-// A's disk is missing. Then the writes have to be on the disks, granted and committed.
+// cut wants each write that a client was told of in the cut that these two disks give, without A's (survey.LostSequencer). No
+// client was at A. There is always a cut: a grant that A's death left open has no effect.
 func (x *surveying) cut(disks []survey.Disk, reports []survey.Report) {
 	x.t.Helper()
 	gone := x.auth.Sequencer
-	a := survey.Attempt{Authority: x.auth, Promise: x.promise, Excluded: []record.Launch{gone}, Equivalents: []selection.Equivalent{{Missing: gone, Proof: selection.FrontierSurvey}}}
+	a := survey.Attempt{Authority: x.auth, Promise: x.promise, Excluded: []record.Launch{gone}, NoOwnWrites: true}
 	for _, d := range disks {
 		for _, l := range d.Lifetimes {
 			if l != d.Reporter {
@@ -181,28 +180,22 @@ func (x *surveying) cut(disks []survey.Disk, reports []survey.Report) {
 			}
 		}
 	}
-	in, err := survey.InputOf(a, reports)
-	if err != nil {
+	var said []record.OriginCloseReport
+	for _, r := range reports {
+		said = append(said, r.Records...)
+	}
+	var err error
+	if a.Equivalents, err = survey.LostSequencer(a, []record.Launch{gone}, said); err != nil {
 		x.t.Fatal(err)
 	}
-	in.Frontier.Basis = selection.FrontierSurvey
-	d := selection.Select(in)
+	d, err := survey.Decide(a, reports)
+	if err != nil || !d.Ready() {
+		x.t.Fatalf("no cut: %v, %+v", err, d.Blocks)
+	}
 	var commits []record.NormalRef
 	for _, s := range d.Cut {
 		if s.Outcome == selection.OutcomeCommit {
 			commits = append(commits, s.Grant)
-		}
-	}
-	for _, b := range d.Blocks {
-		if b.Reason != selection.ReasonUnknownChoice {
-			x.t.Errorf("blocked by %+v", b)
-		}
-	}
-	if !d.Ready() {
-		for _, c := range in.Choices {
-			if c.Commit {
-				commits = append(commits, c.Grant)
-			}
 		}
 	}
 	written := x.written(disks, commits)
@@ -211,7 +204,7 @@ func (x *surveying) cut(disks []survey.Disk, reports []survey.Report) {
 			x.t.Errorf("%q is acknowledged, and it is no commit", data)
 		}
 	}
-	x.t.Logf("%d slots, blocks %v, %d writes acknowledged of %d", len(d.Cut), d.Blocks, len(x.p.done()), len(written))
+	x.t.Logf("%d slots, %d writes acknowledged of %d", len(d.Cut), len(x.p.done()), len(written))
 }
 
 // written are the bytes of the writes that these grants gave.
@@ -332,6 +325,9 @@ func TestProofSurveyWithAKill(t *testing.T) {
 			_, err := x.exchange()
 			for tries := 0; err != nil && takeover.WaitReason(err) != "" && tries < 200; tries++ {
 				time.Sleep(20 * time.Millisecond)
+				_, err = x.exchange()
+			}
+			if err == nil { // the kill came behind the last ask to that node: S5 asks each once more
 				_, err = x.exchange()
 			}
 			if len(p.lives[victim]) != 2 {

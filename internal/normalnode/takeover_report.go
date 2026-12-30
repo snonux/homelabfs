@@ -121,7 +121,9 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
 	}
 	// An earlier launch took its RAM with it. Of this one the ledger knows, if it ever had a right.
-	r.lostRAM = len(r.lifetimes) > 1 || !served
+	// The partner is one exact launch: what counts of its RAM is what it accepted of A's own writes, which no launch before
+	// it could do (survey.LostSequencer).
+	r.lostRAM = !served || len(r.lifetimes) > 1 && self != a.OwnerPartner
 	r.copies = r.openCopies
 	if served { // its catch-up has the copies open, or will have
 		r.copies = func(context.Context) (ingester, error) { return c.ingest, nil }

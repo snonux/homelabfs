@@ -365,6 +365,42 @@ func TestAStoppedNodeThatLivesReports(t *testing.T) {
 	}
 }
 
+// B is started many times before an authority names one of its launches. As long as that launch lives it can say that it
+// accepted nothing of A's own clients, which is what stands for a lost A. Of another node nobody asks that.
+func TestThePartnerThatLivesKeptItsRAM(t *testing.T) {
+	for _, role := range []int{roleB, roleC} {
+		h, n, _ := servesOn(t, role)
+		js := n.repl.roles.cfg.Journals.(*SharedJournals)
+		n.journal = js.backend
+		n.catchUp.Store(&CatchUp{self: n.repl.local, repl: n.repl, roles: n.repl.roles.cfg, journals: js})
+		own := originStream(h.auth, id(2), n.repl.roles.cfg.Journal)
+		j, err := js.Journal(t.Context(), own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := j.Append(t.Context(), ownFrameOf(t, own, j.Next(), n.repl.local)); err != nil {
+			t.Fatal(err)
+		}
+		starts := filepath.Join(h.cfg.ControlDir, "incarnations")
+		raw, err := os.ReadFile(filepath.Join(starts, n.repl.local.Incarnation.String()+".json"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(starts, id(64).String()+".json"), raw, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := h.promiseBody(h.promise(5))
+		h.closes(n, 0)
+		out, err := n.SealReport(t.Context(), p)
+		if err != nil || len(out.Set.Records) != 2 {
+			t.Fatalf("role %d: %v, %d records", role, err, len(out.Set.Records))
+		}
+		if before, now := out.Set.Records[0], out.Set.Records[1]; !before.LostRAM || now.LostRAM != (role != roleB) || now.Origin != n.repl.local {
+			t.Fatalf("role %d: before %+v, now %+v", role, before, now)
+		}
+	}
+}
+
 // The promise alone stops nothing that began before: a right that no step stopped holds the report back, and then the
 // work that still runs under it.
 func TestAReportWaitsForWhatRuns(t *testing.T) {

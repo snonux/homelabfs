@@ -1,8 +1,8 @@
 # Ownership, fencing and takeover, part 19: what a successor begins with
 
-> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: T7, the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it. A library; no daemon calls it.
+> **What:** what the authority after a takeover begins with (task `ad5`), split from [part 18](18-building-the-controller.md) on 2026-12-30: the survey, the rule for a sequencer whose disk is lost, T7, which is the view that is built from the survey, and the setting that an authority carries. The steps `S1` to `S5` that find it. A library; no daemon calls it.
 > **When:** before building or reviewing T7, T8b, T11 or T12.
-> **Sections:** The survey; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
+> **Sections:** The survey; Without the disk of A; T7, the view of a successor; The setting in the authority. This summary is not normative; the text below decides.
 
 ## The survey
 
@@ -10,7 +10,7 @@
 
 - **`S1`, each node of the pair:** its report, over the [messages](13-building-the-messages.md#the-messages-of-s1-and-s2). **`S2`, each:** it keeps the report of the other one, and has every frame that the other has: the journals of that node up to its report, and each copy of anybody else's. So both have the longest copy of A's journal. The evidence is the frames themselves.
 - **`S3`:** every launch that a report tells of is closed by `C4`. A fence stands for no report.
-- **`S4`:** each old launch without a report needs an equivalent, which an interface proves. **Nothing proves one today,** so without A's report the attempt waits.
+- **`S4`:** each old launch without a report needs an equivalent, which an interface proves. For a lost A the rule is [below](#without-the-disk-of-a) (`takeover.WithoutSequencer`). It has to be handed in; without it the attempt waits.
 - **`S5`:** `S4` once more, and both reports are where `S2` put them. Behind it the attempt ends: `WAITING(selection-not-built)`.
 - **Repeat and crash:** every step can be done again and writes nothing twice. A failed write of the controller goes on with the same attempt. A controller or a node that is started again ends it, and the next attempt seals both disks anew.
 
@@ -21,15 +21,54 @@
 | `NEEDS_OPERATOR(report-too-large:<launch>)`, `(report-invalid:<node>)`, `(refused-by:<node>)` | what the node said |
 | `QUARANTINED(conflict:<journal>)` | the two nodes have different last frames of one journal; a difference found while frames move is `refused-by` |
 | `WAITING(report:<launch>)` | no report and no equivalent, or the node cannot say it now |
+| `WAITING(own-writes:<launch>)` | A is lost, and its own clients can have been told of a write that only its disk has |
 | `WAITING(frames:<node>)`, `(exclusion:<launch>)`, `(discovery)`, no answer | goes on by itself once that is there |
 
 **What each node has then:** `survey.Pair` makes the disks of both nodes out of the disk of either. It seals both reports again, so a copy that is not what the other node reported is an error and never a shorter history. T7 begins with it.
 
-**Open, before `T11`, and for the owner and a model (T3 or T9 style):**
+**Open, before `T11`:** what a checkpoint says at the other node reaches the controller (ask 3) but is not kept at this one. `survey.Pair` wants it handed in. It can only show that a disk was set back.
 
-- **What stands for the report of a lost A.** The candidate, in tests only (`lostA`): A is excluded, B is the partner launch of the authority and kept its RAM, both reports are whole and without a mark, and the highest grant on the two disks is the last one. This contradicts "without A's disk there is never a view" below. For it: A takes no calls of its own clients yet, and each grant that a client was told of is in the fragment of B or C. Once A takes calls (O = A) that is no longer so.
-- **A grant without a choice.** The selection takes a choice for absent only beside the disks of all three nodes. Without A's disk one call that was open at `C2` therefore blocks the cut for good (`unknown-choice`), which happened in about one of six runs over real daemons. The whole report of its origin could prove the absence; that rule is not made.
-- **What a checkpoint says** at the other node reaches the controller (ask 3) but is not kept at this one. `survey.Pair` wants it handed in.
+## Without the disk of A
+
+To lose A for good is the main case of a takeover. **Built** 2026-12-30 as a library (`survey.LostSequencer`, `selection.FrontierLostSequencer`); no daemon calls it. *Decided under the owner's delegation; the owner may override.*
+
+**The rule.** A's disk is not needed if all of this holds. The survey is then selected as always, and the highest grant on the disks that are there is the last one.
+
+1. Every launch of A's node that has no report is excluded for good (`C3`, `S3`), and no disk of that node is in the survey.
+2. Every other admitted node has a whole report without a mark, under this promise.
+3. For A's own clients one of these: **B's launch in the authority still lives and says that it never accepted a step of a write of A's own**, or **it is proven that A never had clients of its own** under this authority (`Attempt.NoOwnWrites`, off by default).
+
+**Why no acknowledged write is lost, for the clients of B and C.** Take a grant to origin O, which is not A.
+
+- O tells its client only after its fragment, its `COMMIT` and its result are synced in O's own journal. The fragment has the exact grant in it. O's disk is in the survey, so the grant and the `COMMIT` are both there, and the write is adopted.
+- A selects and publishes a slot only from O's durable choice. So whatever anybody read was on O's disk too.
+- A grant that no disk has was therefore never staged by its origin, so never chosen, answered or read. Behind the promises it never will be. There is at most one, the last: each grant names the certificate of the slot before it. To leave it out is the same as `NO_EFFECT`, and a client that repeats its call gets it done once.
+- **A grant that is there and has no choice** has no effect, by the whole report of its origin. A's disk could only have said that O once had a choice which O's disk lost. For that two things have to go wrong: A is lost, and O was set back with no trace on O, B or C. The same loss one frame earlier would hide the grant itself, and nobody can notice that either. *Before:* such a grant blocked the cut for good, in 5 of 28 real runs. For an equivalent of any other kind it still does.
+- A gap below the last grant is `unknown-frontier`, and a slot that a disk names as selected without a choice is a contradiction, as before.
+
+**The clients of A itself: not provable from the disks of B and C.** A answers one behind its own sync and B's two acceptances (`COMMIT_ACCEPT`, `RESULT_ACCEPT`), and those are in B's RAM only. C has nothing, and the copies of A's journal come later. So after a restart of B the disks look the same with and without an acknowledged write of A's own. While B lives, it knows whether it ever accepted one. If it did not, none was selected and none answered; an own grant of A that a disk has can only be the last slot, and has no effect. If it did, the attempt waits: what B keeps is not in its report.
+
+| Case | End |
+| --- | --- |
+| A never had clients (today: its client path refuses every call) | a cut, also if B was started again |
+| B lives and accepted no own write of A | a cut |
+| B was started again, or accepted one, and nothing proves that A had no clients | `own-writes-unknown`: `WAITING(own-writes:<launch>)`. A's disk ends it, or a person by [accept-loss](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
+| an own write of A against B's word or that proof | `QUARANTINED`: the word is wrong, so another one can be missing |
+| B or C has no whole report | as before: the attempt waits for it |
+| A's disk is there, but with a mark | a mark stops the cut. Whoever leaves that disk out gives A up |
+
+**A `DECLINE` by the next launch of an origin** counts here without A's `LifetimeSeal`, if that is on no disk: without a `COMMIT` on the whole disk of the origin the grant has no effect either way.
+
+**What has to change before A takes its own clients** (`9d5`, not built, and the write path is as it was). One of these is enough:
+
+- the report of a living B has the frames that its roles kept (`KeptPartners.Seal`). That covers the loss of A alone, not one with a restart of B;
+- B syncs a short note before it accepts the first own write of A under an authority. No note on a disk without a mark then proves that there was none, also after a restart. It costs one sync for each authority, and helps only as long as A has no clients;
+- B, or C, has fragment and choice **synced** before A answers. Then A is an origin like the others, and rule 3 goes. It costs one sync of another node for each own write;
+- the authority itself says that A has no clients, and A holds itself to it.
+
+**Whoever sets `NoOwnWrites`** (`T11`) may do it only as long as no build of A under that authority served a client. From the day that A's client path opens it has to come from the authority or from B's note.
+
+**Shown by** a seeded model with A's disk gone behind each step of a write through each node, with and without a restart of B, against the list of what clients were told (`survey/lost_test.go`): with rule 3 no history loses an answered write, and none waits that the table does not name. A wrong word in rule 3 loses a write. The same over real frames and over real daemons without clients at A.
 
 ## T7, the view of a successor
 
@@ -37,7 +76,7 @@ A library that no daemon calls (`internal/recovery/nextview`, `logicalview.Fold`
 
 - **In:** the old authority, the survey of the sealed disks, the exact grants (also those inside fragments), and either the empty volume or a verified checkpoint with ranges. It selects the cut itself, so nobody can hand in one whose blocks they did not look at. With any block there is no view, nor from a survey that names another authority: over the same disks that one looks like an empty history.
 - **Each grant** has to be of this authority and slot, on the same baseline, and behind the certificate that the slot before it has. Only the last slot can be without one. A checkpoint has to know the ID and the objects of each grant up to it that a disk still has.
-- **A checkpoint saves no journal:** each has to be there from its first frame. And without A's disk there is never a view, as only the report of A's node shows the last grant.
+- **A checkpoint saves no journal:** each has to be there from its first frame. Without A's disk there is a view only by the rule [above](#without-the-disk-of-a).
 - **A `DECLINE` by the next launch of an origin that came back** counts if A's `LifetimeSeal` leaves that grant to it and its report is before it ([R02](02-r17-streams-reconciliation.md)). Else it is a contradiction.
 - **Out:** the files, all IDs (every one retired) and objects, the receipt floor at the last slot, and the answer of each earlier call. The floor goes up with each repeated slot. One version is in memory, whatever the number of slots.
 - **The digest** has two parts. One names the old authority, the last slot with its grant (which binds all before it) and outcome, the setting and the files: the same from slot 1 and from a checkpoint. The other names the ledger. If only that differs (A's checkpoint also has the IDs of writes that A dropped before it granted them), both nodes take the union, which is always safe; an object with two makers is refused.

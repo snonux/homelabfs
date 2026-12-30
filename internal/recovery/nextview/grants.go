@@ -16,7 +16,7 @@ type Grants interface {
 // FromDisks finds the grants on these disks: in A's journal and its copies, and inside the
 // fragments, of which each origin has one in its own journal for each slot that it chose. If
 // A lost its memory, and with it what it had sent and not yet synced, a fragment can be the only
-// place. A's disk is needed all the same: without its report the frontier is not known.
+// place. The disk of a lost A is not needed (survey.LostSequencer).
 func FromDisks(disks []survey.Disk) (Grants, error) {
 	found := diskGrants{}
 	for _, d := range disks {

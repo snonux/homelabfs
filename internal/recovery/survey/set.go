@@ -173,7 +173,7 @@ func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte)
 // disk has to have exactly what the set says, and behind it nothing but what a recovery writes. d.Mark is of
 // now: a set that was sealed without one does not stand beside it.
 func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
-	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.Records[0].LostRAM, Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected}
+	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.Records[len(s.Records)-1].LostRAM, Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected}
 	if s.Unknown() && d.Mark == "" {
 		sealed.Mark = "the report was sealed with a mark"
 	}
