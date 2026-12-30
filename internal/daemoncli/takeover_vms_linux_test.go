@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,8 @@ import (
 )
 
 const vmTakeoverPatience = 5 * time.Minute // for what a takeover does without anybody, on emulated VMs
+
+const vmSlowDisk = 40 // reads and writes in a second
 
 // takeoverVMs are the daemons with clients at B and C.
 type takeoverVMs struct {
@@ -267,6 +270,30 @@ func (x *takeoverVMs) holdsAll() {
 // Node A dies under clients of B and C. Today the takeover ends behind D5, as the later steps are no part of a daemon yet.
 func TestLabTakeoverThreeVMs(t *testing.T) {
 	x := newTakeoverVMs(t)
+	x.ready()
+	t.Log("A loses its power")
+	x.gone[0] = true
+	x.host("cut", 0)
+	x.takesOver()
+}
+
+// The same with an A that lives and reaches neither the other nodes nor etcd, while the disk of B is slow.
+func TestLabTakeoverCutOffThreeVMs(t *testing.T) {
+	x := newTakeoverVMs(t)
+	x.ready()
+	if err := x.fences.SlowDisk(t.Context(), x.names[1], vmSlowDisk); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("the disk of B is slow, and A is cut off")
+	x.gone[0] = true // it may end by itself
+	x.cutOff(0)
+	x.takesOver()
+	t.Logf("the daemon of A lives: %s", x.on(0, nil, "ps -p $(cat "+x.dir+"/pid) >/dev/null && echo yes || echo no"))
+}
+
+// ready waits until all three serve, both clients have written each file twice, C holds that and nothing blocks a takeover there.
+func (x *takeoverVMs) ready() {
+	x.t.Helper()
 	for m := range x.configs {
 		x.until("the etcd gate of "+x.names[m], func() error {
 			lag, err := x.lag(m)
@@ -276,7 +303,7 @@ func TestLabTakeoverThreeVMs(t *testing.T) {
 			return err
 		})
 	}
-	t.Log("all gates are open")
+	x.t.Log("all gates are open")
 	x.goesOn(1, 2*vmFiles)
 	x.goesOn(2, 2*vmFiles)
 	x.holdsAll()
@@ -287,22 +314,54 @@ func TestLabTakeoverThreeVMs(t *testing.T) {
 		}
 		return err
 	})
-	t.Log("C holds what both clients wrote, and nothing blocks a takeover: A is cut")
-	x.gone[0] = true
-	x.host("cut", 0)
-	var r admin.TakeoverReply
-	if err := json.Unmarshal(x.homelabfs(2, "takeover-start"+x.named()), &r); err != nil || r.Attempt == "" {
-		t.Fatal(r, err)
+	x.t.Log("C holds what both clients wrote, and nothing blocks a takeover")
+}
+
+// cutOff takes both ways out of node m, the private wire and etcd, and leaves ssh.
+func (x *takeoverVMs) cutOff(m int) {
+	x.t.Helper()
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(x.configs[m].AllOriginEtcdEndpoints[0], "https://"))
+	if err != nil {
+		x.t.Fatal(err)
 	}
-	t.Log("attempt ", r.Attempt)
+	other := x.addresses[(m+1)%3]
+	x.on(m, nil, "kenv net.inet.ip.fw.default_to_accept=1 && kldload ipfw && "+
+		"ipfw -q add deny ip from any to 10.77.0.0/24 && ipfw -q add deny ip from 10.77.0.0/24 to any && "+
+		"ipfw -q add deny tcp from any to "+hostFromVM+" dst-port "+port+" && "+
+		"! nc -z -w 2 "+other+" 7640 && ! nc -z -w 2 "+hostFromVM+" "+port)
+}
+
+// takesOver begins the takeover at C and waits for its end. From then on no write of a client is confirmed.
+func (x *takeoverVMs) takesOver() {
+	x.t.Helper()
+	var r admin.TakeoverReply
+	x.until("takeover-start", func() error { // a slow disk can take the time of the plan
+		out, err := x.try(2, nil, x.program()+"takeover-start"+x.named())
+		if err == nil {
+			err = json.Unmarshal(out, &r)
+		}
+		if err != nil || r.Attempt == "" {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	})
+	x.t.Log("attempt ", r.Attempt)
 	x.until("the takeover", func() error {
 		lag, err := x.lag(2)
 		if err != nil {
 			return err
 		}
-		if lag.Takeover == nil || lag.Takeover.Controller == nil || lag.Takeover.Controller.State != throughD5 {
-			return fmt.Errorf("%+v", lag.Takeover)
+		if c := lag.Takeover.Controller; c == nil || c.State != throughD5 || c.Attempt != r.Attempt || len(c.Stopped) != 2 {
+			return fmt.Errorf("%+v", c)
 		}
 		return nil
 	})
+	x.t.Log("B and C are stopped")
+	before := [3]int{1: len(x.writes(1, "done")), 2: len(x.writes(2, "done"))}
+	time.Sleep(10 * time.Second)
+	for m, n := range before {
+		if m != 0 && len(x.writes(m, "done")) != n {
+			x.t.Errorf("%s confirms writes behind its stop", x.names[m])
+		}
+	}
 }

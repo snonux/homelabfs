@@ -192,7 +192,7 @@ func (x executor) Stop(ctx context.Context, c fencebroker.Call) error {
 		return errors.New("fencehost: the launch has ended already")
 	}
 	x.cfg.Say("fence host: stop %s, attempt %d", g.name, c.Attempt)
-	return powerdown(ctx, g.socket(), min(c.Deadline.Sub(x.cfg.Clock.Now()), x.cfg.Call))
+	return tell(ctx, g.socket(), min(c.Deadline.Sub(x.cfg.Clock.Now()), x.cfg.Call), `{"execute":"system_powerdown"}`)
 }
 
 // Observe says that the launch ended only if this program held its process until its end and no process has the disk.
@@ -213,8 +213,8 @@ func (x executor) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Ob
 	return o, err
 }
 
-// powerdown says system_powerdown to QEMU and waits until it took it.
-func powerdown(ctx context.Context, socket string, limit time.Duration) error {
+// tell gives QEMU a command and waits until it took it.
+func tell(ctx context.Context, socket string, limit time.Duration, command string) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
@@ -229,8 +229,8 @@ func powerdown(ctx context.Context, socket string, limit time.Duration) error {
 	if !lines.Scan() || !bytes.Contains(lines.Bytes(), []byte(`"QMP"`)) {
 		return fmt.Errorf("fencehost: QEMU greets with %q: %w", lines.Text(), lines.Err())
 	}
-	for _, command := range []string{"qmp_capabilities", "system_powerdown"} {
-		if _, err := fmt.Fprintf(c, "{\"execute\":%q}\n", command); err != nil {
+	for _, command := range []string{`{"execute":"qmp_capabilities"}`, command} {
+		if _, err := fmt.Fprintln(c, command); err != nil {
 			return err
 		}
 		if err := answer(lines, command); err != nil {

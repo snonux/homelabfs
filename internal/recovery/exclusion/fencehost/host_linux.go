@@ -277,6 +277,17 @@ func (h *Host) Target(name string) (codec.Target, error) {
 	return g.target(), nil
 }
 
+// SlowDisk lets the second disk of a VM, which holds its pool, do only so many reads and writes in a second; 0 is no limit.
+func (h *Host) SlowDisk(ctx context.Context, name string, each int) error {
+	g, err := h.guest(func(g *guest) bool { return g.name == name })
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return tell(ctx, g.socket(), h.cfg.Call, fmt.Sprintf(`{"execute":"block_set_io_throttle","arguments":{"device":"virtio1","bps":0,"bps_rd":0,"bps_wr":0,"iops":%d,"iops_rd":0,"iops_wr":0}}`, each))
+}
+
 func (h *Host) guest(is func(*guest) bool) (*guest, error) {
 	i := slices.IndexFunc(h.guests, is)
 	if i < 0 {
