@@ -339,6 +339,8 @@ func (s *scan) directory(ctx context.Context, dir string) error {
 			return unread(name, errors.New(NoTraceDirectory)) // row 7 of the table (REVIEW-cl5-6.md, Q4)
 		case dir == "." && slices.Contains(trees, e.Name) && !e.Info.Mode.IsDir():
 			return unread(name, errors.New("this is no directory, and a tree of the journal root has this name"))
+		case strings.HasPrefix(name, segment.EndedMark):
+			return unread(name, errors.New("this node removed its journals and copies of an authority that is over, so its disk cannot say what they had or named. That is no loss and no damage: leave the file where it is"))
 		case e.Info.Mode.IsDir():
 			err = s.directory(ctx, name)
 		default:

@@ -27,7 +27,7 @@ var ErrNotNext = errors.New("the start does not go on from the last one that is 
 // digests is a file for each start, with the start's digest and the name of its frame. That file is
 // the commit: it is written once all parts are durable. So a power cut leaves the starts of before,
 // or the new one as well and whole. Parts that no digest names are what is left of a Keep that was
-// cut; the next Keep removes them. Nothing else is removed yet. The loss of the last digest file
+// cut; the next Keep removes them. DropOld removes old starts. The loss of the last digest file
 // looks the same, and is seen only if agreed names that start (ErrCorrupt). In agreed is a file for
 // each start of which this node knows that every node keeps it (Agree).
 //
@@ -47,6 +47,7 @@ type Starts struct {
 	agreed files // the notes of Agree
 	last   int   // of kept, the last one with such a note, or -1
 	images storage.Limits
+	noted  []record.Hash   // of agreed, as its names
 	kept   []keptStart     // as names
 	named  map[string]bool // the parts of kept
 	loose  map[string]bool // the parts that no digest names
@@ -66,6 +67,7 @@ type keptStart struct {
 	predecessor      *record.Hash
 	highest          map[record.Hash]uint64 // of each authority in line
 	sources          []record.SourceCut
+	parts            map[string]int64 // its files in parts, with their sizes
 }
 
 // part is one file of parts. A payload is named by storage.PayloadDigest, all else by SHA-256.
@@ -81,6 +83,7 @@ func OpenStarts(ctx context.Context, b Backend, dir string, limits StartLimits) 
 		limits.Bytes = 1 << 30
 	}
 	s := &Starts{images: limits.Images, last: -1, named: map[string]bool{}, loose: map[string]bool{}}
+	s.drops, s.agreed.drops = true, true
 	var notes []startNote
 	if err := s.open(ctx, b, path.Join(dir, "digests"), limits.Limits, func(raw []byte) error {
 		n, err := decodeStartNote(raw)
@@ -147,7 +150,7 @@ func (s *Starts) reopen(ctx context.Context, n startNote) error {
 	}
 	k, err := keptOf(origintxn.Start{Checkpoint: cp, Digest: n.digest})
 	if err == nil {
-		err = s.follows(k)
+		err = s.follows(k, s.first > 1)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -163,6 +166,7 @@ func (s *Starts) reopen(ctx context.Context, n startNote) error {
 			sizes[payloadName(p.SHA256)] = p.Size
 		}
 	}
+	k.parts = sizes
 	for name, size := range sizes {
 		if !s.named[name] && !s.loose[name] {
 			return fmt.Errorf("%w: its part %s is gone", ErrCorrupt, name)
@@ -206,7 +210,7 @@ func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []stora
 		}
 		return nil
 	}
-	if err := s.follows(k); err != nil {
+	if err := s.follows(k, false); err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
 	note := startNote{digest: k.digest, frame: digestBytes(parts[len(parts)-1].raw)}.encode()
@@ -222,6 +226,10 @@ func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []stora
 	}
 	if err := s.put(ctx, [][]byte{note}); err != nil {
 		return err
+	}
+	k.parts = map[string]int64{}
+	for _, p := range parts {
+		k.parts[p.name] = int64(len(p.raw))
 	}
 	for _, p := range fresh {
 		s.named[p.name] = true
@@ -374,11 +382,8 @@ func (s *Starts) missing(ctx context.Context, parts []part) (out []part, size in
 
 // write removes what a cut Keep left, and makes the parts durable.
 func (s *Starts) write(ctx context.Context, parts []part) error {
-	for name := range s.loose {
-		if err := s.b.Unlink(ctx, path.Join(s.parts.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return s.uncertain(err)
-		}
-		delete(s.loose, name)
+	if err := s.unlinkLoose(ctx); err != nil {
+		return err
 	}
 	for _, p := range parts {
 		if err := ctx.Err(); err != nil {
@@ -392,15 +397,26 @@ func (s *Starts) write(ctx context.Context, parts []part) error {
 	return nil
 }
 
+func (s *Starts) unlinkLoose(ctx context.Context) error {
+	for name := range s.loose {
+		if err := s.b.Unlink(ctx, path.Join(s.parts.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return s.uncertain(err)
+		}
+		delete(s.loose, name)
+	}
+	return nil
+}
+
 func (s *Starts) uncertain(err error) error {
 	s.err = fmt.Errorf("keepstore: %w: %w", ErrUncertain, err)
 	return s.err
 }
 
-// follows holds k against the last start that is kept.
-func (s *Starts) follows(k keptStart) error {
+// follows holds k against the last start that is kept. cut: starts were removed since k was kept, and the one that it
+// names can be among them.
+func (s *Starts) follows(k keptStart, cut bool) error {
 	if len(s.kept) == 0 {
-		if k.predecessor != nil {
+		if k.predecessor != nil && !cut {
 			return fmt.Errorf("%w: it names a start before it, and none is kept", ErrNotNext)
 		}
 		return nil
@@ -425,7 +441,7 @@ func (s *Starts) follows(k keptStart) error {
 		return fmt.Errorf("%w: it lies below that one", ErrNotNext)
 	}
 	if len(k.line) > len(x.line) {
-		if k.predecessor != nil && !slices.ContainsFunc(s.kept, func(y keptStart) bool { return y.digest == *k.predecessor }) {
+		if k.predecessor != nil && !cut && !slices.ContainsFunc(s.kept, func(y keptStart) bool { return y.digest == *k.predecessor }) {
 			return fmt.Errorf("%w: it names %x, which is not kept", ErrNotNext, k.predecessor[:4])
 		}
 		return nil
