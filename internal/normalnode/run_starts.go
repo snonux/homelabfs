@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -36,8 +37,10 @@ const (
 	// A slot has two to four of them there.
 	startFrames = 512
 	// startPause is the time after a try of A that gave no start, and that after which a node which
-	// does not answer is reported.
+	// does not answer is reported. A node that could not make A's start waits up to that before it reads all again.
 	startPause = time.Minute
+	// startRetry is the first such wait of a node. Each is twice the one before: a copy is often only a little behind.
+	startRetry = time.Second
 	// startBytes bounds what a node reads of one stream for one start. All of it is in RAM. It is the same on
 	// every node, or one could lack what A had.
 	startBytes = 32 << 20
@@ -61,6 +64,9 @@ type startRound struct {
 	run  *resyncRun // the latest one, or nil. Of the goroutine of the steps
 	next time.Time  // no try of A before it. Of that goroutine too
 	lack string     // of makeStart: what the last try found missing
+	// failed is the start that the last try of a node that is not A failed at, and wait the time from there to next.
+	failed record.Hash
+	wait   time.Duration
 
 	mu      sync.Mutex
 	asked   *record.OrderStart          // at a node that is not A: what A last asked for
@@ -77,14 +83,18 @@ func (c *CatchUp) driveStarts(ctx context.Context, r *catchUpRound, a record.Nor
 		return
 	}
 	if c.self != a.Sequencer {
-		if want := s.take(); want != nil {
-			c.runStart(ctx, r, func(ctx context.Context) error { return c.proveStart(ctx, r, a, hash, *want) })
+		if want := s.take(time.Now()); want != nil {
+			c.runStart(ctx, r, func(ctx context.Context) error {
+				err := c.proveStart(ctx, r, a, hash, *want)
+				s.tried(want.Digest, err, cmp.Or(cfg.pause, startPause))
+				return err
+			})
 		}
 		return
 	}
 	last, _ := cfg.store.Last()
 	if agreed, _ := cfg.store.Agreed(); last.Authority == hash && agreed.Digest != last.Digest {
-		c.askForStart(ctx, r, a, last)
+		c.runStart(ctx, r, func(ctx context.Context) error { return c.askForStart(ctx, r, a, last) })
 		return
 	}
 	if now := time.Now(); !now.Before(s.next) && c.startDue(r, last, hash) {
@@ -126,6 +136,9 @@ func (c *CatchUp) makeStart(ctx context.Context, r *catchUpRound, a record.Norma
 	_, short, err := p.make(ctx, a, base.Digest)
 	before := r.starts.lack
 	r.starts.lack = ""
+	if err == nil {
+		r.starts.next = time.Time{} // the next one may be due already
+	}
 	if !errors.Is(err, startproof.ErrNoPlace) {
 		return err
 	}
@@ -162,7 +175,7 @@ func (c *CatchUp) proveStart(ctx context.Context, r *catchUpRound, a record.Norm
 
 // askForStart asks every other node of a for the start last until each has answered, and notes that all agree. A
 // question is not acknowledged, so each step asks those again that did not answer.
-func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority, last keepstore.KeptStart) {
+func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority, last keepstore.KeptStart) error {
 	cfg, s := c.roles.runs.starts, r.starts
 	answers := s.answered(last)
 	var silent []record.UUID
@@ -174,12 +187,13 @@ func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.Nor
 			silent = append(silent, node)
 		} else if own != last.Digest {
 			c.o.Report("start of a recovery", node, madeStart{Authority: last.Authority, Serial: last.Serial, Digest: last.Digest}.differs(own))
-			return // for as long as this authority lasts
+			return nil // for as long as this authority lasts
+		} else {
+			c.o.Report("start of a recovery", node, nil)
 		}
 	}
 	if len(silent) == 0 {
-		c.o.Report("start of a recovery", record.UUID{}, cfg.store.Agree(ctx, last.Digest))
-		return
+		return cfg.store.Agree(ctx, last.Digest)
 	}
 	ask := record.OrderStart{Serial: last.Serial, Digest: last.Digest}
 	if last.Predecessor != (record.Hash{}) {
@@ -195,6 +209,7 @@ func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.Nor
 			c.o.Report("start of a recovery", node, errors.Join(fmt.Errorf("WAITING(start): the node has not made the start at slot %d yet, so no later one is made", last.Serial), err))
 		}
 	}
+	return nil
 }
 
 // answered are the answers to the start last, by node. A new start has none yet.
@@ -207,13 +222,31 @@ func (s *startRound) answered(last keepstore.KeptStart) map[record.UUID]record.H
 	return maps.Clone(s.answers)
 }
 
-// take is what A asked for last, once.
-func (s *startRound) take() *record.OrderStart {
+// take is what A asked for last, once. What failed before is not due until next.
+func (s *startRound) take(now time.Time) *record.OrderStart {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	want := s.asked
+	if want == nil || want.Digest == s.failed && now.Before(s.next) {
+		return nil
+	}
 	s.asked = nil
 	return want
+}
+
+// tried sets when the start digest may be tried again, if it failed.
+func (s *startRound) tried(digest record.Hash, err error, longest time.Duration) {
+	switch {
+	case err == nil:
+		s.failed, s.wait = record.Hash{}, 0
+		return
+	case s.failed == digest:
+		s.wait *= 2
+	default:
+		s.failed, s.wait = digest, startRetry
+	}
+	s.wait = min(s.wait, longest)
+	s.next = time.Now().Add(s.wait)
 }
 
 // heardStart takes a question of A or an answer to it. The Authorizer has bound it to the installed authority and
@@ -287,13 +320,20 @@ func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, h
 		if i < 0 || !under(a, stream) {
 			return nil
 		}
-		frames, whole, upTo, err := framesBehind(ctx, stream, src, hash, start.At(stream), limit)
+		below := uint64(0)
+		if start != nil && start.Checkpoint.Manifest.Authority == hash {
+			below = start.Checkpoint.Manifest.Cut.Slot.Serial
+		}
+		frames, end, upTo, err := framesBehind(ctx, src, hash, start.At(stream), below, limit)
 		if err != nil {
 			return fmt.Errorf("journal %s of node %s: %w", stream.Journal, stream.Origin, err)
 		}
 		out.journals[i].Frames = append(out.journals[i].Frames, frames...)
-		if !whole && (!out.bounded || upTo < out.upTo) {
-			out.bounded, out.upTo = true, upTo
+		if end > 0 {
+			if out.ends == nil {
+				out.ends, out.upTo = map[record.OriginStream]uint64{}, upTo
+			}
+			out.ends[stream], out.upTo = end, min(out.upTo, upTo)
 		}
 		return nil
 	}
@@ -317,37 +357,41 @@ func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, h
 	return out, nil
 }
 
-// framesBehind are the frames of one stream from the frame at on, that one included, or from its first one if at is nil. whole is
-// false if they would pass limit. Then all of the stream's frames of the slots up to upTo are there: a
-// stream goes from slot to slot, and the last one that it speaks of may be cut.
-func framesBehind(ctx context.Context, stream record.OriginStream, src *segment.OriginSource, hash record.Hash, at *record.NormalRef, limit int) (frames [][]byte, whole bool, upTo uint64, err error) {
-	size, highest := 0, map[record.Hash]uint64{}
-	take := func(raw []byte) (bool, error) {
+// framesBehind are the frames of one stream from the frame at on, that one included, or from its first one if at is
+// nil. end is zero if these are all. Else they would pass limit, and end is the last one that is here. Then
+// all of the stream's frames of the slots up to upTo are among them: a stream goes from slot to slot, and the
+// last slot that it speaks of may be cut. The checkpoints of the copies name no slot, and a node that writes nothing
+// itself has only those. So the stream is read on, and not kept, up to a slot behind below.
+func framesBehind(ctx context.Context, src *segment.OriginSource, hash record.Hash, at *record.NormalRef, below uint64, limit int) (frames [][]byte, end, upTo uint64, err error) {
+	size, last, highest := 0, uint64(0), map[record.Hash]uint64{}
+	take := func(raw []byte, ref record.NormalRef) (bool, error) {
 		if err := raise(highest, raw); err != nil {
 			return false, err
 		}
-		if size += len(raw); size > limit {
-			return false, nil
+		if size += len(raw); end == 0 && size > limit {
+			end = max(last, 1)
 		}
-		frames = append(frames, raw)
+		if end > 0 {
+			return highest[hash] <= below, nil
+		}
+		frames, last = append(frames, raw), ref.Sequence
 		return true, nil
 	}
 	if at != nil {
 		raw, err := src.Read(ctx, *at)
 		if err != nil {
-			return nil, false, 0, fmt.Errorf("the frame at the cut of the last start: %w: %w", fsapi.Unavailable, err)
+			return nil, 0, 0, fmt.Errorf("the frame at the cut of the last start: %w: %w", fsapi.Unavailable, err)
 		}
-		if _, err := take(raw); err != nil {
-			return nil, false, 0, err
+		if _, err := take(raw, *at); err != nil {
+			return nil, 0, 0, err
 		}
 	}
-	whole = true
-	err = eachFrameBehind(ctx, src, at, func(raw []byte, _ record.NormalRef) (more bool, err error) {
-		whole, err = take(raw)
-		return whole, err
-	})
+	err = eachFrameBehind(ctx, src, at, take)
 	if errors.Is(err, segment.ErrReleased) {
 		err = fmt.Errorf("%w: %w", fsapi.Unavailable, err)
 	}
-	return frames, whole, max(highest[hash], 1) - 1, err
+	if upTo = math.MaxUint64; highest[hash] > below {
+		upTo = highest[hash] - 1
+	}
+	return frames, end, upTo, err
 }

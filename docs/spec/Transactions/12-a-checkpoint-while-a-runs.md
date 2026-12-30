@@ -446,21 +446,31 @@ The rest is a plan.
       its own disk and answers with its own digest: `OrderStartProven`, kind 59. If the digests
       are the same, that also says that the start is durable there. No answer comes if the node could not keep it.
       A asks again at each step until all have answered, so a lost message costs nothing.
-    - *Agreed* is a start of which every node said A's digest. A notes that durably, and makes the next
+    - *Agreed* is a start of which every node of this authority said A's digest. A notes that durably, and makes the next
       one only then, from that one. The question for the next names it, and so the others learn that
       all keep it, and note it too. So a node may lag A by one agreed start.
     - *Another digest* ends the starts of this authority. A reports it at each step, by the node's name.
       It takes no second word of that node for the start. A new round of the catch-up asks anew, with the
       same frames, so with the same answer.
+    - *A node that comes later* with a new store of starts, or that lost its own, lacks the agreed start.
+      Then no start of the authority is agreed, and both sides say `WAITING(start)`. Nothing brings
+      it a start yet. So for 6e an agreed start says nothing about a node that was not there: that one
+      has to get the start itself before anything below it goes.
     - *The next authority* goes on from the last agreed start and not from the last one of its A. So no
       node stays behind for good because A had made one more.
     - *Which frames.* The node's own journal and its copies, as the sources hand them out: all of that is
-      durable. Each stream is read from the frame at the cut of the start on, and up to 32 MiB of it.
-      The streams are the same on each node, so that bound falls at the same frame, and A takes no slot
-      behind it.
-    - *When.* A makes the next one once its own stream has grown by 512 frames, and tries at most once a
-      minute. A missing frame is reported if two tries in a row name the same slot, a node without an answer after
-      a minute (`WAITING(start)`). The work runs beside the steps of the catch-up and ends with its round.
+      durable. Each stream is read from the frame at the cut of the start on, and up to 32 MiB of it is
+      kept. The streams are the same on each node, so that bound falls at the same frame. A takes no slot
+      whose frames, or what the checkpoints among them name, lie behind it. A node that writes nothing itself
+      has only checkpoints of its copies in its stream, which name no slot. Then it is read on, without
+      keeping it, up to the next slot.
+    - *When.* A makes the next one once its own stream has grown by 512 frames. After a try that gave none it
+      waits a minute, after one that gave a start it does not, or an A that is behind would stay so.
+      It reports if two tries in a row name the same slot as short of a frame, or if none of the slots that are
+      read at once gives a start; and a node without an answer after a minute (`WAITING(start)`), until it has
+      answered. A node that could not make A's start tries again after a second, and then after twice the time
+      each, up to a minute. All this work, the sending too, runs beside the steps of the catch-up and ends
+      with its round.
     - *What it does not do.* Nothing is trimmed, B's pin does not look at starts, and no recovery begins
       at one in a daemon. The evidence of a takeover (item 11) has no way to a third node yet: that
       node waits by name (`WAITING(takeover)`), and so does A. A takeover in a daemon refuses a node with
@@ -470,4 +480,4 @@ The rest is a plan.
     cut, the next authority, and a recovery from the last start),
     `TestANodeThatDoesNotAnswerHoldsAAtOneStart`, `TestAnotherDigestEndsTheStartsOfAnAuthority`,
     `TestStartsOverABoundedPartOfTheStreams`. The notes by `TestAPowerCutLeavesTheNoteOfBeforeOrTheNewOne`
-    and `TestADamagedNoteOrALostAgreedStartIsRefused`.
+    and `TestADamagedNoteOrALostAgreedStartIsRefused`. Attacks: `TestReview6d2…`.

@@ -56,11 +56,11 @@ type startProver struct {
 	slots, frameLimit uint64
 }
 
-// streamFrames are the frames of an authority that a node has. If a reader stopped at its bound
-// (bounded), they are whole only up to the slot upTo.
+// streamFrames are the frames of an authority that a node has. For each stream of which a reader stopped at its
+// bound, ends has the last frame that it handed in. If there is one, the frames are whole only up to the slot upTo.
 type streamFrames struct {
 	journals []origintxn.Journal
-	bounded  bool
+	ends     map[record.OriginStream]uint64
 	upTo     uint64
 }
 
@@ -73,7 +73,8 @@ type streamFrames struct {
 // short names the lowest slot above the start, or above the last one if err is ErrNoPlace, that is not
 // whole on this disk (fsapi.Unavailable). At a slot that A is still in that is as it should be. If it
 // stays the same while the slots go on, a frame is missing here for good, and no start behind it will
-// ever be made.
+// ever be made. It is also there if no more slots than those that were looked at are read at once, and
+// none of them gives a start: that does not change by itself either.
 func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base record.Hash) (out madeStart, short, err error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -88,13 +89,19 @@ func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base r
 	if s := in.Evidence.Start; s != nil && s.Checkpoint.Manifest.Authority == hash {
 		below = s.Checkpoint.Manifest.Cut.Slot.Serial
 	}
-	top := min(newestSlot(in.Evidence.Journals, hash), below+cmp.Or(p.slots, maxStartSlots))
-	if own.bounded {
+	newest := newestSlot(in.Evidence.Journals, hash)
+	top := min(newest, below+cmp.Or(p.slots, maxStartSlots))
+	if len(own.ends) > 0 {
 		top = min(top, own.upTo)
 	}
-	for top > below+1 && framesAt(in.Evidence, top) > cmp.Or(p.frameLimit, maxStartFrames) {
+	for top > below+1 && own.tooFar(in.Evidence, top, cmp.Or(p.frameLimit, maxStartFrames)) {
 		top = below + (top-below)/2
 	}
+	defer func() {
+		if errors.Is(err, startproof.ErrNoPlace) && short == nil && (top < newest || len(own.ends) > 0) {
+			short = fmt.Errorf("no place for a start from slot %d to %d, and more is not read at once", below+1, max(top, below+1))
+		}
+	}()
 	err = fmt.Errorf("%w: no slot behind the last start", startproof.ErrNoPlace)
 	for k := top; k > below; k-- {
 		var s *origintxn.Start
@@ -205,13 +212,18 @@ func (p *startProver) evidence(ctx context.Context, a record.NormalAuthority, ha
 	return in, own, nil
 }
 
-// framesAt is how many frames a start at slot k has to verify. An error is left to Make.
-func framesAt(e origintxn.RecoverInput, k uint64) (frames uint64) {
+// tooFar: a start at slot k has to verify more than limit frames, or one that the reader stopped before. An
+// error is left to Make.
+func (f streamFrames) tooFar(e origintxn.RecoverInput, k, limit uint64) bool {
 	p, _ := origintxn.PrefixAt(e.Successor, e.Start, e.Journals, k)
+	frames := uint64(0)
 	for _, s := range p.Sources {
 		frames += s.Through - s.Anchor + 1
+		if end, stopped := f.ends[s.Stream]; stopped && s.Through > end {
+			return true
+		}
 	}
-	return frames
+	return frames > limit
 }
 
 // beganAt refuses an authority whose grants name another history than the first baseline: then it is
