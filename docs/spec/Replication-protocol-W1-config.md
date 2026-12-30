@@ -89,8 +89,8 @@ log says why.
   an install that failed for a cause without a name here; `error` has it.
 - **`floor`**, the [startup floor](Takeover/07-rc09-rc12-rc01-promise-store.md) (P3): `UNKNOWN`, `COMPLETE`,
   `RECOVERY_ONLY`, `REFUSED` (by the store), `WAITING(coordination)`,
-  `NEEDS_OPERATOR(coordination-denied)` or `NEEDS_OPERATOR(coordination-unreadable)`. The
-  last two stay until a read is answered. It is completed also under another `reason`:
+  `NEEDS_OPERATOR(own-journal-unreadable)` ([why](Takeover/13-building-the-messages.md#the-steps-of-t6)), `NEEDS_OPERATOR(coordination-denied)` or
+  `NEEDS_OPERATOR(coordination-unreadable)`. The last two stay until a read is answered. It is completed also under another `reason`:
   a node takes no promise before. Unlike without the key, that is so over earlier data too.
   Every volume of the authority is asked, and the worst one is told: `COMPLETE` means all.
 - **`waiting_since`**, `waiting_seconds` (monotonic clock, of this launch) and `last_error`:

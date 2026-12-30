@@ -478,7 +478,8 @@ continues only as a recovery-only participant. It never invents promise
 bytes. etcd is outside the storage rollback domain (an etcd snapshot restore
 is S02 and needs a new generation). If etcd is unreachable, the startup floor
 cannot be completed and the result is `WAITING(coordination)`. A read that etcd denies, a refused
-certificate and a damaged grant complete it neither, but have a name of their own. No
+certificate and a damaged grant complete it neither, but have a name of their own. An own stream that
+does not read holds it only if etcd has [an attempt that can have had a promise](13-building-the-messages.md#the-steps-of-t6). No
 old-authority grant, acceptance, choice or receipt is accepted while the
 floor is incomplete. So restoring an older local disk never establishes a
 lower promise, as the v1 rule requires.

@@ -27,7 +27,7 @@
 | `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there. Beside a step, a startup floor or an install that hangs at that disk it ends without closing anything, after 20 s at the latest, and its log names it (C68, C78). If it has not ended after a minute, it hangs in closing its files: kill this daemon, no guest and no host. [That is a crash, and safe](16-the-steps-at-a-serving-node.md#an-ask-and-its-time) |
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
-| `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd |
+| `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd; `own-journal-unreadable`: an own journal is damaged, and an attempt was begun whose promise it [may have](13-building-the-messages.md#the-steps-of-t6). Keep the directory, put that one file back from a copy that has it, and restart; without one the node waits for a successor |
 | `EMERGENCY` | The end of the emergency, by its own procedure, then a restart |
 | `OTHER` | `error` and the log say what failed |
 

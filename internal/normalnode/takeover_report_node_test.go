@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
@@ -216,16 +219,109 @@ func (h *heldNode) startWith(journal segment.Backend) *Node {
 	return n
 }
 
-// An own journal that cannot be read may name a promise: the floor stays incomplete, and nothing is installed.
-func TestAFloorWaitsForUnreadableJournals(t *testing.T) {
+// reservedAt is etcd with one attempt that reserved every volume at these counters, or with none, or away.
+type reservedAt struct {
+	*attemptsOver
+	attempt  record.UUID
+	counters uint64
+	err      error
+	reads    int
+}
+
+func (r *reservedAt) GetReservation(_ context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
+	r.reads++
+	if r.err != nil {
+		return coord.ReservationRecord{}, r.err
+	}
+	for _, nv := range r.auth.Volumes {
+		if nv.Volume == v {
+			return coord.ReservationRecord{Reservation: coord.Reservation{Volume: v, Attempt: r.attempt,
+				History: cluster.History{Generation: nv.Generation, Configuration: id(77), Epoch: r.counters, CoordinatorTerm: r.counters}}}, nil
+		}
+	}
+	return coord.ReservationRecord{}, coord.ErrNotFound
+}
+
+// An own journal that cannot be read may name a promise, but only of an attempt that etcd knows. If there was one above
+// the authority the floor stays incomplete under a name of its own; if etcd does not say, it waits for etcd.
+func TestAFloorBesideAnUnreadableJournal(t *testing.T) {
+	for name, c := range map[string]struct {
+		counters uint64
+		err      error
+		floor    string
+	}{
+		"no attempt":        {err: coord.ErrNotFound, floor: FloorComplete},
+		"the one before":    {counters: 1, floor: FloorComplete},
+		"an attempt":        {counters: 5, floor: FloorOwnJournal},
+		"etcd away":         {err: errAway, floor: FloorWaiting},
+		"etcd denies":       {err: errDenied, floor: FloorDenied},
+		"etcd is damaged":   {err: errors.New("invalid stored closure reservation"), floor: FloorUnreadable},
+		"no client to etcd": {err: errNoGrants, floor: FloorWaiting},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUnopened(t)
+			u.must(u.n.Close())
+			u.flip(u.at(u.own, 1))
+			etcd := &reservedAt{attemptsOver: &attemptsOver{u.heldNode}, attempt: id(91), counters: c.counters, err: c.err}
+			u.cfg.Replication.Takeover.Attempts = etcd
+			n := u.startWith(u.disk)
+			err := n.completeFloor(t.Context(), u.auth)
+			n.takeover.hold(HeldStartupFloor, err, err)
+			s := n.AdminNotInstalled()
+			if s.Floor != c.floor || (err == nil) != (c.floor == FloorComplete) || err != nil && !errors.Is(err, ErrPromiseStartup) {
+				t.Fatalf("floor %s, %v", s.Floor, err)
+			}
+			if err := n.promises.Closed(u.auth); errors.Is(err, promise.ErrIncomplete) != (c.floor != FloorComplete) {
+				t.Fatal(err)
+			}
+			if _, floor := n.floorOf(u.auth, u.auth.Volumes[0]); floor != c.floor {
+				t.Fatalf("the plan says %s", floor)
+			}
+			if c.floor == FloorOwnJournal && (!strings.Contains(s.Needs, "Put the one file") || strings.Contains(s.Needs, "etcd") || !strings.Contains(err.Error(), u.own.Journal.String())) {
+				t.Fatalf("%s: %v", s.Needs, err)
+			}
+			if c.floor == FloorWaiting && c.err == errAway && s.WaitingSince == "" {
+				t.Fatalf("%+v", s)
+			}
+			if c.err == nil {
+				return
+			}
+			etcd.err = coord.ErrNotFound // it answers now
+			if err := n.completeFloor(t.Context(), u.auth); err != nil {
+				t.Fatal(err)
+			}
+			reads := etcd.reads
+			if err := n.completeFloor(t.Context(), u.auth); err != nil || etcd.reads != reads {
+				t.Fatalf("%v, and asked again", err)
+			}
+		})
+	}
+}
+
+// A promise in a journal that reads counts beside one that does not.
+func TestAPromiseBesideAnUnreadableJournal(t *testing.T) {
 	u := newUnopened(t)
-	u.must(u.n.Close())
-	u.flip(u.at(u.own, 1))
-	n := u.startWith(u.disk)
-	if err := n.completeFloor(t.Context(), u.auth); !errors.Is(err, ErrPromiseStartup) {
+	u.opens(65)
+	before := t.TempDir()
+	u.must(os.CopyFS(before, os.DirFS(u.cfg.ControlDir)))
+	p := u.promiseBody(u.promise(5))
+	u.promises(p)
+	if _, err := u.n.SealReport(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.promises.Closed(u.auth); !errors.Is(err, promise.ErrIncomplete) {
+	u.must(u.n.Close())
+	u.flip(u.at(u.own, 1))
+	u.cfg.Replication.Takeover.Attempts = &reservedAt{attemptsOver: &attemptsOver{u.heldNode}, attempt: p.Transition, counters: 5}
+	n := u.startWith(u.disk) // the control directory has the promise of the attempt, so it is no other
+	if _, floor := n.floorOf(u.auth, u.auth.Volumes[0]); floor != FloorComplete {
+		t.Fatal(floor, n.completeFloor(t.Context(), u.auth))
+	}
+	u.must(n.Close())
+	u.must(os.RemoveAll(u.cfg.ControlDir))
+	u.must(os.CopyFS(u.cfg.ControlDir, os.DirFS(before)))
+	u.private()
+	n = u.startWith(u.disk)
+	if err := n.promises.Shut(u.auth); !errors.Is(err, promise.ErrQuarantined) {
 		t.Fatal(err)
 	}
 }
