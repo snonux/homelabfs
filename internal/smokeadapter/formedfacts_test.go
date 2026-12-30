@@ -91,13 +91,13 @@ func TestKeepAFormedVolumeWithFacts(t *testing.T) {
 	}
 }
 
-// A clean L10 proves the health of all three, and keeps the volume for its one other reason. The
-// evidence has each node and stays far below the limit.
+// A clean L10 proves the health of all three, and then removes the volume. The evidence has each
+// node and stays far below the limit.
 func TestCleanL10OfAFormedVolumeWithFacts(t *testing.T) {
 	m := threeFacts(t)
 	m.nodesSay(t, laterFacts())
 	r, err := m.step(t, "L10")
-	if err != nil || r.VolumeDeleted || !slices.Contains(r.Checks, "health-unchanged") || !strings.Contains(r.Message, "nothing removes a volume of three nodes") {
+	if err != nil || !r.Success || !r.VolumeDeleted || !slices.Contains(r.Checks, "health-unchanged") {
 		t.Fatalf("%q, %q, %v", r.Checks, r.Message, err)
 	}
 	raw := r.Evidence["health-unchanged"]
@@ -168,7 +168,7 @@ func TestFormedHealth(t *testing.T) {
 			m.nodesSay(t, laterFacts())
 			tc.change(t, m)
 			r, err := m.step(t, "L10")
-			if err != nil || r.VolumeDeleted || slices.Contains(r.Checks, "health-unchanged") != (tc.want == "") || !strings.Contains(r.Message, tc.want) || tc.want != "" && !strings.Contains(r.Message, tc.node+": ") {
+			if err != nil || r.VolumeDeleted != (tc.want == "") || slices.Contains(r.Checks, "health-unchanged") != (tc.want == "") || !strings.Contains(r.Message, tc.want) || tc.want != "" && !strings.Contains(r.Message, tc.node+": ") {
 				t.Fatalf("%q, %q, %v", r.Checks, r.Message, err)
 			}
 			for other := range nodeAt {

@@ -343,6 +343,7 @@ func fakeDaemon(dir string, args []string) {
 		raw, err := os.ReadFile(args[4])
 		fail(err)
 		fail(os.WriteFile(c.Authority, raw, 0o600))
+		fail(os.WriteFile(filepath.Join(c.Control, "cluster.json"), nil, 0o600))
 	case "replication-serve":
 		c.replicate(dir, ready)
 	case "volume-init":

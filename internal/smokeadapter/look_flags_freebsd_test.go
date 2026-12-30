@@ -14,6 +14,7 @@ import (
 // is no such flag, and ZFS sets it on every new file.
 func TestLookSeesFlags(t *testing.T) {
 	const uarch, sunlnk, schg, sappnd = 0x800, 0x100000, 0x20000, 0x40000
+	lookBody := onOneNode.lookBody("")
 	i := strings.Index(lookBody, "x=$(find ")
 	if i < 0 {
 		t.Fatal("the look has another last part: look again at this test")
