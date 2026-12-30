@@ -116,7 +116,10 @@ func keepAll(t *testing.T, s *Starts, all ...*proven) {
 
 // is reports whether the last start of s is want, whole.
 func (p *proven) is(s *Starts, ctx context.Context) error { //nolint:revive // reads as a sentence
-	got, images, ok, err := s.Load(ctx)
+	return p.loaded(s.Load(ctx))
+}
+
+func (p *proven) loaded(got *origintxn.Start, images []storage.Snapshot, ok bool, err error) error {
 	if err != nil || !ok {
 		return fmt.Errorf("loaded %v: %w", ok, errors.Join(err, errors.New("no start")))
 	}
@@ -238,21 +241,20 @@ func TestStartsThatAreNotTheNextAreRefused(t *testing.T) {
 		p    *proven
 		want error
 	}{
-		"behind the one before the last":      {provenAt(t, 1, 12, all[0]), ErrNotNext},
-		"behind none":                         {provenAt(t, 1, 12, nil), ErrNotNext},
-		"at a slot below the last":            {provenAt(t, 1, 8, all[1]), ErrNotNext},
-		"in a later authority, behind none":   {provenAt(t, 2, 1, nil), ErrNotNext},
-		"in a later authority, not behind it": {provenAt(t, 2, 1, all[0]), ErrNotNext},
-		"another one at the last slot":        {provenAt(t, 1, 9, all[0], other), ErrDiffer},
-		"another one at an earlier slot":      {provenAt(t, 1, 4, nil, other), ErrDiffer},
-		"of another closure":                  {provenAt(t, 1, 12, all[1], func(p *proven) { p.Checkpoint.Manifest.Closure = id(3) }), ErrDiffer},
-		"of another cluster":                  {provenAt(t, 1, 12, all[1], func(p *proven) { p.Checkpoint.Manifest.Cluster = id(3) }), ErrDiffer},
-		"of another line of authorities":      {provenAt(t, 3, 1, all[1], sibling), ErrDiffer},
-		"with another digest":                 {bad(func(p *proven) { p.Digest[0] ^= 1 }), origintxn.ErrContradiction},
-		"without its table":                   {bad(func(p *proven) { p.Checkpoint.Mixed.Identities = nil }), origintxn.ErrContradiction},
-		"with a table of other operations":    {bad(func(p *proven) { p.Checkpoint.Mixed.Identities[3].Operation[0] = 7 }), origintxn.ErrContradiction},
-		"with one image":                      {bad(func(p *proven) { p.images = p.images[:1] }), origintxn.ErrContradiction},
-		"with an image too many":              {bad(func(p *proven) { p.images = append(p.images, picture(id(3), "")) }), origintxn.ErrContradiction},
+		"behind the one before the last":       {provenAt(t, 1, 12, all[0]), ErrNotNext},
+		"behind none":                          {provenAt(t, 1, 12, nil), ErrNotNext},
+		"at a slot below the last":             {provenAt(t, 1, 8, all[1]), ErrNotNext},
+		"in a later authority, behind another": {provenAt(t, 2, 1, provenAt(t, 1, 12, all[1])), ErrNotNext},
+		"another one at the last slot":         {provenAt(t, 1, 9, all[0], other), ErrDiffer},
+		"another one at an earlier slot":       {provenAt(t, 1, 4, nil, other), ErrDiffer},
+		"of another closure":                   {provenAt(t, 1, 12, all[1], func(p *proven) { p.Checkpoint.Manifest.Closure = id(3) }), ErrDiffer},
+		"of another cluster":                   {provenAt(t, 1, 12, all[1], func(p *proven) { p.Checkpoint.Manifest.Cluster = id(3) }), ErrDiffer},
+		"of another line of authorities":       {provenAt(t, 3, 1, all[1], sibling), ErrDiffer},
+		"with another digest":                  {bad(func(p *proven) { p.Digest[0] ^= 1 }), origintxn.ErrContradiction},
+		"without its table":                    {bad(func(p *proven) { p.Checkpoint.Mixed.Identities = nil }), origintxn.ErrContradiction},
+		"with a table of other operations":     {bad(func(p *proven) { p.Checkpoint.Mixed.Identities[3].Operation[0] = 7 }), origintxn.ErrContradiction},
+		"with one image":                       {bad(func(p *proven) { p.images = p.images[:1] }), origintxn.ErrContradiction},
+		"with an image too many":               {bad(func(p *proven) { p.images = append(p.images, picture(id(3), "")) }), origintxn.ErrContradiction},
 		"with a grant that is not over": {provenAt(t, 1, 12, all[1], func(p *proven) {
 			p.Checkpoint.Manifest.Unresolved = []record.NormalRef{*p.Checkpoint.Manifest.Sources[0].Last}
 		}), origintxn.ErrContradiction},
@@ -547,6 +549,43 @@ func TestStartsAreAloneInTheirDirectory(t *testing.T) {
 	for _, name := range filesOf(t, d, startDir+"/parts") {
 		if !isPart(name) || isPart(strings.ToUpper(name)) || isPart(name[1:]) {
 			t.Errorf("the name %q", name)
+		}
+	}
+}
+
+// The A of a later authority did not have the last start of this node. Its first start goes on from the
+// one that it had, or from none, and the next ones from that. The one that was left out stays, and can
+// be loaded, but nothing goes on from it any more.
+func TestTheChainGoesOnWithoutAStartThatTheNextADidNotHave(t *testing.T) {
+	all := chainOf(t)
+	for name, base := range map[string]*proven{"the one before": all[0], "none": nil} {
+		d := disk(t, 1, vfs.Lose)
+		s := openStarts(t, d, StartLimits{})
+		keepAll(t, s, all[0], all[1])
+		first := provenAt(t, 2, 1, base)
+		next := provenAt(t, 2, 5, first)
+		keepAll(t, s, first)
+		for what, x := range map[string]*proven{"the one left out": provenAt(t, 2, 5, all[1]), "one of before": provenAt(t, 2, 5, all[0]), "none": provenAt(t, 2, 5, nil)} {
+			if err := s.Keep(t.Context(), x.Start, x.images); !errors.Is(err, ErrNotNext) {
+				t.Errorf("behind %s, the next names %s: %v", name, what, err)
+			}
+		}
+		keepAll(t, s, next)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		d.Crash()
+		s = openStarts(t, d, StartLimits{})
+		if err := next.is(s, t.Context()); err != nil {
+			t.Errorf("behind %s: %v", name, err)
+		}
+		for _, x := range []*proven{all[0], all[1], first, next} {
+			if err := x.loaded(s.LoadDigest(t.Context(), x.Digest)); err != nil {
+				t.Errorf("behind %s: start %x: %v", name, x.Digest[:4], err)
+			}
+		}
+		if _, _, ok, err := s.LoadDigest(t.Context(), record.Hash{1}); ok || err != nil {
+			t.Errorf("a start that nobody kept: %v %v", ok, err)
 		}
 	}
 }

@@ -175,13 +175,13 @@ func (s *Starts) reopen(ctx context.Context, n startNote) error {
 // Keep makes a start durable that this node proved, with its images: first all parts, then its
 // digest. It returns nil only then. The same one again writes nothing. It refuses a start that is
 // not whole (origintxn.ErrContradiction), one that is not inside an authority
-// (origintxn.ErrUnsupported), one that does not name the last one that is kept as its predecessor,
-// or lies at or below it (ErrNotNext), and one of another closure or line of authorities, or
+// (origintxn.ErrUnsupported), one that does not name the last one of its authority that is kept as its
+// predecessor, or lies at or below it (ErrNotNext), and one of another closure or line of authorities, or
 // another one at the same slot (ErrDiffer).
 //
-// The first start of an authority has to name the last one of the authority before as well. A
-// history that was proven from another start has other images (item 9), so the node that left one
-// out would otherwise find that only when the digests are compared.
+// The first start of an authority may name any one of the authorities before, or none: the A of that
+// authority says which. This node can have one more than that A had when it took over, and the chain
+// then goes on without it. Nothing was trimmed for such a start, since not every node had it.
 func (s *Starts) Keep(ctx context.Context, start origintxn.Start, images []storage.Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -232,9 +232,27 @@ func (s *Starts) Load(ctx context.Context) (*origintxn.Start, []storage.Snapshot
 	if len(s.names) == 0 {
 		return nil, nil, false, nil
 	}
-	start, images, err := s.last(ctx)
+	start, images, err := s.whole(ctx, len(s.names)-1)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("keepstore: the last start: %w", err)
+	}
+	return start, images, true, nil
+}
+
+// LoadDigest is Load for the start with this digest, which need not be the last one.
+func (s *Starts) LoadDigest(ctx context.Context, digest record.Hash) (*origintxn.Start, []storage.Snapshot, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil, nil, false, s.err
+	}
+	i := slices.IndexFunc(s.kept, func(k keptStart) bool { return k.digest == digest })
+	if i < 0 {
+		return nil, nil, false, nil
+	}
+	start, images, err := s.whole(ctx, i)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("keepstore: start %x: %w", digest[:4], err)
 	}
 	return start, images, true, nil
 }
@@ -251,8 +269,8 @@ func (s *Starts) Digest(authority record.Hash, serial uint64) (digest record.Has
 	return s.kept[i].digest, true
 }
 
-func (s *Starts) last(ctx context.Context) (*origintxn.Start, []storage.Snapshot, error) {
-	raw, err := s.one(ctx, s.names[len(s.names)-1], s.limits.Bytes)
+func (s *Starts) whole(ctx context.Context, i int) (*origintxn.Start, []storage.Snapshot, error) {
+	raw, err := s.one(ctx, s.names[i], s.limits.Bytes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -391,6 +409,12 @@ func (s *Starts) follows(k keptStart) error {
 	}
 	if len(k.line) < len(x.line) || len(k.line) == len(x.line) && k.serial < x.serial {
 		return fmt.Errorf("%w: it lies below that one", ErrNotNext)
+	}
+	if len(k.line) > len(x.line) {
+		if k.predecessor != nil && !slices.ContainsFunc(s.kept, func(y keptStart) bool { return y.digest == *k.predecessor }) {
+			return fmt.Errorf("%w: it names %x, which is not kept", ErrNotNext, k.predecessor[:4])
+		}
+		return nil
 	}
 	if k.predecessor == nil || *k.predecessor != x.digest {
 		return fmt.Errorf("%w: it does not name %x as the one before it", ErrNotNext, x.digest[:4])
