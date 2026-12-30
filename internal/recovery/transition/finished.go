@@ -64,6 +64,17 @@ func (s *Store) Commits(ctx context.Context, volume record.UUID) (out []Commit, 
 	return out, nil
 }
 
+// LastHold is the reason of the hold that the log of attempt ends with, empty if it ends otherwise.
+func (s *Store) LastHold(ctx context.Context, attempt record.UUID) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recs, err := s.begun(ctx, attempt)
+	if err != nil || len(recs) == 0 || recs[len(recs)-1].Type != TypeHold {
+		return "", err
+	}
+	return recs[len(recs)-1].Reason, nil
+}
+
 // Reached says how far a step came in the log of attempt: its INTENT, and a COMPLETE of it.
 func (s *Store) Reached(ctx context.Context, attempt record.UUID, code uint16) (began, done bool, err error) {
 	s.mu.Lock()

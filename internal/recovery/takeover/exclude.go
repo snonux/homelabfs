@@ -37,7 +37,10 @@ type Excluder interface {
 	Exclude(ctx context.Context, c Case, node record.UUID) (transition.Outcome, error)
 	// StoredBytes are the digests of all requests that the attempt stored for a guest of node, rising.
 	StoredBytes(ctx context.Context, attempt, node record.UUID) ([]record.Hash, error)
-	// Verify reads the proofs again. It asks nobody.
+	// Again asks the broker once more, with a new nonce, about each stop that closes a launch of c.Open, and gives the evidence of its
+	// answers. It asks for no stop. One attempt needs it once: an answer that is stored is given again (I5).
+	Again(ctx context.Context, c Case) ([]transition.Evidence, error)
+	// Verify reads the proofs again, also those of Again. It asks nobody. A zero node is every node.
 	Verify(ctx context.Context, attempt, node record.UUID, ev []transition.Evidence) (bool, error)
 }
 

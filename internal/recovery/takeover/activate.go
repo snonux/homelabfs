@@ -20,11 +20,14 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
-// serveNotBuilt is why an attempt ends behind I4.
+// serveNotBuilt is why an attempt ends at V1: a node has nothing that serves a successor.
 const serveNotBuilt = "serve-not-built"
 
 // reasonMaybeActivated is of an attempt of an earlier launch that began I4 and has no answer in its log.
 const reasonMaybeActivated = "activation-unknown"
+
+// reasonNotServed is of an attempt of an earlier launch whose I4 is done, and whose V1 is not at both nodes.
+const reasonNotServed = "successor-not-served"
 
 // activates is I4. It reads etcd before the transaction and after every end of it: only that says what became of it, also
 // if the answer was lost, late or of an earlier try. etcd takes one at most, as it compares the grant and the activation of D1.
@@ -67,6 +70,9 @@ func (a *Attempt) mayActivate(ctx context.Context, r transition.Request) (out tr
 	}
 	if err = a.readyToActivate(ctx, r); err != nil {
 		out, err = a.surveyEnds(ctx, err)
+		return out, false, err
+	}
+	if err = a.looked(r); err != nil {
 		return out, false, err
 	}
 	return a.noEmergency(ctx)

@@ -1,6 +1,6 @@
 package normalnode
 
-// The asks of S1 to I3 at this node (task ad5, T8b, T11 and T12; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
+// The asks of S1 to V1 at this node (task ad5, T8b, T11 and T12; docs/spec/Takeover/13-building-the-messages.md, "The messages of S1
 // and S2"): what the library of takeover_report.go makes goes out in parts, and what the controller brings comes in in
 // parts and is checked as a whole before a byte of it is used.
 
@@ -40,6 +40,9 @@ func (n *Node) AskReport(ctx context.Context, authority record.Hash, closure rec
 
 // answerReport is participant.Reporter at this node.
 func (n *Node) answerReport(ctx context.Context, q participant.ReportRequest) record.ReportPart {
+	if again, ok := n.reportAgain(ctx, q); ok {
+		return again
+	}
 	p, err := n.promiseOf(q)
 	if err != nil {
 		return reportFailure(err)
@@ -227,6 +230,9 @@ func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.Repor
 }
 
 func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (left []byte, err error) {
+	if q.What >= record.ReportActivated {
+		return r.activates(ctx, q.What, raw)
+	}
 	if q.What >= record.ReportManifest {
 		return r.installs(ctx, q.What, raw)
 	}

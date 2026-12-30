@@ -22,7 +22,7 @@ const (
 	codeI4 uint16 = 100
 )
 
-// installer is the action of I1 to I4. The two nodes of I2 and I3 are B and C. A gave no promise and its launch is over, so it is
+// installer is the action of I1 to V1. The two nodes of I2 and I3 are B and C. A gave no promise and its launch is over, so it is
 // neither asked nor waited for: when it comes back, etcd tells it that there is a successor.
 type installer struct{ discoverer }
 
@@ -30,8 +30,11 @@ var _ transition.Installer = installer{}
 
 func (i installer) Perform(ctx context.Context, r transition.Request) (transition.Outcome, error) {
 	a := i.a
-	if r.Step.Code == codeI4 {
+	switch r.Step.Code {
+	case codeI4:
 		return a.activates(ctx, r)
+	case codeI5, codeV1:
+		return a.behindTheCommit(ctx, r)
 	}
 	if out, ok, err := a.noEmergency(ctx); !ok || err != nil {
 		return out, err
@@ -53,6 +56,8 @@ func (i installer) Verify(ctx context.Context, r transition.Request, ev []transi
 	switch {
 	case r.Step.Code == codeI4:
 		now, err = i.a.activation(ctx, r)
+	case r.Step.Code == codeI5 || r.Step.Code == codeV1:
+		return i.a.standsBehind(ctx, r, ev)
 	case i.a.past:
 		return true, nil
 	default:

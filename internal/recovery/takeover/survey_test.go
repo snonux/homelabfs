@@ -36,6 +36,7 @@ type paper struct {
 	writes int
 	atS5   record.ReportSaid
 	stores map[record.Hash]record.NormalAuthority // beside the authority that it runs under
+	serves *record.Hash                           // the successor that it serves
 }
 
 // desk is a world whose controllers go to I4.
@@ -55,6 +56,9 @@ type desk struct {
 	choice func(at *paper, what uint8, says *record.ReportChosen)
 	// install is what a node makes of what it says to I2 and I3. Nil changes nothing.
 	install func(at *paper, what uint8, says *record.ReportInstalled)
+	serve   bool     // the nodes can serve a successor
+	order   []string // what they kept and served, each once
+	active  func(at *paper, what uint8, q *record.ReportActive, says *record.ReportServing) error
 }
 
 func streamOf(l record.Launch) record.OriginStream { return frame(l, 1, 1).Stream }
@@ -189,6 +193,9 @@ func (p *paper) does(d *desk, q record.ReportAsk) ([]byte, error) {
 	}
 	if q.What == record.ReportSurvey {
 		return p.surveys(d, q)
+	}
+	if q.What >= record.ReportActivated {
+		return p.activates(d, q)
 	}
 	if q.What >= record.ReportManifest {
 		return p.installs(d, q)
@@ -365,8 +372,8 @@ func complete(a *Attempt) (out []string) {
 	return out
 }
 
-// S1 and S2 at each node, then S3 to I4, wherever the controller is. Then the attempt ends, and nobody is
-// asked to serve. Each step has its INTENT before the first ask of it.
+// S1 and S2 at each node, then S3 to I5, wherever the controller is. Then the attempt ends, as nothing can
+// serve here. Each step has its INTENT before the first ask of it.
 func TestToI4AndNoFurther(t *testing.T) {
 	for _, self := range []record.Launch{launch(nodeB, lifeB), launch(nodeC, lifeC)} {
 		d := surveyed3(t)
@@ -387,7 +394,7 @@ func TestToI4AndNoFurther(t *testing.T) {
 		if got := s.run(a); got != atI4 {
 			t.Fatal(got, a.detail)
 		}
-		if got := complete(a); !slices.Equal(got, []string{"49:1", "49:1", "50:1", "50:1", "51:1", "52:0", "53:3", "65:1", "66:1", "81:2", "82:2", "83:2", "84:1", "84:1", "97:1", "98:1", "98:1", "99:1", "99:1", "100:1"}) {
+		if got := complete(a); !slices.Equal(got, []string{"49:1", "49:1", "50:1", "50:1", "51:1", "52:0", "53:3", "65:1", "66:1", "81:2", "82:2", "83:2", "84:1", "84:1", "97:1", "98:1", "98:1", "99:1", "99:1", "100:1", "101:2", "101:2"}) {
 			t.Fatal(got)
 		}
 		d.whole("at the end", a.ID())
@@ -742,7 +749,10 @@ func TestANodeStartsAgainInTheSurvey(t *testing.T) {
 		if d.sent < at {
 			break
 		}
-		if got == atI4 { // nothing was asked of B behind it
+		if by, _ := d.activated(); by == a.ID() { // B is named in the activation: no other launch of it can take that over
+			if got != "NEEDS_OPERATOR("+launchOver+id(nodeB).String()+")" && got != atI4 {
+				t.Fatalf("message %d: %s (%s)", at, got, a.detail)
+			}
 			continue
 		}
 		if ended++; got != "NEEDS_OPERATOR(other-launch:"+id(nodeB).String()+")" && got != "NEEDS_OPERATOR(pair-changed)" {

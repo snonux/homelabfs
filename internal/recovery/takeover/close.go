@@ -32,8 +32,8 @@ type CloseConfig struct {
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
-	// Survey is S1 to S5 with L1 to M4 and I1 to I4 behind it, and needs Exclusion. Nil ends the attempt behind C4. No daemon
-	// may set it before I5 and V1 are built: from I4 on there is no way back, and nobody would serve.
+	// Survey is S1 to S5 with L1 to M4 and I1 to V1 behind it, and needs Exclusion. Nil ends the attempt behind C4. No daemon
+	// may set it before the roles of a node serve a successor: from I4 on there is no way back, and nobody would serve.
 	Survey *SurveyConfig
 }
 
@@ -231,8 +231,6 @@ func (a *Attempt) notBuilt() (step, reason string) {
 		return "C2", exclusionNotBuilt
 	case done(codeC4) > 0 && a.c.cfg.Close.Survey == nil:
 		return "C4", surveyNotBuilt
-	case done(codeI4) > 0:
-		return "I4", serveNotBuilt
 	}
 	return "", ""
 }

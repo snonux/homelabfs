@@ -82,7 +82,7 @@ func (e *Excluder) Verify(_ context.Context, attempt, node record.UUID, ev []tra
 	}
 	for _, x := range ev {
 		i := slices.IndexFunc(all, func(y participant.Exchange) bool {
-			return y.Target.Launch.Node == node && len(y.Proof) != 0 && sha256.Sum256(y.Proof) == x.Digest && bytes.Equal(y.Nonce[:], x.Locator)
+			return (node == record.UUID{} || y.Target.Launch.Node == node) && len(y.Proof) != 0 && sha256.Sum256(y.Proof) == x.Digest && bytes.Equal(y.Nonce[:], x.Locator)
 		})
 		if i < 0 || x.Class != transition.ClassFence {
 			return false, nil

@@ -57,6 +57,13 @@ type IntentGuard interface {
 	BeforeIntent(ctx context.Context, r Request) (ends bool, err error)
 }
 
+// Orderer is optionally implemented by an Action with a step whose instances have an order of their own: at V1 the partner serves before
+// the sequencer. Every other step takes its participants by their IDs.
+type Orderer interface {
+	// InOrder: the instances of the step begin in the order that Participants gives, which has to be the same each time.
+	InOrder(Step) bool
+}
+
 // ErrBytes: the bytes of a step that sends stored bytes are missing, or they are other ones than its
 // INTENT names. The attempt is QUARANTINED: built again, a promise can differ at equal counters.
 var ErrBytes = errors.New("transition: the stored bytes of the step are missing or other ones")

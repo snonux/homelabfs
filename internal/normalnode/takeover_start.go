@@ -152,6 +152,8 @@ type takeoverStart struct {
 	emergencyChanged func(error) bool // the same
 	successors       *SuccessorFiles  // nil: noSuccessor says why
 	noSuccessor      error
+	server           SuccessorServer // of V1; nil in every daemon until the roles can serve one
+	handed           *handedOver     // under reporting: what server was given, nil for nothing
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held

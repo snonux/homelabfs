@@ -240,27 +240,29 @@ func TestEtcdIsAwayAtEachCallOfTheInstall(t *testing.T) {
 func TestWhatStandsAgainstTheActivation(t *testing.T) {
 	c := id(nodeC).String()
 	for name, x := range map[string]struct {
-		do   func(d *desk, s *seat, a *Attempt)
-		want string
+		do     func(d *desk, s *seat, a *Attempt)
+		want   string
+		behind string // where I5 meets it, if it came behind the last look
 	}{
-		"an emergency":    {func(_ *desk, s *seat, _ *Attempt) { s.emergency = errors.New("a fork") }, "NEEDS_OPERATOR(EMERGENCY)"},
-		"B started again": {func(d *desk, _ *seat, _ *Attempt) { d.again(nodeB, 91) }, "NEEDS_OPERATOR(other-launch:" + id(nodeB).String() + ")"},
+		"an emergency": {func(_ *desk, s *seat, _ *Attempt) { s.emergency = errors.New("a fork") }, "NEEDS_OPERATOR(EMERGENCY)", "NEEDS_OPERATOR(EMERGENCY)"},
+		"B started again": {func(d *desk, _ *seat, _ *Attempt) { d.again(nodeB, 91) }, "NEEDS_OPERATOR(other-launch:" + id(nodeB).String() + ")",
+			"NEEDS_OPERATOR(" + launchOver + id(nodeB).String() + ")"},
 		"a frame of A at C": {func(d *desk, _ *seat, _ *Attempt) {
 			p := d.papers[id(nodeC)]
 			s := streamOf(launch(nodeA, lifeA))
 			p.frames[s] = d.journal(launch(nodeA, lifeA), 6)
-		}, "NEEDS_OPERATOR(survey-changed:" + c + ")"},
-		"no recovery at C":             {func(d *desk, _ *seat, _ *Attempt) { d.papers[id(nodeC)].forgets(d) }, "WAITING(choice:" + c + ")"},
-		"no successor at C":            {func(d *desk, _ *seat, _ *Attempt) { clear(d.papers[id(nodeC)].stores) }, "NEEDS_OPERATOR(no-successor:" + c + ")"},
-		"another launch of A is known": {func(d *desk, _ *seat, _ *Attempt) { d.b.knows = append(d.b.knows, launch(nodeA, 77)) }, "WAITING(discovery)"},
-		"a new policy":                 {func(d *desk, _ *seat, _ *Attempt) { d.raise() }, "NEEDS_OPERATOR(OTHER_REGISTRY_REVISION)"},
+		}, "NEEDS_OPERATOR(survey-changed:" + c + ")", atI4},
+		"no recovery at C":             {func(d *desk, _ *seat, _ *Attempt) { d.papers[id(nodeC)].forgets(d) }, "WAITING(choice:" + c + ")", atI4},
+		"no successor at C":            {func(d *desk, _ *seat, _ *Attempt) { clear(d.papers[id(nodeC)].stores) }, "NEEDS_OPERATOR(no-successor:" + c + ")", "NEEDS_OPERATOR(no-successor:" + c + ")"},
+		"another launch of A is known": {func(d *desk, _ *seat, _ *Attempt) { d.b.knows = append(d.b.knows, launch(nodeA, 77)) }, "WAITING(discovery)", "WAITING(discovery)"},
+		"a new policy":                 {func(d *desk, _ *seat, _ *Attempt) { d.raise() }, "NEEDS_OPERATOR(OTHER_REGISTRY_REVISION)", ""},
 		"a later attempt": {func(d *desk, s *seat, a *Attempt) {
 			q := a.reserveRequest()
 			q.Attempt, q.Supersedes = id(77), []record.UUID{a.ID()}
 			if _, err := s.client.MemoryClient.Reserve(d.t.Context(), q); err != nil {
 				d.t.Fatal(err)
 			}
-		}, "SUPERSEDED(reserved-by " + id(77).String() + ")"},
+		}, "SUPERSEDED(reserved-by " + id(77).String() + ")", ""},
 	} {
 		for _, when := range []string{"observe", "activate"} { // before the last look, and right before the transaction
 			t.Run(name+" at "+when, func(t *testing.T) {
@@ -279,9 +281,10 @@ func TestWhatStandsAgainstTheActivation(t *testing.T) {
 				if !done || when == "observe" && (got != x.want || by == a.ID()) {
 					t.Fatal(done, got, a.detail, by)
 				}
-				// etcd knows only of what it has itself. The rest came behind the last look: then the commit was before it.
+				// etcd knows only of what it has itself. The rest came behind the last look: then the commit was before it,
+				// and nobody serves before I5 has met it.
 				inEtcd := name == "a new policy" || name == "a later attempt"
-				if when == "activate" && ((by == a.ID()) == inEtcd || inEtcd && got != x.want || !inEtcd && got != atI4) {
+				if when == "activate" && ((by == a.ID()) == inEtcd || inEtcd && got != x.want || !inEtcd && got != x.behind) {
 					t.Fatal(got, a.detail, by)
 				}
 			})
@@ -333,7 +336,7 @@ func TestAnOldCopyOfEtcdBehindTheActivation(t *testing.T) {
 }
 
 // The controller lives, and its log fails right behind the commit. Meanwhile B is started again: nothing before I4 is asked for any
-// more, and the attempt is done.
+// more. The commit stands, and I5 says that the launch in it is over; no other launch of B gets the activation.
 func TestTheCommitIsFoundAgain(t *testing.T) {
 	d := surveyed3(t)
 	disk := newDisk(t, 3, vfs.Tear, vfs.Random)
@@ -349,11 +352,12 @@ func TestTheCommitIsFoundAgain(t *testing.T) {
 	}
 	disk.Left = -1
 	d.again(nodeB, 91)
-	sent := d.sent
-	if got := s.run(a); got != atI4 || d.sent != sent {
-		t.Fatal(got, a.detail, d.sent-sent)
+	if got := s.run(a); got != "NEEDS_OPERATOR("+launchOver+id(nodeB).String()+")" || d.nodes[id(nodeB)].facts.Activated != nil || a.last(codeI4, nil) == nil {
+		t.Fatal(got, a.detail)
 	}
-	d.over("the same launch", s, a)
+	if by, _ := d.activated(); by != a.ID() {
+		t.Fatal("etcd has", by)
+	}
 }
 
 // The process ends right before or behind the commit. The next one knows from its log that this attempt is not as any other, and a
@@ -398,7 +402,7 @@ func TestTheControllerEndsAtTheCommit(t *testing.T) {
 		}
 		_ = next.asks.Close()
 		last := d.sit(launch(nodeC, 92), disk)
-		if at, _, err := last.Last(t.Context(), id(volume)); err != nil || at.Name() != atI4 || !at.Over || at.Step != "I4" {
+		if at, _, err := last.Last(t.Context(), id(volume)); err != nil || at.Name() != atI4 || !at.Over || at.Step != "V1" {
 			t.Fatal(at, err)
 		}
 	}

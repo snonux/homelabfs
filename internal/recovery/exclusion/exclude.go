@@ -241,7 +241,7 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	if errors.Is(err, ErrNotSent) {
 		e.mu.Lock()
 		e.unsent[q.Nonce] = q
-		delete(e.next, of{c.Attempt, g.Target})
+		delete(e.next, of{c.Attempt, g.Target, g.again})
 		e.mu.Unlock()
 	}
 	switch {
@@ -252,7 +252,7 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	case err != nil:
 		return waitClose(g.node(), "exclusion: the broker gave no recorded stop: %w", err)
 	}
-	x := participant.Exchange{Question: true, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)}
+	x := participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)}
 	if _, _, err := e.checkAnswer(x, answer); err != nil {
 		return waitClose(g.node(), "exclusion: the answer is no proof: %w", err)
 	}
@@ -273,7 +273,7 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	n := 0
 	var last record.Hash
 	for _, x := range all {
-		if x.Question && x.Target == g.Target {
+		if x.Question && x.Target == g.Target && x.Again == g.again {
 			n, last = n+1, x.Nonce
 		}
 	}
@@ -293,7 +293,7 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	if q.Nonce, err = e.nonce(); err != nil {
 		return q, err
 	}
-	return q, e.cfg.Asks.StoreSent(ctx, c.Attempt, participant.Exchange{Question: true, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
+	return q, e.cfg.Asks.StoreSent(ctx, c.Attempt, participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
 }
 
 // again takes a question that never left this node, once.
@@ -313,10 +313,10 @@ func (e *Excluder) pause(attempt record.UUID, g guest, n int) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.cfg.Clock.Now()
-	if next := e.next[of{attempt, g.Target}]; now.Before(next) {
+	if next := e.next[of{attempt, g.Target, g.again}]; now.Before(next) {
 		return waitClose(g.node(), "exclusion: the broker had no proof, and is asked again in %v", next.Sub(now).Round(time.Second))
 	}
-	e.next[of{attempt, g.Target}] = now.Add(min(time.Duration(n+1)*firstPause, mostPause))
+	e.next[of{attempt, g.Target, g.again}] = now.Add(min(time.Duration(n+1)*firstPause, mostPause))
 	return nil
 }
 

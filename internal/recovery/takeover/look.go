@@ -130,6 +130,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if s.etcd.Err == nil {
 		err = errors.Join(c.kept(ctx, &l, s), c.committedBefore(ctx, &l, s, here, there), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
 	}
+	c.behindASuccessor(ctx, &l, s)
 	return s, l, errors.Join(err, ctx.Err())
 }
 

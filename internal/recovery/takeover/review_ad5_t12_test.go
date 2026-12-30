@@ -154,7 +154,9 @@ func TestReviewT12TheNextAttemptAtEachCall(t *testing.T) {
 		}
 		got := old.stops(first)
 		by, _ := d.activated()
-		if len(made) != 1 || by != made[0] || (got == atI4) != (by == first.ID()) {
+		// Behind its own commit the first one meets the new launch of C at I5: the activation is of a launch that is over.
+		mine := got == atI4 || got == "NEEDS_OPERATOR("+launchOver+id(nodeC).String()+")"
+		if len(made) != 1 || by != made[0] || mine != (by == first.ID()) {
 			t.Fatalf("call %d: made %v, etcd has %v, the first says %s", at, made, by, got)
 		}
 		if !came {
@@ -166,7 +168,8 @@ func TestReviewT12TheNextAttemptAtEachCall(t *testing.T) {
 	}
 }
 
-// B, or C, is started again behind the last look, before the transaction. The activation names a launch that is gone. What can anybody do then?
+// B, or C, is started again behind the last look, before the transaction. The activation names a launch that is gone. I5
+// says so (it was WAITING(serve-not-built), as if a server were all that is missing), and the status of the next command names it too.
 func TestReviewT12ADeadLaunchInTheActivation(t *testing.T) {
 	for _, node := range []byte{nodeB, nodeC} {
 		d := surveyed3(t)
@@ -179,7 +182,7 @@ func TestReviewT12ADeadLaunchInTheActivation(t *testing.T) {
 			}
 		}
 		a := s.start(d.command())
-		if got := s.run(a); got != atI4 {
+		if got := s.run(a); got != "NEEDS_OPERATOR("+launchOver+id(node).String()+")" {
 			t.Fatal(got, a.detail)
 		}
 		if node == nodeC {
@@ -188,8 +191,12 @@ func TestReviewT12ADeadLaunchInTheActivation(t *testing.T) {
 		_, active := d.activated()
 		cmd := d.command()
 		cmd.Supersedes = []record.UUID{a.ID()}
-		_, err := s.Start(t.Context(), cmd)
-		if !slices.Contains(names(err), BlockSucceeded) {
+		b, err := s.Start(t.Context(), cmd)
+		if node == nodeB { // the controller lives: the same attempt goes on, and says the same as long as B is another launch
+			if err != nil || b != a || s.run(b) != "NEEDS_OPERATOR("+launchOver+id(node).String()+")" {
+				t.Errorf("node %d: %v, %+v", node, err, b)
+			}
+		} else if !slices.Contains(names(err), BlockSucceeded) || !slices.Contains(names(err), BlockSuccessorOver) {
 			t.Errorf("node %d: against the old authority: %v", node, names(err))
 		}
 		t.Logf("node %d, against the old authority: %v", node, names(err))

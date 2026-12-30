@@ -191,6 +191,9 @@ func (c *Controller) Start(ctx context.Context, cmd Command) (*Attempt, error) {
 	if err := c.renewForACommand(ctx); err != nil {
 		return nil, err
 	}
+	if a, err := c.goesOn(ctx, cmd); a != nil || err != nil {
+		return a, err
+	}
 	c.beside(ctx, cmd.Volume)
 	cmd.Supersedes, cmd.NodesGone = slices.Clone(cmd.Supersedes), slices.Clone(cmd.NodesGone)
 	s, l, err := c.look(ctx, cmd, record.UUID{})
@@ -312,7 +315,10 @@ func (c *Controller) committed(ctx context.Context, s Stand) (Stand, error) {
 	case errors.As(err, new(*transition.DamagedLog)):
 		return s, nil // the next command reads it too and names the directory, and etcd says whether there is a successor
 	case done:
-		s.Step, s.Hold, s.Reason = "I4", transition.Waiting, serveNotBuilt
+		held, bad := c.cfg.Attempts.LastHold(ctx, s.Attempt)
+		if s.Step, s.Reason, err = "I4", reasonNotServed, bad; held == serveNotBuilt {
+			s.Step, s.Hold, s.Reason = "V1", transition.Waiting, serveNotBuilt
+		}
 	case began:
 		s.Step, s.Reason = "I4", reasonMaybeActivated
 	}
@@ -450,9 +456,10 @@ type Attempt struct {
 	reserved *coord.AttemptRecord   // of D2, read back
 	survey   surveyed
 	choice   chosen
-	asksPast bool // the log was read again, and etcd has to say whether it is past I4 (looksPast)
-	past     bool // etcd had the activation of this attempt then
-	sends    bool // its log has a promise, and an INTENT may name it
+	asksPast bool                 // the log was read again, and etcd has to say whether it is past I4 (looksPast)
+	past     bool                 // etcd had the activation of this attempt then
+	active   *record.ReportActive // what the look of I4 found, without the activation (looked)
+	sends    bool                 // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
 	told     string                     // the step of the last wait that Progress heard of, empty after any other word
@@ -591,6 +598,10 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	if s, err := a.stand(); err != nil || s.Over {
 		return s, true, err
 	}
+	if a.steps.Result() == transition.Finished {
+		a.over = &Stand{Attempt: a.id, Step: "V1", Finished: true, Over: true}
+		return *a.over, true, nil
+	}
 	// The step rule itself ended it, for example evidence that is not there any more.
 	action, why := participant.AskNeedsOperator, st.WaitReason
 	if rest, ok := strings.CutPrefix(why, "quarantined:"); ok {
@@ -646,10 +657,26 @@ func (a *Attempt) end(ctx context.Context, action participant.AskAction, problem
 	}
 	s := standOf(a.id, participant.AskEnd{Action: action, Problem: problem})
 	if open {
-		s.Step = "I4"
+		s.Step = a.behind()
 	}
 	a.over = &s
 	return nil
+}
+
+// behind is the step from I4 on that the attempt is at. The step rule can be at work, so only the log is asked.
+func (a *Attempt) behind() string {
+	step := "I4"
+	if a.log == nil {
+		return step
+	}
+	for _, r := range a.log.Records() {
+		if r.Type == transition.TypeIntent && r.Step > codeI4 {
+			if st, ok := transition.StepByCode(r.Step); ok {
+				step = st.ID
+			}
+		}
+	}
+	return step
 }
 
 // committing: the attempt began I4, so etcd may have its activation, whatever ends it now. Such an end is kept in this process alone:
