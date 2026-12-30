@@ -2,12 +2,14 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 )
 
 // Each node that may lead a recovery proves the checkpoints of the authority that runs for itself.
@@ -38,7 +40,7 @@ func (s *roleState) takenOver(ctx context.Context, a record.NormalAuthority, e r
 	}
 	t, ok, err := e.Takeovers.Load(ctx, hash)
 	if err != nil || !ok {
-		return in, nil, false, err
+		return in, nil, false, differs(err)
 	}
 	before, of, err := t.Lineage()
 	if err != nil {
@@ -90,9 +92,28 @@ func handOn(ctx context.Context, to takeovers, in origintxn.RecoverInput) error 
 		return err
 	}
 	if err := to.Keep(ctx, t); err != nil {
-		return fmt.Errorf("keep what this authority began from: %w", err)
+		return fmt.Errorf("keep what this authority began from: %w", notKept(err))
 	}
 	return nil
+}
+
+// errNotKept marks a refusal while a recovery kept what it rests on: a part of that can be on the
+// disks, though no authority was installed.
+var errNotKept = errors.New("the recovery evidence is not kept whole")
+
+func notKept(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errNotKept, differs(err))
+}
+
+// differs gives a store's word that the evidence is not of what it has the class of a contradiction.
+func differs(err error) error {
+	if errors.Is(err, keepstore.ErrDiffer) {
+		return fmt.Errorf("%w: %w", err, fsapi.Stale)
+	}
+	return err
 }
 
 // endedFirst asks whether the authorities before have ended on this node before anything is kept:

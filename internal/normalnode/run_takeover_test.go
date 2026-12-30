@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -208,7 +209,7 @@ func TestASecondTryBeginsFromWhatTheFirstOneKept(t *testing.T) {
 		t.Fatal("dark")
 	}
 	w.cut(false)
-	full := errors.New("no room on A's disk")
+	full := keepstore.ErrFull
 	d.before = func(role int) (keepstore.Backend, error) {
 		if role == roleA {
 			return nil, full
@@ -216,7 +217,7 @@ func TestASecondTryBeginsFromWhatTheFirstOneKept(t *testing.T) {
 		return d.disks[role], nil
 	}
 	w.lineage = append(w.lineage, w.authority)
-	if err := w.nodes[roleA].r.Install(w.authority); !errors.Is(err, full) {
+	if err := w.nodes[roleA].r.Install(w.authority); !errors.Is(err, full) || !strings.Contains(err.Error(), "more room") {
 		t.Fatalf("A serves without its evidence on its disk: %v", err)
 	}
 	w.lineage = w.lineage[:len(w.lineage)-1]

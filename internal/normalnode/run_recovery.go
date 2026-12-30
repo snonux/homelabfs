@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -34,8 +35,10 @@ import (
 
 // runEvidence is what was sealed of the volume before a new authority.
 type runEvidence struct {
-	// Predecessors are all authorities ever installed for the closure, oldest first, from
-	// the control root and never from a disk. None: the new authority is the first.
+	// Predecessors are all authorities that the control root ever decided for the closure,
+	// oldest first, also one that no node ever installed, and never from a disk. None: the new
+	// authority is the first. Once a list is in a kept record (Takeovers), one that differs is
+	// refused for good.
 	Predecessors []record.NormalAuthority
 	// Disks are those of all admitted nodes. One that is left out makes the recovery wait,
 	// unless Copies replace it (origintxn.RecoverInput).
@@ -191,11 +194,17 @@ func recoveryRefused(earlier, why error) error {
 	case errors.Is(why, fsapi.Unsupported):
 		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
 	case errors.Is(why, fsapi.Stale):
-		do = "The evidence contradicts the control root or itself. Hand in every authority that was ever installed, oldest first, and the disks as they are; this node does not choose between two disks"
+		do = "The evidence contradicts the control root or itself. Hand in every authority that the control root ever decided, oldest first, also one that was never installed, and the disks as they are; this node does not choose between two disks"
+	case errors.Is(why, keepstore.ErrFull):
+		do = "Give the store of the recovery evidence more room and install again. Remove nothing from it: it can be the only trace of an answer"
 	case errors.Is(why, errCopyGone):
 		do = "Hand in what is missing or in doubt and install again: the sealed disk of every admitted node and each launch that ended. A launch of B ended without a seal, and what it held in RAM went with it: nobody can hand that in any more. If the refusal is for an end of A's journal that was cut off, nothing shows now whether A acted on it, and the volume stays refused"
 	}
-	keep := "Nothing was written. Do not empty or replace the directories: they hold what clients were answered"
+	written := "Nothing was written"
+	if errors.Is(why, errNotKept) {
+		written = "The journals are as they were. Some of what the recovery rests on may be kept already, and the next try reads it"
+	}
+	keep := written + ". Do not empty or replace the directories: they hold what clients were answered"
 	if earlier == nil {
 		return fmt.Errorf("normalnode: %w. %s. %s", why, keep, do)
 	}
@@ -335,6 +344,9 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 		}
 	}
 	keep := e.Keep
+	if keep != nil {
+		keep = func(ctx context.Context, c []origintxn.Equivalent) error { return notKept(e.Keep(ctx, c)) }
+	}
 	if s.local != a.Sequencer {
 		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
 	}

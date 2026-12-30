@@ -19,7 +19,8 @@ import (
 // without starts each is larger than the one before. Bytes is 1 GiB by default here. ErrFull
 // refuses more, and the takeover with it. Nothing is removed yet.
 //
-// It is the only user of its directory until Close, and that is not the directory of a Store.
+// It is of one closure. It is the only user of its directory until Close, and that is not the
+// directory of a Store.
 type Takeovers struct {
 	files
 	kept []keptTakeover // as names

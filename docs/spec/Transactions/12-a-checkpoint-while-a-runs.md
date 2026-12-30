@@ -97,6 +97,12 @@ The rest is a plan.
    - *4096 floors* of one session. Each floor ever made is carried, also behind a start, and a
      successor issues each again. A client that keeps its session needs a rule by which old
      floors become one.
+   - *A return that A sealed* (Takeover, the return of a node). From then on no mixed checkpoint can
+     be made in that authority, from the baseline or behind a start: the capture gives the graph
+     rules no installed authorities, and they refuse every seal without them. If the node that
+     returned had staged a write that A then declined, the prefix and a recovery refuse as well
+     (`a fragment encloses another origin's grant`). Both fail closed. 6d has to solve it, or a
+     long-lived authority with one return in it is never trimmed.
    - *4096 sessions,* closed ones too, and *4096 answers* that no floor has retired. The second is
      the client's to bound. The first needs a rule for when a tombstone may go; until then it is
      refused as today.
@@ -265,20 +271,32 @@ The rest is a plan.
       A store refuses another record for a successor that it knows (`ErrDiffer`). Before the first
       write A asks that no authority before can be installed on its node any more, as before it
       keeps a copy (part 10, W1).
-    - *What it gives.* `Takeover.Evidence` is the input of the same recovery.
+    - *What it gives.* `Takeover.Evidence` is the input of the same recovery. `OwnWrites` and
+      `OthersWrites` are not in it: they are the reader's own, and one that lacks them refuses.
       `Takeover.Running` is that of a prefix of the successor: a node adds the successor's own
       frames from its own disk and nothing else. A frame of an earlier authority from its disk is
       refused, since the set is one for all.
-    - *A list that lacks an authority.* A recovery cannot see that from the journals. The records
-      can: of two takeovers of one closure the later one has the earlier successor in its list,
-      behind exactly that one's own list. A store refuses a record that does not fit all it has.
-      The list comes from the control root, so an authority that is in a record and not
-      there is a fault of the root or of whoever read it, also if that authority never served.
+    - *A list that lacks an authority.* The journals show it only once a later authority has a
+      chosen grant, which names the history that it began from. The records show it always: of two takeovers of
+      one closure the later one has the earlier successor in its list, behind exactly that one's
+      own list. A store refuses a record that does not fit all it has. So the list must have every
+      authority that the control root ever decided, also one that no node ever installed. **A
+      list that lacked one and is in a record refuses the right list too, for good,** also for
+      every later authority (`TestReview6b2AShortListIsKeptForGood`). No way out of that is built;
+      whoever reads the root for a daemon must not make that mistake, and a way out is to be
+      decided there.
+    - *One store for each closure.* A takeover of another closure in the same directory is refused
+      as one that does not fit.
     - *What it is not.* No proof: whoever takes it over trusts the leading A for having read the
       disks as they were, and for nothing else. An error in the reading is the same on all nodes, and
       the comparison of the digests of item 4 does not find it.
     - *Its size.* Without a start each record has the whole history again, and nothing removes
       one. The store takes 1 GiB by default and then refuses, and with it the takeover, by name.
+      A record was 2.2 times as large as the journals in it on a small history of real nodes, since it
+      has the grants of A twice and a reference for each frame. So a history of 50 MB fills the
+      store after about 9 takeovers without a start, and one takeover over 480 MB of journals does
+      not fit at all, though the recovery reads up to 256 MiB from each disk. `Keep` and `Load`
+      also hold the bytes in RAM beside the evidence. That is to be settled before a daemon sets it.
       Once a producer makes starts, a takeover begins at the last one and is short. When an old record may go
       is for 6e: not before every such node has a checkpoint of its successor or of a later one.
 
