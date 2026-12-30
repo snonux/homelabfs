@@ -69,19 +69,11 @@ type serveRun struct {
 // may do so (daemoncli/takeoverfence.go), and nothing changes before the first ServeSuccessor.
 func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 	t := n.takeover
-	switch {
-	case t == nil:
+	if t == nil {
 		return nil, ErrNoTakeover
-	case etcd == nil || n.grants == nil:
-		return nil, fmt.Errorf("%w: no client for etcd", ErrServeNotBuilt)
-	case n.repl.etcdGate == nil:
-		return nil, fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
-	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
-		return nil, fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
-	case n.client.reserved():
-		return nil, fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
-	case t.successors == nil:
-		return nil, fmt.Errorf("%w: %w", ErrServeNotBuilt, t.noSuccessor)
+	}
+	if err := n.lacksForServing(etcd); err != nil {
+		return nil, err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -92,6 +84,35 @@ func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 		t.server = t.serves
 	}
 	return t.serves, nil
+}
+
+// lacksForServing is why this node could serve no successor, nil if it can.
+func (n *Node) lacksForServing(etcd ActivationReader) error {
+	switch {
+	case etcd == nil || n.grants == nil:
+		return fmt.Errorf("%w: no client for etcd", ErrServeNotBuilt)
+	case n.repl.etcdGate == nil:
+		return fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
+	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
+		return fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
+	case n.client.reserved():
+		return fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
+	case n.takeover.successors == nil:
+		return fmt.Errorf("%w: %w", ErrServeNotBuilt, n.takeover.noSuccessor)
+	}
+	return nil
+}
+
+// cannotServe is why this launch would say serve-not-built at V1, as its facts have to say before anything is closed. A mount can
+// have come since the server was made.
+func (n *Node) cannotServe() error {
+	switch v := n.takeover.serving().(type) {
+	case nil:
+		return ErrServeNotBuilt
+	case *successorServer:
+		return n.lacksForServing(v.etcd)
+	}
+	return nil
 }
 
 // serving is what V1 asks: nil as long as nobody called Node.SuccessorServer.
@@ -219,18 +240,32 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	if err != nil {
 		return Served{}, err
 	}
+	if err := v.untilFree(ctx, r, func() error { return v.enters(ctx, s, k) }); err != nil {
+		return Served{}, err
+	}
+	if v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
+		v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
+	}
+	return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, nil
+}
+
+// untilFree tries again while somebody else has the place that the install needs. Such a try left a mark that lets no ask in before it. If
+// it comes to nothing the mark goes, or every ask would be BUSY until it is too old.
+func (v *successorServer) untilFree(ctx context.Context, r *serveRun, enters func() error) error {
 	for {
-		err := v.enters(ctx, s, k)
+		err := enters()
+		if err == nil {
+			return nil
+		}
 		if !errors.Is(err, participant.ErrAsked) && !errors.Is(err, participant.ErrOtherInstall) {
-			if err == nil && v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
-				v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
-			}
-			return Served{Authority: s.Hash, Launch: v.n.repl.local, Last: s.Through, View: s.View}, err
+			v.n.takeover.door.GiveUp(r.s.Hash)
+			return err
 		}
 		r.waitsNow()
 		select {
 		case <-ctx.Done():
-			return Served{}, ctx.Err()
+			v.n.takeover.door.GiveUp(r.s.Hash)
+			return ctx.Err()
 		case <-time.After(servePause):
 		}
 	}

@@ -63,7 +63,7 @@ func inControlDir(c Config, path string) bool {
 // takeoverFence is what the keys name. A nil one is a daemon without them.
 type takeoverFence struct {
 	node   normalnode.FenceOptions
-	broker exclusion.Broker
+	broker *brokerfiles.Client
 	orders *approvals.Orders
 	base   func(ctx context.Context) ([]string, error) // makes the file for a node that comes back
 	settle func(ctx context.Context, isNew bool) error
@@ -102,6 +102,16 @@ func (s *replicationServe) openTakeoverFence(ctx context.Context, c Config) (_ *
 	}
 	s.limitMemory()
 	return f, nil
+}
+
+// over takes away what the attempt that ended still asks the broker for: a request that a person carries later would stop a guest for nothing.
+func (f *takeoverFence) over() error {
+	if f == nil {
+		return nil
+	}
+	ctx, end := context.WithTimeout(context.Background(), asideTime)
+	defer end()
+	return f.broker.Clear(ctx)
 }
 
 // options are for normalnode.TakeoverOptions.

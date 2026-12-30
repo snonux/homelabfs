@@ -28,7 +28,7 @@
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
 | `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd; `own-journal-unreadable`: an own journal is damaged, and an attempt was begun whose promise it [may have](13-building-the-messages.md#the-steps-of-t6). Keep the directory, put that one file back from a copy that has it, and restart; without one the node waits for a successor |
-| `JOIN_RECORD` | One other node of the authority that runs, with this build and the settings of the fence broker: this launch has no right before that node has its [join record](11-broker-process.md#the-join-record-at-the-nodes). Then it passes. If the error names a file or another record of this launch, a person looks and keeps it |
+| `JOIN_RECORD` | One other node of the authority that runs, with this build and the settings of the fence broker: this launch has no right before that node has its [join record](11-broker-process.md#the-join-record-at-the-nodes). Then it passes. If the error names a file or another record of this launch, a person looks and keeps it. With `JOINS_CLOSED` in it nothing helps this authority: a takeover ends it, and the node comes back under the successor |
 | `EMERGENCY` | The end of the emergency, by its own procedure, then a restart |
 | `OTHER` | `error` and the log say what failed |
 
@@ -162,6 +162,7 @@ T3, 2026-12-27. `homelabfs takeover-plan --config FILE [--volume UUID --lost-nod
 | `OTHER_GRANT`, `OTHER_ACTIVATION`, `GRANT_WITHOUT_ITS_ACTIVATION`, `EPOCH_NOT_ABOVE`, `ATTEMPT_LIVE` | grant (with its owner and launch) and activation are for exactly this authority and of one write; the next epoch is above; no attempt has the volume that is not the active one |
 | `SUCCESSOR_ACTIVE` | etcd has no successor of this authority activated. Else a takeover of it is done, and no other can be made: go on with the authority that the line names. `SUCCESSOR_LAUNCH_OVER` or `SUCCESSOR_OF_ANOTHER_NODE` beside it say [who can](19-the-successor.md#i5-and-v1) |
 | `NEEDS_OPERATOR(etcd-restored)`, `KEPT_ACTIVATION_UNREADABLE` | only for a takeover, not in the plan: etcd lacks [an activation that a node keeps](19-the-successor.md#the-kept-activation), or that cannot be read |
+| `CANNOT_SERVE` | only for a takeover with the [keys of a whole one](19-the-successor.md#the-keys-of-a-whole-takeover), not in the plan: a node of the pair has nothing that serves a successor |
 
 **`not_known` is never empty.** Always in it: slots and transactions that only A has, A's disk, whether A runs, the broker with its guard and proof, the other node, front ends elsewhere, the controller's rights in etcd. An unread frame is unknown, never none, and always a block; if only the time was too short (12 s), `FRAMES_NOT_READ_HERE` stands here too, with how many are left at least. `slots.at_least` is what this node knows, never the number of all.
 

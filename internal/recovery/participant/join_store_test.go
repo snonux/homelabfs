@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -51,7 +52,7 @@ func TestAJoinRecordStays(t *testing.T) {
 	other := joinOf(1)
 	other.Authority = record.Hash{8}
 	for _, j := range []Join{joinOf(1), joinOf(2), other, joinOf(1)} {
-		if err := s.Keep(t.Context(), j); err != nil {
+		if err := s.Keep(t.Context(), j, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,7 +63,7 @@ func TestAJoinRecordStays(t *testing.T) {
 		} {
 			j := joinOf(1)
 			edit(&j)
-			if err := s.Keep(t.Context(), j); !errors.Is(err, ErrJoinConflict) {
+			if err := s.Keep(t.Context(), j, nil); !errors.Is(err, ErrJoinConflict) {
 				t.Fatalf("another %s: %v", what, err)
 			}
 		}
@@ -81,7 +82,7 @@ func TestWhatIsNoJoinRecord(t *testing.T) {
 	} {
 		j := joinOf(1)
 		edit(&j)
-		if err := s.Keep(t.Context(), j); !errors.Is(err, ErrInvalid) {
+		if err := s.Keep(t.Context(), j, nil); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
@@ -102,7 +103,7 @@ func TestADamagedJoinRecordIsNotNone(t *testing.T) {
 		disk := newDisk(t, 1, vfs.Lose)
 		s := openJoins(t, disk)
 		for _, j := range []Join{joinOf(1), joinOf(2), other} {
-			if err := s.Keep(t.Context(), j); err != nil {
+			if err := s.Keep(t.Context(), j, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -113,7 +114,7 @@ func TestADamagedJoinRecordIsNotNone(t *testing.T) {
 		if got, err := s.Joins(t.Context(), record.Hash{9}); !errors.As(err, &bad) || got != nil {
 			t.Errorf("%s: %v, %v", what, got, err)
 		}
-		if err := s.Keep(t.Context(), joinOf(5)); !errors.As(err, &bad) {
+		if err := s.Keep(t.Context(), joinOf(5), nil); !errors.As(err, &bad) {
 			t.Errorf("%s: kept beside it: %v", what, err)
 		}
 		if got, err := s.Joins(t.Context(), record.Hash{8}); err != nil || len(got) != 1 {
@@ -125,7 +126,7 @@ func TestADamagedJoinRecordIsNotNone(t *testing.T) {
 func TestTheDirectoryOfTheJoinRecords(t *testing.T) {
 	disk := newDisk(t, 1, vfs.Lose)
 	s := openJoins(t, disk)
-	if err := s.Keep(t.Context(), joinOf(1)); err != nil {
+	if err := s.Keep(t.Context(), joinOf(1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenJoinStore(t.Context(), disk, cluster); err == nil {
@@ -161,7 +162,7 @@ func TestJoinRecordsPowerCutAtEveryOperation(t *testing.T) {
 			s, fired := openJoins(t, disk), disk.crashAt(at)
 			var kept []Join
 			for n := byte(1); n <= 2; n++ {
-				if s.Keep(t.Context(), joinOf(n)) != nil {
+				if s.Keep(t.Context(), joinOf(n), nil) != nil {
 					break
 				}
 				kept = append(kept, joinOf(n))
@@ -176,7 +177,7 @@ func TestJoinRecordsPowerCutAtEveryOperation(t *testing.T) {
 			if err != nil || len(got) < len(kept) || len(got) > len(kept)+1 || !slices.Equal(got[:len(kept)], kept) {
 				t.Fatalf("mode %d, operation %d: %d kept, %+v, %v", mode, at, len(kept), got, err)
 			}
-			if err := errors.Join(s.Keep(t.Context(), joinOf(1)), s.Keep(t.Context(), joinOf(2))); err != nil {
+			if err := errors.Join(s.Keep(t.Context(), joinOf(1), nil), s.Keep(t.Context(), joinOf(2), nil)); err != nil {
 				t.Fatal(err)
 			}
 			knows(t, s, joinOf(1), joinOf(2))
@@ -198,7 +199,7 @@ func TestAJoinRecordAfterAFailedWrite(t *testing.T) {
 			}
 			return nil
 		})
-		if err := s.Keep(t.Context(), joinOf(1)); err == nil {
+		if err := s.Keep(t.Context(), joinOf(1), nil); err == nil {
 			t.Fatalf("operation %d: no error", at)
 		}
 		disk.set(func(int, string, string) error { return errCut })
@@ -206,7 +207,7 @@ func TestAJoinRecordAfterAFailedWrite(t *testing.T) {
 			t.Fatalf("operation %d: %v beside a disk that cannot be read", at, got)
 		}
 		disk.set(nil)
-		if err := s.Keep(t.Context(), joinOf(1)); err != nil {
+		if err := s.Keep(t.Context(), joinOf(1), nil); err != nil {
 			t.Fatal(at, err)
 		}
 		knows(t, s, joinOf(1))
@@ -229,7 +230,7 @@ func TestTheMostJoinRecords(t *testing.T) {
 	}
 	s := openJoins(t, newDisk(t, 1, vfs.Lose))
 	s.joins[record.Hash{9}] = &joined{all: all}
-	if err := s.Keep(t.Context(), joinOf(0xee)); !errors.Is(err, ErrFull) {
+	if err := s.Keep(t.Context(), joinOf(0xee), nil); !errors.Is(err, ErrFull) {
 		t.Fatal(err)
 	}
 }
@@ -274,4 +275,43 @@ func second[T any](_ T, err error) error {
 		return fmt.Errorf("no error")
 	}
 	return err
+}
+
+// Who reads behind the moment from which no new record is let in sees all that are ever kept: a record that is on its way then is seen, and
+// every later one is refused. The same one again is no new one.
+func TestARecordOnItsWayAtTheClose(t *testing.T) {
+	s := openJoins(t, newDisk(t, 1, vfs.Lose))
+	closed := errors.New("closed")
+	asked, goes, kept, read := make(chan struct{}), make(chan struct{}), make(chan error, 1), make(chan []Join, 1)
+	go func() {
+		kept <- s.Keep(t.Context(), joinOf(1), func() error { close(asked); <-goes; return nil })
+	}()
+	<-asked // nothing was closed when it looked
+	go func() {
+		all, err := s.Joins(t.Context(), record.Hash{9})
+		if err != nil {
+			t.Error(err)
+		}
+		read <- all
+	}()
+	select {
+	case all := <-read:
+		t.Fatalf("read beside a record that may still be kept: %v", all)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(goes)
+	if err := <-kept; err != nil {
+		t.Fatal(err)
+	}
+	if all := <-read; !slices.Equal(all, []Join{joinOf(1)}) {
+		t.Fatal(all)
+	}
+	refuses := func() error { return closed }
+	if err := s.Keep(t.Context(), joinOf(2), refuses); !errors.Is(err, closed) {
+		t.Fatal(err)
+	}
+	if err := s.Keep(t.Context(), joinOf(1), refuses); err != nil {
+		t.Fatal("the same again:", err)
+	}
+	knows(t, s, joinOf(1))
 }

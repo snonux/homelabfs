@@ -121,12 +121,12 @@
 
 ## `I5` and `V1`
 
-**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which a daemon has only with [its keys](#the-keys-of-a-whole-takeover). At a node without it an attempt ends at `V1` with `WAITING(serve-not-built)`, with the activation kept at both nodes. *Decided under the owner's delegation; the owner may override.*
+**Built** 2026-12-30 (T12: `internal/recovery/takeover/serve.go`, `exclusion/again.go`, `normalnode/takeover_activated.go`), behind the same option. **What serves is a seam:** `normalnode.SuccessorServer`, which a daemon has only with [its keys](#the-keys-of-a-whole-takeover). A node without it says `CANNOT_SERVE` in its facts, so the looks of `D1`, `D5` and before `I4` refuse it. At `V1` it would be `WAITING(serve-not-built)`. *Decided under the owner's delegation; the owner may override.*
 
 | Step | What happens | Evidence |
 | --- | --- | --- |
 | `I5`, at both | Etcd still has the activation that `I4` read. Every old launch's close is verified again from what is recorded, as at `C4`. **The broker is asked once more** about each stop that `C3` used, with a new nonce, against the floor of both nodes (duty 7). Then [ask 12](13-building-the-messages.md#the-messages-of-s1-and-s2): the node keeps the activation | the broker's new answers; the digest of what the node keeps |
-| `V1`, at C and **then** at B | Ask 13: the node serves the successor, C as the next partner first, so that B finds it. It answers with the authority, its own launch, the last slot and the digest of the view | what it serves, bound to the manifest there |
+| `V1`, at C and **then** at B | Ask 13: the node serves the successor, C as the next partner first, so that B finds it. It answers with the authority, its own launch, the last slot and the digest of the view. Behind B's answer C is asked once more, as it can have been started again meanwhile | what it serves, bound to the manifest there |
 
 - **The question of `I5` orders nothing.** There is one confirmed answer for each attempt and guest; a repeat takes it from the log. A broker that does not know the stop any more has lost what it signed: `WAITING(close:<node>)`, and nobody serves.
 - **At the node** both asks hold all of it against its own disk, as the look of `I4` does (recovery, manifest, stored authority), and keep the activation before the server is called, whichever ask comes first. The node has the activation from the controller; it does not read etcd here. **Whoever builds the server reads the grant and the activation itself before it serves,** and compares the view that it built with the digest in the ask, which is the controller's word from `M4`.
@@ -146,8 +146,8 @@
 | `NEEDS_OPERATOR(successor-not-served)` | the process ended behind `I4`: the command says which of the two it is |
 | `NEEDS_OPERATOR(activation-other:<node>)`, `(activation-file:<node>)`, `(successor-other:<node>)` | the node keeps [another activation](#the-kept-activation), or reads another one in etcd before it serves; it cannot read what it keeps; or it serves another successor already |
 | `NEEDS_OPERATOR(serve-differs:<node>)`, `(serve-invalid:<node>)` | it serves something else than it was asked for; what it said is refused |
-| `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. `discovery` also if a launch of A came up behind `C4` that nobody closed |
-| `WAITING(serve-not-built)` | the end of this build |
+| `WAITING(serve:<node>)`, `(close:<node>)`, `(floor-unknown:<node>)`, `(discovery)`, no answer | goes on by itself. A launch of A that comes up behind `C1` gets [no right](11-broker-process.md#the-join-record-at-the-nodes) and is no wait |
+| `WAITING(serve-not-built)` | nothing serves there. `CANNOT_SERVE` comes before it |
 
 **Open:** which authority a node starts with; a launch of the activation that is over, a second takeover (T14); `authority-register` over a successor (T14); [the conditions from T18](../../design/Takeover-in-the-daemon.md#conditions-of-t9-and-t12-from-t18) that are about the server.
 
@@ -204,9 +204,9 @@ The serving side of `V1`, **built** 2026-12-30 (T12, second part: `normalnode/su
 - **Who can write in the directory is trusted** for what the broker does not sign ([duties](../../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers)), and for the approval.
 - **Memory:** the daemon sets Go a soft limit of five eighths of the memory of its system, 1.25 GiB of 2, unless `GOMEMLIMIT` is set.
 
-**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of. The join records and floors are the real ones; only the clock of `C3` is quicker. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
+**Shown by** `TestOneCommandRunsAWholeTakeover` and `TestAWholeTakeoverWaitsForThePersonAndTheBroker`: three daemons and a real etcd, clients of B and C, A gone; no approval, one for another launch and no broker are waits in which nobody serves and no guest is stopped; then `FINISHED`, new writes, and every one that a client was told of; also with the guest and the daemon of A started again at `I5`, which stay without a right. The join records and floors are the real ones; only the clock of `C3` is quicker. The broker is the real state machine behind files, over a host that only pretends to have guests. **Not shown:** a real broker process, host or guest.
 
-**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; [a daemon of A that starts again behind `I4`](11-broker-process.md#the-join-record-at-the-nodes); the daemon side of [a node that comes back](21-a-node-that-comes-back.md), and checkpoints behind a takeover.
+**Open before a real use:** [3, 6 and K3](11-broker-process.md#c3-at-the-node) of the review of T10; checkpoints behind a takeover, also with [a node that came back](21-a-node-that-comes-back.md).
 
 ## Without the disk of A
 

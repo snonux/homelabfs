@@ -126,6 +126,9 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	shut := n.factsShut(f)
 	out.Answered = n.factsAnswered(&l)
 	n.factsOfNode(&l, f, shut.unless(out.Answered))
+	if err := n.cannotServe(); err != nil {
+		l.add(takeover.BlockCannotServe, "", "%v", err)
+	}
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}
@@ -154,6 +157,11 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
 		d.room, d.activated, d.activatedErr = room, kept, keptErr
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
+		if x := n.takeover.fence; x != nil {
+			d.joinsOf = a.Sequencer.Node
+			d.joinsClosed = n.closedToJoins(hash, d.joinsOf)
+			d.joined, _ = x.joins.Joins(ctx, hash) // C3 reads them itself, and has the error
+		}
 		return d
 	})
 }
@@ -328,7 +336,7 @@ func (n *Node) factsLaunches(f planFacts) []record.Launch {
 		}
 	}
 	for node, l := range f.peers {
-		if slices.Contains(f.authority.Admitted, node) {
+		if slices.Contains(f.authority.Admitted, node) && n.takeover.fence.mayTell(l, f.disk) {
 			out = append(out, l)
 		}
 	}

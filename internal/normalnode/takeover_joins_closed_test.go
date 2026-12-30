@@ -1,0 +1,157 @@
+package normalnode
+
+// Behind C1 no new launch of the lost node joins (task ad5, T12; docs/spec/Takeover/11-broker-process.md, "The join record at the nodes").
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+)
+
+// promises is C1 at node m.
+func (w *fenceWorld) promises(n *Node, m byte) {
+	w.t.Helper()
+	h := w.hosts[m]
+	p, err := record.DecodeTransitionPromise(h.promise(5))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if r, err := n.Promises().Promise(w.t.Context(), h.auth, p, h.grants); err != nil || r.Outcome != promise.Accepted {
+		w.t.Fatal(r, err)
+	}
+}
+
+// brings is the join record of launch l of node m, as it comes to n.
+func (w *fenceWorld) brings(n *Node, m byte, l record.Launch) record.FenceSaid {
+	w.t.Helper()
+	j := participant.Join{Authority: w.hosts[2].hash(), Daemon: l, Guest: w.rig.Guest(id(m)).Target, Generation: l.Incarnation}
+	raw, err := participant.EncodeJoin(id(1), j)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n.tellFence(w.t.Context(), record.ControlHeader{Authority: j.Authority, Sender: l}, record.FenceAsk{What: record.FenceJoin, Bytes: raw})
+}
+
+// Both nodes of the pair have promised. A daemon of A that starts again is let in by neither, stays held by name and has no right, and what C3
+// reads does not change. The record of before is still confirmed, C can be started again, and the launch of A joins under the successor.
+func TestNoNewLaunchOfAJoinsBehindThePromise(t *testing.T) {
+	w := newFenceWorld(t)
+	a, b, c := w.start(3), w.start(4), w.start(2)
+	for _, n := range []*Node{a, b, c} {
+		w.installs(n)
+	}
+	first := a.repl.local
+	w.stop[3]()
+	w.promises(b, 4)
+	w.waitsUntilJoined(w.start(3)) // one that has not promised is enough
+	w.stop[3]()
+	w.promises(c, 2)
+	runs := func() int {
+		got, err := c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got)
+	}
+	before := runs()
+
+	again := w.start(3)
+	w.waits(again, "JOINS_CLOSED")
+	if again.repl.Installed() || runs() != before {
+		t.Fatalf("%d launches, before %d", runs(), before)
+	}
+	for _, n := range []*Node{b, c} {
+		if said := w.brings(n, 3, again.repl.local); said.State != record.FenceNotSaid {
+			t.Fatalf("%+v", said)
+		}
+	}
+	if !slices.ContainsFunc([]*Node{b, c}, func(n *Node) bool { return w.brings(n, 3, first).State == record.FenceTold }) {
+		t.Fatal("the record of the launch that had rights is not confirmed any more")
+	}
+
+	next := w.hosts[2].auth // the successor: another thread brings it to A
+	next.ManifestVersion++
+	next.Sequencer, next.OwnerPartner = b.repl.local, c.repl.local
+	if err := again.join(t.Context(), next, ptHash(t, next)); err != nil {
+		t.Fatal("under the successor:", err)
+	}
+
+	w.stop[2]()
+	c = w.start(2)
+	_, _ = c.InstallAuthority() // the promise holds it, and it can take part in the next attempt
+	if err := c.takeover.fence.mayHaveRights(w.hosts[2].hash()); err != nil {
+		t.Fatal(err)
+	}
+	if got := runs(); got != before+1 {
+		t.Fatalf("%d launches, before %d", got, before)
+	}
+}
+
+func (w *fenceWorld) waitsUntilJoined(n *Node) {
+	w.t.Helper()
+	_, _ = n.InstallAuthority()
+	if err := n.takeover.fence.mayHaveRights(w.hosts[2].hash()); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A controller hears of a launch of A that has a session and no record only as long as it can still join, for the attempt waits for its record.
+// One that it heard of joins also behind the promise. Of B every session counts.
+func TestAControllerHearsOfNoLaunchThatNeverJoins(t *testing.T) {
+	w := newFenceWorld(t)
+	c := w.start(2)
+	w.start(4)
+	w.installs(c)
+	h := w.hosts[2]
+	a1, a2, b2 := record.Launch{Node: id(3), Incarnation: id(77)}, record.Launch{Node: id(3), Incarnation: id(78)}, record.Launch{Node: id(4), Incarnation: id(79)}
+	hears := func(l record.Launch) bool {
+		f := planFacts{authority: h.auth, hash: h.hash(), peers: map[record.UUID]record.Launch{l.Node: l}, disk: c.factsDisk(t.Context(), h.auth, h.hash())}
+		return slices.Contains(c.factsLaunches(f), l)
+	}
+	if !hears(a1) {
+		t.Fatal("a launch of A that can join")
+	}
+	w.promises(c, 2)
+	if !hears(a1) || hears(a2) || !hears(b2) {
+		t.Fatal(hears(a1), hears(a2), hears(b2))
+	}
+	if said := w.brings(c, 3, a2); said.State != record.FenceNotSaid {
+		t.Fatalf("%+v", said)
+	}
+	if said := w.brings(c, 3, a1); said.State != record.FenceTold {
+		t.Fatalf("the attempt waits for it: %+v", said)
+	}
+	if got := w.joins(c); !slices.ContainsFunc(got, func(j participant.Join) bool { return j.Daemon == a1 }) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Behind a second takeover the last promise names another authority. What the node keeps of the activation has the first one still.
+func TestJoinsStayClosedUnderASuccessor(t *testing.T) {
+	w := newFenceWorld(t)
+	c := w.start(2)
+	h := w.hosts[2]
+	if err := c.closedToJoins(h.hash(), id(3)); err != nil {
+		t.Fatal(err)
+	}
+	next := nextPair(h.auth, 2)
+	seen := sawActive(t, next, h.auth, 7)
+	if err := c.takeover.successors.Store(next, []record.Hash{h.hash()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.takeover.successors.KeepActivation(seen); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []byte{2, 3, 4} {
+		if err := c.closedToJoins(h.hash(), id(m)); !errors.Is(err, ErrJoinsClosed) {
+			t.Fatal(m, err)
+		}
+	}
+	if err := c.closedToJoins(seen.Authority, id(3)); err != nil {
+		t.Fatal(err)
+	}
+}

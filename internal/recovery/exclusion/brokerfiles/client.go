@@ -1,12 +1,14 @@
 package brokerfiles
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -22,11 +24,16 @@ const lookPause = 200 * time.Millisecond
 type Client struct {
 	dir   string
 	clock transport.Clock
+
+	mu    sync.Mutex
+	calls map[string]int       // the asks that a call waits for now, by their names
+	named map[record.Hash]bool // each question and request that had a name once, by its bytes
 }
 
 var _ exclusion.Broker = (*Client)(nil)
 
-// NewClient makes dir if it is not there. What an earlier launch of the daemon asked and nobody waits for goes.
+// NewClient makes dir if it is not there. What an earlier launch of the daemon asked goes: its attempt is over, a later one asks with
+// other bytes, and nobody shall stop a guest for the old one any more.
 func NewClient(ctx context.Context, dir string, clock transport.Clock) (*Client, error) {
 	if clock == nil {
 		return nil, errors.New("brokerfiles: no clock")
@@ -34,18 +41,34 @@ func NewClient(ctx context.Context, dir string, clock transport.Clock) (*Client,
 	if err := prepare(dir); err != nil {
 		return nil, err
 	}
+	c := &Client{dir: dir, clock: clock, calls: map[string]int{}, named: map[record.Hash]bool{}}
+	return c, c.Clear(ctx)
+}
+
+// Clear takes away every ask that no call waits for, with what came to it. It is for the end of an attempt.
+func (c *Client) Clear(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.clear(ctx, "")
+}
+
+// clear leaves the ask but. The caller holds mu.
+func (c *Client) clear(ctx context.Context, but string) error {
 	for _, sub := range []string{askDir, answerDir} {
-		old, err := names(ctx, filepath.Join(dir, sub))
+		old, err := names(ctx, filepath.Join(c.dir, sub))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, name := range old {
-			if err := os.Remove(filepath.Join(dir, sub, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
+			if name == but || c.calls[name] > 0 {
+				continue
+			}
+			if err := os.Remove(filepath.Join(c.dir, sub, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
 			}
 		}
 	}
-	return &Client{dir: dir, clock: clock}, nil
+	return nil
 }
 
 // Submit implements exclusion.Broker.
@@ -78,25 +101,97 @@ func (c *Client) Current(ctx context.Context, vm record.UUID, launch codec.NodeL
 }
 
 // call waits for the answer until ctx ends. An answer that is refused is no answer: nobody writes a second one, so it is an error.
+//
+// A question or a request that has no answer by the deadline stays, and the next call with the same bytes goes on with it: a carrier
+// may take any time. Of a guard only the word to this very call counts, and a caller that leaves before the deadline wants nothing any more.
 func (c *Client) call(ctx context.Context, kind string, body []byte) (a answer, err error) {
-	name, err := newName(kind)
-	if err != nil {
-		return a, fmt.Errorf("%w: %w", exclusion.ErrNotSent, err)
+	name, sent, err := c.begin(ctx, kind, body)
+	if name == "" {
+		return a, err
 	}
-	asks, answers := filepath.Join(c.dir, askDir), filepath.Join(c.dir, answerDir)
-	sent, named, err := write(asks, name, ask{Version: version, Kind: kind, Body: body})
-	if !named {
-		return a, fmt.Errorf("%w: %w", exclusion.ErrNotSent, err)
-	}
-	defer func() {
-		_ = os.Remove(filepath.Join(asks, name)) // what stays is removed at the next start
-		_ = os.Remove(filepath.Join(answers, name))
-	}()
+	stays := false
+	defer func() { c.end(name, stays) }()
 	if err != nil {
 		return a, err
 	}
+	a, err = c.answered(ctx, kind, name, sent)
+	if stays = err != nil && kind != kindCurrent && errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, ctx.Err()); stays {
+		err = fmt.Errorf("%w: %w", exclusion.ErrStillAsked, err)
+	}
+	return a, err
+}
+
+// begin gives the ask that lies with these bytes, or puts a new one there. One question or request is open at a time, so another one that
+// lies there is asked by nobody any more. The word about a guard is wanted beside one. Without a name nothing was asked by this call; that is ErrNotSent only if no earlier call asked it either.
+func (c *Client) begin(ctx context.Context, kind string, body []byte) (name string, sent []byte, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	of := digestOf(kind, body)
+	notSent := func(err error) (string, []byte, error) {
+		if c.named[of] {
+			return "", nil, err
+		}
+		return "", nil, fmt.Errorf("%w: %w", exclusion.ErrNotSent, err)
+	}
+	if name, sent, err = c.lies(ctx, kind, body); err != nil {
+		return notSent(err)
+	}
+	if kind != kindCurrent {
+		if err = c.clear(ctx, name); err != nil {
+			return notSent(err)
+		}
+	}
+	if name == "" {
+		if name, err = newName(kind); err != nil {
+			return notSent(err)
+		}
+		var named bool
+		if sent, named, err = write(filepath.Join(c.dir, askDir), name, ask{Version: version, Name: name, Kind: kind, Body: body}); !named {
+			return notSent(err)
+		}
+		if kind != kindCurrent {
+			c.named[of] = true
+		}
+	}
+	c.calls[name]++
+	return name, sent, err
+}
+
+// lies looks for the ask of an earlier call. Of a guard there is none.
+func (c *Client) lies(ctx context.Context, kind string, body []byte) (string, []byte, error) {
+	if kind == kindCurrent {
+		return "", nil, nil
+	}
+	asks := filepath.Join(c.dir, askDir)
+	all, err := names(ctx, asks)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, name := range all {
+		var q ask
+		if raw, err := read(asks, name, &q); err == nil && q.check(name) == nil && q.Kind == kind && bytes.Equal(q.Body, body) {
+			return name, raw, nil
+		}
+	}
+	return "", nil, nil
+}
+
+func (c *Client) end(name string, stays bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.calls[name]--; c.calls[name] > 0 {
+		return
+	}
+	delete(c.calls, name)
+	if !stays {
+		_ = os.Remove(filepath.Join(c.dir, askDir, name)) // what is left goes with the next call
+		_ = os.Remove(filepath.Join(c.dir, answerDir, name))
+	}
+}
+
+func (c *Client) answered(ctx context.Context, kind, name string, sent []byte) (a answer, err error) {
 	for {
-		_, err := read(answers, name, &a)
+		_, err := read(filepath.Join(c.dir, answerDir), name, &a)
 		if err == nil {
 			err = a.check(kind, sent)
 		}

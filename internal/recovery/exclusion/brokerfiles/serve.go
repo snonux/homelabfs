@@ -3,7 +3,6 @@ package brokerfiles
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,8 +35,8 @@ func Serve(ctx context.Context, dir string, b exclusion.Broker) (answered int, e
 		if errors.Is(bad, fs.ErrNotExist) {
 			continue // the node waits no more
 		}
-		if bad == nil && (q.Version != version || fileName.FindStringSubmatch(name)[1] != q.Kind) {
-			bad = fmt.Errorf("%w: %s is no ask of this version", ErrInvalid, name)
+		if bad == nil {
+			bad = q.check(name)
 		}
 		if bad != nil {
 			err = errors.Join(err, bad)

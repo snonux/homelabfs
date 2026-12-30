@@ -540,7 +540,7 @@ func (x *takeoverVMs) comesTo(attempt, what string, is func(*admin.TakeoverContr
 				return fmt.Errorf("%+v", c)
 			}
 			if now != said {
-				x.t.Logf("%s: %s", now, c.Detail)
+				x.t.Logf("%s %s: %s", time.Now().Format(time.TimeOnly), now, c.Detail)
 			}
 			said = now
 			return nil

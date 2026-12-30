@@ -1,5 +1,9 @@
 # Independent review: T12, first part, `I1` to `I4` (task ad5)
 
+> **What:** the independent reviews of T12, each with its findings, their cures and its verdict.
+> **When:** before curing a finding, or before the [keys of a whole takeover](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover) are used.
+> **Sections:** the first part, `I1` to `I4` (F1 to F6); The second part, `I5`, `V1` and the broker's files (G1 to G5); The third part, the join records, the floors and the daemon (H1 to H4). This summary is not normative; the text below decides.
+
 2026-12-30, of `980f514f5` to `6631c6545`, against [part 19](../spec/Takeover/19-the-successor.md#the-authority-its-manifest-and-the-activation), the rows `I1` to `I4` and the T18 rules of part 06, and [the design](../design/Takeover-in-the-daemon.md). My tests are `review_ad5_t12_test.go` in `internal/recovery/takeover` and `internal/normalnode`.
 
 **Verdict: PASS with conditions.** With an etcd that keeps what it took, I found no way to two activations, to an activation without the manifest and the authority at both nodes, or to one behind a newer attempt. With an etcd from an old copy there is one: F1. No daemon can reach this code, so nothing is due before the merge.
@@ -91,11 +95,13 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 | G4 | "The guard still stands" from an earlier ask counts for a later one | low | the same |
 | G5 | Three small ones | low | with the above |
 
-**Two tests are red:** one for G2 and one for G4.
+**All five are cured,** each at its own place below. **Two tests were red:** one for G2 and one for G4.
 
 ## G1: nobody asks whether a node can serve
 
 `Node.SuccessorServer` refuses a node with transactions, with a lab mount, without shared journals, or without a client for etcd. Its answer comes at the start of the daemon. The facts do not have it: `ownFacts` always says `Asks: record.ReportLast` (`takeover_facts.go`), and neither `D1` nor the look before `I4` asks for more. So such a node goes through `C1` and `I4`, and says `serve-not-built` at `V1`. `goesOn` refuses to go on after that, and another build or setting needs a new start, whose launch is not in the activation. The volume is closed for good, until T14. `TestNothingServesHere` of the author shows the way. By reading for a real daemon.
+
+**Cured** 2026-12-30: `CANNOT_SERVE` in the facts, asked at `D1`, `D5` and before `I4` (`TestWhoCannotServeIsRefusedBeforeTheCommit`).
 
 **Cure:** the facts say whether this launch has a server. `D1` refuses by a name of its own, and the look before `I4` asks once more, where an end does no harm yet.
 
@@ -103,11 +109,15 @@ The author's tests and the proof over three daemons, which I did not repeat; a r
 
 `TestReviewT12bFinishedWithoutC`, **red**. The controller is at B. C answers ask 13 and is started again. B serves, and the attempt ends `FINISHED`: "nothing: B and C serve the successor authority", nobody has to look. In truth nobody can write, for good until T14, as C's new launch is not in the authority. B can take long at `V1`, so this is more than the moment that no check can close. No write is lost.
 
+**Cured** 2026-12-30: `partnerServesStill` makes ask 13 at C again; the test is green.
+
 **Cure:** at `V1` of B, behind its answer, ask C once more (its facts, as `pairOver` does, or ask 13). Another launch is `successor-launch-over`, no answer is a wait.
 
 ## G3: the time for a carrier
 
 The package says that "a person or a script" brings each file. `exclusion.question` gives its call one minute (`shortTime`), and `submit` gives three to `Submit` **and** `Current` together. `Client.call` removes the ask when that time is over, and each try has a new name; a question has a new nonce too. So an answer that comes later is thrown away. A carrier that needs more than a minute never brings a recorded stop. One that needs more than 90 s for each way never gets an attestation taken, although the guest of A is stopped, since the attestation is stored only behind `Current`. The pauses between questions grow to one hour, so after a day without a carrier an ask is there for one minute of each hour. At `I5` the volume is closed meanwhile. By reading. It fails closed.
+
+**Cured** 2026-12-30: [the calls as files](../spec/Takeover/11-broker-process.md#the-calls-as-files), `TestC3OverASlowCarrier`. The names stay random: behind an answer *the host could not* the same bytes need another one.
 
 **Cure:** let the ask lie as long as its question or request is open, under a name that is made of its bytes, and take the answer at a later call. Both are signed, and a question has its nonce. Only `Current` needs a fresh ask each time. Or say in the text that only a script with a round trip of some seconds works.
 
@@ -115,12 +125,14 @@ The package says that "a person or a script" brings each file. `exclusion.questi
 
 `TestReviewT12bAnOldWordAboutTheGuard`, **red**. Two asks of the kind `current` about one guard have the same bytes, so also the same digest. Only the file name tells them apart, and it is not in the answer. An answer to the first, under the name of the second, is taken, though the guard went on since. It is the one word without a signature that lets a proof in. It takes a carrier that mixes up names; the comment of the package says that this cannot matter. For the other kinds it does not: a question has a nonce, and a request is one operation.
 
+**Cured** 2026-12-30 as proposed; the test is green.
+
 **Cure:** put the name of the file into the ask. Then the digest binds it.
 
 ## G5: small ones
 
-- Behind `I4` the attempt has 1024 questions (`maxQuestions`), and then asks for "a new command". A new command goes on with the same attempt, so it can never ask again. That takes more than a month.
-- If a try of `enters` left its mark at the door and the next one ends with another error, nobody takes the mark back (`GiveUp`). Every ask is `BUSY` until the mark is too old, two pauses of the node. A wait, no more.
+- Behind `I4` the attempt has 1024 questions (`maxQuestions`), and then asks for "a new command". A new command goes on with the same attempt, so it can never ask again. That takes more than a month. **Cured:** `I5` has no last question.
+- If a try of `enters` left its mark at the door and the next one ends with another error, nobody takes the mark back (`GiveUp`). Every ask is `BUSY` until the mark is too old, two pauses of the node. A wait, no more. **Cured:** a try that ends takes it back.
 - `serves` in the spec is shown by a proof that asks the server itself. The way through the door was not run anywhere; my test does it now.
 
 ## What I attacked and what held
@@ -142,3 +154,76 @@ The package says that "a person or a script" brings each file. `exclusion.questi
 ## Not checked in the second part
 
 A real etcd restored from a snapshot; the failed install and the emergency in the middle of `enters` in a running node; a power cut of a real disk; a real broker behind the files; how long `V1` takes over a large volume, and its memory; FreeBSD but for `go vet`. I did not repeat the author's tests, but ran the five red ones of the first part: green.
+
+# The third part: join records, floors, and the keys of the daemon
+
+2026-12-30, of `17eef1ada` to `a71db8702`, against [the join record](../spec/Takeover/11-broker-process.md#the-join-record-at-the-nodes), [its rule](../spec/Takeover/08-rc01-close-and-notes.md#t2-launch-join) and [the keys](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover). My tests are `review_ad5_t12c*_test.go` in `internal/recovery/takeover` and `internal/daemoncli`.
+
+**Verdict: PASS with conditions.** I found no launch that gets a right before its record is synced where a controller reads it, no record that is read as none, and no stop or proof for another launch, guest or attempt. Without the keys nothing starts anew. But one write that a client was told of can be lost (H2), and a takeover that the records already show to be hopeless still closes the volume (H1). Nothing is due before the merge, as both need the keys. **H1 and H2 are due before anybody sets the keys on a volume that is needed.**
+
+| # | Finding | Severity | Due |
+| --- | --- | --- | --- |
+| H1 | The dry look says yes where `C3` or `C4` then waits for good: a guest that was started again, and a known launch without a record | **high** | before the keys are used |
+| H2 | The first write of the successor can undo a write of a client that was told OK | **medium**: an answered write is lost, but only the access time of the root | the same |
+| H3 | The dry look has no time limit | low | with H1 |
+| H4 | Below the write floor nobody can read behind a takeover | low | text now, cure before a real use |
+
+**Four tests are red:** two for H1, one each for H2 and H3.
+
+## H1: yes, and then closed for good
+
+Part 19 says: "What cannot be fenced is refused before a node is stopped." `Excluder.Look` goes "up to the first question", and these three pass it. `takeover-start` is taken, `D2` and `D3` stop B and C, and nothing brings the volume back.
+
+1. **A was started again in a new launch of its guest,** as after a power cut. Its daemon cannot serve under the old authority, but it writes its join record, as `installOrHold` joins also while something else holds the node. Then there are two launches of one guest and no recorded stop: `C3` orders no stop (`alone`). This is the usual way to lose A, and a person whose A came back and does not serve gives this very command.
+2. **C was started again in a new launch of its guest,** as for an update of its system, at any time before. The old launch can only be closed by a recorded stop, and nobody recorded one (`spare`).
+3. **B or C knows a later launch of A by a session, and it has no record:** A went down again before it joined, or ran without the keys. `C4` waits with `discovery` for good. `D1` has that launch in its facts and does not hold it against the records.
+
+`TestReviewT12cAGuestThatWasStartedAgain` (1 and 2) and `TestReviewT12cAKnownLaunchWithoutARecord` (3), **red**. That such a launch cannot be proven is known (finding 3 of the [review of T10](REVIEW-ad5-t10.md)). New is that the command does not say so, although all of it is in what `D1` reads.
+
+**Cure:** in the look, a guest with more than one open launch, or an old launch of B or C in an earlier launch of its guest, is `CANNOT_FENCE`, unless the log of the asks has a recorded stop of it. Each launch of `Facts.Launches` and of `begun` has to be in the records, else `discovery`, which at `D1` refuses. An attempt that takes the place of one that has already closed B and C may go on, since nothing is lost by that (`TestC3AfterAPowerCut` needs it). `TestC3CoversALaunchThatWasTold` begins with case 3, so it has to be told of the launch behind `D1`. The same lines belong into the plan. Until then part 19 has to say what the look does not see.
+
+A related gap stays by design: a broker that is away, or whose key is not that of the allowlist, shows only at `C3`.
+
+## H2: a write that is undone
+
+`TestReviewT12cTheFirstWriteHidesNoWriteOfAClient`, **red in two of five runs**. A client of C sets the access time of the root while `V1` ends, and is told OK. `writesFirst` looked for a slot before that and found none, and its own call is in the queue behind the client's. It sets the time from before the takeover. The answered write is gone, at both nodes.
+
+The comment names this danger for the mode and takes the access time instead, but it is the same for that. `touch` and `utimensat` on the root of a mount are ordinary calls, and clients that waited out the takeover all come at this moment.
+
+**Cure:** look for the slot again where the mutations run one by one, in the worker of C's client (`Client.run`), right before the call is sent. Only C takes calls and the lab mount is excluded, so nothing that was answered can come between.
+
+## H3: a look without a time
+
+`TestReviewT12cTheLookOfC3HasTheTimeOfALook`, **red**. `Facts`, `Emergency` and `Selected` have one minute each (`one_look.go`), as a disk that hangs does not hear the end of a context. `Exclusion.Look` has none. It reads the join records and the floors of this node under the locks of their stores, which a write to a disk that hangs keeps. Then `takeover-start` does not come back, and `takeover-end` gets no turn. **Cure:** put it into `CloseConfig.bounded`, like `Selected`.
+
+## H4: reads need room for a write
+
+Below the write floor each new write is refused before it gets a slot (`diskRoom.begin`). So `writesFirst` tries again every 200 ms and never gets its certificate, and all reads stay `UNAVAILABLE`, though a full volume could be read before the takeover. No write is lost, and it passes once there is room. By reading. **Now:** say it in part 19 and in the plan. **Before a real use:** a reply that needs no slot, or room that is kept for this one.
+
+## The tests whose expectations changed
+
+None was weakened.
+
+- `TestReviewCuresC4Keeps…` and `TestReviewAStaleJoinRecordIsNotBelieved` were tests that *show* a finding; they now want its cure, `TestReviewCuresC4Keeps…` for the next attempt too.
+- `TestReviewAd5T19ALaterLaunchOfA` wants a wait where it wanted `C4`, and has the old way as a case of its own.
+- `TestTheNextAttemptAsksForTheRecordedStop` has a wait more, and `TestTheGuardWentOn` gives the later launch the record that a real one has.
+- `TestTheBrokerDoesNotConfirm` lost the case of a launch that is named and then not named any more. `TestALaunchThatIsNamedBehindTheCommit` has it, and wants more: nobody serves.
+- The two list tests let one file through, and hold it to exactly the uses that it has.
+
+## What I attacked in the third part and what held
+
+By reading, against the author's tests, which I read and did not repeat.
+
+- **A right before the record:** `mayHaveRights` stands in `beforeInstall`, which every install passes, also that of the successor, whose hash is another one and needs a record of its own. The memory of a confirmed record is of one launch and one authority. A peer that is older, has no keys, another allowlist or a disk that hangs confirms nothing.
+- **Where it is read:** a record of A is at B or C, one of B or C at its own node, and a controller reads both. If only one node has the keys, the other one of the pair refuses to say its records, or A has none: `discovery` at `D1`, and nobody is stopped.
+- **After a crash or a failed write:** each load syncs the directory and every file before it is believed, so "the same record again" is never one that is only in the cache. A temporary file is ignored, and nobody was told of it.
+- **Damaged, doubled, stale:** an error for the authority; two that differ are a conflict, also across the two nodes; a recorded stop that names a launch of the guest without a record is no proof. What is *missing* is seen by the frames and by what was named once. A control root of B or C that is lost can hide an old launch that only it had, as part 11 says.
+- **Another launch, guest or attempt:** the request is made of the guest in the record and of the attempt, and the approval is compared with both, and with the run. Its digest is that of the bytes that were read, so a file that changes behind that changes nothing. A copy, a link, a file under another number, a second use, and a used number that was written anew all approve nothing. The used numbers come from the log, not from the files.
+- **`takeover-floors`:** a floor that any node can show refuses the word "new", or is taken. The word passes for a guest that was stopped only if the control roots of both nodes that had the floor are lost at once **and** the person is wrong. A damaged one is never replaced.
+- **`Selected`:** from the end of each copy to the first certificate, the highest slot over all journals of A. In a round only the prefix that is durable is visible; unopened, the files are synced first. Too low is harmless, as the survey takes what both disks have. Too high cannot be, as it is on the disk of the controller, and `S2` brings it to the other node. A round that changes meanwhile is an error, not an old answer.
+- **The first write otherwise:** it begins once behind a finished install, ends with the node or with another authority, and a repeat of `V1` starts no second one. A crash of C ends the launch, and with it all of this.
+- **Without the keys:** no store, no limit on the memory, no server, no writer; `takeover-start` is `TAKEOVER_NOT_BUILT`, now with another text. Two things differ at a node with `all_origin_takeover` alone: it says 14 asks, so an older partner is `OLDER_BUILD`, and `takeover-floors` is known there and refused with a line in the audit.
+
+## Not checked in the third part
+
+A real host, guest or broker; a real power cut; FreeBSD but for `go vet`, and there not the size of the memory; the soft limit under a report of full size; a second takeover. I did not repeat the author's tests or the three-daemon proofs. My test for H2 did not run with `-race`; the other three are red with it too. G1 to G5 and the daemon of A behind `I4` are cured elsewhere and were not looked at.

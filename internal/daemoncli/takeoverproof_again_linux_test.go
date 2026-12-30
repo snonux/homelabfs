@@ -68,6 +68,7 @@ func TestProofASecondTakeover(t *testing.T) {
 	}
 
 	for _, m := range []int{0, 2} { // D1 of the next takeover, at both nodes that go on
+		x.server(m) // what a daemon with the keys does at its start
 		if f := p.factsOf(m, m); len(f.Blocks) != 0 || hashOfAuthority(t, f.Authority) != x.asks[2].Hash || !f.Room {
 			t.Errorf("daemon %d says for the next takeover %+v", m, f.Blocks)
 		}

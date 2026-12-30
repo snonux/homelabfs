@@ -23,11 +23,13 @@ var (
 	// ErrNotStopped is the broker's word, for a question, that it has no completed stop of the launch. Only then is a stop
 	// asked for. A client gives it for nothing else, least of all for silence.
 	ErrNotStopped = errors.New("exclusion: the broker recorded no completed stop of this launch")
-	// ErrNotSent: the client knows that nothing left this node, so the nonce is as good as new.
+	// ErrNotSent: the client knows that nothing left this node, by this call or an earlier one, so the nonce is as good as new.
 	ErrNotSent = errors.New("exclusion: nothing was sent to the broker")
+	// ErrStillAsked: the time of the call is over, and what it asked still waits for its answer. A later call with the same bytes gets that.
+	ErrStillAsked = errors.New("exclusion: the broker has not answered yet, and its answer is still waited for")
 )
 
-// Broker is a client of the fence broker. It returns when ctx ends. Every error but the two above says nothing. No answer
+// Broker is a client of the fence broker. It returns when ctx ends. Every error but those above says nothing. No answer
 // is trusted for what it says beside a signature, but two: ErrNotStopped and UNKNOWN can at worst cause a stop that a person
 // has approved.
 type Broker interface {
@@ -132,7 +134,8 @@ type Excluder struct {
 	random io.Reader
 
 	mu     sync.Mutex
-	unsent map[record.Hash]codec.StopQuestion // by their nonce: stored, and they surely never left this node
+	open   map[record.Hash]codec.StopQuestion // by their nonce: stored, and to be sent as they are (ErrNotSent, ErrStillAsked)
+	taken  map[record.Hash][]byte             // attestations by the nonce of their request, whose guard nobody was heard about yet
 	next   map[of]time.Time                   // the earliest next question
 	joined map[record.Hash][]record.Launch    // the daemon launches that a proof stands for, by its digest
 }
@@ -150,7 +153,7 @@ func New(cfg Config) (*Excluder, error) {
 	}
 	cfg.Allowlist = slices.Clone(cfg.Allowlist)
 	return &Excluder{cfg: cfg, digest: sha256.Sum256(cfg.Allowlist), allow: allow, key: slices.Clone(allow.AttestationKey[:]), random: rand.Reader,
-		unsent: map[record.Hash]codec.StopQuestion{}, next: map[of]time.Time{}, joined: map[record.Hash][]record.Launch{}}, nil
+		open: map[record.Hash]codec.StopQuestion{}, taken: map[record.Hash][]byte{}, next: map[of]time.Time{}, joined: map[record.Hash][]record.Launch{}}, nil
 }
 
 // Exclusion is the whole of it for takeover.CloseConfig.

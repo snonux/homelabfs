@@ -114,6 +114,9 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
+		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve
+			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockCannotServe })
+		}
 		l.node(cmd, f)
 	}
 	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {

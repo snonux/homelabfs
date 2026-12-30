@@ -473,9 +473,10 @@ type PlacementAck struct {
 // the sender installed the header's authority, it read its own journal root and
 // found no data of the authority's volumes from another authority. A node that
 // did not look sends nothing. Rule says under which key it looked: 1 the client path,
-// 2 the gated checkpoint producer, 3 both. All look for the same.
+// 2 the gated checkpoint producer, 3 both. All look for the same. With 4 beside it the sender's control directory says that its
+// journals may hold phase slots of transactions (cluster.Lifetime.MarkPhaseSlots).
 type EarlierDataChecked struct {
-	Rule uint8 `wire:"min=1,max=3"`
+	Rule uint8 `wire:"min=1,max=7"`
 }
 
 // FormationVote phases.

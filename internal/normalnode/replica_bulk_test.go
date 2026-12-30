@@ -10,7 +10,19 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
+// The resync that runs need on both nodes of the pair ends B's pin over the connection that the
+// daemon really makes, and not only over one with room for a whole chunk in a message.
 func TestReplicaCheckpointAcrossBulk(t *testing.T) {
+	t.Run("the daemon's limits", func(t *testing.T) { replicaCheckpointAcrossBulk(t, daemonLimits(t)) })
+	t.Run("a chunk in a message", func(t *testing.T) {
+		limits := daemonLimits(t)
+		limits.Message, limits.Bytes = 8<<20, 16<<20
+		replicaCheckpointAcrossBulk(t, limits)
+	})
+}
+
+func replicaCheckpointAcrossBulk(t *testing.T, limits transport.Limits) {
+	t.Helper()
 	const seed = 4520
 	w, b, own, stream, covered := review4m5PinWorld(t, seed)
 	if err := writePoliciesOnA(t, w); err != nil {
@@ -20,8 +32,7 @@ func TestReplicaCheckpointAcrossBulk(t *testing.T) {
 	copyJournalsTo(t, w, c.round.receiver)
 	requireResyncPolicy(t, c, stream, covered)
 	s := newSocketNetWith(t, seed, true, func(_ int, cfg *transport.Config) {
-		cfg.Limits.Message = 8 << 20
-		cfg.Limits.Bytes = 16 << 20
+		cfg.Limits = limits
 	})
 	n := catchUpOver(t, s)
 	n.open(roleB, roleA)

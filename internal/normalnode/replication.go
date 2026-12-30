@@ -82,13 +82,16 @@ type ReplicationConfig struct {
 	Dependencies   Dependencies
 	Reads          ReadSource
 	Roles          *RoleConfig
-	Carrier        *CarrierOptions
-	Delivery       *DeliveryOptions
-	Retention      *RetentionOptions
-	Readiness      *ReadinessOptions
-	Promises       *PromiseOptions
-	Placement      *PlacementOptions
-	SnapshotGate   bool
+	// phaseSlots is for a node without runs in a cluster whose A may have them: its journals get
+	// copies of phase slots (Node.markPhaseSlots). Only tests set it, as RoleConfig.runs.
+	phaseSlots   bool
+	Carrier      *CarrierOptions
+	Delivery     *DeliveryOptions
+	Retention    *RetentionOptions
+	Readiness    *ReadinessOptions
+	Promises     *PromiseOptions
+	Placement    *PlacementOptions
+	SnapshotGate bool
 	// PlanSnapshotRequests enables class 2 planning against the installed
 	// single-volume authority on a gated producer.
 	PlanSnapshotRequests bool
@@ -139,14 +142,15 @@ type Replication struct {
 	mu sync.Mutex
 	// pinEnd is where a copy ended when this launch first found that it does not know what
 	// was released of it (run_partner_pin.go, latched).
-	pinEnd    map[record.OriginStream]uint64
-	authority *record.NormalAuthority
-	hash      record.Hash
-	sessions  map[fsapi.UUID]*session
-	excluded  atomic.Pointer[restartLatch] // latched until installation, even on disconnect
-	left      []record.Launch              // of a node that came back: its launches before the one of now
-	checked   record.Hash                  // the authority this node's own disk passed the check for
-	confirmed map[fsapi.UUID]bool          // nodes that said so of theirs, under hash (unconfirmed)
+	pinEnd     map[record.OriginStream]uint64
+	authority  *record.NormalAuthority
+	hash       record.Hash
+	sessions   map[fsapi.UUID]*session
+	excluded   atomic.Pointer[restartLatch] // latched until installation, even on disconnect
+	left       []record.Launch              // of a node that came back: its launches before the one of now
+	checked    record.Hash                  // the authority this node's own disk passed the check for
+	phaseSlots bool                         // the control directory says that the journals may hold phase slots (Node.markPhaseSlots)
+	confirmed  map[fsapi.UUID]bool          // nodes that said so of theirs, under hash (unconfirmed)
 	// earlier refuses an authority over data on this node's disk, whoever installs it.
 	// Set before the first install, and only by takeJournal; or nil.
 	earlier func(context.Context, record.NormalAuthority) error

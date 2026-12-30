@@ -137,9 +137,8 @@ type Node struct {
 	earlierMu     sync.Mutex      // guards earlier and whole; a transition looks without installMu
 	earlier       earlierFinding
 	// phaseLook lets the look for earlier data read the whole disk for phase slots, and
-	// refuse this node's own chain if it holds one (lookAtEarlierData). The key for runs
-	// must set it on every node that has no runs; nothing sets it today, as no daemon can
-	// write a phase slot.
+	// refuse this node's own chain if it holds one (lookAtEarlierData). markPhaseSlots sets
+	// it on a node without runs whose control directory says that there may be one.
 	phaseLook bool
 	whole     wholePass     // guarded by earlierMu
 	askTime   time.Duration // of one ask of a takeover step
@@ -357,10 +356,39 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		n.services = append(n.services, startOwnSlotWatch(r, time.Now, slotHolderWait/10))
 	}
 	n.startPlacementExchange()
+	if err := n.markPhaseSlots(ctx, c); err != nil {
+		return err
+	}
 	if n.emergencyActive {
 		return nil // no normal authority in an active emergency: unready
 	}
 	return n.installAtStart(ctx, clusterID)
+}
+
+// markPhaseSlots notes in the control directory that this node's journals may hold phase
+// slots, if they may from now on, and says so to A (earlierRule). It comes before the first
+// install of this launch, and without an installed authority no frame of a chain is written
+// here. A node without runs over such a directory, marked now or by an earlier launch, looks
+// for phase slots in the whole disk and takes no authority if it finds one. One that has no
+// look takes none at all: it could go on over a chain that it cannot read.
+func (n *Node) markPhaseSlots(ctx context.Context, c ReplicationConfig) error {
+	runs := c.Roles != nil && c.Roles.runs != nil
+	if runs || c.phaseSlots {
+		if err := n.lifetime.MarkPhaseSlots(ctx); err != nil {
+			return err
+		}
+	}
+	if !n.lifetime.PhaseSlots() {
+		return nil
+	}
+	n.repl.mu.Lock()
+	n.repl.phaseSlots = true
+	n.repl.mu.Unlock()
+	n.phaseLook = !runs
+	if n.phaseLook && n.journal == nil {
+		n.repl.earlier = func(context.Context, record.NormalAuthority) error { return errNoPhaseLook }
+	}
+	return nil
 }
 
 // installAtStart installs the authority file, if there is one and nothing holds

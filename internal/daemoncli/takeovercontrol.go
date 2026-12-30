@@ -170,16 +170,24 @@ func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights 
 
 // tell logs each step and each other wait of an attempt once, and its end. The controller calls it.
 func (t *takeoverControl) tell(at takeover.Stand) {
-	now := at.Attempt.String() + at.Step + at.Name()
+	now := fmt.Sprint(at.Attempt, at.Step, at.Name(), at.Over)
 	if now == t.told {
 		return
 	}
 	t.told = now
 	if at.Over {
 		t.log.Warn("takeover: the attempt goes no further", "attempt", at.Attempt.String(), "step", at.Step, "state", at.Name(), "needs", at.Needs())
+		t.asksNoMore()
 		return
 	}
 	t.log.Info("takeover: an attempt goes on", "attempt", at.Attempt.String(), "step", at.Step, "state", at.Name())
+}
+
+// asksNoMore: behind the end of an attempt nobody shall carry its asks to the fence broker.
+func (t *takeoverControl) asksNoMore() {
+	if err := t.fence.over(); err != nil {
+		t.log.Warn("takeover: what the attempt asked the fence broker still lies in its directory: carry nothing from there", "error", cutError(err))
+	}
 }
 
 // forgot: a command found that the directory of an attempt is gone from the log of the asks, and goes on without it.
@@ -323,6 +331,9 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 			return reply, err
 		}
 		at, err := turn.End(ctx, volume, attempt)
+		if err == nil {
+			t.asksNoMore()
+		}
 		reply.Attempt, reply.Note = r.Attempt, endNote(at)
 		return reply, err
 	}

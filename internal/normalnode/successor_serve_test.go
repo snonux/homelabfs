@@ -22,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -132,6 +133,50 @@ func TestWhoCanServeNoSuccessorSaysSo(t *testing.T) {
 		if _, err := n.SuccessorServer(etcd); !errors.Is(err, ErrServeNotBuilt) {
 			t.Errorf("%s: %v", name, err)
 		}
+		n = whole()
+		if err := n.cannotServe(); !errors.Is(err, ErrServeNotBuilt) {
+			t.Errorf("nobody made a server: %v", err)
+		}
+		if _, err := n.SuccessorServer(etcd); err != nil || n.cannotServe() != nil {
+			t.Fatal(err, n.cannotServe())
+		}
+		if edit(n); !errors.Is(n.cannotServe(), ErrServeNotBuilt) { // as a mount that came since
+			t.Errorf("%s: the facts say that it can", name)
+		}
+	}
+}
+
+// The install of a successor meets a step, which leaves its mark at the door, and then it ends for another reason. The next ask is not BUSY
+// for that.
+func TestATryThatFailsTakesItsMarkBack(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.promisable()
+	door, ask := h.steps(n), h.ask(n, participant.StepGate)
+	v := &successorServer{n: n}
+	away := errors.New("etcd is away")
+	calls := 0
+	n.emergencyBarred = func() error {
+		if calls++; calls == 2 { // the place is taken
+			tries := 0
+			err := v.untilFree(t.Context(), &serveRun{s: ActivatedSuccessor{Hash: ptHash(t, h.auth)}, waits: make(chan struct{})}, func() error {
+				if tries++; tries == 1 {
+					return n.repl.Install(h.auth)
+				}
+				return away
+			})
+			if !errors.Is(err, away) || tries != 2 {
+				t.Errorf("%d tries: %v", tries, err)
+			}
+		}
+		return nil
+	}
+	for range 2 {
+		if _, err := askDoor(t.Context(), door, ask); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls < 2 {
+		t.Fatal(calls)
 	}
 }
 
