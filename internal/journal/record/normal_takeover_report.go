@@ -21,8 +21,11 @@ const (
 	MaxReportWork   = 256 << 20
 	ReportFrameRoom = 1 << 10
 	// ReportWorkMargin is what a report takes above that. The old authority serves up to C1, so there can be more work by then than
-	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step nobody needs it any more.
+	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step only ReportWorkUnderWay of it is needed.
 	ReportWorkMargin = 32 << 20
+	// ReportWorkUnderWay is what both stopped nodes leave of the margin. A can live, and what it sent before comes in as copies
+	// until S2: one slot more than they know, or at the very most one for each of its 64 claims, which is 128 KiB of work.
+	ReportWorkUnderWay = 8 << 20
 )
 
 // What a ReportAsk wants. ReportSeal, ReportHolds and ReportRead get bytes from the node, the others bring it some.

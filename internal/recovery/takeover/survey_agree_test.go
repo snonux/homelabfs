@@ -202,8 +202,8 @@ func TestTheTwoNodesTogetherHaveTooMuch(t *testing.T) {
 			t.Fatalf("B %v, C %v: %+v", x.atB, x.atC, l)
 		}
 	}
-	// Once both have answered a step of this attempt, or of the one whose place it takes, the margin is over.
-	mine, before, full := id(70), id(71), uint64(record.MaxReportWork+record.ReportWorkMargin)
+	// Once both have answered a step of this attempt, or of the one whose place it takes, only what is under way is left of the margin.
+	mine, before, full := id(70), id(71), uint64(record.MaxReportWork+record.ReportWorkMargin-record.ReportWorkUnderWay)
 	for _, x := range []struct {
 		atB, atC []record.UUID
 		work     uint64

@@ -328,7 +328,7 @@ func TestReviewT9c2AWordAboutANodeThatLeftIsNoWait(t *testing.T) {
 	if u.c.lookUnopened(t.Context(), a, u.hash(), before, &d); !still || !d.all() {
 		t.Fatal(still, d.doubt())
 	}
-	u.auth = a
+	u.change(func(now *record.NormalAuthority) { *now = a })
 	if _, doubt := u.opened(); doubt != nil {
 		t.Fatalf("an open waits too: %v", doubt)
 	}

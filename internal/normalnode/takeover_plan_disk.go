@@ -29,12 +29,11 @@ const (
 	planSlots = 4096
 	// planSlotsLeft are kept free for the slots that the old authority still takes between the plan and C1.
 	planSlotsLeft = 512
-	// slotsUnderWay and workUnderWay are what is left once this node is stopped. A can live, and what it sent before comes in as
+	// slotsUnderWay is what is left of them once this node is stopped, as record.ReportWorkUnderWay is of the work. A can live, and what it sent before comes in as
 	// copies until S2. It opens a slot only behind the certificate of the one before, which takes a node beside it: with
 	// both stopped that is one slot more than they know. A has 64 claims at most (serveViewLimits), so even one slot for each of
-	// them fits, with 128 KiB of work.
+	// them fits.
 	slotsUnderWay = 64
-	workUnderWay  = 8 << 20
 	// planStartsLeft are for the starts of this node between the plan and its report. Each needs a place in that.
 	planStartsLeft  = 64
 	planStreamLines = 24
@@ -127,7 +126,7 @@ func (n *Node) stoppedUnder(authority record.Hash) bool {
 // the margins since D1 would be refused at D5, though all of it fits.
 func (d planDisk) limits() (slots uint64, work int64) {
 	if d.stopped {
-		return planSlots - slotsUnderWay, record.MaxReportWork + record.ReportWorkMargin - workUnderWay
+		return planSlots - slotsUnderWay, record.MaxReportWork + record.ReportWorkMargin - record.ReportWorkUnderWay
 	}
 	return planSlots - planSlotsLeft, record.MaxReportWork
 }

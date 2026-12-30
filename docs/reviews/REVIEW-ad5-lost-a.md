@@ -137,7 +137,7 @@ Independent review of 2026-12-30 of the last cures (`05f5b4783`, `c708d3c1e`, `e
 
 `stopped` rests on an answer to `D3` or later that is stored and names this authority. That is right for what this node writes. An answer that was not stored, or one that cannot be read, leaves the margin in place, which is the safe side. But A still runs at `D5`, and `CatchUp.ingest` takes its frames also at a stopped node. A volume with exactly 4,096 slots at `D5` can have one more by `S2`. By reading; I did not measure how many grants A can have open. **Cure:** keep a small margin for A's open grants, and correct the comment at `limits`.
 
-**Cured 2026-12-30:** H2, the report sorts the journals of its disk; H1, the plan takes the journals from the disk and not from the round. H3 stays open, due with T11.
+**Cured 2026-12-30:** H2, the report sorts the journals of its disk; H1, the plan takes the journals from the disk and not from the round. H3 with T11: a stopped node leaves 64 slots and 8 MiB of the margin, and so do both together (`record.ReportWorkUnderWay`).
 
 ## The questions
 

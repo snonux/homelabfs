@@ -182,14 +182,14 @@ func (l *lines) launches(s *seen, here, there Facts) {
 }
 
 // together: S2 brings each node what the other has, and then each has to report all of it. Of one node alone its own blocks
-// say it. The margin is for what is written up to C1: nothing, once both have answered a step of one of attempts, which are those
+// say it. The margin is for what is written up to C1: little, once both have answered a step of one of attempts, which are those
 // against this authority.
 func (l *lines) together(attempts []record.UUID, here, there Facts) {
 	most := uint64(record.MaxReportWork)
 	if slices.ContainsFunc(attempts, func(id record.UUID) bool {
 		return slices.Contains(here.Answered, id) && slices.Contains(there.Answered, id)
 	}) {
-		most += record.ReportWorkMargin
+		most += record.ReportWorkMargin - record.ReportWorkUnderWay
 	}
 	if n := together(here.Work, there.Work); n > most {
 		l.add(BlockReport, "none: one takeover takes no more, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files",
