@@ -171,7 +171,7 @@ func (h *Host) restart() error {
 		}
 		h.store, h.broker = nil, nil
 	}
-	open := func() (*filestore.Store, error) {
+	open := func() (*filestore.Copied, error) {
 		return filestore.OpenCopiedUnprivileged(filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy"))
 	}
 	s, err := open()
