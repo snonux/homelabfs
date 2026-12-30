@@ -79,8 +79,6 @@ func (c *lineage) certify(in RecoverInput) error {
 		if err != nil {
 			return err
 		}
-		// A journal that ends below a start's cut may have lost a choice that nothing names.
-		lost = lost || !c.copied(in, node) && slices.ContainsFunc(c.shorts, func(s short) bool { return s.node == node })
 		if !lost {
 			continue
 		}

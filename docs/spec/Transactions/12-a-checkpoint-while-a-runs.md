@@ -122,8 +122,8 @@ The rest is a plan.
 8. **The start inside an authority** (6b). `MixedChain` version 3 is version 2 with `Inside`. A
    recovery that begins there passes over the authorities before, as part 11 has it, and reads of
    the authority P that the start is inside of only what lies behind the source cuts. The frames
-   of P below the cuts may be gone or there still. Of one in a journal or a copy only the
-   reference is read; a grant in the ledger is decoded, and then left out.
+   of P below the cuts may be gone or there still. One that is there is held
+   against the place and then left out.
    - *What the checkpoint adds.* `Inside.Baseline`: the history that P itself began from, which
      each grant of P names, also behind K. `Inside.Opened`: the frame of each session that P
      opened, since a later floor names the session by it. All else is in the checkpoint already:
@@ -137,16 +137,19 @@ The rest is a plan.
      to the cuts. One that ends before is in an older state than the start, and one of which the
      trim took everything looks the same: the disk reader says "ends at zero" of both. The
      recovery waits then, and for good if the end does not come back. For another node than A it
-     goes on if A's sealed copy for that node or A's certificates stand for the journal, on the
-     conditions that a recovery without a start has for them. With the certificates alone, a grant
-     to that node behind K that nobody chose keeps the recovery waiting: the journal may have
-     lost its choice. For A's own disk nothing stands, since no copy has its grants.
+     goes on if A sealed a copy for that node. A's certificates alone do not stand for such a
+     journal, though a full replay may take them (part 10, item 2): they count only next to a disk
+     that says how far A's stream went, and this one is known to be old. If A's disk is old too,
+     answered writes would be lost without a word. For A's own disk nothing stands, since no copy
+     has its grants.
    - *What it refuses behind a cut:* a grant, fragment, choice, certificate or result of a slot at
      or below K, since each is a second one and nothing here writes a second one; another frame at
      the cut than the start names; a grant in the ledger that is on the other side of the cut than
      its slot. A full replay takes a certificate that is there twice with the same words. An
      acceptance of such a slot is not refused and not counted: A may have written it behind the
      cut.
+   - *What it refuses below a cut:* a fragment, choice or result of a slot behind K. The start's
+     sources have none there, so that journal lost its end and was written on.
    - *What vouches for it.* `Start.Digest` alone, as in part 11, item 1, but no recovery proves
      this one later. `Recovered.StartInside` gives the start, and it holds the checkpoint against
      the caller's own prefix (item 4): the place, every source cut and every fact. A capture that

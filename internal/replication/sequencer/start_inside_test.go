@@ -325,6 +325,9 @@ func TestRefusedStartsInsideAnAuthority(t *testing.T) {
 			"another history at the place": {origintxn.ErrContradiction, "rests on another history", func(in *origintxn.RecoverInput) {
 				in.Start = changed(func(c *record.MixedClosureCheckpoint) { c.Mixed.History[0] ^= 1 })
 			}},
+			"a slot behind it in its sources": {origintxn.ErrContradiction, "take in a slot behind it", func(in *origintxn.RecoverInput) {
+				in.Start = changed(func(c *record.MixedClosureCheckpoint) { c.Manifest.IssuedThrough++ })
+			}},
 			"the certificate of another slot": {origintxn.ErrContradiction, "does not rest on the slot that the start is at", func(in *origintxn.RecoverInput) {
 				in.Start = changed(func(c *record.MixedClosureCheckpoint) {
 					c.Mixed.Place.Certificate.SHA256[0] ^= 1
@@ -564,8 +567,8 @@ func TestStartInsideHoldsTheCheckpointAgainstThePrefix(t *testing.T) {
 			t.Fatal(err)
 		}
 		q, _ := review6aPlace(t, in, 0, p.Cut.Slot.Serial+1)
-		if _, err := closure.CaptureMixed(w.view(in.Predecessors[0], q.Cut), mixedMeta(), facts); err == nil {
-			t.Error("a capture at another slot than the facts are of")
+		if _, err := closure.CaptureMixed(w.view(in.Predecessors[0], q.Cut), mixedMeta(), facts); err == nil || !strings.Contains(err.Error(), "another slot than its facts") {
+			t.Errorf("a capture at another slot than the facts are of: %v", err)
 		}
 		for name, edit := range map[string]func(*record.MixedClosureCheckpoint){
 			"a version without a place": func(c *record.MixedClosureCheckpoint) { c.Mixed.Version, c.Mixed.Inside = 2, nil },
@@ -599,7 +602,7 @@ func TestStartInsideHoldsTheCheckpointAgainstThePrefix(t *testing.T) {
 }
 
 // A disk of another node than A that lost its end below the cut, with a grant behind it that this
-// node may have chosen: only A's certificates stand for its journal, so nothing is taken for absent.
+// node may have chosen: without a copy of its journal the recovery waits.
 func TestAShortDiskSaysNothingOfWhatLiesBehind(t *testing.T) {
 	w := review5fWorld(t, review5fFirst)
 	w.write(w.nodes[inO2])

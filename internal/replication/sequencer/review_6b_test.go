@@ -690,7 +690,9 @@ func TestReview6bAJournalThatTheTrimEmptied(t *testing.T) {
 
 // O2's disk lost its last frames below the cut, and its memory holder A sealed a copy that has
 // them: "a lost end that is there again is no loss" (lineage.complete). The other shape: no copy,
-// and A's certificates name the lost choices.
+// and A's certificates name the lost choices. There the recovery waits, though the full replay goes
+// on: a disk that is known to be old does not say how far A went
+// (TestReview6bAgainAShortDiskIsNoWitnessForA).
 func TestReview6bALostEndBelowTheCutThatIsThereAgain(t *testing.T) {
 	review6bWrites(t, func(w *crashWorld, in origintxn.RecoverInput, _ *origintxn.Recovered) {
 		in.Equivalents = nil
@@ -713,6 +715,12 @@ func TestReview6bALostEndBelowTheCutThatIsThereAgain(t *testing.T) {
 			}
 			x.Start = s
 			got, err := origintxn.Recover(old.sealed(t, x))
+			if what == "certificates" {
+				if !errors.Is(err, origintxn.ErrWaiting) {
+					t.Errorf("%s alone: %v", what, err)
+				}
+				continue
+			}
 			if err != nil {
 				t.Errorf("%s: the full replay takes it, the recovery from the start: %v", what, err)
 			} else if diff := review6bDiffer(s, got, less); diff != "" {

@@ -67,7 +67,9 @@ func (c *lineage) begins(b *inside) {
 	}
 }
 
-// split returns the frames of one node that lie behind the source cuts.
+// split returns the frames of one node that lie behind the source cuts. A frame up to a cut
+// that is of a slot behind the start is refused: the start's sources have none, so the journal
+// lost its end and was written on.
 func (b *inside) split(frames [][]byte) (behind [][]byte, err error) {
 	for _, raw := range frames {
 		ref, err := record.NormalReference(raw)
@@ -77,8 +79,21 @@ func (b *inside) split(frames [][]byte) (behind [][]byte, err error) {
 		s := b.sources[ref.Stream]
 		if ref.Sequence > s.Through {
 			behind = append(behind, raw)
-		} else if ref.Sequence == s.Through && ref != *s.Last {
+			continue
+		}
+		if ref.Sequence == s.Through && ref != *s.Last {
 			return nil, fmt.Errorf("%w: journal %v has another frame %d than the start", ErrContradiction, ref.Stream, ref.Sequence)
+		}
+		d, err := decode(raw)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrContradiction, err)
+		}
+		authority, g, named, err := slotAuthority(d)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrContradiction, err)
+		}
+		if serial := serialOf(d, g); named && (authority != b.cut.Slot.Authority || serial > b.cut.Slot.Serial) {
+			return nil, fmt.Errorf("%w: frame %d of journal %v, below the source cut, is of slot %d behind the start", ErrContradiction, ref.Sequence, ref.Stream, serial)
 		}
 	}
 	return behind, nil
@@ -142,14 +157,14 @@ func (b *inside) disk(d selection.Disk) (out selection.Disk, lost *short, err er
 	return d, lost, nil
 }
 
-// shorter refuses a disk whose own journal ends below the source cut. What it lost below the
-// cut the start has. What it lost behind the cut only its memory holder's copy or A's
-// certificates have, so one of these must stand for the journal, as in a recovery without a
-// start (lineage.complete, lineage.certify). For A's own disk nothing does: its grants and
-// certificates are in no copy.
+// shorter refuses a disk whose own journal ends below the source cut, unless its memory holder
+// sealed a copy for it. The start has what was lost below the cut, but not what was lost behind
+// it. A's certificates are not enough: they count only next to a disk that says how far A's
+// stream went (lineage.certifiable), and this one is known to be old. For A's own disk nothing
+// stands: its grants and certificates are in no copy.
 func (c *lineage) shorter(in RecoverInput) error {
 	for _, s := range c.shorts {
-		if s.node == c.authority.Sequencer.Node || !c.copied(in, s.node) && !c.certifiable(in, s.node) {
+		if s.node == c.authority.Sequencer.Node || !c.copied(in, s.node) {
 			return s.err
 		}
 	}
