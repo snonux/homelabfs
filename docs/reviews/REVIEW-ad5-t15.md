@@ -57,3 +57,40 @@ On branch `ad5-cold`, 2026-12-30, each with the test named above unless it says 
 
 My tests, plain. With `-race`: two commands at once, the cut end, all down at `I3` and behind `I4`; no race. `go vet` for Linux and FreeBSD, the linter. Not run: the author's tests, whole packages, a real broker,
 host or guest, FreeBSD, two builds together, `journal-repair-tail` behind the cut end, the restart of C alone behind finding 1 (by the text of part 21), more than one volume.
+
+## The cures and the cold start of a successor
+
+Independent review of 2026-12-30: commits f0e029e1f to c8f1ea066 on 3a7d94dac, and the merge 29d6b16c2. Report and tests only: `review_ad5_t15b_linux_test.go` in
+`internal/daemoncli` (three daemons, a real etcd, a host that only pretends), `review_ad5_t15b_test.go` in `internal/recovery/exclusion`.
+
+**Verdict: PASS.** Nothing is due before the merge. I found no acknowledged write that is lost, no two successors out of one, and no right for a restarted launch.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 8 | Low, a stop too many | **`proveNext` orders a stop that proves nothing.** It hands no other launch to `prove`, so `alone` has nothing to look at. A's guest had a launch with a recorded stop, then one that joined and ended unseen, and is in a third one that no record names. The third is stopped with an approval, though the second stays unproven. Then the attempt asks a person again and again for a stop of the second, which is over: each ends `UNKNOWN`. It names the right launch each time, never one of the pair, and C3 never passes. It depends on the order of the launches: the other way round nothing is ordered. Test: `TestReviewT15bShowsAStopForNothing` | before T16 | give the guests to `proveNext`, and let `alone` ask about each other joined launch of the guest before the stop. Behind a proven later launch, say that no stop helps instead of asking for one |
+| 9 | Low, tests | **`comesBack` writes before C's gate is open.** `FINISHED` comes a moment before the gate opens, as part 21 says, and the helper calls `must` at once: `the etcd gate is closed: UNAVAILABLE`. Red in 2 of 5 at a load of 19, green alone. Each test of the cold start of a successor begins with it | before the next batched run | wait there for `etcdgate.Open` at C, as `has` and `servesAgain` do |
+| 10 | Low, by reading | **`Opens` does not ask for the keys.** `onlyCopiesUnder` takes every authority that is not a first one for one of a takeover. `ReplaceAuthorityFile` makes such a one without any key, and there the third node has rights. Its first flush then writes the opening frame before there is a checkpoint. The frame is the usual one, so nothing breaks. The other two uses are behind `ErrNoBase` | any time | ask `roles.succeeds(hash)` too, or `onlyCopies` |
+
+**The decisions of the author**
+
+- **A missing copy at A's node: holds.** C answers a client only behind its own synced frame, grant, `COMMIT` and result, C's disk is always in the pair, and there every copy but that of A's journal is still
+  wanted. B is a sequencer and serves nobody. A copy that A had confirmed and lost is still a doubt (`compareWords`), as the waiver is for a stream of which nothing was ever seen.
+- **An acknowledged write behind a lagging A: none missing.** A had copies and went down, C told clients of 40 more, then B and C went down (`TestReviewT15bTheDiskOfALags`, led by A and by C). A lacked over 40 frames
+  before the attempt, and has every file behind it.
+- **A launch that wrote and has no join record there:** it cannot be. `serves` and `follows` join before the install, and every install asks `mayHaveRights`. If a frame of one were there all the same, `runs`
+  stops C3 (`Creators`), and behind it the report counts as unread (`sealer.place`). Both hold the volume closed and lose nothing.
+- **A restarted B or C has no right, and is in no quorum.** The authorizer, the client path and each other node compare the whole launch with the named one, and `gated` refuses first. Its sessions do not open, so no receipt of it
+  arrives. With B and A alive beside a new C, 8 s of tries gave no write, no read and no `Ready` (`TestReviewT15bOnlyCIsNew`). It can get a right only as one of the next pair.
+- **The frame of A's node** is asked for permission like each other one, so none is written behind the close.
+- **An approval that counts at once:** only behind the broker's own last word that it knows no stop, and that word is not kept over a start. If the guest was stopped since, the request names a launch that is over, and stops nothing.
+- **The base:** the file names its successor, has a sum and the digest. At a node with the bases of two takeovers the older one under the newer name and a torn one were refused, the good one was taken without a start, and
+  a cold start of the third authority with B's node and A's kept every write of three authorities (`TestReviewT15bBehindTwoTakeovers`).
+- **Two commands at once,** at A's node and at C's: one reservation, one successor (`TestReviewT15bTwoCommandsAtOnce`).
+- **All down again** at `C1`, `S2`, `L2`, `I3` and behind the INTENT of `I4`: the next cold start finishes, led by the other node with `--node-gone` (`TestReviewT15bDownBehindEachStep`). Behind the commit and before the first write it is closed for good, as part 21 says.
+- **The merge is right.** `NamesLaunch` does all that `meets` did: it leaves a session of the named launch alone, and also sets the expectation of a peer that never greeted. `HoldsTo` went with it.
+- **A daemon without the keys** is unchanged but for 10: the facts, the report and the plan are asked only with them, and a first authority takes the old way in each new branch.
+- **The changed tests of the first part are no weakening.** `TestReviewT15AIsBack` now wants the end that was missing, and the closed case behind `I4` still has to be closed.
+
+**What ran:** the tests named here, plain; the three tests of the author for the cold start of a successor and the two of finding 1, at the merge; the tests of `next.go` with `-race`; the list tests; `go vet` for FreeBSD, the linter, the checks of the docs.
+With `-race` also the lagging disk of A, led by A: no race. The first tries of two of my own tests were red by mistakes in the tests (A alone gets no join record; `--node-gone` was missing), and two by 9.
+**Not checked:** a real broker, host or guest, FreeBSD, two builds together, a mount at a node that was started again, checkpoints behind a cold start, more than one volume, whole packages.
