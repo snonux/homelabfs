@@ -70,7 +70,8 @@ func attemptOf(key string) string {
 	return strings.Join(parts[:min(2, len(parts))], ".")
 }
 
-// cleanJournal looks at the runner's own record of the steps before cleanup: a check can fail
+// cleanJournal looks at the runner's own record of the steps before cleanup, but not of the one
+// that asks, which is still running if it is collect: a check can fail
 // although every command was done, and only the runner writes that down. So without its journal
 // nobody can say that the run was clean.
 func cleanJournal(req labrunner.SmokeRequest) error {
@@ -86,7 +87,7 @@ func cleanJournal(req labrunner.SmokeRequest) error {
 		return refused("the runner's journal is of another plan or an aborted run")
 	}
 	for _, r := range s.Results {
-		if r.Phase != "cleanup" && slices.Contains([]string{"failed", "ambiguous", "started"}, r.Status) {
+		if r.Phase != "cleanup" && r.ID != req.Step.ID && slices.Contains([]string{"failed", "ambiguous", "started"}, r.Status) {
 			return refused("the runner has step %s as %s", r.ID, r.Status)
 		}
 	}

@@ -3,7 +3,7 @@
 > **Summary (not normative; the text below decides).** What: the live smoke checks L01 to
 > L10 and what they require. When: before planning a live smoke run or changing a check.
 > Sections: entry conditions, isolation and preflight, smoke matrix, after a failed run,
-> the digest of the replicas (L08), a volume on three nodes, what the daemon says, completion and escalation.
+> the digest of the replicas (L08), a volume on three nodes, what the daemon says, the last look (`collect`), completion and escalation.
 
 [Stage 1 native integration](Integration-tests.md) · [Approval and automation](Test-automation.md) · [Deployment compatibility](Deployment-tests.md)
 
@@ -333,7 +333,29 @@ pass, and then it removes the volume.** A plan that sets it without `failed_run`
 | `retained-inventory` | The used bytes, asked after the last client is gone and before the stop, of a daemon that serves. A later L10 cannot ask |
 
 **The daemon does not know**, and the evidence says so under `not_known`: other services of the host, the health of the pool, the
-rest of the memory, who used the space, anything before its first start or between the two answers. `health-before` stays open: before `create` there is no daemon to ask.
+rest of the memory, who used the space, anything before its first start or between the two answers. Before `create` there is no daemon to ask: [`health-before`](Live-smoke-runner.md#preflight-and-l01-slice-a2) asks the host itself, for its boot and its pool.
+
+## The last look (`collect`)
+
+`collect` runs once for the whole plan, after L09 or after the step that failed, and before L10. It only reads: it changes nothing
+on any machine and writes no record. It needs no key, but `replication-positions` needs volumes with a `formation`, and `health` needs
+`daemon_facts`. A doubt about one volume keeps its check open, with volume and node in the reason, and the other volumes are still looked at.
+
+| Check | Proven if, for every volume |
+|---|---|
+| `versions` | The guest, the owner and with `replica_ssh` the other replicas have what [`preflight`](Live-smoke-runner.md#preflight-and-l01-slice-a2) demands installed. The owner's running daemon says that it runs the candidate and has the recorded volume |
+| `checksums` | On the controller are the record of `create`, those of L02 to L06 and L09 with the plan's probe, what the client read back in L06, and the receipt of L07. Each is of this plan, and the records still give the digest of L07. No file with a name of theirs is of another volume or step. The evidence has the SHA-256 of each; for the many files of the ledger it has one, of the output of `sha256sum smoke-ended.VOLUME.* smoke-sent.VOLUME.*` in byte order |
+| `operation-history` | Every command has a recorded end and did its work, and each step that writes has its record and one such probe. The runner's journal has no failed or open step before this one. A failed step so keeps the check open; the evidence has all ends and all states |
+| `replication-positions` | The owner says its newest slot, which must be later than the checkpoint of L07, because L09 wrote after that. Every replica answers for that slot: received, durable and applied reach it, and the digest is the owner's |
+| `health` | What `health-after` says of the volume at this moment ([above](#what-the-daemon-says-daemon_facts)) |
+
+- The records come first and need no time. Then come versions and health of all volumes, and last the replicas: a node that is behind is asked
+  again until the volume's part of the time is over. A question to a replica needs 58 s of the step, as [in L07](#how-the-adapter-asks). With too little left nothing is sent,
+  and the reason says so.
+- If the end of a read is unknown (a lost connection, a machine that is off) there is no receipt, as in every step, and the runner waits for a person.
+- Without the owner's daemon nobody knows the newest slot, so no replica is asked. A node without the candidate installed is not asked either.
+- `replication-positions` compares the nodes with each other, not with the records: only L08 has an expected digest.
+- A volume of one node has no replicas, so its `replication-positions` stays open, and such a plan cannot pass.
 
 ## Completion and escalation
 

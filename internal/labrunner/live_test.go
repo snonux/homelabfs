@@ -164,7 +164,7 @@ func TestLiveDriverValidatesMountAndReplicationEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _, _ := liveFixture(t)
 			if tc.step == "L08-0" {
-				if err := WriteJSON(smokeOraclePath(p, p.Live.Volumes[0].ID), liveReceipt(t, p, "L07-0")); err != nil {
+				if err := WriteJSON(SmokeOraclePath(p, p.Live.Volumes[0].ID), liveReceipt(t, p, "L07-0")); err != nil {
 					t.Fatal(err)
 				}
 			}
