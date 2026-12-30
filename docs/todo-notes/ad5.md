@@ -155,4 +155,7 @@ Before anybody uses it on a volume that is needed:
 - Nothing clears `replica-lost-v3` or an end that was set aside, and nothing makes room in a full answer store.
 - Release notes: an older build does not start with an audit log that has takeover lines, `takeover-floors` among them.
 
-Next: the takeover in VMs with a real broker; T14 (A comes back, a second takeover) and T15 (cold start).
+- **2026-12-30** T14: A comes back behind a takeover and keeps copies, a second takeover goes from B to C and A, checkpoints go on, all by commands alone and reviewed ([report](../reviews/REVIEW-ad5-t14.md), [part 21](../spec/Takeover/21-a-node-that-comes-back.md)). The first takeover ran in three FreeBSD VMs with the real broker over QEMU, to `FINISHED`: `tools/cloud/takeover.sh`.
+- Open of T14: B1 and B2 of the report, `errCheckpointLineage`, and a start of a daemon in the guest where the pair lives.
+
+Next: T15 (cold start), and a mounted volume over a takeover.
