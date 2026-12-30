@@ -66,7 +66,13 @@ a later attempt finishes. The next takeover-start has to name it (--supersede).
 const takeoverWarning = `takeover-start: before it begins, know this:
   - Do not stop or restart the daemons of B and of C before the takeover is finished. Only the present
     launch of B has the RAM of the old authority. Without it only a cold start (--cold) can finish.
-` + takeoverWarns
+` + takeoverPair + takeoverWarns
+
+// takeoverPair is about both nodes of the pair: no takeover goes on from a successor whose launches are over
+// (docs/spec/Takeover/21-a-node-that-comes-back.md, "Not covered").
+const takeoverPair = `    That holds up to the commit, step I4. From I4 on not one of the two may end, also before they
+    serve: the authority names their present launches, and the volume stays closed for good.
+`
 
 const takeoverWarns = `  - Nothing takes back what the attempt stops: from its step D2 on, the reservation in etcd, no node
     serves under the old authority again, also after takeover-end. The volume is closed until a
@@ -81,7 +87,7 @@ const takeoverWarns = `  - Nothing takes back what the attempt stops: from its s
 const coldWarning = `takeover-start --cold: before it begins, know this:
   - Do not stop or restart the daemons of B and of C before the takeover is finished. A guest of them
     that ends needs a proof of the fence broker too, and then a new command with --supersede.
-  - The attempt needs the proof of the end of each earlier guest launch. The broker has it if it stopped
+` + takeoverPair + `  - The attempt needs the proof of the end of each earlier guest launch. The broker has it if it stopped
     the guest itself, or if the host started again since and the launch guard started that guest. If a
     guest ended by itself, only a restart of the host brings one, and that ends every guest on it.
 ` + takeoverWarns
