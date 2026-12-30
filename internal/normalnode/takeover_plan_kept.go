@@ -316,7 +316,9 @@ func (k *keptStream) settle() {
 		}
 		out = append(out, f)
 	}
-	k.spans = slices.DeleteFunc(out, func(f keptFacts) bool { return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators) > keptMost })
+	k.spans = slices.DeleteFunc(out, func(f keptFacts) bool {
+		return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators) > keptMost
+	})
 }
 
 // tell gives s what is known of its frames, and how many are left to read.
