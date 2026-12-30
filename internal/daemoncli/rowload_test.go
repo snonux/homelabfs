@@ -21,12 +21,13 @@ import (
 )
 
 const (
-	rowSize  = 64 // of a record
+	rowSize  = 32 // of a record
 	rowLives = 5 * time.Second
+	rowNames = 8 // that the file goes through, over and over: the volume keeps 185 bytes of each name that it ever had
 )
 
 func rowLog(client string) string         { return client + "log" }
-func rowName(client string, n int) string { return client + "r" + itoa(n) }
+func rowName(client string, n int) string { return client + "r" + itoa(n%rowNames) }
 
 // rowPlace is where write n goes. Each place is written twice, with another text.
 func rowPlace(n int) int64 { return int64((n-1)/2) * rowSize }
@@ -239,9 +240,9 @@ func lastOf(numbers []int) int {
 	return slices.Max(numbers)
 }
 
-// asked are all names that the file of the client had or can have.
-func (r rowsSaid) asked(client string) (names []string) {
-	for n := range lastOf(r.nameSent) + 3 {
+// rowsAsked are all names that the file of the client can have.
+func rowsAsked(client string) (names []string) {
+	for n := range rowNames {
 		names = append(names, rowName(client, n))
 	}
 	return names
@@ -281,14 +282,17 @@ func (r rowsSaid) judge(client string, got rowsShown) (faults []string, late []i
 			fault("the place of the writes %d and %d of %s, confirmed or not (%v), has %q", first, second, client, sure, at)
 		}
 	}
-	var names []int
+	var names []string
 	for _, name := range got.Names {
-		var n int
-		if _, err := fmt.Sscanf(name, client+"r%d", &n); err == nil {
-			names = append(names, n)
+		if strings.HasPrefix(name, client+"r") {
+			names = append(names, name)
 		}
 	}
-	if len(names) != 1 || names[0] < lastOf(r.nameDone) || names[0] > lastOf(r.nameSent) {
+	good := false
+	for n := lastOf(r.nameDone); n <= lastOf(r.nameSent); n++ {
+		good = good || len(names) == 1 && names[0] == rowName(client, n)
+	}
+	if !good || lastOf(r.nameSent)-lastOf(r.nameDone) >= rowNames {
 		fault("the file of %s has the names %v, the last rename that counted is %d and the last one sent %d", client, names, lastOf(r.nameDone), lastOf(r.nameSent))
 	}
 	return faults, late
@@ -300,8 +304,8 @@ func TestRowJudge(t *testing.T) {
 	if fmt.Sprint(said) != "{[1 2 3 4 5] [1 2 4] [1 2 3] [1 2]}" {
 		t.Fatal(said)
 	}
-	if fmt.Sprint(said.asked("b")) != "[br0 br1 br2 br3 br4 br5]" {
-		t.Fatal(said.asked("b"))
+	if rowName("b", 9) != "br1" || fmt.Sprint(rowsAsked("b")) != "[br0 br1 br2 br3 br4 br5 br6 br7]" {
+		t.Fatal(rowsAsked("b"))
 	}
 	w, gap := func(n int) string { return rowRecord("b", n) }, strings.Repeat("\x00", rowSize)
 	for what, x := range map[string]struct {
@@ -318,7 +322,7 @@ func TestRowJudge(t *testing.T) {
 		"in part":                     {w(2) + w(4)[:20] + gap[20:] + w(5), []string{"br3"}, false},
 		"in doubt and in part":        {w(2) + w(4) + w(5)[:20] + gap[20:], []string{"br3"}, false},
 		"in doubt, and only its size": {w(2) + w(4) + gap, []string{"br3"}, false},
-		"a half of each":              {w(2) + w(4)[:30] + w(3)[30:] + w(5), []string{"br3"}, false},
+		"a half of each":              {w(2) + w(4)[:10] + w(3)[10:] + w(5), []string{"br3"}, false},
 		"in the wrong place":          {w(2) + w(2) + w(5), []string{"br3"}, false},
 		"one that was never sent":     {w(2) + w(4) + w(6), []string{"br3"}, false},
 		"one record more":             {w(2) + w(4) + w(5) + w(5), []string{"br3"}, false},

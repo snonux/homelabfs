@@ -138,7 +138,7 @@ func (x *takeoverVMs) rowsHold(at int, others ...int) {
 		if r := x.rowsOf(m); len(r.logSent) != 0 {
 			client := x.letter(m)
 			said[client], ask.Logs[client] = r, nil
-			ask.Names = append(ask.Names, r.asked(client)...)
+			ask.Names = append(ask.Names, rowsAsked(client)...)
 		}
 	}
 	raw, err := json.Marshal(ask)
