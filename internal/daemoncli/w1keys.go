@@ -54,7 +54,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginAdminPolicy != "" || c.AllOriginAdminRecoveryDir != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
 		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginReplicaResync || c.AllOriginReplicationInterface != "" || c.AllOriginSecurityLog || c.AllOriginTakeover ||
-		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate
+		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate || hasFenceKey(c)
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -139,7 +139,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 			return err
 		}
 	}
-	if err := errors.Join(checkTakeoverRights(c, statusOnly), checkEtcdGate(c)); err != nil {
+	if err := errors.Join(checkTakeoverRights(c, statusOnly), checkEtcdGate(c), checkTakeoverFence(c)); err != nil {
 		return err
 	}
 	if _, err := labNFSSettingsOf(c); err != nil {

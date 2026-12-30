@@ -26,7 +26,7 @@ const (
 	codeS5 uint16 = 53
 )
 
-// SurveyConfig lets a controller go on behind C4. No daemon has one.
+// SurveyConfig lets a controller go on behind C4. A daemon has one only with the keys of the fence broker.
 type SurveyConfig struct {
 	// Ask sends one ask (ReportSessions). It returns when ctx ends.
 	Ask func(context.Context, ReportCall) (record.ReportPart, error)

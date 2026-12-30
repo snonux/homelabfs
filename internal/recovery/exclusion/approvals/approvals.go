@@ -70,10 +70,23 @@ func TargetOf(t codec.Target) Target {
 	return Target{VM: t.VM.String(), Node: t.Launch.Node.String(), Incarnation: t.Launch.Incarnation.String(), Launch: t.Launch.Launch.String()}
 }
 
+// Codec is TargetOf back.
+func (t Target) Codec() (codec.Target, error) {
+	var ids [4]record.UUID
+	for i, s := range []string{t.VM, t.Node, t.Incarnation, t.Launch} {
+		if err := admin.CheckUUID(s); err != nil {
+			return codec.Target{}, err
+		}
+		ids[i], _ = fsapi.ParseUUID(s) // checked right before
+	}
+	return codec.Target{VM: ids[0], Launch: codec.NodeLaunch{Node: ids[1], Incarnation: ids[2], Launch: ids[3]}}, nil
+}
+
 // Wanted is what a person is waited for. Stop is false as long as only the run is needed, for a question that stops nothing.
 type Wanted struct {
 	Attempt record.UUID
-	File    string // the name that comes next
+	Number  int    // that comes next
+	File    string // its name
 	Target  codec.Target
 	Stop    bool
 	Refused string // why the last file that is there does not count, empty if there is none
@@ -177,12 +190,9 @@ func (f *file) read(attempt record.UUID) error {
 	if _, err := admin.StrictJSONKeys(f.raw, maxFile, &a); err != nil {
 		return fmt.Errorf("%w: %w", ErrRefused, err)
 	}
-	var ids [5]record.UUID
-	for i, s := range []string{a.Run, a.Target.VM, a.Target.Node, a.Target.Incarnation, a.Target.Launch} {
-		if err := admin.CheckUUID(s); err != nil {
-			return fmt.Errorf("%w: %w", ErrRefused, err)
-		}
-		ids[i], _ = fsapi.ParseUUID(s) // checked right before
+	target, err := a.Target.Codec()
+	if err = errors.Join(err, admin.CheckUUID(a.Run)); err != nil {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
 	}
 	if err := admin.CheckHash(a.PlanSHA256); err != nil {
 		return fmt.Errorf("%w: plan_sha256: %w", ErrRefused, err)
@@ -199,7 +209,8 @@ func (f *file) read(attempt record.UUID) error {
 	if f.plan == (record.Hash{}) {
 		return fmt.Errorf("%w: a plan of zeros", ErrRefused)
 	}
-	f.run, f.target = ids[0], codec.Target{VM: ids[1], Launch: codec.NodeLaunch{Node: ids[2], Incarnation: ids[3], Launch: ids[4]}}
+	f.run, _ = fsapi.ParseUUID(a.Run) // checked above
+	f.target = target
 	f.authorization = authorization(f.raw, f.number)
 	return nil
 }
@@ -266,6 +277,7 @@ func (o *Orders) waits(w Wanted, files []file, next int) error {
 		w.Refused = fmt.Sprintf("%s-%d: %v", w.Attempt, last.number, last.err)
 		text = "; " + w.Refused
 	}
+	w.Number = next
 	w.File = fmt.Sprintf("%s-%d", w.Attempt, next)
 	o.wants(&w)
 	return takeover.WaitFor(WaitPrefix+w.Target.Launch.Node.String(), fmt.Errorf("a person has to write approval %s%s", w.File, text))

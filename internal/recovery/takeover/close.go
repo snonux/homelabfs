@@ -24,7 +24,7 @@ const exclusionNotBuilt = "exclusion-not-built"
 const reasonAsksDamaged = "ask-log-damaged"
 
 // CloseConfig lets a controller go on behind D5. A promise stays at a node for good, so whoever makes
-// the controller has to ask for it, and no daemon does.
+// the controller has to ask for it: a daemon does only with the keys of the fence broker.
 type CloseConfig struct {
 	// Selected gives the selection certificate of the last selected slot of a volume of which this node
 	// durably holds a verified copy, and false if it has none. The promise lists it (part 7, P1e). It proves
@@ -32,8 +32,8 @@ type CloseConfig struct {
 	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
-	// Survey is S1 to S5 with L1 to M4 and I1 to V1 behind it, and needs Exclusion. Nil ends the attempt behind C4. No daemon
-	// may set it before the roles of a node serve a successor: from I4 on there is no way back, and nobody would serve.
+	// Survey is S1 to S5 with L1 to M4 and I1 to V1 behind it, and needs Exclusion. Nil ends the attempt behind C4. Who
+	// sets it has every node serve a successor (normalnode.Node.SuccessorServer): from I4 on there is no way back.
 	Survey *SurveyConfig
 }
 

@@ -1,7 +1,8 @@
 package normalnode
 
 // V1 at a node (task ad5, T12; docs/spec/Takeover/19-the-successor.md, "What serves behind the activation"): the process that stopped
-// for a takeover serves the authority that etcd activated. Nothing here is reached without Node.SuccessorServer, which no daemon calls.
+// for a takeover serves the authority that etcd activated. Nothing here is reached without Node.SuccessorServer, which only a daemon
+// with the keys of the fence broker calls (daemoncli/takeoverfence.go).
 
 import (
 	"context"
@@ -63,7 +64,7 @@ type serveRun struct {
 }
 
 // SuccessorServer lets this node serve the successor of a takeover. etcd is read with a quorum. Whoever calls it says that this node
-// may do so: no daemon does, and nothing changes before the first ServeSuccessor.
+// may do so (daemoncli/takeoverfence.go), and nothing changes before the first ServeSuccessor.
 func (n *Node) SuccessorServer(etcd ActivationReader) (SuccessorServer, error) {
 	t := n.takeover
 	switch {

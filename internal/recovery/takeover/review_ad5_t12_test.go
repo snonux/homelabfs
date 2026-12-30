@@ -234,9 +234,10 @@ func TestReviewT12TheWordOfAnEndInTheOpenTransaction(t *testing.T) {
 	}
 }
 
-// No code but tests names the option: neither a literal of the two configurations nor a write of a field with their names.
+// Beside the tests one place names the option, and that one runs behind the keys of the fence broker alone
+// (daemoncli/takeoverfence.go): neither a literal of the two configurations nor a write of a field with their names is elsewhere.
 func TestReviewT12NoProductCodeSetsTheOption(t *testing.T) {
-	seen := 0
+	seen, inFence := 0, []string(nil)
 	err := filepath.WalkDir("../../..", func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -252,6 +253,10 @@ func TestReviewT12NoProductCodeSetsTheOption(t *testing.T) {
 			return err
 		}
 		seen++
+		if path == "../../../internal/daemoncli/takeoverfence.go" {
+			inFence = optionIn(f)
+			return nil
+		}
 		for _, bad := range optionIn(f) {
 			t.Errorf("%s: %s", path, bad)
 		}
@@ -259,6 +264,9 @@ func TestReviewT12NoProductCodeSetsTheOption(t *testing.T) {
 	})
 	if err != nil || seen < 500 {
 		t.Fatal(seen, err)
+	}
+	if want := []string{"a write of Close", "a literal of CloseConfig", "a literal of SurveyConfig"}; !slices.Equal(inFence, want) {
+		t.Errorf("behind the keys: %q, want %q", inFence, want)
 	}
 }
 

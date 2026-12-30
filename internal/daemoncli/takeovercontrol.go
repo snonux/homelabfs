@@ -1,8 +1,8 @@
 package daemoncli
 
 // The controller of a takeover in the daemon (task ad5, T9, slice 9e; docs/spec/Takeover/18-building-the-controller.md,
-// "9e"). It is there only with the certificate of a controller. No attempt can be finished yet, so outside of a
-// test every takeover-start is refused by name.
+// "9e"). It is there only with the certificate of a controller. Without the keys of the fence broker (takeoverfence.go) no
+// attempt can be finished, so outside of a test every takeover-start is refused by name.
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -34,6 +35,7 @@ type takeoverControl struct {
 	c          Config
 	log        *slog.Logger
 	patience   time.Duration
+	fence      *takeoverFence   // nil without its keys
 	unfinished bool             // serveOptions.unfinishedTakeover
 	runner     *takeover.Runner // without the certificate of a controller it gives turns only
 	gate       *etcdGate        // nil without its key
@@ -47,6 +49,7 @@ type takeoverControl struct {
 	attempts *transition.Store
 	cluster  record.UUID
 	asks     atomic.Pointer[participant.AskStore] // set once, by who has the turn of the runner
+	reports  *takeover.ReportSessions             // nil without the fence and before the first command
 	told     string                               // what the log had last, only for the one Run
 }
 
@@ -60,6 +63,8 @@ type takeoverLogs struct {
 type takeoverSeams struct {
 	disk func(participant.Root) participant.Root
 	asks func(*participant.AskConfig)
+	// fence changes what C3 works with: a clock with shorter times.
+	fence func(*exclusion.Config)
 }
 
 // openTakeoverControl comes after the start of the node and before the admin socket. A damaged log is no error: the status
@@ -68,7 +73,10 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if !c.AllOriginTakeover {
 		return nil, nil
 	}
-	t := &takeoverControl{c: c, log: s.log, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate,
+	if err := s.servesSuccessors(); err != nil {
+		return nil, err
+	}
+	t := &takeoverControl{c: c, log: s.log, fence: s.fence, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate,
 		facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})}
 	if c.AllOriginTakeoverEtcdCert == "" {
 		t.runner, err = takeover.NewRunner(ctx, takeover.RunnerConfig{Clock: transport.WallClock(), Patience: t.patience})
@@ -132,7 +140,7 @@ func (t *takeoverControl) begun(ctx context.Context, volume record.UUID, authori
 	return takeover.Begun(ctx, t.attempts, asked, volume, authority)
 }
 
-// open is RunnerConfig.Open. Config.Close stays nil: nothing behind D5 is asked for.
+// open is RunnerConfig.Open.
 func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights *takeover.Rights, progress func(takeover.Stand)) (*takeover.Controller, error) {
 	id := s.node.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
@@ -145,9 +153,13 @@ func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights 
 	if seam := s.opts.takeoverSeams.asks; seam != nil {
 		seam(&ask)
 	}
-	ctl, err := takeover.New(takeover.Config{Facts: t.facts, Emergency: s.node.TakeoverEmergency,
+	cfg := takeover.Config{Facts: t.facts, Emergency: s.node.TakeoverEmergency,
 		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID, Ask: ask,
-		Forgot: t.forgot, Progress: func(at takeover.Stand) { t.tell(at); progress(at) }})
+		Forgot: t.forgot, Progress: func(at takeover.Stand) { t.tell(at); progress(at) }}
+	if err := t.behindD5(s, &cfg); err != nil {
+		return nil, errors.Join(err, asks.Close())
+	}
+	ctl, err := takeover.New(cfg)
 	if err != nil {
 		return nil, errors.Join(err, asks.Close())
 	}
@@ -216,6 +228,9 @@ func (t *takeoverControl) close() error {
 	var err error
 	if asks := t.asks.Load(); asks != nil {
 		err = asks.Close()
+	}
+	if t.reports != nil {
+		t.reports.Close()
 	}
 	return errors.Join(err, t.root.Close())
 }
@@ -335,9 +350,9 @@ func (t *takeoverControl) missing(r admin.TakeoverRequest) *takeover.Line {
 	case t.root == nil:
 		return &takeover.Line{Name: takeover.BlockNoClient, Reason: "the configuration has no " + takeoverCertField + " and " + takeoverKeyField,
 			Needs: "both keys at this node from its next planned start on, or the command at the other node. " + takeover.RestartCost}
-	case r.Operation == admin.OpTakeoverStart && !t.unfinished:
-		return &takeover.Line{Name: takeoverNotBuilt, Reason: "this version cannot finish an attempt (T10 to T12 of task ad5 are not built), and one that has begun stops the last two nodes for good",
-			Needs: "nothing: no command and no setting changes it. takeover-plan shows what a takeover would find. " + takeover.RestartCost}
+	case r.Operation == admin.OpTakeoverStart && t.fence == nil && !t.unfinished:
+		return &takeover.Line{Name: takeoverNotBuilt, Reason: "this daemon runs without " + fenceDirField + " and " + guestField + ", so it cannot finish an attempt, and one that has begun stops the last two nodes for good",
+			Needs: "nothing helps this volume: every node needs both keys from its first start on, and no later start gives them. takeover-plan shows what a takeover would find. " + takeover.RestartCost}
 	}
 	return nil
 }
@@ -379,7 +394,10 @@ func (t *takeoverControl) status() *admin.TakeoverController {
 	if t == nil || t.root == nil {
 		return nil
 	}
-	return shownController(t.runner.At())
+	at := t.runner.At()
+	out := shownController(at)
+	out.Approval = t.fence.approval(at)
+	return out
 }
 
 func shownController(at takeover.At) *admin.TakeoverController {
