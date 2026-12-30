@@ -94,3 +94,38 @@ Independent review of 2026-12-30: commits f0e029e1f to c8f1ea066 on 3a7d94dac, a
 **What ran:** the tests named here, plain; the three tests of the author for the cold start of a successor and the two of finding 1, at the merge; the tests of `next.go` with `-race`; the list tests; `go vet` for FreeBSD, the linter, the checks of the docs.
 With `-race` also the lagging disk of A, led by A: no race. The first tries of two of my own tests were red by mistakes in the tests (A alone gets no join record; `--node-gone` was missing), and two by 9.
 **Not checked:** a real broker, host or guest, FreeBSD, two builds together, a mount at a node that was started again, checkpoints behind a cold start, more than one volume, whole packages.
+
+## The cut end
+
+Independent review of 2026-12-30: commits f6eed35d1 to 88bb6dad2, at the merge 38b1894f0, with main's own handling of a cut end in a copy. Report and tests only:
+`review_ad5_cut_test.go` in `normalnode`, `journal/record` and `journal/segment`, `review_ad5_cut_linux_test.go` in `daemoncli` (three daemons, a real etcd).
+
+**Verdict: PASS with conditions.** Nothing is due before the merge; 11 is due before T16. As long as a disk keeps what it synced, no acknowledged write is lost by it.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 11 | Medium, a witness that nobody asks | **The beginning of a frame in a copy says that the origin had that frame, and the takeover does not ask it.** A node sends a frame only behind the return of its append. Main takes it so: `atOrigin` waits, as "that disk is in an older state". Here such an end is read up to its last whole frame and dropped, in its place and once a start set it aside. So B's journal cut at frame 4 beside C's copy with a part of frame 4 passes without a mark; a whole frame 4 there denies it. It needs a disk that lost what it synced, at a moment when B's copy was behind. If the `COMMIT` and the result behind it are gone, and the acceptance was in RAM only, this end is the only word of an acknowledged write. "Who denies it: a copy" promises more than the code. `TestAColdStartBehindACutCopy/at` makes that very state and wants `FINISHED`. Test: `TestReviewT15ShowsACutCopyThatDeniesNothing` | before T16 | in the look and the report, a statement without a hash for each cut frame of a copy, in its place or in `replica-v3/torn-evidence` (`segment.AsidePlace`): that journal had this frame. As with the checkpoint, `more` and the survey then give `QUARANTINED(conflict)`. No cut seal, and nothing of another epoch. The case `at` has to be turned round |
+| 12 | Low, two rules for one disk, by reading | **Behind such a takeover a recovery of transactions says something else of the same journals.** `cutEndMark` still makes an own cut end a doubt, unless what the partner kept came in, and `atOrigin` waits for good in the case of 11. A volume can be `FINISHED` here and `WAITING(disk)` there. It loses nothing, and no daemon has both on | before transactions run over a takeover | ask both by one function, or let the recovery take the reports of the takeover, which name the ends |
+| 13 | Low, text | **`Versioning.md` (S3) says "exactly the one minor for the kind".** Kind 12 has 0 and 7 now, and kind 14 has had 1 and 6. No byte of minor 7 was pinned; `TestReviewT15TheBytesOfCutEnds` does that now | any time | name both in that row |
+
+**The questions**
+
+- **What a crash leaves, and what passes.** One append at a time under a lock; create, one write, sync of the file, sync of the directory, and only then the next number. The seal goes the same way before the first frame behind it.
+  The frame of a release comes by a rename, so it is never cut. So: no file, the first bytes, or a file of the full length whose bytes did not all come. The first is no end at all, the second passes, the third waits.
+  Each of the lengths of a frame passes, and no file of the full length or longer with other bytes (`TestReviewT15EachBeginningOfAFrame`). The set lies inside of what a crash leaves.
+- **What an acknowledged frame can become that passes:** a last file that is too short, and the short seal behind which every frame is gone. Both need a disk that lost synced bytes, or one that was set back to a moment within a write.
+  A clean stop notes the last *whole* frame, so behind one the start finds it and leaves the trace of a loss. Behind a power cut only the other disk tells. A lost seal with a lost frame is denied by a copy as a lost frame is (`TestReviewT15ACutSealBeforeALostFrame`).
+- **A frame that only RAM knew.** An origin sends its fragment, `COMMIT` and result behind their own sync, so a cut one was never sent, and no client was answered by it. A cut acceptance of B can have been sent. It says nothing, and rightly:
+  the origin's own synced `COMMIT` decides, and the acceptance only repeats it. A grant or certificate is of the sequencer, whose launch never reports in a takeover by the pair.
+- **Each witness, at its time.** Copies, `DurableThrough`, `COMMIT`, results, receiver and closure checkpoints, and the forwarded reports of earlier attempts go through one reader, at the look and at `S1`, and those of the other disk
+  behind `S2`. A noted loss and an end set aside come first. What was sealed is held against the disk again at each step. Not asked: the cut copies (11), and the agreed starts of a recovery, which no daemon has on.
+- **One digest.** Yes. The ends are in the report frames, and each node adds its own only if they are those of its report. With the power gone at each sync of `S2` at B, and a second attempt that then finds one more end, both nodes agree (`TestReviewT15ASecondAttemptBehindACutForward`).
+- **Afterwards.** Nobody writes behind the end. C started again beside a living A and B, B went on, all went down with one more cut at B, and the cold start had the writes of before and of between (`TestReviewT15ACutEndThatLivedOn`).
+  A node that has nothing but a cut first frame says so at each launch and attempt, and gets a mark once it is gone (`TestReviewT15NothingButACutFirstFrame`). The successor has journals of its own, so its trims do not wait.
+- **Without the keys** the three new branches (`cutEnds`, `lookAtOwn`, `mark`) take the old way. A node that loses the keys behind such a report refuses it, and goes on with them. A report without ends keeps its bytes.
+- **An older build** refuses minor 7 as an unknown version, also within kind 17, and `AsksLast` stops the attempt before the close. A node that is set back to an older build behind the report cannot read that journal; it waits.
+- **The creators for `C3`:** of an end that is shorter than its header nobody knows the launch. It is then as with a file that was lost: the join record names it, which every launch has before it writes.
+- **The merge with main is right.** `neverConfirmed` asks the checkpoints of an own journal up to its cut end. A checkpoint that is cut itself was never told to anybody, so that is enough. The two paths share `FindOwnCutEnd` and nothing else.
+
+**What ran:** the tests named here, plain; those outside of `daemoncli` also with `-race`; the list tests, `go vet` for FreeBSD too, the linter, the checks of the docs. Not repeated: the runs of the author.
+**Not checked:** power that really goes, ZFS or UFS, two builds together, a report near its limits, a cut end beside a trim or a checkpoint in a running daemon, whole packages.
