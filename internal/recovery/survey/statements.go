@@ -25,12 +25,13 @@ var (
 	streamType = reflect.TypeFor[record.OriginStream]()
 )
 
-// staying are the types whose number is the first frame that has to stay. It may not be
-// there yet, so they say only that the frames before it were.
+// staying are the types whose number is the first frame that has to stay, or the one of which a cut left the beginning. It may
+// not be there yet, or never was, so they say only that the frames before it were.
 var staying = map[reflect.Type]bool{
 	reflect.TypeFor[record.SnapshotFloor](): true,
 	reflect.TypeFor[record.StreamStart]():   true,
 	reflect.TypeFor[record.RetentionPin]():  true,
+	reflect.TypeFor[record.TornTail]():      true,
 }
 
 // sayings collects what decoded records say of the authority's journals and slots.

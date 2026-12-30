@@ -126,6 +126,10 @@ type catchUpRound struct {
 	// unknown is why not every earlier stream of this node is known; nil when
 	// all are.
 	unknown error
+	// doubt is unknown, but nil if only cut ends are behind it and this node takes them for frames that were never written (cuts). Then
+	// it knows all that it confirmed, so its copies count. A trim still wants every journal.
+	doubt   error
+	cuts    []ownCut
 	damaged error // one of them neither opens nor ends in one cut write: a doubt about the whole disk (Q1)
 	// torn are the earlier journals with a cut end. Their whole frames are sent and their
 	// checkpoints read. For everything else they are among the unknown ones.
@@ -164,6 +168,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.journals.cuts.Store(n.takesCuts())
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	go c.run(ctx)
@@ -367,12 +372,8 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	if r.own, err = c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal)); err != nil {
 		return err
 	}
-	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown != nil {
-		c.o.Report("earlier journals", record.UUID{}, r.unknown)
-		if r.torn, err = c.journals.Torn(ctx, a, c.self.Node, c.roles.Journal); err != nil {
-			return err
-		}
-		r.damaged = c.journals.Damaged(ctx, a, c.self.Node, c.roles.Journal)
+	if err = c.openEarlier(ctx, a, r); err != nil {
+		return err
 	}
 	receives := slices.Contains(r.volume.Replicas, c.self.Node)
 	if c.o.Returns && !keepsCopies(a, c.self.Node) {
@@ -405,6 +406,23 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	return nil
 }
 
+// openEarlier opens the journals of the launches before this one, as far as that goes.
+func (c *CatchUp) openEarlier(ctx context.Context, a record.NormalAuthority, r *catchUpRound) (err error) {
+	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown == nil {
+		return nil
+	}
+	c.o.Report("earlier journals", record.UUID{}, r.unknown)
+	if r.cuts, r.doubt = c.journals.cutEnds(ctx, a, c.self.Node, c.roles.Journal, r.unknown); r.doubt == nil {
+		r.torn = heldOf(r.cuts)
+		return nil
+	}
+	if r.torn, err = c.journals.Torn(ctx, a, c.self.Node, c.roles.Journal); err != nil {
+		return err
+	}
+	r.damaged = c.journals.Damaged(ctx, a, c.self.Node, c.roles.Journal)
+	return nil
+}
+
 // openReceiver opens this node's copies and reports each one that lost frames
 // this node confirmed: their creator may have let them go since. It is an alarm
 // only. The copy goes on from what it has, and gets the frames again when the
@@ -426,7 +444,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return coveredBy(ctx, c.journals.backend, a, s)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.doubt != nil, Interval: c.o.Interval,
 		Covered:        covered,
 		Readback:       &c.journals.installed,
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)

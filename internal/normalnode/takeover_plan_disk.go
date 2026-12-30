@@ -68,9 +68,10 @@ type planStream struct {
 	facts          frameFacts
 	stands         bool // what the looks before kept of it was held against the disk in this look
 	err            error
-	own            bool              // of this node; only a look at journals that nobody opened says it
-	work           uint64            // what a report counts of its frames (record.WorkOf), as far as they were read
-	workEnd        *record.NormalRef // the last frame of them
+	own            bool               // of this node; only a look at journals that nobody opened says it
+	cut            *segment.OwnCutEnd // what a cut left behind through, at a node that takes that for a frame that was never written
+	work           uint64             // what a report counts of its frames (record.WorkOf), as far as they were read
+	workEnd        *record.NormalRef  // the last frame of them
 }
 
 // planDisk is what is known of the disk. unknown is why there may be more streams than these.
@@ -105,6 +106,10 @@ type planDisk struct {
 	checkpoint    *planCheckpoint      // the current one, if it can be used
 	checkpointErr error                // why the one that is there cannot be
 	unverified    int64                // the bytes of its baseline that are left to read
+
+	authority record.NormalAuthority
+	cuts      []record.TornTail // those of the streams
+	longest   func(raw []byte, stream record.OriginStream) (uint64, error)
 
 	// words is what the own streams confirm of each other one. Only lookUnopened asks: an open receiver knows it.
 	words map[record.OriginStream][]record.NormalRef
@@ -182,7 +187,7 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash record.Hash, kept *planKept) (d planDisk) {
 	c := n.catchUp.Load()
 	d = n.planMemory(hash)
-	d.kept = kept
+	d.kept, d.authority = kept, a
 	defer func() { d.kept = nil }()
 	d.stopped = n.stoppedUnder(hash)
 	d.closed = d.stopped && n.promises != nil && errors.Is(n.promises.Shut(a), promise.ErrClosed)
@@ -263,6 +268,7 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 		d.kept = &planKept{}
 		d.kept.begins(hash, 0)
 	}
+	d.beginCuts()
 	for i := range d.streams {
 		d.read(ctx, &d.streams[i], hash, true)
 	}
@@ -273,6 +279,7 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 		}
 	}
 	d.gather()
+	d.holdCuts()
 }
 
 // covers is whether the checkpoint has the stream up to frame n. An older one than the trim does not.
@@ -292,8 +299,8 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority, che
 		return nil, errors.New("the journals are not open yet: a round of the catch-up begins at this moment")
 	case !c.isRoundOf(r, a):
 		return nil, errOtherRound
-	case r.unknown != nil:
-		unknown = fmt.Errorf("%w: %w", errOwnUnknown, r.unknown)
+	case r.doubt != nil:
+		unknown = fmt.Errorf("%w: %w", errOwnUnknown, r.doubt)
 	case was:
 		unknown = errOwnWasUnknown
 	}
@@ -301,8 +308,13 @@ func (c *CatchUp) planStreams(ctx context.Context, a record.NormalAuthority, che
 		broken, err := j.ErrWithin(ctx)
 		out = append(out, planStream{stream: j.stream, src: j.OriginSource, err: errors.Join(broken, err)})
 	}
-	for _, t := range r.torn {
-		out = append(out, planStream{stream: t.Stream, src: t.Source, err: errors.New("its last write was cut off")})
+	for _, x := range r.cuts {
+		out = append(out, planStream{stream: x.end.Stream, src: x.src, cut: x.end})
+	}
+	if r.cuts == nil {
+		for _, t := range r.torn {
+			out = append(out, planStream{stream: t.Stream, src: t.Source, err: errors.New("its last write was cut off")})
+		}
 	}
 	if r.receiver == nil {
 		return out, errors.Join(unknown, errors.New("this node keeps no copies of the volume"))

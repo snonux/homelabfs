@@ -110,6 +110,7 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 		return nil, err
 	}
 	var out []planStream
+	takes := c.journals.cuts.Load()
 	for _, stream := range streams {
 		s := planStream{stream: stream, own: true}
 		j, err := c.journals.openedWithin(ctx, stream)
@@ -118,9 +119,10 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 		case j != nil:
 			s.src, err = j.OriginSource, j.settled(ctx)
 		default:
-			var end *segment.OwnCutEnd
-			if s.src, end, err = looks.Look(ctx, c.journals.backend, stream, c.journals.limits); err == nil && end != nil {
-				err = errOwnCut
+			if s.src, s.cut, err = looks.Look(ctx, c.journals.backend, stream, c.journals.limits); err == nil && s.cut != nil {
+				if _, _, err = s.cut.Creator(); err == nil && !takes {
+					err = errOwnCut
+				}
 			}
 			s.unread, s.stands = looks.Left(stream), true // it has just listed the files
 		}

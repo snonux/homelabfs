@@ -60,8 +60,8 @@ func (c *CatchUp) copyExtent(ctx context.Context, s record.OriginStream, check c
 	switch r := c.round; {
 	case !ok || r == nil || r.generation != generation:
 		err = fmt.Errorf("%w: no catch-up round runs under this install", ErrNotReady)
-	case r.unknown != nil:
-		err = fmt.Errorf("%w: %w", errOwnUnknown, r.unknown)
+	case r.doubt != nil:
+		err = fmt.Errorf("%w: %w", errOwnUnknown, r.doubt)
 	case c.wasUnknown:
 		err = errOwnWasUnknown
 	case r.receiver == nil:
@@ -174,7 +174,7 @@ func (c *CatchUp) cutsAtOpen(ctx context.Context, a record.NormalAuthority) (cut
 // not open, or did not in an earlier round, makes all of them doubtful, and comes first under
 // this node's own name. The caller holds c.mu, and r has a receiver.
 func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
-	if r.unknown != nil {
+	if r.doubt != nil {
 		out = append(out, receiver.RefusedCopy{Stream: r.own.Stream(), Err: errOwnUnknown})
 	} else if c.wasUnknown {
 		out = append(out, receiver.RefusedCopy{Stream: r.own.Stream(), Err: errOwnWasUnknown})
@@ -217,7 +217,7 @@ func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *cat
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.wasUnknown = c.wasUnknown || r.unknown != nil
+	c.wasUnknown = c.wasUnknown || r.doubt != nil
 	for _, s := range rcv.Copies() {
 		st := rcv.Status(s)
 		confirmed := max(st.CheckpointThrough, covered[s])

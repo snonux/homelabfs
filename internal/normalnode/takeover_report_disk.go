@@ -111,14 +111,14 @@ func stillLooks(busy bool) error {
 	return nil
 }
 
-// readTorn finds the own journals with a cut end.
+// readTorn finds the own journals with a cut end, which has to be the one that the look had.
 func (r *nodeReport) readTorn(ctx context.Context, d planDisk, out *reportDisk) error {
 	for _, s := range d.streams {
-		if s.stream.Origin != r.self.Node || !onlyErrors(s.err, errOwnCut) || s.err == nil {
+		if s.stream.Origin != r.self.Node || s.cut == nil || !onlyErrors(s.err, errOwnCut) {
 			continue
 		}
 		end, err := segment.FindOwnCutEnd(ctx, r.journals.backend, s.stream, r.journals.limits)
-		if err != nil || end == nil {
+		if err != nil || end == nil || end.TornTail != s.cut.TornTail {
 			return fmt.Errorf("%w: the end of journal %s was cut off, and now it is not: %w", ErrReportDisk, s.stream.Journal, errors.Join(err, errLookedBeside))
 		}
 		out.torn = append(out.torn, end)
@@ -240,13 +240,19 @@ func (r *nodeReport) mark(ctx context.Context, lost bool, own []record.OriginStr
 		out.disk.Mark = "this disk lost frames once"
 		return nil
 	}
+	takes := r.journals.cuts.Load()
 	for _, end := range out.torn {
-		if !out.noWork(end.Stream, end.Sequence) {
+		if out.noWork(end.Stream, end.Sequence) {
+			continue
+		}
+		if !takes {
 			out.disk.Mark = fmt.Sprintf("the last write to journal %s was cut off at frame %d", end.Stream.Journal, end.Sequence)
 			return nil
 		}
+		out.disk.Cuts = append(out.disk.Cuts, end.TornTail)
 	}
-	if out.disk.Mark = out.behindASeal(); out.disk.Mark != "" {
+	slices.SortFunc(out.disk.Cuts, func(x, y record.TornTail) int { return compareStreams(x.Stream, y.Stream) })
+	if out.disk.Mark = cmp.Or(out.cutsSince(), out.behindASeal()); out.disk.Mark != "" {
 		return nil
 	}
 	for _, stream := range own {
@@ -304,7 +310,9 @@ func (r *nodeReport) aside(ctx context.Context, stream record.OriginStream, out 
 // does not name, as a later launch made it.
 func (d *reportDisk) noWork(stream record.OriginStream, place uint64) bool {
 	for _, s := range d.whole {
-		if _, named := s.Through(stream); s.Stream == stream || !named {
+		_, named := s.Through(stream)
+		named = named || slices.ContainsFunc(s.Cuts(), func(c record.TornTail) bool { return c.Stream == stream })
+		if s.Stream == stream || !named {
 			return s.Stream != stream || place >= s.First
 		}
 	}

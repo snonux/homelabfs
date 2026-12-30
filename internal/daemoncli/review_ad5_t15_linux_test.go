@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -267,41 +266,16 @@ func TestReviewT15TwoCommandsAtOnce(t *testing.T) {
 }
 
 // A guest that the broker stops ends in the middle of a write: the file of the next frame of C's own journal is there, and its bytes never
-// came to the disk. That is how a cold start begins, and the volume has to come back.
-func TestReviewT15ShowsAnOwnEndThatIsCutStopsIt(t *testing.T) {
+// came to the disk. That is how a cold start begins, and the volume has to come back. The review showed here that it did not (finding 5).
+func TestReviewT15AnOwnEndThatIsCut(t *testing.T) {
 	l := newColdLab(t)
 	l.allDown()
-	own := filepath.Join(l.configs[2].ControlDir, "normal-journal", "origin-v3")
-	last := ""
-	if err := filepath.WalkDir(own, func(name string, d os.DirEntry, err error) error {
-		if err == nil && filepath.Ext(name) == ".hfsn" && strings.Contains(name, l.configs[2].NodeID) {
-			last = max(last, name)
-		}
-		return err
-	}); err != nil || last == "" {
-		t.Fatal(last, err)
-	}
-	var n int
-	if _, err := fmt.Sscanf(strings.TrimLeft(filepath.Base(last)[1:], "0"), "%d.hfsn", &n); err != nil {
-		t.Fatal(err)
-	}
-	next := filepath.Join(filepath.Dir(last), fmt.Sprintf("s%020d.hfsn", n+1))
-	// The daemon of the lab ended cleanly. One whose guest was stopped leaves no note of its ends.
-	if err := errors.Join(os.WriteFile(next, nil, 0o600), os.Remove(filepath.Join(l.configs[2].ControlDir, endsFile))); err != nil {
-		t.Fatal(err)
-	}
+	l.cutsNext(2, 0)
 	l.rises(1, 41)
 	l.rises(2, 42)
-	var r admin.TakeoverReply
-	for range 100 {
-		var err error
-		if r, _, err = l.give(2, "takeover-start", append(l.named(), "--cold")...); err == nil {
-			l.leads(2)
-			t.Fatal("it is cured: turn this test round, to the end of the attempt and every acknowledged write")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Logf("no way on, C is %s: %+v", l.configs[2].NodeID, r.Refused)
+	l.settled(1, 2)
+	l.finishes(2)
+	l.servesAgain()
 }
 
 // Behind the close of an attempt a command that comes before the join record of the new launch is refused. It passes by itself, so the

@@ -128,7 +128,28 @@ func validCloseReport(v OriginCloseReport) bool {
 	for _, f := range v.Frontiers {
 		valid = valid && f.Stream.Origin == v.Origin.Node
 	}
-	return valid && grantKinds(v.Unresolved)
+	return valid && grantKinds(v.Unresolved) && validCuts(v)
+}
+
+// validCuts: a disk that is whole but for these ends, said once, by the launch that read it. Each cut frame follows directly the
+// last one that the report has of its journal, and one that it does not name had none. A launch without a frame has no
+// frontiers, so there the other records of the report have to say it (survey.Set).
+func validCuts(v OriginCloseReport) bool {
+	if len(v.Cuts) == 0 {
+		return true
+	}
+	valid := v.State != 1 && v.Origin == v.Reporter
+	for i, c := range v.Cuts {
+		valid = valid && (i == 0 || c.Stream != v.Cuts[i-1].Stream) // they are sorted, and a journal has one end
+		through := uint64(0)
+		for _, f := range v.Frontiers {
+			if f.Stream == c.Stream {
+				through = f.Durable
+			}
+		}
+		valid = valid && c.Stream.Origin == v.Origin.Node && (v.State == 2 || c.Sequence == through+1)
+	}
+	return valid
 }
 
 func validateNormalGrant(v NormalGrant) error {
@@ -223,6 +244,11 @@ func cutBefore(left, right *SelectedRef) bool {
 func validateNormalRecovery(v NormalRecovery) error {
 	// Graph refs must be present, exact and acyclic. Recovery byte verification
 	// and source coverage validation remain explicit additional gates.
+	for _, r := range v.Reports {
+		if len(r.Cuts) > 0 { // here they would be lost without a word
+			return failure("NormalRecovery.Reports: a report with cut ends")
+		}
+	}
 	nodes := make(map[NormalRef]RecoveryNode, len(v.Graph))
 	for _, n := range v.Graph {
 		nodes[n.Frame] = n

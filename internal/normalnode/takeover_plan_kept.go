@@ -50,6 +50,7 @@ type planKept struct {
 	still     stillness           // of the looks at journals that nobody opened
 	looks     segment.OriginLooks // and how far they are verified
 	check     closurestore.Checks // how far the baseline of the checkpoint is
+	cuts      []record.TornTail   // each frame was asked about these (planDisk.deniesCuts)
 	streams   map[record.OriginStream]*keptStream
 	now       func() time.Time // nil is time.Now
 	span      uint64           // zero is keptSpan
@@ -81,6 +82,7 @@ type frameFacts struct {
 	work           uint64
 	workEnd        *record.NormalRef
 	sum            record.Hash // of the bytes of the last of them
+	denials        []factDenial
 }
 
 type factDependency struct {
@@ -113,6 +115,11 @@ func (f *frameFacts) then(older frameFacts) {
 	}
 	for _, w := range older.words {
 		f.hears(w)
+	}
+	for _, x := range older.denials {
+		if !slices.ContainsFunc(f.denials, func(y factDenial) bool { return x.cut == y.cut }) {
+			f.denials = append(f.denials, x)
+		}
 	}
 	for _, l := range older.launches {
 		if !slices.Contains(f.launches, l) {
@@ -317,7 +324,7 @@ func (k *keptStream) settle() {
 		out = append(out, f)
 	}
 	k.spans = slices.DeleteFunc(out, func(f keptFacts) bool {
-		return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators) > keptMost
+		return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators)+len(f.denials) > keptMost
 	})
 }
 
@@ -354,6 +361,9 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
 	n, err := record.DecodeNormal(raw)
+	if err == nil {
+		f.denials, err = d.deniesCuts(raw)
+	}
 	if err != nil {
 		return f, err
 	}
