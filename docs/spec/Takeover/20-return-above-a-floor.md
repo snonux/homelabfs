@@ -83,3 +83,5 @@ origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back
    - A report above the floor can list fragments below it, of an older floor. Their slots are published.
    - A checkpoint may take a slot that the successor staged and declined, if it has A's seal: made by the sequencer of the cut,
      of its authority, in A's stream between grant and selection, with the grant unresolved, for exactly that launch.
+     This holds for ordinary checkpoints. A mixed one ([Transactions part 12](../Transactions/12-a-checkpoint-while-a-runs.md)) is refused
+     in an authority in which A has sealed a return, whatever C had open.
