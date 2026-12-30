@@ -124,7 +124,7 @@ func TestAPrefixNeedsEachCertificate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		own, err := p.evidence(&in, hash)
+		own, err := p.evidence(&in, hash, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

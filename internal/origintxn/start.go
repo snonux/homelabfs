@@ -203,6 +203,7 @@ func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	if in.Checkpoint != nil && slices.Contains(r.predecessors, in.Checkpoint.Manifest.Authority) {
 		return in, fmt.Errorf("%w: a checkpoint at or below the start", ErrUnsupported)
 	}
+	r.start = in.Start
 	r.below, r.baseline, r.generation, r.affinity = &m, m.History, m.Start.Generation, slices.Clone(m.Affinity)
 	r.highest, r.alive = slices.Clone(m.Highest), slices.Clone(m.Start.Alive)
 	if m.Inside != nil { // the authority is read on, and says all this again
@@ -239,8 +240,10 @@ func (r *Recovered) upTo(in RecoverInput) (at int, err error) {
 		if i+1 < len(in.Predecessors) {
 			next = in.Predecessors[i+1]
 		}
-		if err := succeeds(a, next); err != nil {
-			return 0, err
+		if last := i+1 == len(in.Predecessors); !last || !in.prefix { // the last of a prefix still runs
+			if err := succeeds(a, next); err != nil {
+				return 0, err
+			}
 		}
 		hash, err := record.NormalAuthorityHash(a)
 		if err != nil {
@@ -251,9 +254,6 @@ func (r *Recovered) upTo(in RecoverInput) (at int, err error) {
 			at = i
 			break
 		}
-	}
-	if hash, err := record.NormalAuthorityHash(in.Successor); at < 0 && err == nil && hash == cp.Manifest.Authority {
-		return 0, fmt.Errorf("%w: a prefix of the authority that its start is inside of", ErrUnsupported)
 	}
 	if at < 0 {
 		return 0, fmt.Errorf("%w: a start at an authority that was never installed before", ErrContradiction)

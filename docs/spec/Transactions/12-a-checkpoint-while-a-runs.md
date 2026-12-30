@@ -7,9 +7,9 @@
 > trims a chain with phase slots.
 > **Sections:** 1 why; 2 the prefix; 3 the history digest; 4 who proves; 5 what the format cannot
 > hold; 6 the steps; 7 what was looked at and not taken; 8 the start inside an authority;
-> 9 its images.
+> 9 its images; 10 the next one in the same authority.
 
-Status: 2026-12-30. Items 2, 3, 8 and 9 are built, off by default, in Go only and with no caller.
+Status: 2026-12-30. Items 2, 3 and 8 to 10 are built, off by default, in Go only and with no caller.
 The rest is a plan.
 
 1. **Why.** [Part 11](11-start-at-a-checkpoint.md) lets a recovery begin behind an authority that
@@ -70,7 +70,7 @@ The rest is a plan.
    and those of operations below a start keep their epoch (item 9). So two nodes that begin at
    different starts find the same files and two checkpoints
    (`TestReview6bImagesOfStartsOfEveryKindInARow`), and that would stop the trim for good.
-   Default: the producer names the start by its digest, and a node that missed a checkpoint
+   Default: the checkpoint names the start by its digest, as its predecessor (item 10), and a node that missed a checkpoint
    proves the missed ones first, in their order. It still can: nothing is trimmed below a
    checkpoint before every such node has it, so each has what lies behind its own last start.
 
@@ -90,9 +90,9 @@ The rest is a plan.
      hash of the table, and whoever starts there gets the table with the images.
    - *About 512 slots* in one checkpoint. The capture verifies the graph of all frames that it
      reads, and that holds 4096 frames; a slot has 8 in the simulated closure
-     (`TestReview6aHowManySlotsACaptureHolds`). The list of slots itself holds 4096. A mixed
-     checkpoint may name no predecessor. Behind a start inside the same authority it must list
-     only the slots after it, and name it, and the graph must have only the frames after it.
+     (`TestReview6aHowManySlotsACaptureHolds`). The list of slots itself holds 4096. So a
+     producer has to make the next one before that. Behind a start inside the same authority it
+     has only the slots and the frames after that start (item 10), and the count begins again.
    - *4096 floors* of one session. Each floor ever made is carried, also behind a start, and a
      successor issues each again. A client that keeps its session needs a rule by which old
      floors become one.
@@ -102,11 +102,8 @@ The rest is a plan.
 
 6. **The steps,** each off by default and with its review:
    - *6a:* the prefix and the digest as a chain. Built.
-   - *6b, a start inside an authority.* Built, item 8, with its images, item 9.
-     Open: the next checkpoint of the same authority, which names the start as its predecessor and lists only what comes after it
-     (item 5). The graph of that one must also take references to frames below the start: the
-     copies of the affinity that a bind names, and the results that a floor or a tombstone lists.
-     A recovery reads neither of them.
+   - *6b, a start inside an authority.* Built, item 8, with its images, item 9, and with
+     the next one behind it in the same authority, item 10.
    - *6b2, handing on what lies before* (item 4), before any producer.
    - *6c, the identities outside the frame* (item 5).
    - *6d, the producer:* A chooses K, each such node proves (item 4), and each keeps the digest,
@@ -169,8 +166,8 @@ The rest is a plan.
      something.
    - *Kept evidence.* A copy for P is handed on byte for byte as without the start, with all that
      there still is of it below the cuts: a start releases nothing.
-   - *Refused by name:* a checkpoint of P or before it to prove, a version 3 as
-     `RecoverInput.Checkpoint`, and a prefix of P that begins at a start inside P (item 5).
+   - *Refused by name:* a checkpoint of P or before it to prove, and a version 3 as
+     `RecoverInput.Checkpoint`.
 
    Checked by `TestAStartInsideAnAuthorityReadsTheHistoryOfTheFullReplay`: at every slot of random
    histories that a prefix takes, a recovery from there with nothing left below, with all left
@@ -206,3 +203,35 @@ The rest is a plan.
    before. By `TestReview6bImages…` over random histories of two volumes and of real nodes, with
    wrong images of every kind refused. Over the disks of real nodes, with writes of C and of A's own on both sides of the place:
    `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.
+
+10. **The next one in the same authority** (6b). `RecoverPrefix` may begin at a start that is
+    inside the very authority P that runs. It then reads P behind that start alone, up to a later
+    slot K, and nothing of the authorities before.
+    - *What it reads.* Each stream from the frame at the start's cut on: `SourceCut.Anchor` is that
+      frame, and 1 for a stream that the start does not have. The frame must be there, since no
+      trim takes it (item 8), and must be the one that the start names. A stream of the start may
+      not be left out. Between the start and K the rules of item 2 stand as they are, and the
+      first slot rests on the start's.
+    - *What it gives.* The facts that the prefix from the baseline gives, to the byte. The images
+      are the same bytes too, since both have the epoch of P.
+    - *Its manifest* has the slots after the start and no others. `Predecessor` is the digest of the
+      start, facts and images included, so it says from where it was proven. An ordinary manifest
+      names the digest of the manifest before it. `StartInside` refuses one that names another
+      start than its own prefix began at, or none. A start inside an earlier authority, or at the
+      end of one, may be named and need not be; a producer names it always (item 4).
+    - *It may have only ordinary slots.* The first mixed checkpoint needs a phase slot, or it could
+      be an ordinary one. Behind a start there is no such choice.
+    - *The typed graph* (`record.VerifyJournalTxnGraphBehind`) has the frames behind the start.
+      Three kinds of frames name something below it, and the start says what that is: a claim or a
+      floor names its session, a bind names the affinity, the first grant names the start's slot.
+      Two things stay open there, and the prefix checks them: that the results which a floor lists
+      from below are those of its session, and that a floor names the last one before it. A
+      successor repeats sessions and floors frame by frame, and the start does not say how far
+      it had come. An acceptance that a memory holder wrote later for a slot of the start is
+      left out.
+
+    Checked by `TestTheNextStartInsideTheSameAuthority`: over random histories, from earlier starts
+    and in chains of up to 21, the same facts as from the baseline, and a recovery from the last of
+    the chain has the history of the full replay. The images by `TestServiceStartsInsideAnAuthority`.
+    Three in a row over the disks of real nodes by `TestARecoveryStartsInsideAnAuthorityOfRealNodes`.
+    Refusals: `TestRefusedNextStartsInsideTheSameAuthority`.

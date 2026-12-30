@@ -12,8 +12,9 @@ import (
 // (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 2).
 
 // Prefix is a place in an authority that still runs: the slot Cut with A's certificate for it,
-// and how far each stream of the authority is read, from its first frame on. Every frame of the
-// slots up to Cut lies within Sources, and none of a later slot.
+// and how far each stream of the authority is read, from its first frame on or from the frame
+// at the cut of a start inside the authority. Every frame of the slots up to Cut lies within
+// Sources, and none of a later slot.
 type Prefix struct {
 	Cut     record.SelectedRef
 	Sources []record.SourceCut
@@ -32,6 +33,9 @@ type Prefix struct {
 //
 // A place with an open transaction is refused: A may be inside its run, and a checkpoint there
 // would have neither its plan nor its redo.
+//
+// in.Start may lie inside the same authority. Then only the frames behind it are read, and of
+// those below it the one at each source cut must be there still, see behindStart.
 func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 	if in.Checkpoint != nil || in.Archives != nil || in.ArchiveThrough != nil || in.ReplayArchive {
 		return nil, fmt.Errorf("%w: a checkpoint or its archives as evidence for a prefix", ErrUnsupported)
@@ -43,11 +47,17 @@ func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 	if p.Cut.Slot.Authority != hash || p.Cut.Slot.Serial == 0 {
 		return nil, fmt.Errorf("%w: a prefix of another authority than the one that runs", ErrContradiction)
 	}
-	own, err := p.evidence(&in, hash)
+	from := in.Start.within(hash)
+	own, err := p.evidence(&in, hash, from)
 	if err != nil {
 		return nil, err
 	}
-	r, err := Recover(in)
+	var r *Recovered
+	if from != nil {
+		r, own, err = p.behindStart(in, own)
+	} else {
+		r, err = Recover(in)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -83,17 +93,21 @@ func RecoverPrefix(in RecoverInput, p Prefix) (*Recovered, error) {
 }
 
 // evidence takes the frames of the running authority out of in, and returns those within the
-// prefix as the evidence of that authority alone. Its disks are the prefixes themselves.
-func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, error) {
+// prefix as the evidence of that authority alone. Its disks are the prefixes themselves. from is
+// the start inside the authority, if there is one: each stream is whole from its cut on.
+func (p Prefix) evidence(in *RecoverInput, hash record.Hash, from *inside) (RecoverInput, error) {
 	a := in.Successor
 	out := RecoverInput{Predecessors: []record.NormalAuthority{a}, Gone: []record.Launch{a.Sequencer, a.OwnerPartner}, OwnWrites: in.OwnWrites, OthersWrites: in.OthersWrites, prefix: true}
 	c := &lineage{hash: hash, authority: a}
 	cuts := map[record.OriginStream]record.SourceCut{}
 	for _, s := range p.Sources {
-		if _, twice := cuts[s.Stream]; twice || s.Anchor != 1 || !c.currentSource(s.Stream) || (s.Through == 0) != (s.Last == nil) {
-			return out, fmt.Errorf("%w: prefix source %v is no stream of the authority from its first frame on", ErrContradiction, s.Stream)
+		if _, twice := cuts[s.Stream]; twice || s.Anchor != from.anchor(s.Stream) || !c.currentSource(s.Stream) || (s.Through == 0) != (s.Last == nil) {
+			return out, fmt.Errorf("%w: prefix source %v is no stream of the authority from its first frame on, or from the cut of the start", ErrContradiction, s.Stream)
 		}
 		cuts[s.Stream] = s
+	}
+	if err := p.goesOn(from, cuts); err != nil {
+		return out, err
 	}
 	rest := make([]Journal, 0, len(in.Journals))
 	for _, node := range a.Admitted {
@@ -120,6 +134,10 @@ func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, erro
 			if ref.Sequence > s.Through {
 				continue
 			}
+			if ref.Sequence < s.Anchor {
+				within.Frames = append(within.Frames, raw) // below the start: it is held against it
+				continue
+			}
 			i := slices.IndexFunc(out.Witnesses, func(w Witness) bool { return w.Disk.Node == j.Node })
 			if i < 0 {
 				return out, fmt.Errorf("%w: a journal of the authority from a node that it did not admit", ErrContradiction)
@@ -134,8 +152,8 @@ func (p Prefix) evidence(in *RecoverInput, hash record.Hash) (RecoverInput, erro
 	in.Journals = rest
 	for _, w := range out.Witnesses {
 		for _, e := range w.Disk.Ends {
-			if s := cuts[e.Stream]; uint64(len(e.Frames)) != s.Through || e.Frames[s.Through] != *s.Last {
-				return out, fmt.Errorf("%w: the journal of %v is not whole up to frame %d", ErrWaiting, e.Stream, s.Through)
+			if s := cuts[e.Stream]; uint64(len(e.Frames)) != s.Through-s.Anchor+1 || e.Frames[s.Through] != *s.Last {
+				return out, fmt.Errorf("%w: the journal of %v is not whole from frame %d to %d", ErrWaiting, e.Stream, s.Anchor, s.Through)
 			}
 			delete(cuts, e.Stream)
 		}
@@ -166,18 +184,23 @@ func (w *Witness) take(a record.NormalAuthority, ref record.NormalRef, raw []byt
 	return nil
 }
 
-// reached refuses a prefix that is not exactly the slots up to its place, each over.
+// reached refuses a prefix that is not exactly the slots up to its place, each over. Behind a
+// start they are those after it.
 func (p Prefix) reached(c *lineage) error {
 	k := p.Cut.Slot.Serial
+	n := k - c.base()
 	for _, serial := range c.frames {
 		if serial > k {
 			return fmt.Errorf("%w: the prefix takes in a frame of slot %d, behind its place %d", ErrContradiction, serial, k)
 		}
 	}
-	if uint64(len(c.cut)) != k || uint64(len(c.ledger)) != k || len(c.certified) > 0 {
-		return fmt.Errorf("%w: the prefix has %d slots and %d grants up to its place %d, or a choice that only its certificate has", ErrWaiting, len(c.cut), len(c.ledger), k)
+	if uint64(len(c.cut)) != n || uint64(len(c.ledger)) != n || len(c.certified) > 0 {
+		return fmt.Errorf("%w: the prefix has %d slots and %d grants of the %d up to its place %d, or a choice that only its certificate has", ErrWaiting, len(c.cut), len(c.ledger), n, k)
 	}
 	var before []record.SelectedRef // the slot before, as A certified it
+	if c.from != nil {
+		before = []record.SelectedRef{c.from.cut}
+	}
 	halves := map[record.UUID]bool{}
 	for _, s := range c.cut {
 		certified, err := c.over(s, before)

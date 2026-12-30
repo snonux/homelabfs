@@ -108,11 +108,15 @@ func startInside(t *testing.T, ran TransactionRecovery, v closure.View, p origin
 		t.Fatal(err)
 	}
 	v.Cut, v.Streams = p.Cut, slices.Clone(v.Streams)
-	for i := range v.Streams {
-		v.Streams[i].Frames = v.Streams[i].Frames[:p.Sources[i].Through]
+	for i, s := range p.Sources {
+		v.Streams[i].Anchor, v.Streams[i].Frames = s.Anchor, v.Streams[i].Frames[s.Anchor-1:s.Through]
+	}
+	var from *record.MixedClosureCheckpoint
+	if s := ran.Evidence.Start; s != nil && s.Checkpoint.Manifest.Authority == p.Cut.Slot.Authority {
+		from = &s.Checkpoint
 	}
 	m := look5cCheckpoint(facts.History).Manifest
-	cp, err := closure.CaptureMixed(v, closure.Meta{Checkpoint: m.Checkpoint, Baseline: m.Baseline, Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers}, facts)
+	cp, err := closure.CaptureMixed(v, closure.Meta{Checkpoint: m.Checkpoint, Baseline: m.Baseline, Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers, Start: from}, facts)
 	if err != nil && strings.Contains(err.Error(), "no selected cut for volume") {
 		return nil, nil, fsapi.Unsupported // no slot of that volume yet
 	} else if err != nil {
@@ -139,7 +143,11 @@ func behindStart(t *testing.T, in TransactionRecovery, at int, s *origintxn.Star
 	for _, c := range s.Checkpoint.Manifest.Sources {
 		cuts[c.Stream] = c.Through
 	}
-	e, first := &in.Evidence, in.Evidence.Predecessors[at].Volumes[0].Epoch
+	e, a := &in.Evidence, in.Evidence.Successor // the start may be inside of one that still runs
+	if at < len(e.Predecessors) {
+		a = e.Predecessors[at]
+	}
+	first := a.Volumes[0].Epoch
 	below := func(ref record.NormalRef) bool {
 		return ref.Stream.Epoch < first || ref.Sequence < cuts[ref.Stream]
 	}
@@ -208,6 +216,7 @@ func TestServiceStartsInsideAnAuthority(t *testing.T) {
 		images []storage.Snapshot
 	}
 	var starts []inside
+	chained := 0
 	for life := range 2 {
 		f.idle()
 		f.down()
@@ -265,6 +274,31 @@ func TestServiceStartsInsideAnAuthority(t *testing.T) {
 					t.Fatalf("life %d slot %d: from a start another start", life, k)
 				}
 			}
+			if n := len(here); n > 0 { // from a start inside this authority, with nothing left below it
+				old, q := here[int(k)%n], p //nolint:gosec // small
+				q.Sources = slices.Clone(p.Sources)
+				for i := range q.Sources {
+					for _, s := range old.start.Checkpoint.Manifest.Sources {
+						if s.Stream == q.Sources[i].Stream {
+							q.Sources[i].Anchor = max(s.Through, 1)
+						}
+					}
+				}
+				less := behindStart(t, ran, len(ran.Evidence.Predecessors), old.start, old.images)
+				again, bytes, err := startInside(t, less, v, q)
+				if err != nil {
+					t.Fatalf("life %d slot %d, from a start in the same authority: %v", life, k, err)
+				}
+				if !reflect.DeepEqual(bytes, images) {
+					t.Fatalf("life %d slot %d: from a start in the same authority other images", life, k)
+				}
+				got, err := RecoverTransactions(t.Context(), behindStart(t, in, life, again, bytes))
+				if err != nil {
+					t.Fatalf("life %d slot %d, from the next start: %v", life, k, err)
+				}
+				same("the next start", got, want)
+				chained++
+			}
 			bare := behindStart(t, in, life, s, images)
 			got, err := RecoverTransactions(t.Context(), bare)
 			if err != nil {
@@ -299,5 +333,8 @@ func TestServiceStartsInsideAnAuthority(t *testing.T) {
 			t.Fatalf("the repeated first request: %+v, was %+v", again, first)
 		}
 		link(uint64(4+life), []string{"fourth", "fifth"}[life]) //nolint:gosec // small
+	}
+	if chained < 3 {
+		t.Fatalf("%d starts behind another in the same authority", chained)
 	}
 }

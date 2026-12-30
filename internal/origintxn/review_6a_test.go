@@ -67,7 +67,7 @@ func review6aDied(t *testing.T, in RecoverInput, p Prefix) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own, err := p.evidence(&in, hash)
+	own, err := p.evidence(&in, hash, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
