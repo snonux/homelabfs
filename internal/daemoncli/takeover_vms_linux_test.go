@@ -45,6 +45,8 @@ type takeoverVMs struct {
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
 	// at is the node whose controller works and which has the client afterwards, lost the one that is replaced, and next the third one.
 	at, lost, next int
+	runs           byte    // of the broker, so far
+	again          [3]bool // the daemon was started again
 }
 
 // withVMTakeover are the keys of a node that can be taken over, without an export: none goes with them.
@@ -159,7 +161,13 @@ func (x *takeoverVMs) saysLaunch(m int) {
 	x.put(m, "guest/launch", bytes.NewReader(raw))
 }
 
-func (x *takeoverVMs) client(m int) string { return x.dir + "/" + []string{"a", "b", "c"}[m] }
+// client is the folder of the client at m. A daemon that is started again gets another client, so the files of the first one stay as they were.
+func (x *takeoverVMs) client(m int) string {
+	if x.again[m] {
+		m += 3
+	}
+	return x.dir + "/" + string(rune('a'+m))
+}
 
 // starts3 starts the VMs side by side under the fence host.
 func (x *takeoverVMs) starts3() {
@@ -246,11 +254,16 @@ func (x *takeoverVMs) until(what string, f func() error) {
 }
 
 // writes are the numbers that the client at m said behind word, in their order.
-func (x *takeoverVMs) writes(m int, word string) (numbers []int) {
+func (x *takeoverVMs) writes(m int, word string) []int {
+	return slices.Concat(x.writesOf('a'+m, word), x.writesOf('d'+m, word))
+}
+
+func (x *takeoverVMs) writesOf(name int, word string) (numbers []int) {
+	m := (name - 'a') % 3
 	for line := range strings.Lines(x.logs[m].String()) {
 		var client string
 		var n int
-		if _, err := fmt.Sscanf(line, word+" %s %d", &client, &n); err == nil {
+		if _, err := fmt.Sscanf(line, word+" %s %d", &client, &n); err == nil && client == string(rune(name)) {
 			numbers = append(numbers, n)
 		}
 	}
@@ -289,9 +302,9 @@ func (x *takeoverVMs) holdsAll() {
 	x.t.Helper()
 	var names []string
 	last := map[string]int{}
-	for m, client := range []string{"a", "b", "c"} {
-		for _, n := range x.writes(m, "done") {
-			last[vmFile(client, n)] = n
+	for name := 'a'; name <= 'f'; name++ {
+		for _, n := range x.writesOf(int(name), "done") {
+			last[vmFile(string(name), n)] = n
 		}
 	}
 	for name := range last {
@@ -312,11 +325,10 @@ func (x *takeoverVMs) holdsAll() {
 		x.t.Errorf("only %d files were written", len(names))
 	}
 	for _, name := range names {
-		m := int(name[0] - 'a')
 		good := func(n int) bool {
 			return n >= last[name] && vmFile(name[:1], n) == name && tree[name] == vmWrite(name[:1], n)
 		}
-		if !slices.ContainsFunc(x.writes(m, "sent"), good) {
+		if !slices.ContainsFunc(x.writesOf(int(name[0]), "sent"), good) {
 			x.t.Errorf("%s: the last confirmed write is %d, and %q is there", name, last[name], tree[name])
 		}
 	}
@@ -367,6 +379,66 @@ func TestLabTakeoverTwiceThreeVMs(t *testing.T) {
 	x.takesOver(nil)
 }
 
+// A loses its power, and C begins the takeover. As that waits for a person, with both nodes stopped, C loses its power too: the attempt has no
+// controller any more. The broker records that the guest of C has ended, C starts again, and a new command there ends the takeover.
+func TestLabTakeoverControllerDiesThreeVMs(t *testing.T) {
+	x := newTakeoverVMs(t)
+	x.ready()
+	t.Log("A loses its power")
+	x.gone[0] = true
+	x.host("cut", 0)
+	first := x.begins("")
+	x.asks(first)
+	t.Log("C loses its power in the middle of it")
+	x.gone[2] = true
+	x.host("cut", 2)
+	x.brokerStops(2)
+	if _, err := x.fences.Start(t.Context(), x.names[2]); err != nil {
+		t.Fatal(err)
+	}
+	x.saysLaunch(2)
+	x.relaunches(2)
+	x.ends(x.begins(" --supersede "+first), nil)
+}
+
+// brokerStops is a person who has the broker prove and record that the guest of VM m has ended, for no takeover.
+func (x *takeoverVMs) brokerStops(m int) {
+	x.t.Helper()
+	x.runs++
+	run, recovery, paper, plan := uuidN(76+x.runs), uuidN(176+x.runs), []byte{x.runs}, sha256.Sum256([]byte("a stop by hand"))
+	target, err := x.fences.Target(x.names[m])
+	if err = errors.Join(err, x.fences.Plan(run, recovery, plan)); err != nil {
+		x.t.Fatal(err)
+	}
+	x.fences.Approve(paper, fencehost.Approval{Run: run, Attempt: recovery, Target: target})
+	v := x.auth.Volumes[0]
+	old := record.Authority{Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Owner: x.auth.Sequencer.Node, Partner: x.auth.OwnerPartner.Node, Members: v.Replicas,
+		CoordinatorTerm: 1, OwnerIncarnation: x.auth.Sequencer.Incarnation, PartnerIncarnation: x.auth.OwnerPartner.Incarnation}
+	next := old
+	next.Epoch, next.CoordinatorTerm = old.Epoch+1, 2
+	raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: run, PolicySHA256: codec.PolicyDigest(), AllowlistSHA256: sha256.Sum256(x.fences.Allowlist()), Recovery: recovery, Target: target,
+		Form1:              codec.Form1Binding{PlanSHA256: plan, Predecessors: []record.Authority{old}, Successors: []record.Authority{next}},
+		ServingGenerations: []record.UUID{uuidN(7)}, Nonce: record.Hash{5, x.runs}, Authorization: record.Artifact{Kind: 6, ID: uuidN(200 + x.runs), Length: 1, SHA256: sha256.Sum256(paper)}})
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	if res, err := x.fences.Client().Submit(x.t.Context(), raw); err != nil || res.Unknown {
+		x.t.Fatalf("the broker does not prove that %s has ended: %+v, %v", x.names[m], res, err)
+	}
+	x.t.Logf("the broker recorded that %s has ended", x.names[m])
+}
+
+// relaunches starts the daemon of VM m, which lost its power and runs again, with a client.
+func (x *takeoverVMs) relaunches(m int) {
+	x.t.Helper()
+	x.flags = ""                                                                  // the first launch alone forms
+	x.on(m, nil, "ls -l "+x.dir+"/control/*.sock && rm "+x.dir+"/control/*.sock") // of the daemon that lost its power, as after any such end
+	x.again[m] = true
+	x.on(m, nil, "mkdir -m 700 "+x.client(m))
+	x.launches(m, true)
+	x.gone[m] = false
+}
+
 // comesBack starts VM m again, brings its daemon the files of the successor, and waits until it has all copies.
 func (x *takeoverVMs) comesBack(m int) {
 	x.t.Helper()
@@ -385,10 +457,7 @@ func (x *takeoverVMs) comesBack(m int) {
 	if n, err := hex.Decode(x.hash[:], []byte(text)); err != nil || n != len(x.hash) {
 		x.t.Fatalf("no hash in %s: %v", r.Files[0], err)
 	}
-	x.flags = ""                                                                  // the first launch alone forms
-	x.on(m, nil, "ls -l "+x.dir+"/control/*.sock && rm "+x.dir+"/control/*.sock") // of the daemon that lost its power, as after any such end
-	x.launches(m, true)
-	x.gone[m] = false
+	x.relaunches(m)
 	for _, from := range []int{x.at, x.next} {
 		x.until("the copies of "+x.names[from]+" at "+x.names[m], func() error {
 			lag, err := x.lag(from)
@@ -455,12 +524,14 @@ func (x *takeoverVMs) cutOff(m int) {
 // takesOver has the controller at x.at take the volume over: takeover-start, a carrier to the fence host, and the approval that the status asks for.
 // Before the approval no write of a client is confirmed, and wait is called there. Behind the end x.at has all that a client was told of,
 // and goes on.
-func (x *takeoverVMs) takesOver(wait func()) {
+func (x *takeoverVMs) takesOver(wait func()) { x.t.Helper(); x.ends(x.begins(""), wait) }
+
+// begins gives the command, with more options if there are any, and waits until the attempt has begun.
+func (x *takeoverVMs) begins(more string) (attempt string) {
 	x.t.Helper()
 	var r admin.TakeoverReply
-	began := time.Now()
 	x.until("takeover-start", func() error { // a slow disk can take the time of the plan
-		out, err := x.try(x.at, nil, x.program()+"takeover-start"+x.named())
+		out, err := x.try(x.at, nil, x.program()+"takeover-start"+x.named()+more)
 		if err == nil {
 			err = json.Unmarshal(out, &r)
 		}
@@ -470,18 +541,19 @@ func (x *takeoverVMs) takesOver(wait func()) {
 		return nil
 	})
 	x.t.Log("attempt ", r.Attempt)
+	return r.Attempt
+}
+
+// ends carries the files of the attempt, is the person that it asks, and waits until the volume goes on. wait is before the first approval.
+func (x *takeoverVMs) ends(attempt string, wait func()) {
+	x.t.Helper()
+	began := time.Now()
 	ctx, cancel := context.WithCancel(x.t.Context())
 	var carrier sync.WaitGroup
 	carrier.Go(func() { x.carries(ctx, x.at, x.fence()) })
 	defer func() { cancel(); carrier.Wait() }()
 
-	var want admin.TakeoverApproval
-	x.comesTo(r.Attempt, "the wait for a person", func(c *admin.TakeoverController) bool {
-		if c.Approval != nil {
-			want = *c.Approval
-		}
-		return c.Approval != nil
-	})
+	want := x.asks(attempt)
 	x.t.Logf("the pair is stopped, and %s waits for %s, %v after the command", x.names[x.at], want.File, time.Since(began).Round(time.Second))
 	var before [3]int
 	for m := range before {
@@ -496,8 +568,15 @@ func (x *takeoverVMs) takesOver(wait func()) {
 	if wait != nil {
 		wait()
 	}
-	x.approves(want, r.Attempt)
-	x.comesTo(r.Attempt, "the end", func(c *admin.TakeoverController) bool { return c.Over })
+	x.approves(want, attempt)
+	did := map[string]bool{want.File: true}
+	x.comesTo(attempt, "the end", func(c *admin.TakeoverController) bool {
+		if a := c.Approval; a != nil && !did[a.File] { // one for each guest that the broker is asked about
+			did[a.File] = true
+			x.approves(*a, attempt)
+		}
+		return c.Over
+	})
 	x.t.Logf("the takeover is FINISHED, %v after the command", time.Since(began).Round(time.Second))
 	if out, err := x.vm(x.t.Context(), "list").Output(); err != nil || !strings.Contains(lineOf(string(out), x.names[x.lost]), " off") {
 		x.t.Errorf("the VM of the lost node is not off: %v\n%s", err, out)
@@ -517,6 +596,18 @@ func lineOf(text, name string) string {
 		}
 	}
 	return ""
+}
+
+// asks waits for the approval that the attempt asks a person for.
+func (x *takeoverVMs) asks(attempt string) (want admin.TakeoverApproval) {
+	x.t.Helper()
+	x.comesTo(attempt, "the wait for a person", func(c *admin.TakeoverController) bool {
+		if c.Approval != nil {
+			want = *c.Approval
+		}
+		return c.Approval != nil
+	})
+	return want
 }
 
 // comesTo waits until the attempt is as is says, with the patience of until for each step: with a slow disk one can take minutes.
@@ -553,13 +644,14 @@ func (x *takeoverVMs) comesTo(attempt, what string, is func(*admin.TakeoverContr
 // approves is the person at the fence host and at the controller: the plan of a run, and the paper for the one stop that it asks for.
 func (x *takeoverVMs) approves(want admin.TakeoverApproval, attempt string) {
 	x.t.Helper()
-	run, plan := uuidN(77+byte(x.lost)), sha256.Sum256([]byte("the takeover of this test"))
+	x.runs++
+	run, plan := uuidN(76+x.runs), sha256.Sum256([]byte("the takeover of this test"))
 	target := approvals.Target{VM: want.VM, Node: want.Node, Incarnation: want.Incarnation, Launch: want.Launch}
 	raw, err1 := json.Marshal(approvals.Approval{Version: 1, Attempt: attempt, Number: want.Number, Run: run.String(), PlanSHA256: hex.EncodeToString(plan[:]), Target: target})
 	id, err2 := fsapi.ParseUUID(attempt)
 	stops, err3 := target.Codec()
 	of, err4 := x.fences.Target(x.names[x.lost])
-	if err := errors.Join(err1, err2, err3, err4); err != nil || stops != of {
+	if err := errors.Join(err1, err2, err3, err4); err != nil || want.Stop && stops != of { // else the broker is only asked what it recorded
 		x.t.Fatalf("the controller wants to stop %+v, and the lost node is %+v: %v", stops, of, err)
 	}
 	if err := x.fences.Plan(run, id, plan); err != nil {

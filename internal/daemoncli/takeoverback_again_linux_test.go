@@ -79,7 +79,7 @@ func TestTheNodeThatCameBackStartsAgain(t *testing.T) {
 		return len(r.Refused) == 1 && r.Refused[0].Name == takeover.BlockCannotFence && strings.Contains(r.Refused[0].Reason, takeover.NoRecordedStop)
 	})
 	begins("--stops-recorded")
-	p.await("the ask for a person", func() bool { return l.controller(0).Approval != nil }) // for a guest that A had before, or for that of B
+	p.await("the ask for a person", func() bool { return l.controller(0).Approval != nil })
 	l.again(11)
 	begins("--stops-recorded", "--supersede", r.Attempt)
 	l.approvesEach(r.Attempt)
@@ -137,6 +137,9 @@ func (l *wholeLab) approvesEach(attempt string) {
 			continue
 		}
 		did[want.File] = true
+		if want.Stop && want.Node != l.lost.String() { // of an earlier guest of the pair the broker is only asked what it recorded
+			l.t.Fatalf("a person is asked to let a guest of node %s be stopped, and %s is lost: %+v", want.Node, l.lost, *want)
+		}
 		l.mu.Lock()
 		var target codec.Target
 		for i := range 3 {
