@@ -34,6 +34,9 @@ func (k KeptStart) At(stream record.OriginStream) *record.NormalRef {
 	return nil
 }
 
+// Sources are the source cuts of the start.
+func (k KeptStart) Sources() []record.SourceCut { return slices.Clone(k.sources) }
+
 func (k keptStart) named() KeptStart {
 	out := KeptStart{Authority: k.line[len(k.line)-1], Serial: k.serial, Digest: k.digest, sources: k.sources}
 	if k.predecessor != nil {
@@ -91,6 +94,17 @@ func (s *Starts) Last() (KeptStart, bool) {
 		return KeptStart{}, false
 	}
 	return s.kept[len(s.kept)-1].named(), true
+}
+
+// Named is the kept start with that digest, agreed or not.
+func (s *Starts) Named(digest record.Hash) (KeptStart, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.at(digest)
+	if s.err != nil || i < 0 {
+		return KeptStart{}, false
+	}
+	return s.kept[i].named(), true
 }
 
 func (s *Starts) at(digest record.Hash) int {

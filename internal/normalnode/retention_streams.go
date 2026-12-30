@@ -284,6 +284,9 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
 		return err
 	}
 	t.cleanup(ctx, ev.Source)
+	if err := t.goesOn(ctx, in, ev.Source); err != nil {
+		return err
+	}
 	if !t.releasable(ev) {
 		return nil // spares a read of the whole copy
 	}
