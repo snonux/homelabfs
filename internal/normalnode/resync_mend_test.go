@@ -32,7 +32,7 @@ func TestAReplicaMendsItsInstalledCheckpoint(t *testing.T) {
 	if w.svc[roleB].current() == nil {
 		t.Fatal("no round")
 	}
-	w.until("the end of the damage", func() bool { return w.installedQuiet(0) && w.svc[roleB].follow.retired })
+	w.until("the end of the damage", func() bool { return w.installedQuiet(0) && w.retired(roleB) })
 	w.until("B's word at A", func() bool {
 		raw := w.svc[roleA].transport.table.checkpoint(w.w.nodes[roleB].launch, w.own(roleC).Stream())
 		f, err := frontierOf(raw)
