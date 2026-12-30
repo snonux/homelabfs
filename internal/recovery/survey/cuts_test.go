@@ -184,24 +184,24 @@ func TestTheOtherDiskDeniesACutEnd(t *testing.T) {
 	}
 }
 
-// The cut end is the first frame of its journal. The node itself lists the journal, without a frame, and a node that has only the report
-// does not: both have to make the same report of it.
+// The cut end is the first frame of the only journal of its launch, which then has no frontier. The node itself lists the journal, without
+// a frame, and a node that has only the report does not: both have to make the same report of it.
 func TestACutFirstFrame(t *testing.T) {
-	h := staged(t)
+	h := newHistory(t, 1)
+	h.write(nO, true, 5)
 	d := h.disk(nC)
-	other := streamOf(nC)
-	other.Journal = uid(0x34)
-	d.Cuts = []record.TornTail{{Stream: other, Sequence: 1, Hash: sha256.Sum256(nil)}}
-	d.Journals = append(d.Journals, Journal{Stream: other})
+	own := ownOf(&d, streamOf(nC))
+	own.Frames = nil
+	d.Cuts = []record.TornTail{{Stream: streamOf(nC), Sequence: 1, SHA256: sha256.Sum256(nil)}}
 	s := h.setOf(nC, &d)
 	if s.Unknown() || !slices.Equal(s.Cuts(), d.Cuts) {
 		t.Fatalf("%+v", s.Records)
 	}
-	for name, journals := range map[string][]Journal{"listed": d.Journals, "not listed": d.Journals[:len(d.Journals)-1]} {
-		now := d
-		now.Journals = journals
-		if _, err := s.Confirm(h.auth, now); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
+	if _, err := s.Confirm(h.auth, d); err != nil {
+		t.Errorf("listed: %v", err)
+	}
+	d.Journals = slices.DeleteFunc(d.Journals, func(j Journal) bool { return j.Stream == streamOf(nC) })
+	if _, err := s.Confirm(h.auth, d); err != nil {
+		t.Errorf("not listed: %v", err)
 	}
 }
