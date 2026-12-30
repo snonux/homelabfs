@@ -763,7 +763,7 @@ func item(class uint8, answer []byte, i int, key []byte) transition.Evidence {
 	case transition.ClassFrame:
 		e.Locator = []byte("rc13")
 	case transition.ClassFence:
-		e.Locator = d[:16]
+		e.Locator = d[:]
 	case transition.ClassEtcd:
 		e.Locator = key
 	case transition.ClassAcknowledge:

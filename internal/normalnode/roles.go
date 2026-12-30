@@ -2,8 +2,6 @@ package normalnode
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -195,19 +193,7 @@ func (c RoleConfig) check() error {
 // baselineHash is the closure baseline hash every grant and M's acceptance
 // name: a domain-separated SHA-256 over the canonical image and each payload.
 func baselineHash(s storage.Snapshot, limits storage.Limits) (record.Hash, error) {
-	image, err := storage.EncodeImage(s.Image, limits)
-	if err != nil {
-		return record.Hash{}, err
-	}
-	h := sha256.New()
-	_, _ = h.Write([]byte("HOMELABFS-NORMAL-BASELINE\x00"))
-	for _, part := range append([][]byte{image}, s.Data...) {
-		_ = binary.Write(h, binary.BigEndian, uint64(len(part)))
-		_, _ = h.Write(part)
-	}
-	var out record.Hash
-	h.Sum(out[:0])
-	return out, nil
+	return logicalview.BaselineHash(s, limits)
 }
 
 // roleState is one lifetime's constructed role state. Its own lock never calls

@@ -59,8 +59,12 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginSnapshotCheckpoints || c.AllOriginTakeover) {
 		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_snapshot_checkpoints and all_origin_takeover")
 	}
-	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
-		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _checkpoints, _emergency, _accept_loss and trim")
+	if c.AllOriginCheckpoints && (!c.AllOriginRetirement || !c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginTakeover) {
+		// A checks the journal of a C that comes back against every frame of the run.
+		return nil, errors.New("all_origin_nfs_lab takes all_origin_checkpoints only with all_origin_retirement and all_origin_nfs_lab_mount, and without all_origin_nfs_lab_restart and all_origin_takeover")
+	}
+	if c.AllOriginReadiness && !c.AllOriginNFSLabRestart || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+		return nil, errors.New("all_origin_nfs_lab excludes all_origin_readiness, _emergency, _accept_loss and trim")
 	}
 	listen, err := netip.ParseAddrPort(c.AllOriginNFSLabListen)
 	if err == nil {

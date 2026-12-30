@@ -85,6 +85,18 @@ func TestPlanWithoutABlock(t *testing.T) {
 	}
 }
 
+// says gives the old authority a setting of all_origin_nameless_end, and etcd and the request its new hash.
+func (f *planFacts) says(namelessEnd bool) {
+	f.authority.ManifestSHA256 = record.SettingsManifest(namelessEnd)
+	hash, err := record.NormalAuthorityHash(f.authority)
+	if err != nil {
+		panic(err)
+	}
+	f.hash = hash
+	f.ask.Authority = hex.EncodeToString(hash[:])
+	f.etcd.activation.Activation.Authority = f.ask.Authority
+}
+
 // planBlock is one refusal: what makes it, and the names that it gives.
 type planBlock struct {
 	what string
@@ -174,14 +186,52 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"own streams unknown", func(f *planFacts) { f.disk.unknown = errOwnUnknown }, []string{BlockDiscovery}},
 		{"no stream", func(f *planFacts) { f.disk.streams = nil }, []string{BlockDiscovery}},
 		{"another look runs", func(f *planFacts) { f.disk = planDisk{hangs: ErrPlanHangs, unknown: ErrPlanHangs, busy: true} }, []string{BlockDiskHangs, BlockNamelessEnd}},
+		{"an end that was set aside", func(f *planFacts) { f.disk.aside = "a journal" }, []string{BlockEndAside}},
 		{"the trace of a loss", func(f *planFacts) { f.disk.lost = true }, []string{BlockLostFrames}},
 		{"no frame of its own", func(f *planFacts) { f.disk.streams[1].through = 0 }, []string{BlockNoFrame}},
 		{"no journal of its own", func(f *planFacts) { f.disk.streams = f.disk.streams[:1] }, []string{BlockNoFrame}},
 		{"nor known", func(f *planFacts) { f.disk.streams[1].through, f.disk.streams[1].err = 0, errors.New("bad") }, []string{BlockDiscovery}},
 		{"no slot, and no checkpoint", func(f *planFacts) { f.disk.slot, f.disk.selected, f.disk.checkpoint = 0, 0, nil }, []string{BlockNoSlot, BlockNamelessEnd}},
+		{"3585 slots", func(f *planFacts) { f.disk.slot = 4 + 3585 }, []string{BlockSlots}}, // up to C1 there can be more
 		{"4097 slots", func(f *planFacts) { f.disk.slot = 4 + 4097 }, []string{BlockSlots}},
 		{"4097 slots from the first on", func(f *planFacts) { f.disk.slot, f.disk.checkpoint = 4097, nil }, []string{BlockSlots, BlockNamelessEnd}},
+		{"more frames than a report reads", func(f *planFacts) { f.disk.work = record.MaxReportWork + 1 }, []string{BlockReport}},
+		{"more journals than a report lists", func(f *planFacts) {
+			f.disk.self, f.disk.streams[1].stream.Journal = f.self.Node, planID(50)
+			for range maxReportJournals {
+				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
+			}
+		}, []string{BlockReport}},
+		{"more starts than a report has room for", func(f *planFacts) {
+			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
+			for i := range 1000 {
+				f.disk.wrote[record.UUID{1, byte(i), byte(i >> 8)}] = true
+				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
+			}
+		}, []string{BlockReport}},
+		{"a report that this node could not keep beside its seal and another one", func(f *planFacts) {
+			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
+			for i := range 500 { // 122 MiB: one alone would fit
+				f.disk.wrote[record.UUID{1, byte(i), byte(i >> 8)}] = true
+				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
+			}
+		}, []string{BlockReport}},
+		{"the same with the starts that wrote nothing", func(f *planFacts) {
+			f.disk.self, f.disk.wrote, f.disk.streams[1].stream.Journal = f.self.Node, map[record.UUID]bool{}, planID(50)
+			for i := range 200 { // 19.6 MiB of 21.3 without them
+				f.disk.wrote[record.UUID{1, byte(i)}] = true
+				f.disk.streams = append(f.disk.streams, f.disk.streams[1])
+			}
+			f.disk.begun = 1000
+		}, []string{BlockReport}},
+		{"starts that cannot be listed", func(f *planFacts) { f.disk.starts = errors.New("too many") }, []string{BlockReport}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
+		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},
+		{"a checkpoint that contradicts the authority", func(f *planFacts) { f.says(true) }, []string{BlockNamelessEnd}},
+		{"a bad checkpoint, and the authority says it", func(f *planFacts) {
+			f.says(false)
+			f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad")
+		}, []string{BlockNamelessEnd}},
 		{"a bad checkpoint", func(f *planFacts) { f.disk.checkpoint, f.disk.checkpointErr = nil, errors.New("bad") }, []string{BlockNamelessEnd}},
 	})
 	f := planGood(t)
@@ -192,9 +242,24 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		}
 	}
 	f = planGood(t)
-	f.disk.slot = 4 + 4096
+	f.says(false)
+	f.disk.slot, f.disk.checkpoint = 9, nil
 	if b := f.blocks(); len(b) != 0 {
-		t.Fatalf("4096 slots: %+v", b)
+		t.Fatalf("no checkpoint yet, and the authority says the setting: %+v", b)
+	}
+	f = planGood(t)
+	f.disk.slot, f.disk.work = 4+3584, record.MaxReportWork
+	if b := f.blocks(); len(b) != 0 {
+		t.Fatalf("3584 slots: %+v", b)
+	}
+	f.disk.stopped, f.disk.slot, f.disk.work = true, 4+4096, record.MaxReportWork+record.ReportWorkMargin
+	if b := f.blocks(); len(b) != 0 {
+		t.Fatalf("a stopped node needs no margin: %+v", b)
+	}
+	f.disk.slot++
+	f.disk.work++
+	if b := planNames(f.blocks()); !slices.Equal(b, []string{BlockSlots, BlockReport}) {
+		t.Fatalf("but the limits: %v", b)
 	}
 }
 

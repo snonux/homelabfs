@@ -182,6 +182,8 @@ func (s *SuccessorFiles) follows(old, next record.NormalAuthority) error {
 		return refuse("an older registry revision or manifest version")
 	case !record.InheritsFences(next, old):
 		return refuse("it lost a fence of the one before")
+	case !record.KeepsSettings(next, old):
+		return refuse("another setting of all_origin_nameless_end, or none any more")
 	case !slices.Contains(next.Admitted, s.local):
 		return refuse("this node is not admitted")
 	case len(next.Volumes) != len(old.Volumes):

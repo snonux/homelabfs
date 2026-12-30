@@ -50,14 +50,15 @@ func TestProofVictimHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("launch", serve.node.Identity().Incarnation)
-	go victimClient(ctx, serve)
+	go victimClient(ctx, serve, func(int) bool { return false })
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// victimClient reports SERVING once an authority is installed, as no daemon does yet, and writes.
-func victimClient(ctx context.Context, serve *replicationServe) {
+// victimClient reports SERVING once an authority is installed, as no daemon does yet, and writes. It makes no new write while
+// holds says so of the number that are done.
+func victimClient(ctx context.Context, serve *replicationServe, holds func(done int) bool) {
 	r := serve.node.Replication()
 	for ; !r.Installed(); time.Sleep(proofPause) {
 		if ctx.Err() != nil {
@@ -69,7 +70,10 @@ func victimClient(ctx context.Context, serve *replicationServe) {
 		fmt.Println("no report:", err)
 	}
 	var file fsapi.ObjectID
-	for n := 0; ctx.Err() == nil; time.Sleep(2 * proofPause) {
+	for n, done := 0, 0; ctx.Err() == nil; time.Sleep(2 * proofPause) {
+		if holds(done) {
+			continue
+		}
 		data := fmt.Sprintf("write %6d of a client at %s.", n, serve.node.Identity().Incarnation)
 		command := fsapi.Command{Operation: fsapi.Write, Mount: uuidN(7), Object: file, Data: []byte(data)}
 		if file == (fsapi.ObjectID{}) {
@@ -90,6 +94,7 @@ func victimClient(ctx context.Context, serve *replicationServe) {
 		case command.Operation == fsapi.Create:
 			file = result.Attr.Object
 		default:
+			done++
 			fmt.Println("done", data)
 		}
 	}

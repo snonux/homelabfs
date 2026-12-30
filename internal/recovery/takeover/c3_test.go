@@ -1,0 +1,280 @@
+package takeover_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	. "git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/vfs/vfstest"
+)
+
+// ticking is a clock on which an hour passes between two looks: an attempt here has no other way to let time pass.
+type ticking struct{ *exclusiontest.Clock }
+
+func (c ticking) Now() time.Time { c.Advance(time.Hour); return c.Clock.Now() }
+
+// whole is a takeover from D1 to C4 with the real C3 and the state machine of the broker.
+type whole struct {
+	*Stage
+	t     *testing.T
+	rig   *exclusiontest.Rig
+	runs  []exclusion.Run
+	disks map[record.UUID]*vfstest.Cut // of the floors of C, for a seat at B, and the other way round
+	open  []func() error
+}
+
+func newWhole(t *testing.T) *whole {
+	t.Helper()
+	w := &whole{t: t, disks: map[record.UUID]*vfstest.Cut{}}
+	w.Stage = NewStage(t, w.excludes)
+	w.rig = exclusiontest.New(t, w.Authority.Cluster, IDOf(NodeA), IDOf(NodeB), IDOf(NodeC))
+	w.rig.Volume = w.Authority.Volumes[0].Volume
+	for i, l := range []record.Launch{LaunchOf(NodeA, LifeA), LaunchOf(NodeB, LifeB), LaunchOf(NodeC, LifeC)} {
+		w.runs = append(w.runs, exclusion.Run{Daemon: l, Guest: w.rig.Guest(l.Node).Target, Generations: []record.UUID{IDOf(60 + byte(i))}})
+		w.disks[l.Node] = NewStageDisk(t, 1)
+	}
+	return w
+}
+
+// excludes is C3 of one daemon launch. Its own floors are on its disk, those of the other node on another one.
+func (w *whole) excludes(self record.Launch, disk *vfstest.Cut, asks *participant.AskStore) *Exclusion {
+	w.t.Helper()
+	w.shut()
+	w.disks[self.Node] = disk
+	floors := map[record.UUID]*participant.FloorStore{}
+	for _, n := range []record.UUID{IDOf(NodeB), IDOf(NodeC)} {
+		f, err := participant.OpenFloorStore(w.t.Context(), w.disks[n], w.Authority.Cluster, w.rig.Key.Public().(ed25519.PublicKey))
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		floors[n], w.open = f, append(w.open, f.Close)
+		for _, g := range w.rig.Guests {
+			if _, err := f.Floor(w.t.Context(), g.Target.VM); errors.Is(err, participant.ErrFloorLost) {
+				err = f.Settle(w.t.Context(), g.Target.VM, [2][]byte{})
+				if err != nil {
+					w.t.Fatal(err)
+				}
+			}
+		}
+	}
+	e, err := exclusion.New(exclusion.Config{Asks: asks, Broker: w.rig.Client(), Allowlist: w.rig.Allowlist, Orders: w.rig, Clock: ticking{w.rig.Clock},
+		Runs: func(context.Context, record.NormalAuthority) ([]exclusion.Run, error) {
+			return slices.Clone(w.runs), nil
+		},
+		Creators: func(context.Context, record.NormalAuthority) ([]record.Launch, error) { return nil, nil },
+		Floors:   func(n record.UUID) (exclusion.Floors, error) { return floors[n], nil }})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return e.Exclusion()
+}
+
+func (w *whole) shut() {
+	for _, c := range w.open {
+		_ = c()
+	}
+	w.open = nil
+}
+
+func (w *whole) stops(a, b, c int) {
+	w.t.Helper()
+	for i, n := range []int{a, b, c} {
+		if got := w.rig.Stops(IDOf(NodeA + byte(i))); got != n {
+			w.t.Fatalf("guest %d was stopped %d times, want %d", i, got, n)
+		}
+	}
+}
+
+// From the command to the end behind C4: A runs, and nothing but the broker stops it. Each request is named by an INTENT on
+// the disk before it leaves.
+func TestARealC3BringsTheAttemptToC4(t *testing.T) {
+	for _, self := range []record.Launch{LaunchOf(NodeB, LifeB), LaunchOf(NodeC, LifeC)} {
+		w := newWhole(t)
+		disk := NewStageDisk(t, 2)
+		s := w.Sit(self, disk)
+		a, err := s.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.rig.Before = func(call string, sent any) error {
+			if call == "submit" {
+				named, err := Intents(t.Context(), disk, a.ID(), self)
+				if err != nil || !slices.Contains(named, sha256.Sum256(sent.([]byte))) {
+					t.Errorf("sent before an INTENT names it: %v", err)
+				}
+			}
+			return nil
+		}
+		w.rig.Guest(IDOf(NodeA)).Hangs = true
+		w.rig.After = func(_ string, raw []byte, err error) ([]byte, error) {
+			if len(w.rig.Sent) == 1 { // the first one ends UNKNOWN, so there is a further INTENT after that too
+				w.rig.Guest(IDOf(NodeA)).Hangs = false
+			}
+			return raw, err
+		}
+		if got := s.Run(a); got != AtC4 || len(w.rig.Sent) != 2 {
+			t.Fatal(got, len(w.rig.Sent))
+		}
+		w.stops(2, 0, 0)
+		if f := s.Fenced(t, a); len(f) != 3 || !f[LaunchOf(NodeA, LifeA)] || f[LaunchOf(NodeB, LifeB)] || f[LaunchOf(NodeC, LifeC)] {
+			t.Fatal(f)
+		}
+	}
+}
+
+// A launch that a node told of holds the attempt until C3 covers it, and it does once its join record is there.
+func TestC3CoversALaunchThatWasTold(t *testing.T) {
+	w := newWhole(t)
+	later := LaunchOf(NodeA, 40)
+	w.Tells(IDOf(NodeC), later)
+	s := w.Sit(LaunchOf(NodeB, LifeB), NewStageDisk(t, 2))
+	a, err := s.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Waits(a); got != "WAITING(discovery)" {
+		t.Fatal(got)
+	}
+	w.stops(0, 0, 0)
+	w.runs = append(w.runs, exclusion.Run{Daemon: later, Guest: w.runs[0].Guest, Generations: []record.UUID{IDOf(70)}})
+	if got := s.Run(a); got != AtC4 {
+		t.Fatal(got)
+	}
+	w.stops(1, 0, 0)
+	if f := s.Fenced(t, a); len(f) != 4 || !f[later] || !f[LaunchOf(NodeA, LifeA)] {
+		t.Fatal(f)
+	}
+}
+
+// While the broker is away the attempt waits by the name of the node. No time and no other command brings it further.
+func TestNoBrokerNoTakeover(t *testing.T) {
+	w := newWhole(t)
+	s := w.Sit(LaunchOf(NodeC, LifeC), NewStageDisk(t, 2))
+	w.rig.Before = func(string, any) error { return errors.New("no answer") }
+	a, err := s.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if got := s.Waits(a); got != "WAITING(close:"+IDOf(NodeA).String()+")" {
+			t.Fatal(got)
+		}
+	}
+	w.stops(0, 0, 0)
+	w.rig.Before = nil
+	if got := s.Run(a); got != AtC4 {
+		t.Fatal(got)
+	}
+}
+
+// Each write around the request, the answer and the records of the closes fails, and the process lives: one stop, one end.
+func TestC3WithAWriteThatFails(t *testing.T) {
+	late := 0
+	for at := 60; ; at++ { // what comes before is in other tests
+		w := newWhole(t)
+		disk := NewStageDisk(t, uint64(at))
+		s := w.Sit(LaunchOf(NodeC, LifeC), disk)
+		disk.Left, disk.Part = at, 1
+		a, _ := s.Begin()
+		if a == nil {
+			t.Fatalf("write %d was before the attempt", at)
+		}
+		_ = s.Waits(a) // for a floor that cannot be written, if it does not end
+		if !disk.Hit {
+			break
+		}
+		if disk.Left = -1; len(w.rig.Asked) > 0 {
+			late++
+		}
+		if got := s.Run(a); got != AtC4 {
+			t.Fatalf("write %d: %s", at, got)
+		}
+		w.stops(1, 0, 0)
+		if f := s.Fenced(t, a); len(f) != 3 || !f[LaunchOf(NodeA, LifeA)] {
+			t.Fatal(at, f)
+		}
+		s.Close()
+		w.shut()
+	}
+	if late < 30 {
+		t.Fatalf("only %d writes in C3 and C4", late)
+	}
+}
+
+// The power of C goes at each of these writes. C comes back in a new launch of its guest, and the launch before had rights.
+// Only a stop of it that the broker recorded closes it, and A is not touched before that is there. A is stopped once.
+func TestC3AfterAPowerCut(t *testing.T) {
+	late := 0
+	for at := 60; ; at++ {
+		w := newWhole(t)
+		disk := NewStageDisk(t, uint64(at))
+		first, second := LaunchOf(NodeC, LifeC), LaunchOf(NodeC, 90)
+		s := w.Sit(first, disk)
+		disk.Left, disk.Part = at, 1
+		a, _ := s.Begin()
+		if a == nil {
+			t.Fatalf("write %d was before the attempt", at)
+		}
+		_ = s.Waits(a)
+		if !disk.Hit {
+			break
+		}
+		if disk.Left = -1; len(w.rig.Asked) > 0 {
+			late++
+		}
+		stopped := w.rig.Stops(IDOf(NodeA))
+		s.Close()
+		w.shut()
+		disk.Crash()
+		fenced := at%2 == 0
+		if fenced {
+			w.rig.Fence(IDOf(NodeC), oldAuthority(w.Authority))
+		}
+		w.rig.Boot(IDOf(NodeC), 41, fenced)
+		w.runs = append(w.runs, exclusion.Run{Daemon: second, Guest: w.rig.Guest(IDOf(NodeC)).Target})
+		next := w.Sit(second, disk)
+		b, err := next.Begin(a.ID())
+		if err != nil {
+			t.Fatal(at, err)
+		}
+		if !fenced {
+			if got := next.Waits(b); got != "WAITING(close:"+IDOf(NodeC).String()+")" || w.rig.Stops(IDOf(NodeA)) != stopped {
+				t.Fatalf("write %d: %s, %d stops", at, got, w.rig.Stops(IDOf(NodeA)))
+			}
+		} else {
+			w.closesBoth(next, b, first, second)
+		}
+		next.Close()
+		w.shut()
+	}
+	if late < 30 {
+		t.Fatalf("only %d writes in C3 and C4", late)
+	}
+}
+
+// closesBoth: the attempt of C's second launch closes A and C's first launch by proofs, and itself by its answers.
+func (w *whole) closesBoth(s Seat, a *Attempt, first, second record.Launch) {
+	w.t.Helper()
+	if got := s.Run(a); got != AtC4 {
+		w.t.Fatal(got)
+	}
+	w.stops(1, 0, 1)
+	if f := s.Fenced(w.t, a); len(f) != 4 || !f[first] || f[second] {
+		w.t.Fatal(f)
+	}
+}
+
+func oldAuthority(a record.NormalAuthority) record.Authority {
+	v := a.Volumes[0]
+	return record.Authority{Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Owner: a.Sequencer.Node, Partner: a.OwnerPartner.Node, Members: v.Replicas,
+		CoordinatorTerm: 1, OwnerIncarnation: a.Sequencer.Incarnation, PartnerIncarnation: a.OwnerPartner.Incarnation}
+}

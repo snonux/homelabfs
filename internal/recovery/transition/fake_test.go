@@ -133,7 +133,7 @@ func locatorFor(class uint8) []byte {
 	case ClassAuthority, ClassExclusion:
 		return nil
 	case ClassFence:
-		return make([]byte, 16)
+		return make([]byte, 32)
 	case ClassEtcd:
 		return make([]byte, 9)
 	case ClassAcknowledge:

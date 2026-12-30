@@ -25,8 +25,13 @@ import (
 
 // maxMountBarriers lets every change that A's view has room for have its
 // barrier, also in a view with more room than usual. Neither side forgets one
-// within an install.
+// within an install, unless the view retires (keptSyncs).
 func maxMountBarriers(l logicalview.Limits) int { return max(64, l.Claims) }
+
+// syncsBehind is the room for syncs of changes that stand before the oldest held one and are
+// retired (keptSyncs): a full queue, the change under way, and as many again for callers that
+// come between LabMount.sync's look at the changes and its place in the queue.
+const syncsBehind = 2 * clientQueue
 
 // maxMountHandles bounds the open handles; the NFS server has one for each
 // READ or WRITE that runs.
@@ -314,11 +319,37 @@ func (m *LabMount) now(ctx context.Context, cred fsapi.Cred, q *fsapi.Command) f
 	return fsapi.OK
 }
 
-// change runs one mutation. It takes none for which no barrier would be left:
-// that one could never be confirmed.
+// mountRoomWait bounds how long a change waits for a full view that is about to retire.
+// The kernel would wait 5 s before it asks again, and most passes take less. It is far
+// below A's 30 s for a call that it passed on.
+const (
+	mountRoomWait = 5 * time.Second
+	mountRoomPoll = 50 * time.Millisecond
+)
+
+// change runs one mutation. With retirement one that A refused for now is asked again for a
+// while: Unavailable says that it had no effect, and a refused request leaves nothing behind.
 func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	for end := time.Now().Add(mountRoomWait); ; {
+		r := m.changeOnce(ctx, cred, q)
+		if r.Code != fsapi.Unavailable || !m.client.forgets || m.Failed() || !time.Now().Before(end) {
+			return r
+		}
+		select {
+		case <-ctx.Done():
+			return r
+		case <-m.client.halted.Done():
+			return r
+		case <-time.After(mountRoomPoll):
+		}
+	}
+}
+
+// changeOnce takes no change for which no barrier would be left: that one could never be
+// confirmed. With retirement there is always one (keptSyncs).
+func (m *LabMount) changeOnce(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	m.mu.Lock()
-	if m.changes+uint64(m.running) >= uint64(m.client.barrierLimit) {
+	if !m.client.forgets && m.changes+uint64(m.running) >= uint64(m.client.barrierLimit) {
 		m.mu.Unlock()
 		return failed(fsapi.NoSpace)
 	}
@@ -341,7 +372,8 @@ func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command)
 // A barrier covers the whole volume, and C is its only origin, so one that
 // started after the last change serves every file: no second one is needed. Of
 // callers that come together the first sends it and the others wait. So there are
-// never more barriers than changes, and the client's barrierLimit bounds both.
+// never more barriers than changes, and without retirement the client's barrierLimit
+// bounds both.
 func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	if err := checkSync(q); err != nil {
 		return failed(err)

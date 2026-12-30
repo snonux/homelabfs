@@ -164,5 +164,5 @@ func (c *Client) finishStopped(job clientJob) {
 	if !known {
 		result = failed(fsapi.Unavailable)
 	}
-	finish(job.request, result)
+	c.finishGated(job.clientCall, result, false) // the client has stopped, so it waits for nothing
 }

@@ -103,7 +103,7 @@ when the others are back. An endpoint counts as refusing from its refusal until 
 
 ## Who may ask
 
-`D3` stops the gates of a node for good. So an admitted address is not enough. The node itself reads etcd, linearizably and with its own rights of a daemon (it may read `transitions/`
+`D3` stops the gates of a node for good (with `all_origin_etcd_gate`, `D2` ends its service [before that](08-rc01-close-and-notes.md#t2-detection)). So an admitted address is not enough. The node itself reads etcd, linearizably and with its own rights of a daemon (it may read `transitions/`
 and `reservations/`, and writes nothing), and compares. The first two rows are **the right**, and they come before all else. The others name what the node has on its disk; they come right before the first effect of a request, and only for an asker who has the right:
 
 | Against | Must hold | Else |
@@ -318,7 +318,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 
 ## Gates that stay stopped
 
-`D3` stops gates for good, and nothing opens them again but the installation of a successor. An attempt that goes no further so leaves healthy nodes that serve nothing. The ordinary way there is a restart of the controller's **daemon**, with its guest running on:
+`D3` stops gates for good, with the etcd gate already `D2`, and nothing opens them again but the installation of a successor. An attempt that goes no further so leaves healthy nodes that serve nothing. The ordinary way there is a restart of the controller's **daemon**, with its guest running on:
 
 1. The operator starts attempt X on B. `D3` is answered, and B's daemon restarts. X goes no further. **No part starts another attempt by itself** (decision 1 of the [design](../../design/Takeover-in-the-daemon.md#open-decisions)).
 2. The operator starts Y on B. Y takes over what X did, the stopped gates among it, but [nothing that X proved](08-rc01-close-and-notes.md#t2-proof-per-attempt). It needs a close of B's **old** launch. That launch is over and cannot answer, so what is left is a stop of B's guest, or `COLD`.

@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -162,6 +163,9 @@ func (s *roleState) captured(ctx context.Context, a record.NormalAuthority) (sna
 
 // view builds the committed view over A's captured baseline and its planner.
 func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
+	if err := nextview.CheckStated(a, s.cfg.NamelessEnd); err != nil {
+		return record.Hash{}, err
+	}
 	snapshot, limits, baseline, err := s.baseline(ctx, a)
 	if err != nil {
 		return record.Hash{}, err

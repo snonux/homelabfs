@@ -33,7 +33,17 @@ func (g *GatedReads) Serve(ctx context.Context, request record.NormalControl) (r
 	if err := g.replication.Admit(request.Header); err != nil {
 		return record.NormalControl{}, err
 	}
-	return g.reads.Serve(ctx, request)
+	if err := g.replication.readsGated(); err != nil {
+		return record.NormalControl{}, err
+	}
+	reply, err := g.reads.Serve(ctx, request)
+	if err != nil {
+		return reply, err
+	}
+	if err := g.replication.readsGated(); err != nil { // it closed meanwhile
+		return record.NormalControl{}, err
+	}
+	return reply, nil
 }
 
 // Admit returns nil only when this node is READY and header names a READY

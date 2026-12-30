@@ -22,9 +22,11 @@ const most = 4096
 
 // Journal is one journal as it is on one disk: all of its frames from the first one that
 // is there, in order. Its stream's origin says whether it is the node's own or a copy.
+// Left are those of its frames that are not in Frames, as only their names are kept.
 type Journal struct {
 	Stream record.OriginStream
 	Frames [][]byte
+	Left   []Left
 }
 
 // Disk is what one node has on its disk, read after it refused the old authority for good.
@@ -33,7 +35,7 @@ type Disk struct {
 	// may have acted under the authority: itself, if it lives on, and all before it.
 	Reporter  record.Launch
 	Lifetimes []record.Launch
-	LostRAM   bool
+	LostRAM   bool // of the Reporter; each launch before it lost its own
 	Journals  []Journal
 	// Statements and Selected are what the disk says outside of its journals.
 	Statements []selection.Statement
@@ -55,6 +57,13 @@ type Report struct {
 	selections []selection.Selection
 	results    []selection.Result
 	sources    []record.SourceCoverage
+	seals      []lifetimeSeal                          // of the sequencer
+	slots      map[record.NormalRef]record.NormalGrant // slot and origin of each ordinary grant
+}
+
+type lifetimeSeal struct {
+	ref record.NormalRef
+	record.LifetimeSeal
 }
 
 // scope is the authority that a survey is about.
@@ -96,6 +105,7 @@ func Seal(a record.NormalAuthority, p record.TransitionPromise, d Disk) (Report,
 	for _, l := range d.Lifetimes {
 		s.lifetimes[l] = &lifetime{}
 	}
+	s.out.slots = map[record.NormalRef]record.NormalGrant{}
 	s.out.Disk = selection.Disk{Node: d.Reporter.Node, Unread: d.Unread, Mark: d.Mark}
 	for _, j := range d.Journals {
 		if err := s.journalFrames(j); err != nil {
@@ -114,7 +124,6 @@ type lifetime struct {
 	frames     bool
 	issued     uint64
 	unresolved []record.NormalRef
-	retained   []record.NormalRef
 }
 
 type sealer struct {
@@ -145,9 +154,10 @@ func (s *sealer) journalFrames(j Journal) error {
 	end := selection.End{Stream: j.Stream, First: 1, Frames: map[uint64]record.NormalRef{}}
 	var last record.NormalRef
 	var err error
-	for i, raw := range j.Frames {
+	by := writers{authority: s.hash}
+	for i, f := range j.inOrder() {
 		var ref record.NormalRef
-		if ref, err = s.frame(j.Stream, raw, own); err != nil {
+		if ref, err = s.either(j.Stream, f, own, &by); err != nil {
 			err = fmt.Errorf("journal %s, frame %d of those there: %w", j.Stream.Journal, i+1, err)
 			break
 		}
@@ -168,23 +178,35 @@ func (s *sealer) journalFrames(j Journal) error {
 	return err
 }
 
-// frame takes one frame of a journal.
-func (s *sealer) frame(stream record.OriginStream, raw []byte, own bool) (record.NormalRef, error) {
-	r, ref, err := decode(raw)
+// either takes one frame of a journal, whole or by its name.
+func (s *sealer) either(stream record.OriginStream, f held, own bool, by *writers) (record.NormalRef, error) {
+	if l := f.left; l != nil { // no work, so it says nothing of who writes here
+		s.statements, s.selected = append(append(s.statements, l.says...), l.frontiers...), max(s.selected, l.selected)
+		return l.Ref, s.place(stream, l.Ref, own)
+	}
+	r, ref, err := decode(f.raw)
+	if err == nil {
+		err = errors.Join(s.place(stream, ref, own), by.wrote(ref, r))
+	}
 	if err != nil {
 		return ref, err
 	}
+	return ref, s.payload(ref, r, own)
+}
+
+// place takes that the frame ref is in the journal stream.
+func (s *sealer) place(stream record.OriginStream, ref record.NormalRef, own bool) error {
 	if ref.Stream != stream {
-		return ref, errors.New("it is of another journal")
+		return errors.New("it is of another journal")
 	}
 	if !own { // a copy: the frame was on its creator's disk before it was sent
 		s.statements = append(s.statements, selection.Statement{Stream: stream, Through: ref.Sequence, Frame: &ref})
 	} else if l := s.lifetimes[ref.Creator]; l == nil {
-		return ref, fmt.Errorf("launch %s wrote it, which is none of the lifetimes", ref.Creator.Incarnation)
+		return fmt.Errorf("launch %s wrote it, which is none of the lifetimes", ref.Creator.Incarnation)
 	} else {
 		l.frames = true
 	}
-	return ref, s.payload(ref, r, own)
+	return nil
 }
 
 func decode(raw []byte) (record.NormalRecord, record.NormalRef, error) {
@@ -201,13 +223,12 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 	s.walk(reflect.ValueOf(r.Payload))
 	switch p := r.Payload.(type) {
 	case record.OriginFragment:
-		return s.enclosed(p.GrantBytes, own, func(g selection.Grant) { s.retain(own, g.Origin, ref) })
+		return s.enclosed(p.GrantBytes, own)
 	case record.ForwardedReport:
-		return s.enclosed(p.Frame, false, nil)
+		return s.enclosed(p.Frame, false)
 	case record.OriginChoice:
 		if p.Slot.Authority == s.hash {
 			s.out.choices = append(s.out.choices, selection.ChoiceOf(ref, p))
-			s.retain(own, ref.Creator, ref)
 		}
 	case record.SlotSelection:
 		if p.Slot.Authority == s.hash {
@@ -217,7 +238,10 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 	case record.NormalResult:
 		if p.Selected.Slot.Authority == s.hash {
 			s.out.results = append(s.out.results, selection.ResultOf(ref, p))
-			s.retain(own, ref.Creator, ref)
+		}
+	case record.LifetimeSeal:
+		if p.Authority == s.hash && ref.Creator == s.authority.Sequencer {
+			s.out.seals = append(s.out.seals, lifetimeSeal{ref, p})
 		}
 	default:
 		s.grant(ref, r, own)
@@ -226,42 +250,38 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 }
 
 // enclosed takes a whole frame within another one.
-func (s *sealer) enclosed(raw []byte, own bool, granted func(selection.Grant)) error {
+func (s *sealer) enclosed(raw []byte, own bool) error {
 	r, ref, err := decode(raw)
 	if err != nil {
 		return fmt.Errorf("the enclosed frame: %w", err)
 	}
 	s.ref(ref)
 	s.walk(reflect.ValueOf(r.Payload))
-	if g, ok := s.grant(ref, r, own); ok && granted != nil {
-		granted(g)
-	}
+	s.grant(ref, r, own)
 	return nil
 }
 
 // grant takes a grant of the authority, of whatever kind.
-func (s *sealer) grant(ref record.NormalRef, r record.NormalRecord, own bool) (selection.Grant, bool) {
+func (s *sealer) grant(ref record.NormalRef, r record.NormalRecord, own bool) {
 	g, _, ok := selection.PhaseOf(ref, r)
 	if n, normal := r.Payload.(record.NormalGrant); normal {
 		g, ok = selection.GrantOf(ref, n), true
 	}
 	if !ok || !s.journal(ref.Stream) || ref.Creator != s.authority.Sequencer {
-		return g, false
+		return
 	}
 	s.out.grants = append(s.out.grants, g)
+	if n, normal := r.Payload.(record.NormalGrant); normal {
+		s.out.slots[ref] = record.NormalGrant{Slot: n.Slot, Origin: n.Origin, OriginLaunch: n.OriginLaunch}
+	}
 	if own {
 		s.granted = append(s.granted, g)
 	}
-	return g, true
 }
 
-func (s *sealer) retain(own bool, l record.Launch, ref record.NormalRef) {
-	if t := s.lifetimes[l]; own && t != nil {
-		t.retained = append(t.retained, ref)
-	}
-}
-
-// records makes the close report of each lifetime.
+// records makes the close report of each lifetime. The frontiers are the word that every frame of the own journals up to
+// their ends is there and stays. No report lists those frames one by one (Retained): there are three for each write, so
+// a launch of 1,366 writes, which is an ordinary one, could not have reported.
 func (s *sealer) records(p record.TransitionPromise) error {
 	chosen := map[record.NormalRef]bool{}
 	for _, c := range s.out.choices {
@@ -284,8 +304,8 @@ func (s *sealer) records(p record.TransitionPromise) error {
 		frontiers = append(frontiers, f)
 	}
 	for _, l := range s.disk.Lifetimes {
-		t := s.lifetimes[l]
-		r := record.OriginCloseReport{Origin: l, Reporter: s.disk.Reporter, Promise: p, State: 3, IssuedThrough: t.issued, LostRAM: s.disk.LostRAM, Continuity: !s.disk.LostRAM}
+		t, lost := s.lifetimes[l], s.disk.LostRAM || l != s.disk.Reporter
+		r := record.OriginCloseReport{Origin: l, Reporter: s.disk.Reporter, Promise: p, State: 3, IssuedThrough: t.issued, LostRAM: lost, Continuity: !lost}
 		switch {
 		case s.out.Disk.Mark != "" || s.out.Disk.Unread != "":
 			r.State, r.Continuity = 1, false
@@ -293,9 +313,9 @@ func (s *sealer) records(p record.TransitionPromise) error {
 			r.State = 2
 		}
 		if r.State != 2 {
-			r.Frontiers, r.Unresolved, r.Retained = frontiers, unique(t.unresolved), unique(t.retained)
+			r.Frontiers, r.Unresolved = frontiers, unique(t.unresolved)
 		}
-		if len(r.Frontiers) > most || len(r.Unresolved) > most || len(r.Retained) > most {
+		if len(r.Frontiers) > most || len(r.Unresolved) > most {
 			return fmt.Errorf("%w: lifetime %s", ErrTooLarge, l.Incarnation)
 		}
 		s.out.Records = append(s.out.Records, r)

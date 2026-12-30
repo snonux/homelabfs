@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,8 @@ type takeoverControl struct {
 	patience   time.Duration
 	unfinished bool             // serveOptions.unfinishedTakeover
 	runner     *takeover.Runner // without the certificate of a controller it gives turns only
+	gate       *etcdGate        // nil without its key
+	facts      func(context.Context, record.UUID) (takeover.Facts, error)
 
 	// The rest is nil without that certificate.
 	root *vfs.OS
@@ -42,8 +45,14 @@ type takeoverControl struct {
 	// attempts is the only Store of this process: it is what keeps two attempts from one volume. Whoever lets the daemon run
 	// placement takes this one, and no second one over the same directory.
 	attempts *transition.Store
-	asks     *participant.AskStore // only for who has the turn of the runner, and after its Stop
-	told     string                // what the log had last, only for the one Run
+	cluster  record.UUID
+	asks     atomic.Pointer[participant.AskStore] // set once, by who has the turn of the runner
+	told     string                               // what the log had last, only for the one Run
+}
+
+// takeoverLogs has the control for whoever does not run after its opening. The node is there before it.
+type takeoverLogs struct {
+	atomic.Pointer[takeoverControl]
 }
 
 // takeoverSeams is what a test puts between a controller and its disk, and between it and the nodes that it asks, to end the
@@ -59,7 +68,8 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if !c.AllOriginTakeover {
 		return nil, nil
 	}
-	t := &takeoverControl{c: c, log: s.log, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover}
+	t := &takeoverControl{c: c, log: s.log, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate,
+		facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})}
 	if c.AllOriginTakeoverEtcdCert == "" {
 		t.runner, err = takeover.NewRunner(ctx, takeover.RunnerConfig{Clock: transport.WallClock(), Patience: t.patience})
 		return t, err
@@ -75,7 +85,8 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if seam := s.opts.takeoverSeams.disk; seam != nil {
 		t.disk = seam(t.root)
 	}
-	if t.attempts, err = transition.NewStore(t.disk, s.node.Cluster()); err != nil {
+	t.cluster = s.node.Cluster()
+	if t.attempts, err = transition.NewStore(t.disk, t.cluster); err != nil {
 		return nil, errors.Join(err, t.root.Close())
 	}
 	rights := takeoverRights(c, s.node.Cluster(), s.opts.etcdTimeout)
@@ -86,7 +97,39 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	if err != nil {
 		return nil, errors.Join(err, t.root.Close())
 	}
+	s.takeoverLogs.Store(t)
 	return t, nil
+}
+
+// begunHere is TakeoverOptions.Begun, nil without the certificate of a controller. A question before the controller has
+// opened its logs is a wait.
+func (s *replicationServe) begunHere(c Config) func(context.Context, record.UUID, record.Hash) ([]record.Launch, error) {
+	if c.AllOriginTakeoverEtcdCert == "" {
+		return nil
+	}
+	return func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
+		t := s.takeoverLogs.Load()
+		if t == nil {
+			return nil, errors.New("the controller of this node has not opened its logs yet")
+		}
+		return t.begun(ctx, volume, authority)
+	}
+}
+
+// begun reads the logs through the stores that write them. A log of the asks that could not be opened has no writer, so it is
+// read from the disk: a person may have moved the damage away since. If it was opened meanwhile, that one counts.
+func (t *takeoverControl) begun(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
+	if t.asks.Load() == nil {
+		out, err := takeover.ReadBegun(ctx, t.disk, t.attempts, t.cluster, volume, authority)
+		if t.asks.Load() == nil {
+			return out, err
+		}
+	}
+	asked, err := t.asks.Load().Attempts()
+	if err != nil {
+		return nil, err
+	}
+	return takeover.Begun(ctx, t.attempts, asked, volume, authority)
 }
 
 // open is RunnerConfig.Open. Config.Close stays nil: nothing behind D5 is asked for.
@@ -102,13 +145,13 @@ func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights 
 	if seam := s.opts.takeoverSeams.asks; seam != nil {
 		seam(&ask)
 	}
-	ctl, err := takeover.New(takeover.Config{Facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID}), Emergency: s.node.TakeoverEmergency,
+	ctl, err := takeover.New(takeover.Config{Facts: t.facts, Emergency: s.node.TakeoverEmergency,
 		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID, Ask: ask,
 		Forgot: t.forgot, Progress: func(at takeover.Stand) { t.tell(at); progress(at) }})
 	if err != nil {
 		return nil, errors.Join(err, asks.Close())
 	}
-	t.asks = asks
+	t.asks.Store(asks)
 	return ctl, nil
 }
 
@@ -171,8 +214,8 @@ func (t *takeoverControl) close() error {
 		return err
 	}
 	var err error
-	if t.asks != nil {
-		err = t.asks.Close()
+	if asks := t.asks.Load(); asks != nil {
+		err = asks.Close()
 	}
 	return errors.Join(err, t.root.Close())
 }
@@ -251,7 +294,10 @@ func (t *takeoverControl) carryOut(ctx context.Context, turn takeover.Turn, r ad
 		turn.Reread(ctx) // each command opens the logs again, also one that is refused before it looks
 		return reply, &takeover.Refused{Lines: []takeover.Line{*l}}
 	}
-	if r.Operation == admin.OpTakeoverEnd {
+	switch r.Operation {
+	case admin.OpEtcdAccept:
+		return t.acceptEtcd(ctx, r)
+	case admin.OpTakeoverEnd:
 		volume, attempt, err := twoIDs(r.Volume, r.Attempt)
 		if err != nil {
 			return reply, err
@@ -290,7 +336,7 @@ func (t *takeoverControl) missing(r admin.TakeoverRequest) *takeover.Line {
 		return &takeover.Line{Name: takeover.BlockNoClient, Reason: "the configuration has no " + takeoverCertField + " and " + takeoverKeyField,
 			Needs: "both keys at this node from its next planned start on, or the command at the other node. " + takeover.RestartCost}
 	case r.Operation == admin.OpTakeoverStart && !t.unfinished:
-		return &takeover.Line{Name: takeoverNotBuilt, Reason: "this version cannot finish an attempt (T10 to T13 of task ad5 are not built), and one that has begun stops the last two nodes for good",
+		return &takeover.Line{Name: takeoverNotBuilt, Reason: "this version cannot finish an attempt (T10 to T12 of task ad5 are not built), and one that has begun stops the last two nodes for good",
 			Needs: "nothing: no command and no setting changes it. takeover-plan shows what a takeover would find. " + takeover.RestartCost}
 	}
 	return nil
@@ -338,7 +384,7 @@ func (t *takeoverControl) status() *admin.TakeoverController {
 
 func shownController(at takeover.At) *admin.TakeoverController {
 	s := at.Stand
-	out := &admin.TakeoverController{State: "NO_ATTEMPT", Runs: at.Runs, Command: at.Command, CommandSince: shownTime(at.Begun)}
+	out := &admin.TakeoverController{State: "NO_ATTEMPT", Runs: at.Runs, Reserved: s.Reserved, Command: at.Command, CommandSince: shownTime(at.Begun)}
 	if s.Attempt.Valid() || s.Over {
 		out.State, out.Step, out.Since, out.Over = s.Name(), s.Step, shownTime(at.Since), s.Over
 		out.Detail, out.Directory, out.Needs = cutText(s.Detail), s.Dir, s.Needs()
@@ -362,6 +408,10 @@ func shownController(at takeover.At) *admin.TakeoverController {
 		out.State, out.LastError = "LOG_UNREADABLE", cutError(at.Open)
 		out.Needs = "a person: see last_error. The next command opens the log again. " + takeover.RestartCost
 		showDamage(out, at.Open)
+	}
+	// The words above can have taken the place of those of the stand.
+	if (s.Unsure || at.Open != nil && !s.Attempt.Valid()) && !strings.Contains(out.Needs, takeover.NeedsUnsure) {
+		out.Needs = strings.TrimSuffix(out.Needs, ".") + ". " + takeover.NeedsUnsure
 	}
 	return out
 }

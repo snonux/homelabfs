@@ -44,7 +44,11 @@ type askAttempt struct {
 	promises []Close            // one for each predecessor, before C1
 	closed   []fence.Completion // one for each domain, by their ordinals
 	stops    []record.UUID      // the nodes with a request for D3
-	end      *AskEnd
+	told     []record.Launch    // each once
+	// What went to the fence broker, and every nonce of it. The nonces stay when the rest is forgotten.
+	exchanges []Exchange
+	nonces    []record.Hash
+	end       *AskEnd
 }
 
 func newAskAttempt() *askAttempt {
@@ -60,22 +64,32 @@ func (a *askAttempt) allows(r askRecord) error {
 	first := len(a.hashes) == 0
 	k := a.asks[r.key()]
 	switch {
-	case first != (r.Kind == askFound):
-		return bad("an attempt begins once, with what D1 found")
+	case first != a.begins(r):
+		return bad("an attempt begins once, and D1 finds once")
+	case first:
+		return nil
 	case a.raises(r):
 		return nil
 	case a.end != nil:
 		return fmt.Errorf("%w: %s", ErrAttemptOver, a.end.Problem)
-	case r.Kind == askReserved && a.reserved != nil:
-		return bad("a second reservation")
+	case r.Kind == askFound:
+		return a.allowsFound(r.Found)
+	case r.Kind == askReserved && (a.reserved != nil || a.found.Revision == 0):
+		return bad("a second reservation, or one before D1")
 	case r.Kind == askEnd && r.Step == 0:
 		return nil // of no reply
+	case r.Kind == askTold:
+		return a.allowsTold(r.Told)
 	case r.Kind > askReserved && a.reserved == nil:
 		return bad("an ask before D2")
 	case r.Kind == askPromises:
 		return a.allowsPromises(r.Promises)
 	case r.Kind == askClosed:
 		return a.allowsClosed(r.Closed)
+	case r.Kind == askSent:
+		return a.allowsSent(r.Exchange)
+	case r.Kind == askProof || r.Kind == askUnknown:
+		return a.allowsReply(r)
 	case r.Kind == askIntent && k != nil:
 		return bad("a second request under one key")
 	case r.Kind == askIntent:
@@ -90,6 +104,19 @@ func (a *askAttempt) allows(r askRecord) error {
 		return sameAction(k.request, r.Response, AskAnswered)
 	case r.Kind == askEnd && len(r.End.Response.Answer) != 0:
 		return sameAction(k.request, r.End.Response, r.End.Action)
+	}
+	return nil
+}
+
+// begins: r is a first record. What D1 found can also follow askBegun.
+func (a *askAttempt) begins(r askRecord) bool {
+	return r.Kind == askBegun || r.Kind == askFound && (len(a.hashes) == 0 || a.found.Revision != 0)
+}
+
+// allowsFound: D1 finds what the attempt began against.
+func (a *askAttempt) allowsFound(f AskFound) error {
+	if !reflect.DeepEqual(a.found, f.begins()) {
+		return fmt.Errorf("%w: D1 of another attempt than the one that began", ErrInvalid)
 	}
 	return nil
 }
@@ -149,6 +176,16 @@ func (a *askAttempt) allowsClosed(c fence.Completion) error {
 	return nil
 }
 
+// allowsTold: a launch is noted once.
+func (a *askAttempt) allowsTold(launches []record.Launch) error {
+	for i, l := range launches {
+		if slices.Contains(a.told, l) || slices.Contains(launches[:i], l) {
+			return fmt.Errorf("%w: launch %v of node %v is told twice", ErrInvalid, l.Incarnation, l.Node)
+		}
+	}
+	return nil
+}
+
 func (a *askAttempt) hasClosed(k fence.Key) bool {
 	return slices.ContainsFunc(a.closed, func(c fence.Completion) bool { return c.Domain == k })
 }
@@ -165,7 +202,7 @@ func sameAction(r Request, resp Response, want AskAction) error {
 func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 	a.hashes = append(a.hashes, hash)
 	switch k := a.asks[r.key()]; r.Kind {
-	case askFound:
+	case askFound, askBegun:
 		a.found = r.Found
 	case askReserved:
 		a.reserved = &r.Reserved
@@ -178,6 +215,10 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 		a.promises = r.Promises
 	case askClosed:
 		a.closed = append(a.closed, r.Closed)
+	case askTold:
+		a.told = append(a.told, r.Told...)
+	case askSent, askProof, askUnknown:
+		a.applyBroker(r)
 	case askNotYet:
 		k.notYet = r.At
 	case askAnswer:
@@ -196,7 +237,7 @@ func (a *askAttempt) apply(r askRecord, hash record.Hash) {
 }
 
 // forget drops the bytes of an attempt that asks nobody any more. The disk has them.
-func (a *askAttempt) forget() { a.asks, a.promises, a.closed = nil, nil, nil }
+func (a *askAttempt) forget() { a.asks, a.promises, a.closed, a.exchanges = nil, nil, nil, nil }
 
 // attempt gives an attempt of this launch that goes on. The caller holds s.mu.
 func (s *AskStore) attempt(id record.UUID) (*askAttempt, error) {
@@ -229,6 +270,17 @@ func (s *AskStore) Found(ctx context.Context, attempt record.UUID, f AskFound) e
 		return err
 	}
 	return s.append(ctx, askRecord{Attempt: attempt, Kind: askFound, Found: f})
+}
+
+// Begin begins an attempt of this launch that was told of launches before D1 found all, so that StoreTold has a place.
+// Found follows, with the same volumes and predecessors. Of an attempt that began it writes nothing.
+func (s *AskStore) Begin(ctx context.Context, attempt record.UUID, members []record.UUID, predecessors []record.Hash) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.attempt(attempt); !errors.Is(err, ErrNoAsk) {
+		return err
+	}
+	return s.append(ctx, askRecord{Attempt: attempt, Kind: askBegun, Found: AskFound{Controller: s.self, Members: slices.Clone(members), Predecessors: slices.Clone(predecessors)}})
 }
 
 // Reserved notes what D2 reserved, read back from etcd. The same again is no second one.
@@ -309,6 +361,29 @@ func (s *AskStore) Closed(attempt record.UUID) ([]fence.Completion, error) {
 		out[i].Promise = bytes.Clone(c.Promise)
 	}
 	return out, nil
+}
+
+// StoreTold syncs the launches that nodes told of and that the attempt does not have yet. They stay for every later
+// attempt, also once this one is over.
+func (s *AskStore) StoreTold(ctx context.Context, attempt record.UUID, launches []record.Launch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.attempt(attempt)
+	if err != nil {
+		return err
+	}
+	var news []record.Launch
+	for _, l := range launches {
+		if !slices.Contains(a.told, l) && !slices.Contains(news, l) {
+			news = append(news, l)
+		}
+	}
+	for part := range slices.Chunk(news, maxAskTold) {
+		if err := s.append(ctx, askRecord{Attempt: attempt, Kind: askTold, Told: part}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Prepare syncs a request before its first send. If the key has one already it has to be the same,
@@ -418,9 +493,14 @@ type AskedAttempt struct {
 	// Stops are the nodes that a D3 was meant for. Each may have it, also without an answer: a request is
 	// synced before it is sent. Who has it stays stopped, whatever becomes of the attempt.
 	Stops []record.UUID
+	// Told are the launches under the authority that nodes told this attempt of, beside those of Found.
+	Told []record.Launch
 	// Restarted: it is of an earlier launch of this node, and goes no further.
 	Restarted bool
 }
+
+// Finds is false for an attempt that only began: of Found it has the controller, the volumes and the predecessors.
+func (a AskedAttempt) Finds() bool { return a.Found.Revision != 0 }
 
 // Attempts lists every attempt in the log, by its ID. What it gives is not to be changed.
 func (s *AskStore) Attempts() ([]AskedAttempt, error) {
@@ -429,10 +509,14 @@ func (s *AskStore) Attempts() ([]AskedAttempt, error) {
 	if err := s.usable(); err != nil {
 		return nil, err
 	}
-	var out []AskedAttempt
+	return s.asked(), nil
+}
+
+func (s *AskStore) asked() (out []AskedAttempt) {
 	for _, id := range s.order() {
 		a := s.attempts[id]
-		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Stops: slices.Clone(a.stops), Restarted: a.found.Controller != s.self})
+		out = append(out, AskedAttempt{Attempt: id, Found: a.found, Reserved: a.reserved, End: a.end, Stops: slices.Clone(a.stops), Told: slices.Clone(a.told),
+			Restarted: a.found.Controller != s.self})
 	}
-	return out, nil
+	return out
 }

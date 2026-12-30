@@ -117,6 +117,8 @@ func heldNeeds(reason, floor string) string {
 			return "put this node's certificate or its role in etcd right"
 		case FloorUnreadable:
 			return "a person at the grant in etcd, which cannot be read"
+		case FloorOwnJournal:
+			return "keep the journal directory: an attempt to take over was begun, and this journal may have its promise. Put the one file that the error names back from a copy that has it, and restart; without one this node waits for a successor"
 		}
 		return "etcd must answer; then it passes by itself"
 	case HeldEmergency:

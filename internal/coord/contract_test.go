@@ -44,6 +44,7 @@ func runContract(t *testing.T, newFixture factory) {
 	runWatchResyncContract(t, newFixture)
 	runClosureContract(t, newFixture)
 	runFirstContract(t, newFixture)
+	runWithdrawalContract(t, newFixture)
 	t.Run("AllocationCASAndAdmission", func(t *testing.T) {
 		f := newFixture(t)
 		ctx := t.Context()

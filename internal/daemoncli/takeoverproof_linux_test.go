@@ -113,6 +113,7 @@ type proof struct {
 	stop     chan struct{}
 	clients  sync.WaitGroup
 	quiet    sync.Once
+	holds    func() bool // the clients of this process make no new write while it says so; nil: never
 }
 
 func proofOptions() serveOptions {
@@ -125,6 +126,7 @@ func proofOptions() serveOptions {
 func newProof(t *testing.T, e *etcdMembers, endpoint string, set func(*catchUpCluster)) *proof {
 	t.Helper()
 	p := &proof{catchUpCluster: newClientCluster(t), e: e, ctl: e.client(coord.Controller), stop: make(chan struct{})}
+	p.limit = livePatience
 	p.revision = livePolicy(t, e.client(coord.Operator), p.serveCluster)
 	if endpoint == "" {
 		endpoint = e.endpoints[0]
@@ -207,6 +209,9 @@ func (p *proof) writes(m int, file fsapi.ObjectID, dispatch func(context.Context
 		case <-p.stop:
 			return
 		case <-time.After(proofPause):
+		}
+		for p.holds != nil && p.holds() && p.t.Context().Err() == nil {
+			time.Sleep(proofPause)
 		}
 		c := &proofCall{node: m, data: fmt.Sprintf("write %6d of the client at %d.", n, m), request: fsapi.NewRequest(clientRoot)}
 		p.mu.Lock()

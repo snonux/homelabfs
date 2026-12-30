@@ -2,7 +2,6 @@ package participant
 
 // The controller's log of its asks on the disk of its node (T9, slice 9a, task ad5;
 // docs/spec/Takeover/18-building-the-controller.md, "The log of the asks"). What is written and
-// how it is read back is here; what the log means for an attempt is in ask_log.go. A Runner of
 // how it is read back is here; what the log means for an attempt is in ask_log.go. The daemon opens one only for
 // a takeover with the keys of a controller (internal/daemoncli/takeovercontrol.go).
 import (
@@ -81,6 +80,22 @@ func OpenAskStore(ctx context.Context, root Root, cluster record.UUID, self reco
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
+}
+
+// ReadAsks gives what the log has of each attempt, for a node whose controller has not opened it. It takes no lock and
+// writes nothing. Every attempt counts as one of an earlier launch. Without a directory there is none.
+func ReadAsks(ctx context.Context, root Root, cluster record.UUID) ([]AskedAttempt, error) {
+	s := &AskStore{tree: tree{root}, cluster: cluster}
+	if _, err := root.Stat(ctx, AskDirectory); errors.Is(err, fs.ErrNotExist) {
+		return nil, s.newerElsewhere(ctx, askStem, AskDirectory)
+	} else if err != nil {
+		return nil, err
+	}
+	var err error
+	if s.attempts, err = s.load(ctx); err != nil {
+		return nil, err
+	}
+	return s.asked(), nil
 }
 
 // Close gives the directory back. The log then gives and takes nothing more.

@@ -197,7 +197,7 @@ func StepDetail(err error) string {
 	return out.String()
 }
 
-// StepControl reports whether payload is one of kinds 49 to 53, those of a takeover session.
+// StepControl reports whether payload is one of kinds 49 to 55, those of a takeover session.
 func StepControl(payload any) bool { return stepControlKind(payload) != 0 }
 
 func stepPayload(kind uint16) any {
@@ -212,6 +212,10 @@ func stepPayload(kind uint16) any {
 		return TakeoverQuestion{}
 	case ControlTakeoverFactsKind:
 		return TakeoverFacts{}
+	case ControlReportAskKind:
+		return ReportAsk{}
+	case ControlReportPartKind:
+		return ReportPart{}
 	}
 	return nil
 }
@@ -228,6 +232,10 @@ func stepControlKind(payload any) uint16 {
 		return ControlTakeoverQuestionKind
 	case TakeoverFacts:
 		return ControlTakeoverFactsKind
+	case ReportAsk:
+		return ControlReportAskKind
+	case ReportPart:
+		return ControlReportPartKind
 	}
 	return 0
 }
@@ -236,7 +244,7 @@ func stepControlKind(payload any) uint16 {
 func inStepField(t reflect.Type, field string, err error) error {
 	switch t {
 	case reflect.TypeFor[StepAsk](), reflect.TypeFor[StepClose](), reflect.TypeFor[StepAnswer](), reflect.TypeFor[StepRefusal](),
-		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock]():
+		reflect.TypeFor[TakeoverQuestion](), reflect.TypeFor[TakeoverFacts](), reflect.TypeFor[FactsBlock](), reflect.TypeFor[JournalWork](), reflect.TypeFor[ReportAsk](), reflect.TypeFor[ReportPart]():
 		if e, ok := err.(*Error); ok {
 			return &Error{e.Kind, t.Name() + "." + field + ": " + e.Detail}
 		}
@@ -272,6 +280,10 @@ func validateStep(value any) (err error, ok bool) {
 		return validateStepRefusal(v), true
 	case TakeoverFacts:
 		return validateFacts(v), true
+	case ReportAsk:
+		return validateReportAsk(v), true
+	case ReportPart:
+		return validateReportPart(v), true
 	}
 	return nil, false
 }
@@ -405,6 +417,9 @@ func stepContext(h ControlHeader, payload any) error {
 		case ask.To.Node != h.Receiver.Node:
 			return failure("StepAsk.To: not of the receiver's node")
 		}
+	}
+	if ask, ok := payload.(ReportAsk); ok && ask.To.Node != h.Receiver.Node {
+		return failure("ReportAsk.To: not of the receiver's node")
 	}
 	return nil
 }

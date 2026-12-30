@@ -25,7 +25,7 @@ var (
 
 // mostBytes is the bound of one record.
 func mostBytes(magic string) int {
-	if magic == askMagic {
+	if magic == askMagic || magic == floorMagic {
 		return maxAskBytes
 	}
 	return maxRecordBytes
@@ -35,16 +35,27 @@ func corrupt(what string) error { return fmt.Errorf("%w: %s", ErrCorrupt, what) 
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// seal frames a body: magic, version 1.0, reserved, total and body length,
+// newestMinor is the version 1.x that this build reads of a kind of record.
+func newestMinor(magic string) uint16 {
+	if magic == askMagic {
+		return askMinorTold
+	}
+	return 0
+}
+
+// seal frames a body as version 1.0.
+func seal(magic string, body []byte) ([]byte, error) { return sealAs(magic, 0, body) }
+
+// sealAs frames a body: magic, version 1.minor, reserved, total and body length,
 // the body and a CRC32C over everything before it.
-func seal(magic string, body []byte) ([]byte, error) {
+func sealAs(magic string, minor uint16, body []byte) ([]byte, error) {
 	total := headerBytes + len(body) + 4
 	if total > mostBytes(magic) {
 		return nil, corrupt(fmt.Sprintf("record of %d bytes", total))
 	}
 	b := append(make([]byte, 0, total), magic...)
-	b = binary.BigEndian.AppendUint16(b, 1)
-	b = append(b, 0, 0, 0, 0, 0, 0)
+	b = binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(b, 1), minor)
+	b = append(b, 0, 0, 0, 0)
 	b = binary.BigEndian.AppendUint32(b, uint32(total))
 	b = binary.BigEndian.AppendUint32(b, uint32(len(body)))
 	b = append(b, body...)
@@ -60,9 +71,9 @@ func unseal(magic string, b []byte) (*reader, error) {
 	switch {
 	case len(b) < headerBytes+4 || len(b) > mostBytes(magic) || string(b[:8]) != magic:
 		return nil, corrupt("frame")
-	case be.Uint32(b[8:]) > 1<<16 && whole(): // major and minor
+	case be.Uint32(b[8:]) > 1<<16+uint32(newestMinor(magic)) && whole(): // major and minor
 		return nil, fmt.Errorf("%w: version %d.%d", ErrNewer, be.Uint16(b[8:]), be.Uint16(b[10:]))
-	case be.Uint16(b[8:]) != 1 || !bytes.Equal(b[10:16], make([]byte, 6)):
+	case be.Uint16(b[8:]) != 1 || be.Uint16(b[10:]) > newestMinor(magic) || !bytes.Equal(b[12:16], make([]byte, 4)):
 		return nil, corrupt("version")
 	case uint64(be.Uint32(b[16:])) != uint64(len(b)) || uint64(be.Uint32(b[20:]))+headerBytes+4 != uint64(len(b)):
 		return nil, corrupt("length")

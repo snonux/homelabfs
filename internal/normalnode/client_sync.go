@@ -8,8 +8,10 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/origin"
 )
 
-// Neither side retires a barrier yet. Bound the outstanding and retained
-// operations for the entire install, including those that lost an answer.
+// Without ClientOptions.Retirement neither side retires a barrier. This bounds the
+// outstanding and retained operations for the entire install, including those that lost
+// an answer. With it the bound is on those that are not retired yet: the origin forgets
+// one that has its answer, and A one that its own copy has (releasePublished).
 // The lab mount has its own bound (maxMountBarriers).
 const maxClientBarriers = 32
 

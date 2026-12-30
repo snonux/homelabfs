@@ -199,7 +199,7 @@ are further keys allowed only with `all_origin:true` and read only by
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement` or `all_origin_nfs_lab_large`.
-  **Use fills a volume (64 KiB) for good:** removed files and names keep space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; only a new volume helps, or `all_origin_nameless_end`. `replication-lag` does not show it. `all_origin_nfs_lab` (bool) with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on all nodes or none: the [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) at A and C for one test client; with `all_origin_nfs_lab_mount` (bool) for a [kernel client](../design/Lab-mount.md) instead; `all_origin_nfs_lab_restart` too: [C comes back once](../design/Lab-mount.md#node-c-comes-back); or `all_origin_nfs_lab_large`: [512 KiB](../design/Lab-mount.md#a-larger-volume). Disposable data only; else a node that ran refuses to start. Excludes readiness (but with restart), checkpoints, emergency, accept-loss, trim; without the mount also snapshots.
+  **Use fills a volume (64 KiB) for good:** removed files and names keep space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; only a new volume helps, or `all_origin_nameless_end`. `replication-lag` does not show it. `all_origin_nfs_lab` (bool) with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on all nodes or none: the [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) at A and C for one test client; with `all_origin_nfs_lab_mount` (bool) for a [kernel client](../design/Lab-mount.md) instead; `all_origin_nfs_lab_restart` too: [C comes back once](../design/Lab-mount.md#node-c-comes-back); or `all_origin_nfs_lab_large`: [512 KiB](../design/Lab-mount.md#a-larger-volume). Disposable data only; else a node that ran refuses to start. Checkpoints only with [mount and retirement](../design/Lab-mount.md#a-volume-that-goes-on). Excludes readiness (but with restart), emergency, accept-loss, trim; without the mount also snapshots.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
@@ -221,10 +221,10 @@ are further keys allowed only with `all_origin:true` and read only by
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
   A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
-  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
-- `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells its replica's digest ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
+  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint only an authority that [says the setting](Takeover/19-the-successor.md#the-setting-in-the-authority) notices a change: A is not installed then. Older software refuses the checkpoints (version 4).
+- `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells its digest ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
 - `all_origin_replica_resync` (bool, needs `all_origin_retirement`): lets A [send a replica a checkpoint](Checkpoints.md#ask-a-replica-to-resync).
-- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume at this node for good: set the key only on a volume that may be lost, and read [its rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover) first.**
+- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume at this node for good: set the key only on a volume that may be lost, and read [its rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover) first.** `all_origin_etcd_gate` (bool, needs `all_origin_takeover` with both controller files; on every node or on none): **the volume serves only while etcd runs** ([rules](Takeover/13-building-the-messages.md#the-key-all_origin_etcd_gate)).
 
 ### What a full disk does
 
@@ -346,14 +346,14 @@ A `REUSE` that is damaged or a link to nothing is refused, with the key on or of
 `status` works with a refused pair of data and key, so that one can still look.
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
-the local authority installer (G-06, task y25). It runs offline (it never
+the local authority installer (G-06, y25). Only for an [ordered formation](Static-cluster.md#the-first-authority-of-an-ordered-formation) it asks etcd (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no
-authority installed reads the file at its next dial tick, task 435) and
+authority installed reads the file at its next dial tick, 435) and
 refuses a configuration without
 `all_origin:true`. The `--authority` file must be a regular file (not a
 symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical `NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
 configuration names no cluster, and a node start refuses an authority of
-another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
+another cluster; 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
 authority is the R17/R19 transition, not implemented). **Every new pair of
 sequencer and owner partner needs a higher volume epoch than any authority

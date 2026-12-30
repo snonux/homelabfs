@@ -12,8 +12,8 @@
 //
 //   - Frontier. The complete issued-grant frontier needs a positive basis
 //     (A's continuously retained sealed ledger, a complete durable closure
-//     manifest, or a complete sealed survey of every used sequencer/partner
-//     ledger). A selected-cut maximum is no basis. Every serial in
+//     manifest, a complete sealed survey of every used sequencer/partner
+//     ledger, or the rule for a lost sequencer in lost.go). A selected-cut maximum is no basis. Every serial in
 //     (Base, Through] needs exactly one exact grant whose predecessor is the
 //     previous serial; a gap is an unknown frontier.
 //   - Origins. Every listed old origin lifetime, and every origin of a grant
@@ -27,8 +27,9 @@
 //     recovery.Classify: a selected or exact durable COMMIT is adopted with
 //     the grant's fixed result; an exact durable DECLINE gives NO_EFFECT; an
 //     unchosen grant gives NO_EFFECT only when its origin's own sealed report
-//     closes the lifetime. An equivalent never proves absence. Anything else
-//     is an unknown choice.
+//     closes the lifetime. An equivalent never proves absence, but beside the
+//     disks of all others that of a lost sequencer is not needed (lost.go).
+//     Anything else is an unknown choice.
 //   - Disks (Takeover, part 1, "A seal can end too early"). A sealed report proves
 //     absence only next to the sealed disk of every admitted node. A journal that
 //     ends below what a disk says of it, or has another frame there, quarantines the

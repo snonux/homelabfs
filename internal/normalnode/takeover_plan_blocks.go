@@ -16,6 +16,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -43,10 +44,12 @@ const (
 	BlockNoSlot       = takeover.BlockNoSlot
 	BlockNoFrame      = takeover.BlockNoFrame
 	BlockLostFrames   = takeover.BlockLostFrames
+	BlockEndAside     = takeover.BlockEndAside
 	BlockTransaction  = takeover.BlockTransaction
 	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
 	BlockSlots        = takeover.BlockSlots
+	BlockReport       = takeover.BlockReport
 	BlockNamelessEnd  = takeover.BlockNamelessEnd
 
 	BlockEtcdAnswer   = takeover.BlockEtcdAnswer
@@ -260,6 +263,9 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if d.lost {
 		l.add(BlockLostFrames, "a person: keep this disk, and "+receiver.LostRoot+" on it. Nothing clears the trace yet, and without it nobody would know of the loss", "this disk lost frames once or was set back: it has "+receiver.LostRoot+". Its report has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed")
 	}
+	if d.aside != "" {
+		l.add(BlockEndAside, "a person: keep this disk. Nothing clears the mark yet", "an end of journal %s of this node was set aside, and somebody may have been told of what was in it. The report of this node has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed", d.aside)
+	}
 	if d.transaction != "" {
 		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
 	}
@@ -277,23 +283,42 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if tied := transition.Discover(d.discovery(f.authority)).Members; len(f.authority.Volumes) == 1 && len(tied) > 1 {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(tied))
 	}
-	if n := d.after(); n > planSlots {
-		l.add(BlockSlots, "a newer checkpoint that this node has", "%d slots follow slot %d, the last one of a checkpoint here that can be used; one takeover takes %d", n, d.base(), planSlots)
+	if most, _ := d.limits(); d.after() > most {
+		l.add(BlockSlots, "a newer checkpoint that this node has", "%d slots follow slot %d, the last one of a checkpoint here that can be used; one takeover takes %d, and %d of them are left for what is written up to C1", d.after(), d.base(), planSlots, planSlots-most)
+	}
+	if err := d.reports(); err != nil {
+		l.add(BlockReport, "none: one takeover takes no more of a node, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files", "this node could not report behind C1, and then the volume stays closed: %v", err)
 	}
 	f.namelessBlock(l)
 }
 
 // namelessBlock: the setting under which the old authority wrote has to be known from its own
-// evidence, never from this node's key.
+// evidence, never from this node's key. A checkpoint that is here and cannot be read may say
+// something else than the authority, so it blocks also if the authority speaks.
 func (f planFacts) namelessBlock(l *planLines) {
 	switch c, err := f.disk.checkpoint, f.disk.checkpointErr; {
 	case c == nil && f.disk.hangs == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
 		l.add(BlockDiscovery, needsMoreTime, "the checkpoint here was not read: %v", errPlanTime)
 	case c == nil && err != nil:
 		l.add(BlockNamelessEnd, "a checkpoint of the old authority that can be read", "the setting of the old authority is not known here: %v", err)
-	case c == nil:
-		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: the authority file does not have the setting yet", "the setting of the old authority is not known here, as this node has no checkpoint of it")
-	case c.nameless != f.nameless:
-		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", c.nameless, f.nameless)
+	default:
+		var says *bool
+		if c != nil {
+			says = &c.nameless
+		}
+		f.settingBlock(l, says)
+	}
+}
+
+// settingBlock is the rule of nextview.Setting, with what a person can do.
+func (f planFacts) settingBlock(l *planLines, checkpoint *bool) {
+	on, err := nextview.Setting(f.authority, checkpoint)
+	switch {
+	case errors.Is(err, nextview.ErrSettingUnknown):
+		l.add(BlockNamelessEnd, "a checkpoint of the old authority on this node: its authority was made before one could say the setting", "the setting of the old authority is not known here: neither its authority nor a checkpoint says it")
+	case err != nil:
+		l.add(BlockNamelessEnd, "a person: one of the two is not of this history", "%v", err)
+	case on != f.nameless:
+		l.add(BlockNamelessEnd, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "the old authority ran with %t, this node runs with %t", on, f.nameless)
 	}
 }

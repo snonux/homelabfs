@@ -41,8 +41,8 @@ type labRefusal struct{ end labEnd }
 func (r labRefusal) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, r.end.Failed() }
 
 // largeViewLimits are serveViewLimits for all_origin_nfs_lab_large: 512 KiB instead of 64,
-// and 255 changes instead of 63. A keeps a version and a claim of every change until the run
-// ends, so this is room for some databases and no way to a volume for use. Dependencies has
+// and 255 changes instead of 63. Without all_origin_retirement A keeps a version and a claim
+// of every change until the run ends, so this is then the end of the volume. Dependencies has
 // room for a source of each launch of C, of which there are transport.MaxReturns+1.
 var largeViewLimits = func() logicalview.Limits {
 	l := serveViewLimits
@@ -52,11 +52,18 @@ var largeViewLimits = func() logicalview.Limits {
 
 // largeRoles gives A's view these limits and the budget to be held and recovered: 172
 // MiB and 649 MiB of accounting, of which a run uses a part.
+//
+// It comes after retirementRoles, whose ledger it keeps and counts.
 func largeRoles(r *normalnode.RoleConfig) error {
+	ledger := r.Limits.Ledger
 	r.Limits = largeViewLimits
+	r.Limits.Ledger = ledger
 	view, recovery, err := r.Limits.Room()
 	if err != nil {
 		return err
+	}
+	if ledger != 0 {
+		view += normalnode.RetirementRoom(r.Limits)
 	}
 	config := serveBudgetConfig(64 << 20)
 	for class, more := range map[admission.Class]uint64{admission.Memory: view, admission.Recovery: recovery} {
