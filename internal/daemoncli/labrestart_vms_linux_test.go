@@ -142,14 +142,24 @@ func TestLabRestartUnderLoadThreeVMs(t *testing.T) {
 		}
 	}
 	for i := range rounds {
-		t.Run(strconv.Itoa(i), func(t *testing.T) { cutUnderLoad(t, 3+7*i%17, 3) })
+		t.Run(strconv.Itoa(i), func(t *testing.T) { cutUnderLoad(t, 3+7*i%17, 3, 28, 512) })
 	}
 }
 
+// The same with the larger volume, nearly filled: 240 writes of 2 KiB.
+func TestLabRestartLargeVolumeThreeVMs(t *testing.T) {
+	cutUnderLoad(t, 60, 2, 120, 2048, withLabLarge)
+}
+
 // cutUnderLoad cuts C's power for the first time once the program at A has count writes confirmed. The volume
-// takes 63 changes: two files, twice 28 writes and what the mounts need.
-func cutUnderLoad(t *testing.T, count, cuts int) {
-	v := startLabVMs(t, withLabRestart)
+// takes 63 changes, or 255 withLabLarge: two files, twice that many writes and what the mounts need.
+func cutUnderLoad(t *testing.T, count, cuts, writes, size int, more ...func(*Config)) {
+	v := startLabVMs(t, func(c *Config, listen string) {
+		withLabRestart(c, listen)
+		for _, change := range more {
+			change(c)
+		}
+	})
 	v.formOrdered()
 	v.logged(0, labReady)
 	v.logged(2, labReady)
@@ -163,15 +173,15 @@ func cutUnderLoad(t *testing.T, count, cuts int) {
 	v.on(3, nil, "rm -f /run/hfs-load-* /run/hfs-acked-*")
 	for m, address := range mounts {
 		v.on(3, nil, "set -e; mkdir "+v.dir+"/"+m+"; mount -t nfs -o "+labMountOptions+" "+address+":/ "+v.dir+"/"+m+
-			"; head -c 14336 /dev/urandom >/run/hfs-load-"+m+"; : >"+v.dir+"/"+m+"/"+m+"; : >/run/hfs-acked-"+m)
+			"; head -c "+strconv.Itoa(writes*size)+" /dev/urandom >/run/hfs-load-"+m+"; : >"+v.dir+"/"+m+"/"+m+"; : >/run/hfs-acked-"+m)
 	}
 	for m := range mounts {
-		v.on(3, nil, "nohup sh -c 'for i in $(seq 0 27); do dd if=/run/hfs-load-"+m+" of="+v.dir+"/"+m+"/"+m+
-			" bs=512 skip=$i seek=$i count=1 conv=notrunc oflag=dsync status=none || exit 1; echo $i >>/run/hfs-acked-"+m+
+		v.on(3, nil, "nohup sh -c 'for i in $(seq 0 "+strconv.Itoa(writes-1)+"); do dd if=/run/hfs-load-"+m+" of="+v.dir+"/"+m+"/"+m+
+			" bs="+strconv.Itoa(size)+" skip=$i seek=$i count=1 conv=notrunc oflag=dsync status=none || exit 1; echo $i >>/run/hfs-acked-"+m+
 			"; done; echo done >>/run/hfs-acked-"+m+"' </dev/null >/run/hfs-load-"+m+".log 2>&1 &")
 	}
 	for i := range cuts { // C comes back after each, and the last one leaves writes to do
-		v.on(3, nil, "for i in $(seq 1200); do test $(wc -l </run/hfs-acked-a) -ge "+strconv.Itoa(count+i*(28-count)/cuts)+" && exit 0; sleep 0.1; done; exit 1")
+		v.on(3, nil, "for i in $(seq 1200); do test $(wc -l </run/hfs-acked-a) -ge "+strconv.Itoa(count+i*(writes-count)/cuts)+" && exit 0; sleep 0.1; done; exit 1")
 		v.host("cut", 2)
 		<-v.exits[2] //nolint:errcheck // the ssh of a VM that is gone
 		v.daemons[2] = nil

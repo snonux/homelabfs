@@ -59,9 +59,9 @@ on when C comes back. The call that was under way gets `NFS3ERR_IO` all the same
 
 The key `all_origin_nfs_lab_large`, off by default, on all three nodes or on none, gives the
 volume 512 KiB instead of 64 and room for 255 changes instead of 63. It needs
-`all_origin_nfs_lab_mount` and excludes the restart of C, the snapshot checkpoints and the
-takeover. The restart was never tested with it, and it does not fit: the messages of C's return list every write in at most 64 KiB,
-which holds little more than 64. The bounds of the other two nobody has compared with it. `authority-first` refuses nodes of which only some have it; so
+`all_origin_nfs_lab_mount` and excludes the snapshot checkpoints and the
+takeover, whose bounds nobody has compared with it. Since 2026-12-30 it goes with [C's return](#node-c-comes-back):
+the seal and the reports name each change of the run, 255 at most, in one message of up to 1 MiB. `authority-first` refuses nodes of which only some have it; so
 the file of `authority-first-identity` has a field for it, and all three files must come from
 one version of the program. Nobody compares the key again later, for instance in `authority-install`. If the nodes then differ, the
 smaller limit of A and C ends the writes with `NFS3ERR_NOSPC`, and a node without the key refuses to inspect
@@ -88,8 +88,9 @@ and B run on, and a client that mounts A waits meanwhile and then goes on.
 and the etcd keys, and every start of every node has the same
 `--ordered-restart-port PORT`. It excludes `all_origin_retention`, and so the snapshot keys, and `all_origin_replica_inspect`. The first start is the
 [ordered first launch](../spec/Replication-protocol-W1-config.md#ordered-first-launch),
-not `authority-first`: the coordinator must have activated the authority. No program does
-that yet; `TestLabRestartThreeVMs` does it by its own code.
+not `authority-first`: the coordinator must have activated the authority. `authority-register`
+does that, but no program builds the authority's file for such a launch yet (`ad5`);
+`TestLabRestartThreeVMs` does both by its own code.
 
 **What happens.** The machinery is the ordered restart
 ([restart driver](../spec/Replication-protocol-W1-config.md#restart-driver-355)). C proves

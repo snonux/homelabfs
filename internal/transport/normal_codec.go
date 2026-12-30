@@ -319,9 +319,10 @@ const (
 	RestartFinish   byte = 5
 )
 
-// maxRestartOpen bounds RestartOpen: a report, a proof and one write's frames, or a seal
-// and a grant.
-const maxRestartOpen = 512<<10 + MaxReturns*64<<10
+// maxRestartOpen bounds RestartOpen: a report, a proof, one write's frames and the earlier
+// reports, or a seal and a grant. The restart endpoint takes no longer message. Reports and
+// seals name each change of the run once, and there are at most 255 (a seal of 180 KiB).
+const maxRestartOpen = 1<<20 - 1<<10
 
 // MaxReturns bounds how often an origin may come back: RestartOpen has a report of each.
 const MaxReturns = 64
