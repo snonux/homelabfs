@@ -181,10 +181,12 @@ type firstTerms struct {
 	volume, promise string
 	port            uint64
 	nfsLab, large   bool
+	namelessEnd     bool // the authority says it for all three (record.SettingsManifest)
+	takeover        bool
 }
 
 func firstTermsOf(c Config) firstTerms {
-	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge} //nolint:gosec // checkAllOrigin bounds the port
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover} //nolint:gosec // checkAllOrigin bounds the port
 }
 
 func (t firstTerms) agree(first firstTerms) error {
@@ -193,6 +195,12 @@ func (t firstTerms) agree(first firstTerms) error {
 	}
 	if t.large != first.large {
 		return errors.New("authority-first needs all_origin_nfs_lab_large on every node or on none")
+	}
+	if t.namelessEnd != first.namelessEnd {
+		return errors.New("authority-first needs all_origin_nameless_end on every node or on none")
+	}
+	if t.takeover != first.takeover {
+		return errors.New("authority-first needs all_origin_takeover on every node or on none")
 	}
 	if t != first {
 		return errors.New("authority-first needs a common volume, promise generation and replication port")
@@ -267,7 +275,7 @@ func firstLaunch(ctx context.Context, c Config, m cluster.Config, ordered bool) 
 	}
 	id, _ := fsapi.ParseUUID(ids[0]) // incarnations
 	l := record.Launch{Node: node, Incarnation: id}
-	return l, checkFirstOrder(ctx, c, m, l, ordered)
+	return l, checkFirstOrder(ctx, c, m, l, r.Status.Formation, ordered)
 }
 
 // Before installation there must be exactly the three files of a fresh

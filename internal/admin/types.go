@@ -79,6 +79,16 @@ type Status struct {
 	Volumes          []VolumeStatus `json:"volumes"`
 	EnabledFaults    []string       `json:"enabled_faults"`
 	TestHooksEnabled bool           `json:"test_hooks_enabled"`
+	// Formation is there only in the launch that began an ordered first formation.
+	Formation *OrderedFormation `json:"ordered_formation,omitempty"`
+}
+
+// OrderedFormation is how far this node sees its first formation. Waits is what it lacks, or why it ended, and empty once
+// this node has told that it serves.
+type OrderedFormation struct {
+	ID     string `json:"formation_id"`
+	Formed bool   `json:"formed"`
+	Waits  string `json:"waits,omitempty"`
 }
 
 // Request is one bounded versioned JSON line. No caller-supplied identity is used.

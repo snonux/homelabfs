@@ -247,6 +247,7 @@ func (opts *serveOptions) checkStart(c Config) error {
 		return errors.New("ordered requests require an in-process first formation")
 	}
 	if opts.formationDir != "" {
+		opts.orderLaunches = true // with the ordered port it is so already
 		return checkFormationDir(c, *opts)
 	}
 	return nil
@@ -409,7 +410,7 @@ func (s *replicationServe) startServices(ctx context.Context, c Config) (err err
 	if s.takeover, err = s.openTakeoverControl(ctx, c); err != nil {
 		return err
 	}
-	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.etcdGate, s.takeover, s.lab, s.security.hook())
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch, s.etcdGate, s.takeover, s.lab, s.formation, s.security.hook())
 	return err
 }
 

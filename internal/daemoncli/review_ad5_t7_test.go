@@ -6,23 +6,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Independent review of task ad5, T7 (docs/reviews/REVIEW-ad5-t7.md), finding 4.
-// They hold what the code does today, and the cure turns them round.
+// They held what the code did, and the cure turned them round.
 
 // The setting is a term of the volume like the promise generation: nodes that differ in it
-// cannot serve one authority, and the file takes that of A alone.
-func TestReviewT7FirstTermsHaveNotTheSetting(t *testing.T) {
-	if err := firstTermsOf(Config{AllOriginNamelessEnd: true}).agree(firstTermsOf(Config{})); err != nil {
-		t.Errorf("cured: %v", err)
+// cannot serve one authority, so no file is built of them.
+func TestReviewT7FirstTermsHaveTheSetting(t *testing.T) {
+	if err := firstTermsOf(Config{AllOriginNamelessEnd: true}).agree(firstTermsOf(Config{})); err == nil || !strings.Contains(err.Error(), "all_origin_nameless_end on every node or on none") {
+		t.Error(err)
 	}
 }
 
-// An identity file says nothing of the setting, and the authority made of three says "off".
-func TestReviewT7IdentitiesInventTheSetting(t *testing.T) {
+// An identity file of an earlier build says nothing of the setting. No authority is made of three such files: none says "off"
+// for a node that nobody asked.
+func TestReviewT7IdentitiesInventNoSetting(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -36,23 +35,22 @@ func TestReviewT7IdentitiesInventTheSetting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, err := identifiedAuthority(files, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.ManifestSHA256 != record.SettingsManifest(false) {
-		t.Errorf("cured: %x", a.ManifestSHA256[:4])
+	if a, err := identifiedAuthority(files, true); err == nil || !strings.Contains(err.Error(), "all_origin_nameless_end") {
+		t.Fatalf("%x, %v", a.ManifestSHA256[:4], err)
 	}
 }
 
-// No key set with all_origin_nameless_end passes either kind of authority-first today, so no
-// tool makes an authority that says "on". It goes round once one does.
-func TestReviewT7NoToolSaysOn(t *testing.T) {
+// A daemon with all_origin_nameless_end needs checkpoints. Only --ordered for one that can be taken over takes those, and
+// that way carries the setting (TestReviewP10AnIdentityCarriesTheSetting).
+func TestReviewT7OneToolSaysOn(t *testing.T) {
 	c, err := loadTakeover(t, func(c *Config) {
 		c.AllOriginCluster, c.AllOriginPort, c.AllOriginNamelessEnd = "/cluster", 1, true
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := checkFirstMode(c, true); err != nil {
+		t.Error(err)
 	}
 	c.AllOriginTakeover, c.AllOriginReadiness = false, false
 	if err := checkFirstMode(c, false); err == nil || !strings.Contains(err.Error(), "without readiness, checkpoints") {
@@ -60,6 +58,6 @@ func TestReviewT7NoToolSaysOn(t *testing.T) {
 	}
 	c.AllOriginReadiness = true
 	if err := checkFirstMode(c, true); err == nil {
-		t.Error("--ordered takes it")
+		t.Error("--ordered takes it without all_origin_takeover, and no such daemon has the ordered port")
 	}
 }

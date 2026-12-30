@@ -2,20 +2,23 @@ package daemoncli
 
 // The first authority of an ordered formation (ad5; Static-cluster.md, "The first
 // authority of an ordered formation"): --ordered of authority-first and of
-// authority-first-identity. Such a formation needs all_origin_readiness, which both refuse
+// authority-first-identity, and what authority-install asks etcd. Such a formation needs all_origin_readiness, which both refuse
 // without the flag, as a daemon with readiness serves under no authority that it did not
 // form. Everything else that they check stays.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-const orderedUsage = "for a formation with --ordered-formation-dir: the daemons have readiness and the etcd keys, and started with --ordered-restart-port"
+const orderedUsage = "for a formation with --ordered-formation-dir: the daemons have readiness and the etcd keys, and started with that flag and with --ordered-restart-port, or with all_origin_takeover without that port"
 
 // orderedNext is part of the output, as the wrong order costs the cluster ID.
 const orderedNext = "run authority-register before the three authority-install"
@@ -25,11 +28,17 @@ func checkFirstMode(c Config, ordered bool) error {
 	if !ordered {
 		return checkFirstKeys(c)
 	}
-	port := 1 // the daemon's own is a flag, so any that its keys allow
-	if c.AllOriginPort == port {
-		port++
+	var o serveOptions
+	if !c.AllOriginTakeover {
+		if o.restartPort = 1; c.AllOriginPort == 1 { // the daemon's own is a flag, so any that its keys allow
+			o.restartPort++
+		}
 	}
-	if err := checkRestartPort(c, serveOptions{restartPort: port}); err != nil {
+	err := checkFormationKeys(c, o)
+	if err == nil && o.restartPort != 0 {
+		err = checkRestartPort(c, o)
+	}
+	if err != nil {
 		return fmt.Errorf("authority-first --ordered: a daemon with these keys begins no ordered formation: %w", err)
 	}
 	if c.AllOriginPort == 0 || c.AllOriginCluster == "" || !c.AllOriginPromises || len(c.AllOriginEtcdEndpoints) == 0 || c.Trim {
@@ -38,14 +47,54 @@ func checkFirstMode(c Config, ordered bool) error {
 	return nil
 }
 
-// checkFirstOrder refuses a daemon that started without the ordered port. It would never
-// serve, and once the file is in etcd the cluster ID takes no other.
-func checkFirstOrder(ctx context.Context, c Config, m cluster.Config, l record.Launch, ordered bool) error {
+// checkFirstOrder refuses a daemon that started without the flag of an ordered formation, and one that waits for none. It
+// would never serve, and once the file is in etcd the cluster ID takes no other.
+func checkFirstOrder(ctx context.Context, c Config, m cluster.Config, l record.Launch, says *admin.OrderedFormation, ordered bool) error {
 	if !ordered {
 		return nil
 	}
+	flag := "--ordered-restart-port"
+	if c.AllOriginTakeover {
+		flag = formationFlag
+	}
 	if err := cluster.OnlyOrdered(ctx, c.ControlDir, cluster.Identity{Cluster: m.Cluster, Node: l.Node, Incarnation: l.Incarnation}); err != nil {
-		return fmt.Errorf("the daemon was not started with --ordered-restart-port: %w", err)
+		return fmt.Errorf("the daemon was not started with %s: %w", flag, err)
+	}
+	if says == nil {
+		return errors.New("the status of the daemon has no formation that waits: it was not started with " + formationFlag)
+	}
+	return nil
+}
+
+const formationFlag = "--ordered-formation-dir"
+
+// checkRegistered is for authority-install beside a daemon that forms: there the file has to be in etcd first. The floor of
+// the node takes the grant when it installs, once, so the wrong order costs the launch of each node. A node without an
+// ordered launch, or without the etcd keys, forms nothing in this way.
+func checkRegistered(ctx context.Context, c Config, a record.NormalAuthority) (retErr error) {
+	if len(c.AllOriginEtcdEndpoints) == 0 {
+		return nil
+	}
+	if ordered, err := cluster.HasOrdered(ctx, c.ControlDir); !ordered || err != nil {
+		return err
+	}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	client, err := coord.NewEtcd(ctx, etcdConfig(c, a.Cluster, defaultServeOptions.etcdTimeout))
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, client.Close()) }()
+	o, err := client.Observe(ctx, a.Volumes[0].Volume)
+	switch {
+	case err != nil:
+		return fmt.Errorf("nothing was installed: this node waits for an ordered formation, and etcd did not say whether the authority is registered: %w", err)
+	case o.Activation == nil || o.Grant == nil:
+		return errors.New("nothing was installed: this node waits for an ordered formation, and etcd has no authority of the volume. Run authority-register first, then this again")
+	case o.Activation.Activation.Authority != hexHash(hash) || o.Activation.Revision != o.Grant.Revision:
+		return fmt.Errorf("nothing was installed: etcd names authority %s for the volume, and this file is %s", o.Activation.Activation.Authority, hexHash(hash))
 	}
 	return nil
 }
@@ -57,4 +106,62 @@ func firstFormat(ordered bool) uint64 {
 		return 2
 	}
 	return 1
+}
+
+// firstNode is what a file of either format says. Format 1 has no place for the two settings, and both are off in it: its
+// writer refuses readiness and checkpoints (checkFirstKeys), without which no config has them. So it means "off", and is no
+// "not known".
+type firstNode struct {
+	firstIdentity
+	namelessEnd, takeover bool
+}
+
+// orderedIdentity is format 2. A file without one of its fields is refused, not read as "off".
+type orderedIdentity struct {
+	Version     uint64 `json:"format_version"`
+	Cluster     string `json:"cluster_id"`
+	Revision    uint64 `json:"registry_revision"`
+	Registry    string `json:"registry_sha256"`
+	Volume      string `json:"volume_id"`
+	Promise     string `json:"promise_generation"`
+	Port        uint64 `json:"replication_port"`
+	NFSLab      bool   `json:"all_origin_nfs_lab"`
+	Large       bool   `json:"all_origin_nfs_lab_large"`
+	NamelessEnd bool   `json:"all_origin_nameless_end"`
+	Takeover    bool   `json:"all_origin_takeover"`
+	Node        string `json:"node_id"`
+	Incarnation string `json:"incarnation_id"`
+}
+
+// file is what is written.
+func (x firstNode) file() any {
+	if x.Version == firstFormat(false) {
+		return x.firstIdentity
+	}
+	return orderedIdentity{Version: x.Version, Cluster: x.Cluster, Revision: x.Revision, Registry: x.Registry, Volume: x.Volume, Promise: x.Promise, Port: x.Port,
+		NFSLab: x.NFSLab, Large: x.Large, NamelessEnd: x.namelessEnd, Takeover: x.takeover, Node: x.Node, Incarnation: x.Incarnation}
+}
+
+func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
+	raw, err := readPrivateFile(name)
+	if err != nil {
+		return x, err
+	}
+	var kind struct {
+		Version uint64 `json:"format_version"`
+	}
+	if want := firstFormat(ordered); json.Unmarshal(raw, &kind) == nil && kind.Version != want {
+		return x, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it", kind.Version, want)
+	}
+	if !ordered {
+		err = cluster.DecodeStrict(raw, &x.firstIdentity)
+		return x, err
+	}
+	var file orderedIdentity
+	if err := cluster.DecodeStrict(raw, &file); err != nil {
+		return x, fmt.Errorf("format 2, with all_origin_nameless_end and all_origin_takeover: %w", err)
+	}
+	x.namelessEnd, x.takeover = file.NamelessEnd, file.Takeover
+	err = json.Unmarshal(raw, &x.firstIdentity) // the fields that both formats have
+	return x, err
 }

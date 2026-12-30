@@ -224,14 +224,28 @@ func TestOrderedFirstNeedsTheOrderedStart(t *testing.T) {
 	x.refused(ordered(x.fromConfigs()), "exactly one launch")
 }
 
-// The keys of a takeover daemon exclude the ordered port, so --ordered refuses them by the
-// daemon's own rule. Once that rule takes them, this test has to go round.
+// --ordered takes the keys by the daemon's own rule: those of one with all_origin_takeover, which forms without the ordered
+// port, and none that this daemon would refuse at its start.
 func TestOrderedFirstFollowsTheDaemonsRule(t *testing.T) {
 	c, err := loadTakeover(t, func(c *Config) { c.AllOriginCluster, c.AllOriginPort = "/cluster", 1 })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkFirstMode(c, true); err == nil || !strings.Contains(err.Error(), "begins no ordered formation") {
+	if err := checkFirstMode(c, true); err != nil {
 		t.Fatal(err)
+	}
+	for name, set := range map[string]func(*Config){
+		"transition": func(c *Config) { c.AllOriginTransition = true },
+		"loss":       func(c *Config) { c.AllOriginAcceptLoss = true },
+		"snapshots":  func(c *Config) { c.AllOriginSnapshotHolder = "tool" },
+		"emergency":  func(c *Config) { c.AllOriginEmergency = true },
+		"no promise": func(c *Config) { c.AllOriginPromises = false },
+	} {
+		c := c
+		set(&c)
+		o := serveOptions{formationDir: freshFormationDir(t)}
+		if err := checkFirstMode(c, true); err == nil || !strings.Contains(err.Error(), "begins no ordered formation") || o.checkStart(c) == nil {
+			t.Errorf("%s: %v, and the start: %v", name, err, o.checkStart(c))
+		}
 	}
 }

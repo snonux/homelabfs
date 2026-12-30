@@ -24,7 +24,7 @@ import (
 // that must not take the source for a statement about the daemons of now.
 const identitiesNote = "built from identity files: whether the three daemons still run as those files say was not checked; if A or B has started again since, the volume takes no write"
 
-// firstIdentity is what one node says about itself. Only public facts: the
+// firstIdentity is what one node says about itself, and format 1 of the file (orderedIdentity is format 2). Only public facts: the
 // file travels between hosts, so it has no path, no address and no secret.
 type firstIdentity struct {
 	Version     uint64 `json:"format_version"`
@@ -64,7 +64,7 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := writeNewJSON(ctx, dst, x); err != nil {
+	if err := writeNewJSON(ctx, dst, x.file()); err != nil {
 		return err
 	}
 	return json.NewEncoder(output).Encode(map[string]string{"identity": dst, "node_id": x.Node, "incarnation_id": x.Incarnation})
@@ -72,8 +72,8 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 
 // identifyFirst makes every check that authority-first makes of one node of its
 // own host. What the nodes must share is left to the reader of the three files.
-func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstIdentity, error) {
-	var zero firstIdentity
+func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNode, error) {
+	var zero firstNode
 	c, err := withSockets(loadStatusConfig(ctx, name))
 	if err != nil {
 		return zero, err
@@ -97,8 +97,8 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstId
 		return zero, fmt.Errorf("authority-first-identity node %s: %w", c.NodeID, err)
 	}
 	t := firstTermsOf(c)
-	return firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
-		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}, nil
+	return firstNode{namelessEnd: t.namelessEnd, takeover: t.takeover, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
+		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}}, nil
 }
 
 // registryHash is over what the registry says, not over the bytes of its file:
@@ -124,13 +124,13 @@ func registryHash(m cluster.Config) (string, error) {
 // (identifyFirst), so three distinct ones of the same registry are all of it.
 func identifiedAuthority(names [3]string, ordered bool) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
-	var ids [3]firstIdentity
+	var ids [3]firstNode
 	var launches [3]record.Launch
 	var m cluster.Config
 	for i, name := range names {
 		var err error
-		if ids[i], err = readFirstIdentity(name); err == nil {
-			m.Cluster, launches[i], err = ids[i].parse(ordered)
+		if ids[i], err = readFirstIdentity(name, ordered); err == nil {
+			m.Cluster, launches[i], err = ids[i].parse()
 		}
 		if err == nil {
 			err = ids[i].agree(ids[0])
@@ -140,24 +140,12 @@ func identifiedAuthority(names [3]string, ordered bool) (record.NormalAuthority,
 		}
 	}
 	m.Revision = ids[0].Revision
-	return newFirstAuthority(Config{VolumeID: ids[0].Volume, AllOriginPromiseGeneration: ids[0].Promise}, m, launches)
-}
-
-func readFirstIdentity(name string) (firstIdentity, error) {
-	var x firstIdentity
-	raw, err := readPrivateFile(name)
-	if err == nil {
-		err = cluster.DecodeStrict(raw, &x)
-	}
-	return x, err
+	return newFirstAuthority(Config{VolumeID: ids[0].Volume, AllOriginPromiseGeneration: ids[0].Promise, AllOriginNamelessEnd: ids[0].namelessEnd}, m, launches)
 }
 
 // parse checks every value: the file came from another host, and what follows
 // takes the fields for valid, as it may with those of a loaded config.
-func (x firstIdentity) parse(ordered bool) (clusterID fsapi.UUID, l record.Launch, err error) {
-	if want := firstFormat(ordered); x.Version != want {
-		return clusterID, l, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it", x.Version, want)
-	}
+func (x firstIdentity) parse() (clusterID fsapi.UUID, l record.Launch, err error) {
 	if hash, err := hex.DecodeString(x.Registry); err != nil || len(hash) != sha256.Size || x.Revision == 0 || x.Port == 0 || x.Port > 65535 {
 		return clusterID, l, errors.New("invalid registry revision or hash, or replication port")
 	}
@@ -173,13 +161,13 @@ func (x firstIdentity) parse(ordered bool) (clusterID fsapi.UUID, l record.Launc
 	return clusterID, l, nil
 }
 
-func (x firstIdentity) agree(first firstIdentity) error {
+func (x firstNode) agree(first firstNode) error {
 	if x.Cluster != first.Cluster || x.Revision != first.Revision || x.Registry != first.Registry {
 		return errFirstRegistry
 	}
 	return x.terms().agree(first.terms())
 }
 
-func (x firstIdentity) terms() firstTerms {
-	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large}
+func (x firstNode) terms() firstTerms {
+	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, namelessEnd: x.namelessEnd, takeover: x.takeover}
 }

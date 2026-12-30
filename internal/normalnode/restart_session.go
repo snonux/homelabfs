@@ -46,9 +46,7 @@ func (s RestartSessions) Advertise() ([]byte, error) {
 // Even reinstallation of the same bytes breaks continuity. A promise
 // floor can stop the authority without changing its generation.
 func (r *Replication) restartScopeLocked() bool {
-	a := r.authority
-	return !r.closed && a != nil && r.generation == 1 && !r.mesh && len(a.Admitted) == 3 &&
-		len(a.Volumes) == 1 && slices.Equal(a.Admitted, a.Volumes[0].Replicas) && r.auth.Permitted(r.local) != 0
+	return !r.mesh && r.formationScopeLocked() == nil
 }
 
 // Negotiate runs before the acceptor's final confirmation. No changed
@@ -151,11 +149,6 @@ func (s RestartSessions) Candidate() (record.NormalAuthority, record.Hash, bool)
 	if !r.restartScopeLocked() {
 		return record.NormalAuthority{}, record.Hash{}, false
 	}
-	a, h := *r.authority, r.hash
-	raw, err := record.EncodeNormalAuthority(a)
-	if err != nil {
-		return record.NormalAuthority{}, record.Hash{}, false
-	}
-	copy, err := record.DecodeNormalAuthority(raw)
-	return copy, h, err == nil
+	a, h, err := r.authorityCopyLocked()
+	return a, h, err == nil
 }
