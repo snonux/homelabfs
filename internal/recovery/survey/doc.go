@@ -23,6 +23,8 @@
 //     that an origin already chose.
 //   - A journal that does not begin at frame 1 gives no source coverage, so a slot that
 //     needs it waits. A checkpoint as the base of a survey is not built.
+//   - A choice by the next launch of a node that came back counts only by the sequencer's seal
+//     of the earlier one (Input.Adoptions). The seal is read from any admitted disk.
 //   - What is on a disk but in no journal frame (closure checkpoints, what a receiver once
 //     confirmed, released slots) comes in as Disk.Statements and Disk.Selected.
 //

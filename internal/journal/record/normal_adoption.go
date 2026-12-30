@@ -18,12 +18,21 @@ type Adoption struct {
 // have that grant, or not under its authority and launch.
 func AdoptionOf(s LifetimeSeal, grantFrame []byte) (*Adoption, bool) {
 	ref, err := NormalReference(grantFrame)
-	if err != nil || !containsRef(s.Grants, ref) {
+	if err != nil {
 		return nil, false
 	}
 	r, err := DecodeNormal(grantFrame)
 	g, ok := r.Payload.(NormalGrant)
-	if err != nil || !ok || g.OriginLaunch != s.Old || g.Slot.Authority != s.Authority || s.Successor.Node != s.Old.Node || s.Successor == s.Old {
+	if err != nil || !ok {
+		return nil, false
+	}
+	return AdoptionOfGrant(s, ref, g)
+}
+
+// AdoptionOfGrant is AdoptionOf for a caller who has decoded the frame ref already. Of g
+// only the slot, the origin and its launch count.
+func AdoptionOfGrant(s LifetimeSeal, ref NormalRef, g NormalGrant) (*Adoption, bool) {
+	if !containsRef(s.Grants, ref) || g.OriginLaunch != s.Old || g.Slot.Authority != s.Authority || s.Successor.Node != s.Old.Node || s.Successor == s.Old {
 		return nil, false
 	}
 	return &Adoption{slot: g.Slot, origin: g.Origin, old: s.Old, successor: s.Successor, declines: containsRef(s.Unresolved, ref)}, true

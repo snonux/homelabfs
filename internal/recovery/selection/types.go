@@ -55,6 +55,15 @@ func ChoiceOf(ref record.NormalRef, c record.OriginChoice) Choice {
 	return Choice{Ref: ref, Grant: c.Grant, Commit: c.Choice == 1, Fragments: c.Fragment}
 }
 
+// Adoption is what a verified LifetimeSeal of the sequencer says of one ordinary grant: which
+// launch of the origin's node may have chosen, the one that got it or the next one.
+type Adoption struct {
+	Grant   record.NormalRef
+	Slot    record.OrderedSlot
+	By      *record.Adoption
+	Reports []record.NormalRef // of the seal: the next launch chooses only behind the one in its stream
+}
+
 // Selection is one exact earlier selection certificate.
 type Selection struct {
 	Ref    record.NormalRef
@@ -155,6 +164,10 @@ func EquivalentOf(e record.ReportEquivalent, proof FrontierBasis) Equivalent {
 
 // Input is the verified survey of one closure.
 type Input struct {
+	// Authority is the hash of the one whose slots these are. Select has no use for it. Who
+	// repeats the cut must see that it is the authority he means: a survey of another one over
+	// the same disks has no slot and no block.
+	Authority record.Hash
 	// Base is the last serial already installed by the predecessor manifest.
 	Base        uint64
 	Frontier    Frontier
@@ -162,6 +175,7 @@ type Input struct {
 	Excluded    []record.Launch // positively excluded lifetimes
 	Grants      []Grant
 	Choices     []Choice
+	Adoptions   []Adoption
 	Selections  []Selection
 	Results     []Result
 	Reports     []Report

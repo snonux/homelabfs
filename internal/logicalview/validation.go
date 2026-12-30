@@ -192,7 +192,7 @@ func (s *Store) validateEvidence(g Stage, e Evidence) error {
 		if !s.validOrigin(source.Stream) || source.Last.Stream != source.Stream || source.Last.Sequence != source.Through || source.Through == 0 || !source.Holder.Node.Valid() || !source.Holder.Incarnation.Valid() {
 			return fsapi.Invalid
 		}
-		if source.Stream == g.Origin && s.adopted.Load().Holds(g.Slot, g.OriginLaunch, source.Holder) {
+		if source.Stream == g.Origin && s.holds(g.Slot, g.OriginLaunch, source.Holder) {
 			originDurable = true
 		}
 	}

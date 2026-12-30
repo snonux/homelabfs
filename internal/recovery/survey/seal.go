@@ -55,6 +55,13 @@ type Report struct {
 	selections []selection.Selection
 	results    []selection.Result
 	sources    []record.SourceCoverage
+	seals      []lifetimeSeal                          // of the sequencer
+	slots      map[record.NormalRef]record.NormalGrant // slot and origin of each ordinary grant
+}
+
+type lifetimeSeal struct {
+	ref record.NormalRef
+	record.LifetimeSeal
 }
 
 // scope is the authority that a survey is about.
@@ -96,6 +103,7 @@ func Seal(a record.NormalAuthority, p record.TransitionPromise, d Disk) (Report,
 	for _, l := range d.Lifetimes {
 		s.lifetimes[l] = &lifetime{}
 	}
+	s.out.slots = map[record.NormalRef]record.NormalGrant{}
 	s.out.Disk = selection.Disk{Node: d.Reporter.Node, Unread: d.Unread, Mark: d.Mark}
 	for _, j := range d.Journals {
 		if err := s.journalFrames(j); err != nil {
@@ -216,6 +224,10 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 		if p.Selected.Slot.Authority == s.hash {
 			s.out.results = append(s.out.results, selection.ResultOf(ref, p))
 		}
+	case record.LifetimeSeal:
+		if p.Authority == s.hash && ref.Creator == s.authority.Sequencer {
+			s.out.seals = append(s.out.seals, lifetimeSeal{ref, p})
+		}
 	default:
 		s.grant(ref, r, own)
 	}
@@ -244,6 +256,9 @@ func (s *sealer) grant(ref record.NormalRef, r record.NormalRecord, own bool) {
 		return
 	}
 	s.out.grants = append(s.out.grants, g)
+	if n, normal := r.Payload.(record.NormalGrant); normal {
+		s.out.slots[ref] = record.NormalGrant{Slot: n.Slot, Origin: n.Origin, OriginLaunch: n.OriginLaunch}
+	}
 	if own {
 		s.granted = append(s.granted, g)
 	}

@@ -119,13 +119,6 @@ func (s *Store) enter(g Stage) {
 	}
 }
 
-// Knows reports whether the ledger has the ID.
-func (f *Fold) Knows(id fsapi.UUID) bool {
-	f.s.mu.Lock()
-	defer f.s.mu.Unlock()
-	return f.s.ledger.state(id) != 0
-}
-
 // Leave returns what the next view begins with. The fold stays as it is.
 func (f *Fold) Leave(ctx context.Context) (Inherited, error) {
 	s := f.s

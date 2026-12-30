@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -40,11 +41,15 @@ type Input struct {
 // with. It decides the cut itself (selection.Select), so that no caller can hand in a cut whose
 // blocks it did not look at. An error leaves nothing behind.
 func Build(ctx context.Context, in Input) (*View, error) {
+	hash, err := in.ofOld()
+	if err != nil {
+		return nil, err
+	}
 	d := selection.Select(in.Survey)
 	if !d.Ready() {
 		return nil, fmt.Errorf("%w: %v", ErrNotSelected, d.Blocks)
 	}
-	b := builder{in: in, slots: d.Cut, view: &View{old: in.Old, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}}
+	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}}
 	if err := b.start(ctx); err != nil {
 		return nil, err
 	}
@@ -55,6 +60,16 @@ func Build(ctx context.Context, in Input) (*View, error) {
 		}
 	}
 	return b.finish(ctx)
+}
+
+// ofOld returns the hash of in.Old, and refuses the survey of another authority. Over the same
+// disks that one has no slot and no block, so the history would look empty.
+func (in Input) ofOld() (record.Hash, error) {
+	hash, err := record.NormalAuthorityHash(in.Old)
+	if err == nil && (in.Survey.Authority != hash || !slices.Equal(in.Survey.Admitted, in.Old.Admitted)) {
+		err = fmt.Errorf("nextview: %w: the survey is of authority %x and not of the old one, %x", fsapi.Stale, in.Survey.Authority[:6], hash[:6])
+	}
+	return hash, err
 }
 
 type builder struct {
@@ -83,10 +98,10 @@ func (b *builder) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if b.hash, err = record.NormalAuthorityHash(in.Old); err != nil {
-		return err
-	}
 	c := logicalview.Config{Authority: in.Old, Verifier: in.Verifier, Limits: in.Limits, NamelessEnd: in.NamelessEnd}
+	for _, a := range in.Survey.Adoptions {
+		c.Adopted = append(c.Adopted, a.By)
+	}
 	if c.Budget, err = in.Limits.PrivateBudget(); err != nil {
 		return err
 	}
@@ -136,8 +151,8 @@ func (b *builder) atCheckpoint(ctx context.Context, c logicalview.Config) (*logi
 }
 
 // covers wants the checkpoint to have what the disks still show of the slots up to it: their
-// IDs, and at its own slot the same certificate. A checkpoint that lacks one is of another
-// history, and an ID that it does not know could be used twice.
+// IDs and objects, and at its own slot the same certificate. A checkpoint that lacks one is of
+// another history, and an ID or object that it does not know could be used twice.
 func (b *builder) covers() (err error) {
 	defer func() {
 		if err != nil {
@@ -148,10 +163,12 @@ func (b *builder) covers() (err error) {
 		if g.Serial > b.in.Survey.Base {
 			continue
 		}
-		if raw, err := grantAt(b.in.Grants, g.Ref); err != nil {
+		raw, err := grantAt(b.in.Grants, g.Ref)
+		if err != nil {
 			return fmt.Errorf("nextview: slot %d: %w", g.Serial, err)
-		} else if !b.fold.Knows(raw.Operation) {
-			return fmt.Errorf("nextview: %w: the checkpoint does not know the operation of slot %d", fsapi.Stale, g.Serial)
+		}
+		if err := b.fold.Remembers(raw); err != nil {
+			return fmt.Errorf("nextview: the checkpoint is not of slot %d: %w", g.Serial, err)
 		}
 		if cut := b.certificate(g.Ref, g.Serial); g.Serial == b.in.Survey.Base && cut != nil && *cut != *b.previous {
 			return fmt.Errorf("nextview: %w: slot %d has another certificate than the checkpoint", fsapi.Stale, g.Serial)

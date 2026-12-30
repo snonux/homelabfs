@@ -49,37 +49,74 @@ func reviewInput(w *lastWorld, disks []survey.Disk, old record.NormalAuthority) 
 	return in, err
 }
 
-// Finding 1. The survey names no authority, so one that was made for another authority over the
-// same disks is taken: no slot is in it, nothing blocks, and Build says that nothing was ever
-// written, with the right old authority in the digest.
+// Finding 1, cured. A survey that was made for another authority over the same disks has no slot
+// and no block. It names its authority now, so Build does not take it for an empty history.
 func TestReviewT7SurveyOfAnotherAuthorityIsAnEmptyHistory(t *testing.T) {
-	w, disks, _ := endedHistory(t, 940)
-	in, err := reviewInput(w, disks, w.nextAuthority(false))
+	w, disks, k := endedHistory(t, 940)
+	other, err := reviewInput(w, disks, w.nextAuthority(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := nextview.Build(t.Context(), in)
-	if err != nil {
-		t.Fatalf("cured: %v", err)
+	if d := selection.Select(other.Survey); !d.Ready() || len(d.Cut) != 0 {
+		t.Fatalf("the survey itself shows it: %+v", d)
 	}
-	if through, _ := v.Through(); through != 0 || len(contents(v.Inherited().Files)) != 0 {
-		t.Fatalf("slot %d", through)
+	unnamed, fewer := w.input(disks, nil), w.input(disks, k)
+	built(t, unnamed)
+	built(t, fewer)
+	unnamed.Survey.Authority = record.Hash{}
+	fewer.Survey.Admitted = fewer.Survey.Admitted[1:]
+	for what, in := range map[string]nextview.Input{"of another authority": other, "of no authority": unnamed, "of fewer nodes": fewer} {
+		if v, err := nextview.Build(t.Context(), in); v != nil || !errors.Is(err, fsapi.Stale) {
+			t.Errorf("a survey %s: %v", what, err)
+		}
 	}
 }
 
-// Finding 3. The digest is what B and C compare. It has the files and the last grant, and
-// nothing of the ledger: one node can know fewer IDs or objects than the other.
+// Finding 3, cured. B and C can know different IDs, and the digest says so. The part of it that
+// has the slots and the files stays the same then, and with the union of both they agree.
 func TestReviewT7DigestDoesNotSeeTheLedger(t *testing.T) {
 	w, disks, k := endedHistory(t, 941)
-	whole := built(t, w.input(disks, k))
+	in := w.input(disks, k)
+	whole := built(t, in)
 	more := *k // as logicalview.Unstage leaves it at A: an ID that no slot has
 	more.State.Identities = append(slices.Clone(k.State.Identities), logicalview.RecoveryIdentity{ID: fsapi.UUID{0xff, 1}, State: 3})
-	if v := built(t, w.input(disks, &more)); v.Digest() != whole.Digest() || len(v.Inherited().Identities) == len(whole.Inherited().Identities) {
-		t.Errorf("cured: %d and %d retired IDs", len(whole.Inherited().Identities), len(v.Inherited().Identities))
+	v := built(t, w.input(disks, &more))
+	history, ledger := v.Parts()
+	same, other := whole.Parts()
+	if v.Digest() == whole.Digest() || history != same || ledger == other {
+		t.Fatalf("%d and %d retired IDs", len(whole.Inherited().Identities), len(v.Inherited().Identities))
+	}
+	atB, err := whole.Unite(history, v.Inherited(), in.Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atC, err := v.Unite(same, whole.Inherited(), in.Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if atB.Digest() != atC.Digest() || !reflect.DeepEqual(atB.Inherited(), v.Inherited()) || whole.Digest() == atB.Digest() {
+		t.Error("the union is not the larger ledger, or the view that it began with changed")
+	}
+	w.succeeds(atB, in)
+
+	if _, err := whole.Unite(record.Hash{1}, v.Inherited(), in.Limits); !errors.Is(err, fsapi.Stale) {
+		t.Errorf("another history: %v", err)
+	}
+	stolen := v.Inherited()
+	stolen.Allocations = slices.Clone(stolen.Allocations)
+	stolen.Allocations[0].Claim = fsapi.UUID{0xff, 1}
+	if _, err := whole.Unite(history, stolen, in.Limits); !errors.Is(err, fsapi.Stale) {
+		t.Errorf("an object with two makers: %v", err)
+	}
+	small := in.Limits
+	small.Ledger = len(whole.Inherited().Identities)
+	if _, err := whole.Unite(history, v.Inherited(), small); !errors.Is(err, fsapi.NoSpace) {
+		t.Errorf("more than the ledger holds: %v", err)
 	}
 }
 
-// Finding 3, the other half: a checkpoint without an object that a grant of the disks names.
+// Finding 3, the other half, cured: a checkpoint without an object that a grant of the disks
+// made, or with another maker of it, is of another history.
 func TestReviewT7CheckpointThatForgotAnObject(t *testing.T) {
 	w := newLastWorld(t, 942, namelessEnd)
 	w.more(1)
@@ -94,14 +131,29 @@ func TestReviewT7CheckpointThatForgotAnObject(t *testing.T) {
 	if err := w.p.closeStore(); err != nil {
 		t.Fatal(err)
 	}
-	k := w.newest().whole
+	whole := w.newest().whole
 	disks := w.surveyed()
-	whole := built(t, w.input(disks, &k))
-	k.State.Used = slices.DeleteFunc(slices.Clone(k.State.Used), func(o fsapi.ObjectID) bool { return o == file })
-	k.State.Allocations = slices.DeleteFunc(slices.Clone(k.State.Allocations), func(a logicalview.RecoveryAllocation) bool { return a.Object == file })
-	v, err := nextview.Build(t.Context(), w.input(disks, &k))
-	if err != nil || slices.Contains(v.Inherited().Used, file) || v.Digest() != whole.Digest() {
-		t.Errorf("cured: %v", err)
+	built(t, w.input(disks, &whole))
+	of := func(a logicalview.RecoveryAllocation) bool { return a.Object == file }
+	for what, edit := range map[string]func(*logicalview.RecoveryState){
+		"the object is not there": func(s *logicalview.RecoveryState) {
+			s.Used = slices.DeleteFunc(slices.Clone(s.Used), func(o fsapi.ObjectID) bool { return o == file })
+			s.Allocations = slices.DeleteFunc(slices.Clone(s.Allocations), of)
+		},
+		"nobody made it": func(s *logicalview.RecoveryState) {
+			s.Allocations = slices.DeleteFunc(slices.Clone(s.Allocations), of)
+		},
+		"another one made it": func(s *logicalview.RecoveryState) {
+			s.Allocations = slices.Clone(s.Allocations)
+			i := slices.IndexFunc(s.Allocations, of)
+			s.Allocations[i].Claim = s.Allocations[(i+1)%len(s.Allocations)].Claim
+		},
+	} {
+		k := whole
+		edit(&k.State)
+		if v, err := nextview.Build(t.Context(), w.input(disks, &k)); v != nil || !errors.Is(err, fsapi.Stale) || !strings.Contains(err.Error(), "its object") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }
 
@@ -269,9 +321,9 @@ func TestReviewT7CheckpointDoesNotReplaceAJournal(t *testing.T) {
 	}
 }
 
-// Finding 5. A C that came back declines the grant that its earlier launch left open
-// (record.Adoption, merged beside T7). That is no contradiction, but the selection takes it
-// for one, and then no later slot can be taken over either.
+// Finding 5, cured. A C that came back declines the grant that its earlier launch left open
+// (record.Adoption). Without A's seal that stays a contradiction. With it, it is a choice like
+// any other: TestSuccessorViewOfADeclineAfterARestart has the real frames.
 func TestReviewT7DeclineOfAReturnedOrigin(t *testing.T) {
 	w, disks, _ := endedHistory(t, 944)
 	in := w.input(disks, nil)
@@ -296,6 +348,6 @@ func TestReviewT7DeclineOfAReturnedOrigin(t *testing.T) {
 	if !slices.ContainsFunc(blocks, func(b selection.Block) bool {
 		return b.Reason == selection.ReasonContradiction && strings.Contains(b.Detail, "choice created by another launch")
 	}) {
-		t.Errorf("cured: %v", blocks)
+		t.Errorf("without a seal: %v", blocks)
 	}
 }

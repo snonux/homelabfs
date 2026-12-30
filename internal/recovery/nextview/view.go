@@ -22,7 +22,7 @@ type View struct {
 	checkpoint *baseline.Baseline
 	answers    map[record.UUID]Answer // of the slots after the checkpoint
 	last       Answer                 // of slot through
-	digest     record.Hash
+	history    record.Hash            // the name of the slots and the files, without the ledger
 }
 
 // Answer is the outcome of an earlier call. A repeated ID gets Value and is not executed. That
@@ -55,7 +55,7 @@ func (b *builder) finish(ctx context.Context) (*View, error) {
 			return nil, err
 		}
 	}
-	v.digest, err = v.sum(b.hash)
+	v.history, err = v.sum(b.hash)
 	return v, err
 }
 
@@ -66,9 +66,36 @@ func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut
 // Inherited is what logicalview.Succeed takes. It must not be changed.
 func (v *View) Inherited() logicalview.Inherited { return v.inherited }
 
-// Digest names the whole view: B and C must have the same. The last grant binds every slot
-// before it, through its predecessor. So the digest does not depend on where the node began.
-func (v *View) Digest() record.Hash { return v.digest }
+// Digest names the whole view: B and C must have the same. It is made of the two Parts.
+func (v *View) Digest() record.Hash {
+	h := sha256.New()
+	_, _ = h.Write([]byte("HOMELABFS-SUCCESSOR-VIEW/2\x00"))
+	ledger := v.inherited.LedgerHash()
+	_, _ = h.Write(v.history[:])
+	_, _ = h.Write(ledger[:])
+	return record.Hash(h.Sum(nil))
+}
+
+// Parts are the name of the history with its files, and that of the ledger. The first does not
+// depend on where the node began: the last grant binds every slot before it, through its
+// predecessor. The second can differ, as a checkpoint also has the IDs of writes that A dropped
+// before it granted them. If only that differs, both nodes go on with Unite.
+func (v *View) Parts() (history, ledger record.Hash) { return v.history, v.inherited.LedgerHash() }
+
+// Unite returns v with the IDs and objects of the other node's view too, whose name of the
+// history is history. A node of another history is refused.
+func (v *View) Unite(history record.Hash, other logicalview.Inherited, limits logicalview.Limits) (*View, error) {
+	if history != v.history {
+		return nil, fmt.Errorf("nextview: %w: the other node has another history or other files", fsapi.Stale)
+	}
+	all, err := v.inherited.Unite(other, limits)
+	if err != nil {
+		return nil, err
+	}
+	united := *v
+	united.inherited = all
+	return &united, nil
+}
 
 func (v *View) sum(old record.Hash) (record.Hash, error) {
 	files, err := baseline.FilesHash(v.inherited.Files)

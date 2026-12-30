@@ -66,6 +66,11 @@ func TestSuccessorViewNeedsTheSettingOfTheOldAuthority(t *testing.T) {
 		}
 		in := w.input(disks, nil)
 		in.Old = silent
+		hash, err := record.NormalAuthorityHash(silent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Survey.Authority = hash
 		if _, err := nextview.Build(t.Context(), in); !errors.Is(err, nextview.ErrSettingUnknown) {
 			t.Errorf("without a checkpoint, and the authority is silent: %v", err)
 		}

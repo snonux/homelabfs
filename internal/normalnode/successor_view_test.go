@@ -228,6 +228,11 @@ func (w *clientWorld) input(disks []survey.Disk, k *baseline.Baseline) nextview.
 	}
 	var reports []survey.Report
 	for _, d := range disks {
+		for _, l := range d.Lifetimes {
+			if l != d.Reporter {
+				a.Excluded = append(a.Excluded, l)
+			}
+		}
 		r, err := survey.Seal(w.authority, a.Promise, d)
 		if err != nil || r.Disk.Unread != "" {
 			w.t.Fatal(err, r.Disk.Unread)
