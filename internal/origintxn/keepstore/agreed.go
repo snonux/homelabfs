@@ -72,7 +72,7 @@ func (s *Starts) Agree(ctx context.Context, digest record.Hash) error {
 	if err := s.agreed.put(ctx, [][]byte{slices.Concat([]byte(agreedMagic), digest[:])}); err != nil {
 		return err
 	}
-	s.last = i
+	s.last, s.noted = i, append(s.noted, digest)
 	return nil
 }
 
@@ -96,17 +96,6 @@ func (s *Starts) Last() (KeptStart, bool) {
 	return s.kept[len(s.kept)-1].named(), true
 }
 
-// Named is the kept start with that digest, agreed or not.
-func (s *Starts) Named(digest record.Hash) (KeptStart, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := s.at(digest)
-	if s.err != nil || i < 0 {
-		return KeptStart{}, false
-	}
-	return s.kept[i].named(), true
-}
-
 func (s *Starts) at(digest record.Hash) int {
 	return slices.IndexFunc(s.kept, func(k keptStart) bool { return k.digest == digest })
 }
@@ -126,7 +115,7 @@ func (s *Starts) reagree(raw []byte) error {
 	if i <= s.last {
 		return fmt.Errorf("the note of start %x comes behind that of a later one", digest[:4])
 	}
-	s.last = i
+	s.last, s.noted = i, append(s.noted, digest)
 	return nil
 }
 

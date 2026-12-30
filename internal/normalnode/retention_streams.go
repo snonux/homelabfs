@@ -40,7 +40,7 @@ type CatchUpRetention struct {
 // The reserve stays on in the own stream until the daemon ends.
 func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
 	o := c.o.Retention
-	if err := makeReclaimDirectory(ctx, c.journals.backend); err != nil {
+	if err := errors.Join(makeReclaimDirectory(ctx, c.journals.backend), emptyTrash(ctx, c.journals.backend)); err != nil {
 		return err
 	}
 	if err := c.reserve(ctx, a, r.own); err != nil {
@@ -177,6 +177,9 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 		counted = !r.own.hasUnseenRelease(ctx, unchecked)
 	}
 	c.lookedRound(targets, counted && ctx.Err() == nil)
+	if ctx.Err() == nil && !c.trimsStopped() {
+		c.o.Report("journals of earlier authorities", record.UUID{}, c.removeEnded(ctx, r))
+	}
 }
 
 // Releases for every target stand in the current own journal. Known pins
