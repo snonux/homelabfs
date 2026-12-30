@@ -70,13 +70,14 @@ func insideRun(t *testing.T, seed uint64, stop int, end func(w *crashWorld, in o
 // A checkpoint of an A that died there is the one that A could have made there while it went on.
 // So each such checkpoint must be proven inside the same authority of the same history that did go
 // on, with that part of the effects before it, and the history read from it is the whole one. By
-// default it is refused, as is one that says anything of what came later.
+// default it is refused, as is one that says anything of what came later. One inside a run that A
+// then finished is refused too.
 func TestACheckpointInsideAnAuthorityIsProven(t *testing.T) {
 	type made struct {
 		linkEnd
 		facts record.MixedChain
 	}
-	inside, open, later, atEnd, crossed := 0, 0, 0, 0, 0
+	inside, runs, later, atEnd, crossed := 0, 0, 0, 0, 0
 	for seed := range uint64(3) {
 		steps := insideRun(t, seed, -1, func(*crashWorld, origintxn.RecoverInput, *origintxn.Recovered) {})
 		var all []made
@@ -100,6 +101,10 @@ func TestACheckpointInsideAnAuthorityIsProven(t *testing.T) {
 				_, plain := origintxn.Recover(in)
 				in.CheckpointInside = true
 				got, err := origintxn.Recover(in)
+				if err != nil && len(e.facts.Open) > 0 && strings.Contains(err.Error(), "inside the run") {
+					runs++ // A finished that transaction later
+					continue
+				}
 				if err != nil {
 					t.Fatalf("seed %d: slot %d of authority %d of %d: %v", seed, e.checkpoint.Manifest.Cut.Slot.Serial, e.at, len(in.Predecessors), err)
 				}
@@ -111,7 +116,6 @@ func TestACheckpointInsideAnAuthorityIsProven(t *testing.T) {
 					continue
 				}
 				inside++
-				open += len(e.facts.Open)
 				if e.at > 0 {
 					later++
 				}
@@ -128,8 +132,8 @@ func TestACheckpointInsideAnAuthorityIsProven(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("%d inside an authority, %d of them under a later one, %d open transactions, %d at the end, %d with the facts of a later slot", inside, later, open, atEnd, crossed)
-	if inside == 0 || later == 0 || open == 0 || atEnd == 0 || crossed == 0 {
+	t.Logf("%d inside an authority, %d of them under a later one, %d refused inside a run, %d at the end, %d with the facts of a later slot", inside, later, runs, atEnd, crossed)
+	if inside == 0 || later == 0 || runs == 0 || atEnd == 0 || crossed == 0 {
 		t.Fatal("the histories do not show what the test is for")
 	}
 }

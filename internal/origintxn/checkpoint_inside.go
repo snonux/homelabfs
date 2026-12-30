@@ -12,10 +12,12 @@ import (
 // The proof of a checkpoint that A made while it went on (RecoverInput.CheckpointInside;
 // docs/spec/Transactions/10-one-order-mixed-chain.md, item 7, 5f).
 
-// inside reports whether the checkpoint names a slot of c below its last one, and may.
+// inside reports whether the checkpoint is proven at its own slot of c and not at the end of all
+// that c's disks have: with the option at every slot, also at the last one that somebody chose,
+// since A may have granted another before it died. A start is proven at the end alone.
 func (c *lineage) inside(in RecoverInput) bool {
-	n := len(c.cut)
-	return in.CheckpointInside && n > 0 && in.Checkpoint.Manifest.Cut.Slot.Serial < c.cut[n-1].Serial
+	n, serial := len(c.cut), in.Checkpoint.Manifest.Cut.Slot.Serial
+	return in.CheckpointInside && n > 0 && (serial < c.cut[n-1].Serial || serial == c.cut[n-1].Serial && in.Checkpoint.Mixed.Start == nil)
 }
 
 // checkInside verifies the checkpoint at its slot inside chains[i], which r has resolved over
@@ -33,6 +35,11 @@ func (r *Recovered) checkInside(in RecoverInput, chains []*lineage, i int) error
 	if err != nil {
 		return err
 	}
+	if len(c.cut) < len(chains[i].cut) {
+		if err := c.betweenRuns(); err != nil {
+			return err
+		}
+	}
 	for _, x := range append(slices.Clone(chains[:i]), c) {
 		if err := at.fold(x); err != nil {
 			return err
@@ -48,8 +55,8 @@ func (r *Recovered) checkInside(in RecoverInput, chains []*lineage, i int) error
 }
 
 // upTo is c as its A had it once slot serial was over: the slots up to it, and what the
-// transactions among them had come to. What a disk says of the later slots stays aside in
-// behind, for the source cuts.
+// transactions among them had come to. The frames of the later slots stay aside in behind, for
+// the source cuts.
 func (c *lineage) upTo(serial uint64) (*lineage, error) {
 	p := *c
 	p.cut = slices.DeleteFunc(slices.Clone(c.cut), func(s selection.Slot) bool { return s.Serial > serial })
@@ -61,6 +68,19 @@ func (c *lineage) upTo(serial uint64) (*lineage, error) {
 	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
 		if later(g) {
 			p.behind[g.ref] = true
+		}
+	}
+	for ref, of := range c.frames {
+		if of > serial {
+			p.behind[ref] = true
+		}
+	}
+	// A certificate follows its grant in A's stream, so this only guards twice.
+	for _, certificates := range c.certificates {
+		for _, x := range certificates {
+			if x.selection.Slot.Serial > serial {
+				p.behind[x.ref] = true
+			}
 		}
 	}
 	p.grants = maps.Clone(c.grants)
@@ -82,9 +102,9 @@ func (c *lineage) upTo(serial uint64) (*lineage, error) {
 
 // endsInside are the sealed ends of c cut where the checkpoint cuts each stream. A checkpoint
 // counts as covering its cuts whole, so a cut may take in no frame of a later slot: whoever let
-// go of the frames below it would lose that slot. Only its grant, choice, fragments,
-// certificate and result are looked for. M's acceptance of it stands in A's stream behind the
-// grant, and B's is in no journal.
+// go of the frames below it would lose that slot. Its grant, choice, fragments, certificate and
+// result are looked for, whatever became of it. M's acceptance of it stands in A's stream behind
+// the grant, and B's is in no journal.
 func (c *lineage) endsInside(m record.ClosureCheckpoint, ends sealedEnds) (sealedEnds, error) {
 	out := sealedEnds{}
 	for _, s := range m.Sources {
@@ -100,7 +120,7 @@ func (c *lineage) endsInside(m record.ClosureCheckpoint, ends sealedEnds) (seale
 		maps.DeleteFunc(cut.Frames, func(n uint64, _ record.NormalRef) bool { return n > s.Through })
 		out[s.Stream] = cut
 	}
-	for ref := range c.framesBehind() {
+	for ref := range c.behind {
 		if out.contains(ref) {
 			return nil, fmt.Errorf("%w: checkpoint source %v takes in frame %d of a later slot", ErrContradiction, ref.Stream, ref.Sequence)
 		}
@@ -108,27 +128,14 @@ func (c *lineage) endsInside(m record.ClosureCheckpoint, ends sealedEnds) (seale
 	return out, nil
 }
 
-func (c *lineage) framesBehind() map[record.NormalRef]bool {
-	out := maps.Clone(c.behind)
-	for _, x := range c.choices {
-		if c.behind[x.Grant] {
-			out[x.Ref] = true
-			for _, f := range x.Fragments {
-				out[f] = true
-			}
+// betweenRuns refuses a cut inside a run (item 5): a transaction was claimed under c and its
+// result came later. Its claim, bind and redo stand below the cut only, and no checkpoint has
+// them. If A died there, its run died with it, and the cut is the end of the authority.
+func (c *lineage) betweenRuns() error {
+	for _, v := range c.verdicts {
+		if v.Action != selection.TxnNone && v.Result == nil {
+			return fmt.Errorf("%w: a checkpoint inside the run of request %d", ErrUnsupported, v.ID.Request.Number)
 		}
 	}
-	for _, x := range c.results {
-		if c.behind[x.Grant] {
-			out[x.Ref] = true
-		}
-	}
-	for grant, certificates := range c.certificates {
-		for _, x := range certificates {
-			if c.behind[grant] {
-				out[x.ref] = true
-			}
-		}
-	}
-	return out
+	return nil
 }

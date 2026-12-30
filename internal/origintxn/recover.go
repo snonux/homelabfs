@@ -126,8 +126,8 @@ type RecoverInput struct {
 	// its place, the end of any one predecessor (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
 	// CheckpointInside also takes a Checkpoint that A made while it went on: at any slot of its
-	// authority that was over, with its result, and not only at the last one. Every later slot
-	// is still read from the journals. False: such a checkpoint is refused, as a transfer
+	// authority that was over, with its result and outside a run, and not only at the end. Every
+	// later slot is still read from the journals. False: such a checkpoint is refused, as a transfer
 	// needs it, whose successor begins at the checkpoint. It has no Start, and none is below it.
 	CheckpointInside bool
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
@@ -361,9 +361,12 @@ type lineage struct {
 	certified    map[record.UUID]bool
 	selections   []selection.Selection
 	uncertified  *grant
-	journals     map[record.UUID][][]byte  // each node's own frames of this authority's slots
-	endsAt       *uint64                   // the first Equivalent.EndsAt of the copies for this authority
-	behind       map[record.NormalRef]bool // the grants above the cut, only in what upTo returns
+	journals     map[record.UUID][][]byte // each node's own frames of this authority's slots
+	endsAt       *uint64                  // the first Equivalent.EndsAt of the copies for this authority
+	// The serial of the slot of each fragment, choice and result that was read, chosen or
+	// not, decided or lost: what a source cut inside the authority may not take in.
+	frames map[record.NormalRef]uint64
+	behind map[record.NormalRef]bool // the frames of slots above the cut, only in what upTo returns
 }
 
 // Recover resolves every slot of every authority from the origins' durable

@@ -324,16 +324,22 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      the whole evidence, as ever. Then it folds the history once more up to that slot and
      compares every fact with that: what came later (an answer, a floor, the end of a session,
      a serial) is not in it. `CheckpointEffects` are the effects up to that slot, so
-     `fsservice` compares the images there, `Captured` ones too. What it checks besides:
+     `fsservice` compares the images there, `Captured` ones too. A slot that A granted behind
+     the last one that anybody chose is a later slot too. What it checks besides:
      - each source cut lies within the sealed journal, and takes in no grant, choice, fragment,
-       certificate or result of a later slot. A checkpoint counts as covering its cuts whole,
-       so whoever let go of the frames below such a cut would lose that slot;
+       certificate or result of a later slot, chosen or not. A checkpoint counts as covering
+       its cuts whole, so whoever let go of the frames below such a cut would lose that slot;
+     - it lies outside a run that A went on with (item 5): a transaction that was claimed at
+       that slot and had its result later is refused. One that an earlier authority left open
+       may be open, and so may one of an A that died at that very slot;
      - it has no start (part 11), and none is below it. A start skips the whole of its
        authority, so the slots behind the checkpoint would be lost without an error. To begin
        in the middle of an authority is a step of its own.
 
      Default taken: without the option such a checkpoint is refused as before. A transfer needs
      that, since its successor begins at the checkpoint and reads nothing behind it.
+     No recovery proves the `Checkpoint` id, `Baseline`, `Catalog`, `Payload` and `Ledgers` of
+     a checkpoint, inside an authority or at its end: a later trim must not trust them.
      Not built: a producer, which needs these facts from a running A and not from a recovery.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
      Built (2026-12-27, off, `sequencer/transfer_mixed.go`), in Go only and with no caller.
