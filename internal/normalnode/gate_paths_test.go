@@ -227,6 +227,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"sync_route.go closure.checkSyncHolder: machine.DenyQueued",
 			"sync_route.go closure.finishBarrier: machine.CompleteBarrier",
 			"sync_route.go closure.finishBarrier: recipient.RetainBarrier",
+			"sync_route.go closure.keptSyncs: recipient.HeldBarriers", // in submitBarrier's c.sequence
 			"snapshot_gate.go snapshotGate.drainStep: cl.sequence",
 			"snapshot_gate.go snapshotGate.drainStep: machine.DenyWaiting",
 			"snapshot_gate.go snapshotGate.drainStep: machine.Quiescent",
@@ -278,6 +279,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_release.go Replication.HeldResults: recipient.Settled",
 			"client_release.go closure.releasePublished: recipient.Release",
 			"client_release.go closure.releasePublished: recipient.Settled",
+			"client_release.go closure.releaseSyncs: recipient.HeldBarriers",
+			"client_release.go closure.releaseSyncs: recipient.ReleaseBarrier",
 			"client_replies.go remoteReads.Serve: carrier.Control",
 			"client_retire.go checkpointer.giveUp: recipient.Holding",
 			"closure.go closure.release: c.machine",

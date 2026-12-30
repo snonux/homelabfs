@@ -44,7 +44,7 @@ func TestReviewP10AnIdentityCarriesTheSetting(t *testing.T) {
 	}
 	dir := freshFormationDir(t) // a private directory
 	write := func(name string, i int, x firstNode) string {
-		x.firstIdentity = firstIdentity{Version: 2, Cluster: uuidN(1).String(), Revision: 1, Registry: strings.Repeat("0", 64), Volume: uuidN(7).String(), Promise: uuidN(11).String(), Port: 1,
+		x.firstIdentity = firstIdentity{Version: 2, Retires: x.Retires, Ends: x.Ends, Cluster: uuidN(1).String(), Revision: 1, Registry: strings.Repeat("0", 64), Volume: uuidN(7).String(), Promise: uuidN(11).String(), Port: 1,
 			Node: uuidN(byte(20 + i)).String(), Incarnation: uuidN(byte(30 + i)).String()}
 		if err := writeNewJSON(t.Context(), dir+"/"+name+itoa(i), x.file()); err != nil {
 			t.Fatal(err)
@@ -54,18 +54,19 @@ func TestReviewP10AnIdentityCarriesTheSetting(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		var ids [3]string
 		for i := range ids {
-			ids[i] = write("same"+strconv.FormatBool(on), i, firstNode{namelessEnd: on, takeover: true, gate: on, formation: uuidN(101).String()})
+			ids[i] = write("same"+strconv.FormatBool(on), i, firstNode{firstIdentity: firstIdentity{Ends: on}, takeover: true, gate: on, formation: uuidN(101).String()})
 		}
 		got, err := identifiedAuthority(ids, true)
 		if err != nil || got.ManifestSHA256 != record.SettingsManifest(on) {
 			t.Fatal(on, got.ManifestSHA256, err)
 		}
-		for what, x := range map[string]firstNode{"all_origin_nameless_end": {namelessEnd: !on, takeover: true, gate: on}, "all_origin_takeover": {namelessEnd: on, gate: on},
-			"all_origin_etcd_gate": {namelessEnd: on, takeover: true, gate: !on}} {
+		for what, x := range map[string]firstNode{"all_origin_nameless_end": {firstIdentity: firstIdentity{Ends: !on}, takeover: true, gate: on}, "all_origin_takeover": {firstIdentity: firstIdentity{Ends: on}, gate: on},
+			"all_origin_etcd_gate":  {firstIdentity: firstIdentity{Ends: on}, takeover: true, gate: !on},
+			"all_origin_retirement": {firstIdentity: firstIdentity{Ends: on, Retires: true}, takeover: true, gate: on}} {
 			x.formation = uuidN(101).String()
 			other := ids
 			other[1] = write(what+strconv.FormatBool(on), 1, x)
-			if _, err := identifiedAuthority(other, true); err == nil || !strings.Contains(err.Error(), what+" on every node or on none") {
+			if _, err := identifiedAuthority(other, true); err == nil || !strings.Contains(err.Error(), what) || !strings.Contains(err.Error(), "on every node or on none") {
 				t.Errorf("%s: %v", what, err)
 			}
 		}

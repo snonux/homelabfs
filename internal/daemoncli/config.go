@@ -143,7 +143,7 @@ type Config struct {
 	// (labrestart.go), on all three nodes; needs AllOriginNFSLabMount.
 	AllOriginNFSLabRestart bool `json:"all_origin_nfs_lab_restart,omitempty"`
 	// AllOriginNFSLabLarge gives the volume of the mount more room (labmount.go), on all
-	// three nodes or on none; needs AllOriginNFSLabMount, without a restart, checkpoints or takeover.
+	// three nodes or on none; needs AllOriginNFSLabMount, without snapshot checkpoints or takeover.
 	AllOriginNFSLabLarge  bool   `json:"all_origin_nfs_lab_large,omitempty"`
 	AllOriginNFSLabListen string `json:"all_origin_nfs_lab_listen,omitempty"`
 	AllOriginNFSLabClient string `json:"all_origin_nfs_lab_client,omitempty"`

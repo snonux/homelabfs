@@ -100,6 +100,21 @@ func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time
 	return nil
 }
 
+// keptSyncs is what counts against barrierLimit: every sync that A took, or, where the
+// memory role releases, those that it still holds. The caller holds the stream lock.
+//
+// A mount sends a sync only behind a change that no earlier one covers. A held sync is not
+// in A's copy, so neither is a change behind it, and the view keeps the claim of that one.
+// Only the oldest held sync may have changes before it that are retired and that it does not
+// count as covered: those that were in C's queue before it (syncsBehind). So there are no more
+// held syncs than claims and those, and a full view refuses the change first.
+func (c *closure) keptSyncs() int {
+	if c.copies != nil {
+		return len(c.recipient.HeldBarriers())
+	}
+	return c.syncRoute.count
+}
+
 func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader, q record.BarrierRequest) error {
 	c, err := r.admitClosure(h)
 	if err != nil {
@@ -117,7 +132,7 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 		if !r.etcdGate.opened(c.hash) { // as refuseGated
 			return refuse(fsapi.Unavailable)
 		}
-		if wait || s.request.Operation.Valid() || s.count >= r.roles.cfg.barrierLimit {
+		if wait || s.request.Operation.Valid() || c.keptSyncs() >= r.roles.cfg.barrierLimit {
 			return refuse(fsapi.Busy)
 		}
 		// The snapshot gate lets a barrier through (9b5): it changes nothing that a cut

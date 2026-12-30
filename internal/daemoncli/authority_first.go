@@ -183,8 +183,8 @@ func checkFirstConfig(c, first Config, prior []Config, dst string, ordered bool)
 
 func checkFirstKeys(c Config) error {
 	if !c.AllOriginClientIO || c.AllOriginPort == 0 || c.AllOriginCluster == "" ||
-		c.AllOriginReadiness || c.AllOriginCheckpoints || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
-		return errors.New("authority-first needs all_origin_client_io with a static cluster and port, without readiness, checkpoints, emergency, accept-loss or trim")
+		c.AllOriginReadiness || c.AllOriginCheckpoints && (!c.AllOriginNFSLabMount || !c.AllOriginRetirement) || c.AllOriginEmergency || c.AllOriginAcceptLoss || c.Trim {
+		return errors.New("authority-first needs all_origin_client_io with a static cluster and port, without readiness, emergency, accept-loss or trim, and with checkpoints only beside all_origin_nfs_lab_mount and all_origin_retirement")
 	}
 	return nil
 }
@@ -194,12 +194,13 @@ type firstTerms struct {
 	volume, promise string
 	port            uint64
 	nfsLab, large   bool
+	retires         bool
 	namelessEnd     bool // the authority says it for all three (record.SettingsManifest)
 	takeover, gate  bool
 }
 
 func firstTermsOf(c Config) firstTerms {
-	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate} //nolint:gosec // checkAllOrigin bounds the port
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, retires: c.AllOriginRetirement, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate} //nolint:gosec // checkAllOrigin bounds the port
 }
 
 func (t firstTerms) agree(first firstTerms) error {
@@ -209,8 +210,8 @@ func (t firstTerms) agree(first firstTerms) error {
 	if t.large != first.large {
 		return errors.New("authority-first needs all_origin_nfs_lab_large on every node or on none")
 	}
-	if t.namelessEnd != first.namelessEnd {
-		return errors.New("authority-first needs all_origin_nameless_end on every node or on none")
+	if t.retires != first.retires || t.namelessEnd != first.namelessEnd {
+		return errors.New("authority-first needs all_origin_retirement and all_origin_nameless_end each on every node or on none")
 	}
 	if t.takeover != first.takeover {
 		return errors.New("authority-first needs all_origin_takeover on every node or on none")

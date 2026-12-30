@@ -237,3 +237,19 @@ func TestForgetReceipts(t *testing.T) {
 	off := newViewFixture(t)
 	requireError(t, off.view.ForgetReceipts(off.file.Home, 0), fsapi.Stale)
 }
+
+// A retired version is gone with all its images: nothing behind the list still holds it.
+func TestRetireLetsTheVersionsGo(t *testing.T) {
+	f := newLedgerFixture(t, 16)
+	var cut record.SelectedRef
+	for id := byte(50); id < 55; id++ {
+		cut = f.publish(t, id, "write")
+	}
+	if listed, _ := f.view.VersionsHeld(); listed < 5 {
+		t.Fatalf("%d versions before", listed)
+	}
+	f.retire(t, cut, 50, 51, 52, 53, 54)
+	if listed, behind := f.view.VersionsHeld(); listed != 1 || behind != 0 {
+		t.Fatalf("%d versions in the list and %d behind it", listed, behind)
+	}
+}

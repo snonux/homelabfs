@@ -85,7 +85,7 @@ The right is `SequencerGate`, at A only. A takes it (`Admit`) before it does any
 
 **It is the rule, and the exception has another name.** `SerialStream.Sequence`, through which everybody goes who moves the Machine or the memory role, takes the right itself, and so does `Place`. Whoever needs none says so by calling another function (`quiet`, and `ownerStream` for A's own origin, which holds `OriginChoice` instead). In `quiet` the journal takes no frame, with or without the key. So a new path that knows nothing of rights is stopped with the rest.
 
-**What needs no right** only says that there is *no* grant, or takes something back that was never granted: BUSY and DENIED for a request that was not granted, *withdrawn* as the answer to a CANCEL, and the requests of an ended session. The memory role lets a slot go that the copies on A's disk have, and writes nothing for it. The release of a closure closes the journal and the view.
+**What needs no right** only says that there is *no* grant, or takes something back that was never granted: BUSY and DENIED for a request that was not granted, *withdrawn* as the answer to a CANCEL, and the requests of an ended session. The memory role lets a slot or a sync go that the copies on A's disk have, and writes nothing for it. The release of a closure closes the journal and the view.
 
 ## A stopped gate in the middle
 
@@ -123,14 +123,14 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `checkpointer.takeTurn` | a retirement | yes |
 | the origin of A, through `ownerStream.Place` | A's own writes | `OriginChoice`, or none for a DECLINE |
 | `closure.withdraw` | the end of a session | none |
-| `closure.releasePublished` | the sweep of finished slots, a retirement | none, and not the stream lock |
+| `closure.releasePublished`, `closure.releaseSyncs` | the sweep of finished slots and syncs, a retirement | none, and not the stream lock |
 | `closure.release` | an install, the end of the node | none |
 | `closure.sequence`, `closure.drive`, `roleState.reserve`, `closure.lockedOrder` | steps with runs | yes, as `Sequence` |
 | `streamLock`: the transaction service | each of its calls | yes, and `OriginChoice` too: [transactions at A](#transactions-at-a) |
 | `SharedJournal.Exclusive`: the receiver's checkpoints (`catchUpRound.flush`) and the reserve of releases (`CatchUp.reserve`), in the stream of each node | the catch-up | **none** (C50) |
 | `SharedJournal.Exclusive`: the releases, the trim and its cleaning (`gcTrim`) | the trim | **none** (C50) |
 | `SharedJournal.Exclusive`: the report of this node, and the one that it keeps of the other node (`nodeReport.write`) | `S1` and `S2` of a takeover | none, for all have ended: it comes after the promise, the drain of every right and the end of the writers above, which holds for the life of the launch. It writes close reports and forwarded ones, and no work |
-| `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
+| `Replication.submitBarrier` with `closure.keptSyncs`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
 | `closure.checkSyncHolder` | the sweep while a barrier is queued or issued, denying waiting writes if overdue | yes, through `checkHolder` |
 | `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |
 | `closure.endSync` | CANCEL of a barrier | none: it gives up a queued barrier or an issued cut, which its origin has failed already. It writes nothing and tells nobody |

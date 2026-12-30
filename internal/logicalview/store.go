@@ -403,6 +403,9 @@ func (s *Store) Retire(ctx context.Context, through record.SelectedRef, claims [
 			kept = append(kept, v)
 		}
 	}
+	// The slice keeps its array, and the array would keep the dropped versions with all
+	// their images.
+	clear(s.versions[len(kept):])
 	s.versions = kept
 	// Allocation identities deliberately survive claim retirement.
 	for _, id := range claims {

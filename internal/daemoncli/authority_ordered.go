@@ -144,13 +144,13 @@ func firstFormat(ordered bool) uint64 {
 	return 1
 }
 
-// firstNode is what a file of either format says. Format 1 has no place for the three settings, and all are off in it: its
-// writer refuses readiness and checkpoints (checkFirstKeys), without which no config has them. So it means "off", and is no
+// firstNode is what a file of either format says. Format 1 has no place for the two settings of a takeover, and both are off in
+// it: its writer refuses readiness (checkFirstKeys), without which no config has them. So it means "off", and is no
 // "not known".
 type firstNode struct {
 	firstIdentity
-	namelessEnd, takeover, gate bool
-	formation                   string // empty in format 1, which is for no ordered formation
+	takeover, gate bool
+	formation      string // empty in format 1, which is for no ordered formation
 }
 
 // orderedIdentity is format 2. A file without one of its fields is refused, not read as "off".
@@ -164,6 +164,7 @@ type orderedIdentity struct {
 	Port        uint64 `json:"replication_port"`
 	NFSLab      bool   `json:"all_origin_nfs_lab"`
 	Large       bool   `json:"all_origin_nfs_lab_large"`
+	Retires     bool   `json:"all_origin_retirement"`
 	NamelessEnd bool   `json:"all_origin_nameless_end"`
 	Takeover    bool   `json:"all_origin_takeover"`
 	Gate        bool   `json:"all_origin_etcd_gate"`
@@ -178,7 +179,7 @@ func (x firstNode) file() any {
 		return x.firstIdentity
 	}
 	return orderedIdentity{Version: x.Version, Cluster: x.Cluster, Revision: x.Revision, Registry: x.Registry, Volume: x.Volume, Promise: x.Promise, Port: x.Port,
-		NFSLab: x.NFSLab, Large: x.Large, NamelessEnd: x.namelessEnd, Takeover: x.takeover, Gate: x.gate, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
+		NFSLab: x.NFSLab, Large: x.Large, Retires: x.Retires, NamelessEnd: x.Ends, Takeover: x.takeover, Gate: x.gate, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
 }
 
 func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
@@ -198,12 +199,12 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	}
 	var file orderedIdentity
 	if err := cluster.DecodeStrict(raw, &file); err != nil {
-		return x, fmt.Errorf("format 2, with all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate and formation_id: %w", err)
+		return x, fmt.Errorf("format 2, with all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate and formation_id: %w", err)
 	}
 	if _, err := fsapi.ParseUUID(file.Formation); err != nil {
 		return x, fmt.Errorf("formation_id: %w", err)
 	}
-	x.namelessEnd, x.takeover, x.gate, x.formation = file.NamelessEnd, file.Takeover, file.Gate, file.Formation
+	x.takeover, x.gate, x.formation = file.Takeover, file.Gate, file.Formation
 	err = json.Unmarshal(raw, &x.firstIdentity) // the fields that both formats have
 	return x, err
 }

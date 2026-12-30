@@ -167,7 +167,7 @@ func TestTakeoverFirstSaysTheNamelessEnd(t *testing.T) {
 	for _, on := range []int{1, 3} {
 		x := newTakeoverFirst(t, func(m int, c *Config, _ *serveOptions) { c.AllOriginNamelessEnd = m < on })
 		if on == 1 {
-			x.refused(ordered(x.fromConfigs()), "all_origin_nameless_end on every node or on none")
+			x.refused(ordered(x.fromConfigs()), "all_origin_nameless_end each on every node or on none")
 			continue
 		}
 		x.build()

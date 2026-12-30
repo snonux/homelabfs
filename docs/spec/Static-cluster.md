@@ -266,12 +266,11 @@ name or whose formation ended never serves, and the file then costs the cluster 
 installed authority, a journal that is more than a fresh birth record, or the birth of another node or launch, a second launch, a daemon that does
 not run, a registry with other nodes or volumes.
 
-An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Format 2 also
-says `all_origin_nameless_end`, `all_origin_takeover`, `all_origin_etcd_gate` and the ID of the formation. All three nodes need the
-same of each, and the authority says the first
-([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file of format 2 without them, of a build that was
-never released, says nothing of the setting and is refused: write it again. Format 1 needs no such field, as its writer refuses
-each node that could have the key.
+An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Both say
+`all_origin_retirement` and `all_origin_nameless_end`, format 2 also `all_origin_takeover`, `all_origin_etcd_gate` and the ID of the
+formation. All three nodes need the same of each, and the authority says whether a file ends with its last name
+([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file without one of its fields, of a build that was
+never released, says nothing of the setting and is refused: write it again.
 
 #### Daemons that can be taken over
 
