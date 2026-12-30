@@ -18,13 +18,14 @@ CACHE = ROOT / ".cache/tla"
 
 
 def broken_invariant(config):
-    """A mutation breaks the last invariant that its configuration lists."""
+    """A mutation or a witness breaks the last invariant that its configuration lists."""
     return re.search(r"^INVARIANTS (.+)$", config.read_text(), re.M).group(1).split()[-1]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profiles", nargs="*", help="AllOrigin configuration names without .cfg")
+    parser.add_argument("profiles", nargs="*", help="configuration names of the module without .cfg")
+    parser.add_argument("--module", choices=("AllOrigin", "ReturnFloor"), default="AllOrigin")
     parser.add_argument("--group", choices=("safety", "negative", "witness", "all"))
     parser.add_argument("--seconds", type=int, default=180, help="per-check wall limit; expiry is a failure")
     parser.add_argument("--unpinned-jar", type=Path,
@@ -37,7 +38,7 @@ def main():
     if args.group:
         if profiles:
             parser.error("select profiles or --group")
-        profiles = sorted(p.stem for p in MODELS.glob("AllOrigin*.cfg")
+        profiles = sorted(p.stem for p in MODELS.glob(args.module + "*.cfg")
                           if args.group == "all"
                           or (args.group == "negative" and "Negative" in p.stem)
                           or (args.group == "witness" and "Witness" in p.stem)
@@ -45,7 +46,7 @@ def main():
     if not profiles:
         parser.error("select at least one profile or --group")
     for profile in profiles:
-        if not re.fullmatch(r"AllOrigin[A-Za-z]+", profile) or not (MODELS / (profile + ".cfg")).is_file():
+        if not re.fullmatch(args.module + "[A-Za-z]+", profile) or not (MODELS / (profile + ".cfg")).is_file():
             parser.error("unknown profile: " + profile)
     if args.unpinned_jar:
         jar = args.unpinned_jar.resolve()
@@ -61,24 +62,24 @@ def main():
         jar_sha256, pinned = SHA256, True
     if not shutil.which("java"):
         sys.exit("Java is required")
-    evidence = Path(tempfile.mkdtemp(prefix="AllOrigin-", dir=CACHE))
+    evidence = Path(tempfile.mkdtemp(prefix=args.module + "-", dir=CACHE))
     print("Evidence:", evidence, flush=True)
     receipts = []
     failed = False
     for profile in profiles:
         run = evidence / profile
         run.mkdir()
-        for filename in ("AllOrigin.tla", profile + ".cfg"):
+        for filename in (args.module + ".tla", profile + ".cfg"):
             shutil.copyfile(MODELS / filename, run / filename)
         command = ["java", "-Xmx1024m", "-XX:ActiveProcessorCount=1", "-XX:+UseParallelGC",
                    "-cp", str(jar), "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE",
                    "-lncheck", "final", "-metadir", str(run / "states"), "-config",
-                   str(run / (profile + ".cfg")), str(run / "AllOrigin.tla")]
+                   str(run / (profile + ".cfg")), str(run / (args.module + ".tla"))]
         (run / "argv.json").write_text(json.dumps(command, indent=2) + "\n")
         meta = dict(profile=profile, jar_sha256=jar_sha256, pinned=pinned,
                     runner_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), heap_mib=1024, workers=1,
                     timeout_seconds=args.seconds, state_cutoff=None, depth_cutoff=None,
-                    source_sha256=hashlib.sha256((run / "AllOrigin.tla").read_bytes()).hexdigest(),
+                    source_sha256=hashlib.sha256((run / (args.module + ".tla")).read_bytes()).hexdigest(),
                     config_sha256=hashlib.sha256((run / (profile + ".cfg")).read_bytes()).hexdigest())
         started = time.monotonic()
         with (run / "output.log").open("w") as output:
@@ -89,7 +90,7 @@ def main():
                 code = 124
         (run / "exit").write_text(str(code) + "\n")
         log = (run / "output.log").read_text()
-        expected = "WitnessAbsent" if "Witness" in profile else broken_invariant(run / (profile + ".cfg")) if "Negative" in profile else None
+        expected = broken_invariant(run / (profile + ".cfg")) if "Witness" in profile or "Negative" in profile else None
         if expected:
             passed = code == 12 and ("Invariant " + expected + " is violated") in log
         else:

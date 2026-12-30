@@ -7,7 +7,7 @@
 > (RC02), promise persistence and domain close (RC01), and the scoped
 > fixed-owner v1 appendix. **When:** before touching internal/recovery,
 > internal/fencebroker, internal/coord reservations, promotion or accept-loss; load
-> only the part that holds your section. **Parts:** 17, in the table below;
+> only the part that holds your section. **Parts:** 20, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -59,6 +59,7 @@ other, are marked in place; most are in
 | [17. Moving a replica beside a takeover](Takeover/17-moving-a-replica.md) | What replaces what; What `I6` stops; The point of no return; Who runs the attempt; A restart of A; Between `I3` and `I4`; After `I4`; Transactions; What the model shows; Conditions for `n15` | new |
 | [18. Building the controller](Takeover/18-building-the-controller.md) | The slices of T9; the log of the asks; the controller up to `D5`; what a node says for `D1` and `D5`; 9d to 9f; T19, the close | 13 |
 | [19. What a successor begins with](Takeover/19-the-successor.md) | T7, the view of a successor; The setting in the authority | new |
+| [20. A return above a floor](Takeover/20-return-above-a-floor.md) | The floor; When it moves; The report; What C proves; What A checks; The graph; Limits | new |
 
 ## Section map
 

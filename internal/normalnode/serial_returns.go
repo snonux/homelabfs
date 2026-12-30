@@ -29,6 +29,7 @@ func (c *closure) completed(t *RestartSeal) error {
 		return ErrNotReady
 	}
 	c.returns = append(c.returns, completedReturn{seal: seal, report: t.report, sealRaw: bytes.Clone(t.raw), raw: bytes.Clone(t.proposal)})
+	c.floor.completed(t.report)
 	return nil
 }
 
@@ -53,18 +54,18 @@ func (r returns) reports() (out [][]byte) {
 // origin's stream that the last report of it does not list.
 func (r returns) equal(raws [][]byte) bool { return slices.EqualFunc(r.reports(), raws, bytes.Equal) }
 
-// before returns the frames of stream by launches before origin, and the reports of all
-// returns. nil without a return.
-func (c *closure) before(origin record.Launch, stream record.OriginStream) map[record.NormalRef][]byte {
-	if len(c.returns) == 0 {
+// before returns the frames of stream above floor by launches before origin, and the reports
+// of returns. nil without a return.
+func (c *closure) before(origin record.Launch, stream record.OriginStream, returns returns, floor uint64) map[record.NormalRef][]byte {
+	if len(returns) == 0 {
 		return nil
 	}
 	out := make(map[record.NormalRef][]byte)
-	for _, x := range c.returns {
+	for _, x := range returns {
 		out[x.report] = x.raw
 	}
 	for _, ref := range c.frames.Refs() {
-		if raw, ok := c.frames.Frame(ref); ok && ref.Stream == stream && ref.Creator != origin {
+		if raw, ok := c.frames.Frame(ref); ok && ref.Stream == stream && ref.Creator != origin && ref.Sequence > floor {
 			out[ref] = raw
 		}
 	}

@@ -3,6 +3,7 @@
 package daemoncli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,11 @@ func (c *cutJournals) Open(ctx context.Context, stream record.OriginStream) (ori
 		return nil, 0, err
 	}
 	return &cutJournal{src.(*normalnode.SharedJournal), c}, next, nil
+}
+
+// Shared is for the catch-up, which only reads what is there.
+func (c *cutJournals) Shared() *normalnode.SharedJournals {
+	return c.Journals.(*normalnode.SharedJournals)
 }
 
 func (c *cutJournals) arm(kind uint16, behind bool) {
@@ -94,8 +100,24 @@ func (c *cutJournals) end() error {
 // cutLab is restartLab with the journal of C's first launch in the test's hand.
 func cutLab(t *testing.T, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
 	t.Helper()
+	return cutLabWith(t, 0, more...)
+}
+
+// cutLabWith is cutLab whose nodes have that time limit; 0 leaves the short one of the tests.
+func cutLabWith(t *testing.T, limit time.Duration, more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
+	t.Helper()
+	set := func(o *serveOptions) { o.timeout = cmp.Or(limit, o.timeout) }
+	x, m, o, c := cutLabFor(t, set, more...)
+	set(&o)
+	return x, m, o, c
+}
+
+// cutLabFor is cutLab with other options of each node's first start.
+func cutLabFor(t *testing.T, set func(*serveOptions), more ...func(*Config)) (*labMounts, *coord.Memory, serveOptions, *cutJournals) {
+	t.Helper()
 	c := &cutJournals{hit: make(chan struct{}), dead: make(chan struct{})}
 	testOrderedOptions = func(m int, o *serveOptions) {
+		set(o)
 		if m == 2 {
 			*o = c.of(*o)
 		}
@@ -111,7 +133,7 @@ func (x *labMounts) endAt(c *cutJournals, m int, proc uint32, args []byte) {
 	x.send(m, proc, args)
 	select {
 	case <-c.hit:
-	case <-time.After(20 * time.Second):
+	case <-time.After(cmp.Or(x.limit, 20*time.Second)):
 		x.t.Fatal("C never came to the cut")
 	}
 	timer := time.AfterFunc(300*time.Millisecond, func() { close(c.dead) }) // C is stopping by then

@@ -26,9 +26,15 @@ func Returned(frames []Frame) (out [][]byte) {
 }
 
 // ReturnedInOrder reports whether each of the launches but the first, in order from 1,
-// wrote the report of the one right before it, so none of them failed before that.
+// wrote the report of the one right before it, so none of them failed before that. Of a
+// stream above a floor it says so from the launch on that wrote the first frame there.
 func ReturnedInOrder(frames []Frame, order map[record.Launch]int) bool {
 	seen := 1
+	if len(frames) != 0 && frames[0].Ref.Sequence > 1 {
+		if seen = order[frames[0].Ref.Creator]; seen == 0 {
+			return false
+		}
+	}
 	for _, raw := range Returned(frames) {
 		f, err := record.DecodeNormal(raw)
 		p, ok := f.Payload.(record.LifetimeReport)
@@ -110,14 +116,17 @@ func (b *serialBuilder) lastLedger() (Ledger, error) {
 // inOrder reports whether stream has one frame at each position, and each of the launch
 // that was the origin's there: a launch begins with its report.
 func (b *serialBuilder) inOrder(stream map[record.NormalRef][]byte, of record.OriginStream) bool {
-	at := make([]record.NormalRef, len(stream))
+	at, floor := make([]record.NormalRef, len(stream)), b.base.floor().At()
 	for ref := range stream {
-		if ref.Stream != of || ref.Sequence == 0 || ref.Sequence > uint64(len(at)) || at[ref.Sequence-1].Sequence != 0 {
+		if ref.Stream != of || ref.Sequence <= floor || ref.Sequence-floor > uint64(len(at)) || at[ref.Sequence-floor-1].Sequence != 0 {
 			return false
 		}
-		at[ref.Sequence-1] = ref
+		at[ref.Sequence-floor-1] = ref
 	}
 	launch := 0
+	for launch < len(b.returns) && b.returns[launch].Sequence <= floor {
+		launch++
+	}
 	for _, ref := range at {
 		if launch < len(b.returns) && ref == b.returns[launch] {
 			launch++

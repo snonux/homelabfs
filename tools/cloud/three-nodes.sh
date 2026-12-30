@@ -8,8 +8,8 @@
 # TestLabWholeThreeVMs (a whole smoke run by the real runner, up to the removal; needs root, for
 # addresses on the loopback, and about 20 minutes),
 # TestLabRestartThreeVMs (cuts the power of n2 and starts it again), TestLabRestartUnderLoadThreeVMs
-# (the same while two programs write, HFS_M1_CUTS times) and
-# TestSnapshotThreeVMs (S01, docs/lab/results/20261229-snapshot-s01-vm/README.md) run on them.
+# (the same while two programs write, HFS_M1_CUTS times), TestLabRestartGoesOnThreeVMs (the same with
+# retirement, 200 writes) and TestSnapshotThreeVMs (S01, docs/lab/results/20261229-snapshot-s01-vm/README.md) run on them.
 # The last cuts the power of n0 and starts it again. The VMs stay up for the next run, and each
 # test leaves its folder /hfsdata0/m1-TIME on every VM, the fourth and the
 # fifth also /var/db/homelabfs-smoke/RUN, the fifth /var/db/hfs-smoke/HASH; the sixth
@@ -48,6 +48,6 @@ $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 # A skip would look green, so the log must have the PASS of all tests.
 log=$(mktemp "${TMPDIR:-/tmp}/three-nodes.XXXX")
-HFS_M1_VMS=$VMS go test -count=1 -timeout 120m -v -run '^Test(LabNFS|LabMount|LabMountGoesOn|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabMountGoesOn|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 9 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS=$VMS go test -count=1 -timeout 150m -v -run '^Test(LabNFS|LabMount|LabMountGoesOn|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|LabRestartGoesOn|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabMountGoesOn|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|LabRestartGoesOn|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 10 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

@@ -207,6 +207,9 @@ func (w *wire) value(v reflect.Value, tag string) {
 				}
 				continue
 			}
+			if tag == "-" { // not of the walk: who encodes the frame sees to it
+				continue
+			}
 			w.value(v.Field(i), tag)
 			if w.err != nil {
 				w.err = inStepField(t, t.Field(i).Name, w.err)
@@ -343,7 +346,9 @@ func minimum(t reflect.Type) int {
 	case reflect.Struct:
 		n := 0
 		for i := 0; i < t.NumField(); i++ {
-			n += minimum(t.Field(i).Type)
+			if t.Field(i).Tag.Get("wire") != "-" {
+				n += minimum(t.Field(i).Type)
+			}
 		}
 		return n
 	case reflect.Array:

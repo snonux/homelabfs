@@ -128,7 +128,6 @@ func TestLabRetirementKeys(t *testing.T) {
 	refusedConfigs(t, map[string]func(*Config){
 		"checkpoints alone":  base(func(c *Config) { c.AllOriginRetirement, c.AllOriginNamelessEnd = false, false }),
 		"without the mount":  base(func(c *Config) { c.AllOriginNFSLabMount = false }),
-		"a restart":          base(func(c *Config) { c.AllOriginNFSLabRestart, c.AllOriginReadiness = true, true }),
 		"a snapshot holder":  base(func(c *Config) { c.AllOriginSnapshotHolder = "holder" }),
 		"readiness":          base(func(c *Config) { c.AllOriginReadiness = true }),
 		"trim of old frames": base(func(c *Config) { c.Trim = true }),

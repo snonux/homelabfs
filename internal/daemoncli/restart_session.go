@@ -19,7 +19,7 @@ func checkRestartPort(c Config, o serveOptions) error {
 	if o.restartPort < 1 || o.restartPort > 65535 || o.restartPort == c.AllOriginPort || !c.AllOriginReadiness ||
 		o.versionGate || c.AllOriginTakeover || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginClientIO && !c.AllOriginNFSLabRestart || c.AllOriginSnapshotHolder != "" ||
-		c.AllOriginRetention || c.AllOriginEmergency || c.AllOriginEmergencyBootGate || o.assemble != nil || o.retention != nil {
+		c.AllOriginRetention && !c.AllOriginNFSLabRestart || c.AllOriginEmergency || c.AllOriginEmergencyBootGate || o.assemble != nil || o.retention != nil {
 		return errors.New("ordered restart requires a distinct port, readiness and a plain replica-only deployment")
 	}
 	return nil
@@ -99,7 +99,21 @@ func (s *replicationServe) confirmRestart(ctx context.Context, c *transport.Conn
 	if f.Kind != transport.Status || len(f.Body) != 32 {
 		return normalnode.ErrNotReady
 	}
-	if err := c.Send(ctx, transport.StatusReply, f.Binding, f.Session, f.Body); err != nil {
+	reply := f.Body
+	if s.returnsAbove() {
+		floor, err := (normalnode.RestartSessions{Node: s.node}).ReturnFloor(record.Launch{Node: f.Source, Incarnation: f.SourceIncarnation})
+		if err != nil {
+			return err
+		}
+		if floor != nil {
+			raw, err := record.EncodeReportFloor(*floor)
+			if err != nil {
+				return err
+			}
+			reply = append(append(bytes.Clone(f.Body), transport.RestartFloor), raw...)
+		}
+	}
+	if err := c.Send(ctx, transport.StatusReply, f.Binding, f.Session, reply); err != nil {
 		return err
 	}
 	return s.sealRestart(ctx, c, f)
@@ -112,6 +126,7 @@ type restartExchange struct {
 	control *transport.Conn
 	old     record.UUID
 	hash    record.Hash
+	floor   *record.ReportFloor // node A's word on where the report starts, or nil
 }
 
 func (x *restartExchange) Revoke(ctx context.Context, nodes []record.UUID) ([]record.Launch, error) {
@@ -219,10 +234,18 @@ func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old reco
 	if err != nil {
 		return err
 	}
-	if f.Kind != transport.StatusReply || f.Binding != old || f.Correlation != info.Session || !bytes.Equal(f.Body, h[:]) {
+	if f.Kind != transport.StatusReply || f.Binding != old || f.Correlation != info.Session || !bytes.HasPrefix(f.Body, h[:]) {
 		return normalnode.ErrNotReady
 	}
-	x.control, x.old, x.hash = c, old, h
+	var floor *record.ReportFloor
+	if more := f.Body[len(h):]; len(more) != 0 {
+		got, err := record.DecodeReportFloor(more[1:])
+		if err != nil || more[0] != transport.RestartFloor || !x.service.returnsAbove() {
+			return normalnode.ErrNotReady
+		}
+		floor = &got
+	}
+	x.control, x.old, x.hash, x.floor = c, old, h, floor
 	return nil
 }
 

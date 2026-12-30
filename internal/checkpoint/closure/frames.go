@@ -105,7 +105,7 @@ func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *reco
 	want := record.OrderedSlot{Authority: k.Authority, Sequencer: k.Sequencer, Serial: s.Serial}
 	ok := ok1 && ok2 && ok3 && ok4 && sel.Grant == s.Grant && sel.Choice == s.Choice && sel.Slot == want &&
 		slot == want && choice.Grant == s.Grant && slices.Contains(choice.Fragment, s.Fragment) &&
-		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256 && ofGrantedLaunch(s.Fragment, fragment) && chains(sel, previous)
+		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256 && stagedByRight(s, k, choice, fragment, frames) && chains(sel, previous)
 	if ok && s.Result != nil {
 		result, isResult := payloads[4].(record.NormalResult)
 		ok = isResult && result.Grant == s.Grant && result.Selected.Certificate == s.Selection
@@ -116,18 +116,46 @@ func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *reco
 	return nil
 }
 
-// ofGrantedLaunch refuses a fragment by a later launch of its node: that needs A's seal
-// (Takeover part 2, stage-then-DECLINE), and a checkpoint has none.
-func ofGrantedLaunch(ref record.NormalRef, f record.OriginFragment) bool {
+// stagedByRight reports whether the fragment of slot s is by a launch that may write it: the
+// one that the grant names, or its successor (Takeover part 2, stage-then-DECLINE). For the
+// successor frames must hold A's seal that says so, which lies in A's stream between the
+// grant and the selection, and the choice must be the successor's DECLINE.
+func stagedByRight(s record.SlotMapping, k record.OrderedSlot, choice record.OriginChoice, f record.OriginFragment, frames map[record.NormalRef][]byte) bool {
 	r, err := record.DecodeNormal(f.GrantBytes)
 	if err != nil {
 		return false
 	}
-	if g, ok := r.Payload.(record.NormalGrant); ok {
-		return ref.Creator == g.OriginLaunch
+	g, ok := r.Payload.(record.NormalGrant)
+	if !ok {
+		h, ok := record.PhaseGrant(r.Payload)
+		return ok && s.Fragment.Creator == h.OriginLaunch
 	}
-	h, ok := record.PhaseGrant(r.Payload)
-	return ok && ref.Creator == h.OriginLaunch
+	by := s.Fragment.Creator
+	if by == g.OriginLaunch {
+		return true
+	}
+	if by != s.Choice.Creator || s.Choice.Sequence <= s.Fragment.Sequence {
+		return false
+	}
+	for ref := range frames {
+		if ref.Kind != record.NormalLifetimeSealKind || ref.Creator != k.Sequencer || ref.Stream != s.Grant.Stream || ref.Stream != s.Selection.Stream ||
+			ref.Sequence <= s.Grant.Sequence || ref.Sequence >= s.Selection.Sequence {
+			continue
+		}
+		p, err := decoded(frames, ref)
+		if err != nil {
+			return false
+		}
+		seal, ok := p.(record.LifetimeSeal)
+		if !ok {
+			return false
+		}
+		a, ok := record.AdoptionOf(seal, f.GrantBytes)
+		if a, ok = a.Unstaged(); ok && a.Stages(g.Slot, g.OriginLaunch, by) && a.Chooses(g.Slot, g.OriginLaunch, by, choice.Choice) {
+			return true
+		}
+	}
+	return false
 }
 
 // grantSlot is the ordered slot of a kind 3 grant or of a phase grant.

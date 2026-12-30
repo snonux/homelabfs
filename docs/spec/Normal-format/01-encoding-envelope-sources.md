@@ -123,7 +123,7 @@ without colliding:
 | Tags | Status | Owner | Minor | Section |
 | ---: | --- | --- | ---: | --- |
 | 1–13 | in use | `ez3` (3.0 core) | 0 | table above |
-| 14–15 | in use | R17 (`LifetimeReport`, `LifetimeSeal`) | 1 | `record/normal_lifetime*.go` |
+| 14–15 | in use | R17 (`LifetimeReport`, `LifetimeSeal`) | 1; a report [with a floor](../Takeover/20-return-above-a-floor.md) 6 | `record/normal_lifetime*.go` |
 | 16 | hole | RC01 reserved it; RC01 adds no promise kind | — | never reallocated |
 | 17–18 | in use | RC02/RC12 (`ForwardedReport`, `TransitionManifest`) | 1 | [Transition kinds](02-control-async-release-transition.md#transition-kinds-17-and-18-rc02-addendum) |
 | 19 | in use | RC04/RC17 (`LossRecovery`) | 2 | [Loss recovery](#loss-recovery-record-rc04-addendum) |

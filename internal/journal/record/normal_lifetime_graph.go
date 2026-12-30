@@ -5,6 +5,11 @@ package record
 // control root. A LifetimeSeal verifies only against one of them, so an EMPTY
 // seal never depends on a graph record that embeds its authority.
 func VerifyNormalGraphAuthorities(recovery NormalRecovery, frames map[NormalRef][]byte, authorities [][]byte) error {
+	return VerifyNormalGraphAbove(recovery, frames, authorities, nil)
+}
+
+// VerifyNormalGraphAbove is VerifyNormalGraphAuthorities for a graph that starts at base.
+func VerifyNormalGraphAbove(recovery NormalRecovery, frames map[NormalRef][]byte, authorities [][]byte, base GraphBase) error {
 	installed := make(map[Hash]NormalAuthority, len(authorities))
 	for _, b := range authorities {
 		a, err := DecodeNormalAuthority(b)
@@ -17,7 +22,7 @@ func VerifyNormalGraphAuthorities(recovery NormalRecovery, frames map[NormalRef]
 		}
 		installed[h] = a
 	}
-	return verifyNormalGraph(recovery, frames, installed)
+	return verifyNormalGraph(recovery, frames, installed, base)
 }
 
 // verifyLifetimeSeals applies the seal graph rules: the creator is the
@@ -26,7 +31,7 @@ func VerifyNormalGraphAuthorities(recovery NormalRecovery, frames map[NormalRef]
 // the retained acceptances are the seal creator's for grants of the Old
 // launch. Every listed ref has bytes because validateNormalRecovery already
 // requires each typed dependency to be a graph node, and each node has bytes.
-func verifyLifetimeSeals(graph map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority) error {
+func verifyLifetimeSeals(graph map[NormalRef]NormalRecord, installed map[Hash]NormalAuthority, base GraphBase) error {
 	for _, frame := range graph {
 		s, ok := frame.Payload.(LifetimeSeal)
 		if !ok {
@@ -41,21 +46,31 @@ func verifyLifetimeSeals(graph map[NormalRef]NormalRecord, installed map[Hash]No
 		if frame.Creator != a.Sequencer {
 			return failure("normal lifetime seal creator is not the sequencer")
 		}
-		if err := verifyLifetimeSealRefs(s, frame.Creator, graph); err != nil {
+		if err := verifyLifetimeSealRefs(s, frame.Creator, graph, base); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func verifyLifetimeSealRefs(s LifetimeSeal, creator Launch, graph map[NormalRef]NormalRecord) error {
+func verifyLifetimeSealRefs(s LifetimeSeal, creator Launch, graph map[NormalRef]NormalRecord, base GraphBase) error {
+	proved := func(ref NormalRef) bool { // before the graph's base
+		_, held := graph[ref]
+		return !held && base.below(ref)
+	}
 	for _, ref := range s.Grants {
+		if proved(ref) {
+			continue
+		}
 		g, ok := graph[ref].Payload.(NormalGrant)
 		if !ok || g.OriginLaunch != s.Old {
 			return failure("normal lifetime seal grant is not the old launch's")
 		}
 	}
 	for _, ref := range s.Retained {
+		if proved(ref) {
+			continue
+		}
 		frame := graph[ref]
 		m, ok := frame.Payload.(MemoryAcceptance)
 		if !ok || frame.Creator != creator {

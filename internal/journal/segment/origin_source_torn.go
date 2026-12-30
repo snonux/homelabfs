@@ -62,10 +62,23 @@ func InspectOriginSource(ctx context.Context, backend Backend, stream record.Ori
 		return OriginInspection{}, err
 	}
 	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
-	return s.inspect(ctx)
+	return s.inspect(ctx, 0)
 }
 
-func (s *OriginSource) inspect(ctx context.Context) (OriginInspection, error) {
+// InspectOriginAgain is InspectOriginSource for a caller that has verified the whole stream
+// before, still knows the digest of each frame up to from, and compares the metadata of their
+// files itself. It reads only the frames behind from, and holds no seal to its frames.
+func InspectOriginAgain(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits, from uint64) (OriginInspection, error) {
+	limit, err := limit.normalize()
+	if err != nil {
+		return OriginInspection{}, err
+	}
+	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
+	return s.inspect(ctx, from)
+}
+
+// inspect reads the frames behind from, or the whole stream if that is 0.
+func (s *OriginSource) inspect(ctx context.Context, from uint64) (OriginInspection, error) {
 	var out OriginInspection
 	layout, err := s.discover(ctx)
 	if err != nil {
@@ -96,7 +109,16 @@ func (s *OriginSource) inspect(ctx context.Context) (OriginInspection, error) {
 	if len(p.anchors) > 0 && verified < p.first {
 		return OriginInspection{}, ErrAnchoredInspection
 	}
-	if err := s.adopt(ctx, p, verified, false); err != nil {
+	if from != 0 {
+		if len(p.anchors) != 0 || verified <= from {
+			return OriginInspection{}, fmt.Errorf("origin source has nothing behind frame %d: %w", from, ErrCorrupt)
+		}
+		for n := from + 1; n <= verified; n++ {
+			if _, err := s.readFrame(ctx, n); err != nil {
+				return out, err
+			}
+		}
+	} else if err := s.adopt(ctx, p, verified, false); err != nil {
 		return out, err
 	}
 	out.VerifiedThrough = verified
