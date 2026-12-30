@@ -525,15 +525,17 @@ func TestAStartInsideAnAuthorityWithCopies(t *testing.T) {
 						}
 						sameStart(t, fmt.Sprintf("%s, authority %d, slot %d, %s", name, at, k, what), s, got, full, true)
 					}
-					for _, e := range whole.Equivalents { // what was kept is handed on whole
-						got, err := origintxn.Recover(whole)
-						if err != nil {
-							t.Fatal(err)
+					got, err := origintxn.Recover(whole)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, e := range full.Volatile() { // the copies for this authority and the later ones, to the byte
+						below := slices.ContainsFunc(s.Checkpoint.Mixed.Start.Alive, func(x record.MixedAlive) bool { return x.Authority == e.Authority })
+						if e.EndsAt != nil || below && e.Authority != p.Cut.Slot.Authority {
+							continue
 						}
-						if !slices.ContainsFunc(got.Volatile(), func(v origintxn.Equivalent) bool {
-							return v.Authority == e.Authority && v.Missing == e.Missing && len(v.Frames) >= len(e.Frames)
-						}) {
-							t.Fatalf("%s, authority %d, slot %d: a copy lost frames", name, at, k)
+						if !slices.ContainsFunc(got.Volatile(), func(v origintxn.Equivalent) bool { return reflect.DeepEqual(v, e) }) {
+							t.Fatalf("%s, authority %d, slot %d: another copy than the full replay hands on", name, at, k)
 						}
 					}
 					starts++
