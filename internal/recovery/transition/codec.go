@@ -398,7 +398,7 @@ func validateEvidence(ev []Evidence) error {
 
 // locatorShape checks the locator column of the RC02 evidence table: a
 // NormalRef (nonempty), none for authority and exclusion digests, the
-// 16-byte broker nonce, an etcd key (at least one byte) then revision u64,
+// 32-byte broker nonce, an etcd key (at least one byte) then revision u64,
 // and the acknowledging 32-byte Launch.
 func locatorShape(e Evidence) bool {
 	switch n := len(e.Locator); e.Class {
@@ -407,7 +407,7 @@ func locatorShape(e Evidence) bool {
 	case ClassAuthority, ClassExclusion:
 		return n == 0
 	case ClassFence:
-		return n == 16
+		return n == 32
 	case ClassEtcd:
 		return n >= 9
 	default:
