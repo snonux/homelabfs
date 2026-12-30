@@ -1,0 +1,171 @@
+package record
+
+import "unicode"
+
+// The messages of S1 and S2 of a takeover (docs/spec/Takeover/13-building-the-messages.md, "The messages of S1 and
+// S2"; task ad5, T8b): the controller has a node seal its report, brings it to the other node of the pair, and then
+// brings each of them the frames that it lacks. Only a takeover session carries them. What is larger than one message
+// goes in parts, each of which names the whole by its digest. A decoded body proves nothing.
+
+// The limits of the two bodies.
+const (
+	MaxReportPart  = 512 << 10 // Bytes of one message
+	MaxReportWhole = 64 << 20  // all parts of one thing: a report, or a batch of frames
+	MaxReportText  = 128       // ReportPart.Detail
+	// MaxReportStarts is the most frames of one report, which has one for each start of its node: where they are kept has to
+	// fit one part.
+	MaxReportStarts = MaxReportPart / NormalRefSize
+	// MaxReportWork is the most work that the disk of a node may have when a takeover begins, with what S2 brings from the other
+	// one: the bytes of its frames, and ReportFrameRoom for each. A report has all of them in memory, and of a small frame its
+	// name takes more there than its bytes. So a node with 2 GiB makes one, whatever the size of the frames.
+	MaxReportWork   = 256 << 20
+	ReportFrameRoom = 1 << 10
+	// ReportWorkMargin is what a report takes above that. The old authority serves up to C1, so there can be more work by then than
+	// anybody counted who looked before a step stopped both nodes of the pair. Behind that step nobody needs it any more.
+	ReportWorkMargin = 32 << 20
+)
+
+// What a ReportAsk wants. ReportKeep, ReportStore and ReportSurvey bring bytes to the node, the others get some.
+const (
+	ReportSeal   uint8 = iota + 1 // S1: the node's own report, sealed first if it is not
+	ReportKeep                    // S2: keep this report of another node; the answer has where it is kept
+	ReportHolds                   // what the node has of the journals of others
+	ReportRead                    // the frames of Stream behind After, through sequence Through
+	ReportStore                   // put these frames of Stream into the copy
+	ReportSurvey                  // S5: keep this ReportSaid of the other node, and give the digest of the survey that this disk makes
+)
+
+// ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
+// gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
+// is the part at Offset. Where bytes are wanted both are zero until the first part said them.
+type ReportAsk struct {
+	Ask     UUID
+	Attempt UUID
+	Promise Hash
+	To      Launch
+	What    uint8 `wire:"enum=1:6"`
+	Stream  *OriginStream
+	After   *NormalRef
+	Through uint64
+	Digest  Hash
+	Total   uint64
+	Offset  uint64
+	Bytes   []byte `wire:"max=524288"`
+}
+
+// Gives reports whether the ask brings bytes to the node.
+func (a ReportAsk) Gives() bool {
+	return a.What == ReportKeep || a.What == ReportStore || a.What == ReportSurvey
+}
+
+// ReportPart is kind 55, node to controller. By is the launch that answers.
+type ReportPart struct {
+	Ask    UUID
+	State  uint8 `wire:"enum=1:7"`
+	By     Launch
+	Digest Hash
+	Total  uint64
+	Offset uint64
+	Bytes  []byte `wire:"max=524288"`
+	Detail string `wire:"max=128"`
+}
+
+// The states of a ReportPart. Only the first two have anything of the whole.
+const (
+	ReportTold     uint8 = iota + 1 // Bytes is the part at Offset; the thing that came is done, and this is what it left
+	ReportMore                      // of what comes the node has Offset bytes, and wants the next ones
+	ReportBusy                      // the node is at work, on this or on another ask: ask again
+	ReportRefused                   // the asker is not the controller: that is all it is told
+	ReportNotSaid                   // the node cannot say it now, for the reason in Detail: ask again
+	ReportTooLarge                  // it does not fit, now or later
+	ReportPerson                    // only a person can end what Detail says
+)
+
+func validateReportAsk(v ReportAsk) error {
+	bad := func(what string) error { return failure("ReportAsk." + what) }
+	end := v.Offset + uint64(len(v.Bytes))
+	switch frames := v.What == ReportRead || v.What == ReportStore; {
+	case v.Promise == Hash{}:
+		return bad("Promise: zero")
+	case frames != (v.Stream != nil):
+		return bad("Stream: not of what is asked")
+	case (v.What == ReportRead) != (v.Through != 0):
+		return bad("Through: not of what is asked")
+	case v.After != nil && (v.What != ReportRead || v.After.Stream != *v.Stream || v.After.Sequence >= v.Through):
+		return bad("After: not before what is asked")
+	case (v.Digest == Hash{}) != (v.Total == 0) || v.Total > MaxReportWhole:
+		return bad("Total: not that of a whole")
+	case v.Offset > v.Total || end > v.Total:
+		return bad("Offset: behind the end")
+	case v.Gives() != (len(v.Bytes) > 0):
+		return bad("Bytes: not of what is asked")
+	}
+	return nil
+}
+
+func validateReportPart(v ReportPart) error {
+	bad := func(what string) error { return failure("ReportPart." + what) }
+	for _, r := range v.Detail {
+		if unicode.IsControl(r) || r > unicode.MaxASCII {
+			return bad("Detail: not plain text")
+		}
+	}
+	whole := v.State == ReportTold || v.State == ReportMore
+	switch {
+	case !whole && (v.Digest != Hash{} || v.Total|v.Offset != 0 || len(v.Bytes) > 0):
+		return bad("State: a part of a node that told none")
+	case v.Detail != "" && (whole || v.State == ReportRefused):
+		return bad("Detail: not of this state")
+	case !whole:
+		return nil
+	case v.Total > MaxReportWhole || v.Offset > v.Total || v.Offset+uint64(len(v.Bytes)) > v.Total:
+		return bad("Offset: behind the end")
+	case v.Digest == Hash{}:
+		return bad("Digest: zero")
+	case v.State == ReportMore && (len(v.Bytes) > 0 || v.Offset == v.Total):
+		return bad("State: more of a whole that is there")
+	case v.State == ReportTold && len(v.Bytes) == 0 && v.Offset < v.Total:
+		return bad("Bytes: missing")
+	}
+	return nil
+}
+
+// CheckReport checks an answer against the exact ask that it answers: on the same session, in the other direction,
+// under the same header, of the launch that sends it, and about the same whole.
+func CheckReport(ask, answer NormalControl) (ReportPart, error) {
+	q, ok := ask.Payload.(ReportAsk)
+	a, also := answer.Payload.(ReportPart)
+	h, r := ask.Header, answer.Header
+	bad := func(what string) (ReportPart, error) { return ReportPart{}, failure("takeover report: " + what) }
+	switch {
+	case !ok || !also:
+		return bad("not an ask and its answer")
+	case r != ControlHeader{Authority: h.Authority, Closure: h.Closure, Session: h.Session, Sender: h.Receiver, Receiver: h.Sender}:
+		return bad("ControlHeader differs")
+	case a.Ask != q.Ask:
+		return bad("ReportPart.Ask differs")
+	case a.By != r.Sender:
+		return bad("ReportPart.By is not the launch that answers")
+	case (a.State == ReportTold || a.State == ReportMore) && a.By != q.To:
+		return bad("ReportPart.By is not the launch that was asked")
+	}
+	return a, a.of(q)
+}
+
+// of holds the whole that a names against the one that q asked about.
+func (a ReportPart) of(q ReportAsk) error {
+	same := a.Digest == q.Digest && a.Total == q.Total
+	switch {
+	case a.State == ReportMore && (!q.Gives() || !same):
+		return failure("takeover report: ReportPart.State: more of another whole")
+	case a.State != ReportTold:
+		return nil
+	case q.Gives(): // the answer is a whole of its own, in one part
+		if a.Offset != 0 || uint64(len(a.Bytes)) != a.Total {
+			return failure("takeover report: ReportPart.Bytes: not all that was left")
+		}
+	case a.Offset != q.Offset || q.Total != 0 && !same:
+		return failure("takeover report: ReportPart.Offset: another part, or of another whole")
+	}
+	return nil
+}

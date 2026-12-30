@@ -97,7 +97,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C59 | **Text:** the one whose run was refused before its first grant is told `REJECTED`, which is true | [rule 4](14-the-rights-of-a-serving-node.md#transactions-at-a) | text, now |
 | C64 | What the status shows of the answer store has a lock of its own, which is held over no sync. It can still wait for an install (C68) | [part 15](15-the-status-of-a-takeover.md) | 6i-2b |
 | C66 | **Text:** a retired predecessor can be hidden behind the registry of another. The code follows before `WayOut` has a caller or T7 acts on it | [part 15](15-the-status-of-a-takeover.md#what-a-refusal-needs) | text, now; code before T7 |
-| C61 | With transactions the successor needs the end of the old A, or its seal | [part 14](14-the-rights-of-a-serving-node.md#the-transaction-service) | text, now; code in T8 |
+| C61 | With transactions the successor needs the end of the old A | [part 14](14-the-rights-of-a-serving-node.md#the-transaction-service) | text; the refusal says it since T8 |
 | C67 | No step begins after the end of its ask | [An ask and its time](#an-ask-and-its-time) | 6i-2b |
 | C68 | The daemon ends beside a disk that hangs; no file is read under the lock of the client; part 15 names what the status still waits for | [there](#an-ask-and-its-time), [part 15](15-the-status-of-a-takeover.md) | 6i-2b; the client 6i-2a |
 | C69 | An install waits for no lock of a step, and leaves no mark if it is refused anyway | [The place](#the-place-and-who-goes-first) | 6i-3 |

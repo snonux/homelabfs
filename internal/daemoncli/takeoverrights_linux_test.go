@@ -158,7 +158,7 @@ func writesNothing(t *testing.T, as coord.EtcdConfig) {
 			}
 		}
 	}
-	if tried != 6 {
+	if tried != 7 {
 		t.Errorf("%d ranges", tried)
 	}
 }

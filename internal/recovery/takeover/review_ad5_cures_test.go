@@ -19,10 +19,10 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
-// B told of a later launch of A, whose session is over now. C3 does not name it, so C4 waits, as it should. Only the RAM of the
-// attempt has it: the next command, by the same process, comes to the end of C4 with that launch alive, and says nothing.
-func TestReviewCuresShowsTheNextCommandForgetsALaunch(t *testing.T) {
-	w, _ := fenced(t)
+// B told of a later launch of A, whose session is over now. C3 does not name it, so C4 waits, as it should. The next command, by
+// the same process, waits for it too, and so does one after a restart of the controller.
+func TestReviewCuresTheNextCommandKnowsTheLaunch(t *testing.T) {
+	w, b := fenced(t)
 	s := w.atC()
 	later := launch(nodeA, 77)
 	w.nodes[id(nodeB)].facts.Launches = []record.Launch{later}
@@ -33,20 +33,18 @@ func TestReviewCuresShowsTheNextCommandForgetsALaunch(t *testing.T) {
 	}
 	cmd := w.command()
 	cmd.Supersedes = []record.UUID{a.ID()}
-	next := s.start(cmd)
-	if got := s.run(next); got != atC4 {
-		t.Fatal("cured?", got, next.detail)
+	a = s.start(cmd)
+	if got := s.waits(a); got != BlockDiscovery || !strings.Contains(a.detail, later.Incarnation.String()) {
+		t.Fatalf("%s, %s", got, a.detail)
 	}
-	for k := range s.closedBy(t, next) {
-		if k.Launch == later {
-			t.Fatal("cured?", k)
-		}
-	}
+	s = w.nextC(b, s, 90)
+	cmd.Supersedes = []record.UUID{a.ID()}
+	s.missed(b, s.start(cmd), later)
 }
 
 // An attempt of a build that did not write the pair, whose log of the asks a person moved away: the launch of C that it asked is
-// missing. Nothing says that the attempt log has no pair.
-func TestReviewCuresShowsALogWithoutThePairSaysNothing(t *testing.T) {
+// missing, and the look says so before anything is written.
+func TestReviewCuresALogWithoutThePairSaysSo(t *testing.T) {
 	w, _ := fenced(t)
 	s := w.atB()
 	x := id(199)
@@ -56,8 +54,10 @@ func TestReviewCuresShowsALogWithoutThePairSaysNothing(t *testing.T) {
 	w.nodes[id(nodeC)].facts.By = launch(nodeC, 90)
 	cmd := w.command()
 	cmd.Supersedes = []record.UUID{x}
-	if got := s.run(s.start(cmd)); got != atC4 {
-		t.Fatal("cured?", got)
+	_, err := s.Start(t.Context(), cmd)
+	refused := new(Refused)
+	if !errors.As(err, &refused) || len(refused.Lines) != 1 || refused.Lines[0].Name != BlockDiscovery || !strings.Contains(refused.Lines[0].Reason, x.String()) {
+		t.Fatal(err)
 	}
 }
 

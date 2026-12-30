@@ -101,6 +101,10 @@ func newSimWorld(t *testing.T, seed uint64) *simWorld {
 	return w
 }
 
+// statedSettings has the ManifestSHA256 of the authority of a world by its seed, for tests
+// that want one which says its settings. The other worlds have one that says nothing.
+var statedSettings sync.Map
+
 func (w *simWorld) buildAuthority(clusterID fsapi.UUID) record.NormalAuthority {
 	var ids []fsapi.UUID
 	for _, n := range w.nodes {
@@ -108,7 +112,9 @@ func (w *simWorld) buildAuthority(clusterID fsapi.UUID) record.NormalAuthority {
 	}
 	slices.SortFunc(ids, func(a, b fsapi.UUID) int { return slices.Compare(a[:], b[:]) })
 	u := func(s string) fsapi.UUID { return sim.UUID(w.seed, s) }
-	return record.NormalAuthority{Cluster: clusterID, Registry: u("registry"), RegistryRevision: 1, RecoveryGeneration: u("recovery"), Closure: u("closure"), ManifestVersion: 1,
+	stated, _ := statedSettings.Load(w.seed)
+	manifest, _ := stated.(record.Hash)
+	return record.NormalAuthority{Cluster: clusterID, ManifestSHA256: manifest, Registry: u("registry"), RegistryRevision: 1, RecoveryGeneration: u("recovery"), Closure: u("closure"), ManifestVersion: 1,
 		Admitted: ids, Volumes: []record.NormalVolume{{Volume: u("volume"), Generation: u("generation"), Configuration: u("configuration"), Epoch: 1, Replicas: ids}},
 		Sequencer: w.nodes[roleA].launch, OwnerPartner: w.nodes[roleB].launch, FenceLineage: []record.Hash{sha256.Sum256([]byte("normalnode sim"))}}
 }

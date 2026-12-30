@@ -79,12 +79,12 @@ func (l *Log) Records() []Record { return slices.Clone(l.records) }
 
 // Create writes the ATTEMPT record of a new attempt, then claims every member
 // volume. A member owned by a live attempt that h does not supersede is
-// ErrOwned and writes nothing. pair are the launches that the attempt will ask; they stay in the ATTEMPT record
-// for Launches.
-func (s *Store) Create(ctx context.Context, attempt record.UUID, ctrl record.Launch, h AttemptHeader, pair ...record.Launch) (*Log, error) {
+// ErrOwned and writes nothing. launches are the pair, whom the attempt will ask, and who else is known to need a close; they
+// stay in the ATTEMPT record for Launches.
+func (s *Store) Create(ctx context.Context, attempt record.UUID, ctrl record.Launch, h AttemptHeader, launches ...record.Launch) (*Log, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !attempt.Valid() || slices.Contains(h.Supersedes, attempt) || slices.ContainsFunc(pair, func(l record.Launch) bool { return !l.Node.Valid() || !l.Incarnation.Valid() }) {
+	if !attempt.Valid() || slices.Contains(h.Supersedes, attempt) || slices.ContainsFunc(launches, func(l record.Launch) bool { return !l.Node.Valid() || !l.Incarnation.Valid() }) {
 		return nil, errors.New("transition: invalid attempt")
 	}
 	if _, err := s.backend.Stat(ctx, s.attemptDir(attempt)); err == nil {
@@ -106,7 +106,7 @@ func (s *Store) Create(ctx context.Context, attempt record.UUID, ctrl record.Lau
 		return nil, err
 	}
 	hc := h
-	if err := l.append(ctx, Record{Type: TypeAttempt, Header: &hc, Evidence: launchEvidence(pair)}); err != nil {
+	if err := l.append(ctx, Record{Type: TypeAttempt, Header: &hc, Evidence: launchEvidence(launches)}); err != nil {
 		return nil, err
 	}
 	if err := s.claim(ctx, l); err != nil {

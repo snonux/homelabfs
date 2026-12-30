@@ -11,7 +11,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -29,12 +31,29 @@ type firstFormation struct {
 	committed bool
 	sent      normalnode.FormationLinks
 	announced normalnode.FormationLinks
+	lacks     string                 // what the last step came to, if it did not end
+	said      atomic.Pointer[string] // for the status, empty once committed
+}
+
+// formationEnded begins what the status says of a launch that never forms.
+const formationEnded = "it ended, and this launch never forms: "
+
+// waits is what the status says from now on.
+func (f *firstFormation) waits(what string) { f.said.Store(&what) }
+
+// status is nil for a launch without a formation directory. The admin socket asks beside the dial loop.
+func (f *firstFormation) status() *admin.OrderedFormation {
+	if f == nil {
+		return nil
+	}
+	what := *f.said.Load()
+	return &admin.OrderedFormation{ID: f.id.String(), Formed: what == "", Waits: what}
 }
 
 func checkFormationDir(c Config, o serveOptions) error {
 	name := o.formationDir
-	if o.restart || o.restartPort == 0 || !c.AllOriginPromises || !c.AllOriginReadiness {
-		return errors.New("ordered formation needs a first launch with ordered port, readiness and promises")
+	if err := checkFormationKeys(c, o); err != nil {
+		return err
 	}
 	for _, other := range []string{c.ControlDir, c.VolumeDir, c.Mountpoint, c.AllOriginAuthority} {
 		if other != "" && (containsPath(name, other) || containsPath(other, name)) {
@@ -49,6 +68,30 @@ func checkFormationDir(c Config, o serveOptions) error {
 	}
 	if !emptyDir(name) {
 		return errors.New("ordered formation directory must start empty")
+	}
+	return nil
+}
+
+// checkFormationKeys: a daemon that can be taken over forms without the ordered port. That port is for the return of C,
+// which seals and replaces a launch beside the steps of a takeover. A formation does not need it.
+func checkFormationKeys(c Config, o serveOptions) error {
+	switch {
+	case o.restart || !c.AllOriginPromises || !c.AllOriginReadiness:
+		return errors.New("ordered formation needs a first launch, without --restart, with readiness and promises")
+	case !c.AllOriginTakeover && o.restartPort == 0:
+		return errors.New("ordered formation needs the ordered port, unless the daemon has all_origin_takeover")
+	case c.AllOriginTakeover:
+		return checkTakeoverFormation(c, o)
+	}
+	return nil
+}
+
+// checkTakeoverFormation keeps out what checkRestartPort does, but for what a takeover needs: the clients, their
+// checkpoints and the catch-up between all nodes.
+func checkTakeoverFormation(c Config, o serveOptions) error {
+	if o.restartPort != 0 || o.restart || o.versionGate || c.AllOriginTransition || c.AllOriginAcceptLoss || c.AllOriginSnapshotHolder != "" ||
+		c.AllOriginEmergency || c.AllOriginEmergencyBootGate || c.Trim || o.assemble != nil || o.retention != nil {
+		return errors.New("the first formation of a daemon with all_origin_takeover excludes the ordered port, --restart, a version gate, transitions, accepted loss, snapshots, emergency and trim")
 	}
 	return nil
 }
@@ -73,6 +116,7 @@ func (s *replicationServe) beginFormation(ctx context.Context, newRoot bool) err
 		return err
 	}
 	s.formation = &firstFormation{dir: dir, id: id}
+	s.formation.waits("no authority is installed: authority-register, and then authority-install on each node")
 	return nil
 }
 
@@ -91,17 +135,13 @@ func (f *firstFormation) step(ctx context.Context, s *replicationServe) {
 		}
 		links = current
 	}
-	a, h, ok := sessions.Candidate()
-	if !ok {
-		return
-	}
-	for _, member := range a.Admitted {
-		if member != a.Sequencer.Node && member != a.OwnerPartner.Node {
-			if err := sessions.CheckActivation(ctx, s.restartReader(), h, member); err != nil {
-				s.report("formation coordination", record.UUID{}, err)
-				return
-			}
+	a, err := f.coordinated(ctx, s)
+	s.report("formation coordination", record.UUID{}, err)
+	if err != nil {
+		if !f.committed {
+			f.waits(cutError(err))
 		}
+		return
 	}
 	if f.committed {
 		if err := sessions.RepeatFormation(ctx, f.commit, links); err != nil {
@@ -115,12 +155,33 @@ func (f *firstFormation) step(ctx context.Context, s *replicationServe) {
 	if err != nil {
 		s.report("formation", record.UUID{}, err)
 		f.finished = true
+		f.waits(formationEnded + cutError(err))
 		return
 	}
 	f.finished = done
-	if done {
+	if !done {
+		f.waits(f.lacks)
+	} else {
+		f.waits("")
 		s.log.Info("ordered formation committed", "formation", f.id.String())
 	}
+}
+
+// coordinated is the authority to form, if etcd and this node's floor say so now.
+func (f *firstFormation) coordinated(ctx context.Context, s *replicationServe) (record.NormalAuthority, error) {
+	sessions := normalnode.RestartSessions{Node: s.node}
+	a, h, err := sessions.FormationCandidate()
+	if err != nil {
+		return a, err
+	}
+	for _, member := range a.Admitted {
+		if member != a.Sequencer.Node && member != a.OwnerPartner.Node {
+			if err := sessions.CheckFormation(ctx, s.restartReader(), h, member); err != nil {
+				return a, err
+			}
+		}
+	}
+	return a, nil
 }
 
 func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a record.NormalAuthority) (bool, error) {
@@ -129,7 +190,7 @@ func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a reco
 		if err != nil {
 			return false, err
 		}
-		f.local = att
+		f.local, f.lacks = att, "the attestations of the other nodes"
 		return false, f.emit(ctx, "attestation", att)
 	}
 	if !f.commit.Manifest.Formation.Valid() {
@@ -144,7 +205,7 @@ func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a reco
 	}
 	sessions := normalnode.RestartSessions{Node: n}
 	links, ok := sessions.FormationLinks(f.commit.Manifest)
-	if !ok {
+	if f.lacks = "a session with A, or at A with both others"; !ok {
 		return false, nil
 	}
 	if f.local.Member != a.Sequencer && f.announced != links {
@@ -168,6 +229,7 @@ func (f *firstFormation) finish(ctx context.Context, n *normalnode.Node, links n
 	case errors.Is(err, normalnode.ErrCommittedNotSent):
 		// Commit succeeded. Retry delivery without reporting SERVING again.
 	case errors.Is(err, normalnode.ErrNotFormable), errors.Is(err, normalnode.ErrNotReady):
+		f.lacks = "the votes of the other nodes: " + cutError(err)
 		return false, nil // votes can still be in flight
 	default:
 		return false, err
@@ -237,6 +299,7 @@ func collectFormation[T normalnode.FormationReceipt | normalnode.FormationAttest
 	for _, member := range a.Admitted {
 		raw, err := f.read(ctx, formationFile(member, kind))
 		if errors.Is(err, fs.ErrNotExist) {
+			f.lacks = "the file " + formationFile(member, kind) + " in " + f.id.String()
 			return nil, nil
 		}
 		if err != nil {

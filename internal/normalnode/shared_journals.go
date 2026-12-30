@@ -23,8 +23,9 @@ type SharedJournals struct {
 	// installed is when the checkpoint that a resync installed on backend was read whole.
 	installed receiver.InstalledReadback
 
-	mu   sync.Mutex // held while a source opens
-	open map[record.OriginStream]*SharedJournal
+	mu    sync.Mutex // held while a source opens
+	open  map[record.OriginStream]*SharedJournal
+	ended map[record.OriginStream]bool // EndWork; the streams without their journals
 }
 
 // NewSharedJournals opens nothing.
@@ -81,9 +82,42 @@ func (s *SharedJournals) Journal(ctx context.Context, stream record.OriginStream
 	if err != nil {
 		return nil, err
 	}
+	if s.ended[withoutJournal(stream)] {
+		if err := src.EndWork(ctx); err != nil {
+			return nil, err
+		}
+	}
 	j := &SharedJournal{OriginSource: src, stream: stream}
 	s.open[stream] = j
 	return j, nil
+}
+
+// EndWork ends the work of node's own streams under a, open or not yet, for the life of this launch
+// (segment.OriginSource.EndWork). It waits for each append that runs, no longer than ctx.
+func (s *SharedJournals) EndWork(ctx context.Context, a record.NormalAuthority, node record.UUID) error {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return err
+	}
+	defer s.mu.Unlock()
+	if s.ended == nil {
+		s.ended = map[record.OriginStream]bool{}
+	}
+	for _, v := range a.Volumes {
+		s.ended[record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: node}] = true
+	}
+	for stream, j := range s.open {
+		if s.ended[withoutJournal(stream)] {
+			if err := j.EndWork(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func withoutJournal(s record.OriginStream) record.OriginStream {
+	s.Journal = record.UUID{}
+	return s
 }
 
 // Open implements Journals.

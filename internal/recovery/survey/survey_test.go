@@ -140,8 +140,10 @@ func TestMarkOfLossWaits(t *testing.T) {
 // still show it is enough by itself.
 func TestEachTraceOfALostEnd(t *testing.T) {
 	for name, trace := range map[string]func(*history, *Disk){
-		"nothing left":  nil,
-		"copy":          func(h *history, d *Disk) { d.Journals = []Journal{{streamOf(nC), raws(h.nodes[nC].journal)}} },
+		"nothing left": nil,
+		"copy": func(h *history, d *Disk) {
+			d.Journals = []Journal{{Stream: streamOf(nC), Frames: raws(h.nodes[nC].journal)}}
+		},
 		"checkpoint":    func(h *history, d *Disk) { d.Statements = []selection.Statement{{Stream: streamOf(nC), Through: 2}} },
 		"released slot": func(_ *history, d *Disk) { d.Selected = 1 },
 		"selection":     func(h *history, d *Disk) { h.sync(nA); *d = h.disk(nA) },
@@ -155,7 +157,7 @@ func TestEachTraceOfALostEnd(t *testing.T) {
 			for n := range nodes {
 				all[n] = h.disk(n)
 			}
-			all[nA].Journals = []Journal{{streamOf(nA), raws(memory[:1])}}
+			all[nA].Journals = []Journal{{Stream: streamOf(nA), Frames: raws(memory[:1])}}
 			if trace != nil {
 				n := nB
 				if name == "selection" {
@@ -163,7 +165,7 @@ func TestEachTraceOfALostEnd(t *testing.T) {
 				}
 				trace(h, &all[n])
 			}
-			all[nC].Journals = []Journal{{streamOf(nC), raws(h.nodes[nC].journal[:1])}}
+			all[nC].Journals = []Journal{{Stream: streamOf(nC), Frames: raws(h.nodes[nC].journal[:1])}}
 			var reports []Report
 			for _, d := range all {
 				r, err := Seal(h.auth, h.promise(), d)
@@ -225,7 +227,7 @@ func TestRecordsEncode(t *testing.T) {
 		}
 	}
 	c := h.reports()[nC].Records[0]
-	if c.IssuedThrough != 2 || len(c.Unresolved) != 1 || len(c.Retained) != 1 || len(c.Frontiers) != 1 || c.Frontiers[0].Durable != 1 {
+	if c.IssuedThrough != 2 || len(c.Unresolved) != 1 || len(c.Retained) != 0 || len(c.Frontiers) != 1 || c.Frontiers[0].Durable != 1 {
 		t.Fatalf("C's report: %+v", c)
 	}
 }

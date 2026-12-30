@@ -140,9 +140,11 @@ Resolve grants in predecessor order, before admitting a successor grant:
   the whole cut, also one that rests on no absence, until a named person clears it. And
   if a node is lost behind an accepted equivalent, a grant without a choice waits: that
   disk may have held the only statement against the seal. Only a named person ends that
-  wait, never time.
+  wait, never time. *One exception, 2026-12-30:* if only the old sequencer is lost and
+  [the rule for that](19-the-successor.md#without-the-disk-of-a) holds, the whole disk of
+  O is enough.
   *Before:* the seal alone was enough. *Code:* `selection.Select` holds each seal against
-  the sealed disk of every admitted node, and without all of them no choice counts as
+  the sealed disk of every admitted node, and without all of them (but that of a lost A) no choice counts as
   absent; `recovery/survey` makes both from the bytes of the journals. No daemon calls it.
 - Transactions use their protected prepare/decision rules: all bound prepares
   precede COMMIT; an existing COMMIT never becomes ABORT. Unknown decisions gate

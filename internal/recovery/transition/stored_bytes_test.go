@@ -1,6 +1,7 @@
 package transition
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -157,5 +158,78 @@ func TestTheCodecKeepsBytesToTheIntent(t *testing.T) {
 		if _, err := Encode(r); (err == nil) != x.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// c3 is a Closer whose C3 stores a request when it is asked, and sends it only when it is asked again.
+type c3 struct {
+	*sender
+	w     *world
+	named func() [][]Evidence
+	fresh []record.Hash // what the next calls store
+	sent  []record.Hash
+}
+
+func (s *c3) StoredBytes(_ context.Context, r Request) ([]record.Hash, error) {
+	if r.Step.ID != "C3" {
+		return nil, nil
+	}
+	return slices.SortedFunc(slices.Values(s.stored), func(a, b record.Hash) int { return bytes.Compare(a[:], b[:]) }), s.err
+}
+
+func (s *c3) Perform(ctx context.Context, r Request) (Outcome, error) {
+	if r.Step.ID != "C3" {
+		return s.sender.Perform(ctx, r)
+	}
+	if len(s.fresh) > 0 {
+		s.stored, s.fresh = append(slices.Clone(s.stored), s.fresh[0]), s.fresh[1:]
+		return Outcome{Hold: Waiting, Reason: "close:x"}, nil
+	}
+	named := s.named()
+	for _, h := range s.stored {
+		if len(named) == 0 || !slices.ContainsFunc(named[len(named)-1], func(e Evidence) bool { return e.Digest == h }) {
+			s.w.t.Errorf("%x is sent, and the last INTENT does not name it: %v", h[:1], named)
+		}
+	}
+	s.sent = s.stored
+	return s.evidence(r), nil
+}
+
+// C3 alone may write another INTENT, with each request before and the new one, and before the new one is sent. A
+// restart reads the last. A request that is gone is found there too.
+func TestC3WritesAFurtherIntent(t *testing.T) {
+	w := newWorld(t)
+	c := w.begin(TriggerSequencer)
+	intents := func() (out [][]Evidence) {
+		for _, r := range w.log(t).Records() {
+			if r.Type == TypeIntent && r.Step == codeC3 && *r.Instance == nodeX {
+				out = append(out, r.Evidence)
+			}
+		}
+		return out
+	}
+	s := &c3{sender: &sender{fake: w.fake}, w: w, fresh: []record.Hash{{2}, {1}}, named: intents}
+	c.cfg.Closer = s
+	w.fail = "C3.after-effect"
+	run := func(c *Controller) (st Status, err error) { // without a wait
+		for err == nil && c.Result() == Active && !st.OperatorNeeded {
+			st, err = c.Step(t.Context())
+		}
+		return st, err
+	}
+	for i := range 3 { // the crash comes behind each effect: twice behind a new request, once behind what was sent
+		if _, err := run(c); !errors.Is(err, errCrash) {
+			t.Fatal(i, err)
+		}
+		c = w.crash()
+		c.cfg.Closer, w.fail = s, "C3.after-effect"
+	}
+	named := intents()
+	if len(named) != 3 || len(named[0]) != 0 || len(named[1]) != 1 || len(named[2]) != 2 || len(s.sent) != 2 {
+		t.Fatalf("%v, sent %v", named, s.sent)
+	}
+	s.stored, w.fail = s.stored[:1], ""
+	if st, err := run(c); err != nil || st.WaitReason != "quarantined:bytes:C3" {
+		t.Fatalf("%+v %v", st, err)
 	}
 }

@@ -55,6 +55,7 @@ type OriginSource struct {
 	openFirst  uint64
 	openBytes  int64
 	openHash   hash.Hash
+	worked     bool // see EndWork
 	err        error
 }
 
@@ -265,6 +266,9 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 			return record.NormalRef{}, fmt.Errorf("origin source duplicate conflict: %w", ErrCorrupt)
 		}
 		return ref, nil
+	}
+	if err := s.afterWork(ref); err != nil {
+		return record.NormalRef{}, err
 	}
 	f, err := s.admit(data, spooled)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"strings"
 
@@ -368,6 +369,16 @@ func readEvidence(ctx context.Context, backend Backend, name string) (_ []byte, 
 // a sibling tree outside every stream directory on the same filesystem.
 func TornEvidenceDirectory(s record.OriginStream) string {
 	return "origin-v3/torn-evidence/" + strings.TrimPrefix(OriginDirectory(s), "origin-v3/")
+}
+
+// AsidePlace is the sequence in the name of a cut frame that was set aside, or of the note beside it. A cut seal has the
+// number of its instance there and no place among the frames: then it is behind all of them. ok is false for another name.
+func AsidePlace(name string) (place uint64, ok bool) {
+	number, _, _ := strings.Cut(name, ".")
+	if _, seal := SealNumber(number + ".seal"); seal {
+		return math.MaxUint64, true
+	}
+	return FrameNumber(number + ".hfsn")
 }
 
 // TornEvidencePath names released evidence by sequence and exact SHA-256, so a

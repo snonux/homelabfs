@@ -199,15 +199,19 @@ func TestReviewAd5T17SecretsInErrors(t *testing.T) {
 	}
 }
 
-// Finding 4, the tools. The file for an ordered formation or for a takeover cannot come from
-// authority-first: it wants client I/O and refuses readiness, and both need readiness.
+// Finding 4, the tools. authority-first still wants client I/O and refuses readiness, which an
+// ordered formation needs. Cured: the file for one comes with --ordered, and only for it.
 func TestReviewAd5T17NoToolForTheOrderedFile(t *testing.T) {
 	c := Config{AllOriginClientIO: true, AllOriginPort: 1, AllOriginCluster: "/cluster"}
-	if err := checkFirstKeys(c); err != nil {
-		t.Fatal(err)
+	if checkFirstMode(c, false) != nil || checkFirstMode(c, true) == nil {
+		t.Fatal("a daemon without readiness")
 	}
-	c.AllOriginReadiness = true
-	if checkFirstKeys(c) == nil {
-		t.Fatal("cured")
+	c = Config{AllOriginReadiness: true, AllOriginPromises: true, AllOriginEtcdEndpoints: []string{"https://127.0.0.1:1"}, AllOriginPort: 1, AllOriginCluster: "/cluster"}
+	if err := checkFirstMode(c, true); err != nil || checkFirstMode(c, false) == nil {
+		t.Fatalf("a daemon of an ordered formation: %v", err)
+	}
+	c.Trim = true
+	if checkFirstMode(c, true) == nil {
+		t.Fatal("trim")
 	}
 }

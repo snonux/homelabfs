@@ -49,6 +49,8 @@ type Sessions struct {
 	events secevent.Hook
 	tell   Teller // nil: this node says nothing of itself
 
+	reports Reporter // nil: it makes no reports
+
 	mu   sync.Mutex
 	said map[record.UUID]*nodeSaid // by the node that asked, which the carrier has checked
 }
@@ -156,6 +158,8 @@ func askedUnder(payload any) (record.UUID, bool) {
 		return p.Ask, true
 	case record.TakeoverQuestion:
 		return p.Ask, true
+	case record.ReportAsk:
+		return p.Ask, true
 	}
 	return record.UUID{}, false
 }
@@ -198,9 +202,12 @@ func (v *session) answer(ctx context.Context, m record.NormalControl, at time.Ti
 	}()
 	var reply any
 	var err error
-	if ask, ok := m.Payload.(record.StepAsk); ok {
+	switch ask := m.Payload.(type) {
+	case record.StepAsk:
 		reply, err = v.reply(ctx, m.Header, ask, at)
-	} else {
+	case record.ReportAsk:
+		reply = v.report(ctx, m.Header, ask)
+	default:
 		reply, err = v.facts(ctx, id, at)
 	}
 	if err != nil {

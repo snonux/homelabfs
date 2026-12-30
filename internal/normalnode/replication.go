@@ -95,6 +95,7 @@ type ReplicationConfig struct {
 	Checkpoints          *CheckpointOptions
 	Client               *ClientOptions
 	Takeover             *TakeoverOptions
+	EtcdGate             bool // etcd_gate.go: closed until EtcdGate.Open. It needs Takeover, Promises and Client
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -179,6 +180,8 @@ type Replication struct {
 	// Node.wrongKeyFor).
 	wrongKey atomic.Pointer[keyRefusal]
 	closed   bool
+
+	etcdGate *EtcdGate // P7's gate (startEtcdGate), or nil; set before the first install
 
 	lease authorityLease // excludes a retention pass; taken before mu
 }

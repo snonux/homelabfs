@@ -39,6 +39,7 @@ type etcdMembers struct {
 
 func startEtcdMembers(t *testing.T, n int) *etcdMembers {
 	t.Helper()
+	takesTurn(t)
 	e := &etcdMembers{t: t, pki: newEtcdPKI(t), servers: make([]*embed.Etcd, n)}
 	cert, key := e.pki.identity(t, "server", true)
 	var peers []string

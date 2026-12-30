@@ -2,15 +2,19 @@
 
 package daemoncli
 
-// The proof of T9 with clients (slice 9f of task ad5): A is not lost, only said to be, and serves until D3 stops the other two.
+// The proof of T9 with clients (slice 9f of task ad5): A is not lost, only said to be, and serves until D2: the etcd gate
+// of every node ends at the reservation.
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
@@ -59,14 +63,13 @@ func (s *seat) keepsEveryWrite() {
 }
 
 // Clients of B and C write all the time while a takeover goes on beside an A that lives. Its controller goes through, or is
-// killed at one point. As long as no node was asked for D3 the volume serves on, also behind the end of a controller at C, if C
-// had no write of its own under way: then A waits for it (WAITING(slot-holder)), as without a takeover. The end of B is that of
-// the partner that every commit needs. In the end no write that a client was told is done is lost.
+// killed at one point. Within seconds of the reservation the volume serves nobody, also if the controller ends before it asks any node for
+// D3. In the end no write that a client was told is done is lost.
 func TestTakeoverKeepsEveryWrite(t *testing.T) {
 	for _, x := range []struct {
 		m     int
 		point string
-		quiet bool // no client at the controller's node: the other one writes on until D3
+		quiet bool // no client at the controller's node
 	}{{2, nowhere, false}, {2, beforeD3, true}, {2, "D3 there sent", false}, {2, "D3 here answered", false}, {2, "step 13 written", false},
 		{1, nowhere, false}, {1, beforeD3, false}, {1, "D3 there sent", false}} {
 		t.Run(nameOf(x.m)+"/"+x.point, func(t *testing.T) {
@@ -78,10 +81,12 @@ func TestTakeoverKeepsEveryWrite(t *testing.T) {
 				s.keepsEveryWrite()
 				return
 			}
-			_, _, _ = s.start(x.m) // it ends in the middle, or was quicker
+			if r, err := s.begins(x.m); err != nil && !errors.Is(err, admin.ErrTakeoverUnknown) { // it ends in the middle, or was quicker
+				t.Fatal(r, err)
+			}
 			s.dies(x.point)
 			if x.quiet {
-				s.p.moves(3 - x.m)
+				s.servesNobody()
 			}
 			if live := s.controller(x.m).Attempt; x.m == 2 {
 				s.goesOn(live)
@@ -90,6 +95,23 @@ func TestTakeoverKeepsEveryWrite(t *testing.T) {
 			}
 			s.keepsEveryWrite()
 		})
+	}
+}
+
+// servesNobody: no node was asked to stop, and yet no client is told that a write is done once the gate of its node has ended.
+func (s *seat) servesNobody() {
+	s.t.Helper()
+	m := 3 - s.m
+	if n := len(s.answers(m)); n != 0 {
+		s.t.Fatalf("daemon %d has %d answers", m, n)
+	}
+	for _, i := range []int{0, m} {
+		s.await("the end of the gate of "+nameOf(i), func() bool { return s.serves[i].etcdGate.keeper.Status().State == etcdgate.Superseded })
+	}
+	before := s.p.acknowledged(m)
+	time.Sleep(50 * proofPause)
+	if now := s.p.acknowledged(m); now != before {
+		s.t.Fatalf("%d writes at %s were acknowledged behind the reservation", now-before, nameOf(m))
 	}
 }
 

@@ -312,11 +312,8 @@ func (n *Node) commitFormation(ctx context.Context, c FormationCommit, links *Fo
 		err = n.authenticated(authority, hash, c.Manifest)
 	}
 	if err == nil && links != nil {
-		if current, ok := (RestartSessions{Node: n}).FormationLinks(c.Manifest); !ok || current != *links {
-			return ErrNotReady
-		}
-	}
-	if err == nil {
+		err = n.recordOrdered(ctx, c.Manifest, authority, *links)
+	} else if err == nil {
 		err = n.recordCommitted(ctx, c.Manifest)
 	}
 	if err != nil {

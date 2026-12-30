@@ -180,6 +180,9 @@ func (r Result) Clear() bool { return len(r.Found) == 0 && r.More == 0 }
 type Extra struct {
 	Name string
 	Data []byte
+	// Intended says that Data is one whole frame that this node was about to write itself. What it names counts as
+	// ever, but its own place is no word that somebody has the frame: a cut there is what is left of it.
+	Intended bool
 }
 
 // Scan reads all of root, a stopped node's journal root, and extra. own is the cut end
@@ -194,7 +197,7 @@ func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.Ow
 	}
 	for _, e := range extra {
 		s.count(e.Data)
-		if err := s.take(e.Name, func(n *names) error { n.loose("a record", e.Data); return nil }); err != nil {
+		if err := s.take(e.Name, e.look); err != nil {
 			return Result{}, err
 		}
 	}
@@ -207,6 +210,18 @@ func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.Ow
 	}
 	slices.Sort(s.out.Nodes)
 	return s.out, nil
+}
+
+func (e Extra) look(n *names) error {
+	if !e.Intended {
+		n.loose("a record", e.Data)
+		return nil
+	}
+	r, err := record.DecodeNormal(e.Data)
+	if err == nil {
+		n.walk(r.Payload)
+	}
+	return err
 }
 
 // short lists the journals that this disk has less of than its node confirmed. The words of

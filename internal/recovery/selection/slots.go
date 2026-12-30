@@ -1,6 +1,8 @@
 package selection
 
 import (
+	"slices"
+
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
 )
@@ -112,7 +114,7 @@ func (s *state) gather(g Grant) (slotFacts, bool) {
 			target = &f.commit
 		}
 		switch {
-		case c.Ref.Creator != g.Origin:
+		case !s.mayChoose(g, c):
 			s.block(ReasonContradiction, g.Serial, g.Origin, "choice created by another launch")
 			ok = false
 		case *target != nil && (*target).Ref != c.Ref:
@@ -126,6 +128,37 @@ func (s *state) gather(g Grant) (slotFacts, bool) {
 		f.protected = f.protected || r.Grant == g.Ref
 	}
 	return f, s.checkReport(g, f) && s.gatherSelection(g, &f) && ok
+}
+
+// mayChoose reports whether c is by the launch that had the say over g: the grant's own, or
+// after a restart the next one of its node, which can only DECLINE what the sequencer sealed as
+// open. Then a choice of the earlier launch is none: it had none when it was sealed.
+func (s *state) mayChoose(g Grant, c Choice) bool {
+	own := c.Ref.Creator == g.Origin
+	choice := uint8(2)
+	if c.Commit {
+		choice = 1
+	}
+	may := own
+	for _, a := range s.in.Adoptions {
+		if a.Grant != g.Ref {
+			continue
+		}
+		chooses := a.By.Chooses(a.Slot, g.Origin, c.Ref.Creator, choice)
+		if own {
+			may = may && chooses
+		} else {
+			may = may || chooses && a.follows(c.Ref)
+		}
+	}
+	return may || s.declinedByNext(g, c)
+}
+
+// follows reports whether a listed report comes before the choice in its stream, as R02 wants.
+func (a Adoption) follows(choice record.NormalRef) bool {
+	return slices.ContainsFunc(a.Reports, func(r record.NormalRef) bool {
+		return r.Stream == choice.Stream && r.Creator == choice.Creator && r.Sequence < choice.Sequence
+	})
 }
 
 // checkReport quarantines a choice the origin's sealed report denies.

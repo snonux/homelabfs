@@ -10,7 +10,7 @@ import (
 // Request is one step's identical request. Its idempotency key is (Attempt,
 // Step.Code, Instance): a retry after a crash or a lost reply sends the same
 // key, never a new one, so a participant answers it from persisted state. Only C3 may
-// follow a broker's UNKNOWN with a new request (Takeover, part 8, T2); not built yet.
+// follow a broker's UNKNOWN with a new request, for which it writes a further INTENT (ByteSender).
 type Request struct {
 	Attempt  record.UUID
 	Header   AttemptHeader
@@ -65,7 +65,10 @@ var ErrBytes = errors.New("transition: the stored bytes of the step are missing 
 // the same for ever (docs/spec/Takeover/08-rc01-close-and-notes.md, "Bytes first"). StoredBytes gives
 // the SHA-256 of each, rising, and none for any other step. The bytes are synced when it returns; it
 // builds them only if none were ever named in an INTENT, else it says ErrBytes. The controller asks
-// before the first INTENT, which carries the digests, and before each repeat, which has to have the same.
+// before the first INTENT, which carries the digests, and before each repeat, which has to have the same. At C3 alone
+// there may be more of them later, as whether a guest has to be stopped is only known once the broker was asked, and as
+// a new request may follow UNKNOWN. The controller then writes a further INTENT with all of them before it goes on, so
+// what C3 has just stored it sends in a later Perform. One that an INTENT named and that is gone is ErrBytes there too.
 type ByteSender interface {
 	StoredBytes(ctx context.Context, r Request) ([]record.Hash, error)
 }

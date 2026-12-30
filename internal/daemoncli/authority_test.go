@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"golang.org/x/sys/unix"
 )
 
@@ -117,6 +118,27 @@ func TestAuthorityInstallRefusals(t *testing.T) {
 	}
 	if _, err := os.Lstat(authority); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused install wrote the authority: %v", err)
+	}
+}
+
+// An authority that says a setting of all_origin_nameless_end is for a node with that setting.
+func TestAuthorityInstallHoldsTheKeyToTheAuthority(t *testing.T) {
+	c, name := fixtureConfig(t)
+	c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
+	writeAllOrigin(t, name, c)
+	a := installable(t, c)
+	var out bytes.Buffer
+	a.ManifestSHA256 = record.SettingsManifest(true)
+	err := Run(t.Context(), install(name, writeSource(t, a, nil)), &out, &out)
+	if !errors.Is(err, nextview.ErrSettingDiffers) || !strings.Contains(err.Error(), "all_origin_nameless_end") {
+		t.Fatalf("the other setting: %v", err)
+	}
+	if _, err := os.Lstat(c.AllOriginAuthority); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused install wrote the authority: %v", err)
+	}
+	a.ManifestSHA256 = record.SettingsManifest(false)
+	if err := Run(t.Context(), install(name, writeSource(t, a, nil)), &out, &out); err != nil {
+		t.Fatal(err)
 	}
 }
 
