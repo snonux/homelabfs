@@ -124,8 +124,18 @@ func (x *activated) secondInput() nextview.Input {
 	promise := record.TransitionPromise{PredecessorAuthority: x.asks[2].Hash}
 	var disks []survey.Disk
 	var reports []survey.Report
+	// The pair lives and may still write for itself, and the disks are read one after the other: only a second look that finds the same is one moment.
+	var journals, again [3][]survey.Journal
+	x.p.await("disks that nobody writes to", func() bool {
+		for m := range again {
+			again[m] = x.p.journalsOf(m)
+		}
+		same := reflect.DeepEqual(journals, again)
+		journals = again
+		return same
+	})
 	for m := range x.p.serves {
-		d := survey.Disk{Reporter: x.p.launch(m), Lifetimes: x.p.lives[m], Journals: x.p.journalsOf(m)}
+		d := survey.Disk{Reporter: x.p.launch(m), Lifetimes: x.p.lives[m], Journals: journals[m]}
 		r, err := survey.Seal(next, promise, d)
 		if err != nil || r.Disk.Unread != "" {
 			x.t.Fatalf("the disk of daemon %d: %v, %s", m, err, r.Disk.Unread)

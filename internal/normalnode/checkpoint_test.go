@@ -519,7 +519,8 @@ func TestCheckpointRefusesAnotherLineage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Authority, m.Archive = record.Hash{9}, nil
+	m.Authority, m.Archive, m.Slots = record.Hash{9}, nil, nil
+	m.Cut.Slot.Authority = m.Authority
 	if m.Baseline, err = s.Put(t.Context(), []byte("theirs")); err != nil {
 		t.Fatal(err)
 	}
@@ -533,6 +534,27 @@ func TestCheckpointRefusesAnotherLineage(t *testing.T) {
 	c.producer()
 	if err := c.p.pass(t.Context()); !errors.Is(err, errCheckpointLineage) {
 		t.Fatalf("succeeded another lineage: %v", err)
+	}
+	// By takeovers the authority came of others, and then of that one. Its first checkpoint follows theirs by name, from its own first slot.
+	hash := ptHash(t, c.in.Authority)
+	c.a.roles.inherited.Store(&succession{hash: hash, before: []record.Hash{{7}, {8}}})
+	if err := c.p.pass(t.Context()); !errors.Is(err, errCheckpointLineage) {
+		t.Fatalf("succeeded one that it did not come of: %v", err)
+	}
+	c.a.roles.inherited.Store(&succession{hash: hash, before: []record.Hash{{7}, {9}}})
+	theirs, err := record.ClosureCheckpointDigest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.pass()
+	n, _ := c.current("ours again")
+	if n.Authority != hash || n.Predecessor == nil || *n.Predecessor != theirs || len(n.Slots) == 0 || n.Slots[0].Serial != 1 {
+		t.Fatalf("the first one of this authority: %+v", n)
+	}
+	c.create("three", "four")
+	c.pass()
+	if next, _ := c.current("and the next"); next.Authority != hash || next.Predecessor == nil || *next.Predecessor == theirs || next.Slots[0].Serial != n.Cut.Slot.Serial+1 {
+		t.Fatalf("the second one: %+v", next)
 	}
 }
 

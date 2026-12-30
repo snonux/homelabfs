@@ -241,7 +241,7 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 	}
 	current, ok, err := store.Current()
 	if err != nil || !ok || current.Manifest.Authority != cl.hash {
-		return true, false, err // another authority's: gather refuses it
+		return true, false, err // another authority's: gather refuses it, or the first of this one follows it
 	}
 	serial := current.Manifest.Cut.Slot.Serial
 	due, left = k.Slot.Serial >= serial+enough, p.leaving(cl, current.Manifest.Cut) != nil
