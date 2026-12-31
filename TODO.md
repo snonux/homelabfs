@@ -280,7 +280,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/or3.md) · needs `8r3`
 
 - State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is built and reviewed, off by default (R1 to R6 of [the design](docs/design/Rollback-in-the-daemon.md)): with `all_origin_restored` three new daemons begin with the files of a set, by `rollback-check`, `-state`, `-plan`, `-approve`, `-run`, `-shut`, `-retire` and `-install`. Shown in three VMs with real ZFS and a Linux client, also behind an older etcd ([seen](docs/design/Rollback-in-the-daemon.md#seen-in-vms)).
-- Next: A tool that makes the directory for `--set-dir` out of a held set; only tests can. A set with transactions is refused. `8r3` is only a check.
+- Also: `snapshot pack`, `seal` and `key` [make a set to keep](docs/spec/Backup-policy/06-pack-and-seal.md) out of a held one, and the rollback takes it.
+- Next: Nothing that is ready. A set with transactions is refused. `8r3` is only a check.
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 

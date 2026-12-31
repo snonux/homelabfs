@@ -45,7 +45,7 @@ func TestReviewUndeliveredSlowHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("launch", serve.node.Identity().Incarnation)
-	go victimClient(ctx, serve, func(int) bool { return present(filepath.Join(filepath.Dir(config), noWrite)) })
+	go victimClient(ctx, serve, restsAt(config))
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +82,7 @@ func endsUndelivered(t *testing.T, m int, early, busy bool, delivered ...time.Du
 	time.Sleep(1100 * time.Millisecond)
 	if !busy {
 		puts(noWrite)
-		for before := -1; before != len(b.said("done")); time.Sleep(300 * time.Millisecond) {
-			before = len(b.said("done"))
-		}
+		p.rests(b)
 	}
 	b.kill9(t, p.configs[m])
 	return p
@@ -93,8 +91,12 @@ func endsUndelivered(t *testing.T, m int, early, busy bool, delivered ...time.Du
 // lastPass is what A says of its last pass, once the others wrote on for a while.
 func (p *proof) lastPass(other int) (wrote int, last string) {
 	from := p.acknowledged(other)
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && p.acknowledged(other)-from < 150; {
-		time.Sleep(50 * time.Millisecond)
+	// A busy machine is slow, but it does not stand still: 20 s without a write is the end.
+	start := time.Now()
+	for moved := start; wrote < 150 && time.Since(moved) < 20*time.Second && time.Since(start) < proofPatience; time.Sleep(50 * time.Millisecond) {
+		if now := p.acknowledged(other) - from; now != wrote {
+			wrote, moved = now, time.Now()
+		}
 	}
 	if lag, err := p.serves[0].catchUp.AdminReplicationLag(p.t.Context()); err == nil && lag.Retirement != nil {
 		last = lag.Retirement.State + " " + lag.Retirement.LastPass

@@ -511,6 +511,18 @@ func entries(items []item) ([]barrier.Entry, error) {
 	return out, nil
 }
 
+// Frames returns the known records as they are in A's stream. Unlike Entries it does not ask whether some are missing: the caller looks for those that
+// it needs.
+func (b *Book) Frames(ctx context.Context) (out [][]byte, _ error) {
+	items, _, err := b.list(ctx)
+	for _, i := range items {
+		if i.kind == record.SnapshotItemRecord {
+			out = append(out, bytes.Clone(i.body))
+		}
+	}
+	return out, err
+}
+
 // epochOf is the epoch of the book's volume in authority.
 func (b *Book) epochOf(authority record.NormalAuthority) (uint64, error) {
 	for _, v := range authority.Volumes {
