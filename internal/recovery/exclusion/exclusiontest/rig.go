@@ -237,6 +237,26 @@ func (r *Rig) clone(s *fencebroker.MemStore) *fencebroker.MemStore {
 // before a guest starts again.
 func (r *Rig) Fence(node record.UUID, predecessor record.Authority) {
 	r.T.Helper()
+	r.FenceTo(node, predecessor, fencebroker.Completed)
+}
+
+// FenceTo is Fence, which has to end so.
+func (r *Rig) FenceTo(node record.UUID, predecessor record.Authority, outcome fencebroker.Outcome) {
+	r.T.Helper()
+	if res, err := r.stop(node, predecessor); err != nil || res.Outcome != outcome {
+		r.T.Fatal(res, err)
+	}
+}
+
+// StopOf is Fence that may fail.
+func (r *Rig) StopOf(node record.UUID, predecessor record.Authority) error {
+	r.T.Helper()
+	_, err := r.stop(node, predecessor)
+	return err
+}
+
+func (r *Rig) stop(node record.UUID, predecessor record.Authority) (fencebroker.Result, error) {
+	r.T.Helper()
 	recovery := ID(5, byte(len(r.plans)+1))
 	run, err := r.Run(r.T.Context(), recovery, codec.Target{})
 	if err != nil {
@@ -250,9 +270,7 @@ func (r *Rig) Fence(node record.UUID, predecessor record.Authority) {
 	if err != nil {
 		r.T.Fatal(err)
 	}
-	if res, err := r.Broker.Submit(r.T.Context(), raw); err != nil || res.Outcome != fencebroker.Completed {
-		r.T.Fatal(res, err)
-	}
+	return r.Broker.Submit(r.T.Context(), raw)
 }
 
 func artifact(n int) record.Artifact {

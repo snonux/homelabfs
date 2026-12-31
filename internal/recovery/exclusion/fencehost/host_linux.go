@@ -303,7 +303,8 @@ func (h *Host) Start(ctx context.Context, name string) (codec.Target, error) {
 		return codec.Target{}, errors.Join(fmt.Errorf("fencehost: %s runs already: %v", g.name, running), err)
 	}
 	l := codec.NodeLaunch{Node: g.member.Node, Incarnation: draw(), Launch: draw()}
-	if err := h.permit(ctx, g, l); err != nil {
+	l, err = h.permit(ctx, g, l)
+	if err != nil {
 		return codec.Target{}, err
 	}
 	if err := g.release(); err != nil {
@@ -326,37 +327,29 @@ func (h *Host) Start(ctx context.Context, name string) (codec.Target, error) {
 }
 
 // permit is what the launch guard asks of the broker. Only nil permits the start, and then the start is recorded.
-func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) error {
+func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) (codec.NodeLaunch, error) {
 	h.mu.Lock()
 	b := h.broker
 	if b == nil { // no broker holds the store: none was approved a run, or each run of Run was a process of its own
 		defer h.mu.Unlock()
 		if h.key == nil {
-			return nil // Enrol records it
+			return l, nil // Enrol records it
 		}
 		s, err := h.open()
 		if err != nil {
-			return err
+			return l, err
 		}
-		return errors.Join(h.permitOver(ctx, s, g, l), s.Close())
+		n, err := fencebroker.NextStartOf(s, g.id)
+		if err == nil && n != nil && n.Granted != nil && n.Started == 0 {
+			l = *n.Granted // by Grant; without one the guest does not start
+		}
+		if err == nil {
+			err = fencebroker.RecordStart(s, g.id, l, *h.kernel.Load())
+		}
+		return l, errors.Join(err, s.Close())
 	}
 	h.mu.Unlock()
-	return grants(ctx, b, g, l)
-}
-
-// permitOver is permit over the open store. Only a guest that was fenced needs a broker for its grant, and then there were plans.
-func (h *Host) permitOver(ctx context.Context, s *filestore.Copied, g *guest, l codec.NodeLaunch) error {
-	if err := fencebroker.PermitLaunch(s, g.id, l); !errors.Is(err, fencebroker.ErrInhibited) {
-		if err != nil {
-			return err
-		}
-		return fencebroker.RecordStart(s, g.id, l, *h.kernel.Load())
-	}
-	b, err := h.over(s)
-	if err != nil {
-		return err
-	}
-	return grants(ctx, b, g, l)
+	return l, grants(ctx, b, g, l)
 }
 
 func grants(ctx context.Context, b *fencebroker.Broker, g *guest, l codec.NodeLaunch) error {

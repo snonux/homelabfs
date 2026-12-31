@@ -98,6 +98,11 @@ func (a *AuditLog) Record(ctx context.Context, event Event) error {
 	if err != nil {
 		return err
 	}
+	if event.Transaction != nil && (event.Outcome == "requested" || event.Outcome == "denied") { // what follows an effect has the rest of the log
+		if err := a.roomForTransactions(); err != nil {
+			return err
+		}
+	}
 	return a.append(append(raw, '\n'))
 }
 
@@ -112,6 +117,16 @@ func (a *AuditLog) RecordLine(ctx context.Context, line []byte) error {
 		return err
 	}
 	return a.append(append(bytes.Clone(line), '\n'))
+}
+
+// roomForTransactions refuses without disabling the handle: only the command for transactions writes for scripts, as often as they like.
+func (a *AuditLog) roomForTransactions() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if st, err := a.file.Stat(); a.failure == nil && err == nil && st.Size() > transactAudit {
+		return errTransactAudit
+	}
+	return nil
 }
 
 func (a *AuditLog) append(raw []byte) error {

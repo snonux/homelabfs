@@ -33,10 +33,9 @@ func TestLabOlderDiskThreeVMs(t *testing.T) {
 	x.underWrites()
 
 	t.Log("its disk is set back, and it starts there")
-	if _, err := x.fences.Start(t.Context(), x.names[2]); err != nil {
+	if err := x.startsGuest(2); err != nil {
 		t.Fatal(err)
 	}
-	x.saysLaunch(2)
 	x.on(2, nil, "for n in "+both(2, "older")+"; do zfs rollback -r $n; done")
 	x.relaunches(2)
 	x.until("the refusal of the older disk", func() error {

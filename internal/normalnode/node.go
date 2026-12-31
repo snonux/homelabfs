@@ -120,6 +120,9 @@ type Node struct {
 	catchUp     atomic.Pointer[CatchUp] // StartCatchUp (gb5), or nil
 	copyUse     copyUse                 // guarded by mu, fixed until shutdown
 
+	transactTrying atomic.Uint64 // the number that a rename or link of AdminTransaction asks for again and again, or 0
+	transactStop   atomic.Uint64 // the number whose tries a cancel ends
+
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
 	emergencyActive bool                 // EmergencyBoot.Active: no normal authority

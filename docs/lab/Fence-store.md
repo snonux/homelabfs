@@ -217,8 +217,8 @@ sync
 ```
 
 Run `store-check` again: every line must say `ok`. Then start the broker and send
-the same request again. An interrupted grant is not repeated: draw
-[new identities](#a-proof-that-the-first-check-refuses) and authorize those.
+the same request again. An interrupted grant: give `hfs-fence grant` again with the
+same approval. It draws new identities and grants [those](#a-proof-that-the-first-check-refuses).
 
 **Damaged store or copy.** There is no repair. A new store beside the old
 guests would not know which launches were revoked. So:

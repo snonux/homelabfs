@@ -30,7 +30,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume
    closed, as it does without the key (`TestReviewKeyWithReadiness`).
 
-5. **Who asks.** A caller in A's process (`Node.Transactions`). No command, no other node and no guest can ask yet. A takes no ordinary
+5. **Who asks.** A caller in A's process (`Node.Transactions`), and a person at A with the command `homelabfs transaction` ([part 21](21-the-command.md)). No other node and no guest can ask yet. A takes no ordinary
    client calls, with the key or without.
 
 6. **The end of B's pin needs no resync.** Part 6 and [part 9](09-one-order-own-writes-recovery.md) (item 4, P4) made the key wait until a checkpoint of A comes to B's

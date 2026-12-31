@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker/brokerend"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
+	"git.buetow.org/homelabfs/internal/fencebroker/grantrun"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/brokerfiles"
@@ -72,8 +73,23 @@ func TestARunOverAVM(t *testing.T) {
 	if res, err := node.Submit(t.Context(), raw); err != nil || res.Unknown || len(res.Attestation) == 0 || r.pressed(0) != 1 || r.pressed(1)+r.pressed(2) != 0 {
 		t.Fatalf("%+v, %v, pressed %d\n%s", res, err, r.pressed(0), out.String())
 	}
-	if again := r.start(0); again.Launch == a.Launch {
-		t.Error("the same launch again")
+	if _, err := r.Start(t.Context(), r.guests[0].name); !errors.Is(err, fencebroker.ErrInhibited) {
+		t.Fatal("a stopped guest starts without a grant: ", err)
+	}
+	over, fenced, err := r.Fenced(r.guests[0].name)
+	if err != nil || !fenced || over != a {
+		t.Fatal(over, fenced, err)
+	}
+	grant, err := json.Marshal(grantrun.Approval{Version: 1, ID: id(22).String(), Over: approvals.TargetOf(over), By: "tester"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := r.Grant(t.Context(), &out, grant); err != nil {
+		t.Fatal(err)
+	}
+	if again := r.start(0); again.Launch == a.Launch || !strings.Contains(out.String(), again.Launch.Launch.String()) {
+		t.Errorf("not the launch that was granted: %v\n%s", again, out.String())
 	}
 	s, err := filestore.ReadUnprivileged(filepath.Join(r.cfg.Dir, "store"), filepath.Join(r.cfg.Dir, "copy"))
 	if err != nil {
