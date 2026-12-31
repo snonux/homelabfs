@@ -137,14 +137,16 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 	if err := g.volatile(g.permits()); err != nil {
 		return out, fmt.Errorf("%w: %s: %w", ErrPermit, name, err)
 	}
-	if out.Launch, err = g.permitted(held, name, id); err != nil {
+	target, err := g.permitted(held, name, id)
+	if err != nil {
 		return out, err
 	}
+	out.Launch = target.Launch
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
 	g.Say("%s: launch %v incarnation %v permitted", name, out.Launch.Launch, out.Launch.Incarnation)
-	if err := g.givePermit(name); err != nil {
+	if err := g.givePermit(name, target); err != nil {
 		return out, err
 	}
 	ran, err := g.Host.Start(name)
@@ -169,54 +171,53 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 
 // permitted returns the launch that may start now, and that is recorded. That comes
 // last, after the slower look at the host.
-func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (codec.NodeLaunch, error) {
-	var l codec.NodeLaunch
+func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (t codec.Target, err error) {
 	facts, err := g.Host.Look(name)
 	if err != nil {
-		return l, fmt.Errorf("%w: %s: %w", ErrHost, name, err)
+		return t, fmt.Errorf("%w: %s: %w", ErrHost, name, err)
 	}
 	if !facts.Stopped || facts.PID != "" {
-		return l, fmt.Errorf("%w: %s is not Stopped", ErrHost, name)
+		return t, fmt.Errorf("%w: %s is not Stopped", ErrHost, name)
 	}
 	// Left by a guard that was killed after its start, for example.
 	if len(facts.Others) != 0 || facts.Context {
-		return l, fmt.Errorf("%w: %s is Stopped, but processes %v name it, vmm context %v: it may still come up", ErrHost, name, facts.Others, facts.Context)
+		return t, fmt.Errorf("%w: %s is Stopped, but processes %v name it, vmm context %v: it may still come up", ErrHost, name, facts.Others, facts.Context)
 	}
 	if !facts.Closed {
-		return l, fmt.Errorf("%w: the configuration of %s lets others start it", ErrHost, name)
+		return t, fmt.Errorf("%w: the configuration of %s lets others start it", ErrHost, name)
 	}
 	records, err := held.Read()
 	if err != nil {
-		return l, err
+		return t, err
 	}
 	target, err := enrolled(records, name)
 	if err != nil {
-		return l, err
+		return t, err
 	}
 	facts.Target.Node, facts.Target.Cluster = target.Node, target.Cluster
 	if !reflect.DeepEqual(facts.Target, target) {
-		return l, fmt.Errorf("%w: UUID, configuration, datasets or disks of %s are not the enrolled ones", ErrHost, name)
+		return t, fmt.Errorf("%w: UUID, configuration, datasets or disks of %s are not the enrolled ones", ErrHost, name)
 	}
 	if id == (Identity{}) {
 		id = Identity{Incarnation: randomUUID(), Launch: randomUUID()}
 	}
 	kernel, err := g.kernel()
 	if err != nil {
-		return l, fmt.Errorf("%w: %w", ErrKernel, err)
+		return t, fmt.Errorf("%w: %w", ErrKernel, err)
 	}
-	l = codec.NodeLaunch{Node: target.Node, Incarnation: id.Incarnation, Launch: id.Launch}
+	l := codec.NodeLaunch{Node: target.Node, Incarnation: id.Incarnation, Launch: id.Launch}
 	before, err := fencebroker.StartedBefore(records, l)
 	if err != nil {
-		return l, err
+		return t, err
 	}
 	if err := held.RecordStart(target.VM, l, kernel); err != nil {
-		return l, err
+		return t, err
 	}
 	if before != 0 { // no refusal: a start that failed is made again in this way
 		g.Say("%s: launch %v was started before (audit %d), and nothing proves that the daemons of that run ended. A takeover can wait for that, until the guest is started with new identities, which have to be granted if it was fenced",
 			name, l.Launch, before)
 	}
-	return l, nil
+	return codec.Target{VM: target.VM, Launch: l}, nil
 }
 
 // enrolled finds name in the store's allowlist. The VM UUID comes from there,

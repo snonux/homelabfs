@@ -205,7 +205,7 @@ commit changes, not an option or a file on f3 that could be missing. It, and
 is open. `paths_test.go` holds all of this.
 
 **The value of `GUARD` when on (decision).** SHA-256 over the guard's sources:
-`launchguard/*.go` without tests, `sshexec/launch.go` and the switch's lines. A test
+`launchguard/*.go` and `handin/*.go` without tests, `sshexec/launch.go` and the switch's lines. A test
 computes it, so a changed guard needs a new value, with it a new helper and new
 enrolments. The program cannot be the input, for it contains the helper. So `GUARD`
 does not show which `hfs-fence` is installed on f3; the
@@ -249,7 +249,7 @@ bhyve_options="-k /var/db/homelabfs-fence/permits/permit-hfs-test0"
   the VM, so the guest's kernel runs no instruction; vm-bhyve then stops. Only the
   boot loader (`bhyveload`, a program of f3) runs; it opens the guest's system disk,
   also for writing, and never the data disk. The
-  guard makes the empty file just before its `vm start` and removes it once the
+  guard makes the file, with the [launch for the guest](Takeover/11-broker-process.md#how-a-guest-learns-its-launch) in it, just before its `vm start` and removes it once the
   bhyve is visible. bhyve has read it by then: it takes the title that `vm list`
   looks for only at the end of its preparation.
 - **`on_restart`.** Without it vm-bhyve runs bhyve again after a reboot from inside.
@@ -307,10 +307,10 @@ runbook forbids it, and `observe` still sees such a guest's process.
 - One grant can start its launch again after it has ended, in the same boot of the host. The helper's
   supervision is tied to the process and refuses the second one, so there is no
   attestation nor a [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest), but nothing enforces "one identity, one process" here. The guard only says it.
-- The UUIDs of a launch are recorded and printed. Nothing here tells them to the
-  daemon in the guest. So a stop closes no daemon launch yet: that needs a
-  [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
-  does not exist.
+- The UUIDs of a launch are recorded, printed and [told to the guest](Takeover/11-broker-process.md#how-a-guest-learns-its-launch),
+  if its service is on. Which daemon ran in it says the
+  [join record](Takeover/11-broker-process.md#the-join-record-at-the-nodes)
+  of the nodes, and nothing here.
 - Go's `flock` and FreeBSD's `lockf` exclude each other: shown on FreeBSD
   15.1-RELEASE-p8 in a VM (reported to review 1), where SIGKILL freed the lock at
   once and a detached child did not keep it. Open: f3's ZFS paths and the guard's
