@@ -303,9 +303,9 @@ func TestAFullViewWaitsOnlyForAStartThatMayCome(t *testing.T) {
 	}
 	w.more()
 	w.more()
-	w.until("start that B alone makes", func() bool {
+	w.until("start that B does not make", func() bool {
 		return !a.roomBelowStarts(hash) && w.reported(roleA, "WAITING(start)")
-	}, roleA, roleB)
+	}, roleA, roleC)
 	for n := 0; ; n++ {
 		if s := w.asks(fmt.Sprint("more ", n)).status(); s.Denied == nil && n < 6 {
 			continue

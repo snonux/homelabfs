@@ -20,7 +20,7 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
    behind them a closing record without a frame. Each names the authority, its place, how many there are and the digest of all (`survey.Kept` reads them). *Instead of* a file and a message of its own: a record in B's journal
    is synced, copied to C by `S2`, named by the digest of `S5`, and read again at each step, as every other one. It counts as work there, so the report has to cover it.
    - B's roles are sealed before the first record is written, and each frame is let go once it is. So a repeat, also for another attempt, finds the same set and writes only what is missing. A set without its closing record is none.
-   - It holds only what lies above the last agreed start ([part 15](15-memory-below-a-start.md), item 6).
+   - It holds only what lies above the last start that A and B keep ([part 18](18-one-node-away.md)). What B forgot below that is in its copy of A's journal, which each report has.
    - The records stay for good and count for each later report. So a set that a report has no room for is not begun: this launch of B refuses by name, and one that is started again makes its report without the memory.
      The plan counts what B holds, at B and at C, which gets the set at `S2` (a set that just fits at B can be too much for both together), before anything is closed (item 7).
    - **The report still says that B's RAM is lost if there ever was anything in it**, also if B let it go since. `S4` reads the other word as one that B accepted no step of A's own work (`survey.LostSequencer`), and behind a set with a frame that is false. Who knows better reads the set (item 4).
@@ -52,7 +52,7 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
    `M4` holds that file against the digest. `V1` makes the history from the disk once more, and wants the same digest and the file. So behind `V1` both have what the third node needs.
    An authority behind a takeover finds what it began with itself in the store. A node without that ends the attempt by name (`no-base`).
 
-   <a id="behind-a-start"></a>**Behind a start** (`survey.Start`, `takeover_starts.go`). Each node trims below the start that it noted itself, and B forgets below its own. So above the later one both have everything, and never less: whoever notes a start knows that every node keeps it.
+   <a id="behind-a-start"></a>**Behind a start** (`survey.Start`, `takeover_starts.go`). Each node trims below the start that it noted itself, and what B forgot above its own is whole in its copy ([part 18](18-one-node-away.md)). So above the later one both have everything, and never less: whoever notes a start knows that every node keeps it.
    - *The word.* At `S5` each node says its last agreed start of this authority (`ReportHoldings.Start`). The controller tells both the later one (`ReportSaid.Start`), and each keeps it on its disk with the rest of `S5`, so from there on it stays for the attempt, also if a node notes a later one. A repeat of `S5` itself behind a later one is another survey, and ends by name. The digest of the survey names it. Two starts at one slot are a history that parted: `QUARANTINED(conflict:starts)`.
    - *The cut.* Each node takes the source cuts from its own store of starts, and leaves out every frame before the one at the cut, whether it still has it or not. That one stays at each trim: a journal without it, or with another one there, ends the attempt. So nodes that trimmed at different places make one survey.
    - *The reports* were sealed when more was there. What one says of slots and grants below the start stands as it is; all else has to be what the disk gives now, byte for byte.
@@ -97,5 +97,5 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
       So a power cut of all nodes ends such a volume, though its files are on the disks: no command reads the disk of A for it yet.
       **A restart of B's daemon alone does the same**, while A runs and also within a takeover until `S1` is over, so during the whole wait for a person at `C3`
       (`TestReviewTxOnlyB`, `TestReviewTxBAgain`): B writes its set at `S1`. *Open:* right behind its promise at `C1` it could do that too.
-    - **Behind a takeover the volume takes about 60 changes until the lost node is back** ([part 17](17-the-key.md), item 6). Measured: 62, whatever was before, and fewer on a volume that is nearly full of files (9 in `TestReviewTxBrim`), as their receipts need room.
-      It is back only with what `takeover-base` wrote (item 8): with the authority file alone it follows and keeps copies, but makes no start (`TestReviewTxNoBase`).
+    - *Behind a takeover the volume goes on without the lost node*, up to the bound of [part 18](18-one-node-away.md), item 5. Until 2026-12-31 it took about 60 changes.
+      The node is back only with what `takeover-base` wrote (item 8): with the authority file alone it follows and keeps copies, but makes no start (`TestReviewTxNoBase`).

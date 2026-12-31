@@ -30,12 +30,13 @@ type OrderCertificates struct {
 
 // OrderStart is kind 58, A to every other node of the authority: A made the start of a recovery at slot Serial and
 // keeps it (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 15). The node is to make
-// it too, from its own frames. Base is the start that it was made from, absent for the first baseline.
-// With Base A also says that it noted that one as kept by every node. If Base is Digest itself, that is all it says.
+// it too, from its own frames. Base is the start that it was made from, absent for the first baseline. Agreed is the last
+// start that A noted as kept by every node, absent for none; Base can be a later one, which a node that is away does not have.
 type OrderStart struct {
 	Serial uint64 `wire:"min=1"`
 	Base   *Hash
 	Digest Hash
+	Agreed *Hash
 }
 
 // OrderStartProven is kind 59, the answer to A: the digest that the sender found for the start at slot Serial.
@@ -45,6 +46,8 @@ type OrderStartProven struct {
 	Digest Hash
 	// Below is from B alone: its memory roles hold no slot before this one any more. Zero: they let none go.
 	Below uint64
+	// Agreed is that of the question: the sender noted it too.
+	Agreed *Hash
 }
 
 // OrderControl reports whether payload is one of kinds 47, 48, 58 and 59.

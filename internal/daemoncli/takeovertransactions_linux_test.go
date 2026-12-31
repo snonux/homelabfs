@@ -15,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // txnLab is a wholeLab whose daemons have all_origin_transactions in place of checkpoints and retirement. x asks for transactions.
@@ -27,9 +28,9 @@ func withTransactionsInstead(_ int, c *Config) {
 	c.AllOriginCheckpoints, c.AllOriginRetirement, c.AllOriginTransactions = false, false, true
 }
 
-func newTxnLab(t *testing.T) *txnLab {
+func newTxnLab(t *testing.T, more ...func(*serveOptions)) *txnLab {
 	t.Helper()
-	l := newWholeLabWith(t, withTransactionsInstead)
+	l := newWholeLabWith(t, withTransactionsInstead, more...)
 	x := &txnCluster{catchUpCluster: l.catchUpCluster, session: txnSession}
 	x.register()
 	return &txnLab{l, x}
@@ -52,11 +53,17 @@ func (l *txnLab) repeats(number uint64, from, to string, was fsapi.TransactionOu
 	}
 }
 
-// changes makes n changes at C to the file of this name: writes, and each eighth a transaction that moves it. It gives the last name.
+// changes is changesAt C.
 func (l *txnLab) changes(name string, n int) string {
 	l.t.Helper()
+	return l.changesAt(2, name, n)
+}
+
+// changesAt makes n changes at daemon m to the file of this name: writes, and each eighth a transaction that moves it. It gives the last name.
+func (l *txnLab) changesAt(m int, name string, n int) string {
+	l.t.Helper()
 	x := l.x
-	file := x.must(2, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(2), Name: name}).Attr.Object
+	file := x.must(m, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(m), Name: name}).Attr.Object
 	for n := range n {
 		if n%8 == 0 {
 			to := "n" + strconv.Itoa(n)
@@ -65,7 +72,7 @@ func (l *txnLab) changes(name string, n int) string {
 			continue
 		}
 		l.p.await("write "+itoa(n), func() bool { // a view that is full says no until the nodes agree on the next start
-			_, err := x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
+			_, err := x.call(m, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
 			if err != nil && !errors.Is(err, fsapi.Unavailable) {
 				l.t.Fatal(n, err)
 			}
@@ -112,6 +119,44 @@ func TestATakeoverWithTransactions(t *testing.T) {
 		l.moves("two"+strconv.Itoa(n), "two")
 	}
 	x.shows(2, "two", "of C")
+}
+
+// C is off the network while A and B go on over many starts, and A is lost before C is back. The command at C brings the volume back
+// with all that A answered, from what B has, and C writes on.
+func TestATakeoverWithANodeThatIsFarBehind(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "cut")
+	l := newTxnLab(t, func(o *serveOptions) {
+		next := 0 // they start in order
+		o.network = func(_ Config, below transport.Network) transport.Network {
+			if next++; next == 3 {
+				return cutNet{below, mark}
+			}
+			return below
+		}
+	})
+	x := l.x
+	x.file(1, "one", "of B")
+	x.shows(2, "one", "of B")
+	first := l.moves("one", "three")
+	x.delivered(2)
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := l.changesAt(1, "three", 200)
+	last := l.moves(name, "of B alone")
+	number := x.number
+	l.stopOne(0)
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	attempt := l.begins(2)
+	l.approves(l.waitsForAPerson(), attempt)
+	l.takenOver(attempt)
+	x.register()
+	l.repeats(1, "one", "three", first)
+	l.repeats(number, name, "of B alone", last)
+	x.shows(2, "of B alone", "199B") // over "of B"
+	l.changes("of B alone", 100)
 }
 
 // A is lost while transactions are under way, one after the other, and others wait. Behind the takeover each has one final answer, the
@@ -162,7 +207,7 @@ func TestALosesItsNodeInTransactions(t *testing.T) {
 	}
 }
 
-// The lost node comes back with what takeover-base wrote, and follows. All nodes agree on starts again, so the volume takes more changes
+// Behind a takeover the volume takes more changes than a view holds while the lost node is away. That node comes back with what takeover-base wrote, and follows. All nodes agree on starts again, so the volume takes more changes
 // than a view holds. Then B's node, which was the sequencer, is lost, and a command at the node that came back ends the second takeover.
 func TestASecondTakeoverWithTransactions(t *testing.T) {
 	l := newTxnLab(t)
@@ -174,12 +219,14 @@ func TestASecondTakeoverWithTransactions(t *testing.T) {
 	x.at = 1
 	x.register()
 	l.repeats(1, "moved", "once", first)
+	name := l.changes("once", 100)
+	x.shows(2, name, "99")
 	for _, name := range copied {
 		l.brings(name)
 	}
 	p.startsOnCopy(0)
 	p.await("A under the successor", func() bool { return l.follows(second) })
-	name := l.changes("once", 100)
+	name = l.changes(name, 100)
 	x.shows(2, name, "99")
 
 	for _, m := range []int{1, 2} {

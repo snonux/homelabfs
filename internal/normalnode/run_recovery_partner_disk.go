@@ -19,6 +19,11 @@ import (
 // is taken: a frame of it counts only if a choice in B's seal names it (the fragment, by
 // its hash) or belongs to the grant of such a choice (the result). So the copy decides no
 // slot by itself, and what it lacks makes the recovery wait as before.
+//
+// B's roles also forget what lies below a start that A and B keep, while another node may lack it
+// (docs/spec/Transactions/18-one-node-away.md, item 4). Then the recovery begins at an earlier one, on which all agree, and what
+// B's seal lacks in between is on B's disk. There the start decides: it is the proof, by whoever keeps it, of
+// each slot up to its cut, and it names the last frame of A's stream there by its hash.
 
 // diskCopies are the copies of other nodes' journals on each sealed disk, by the disk's node.
 type diskCopies map[record.UUID]map[record.OriginStream][][]byte
@@ -53,9 +58,9 @@ func (c diskCopies) ofSequencer(node record.UUID, a record.NormalAuthority) (fra
 }
 
 // released completes each copy that a B sealed of A's own work with the frames of the slots
-// that B released, from B's own disk. A copy of another holder, or one whose holder's disk
+// that B released, or forgot by one of starts, from B's own disk. A copy of another holder, or one whose holder's disk
 // was not handed in, stays as it is.
-func (c diskCopies) released(predecessors []record.NormalAuthority, copies []origintxn.Equivalent) ([]origintxn.Equivalent, error) {
+func (c diskCopies) released(predecessors []record.NormalAuthority, copies []origintxn.Equivalent, starts []keptStarts) ([]origintxn.Equivalent, error) {
 	out := slices.Clone(copies)
 	for i, x := range out {
 		for _, a := range predecessors {
@@ -66,7 +71,11 @@ func (c diskCopies) released(predecessors []record.NormalAuthority, copies []ori
 			if hash != x.Authority || x.Missing != a.Sequencer.Node || x.Holder != a.OwnerPartner || c[x.Holder.Node] == nil || x.EndsAt != nil {
 				continue
 			}
-			if out[i].Frames, err = c.completed(a, x); err != nil {
+			proven, err := c.proven(x.Holder.Node, a, hash, starts)
+			if err != nil {
+				return nil, err
+			}
+			if out[i].Frames, err = c.completed(a, x, proven); err != nil {
 				return nil, fmt.Errorf("the copy of A's stream on the disk of B (node %v): %w", x.Holder.Node, err)
 			}
 		}
@@ -74,9 +83,50 @@ func (c diskCopies) released(predecessors []record.NormalAuthority, copies []ori
 	return out, nil
 }
 
-// completed are the frames of x, B's seal under a, and behind them what B's disk has of each
+// proven are the fragments, choices and results of a's sequencer on the disk of B's node up to the cut of the last start of a that a
+// node keeps and whose last frame of that stream this disk has. A copy takes each frame of A in its turn, so the disk
+// then has all of the stream that the start was proven from.
+func (c diskCopies) proven(node record.UUID, a record.NormalAuthority, hash record.Hash, starts []keptStarts) (out [][]byte, err error) {
+	ends := map[record.OriginStream][]record.NormalRef{}
+	for _, s := range starts {
+		kept, err := s.KeptIn(hash)
+		if err != nil {
+			return nil, fmt.Errorf("the starts that a node keeps: %w", err)
+		}
+		for _, k := range kept {
+			for _, cut := range k.Sources() {
+				if cut.Stream.Origin == a.Sequencer.Node && cut.Last != nil {
+					ends[cut.Stream] = append(ends[cut.Stream], *cut.Last)
+				}
+			}
+		}
+	}
+	for stream, copied := range c[node] {
+		var frames [][]byte
+		end := 0 // of frames
+		for _, raw := range copied {
+			if len(ends[stream]) == 0 {
+				break
+			}
+			ref, err := record.NormalReference(raw)
+			if err != nil {
+				return nil, err
+			}
+			if ref.Kind == record.NormalFragmentKind || ref.Kind == record.NormalChoiceKind || ref.Kind == record.NormalResultKind {
+				frames = append(frames, raw)
+			}
+			if slices.Contains(ends[stream], ref) {
+				end = len(frames)
+			}
+		}
+		out = append(out, frames[:end]...)
+	}
+	return out, nil
+}
+
+// completed are the frames of x, B's seal under a, with those of proven, and behind them what B's disk has of each
 // slot whose choice is in x and whose fragment is not: the slot was released.
-func (c diskCopies) completed(a record.NormalAuthority, x origintxn.Equivalent) ([][]byte, error) {
+func (c diskCopies) completed(a record.NormalAuthority, x origintxn.Equivalent, proven [][]byte) ([][]byte, error) {
 	onDisk, results, err := c.ofSequencer(x.Holder.Node, a)
 	if err != nil {
 		return nil, err
@@ -98,6 +148,15 @@ func (c diskCopies) completed(a record.NormalAuthority, x origintxn.Equivalent) 
 		}
 	}
 	frames := slices.Clone(x.Frames)
+	for _, raw := range proven {
+		ref, err := record.NormalReference(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !held[ref] {
+			held[ref], frames = true, append(frames, raw)
+		}
+	}
 	for _, choice := range choices {
 		var add [][]byte
 		for _, f := range choice.Fragment {
@@ -110,7 +169,14 @@ func (c diskCopies) completed(a record.NormalAuthority, x origintxn.Equivalent) 
 		}
 		// A fragment of which the disk has only a part stays a choice without its fragment
 		// for the recovery, which waits (origintxn: decisions).
-		frames = append(append(frames, add...), results[choice.Grant]...)
+		frames = append(frames, add...)
+		for _, raw := range results[choice.Grant] {
+			if ref, err := record.NormalReference(raw); err != nil {
+				return nil, err
+			} else if !held[ref] {
+				frames = append(frames, raw)
+			}
+		}
 	}
 	return frames, nil
 }

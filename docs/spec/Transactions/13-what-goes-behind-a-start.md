@@ -13,16 +13,16 @@ Status: 2026-12-30. Built, off by default, in Go only. No daemon sets `runsConfi
 1. **The rule.** Each node removes by its own store and asks nobody, as in the trim (part 12, item
    17). All of it needs a start of the installed authority of which this node noted that every node
    keeps it: the *agreed start* here. Without one nothing goes.
-   - *Why the word of one node is enough.* A node notes a start as agreed when A's question for the
-     next one names it, and only then does it prove that next one and answer (part 12, item 15). So once a start S is agreed, every
-     node of the authority has noted the one that S was proven from, its *base*. Each recovery begins at the
-     last agreed start of all stores that are handed in, so at the base of S or later. Each later authority goes
-     on from the start that its takeover began at, so from there or later too.
+   - *Why the word of one node is enough.* A node notes a start as agreed when A's question names it, and says so in its answer; A notes the next
+     one only once every node said that ([part 18](18-one-node-away.md), item 3). So once a start S is agreed, every
+     node of the authority has noted the agreed one *before* S. Each recovery begins at the
+     last agreed start of all stores that are handed in, so at that one or later. Each later authority goes
+     on from the start that its takeover began at, so from there or later too. (Until part 18 that one was the start which S was proven from.)
 
-2. **Starts** (`Starts.DropOld`). The agreed start and its base stay, and all that the store got
-   behind the base. What came before goes: the notes, the starts, and the parts that no other start has.
-   - *The start that a takeover began at* stays as long as that takeover can be tried again. It is the base of the
-     first start of the new authority, or lies behind that, so it goes with the second one that is agreed. By then
+2. **Starts** (`Starts.DropOld`). The last two starts that this node noted as agreed stay, and all that the store got
+   behind the first of them; with one note nothing goes. What came before goes: the notes, the starts, and the parts that no other start has.
+   - *The start that a takeover began at* stays as long as that takeover can be tried again. It counts as agreed, so it goes with the second one of the new
+     authority that is agreed. By then
      A and B have frames of that authority on their disks, and a node with such frames is refused a second begin.
    - *A node behind a takeover* takes the start of its record for agreed (part 12, item 15). Once an
      agreed start of the running authority is there it does not ask for that one any more.
