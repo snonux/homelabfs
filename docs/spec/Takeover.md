@@ -61,6 +61,7 @@ other, are marked in place; most are in
 | [19. What a successor begins with](Takeover/19-the-successor.md) | T7, the view of a successor; The setting in the authority | new |
 | [20. A return above a floor](Takeover/20-return-above-a-floor.md) | The floor; When it moves; The report; What C proves; What A checks; The graph; Limits | new |
 | [21. A node that comes back](Takeover/21-a-node-that-comes-back.md) | The return of the lost node behind a takeover; The base of a second takeover; The cold start of all three | new |
+| [22. Nodes that start again under a mount](Takeover/22-nodes-that-start-again-under-a-mount.md) | C, B or all three reboot before a takeover: the steps of the operator, a call under way, what is refused | new |
 
 ## Section map
 

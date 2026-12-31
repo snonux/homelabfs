@@ -30,6 +30,8 @@ const (
 	// labIdleTimeout: the export takes one connection ever, so a client that
 	// says nothing for a while at one end must not lose it.
 	labIdleTimeout = 24 * time.Hour
+	// labStopWait is how long an export that ends waits for the calls that run, while a node leads.
+	labStopWait = 2 * time.Second
 )
 
 type labNFSSettings struct {
@@ -158,6 +160,7 @@ type labNFS struct {
 	labNFSSettings
 	auth     *nfsfront.Authority
 	launches int      // of this node before this one
+	waits    labState // with over: labAgain, labAAgain, labBAgain or labBehind if this node ran before, else labStarts
 	facts    labFacts // what the admin socket says of it
 	space    askSpace // of the file system that holds the journal
 
@@ -179,6 +182,10 @@ type labNFS struct {
 // data in M1), and a second launch must not pass for the first. replication is
 // this node's own listener.
 //
+// With all_origin_nfs_lab_takeover such a node starts if it has an authority, and its
+// export stays closed until a takeover names this launch (normalnode.Client.mountsHere).
+// Without one there is nothing that a takeover could take over, so it stays out too.
+//
 // restart says that the operator asked for a restart with data. The restart pass
 // then decides, before this node is ready, so the export only waits for it.
 func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*labNFS, error) {
@@ -190,21 +197,20 @@ func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*l
 		return nil, fmt.Errorf("all_origin_nfs_lab_listen %v is this node's replication address", replication)
 	}
 	launches, err := incarnations(c.ControlDir)
-	back := false // to an authority that a takeover made: this node may be its partner after the next one
-	if err == nil && settings.over {
-		back, err = normalnode.HasSuccessorFiles(c.AllOriginAuthority)
-	}
 	if err != nil {
 		return nil, err
 	}
+	waits := labStarts
 	if first := newRoot && len(launches) == 0; settings.again && restart == first {
 		return nil, errors.New("all_origin_nfs_lab_restart: the first start of a node takes no --restart, and every later one needs it")
-	} else if !first && settings.over && !back {
-		return nil, errors.New("all_origin_nfs_lab: this node ran before, and has no authority that a takeover made. If another node took over, bring the files of takeover-base from it (docs/spec/Takeover part 21) and start again. If none did, no takeover is possible any more: this node stays out, and its data is kept")
-	} else if !first && !settings.again && !back {
+	} else if !first && settings.over {
+		if waits, err = labWaitsFor(c); err != nil { // also of a node without an authority
+			return nil, err
+		}
+	} else if !first && !settings.again {
 		return nil, errors.New("all_origin_nfs_lab: this node ran before, so it stays out: the lab export takes only the first start of three empty nodes. Its data is kept; a new run needs a new control_dir on every node")
 	}
-	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority(), launches: len(launches)}, nil
+	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority(), launches: len(launches), waits: waits}, nil
 }
 
 // run starts the export once this node is ready, and says when the run is over.
@@ -215,6 +221,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	t := time.NewTicker(s.opts.tick)
 	defer t.Stop()
 	defer l.facts.stop()
+	l.saysWhy(s.log)
 	away, alone := false, false
 	for !l.told {
 		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Away() != alone {
@@ -382,7 +389,11 @@ func (l *labNFS) close() error {
 		return nil
 	}
 	if mount != nil { // a call that waits for a takeover would hold the front end
-		mount.Quit()
+		if mount.Away() {
+			mount.Quit()
+		} else { // the calls that run get their true answers, so that no client has to repeat one at the next launch
+			defer time.AfterFunc(labStopWait, mount.Quit).Stop()
+		}
 	}
 	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()), <-l.served)
 	if err != nil {

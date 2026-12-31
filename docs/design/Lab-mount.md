@@ -264,10 +264,9 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.
   `status` says `BLOCKED` in between. Nobody starts a takeover by itself: a person does.
 - **It waits without an end** if nobody does. A hard mount hangs so long; `umount -f`, or a stop of the daemon, ends that.
-- **A restart of B or C under the first authority:** the daemon does not start, as for every lab mount. A takeover needs both, so
-  none is possible after it.
-- **A restart of B or C under a successor:** the daemon starts, but another launch of a node serves nothing until the next takeover
-  (`ErrSuccessorLaunch`). So the export does not open, a hard mount there hangs, and the log says so.
+- **A daemon that stops while a node leads** gives the calls that run up to 2 s for their true answers.
+- **A node that starts again** starts, but the authority names its earlier launch (`ErrSuccessorLaunch`), or for C none. So it serves and
+  writes nothing until a takeover names the new one: [nodes that start again](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md).
 
 Tests: `TestAMountGoesOnOverATakeover` (A falls silent in one direction while two clients at C and one at A write; each change is
 one that fails if it is done twice), `TestAMountOverASecondTakeover`, `TestLabMountOverALostSession` (the session is lost at each
@@ -358,7 +357,7 @@ Either guest may mount A, C or both. There is no third.
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
-| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies; any other stays out, its data is on its disk, but not served |
+| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies, or B and C [before one](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md), to serve behind it; any other stays out, its data is on its disk, but not served |
 - **Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same

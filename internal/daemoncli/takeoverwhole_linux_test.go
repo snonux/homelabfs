@@ -82,6 +82,18 @@ func newWholeLab(t *testing.T) *wholeLab {
 // newWholeLabWith has nobody who writes. set may change each config before the start.
 func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*serveOptions)) *wholeLab {
 	t.Helper()
+	return newWholeLabBetween(t, set, labSteps{}, more...)
+}
+
+// labSteps are what a test does while a lab begins.
+type labSteps struct {
+	start     func(*wholeLab)                                        // before the first start
+	installed func(*wholeLab)                                        // the authority is on each disk, and nobody is READY yet
+	first     func(m int, below transport.Network) transport.Network // the network of the first launch of each daemon
+}
+
+func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, more ...func(*serveOptions)) *wholeLab {
+	t.Helper()
 	l := &wholeLab{commandLab: newCommandLab(t), at: 2}
 	l.lost = l.node(0)
 	l.retirement(true)
@@ -102,6 +114,12 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 	opts := l.opts()
 	for _, set := range more {
 		set(&opts)
+	}
+	if do.start != nil {
+		do.start(l)
+	}
+	if do.installed != nil {
+		l.behindInstall = func() { do.installed(l) }
 	}
 	l.up(opts)
 	for m := range l.p.lives {
@@ -222,7 +240,9 @@ func (l *wholeLab) approves(want *admin.TakeoverApproval, attempt string) {
 // waitsForAPerson is the approval that the status of the controller names for the stop of the guest of the lost node.
 func (l *wholeLab) waitsForAPerson() *admin.TakeoverApproval {
 	l.t.Helper()
-	c := l.comesTo(l.at, "the wait for a person", func(c *admin.TakeoverController) bool { return c.Approval != nil })
+	c := l.comesTo(l.at, "the wait for a person", func(c *admin.TakeoverController) bool {
+		return c.Approval != nil && c.State != "RUNNING("+c.Step+")" // the file is asked for a moment before the step says that it waits
+	})
 	target := approvals.TargetOf(l.rig.Guest(l.lost).Target)
 	if a := c.Approval; c.State != "WAITING("+takeover.WaitsForApproval+l.lost.String()+")" || c.Step != "C3" || a.VM != target.VM || a.Node != target.Node || a.Incarnation != target.Incarnation ||
 		a.Launch != target.Launch || a.File != "approval/"+c.Attempt+"-1" || !strings.Contains(c.Needs, "approval/") || !c.Runs || c.Over {

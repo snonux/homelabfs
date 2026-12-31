@@ -538,6 +538,9 @@ func (s *catchUpCluster) runGated(opts serveOptions) {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	if s.behindInstall != nil {
+		s.behindInstall()
+	}
 	for m := range s.configs {
 		s.await("installed", func() bool { return s.serves[m].node.Replication().Installed() })
 		if err := s.serves[m].node.Readiness().Report(hash, recovery.Status{Closure: s.auth.Closure, Phase: recovery.Serving}); err != nil {
