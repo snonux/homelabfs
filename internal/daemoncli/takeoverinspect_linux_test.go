@@ -25,7 +25,7 @@ const notPublishedYet = "A has not published this slot"
 func (p *proof) newestSlot(m int) (slot uint64) {
 	p.t.Helper()
 	for slot = p.checkpoints(m).ProvenCut; ; slot++ {
-		if _, err := p.inspectOnce(m, slot+1); err != nil {
+		if err := p.settled(m, slot+1); err != nil {
 			if strings.Contains(err.Error(), "behind the start of the view") { // a newer checkpoint is on the disk, and it is told of soon
 				p.await("the newer checkpoint", func() bool { return p.checkpoints(m).ProvenCut > slot })
 			}
@@ -39,6 +39,16 @@ func (p *proof) newestSlot(m int) (slot uint64) {
 			return slot
 		}
 	}
+}
+
+// settled is what daemon m says of slot once the origin's result is there: a client has its answer some moments before the sequencer has that.
+func (p *proof) settled(m int, slot uint64) (err error) {
+	p.t.Helper()
+	p.await(fmt.Sprintf("the result of slot %d at daemon %d", slot, m), func() bool {
+		_, err = p.inspectOnce(m, slot)
+		return err == nil || !strings.Contains(err.Error(), "this node does not hold the re") // the result, or its receipt
+	})
+	return err
 }
 
 // showsItsCheckpoint: the sequencer m has published more than a view takes. It begins at its checkpoint, and has what a client at node 2
