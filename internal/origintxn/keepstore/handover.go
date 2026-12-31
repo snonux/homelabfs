@@ -36,20 +36,13 @@ var ErrHandover = errors.New("these are not the bytes of a start for this author
 
 // Give writes the evidence and the start of authority for another node. Both have to be here whole. starts is nil at a node that keeps none.
 func Give(ctx context.Context, w io.Writer, authority record.Hash, takeovers *Takeovers, starts *Starts) error {
-	t, ok, err := takeovers.Load(ctx, authority)
+	digest, size, ok, err := takeovers.givesOf(authority)
 	if err != nil {
 		return err
 	}
-	digest := t.Start
 	if starts != nil {
 		if at, agreed := starts.Agreed(); agreed && at.Authority == authority {
 			digest = at.Digest
-		}
-	}
-	var raw []byte
-	if ok {
-		if raw, err = encodeTakeover(t); err != nil {
-			return fmt.Errorf("keepstore: %w", err)
 		}
 	}
 	var parts []part
@@ -82,7 +75,12 @@ func Give(ctx context.Context, w io.Writer, authority record.Hash, takeovers *Ta
 		}
 	}
 	_, err = io.WriteString(out, handoverMagic)
-	run(raw)
+	if err == nil {
+		_, err = out.Write(binary.BigEndian.AppendUint64(nil, uint64(size))) //nolint:gosec // not negative
+	}
+	if err == nil && ok {
+		err = takeovers.copies(ctx, out, authority)
+	}
 	if err == nil {
 		_, err = out.Write(binary.BigEndian.AppendUint64(nil, uint64(len(parts))))
 	}
@@ -124,9 +122,38 @@ func (s *Starts) partsFor(ctx context.Context, digest record.Hash) (keptStart, [
 	return k, once, nil
 }
 
+// Sums reads all of what Give wrote, and says ErrHandover if the sum at its end is another one. It writes nothing. So whoever has a file, and
+// tries it again and again, need not have Take write what is damaged.
+func Sums(ctx context.Context, f io.ReaderAt, size int64) error {
+	var want record.Hash
+	size -= int64(len(want))
+	if size < 0 {
+		return fmt.Errorf("%w: they end too early", ErrHandover)
+	}
+	sum, buf := sha256.New(), make([]byte, min(size, scanBuffer))
+	for in := io.NewSectionReader(f, 0, size); ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := in.Read(buf)
+		if _, _ = sum.Write(buf[:n]); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return err
+		}
+	}
+	if n, err := f.ReadAt(want[:], size); n != len(want) {
+		return errors.Join(err, io.ErrUnexpectedEOF)
+	}
+	if record.Hash(sum.Sum(nil)) != want {
+		return fmt.Errorf("%w: the sum at the end is another one", ErrHandover)
+	}
+	return nil
+}
+
 // Take makes durable what Give wrote for authority: the start and then the evidence, so who has that has both. What
-// is there already is read and not written again. Nothing is written before all of it was read and fits:
-// the sum, the authority, and the authorities before. A start inside authority is noted as agreed, since Give takes no other.
+// is there already is read and not written again. Neither store has anything of it before all was read and fits:
+// the sum, the authority, and the authorities before. The evidence waits in a file of its own until then (arrival). A start inside authority is noted as agreed, since Give takes no other.
 //
 // A store without a start begins at this one, though it names one before it (adopt). One that has starts takes it only
 // as Keep does. So a node that lacks more than the last one has to put its store aside first.
@@ -134,13 +161,23 @@ func (s *Starts) partsFor(ctx context.Context, digest record.Hash) (keptStart, [
 // It is no proof. The caller trusts whoever gave it as it trusts the A that led the takeover (Takeover). A start that
 // is wrong here is found when this node proves the next one: that names this one, and has another digest than on the others.
 // If it is one of authority, this node trims for it before that. A node that keeps no starts, with nil for them, takes evidence without one.
-func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Takeovers, starts *Starts) error {
-	h, err := readHandover(ctx, r, authority, takeovers.limits.Bytes, starts)
+func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Takeovers, starts *Starts) (retErr error) {
+	var came *arrival
+	h, err := readHandover(ctx, r, authority, func(in io.Reader, size int64) (t origintxn.Takeover, err error) {
+		if came, err = takeovers.receives(ctx, in, size, authority); err != nil {
+			came = nil
+			return t, err
+		}
+		return came.t, nil
+	}, starts)
+	if came != nil {
+		defer func() { retErr = errors.Join(retErr, came.ends(ctx)) }()
+	}
 	if err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
-	if h.takeover != nil {
-		if err := takeovers.would(*h.takeover); err != nil {
+	if came != nil {
+		if err := came.would(); err != nil {
 			return err
 		}
 	}
@@ -149,8 +186,8 @@ func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Ta
 			return err
 		}
 	}
-	if h.takeover != nil {
-		if err := takeovers.Keep(ctx, *h.takeover); err != nil {
+	if came != nil {
+		if err := came.keeps(ctx); err != nil {
 			return err
 		}
 	}
@@ -162,17 +199,18 @@ func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Ta
 
 // handover is what Give wrote, checked.
 type handover struct {
-	takeover *origintxn.Takeover // nil: of the first authority
+	takeover *origintxn.Takeover // without its frames, nil: of the first authority
 	start    *origintxn.Start    // nil: the takeover began at the first baseline
 	images   []storage.Snapshot
 }
 
-func readHandover(ctx context.Context, r io.Reader, authority record.Hash, limit int64, starts *Starts) (out handover, _ error) {
+// readHandover gives the evidence to take, which reads all of it.
+func readHandover(ctx context.Context, r io.Reader, authority record.Hash, take func(r io.Reader, size int64) (origintxn.Takeover, error), starts *Starts) (out handover, _ error) {
 	in := &handoverReader{ctx: ctx, r: bufio.NewReader(r), sum: sha256.New()}
 	if string(in.some(int64(len(handoverMagic)), int64(len(handoverMagic)))) != handoverMagic && in.err == nil {
 		in.err = fmt.Errorf("%w: another form", ErrHandover)
 	}
-	raw := in.some(in.number(), limit)
+	in.evidence(in.number(), &out, take)
 	count, room := uint64(in.number()), int64(0) //nolint:gosec // not negative
 	if starts != nil {
 		room = starts.limits.Bytes
@@ -207,11 +245,7 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, limit
 	}
 	line := []record.Hash{authority}
 	named := record.Hash{}
-	if len(raw) > 0 {
-		t, err := decodeTakeover(raw)
-		if err != nil {
-			return out, fmt.Errorf("%w: %w", ErrHandover, err)
-		}
+	if t := out.takeover; t != nil {
 		before, of, err := t.Lineage()
 		if err != nil {
 			return out, err
@@ -219,7 +253,7 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, limit
 		if of != authority {
 			return out, fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
 		}
-		out.takeover, line, named = &t, append(before, of), t.Start
+		line, named = append(before, of), t.Start
 	}
 	if count == 0 {
 		if out.takeover == nil || named != (record.Hash{}) {
@@ -274,6 +308,27 @@ func (h *handoverReader) number() int64 {
 		return 0
 	}
 	return int64(n)
+}
+
+// evidence hands the next n bytes to take.
+func (h *handoverReader) evidence(n int64, out *handover, take func(io.Reader, int64) (origintxn.Takeover, error)) {
+	if h.err != nil || n == 0 {
+		return
+	}
+	in := &failsFirst{r: io.TeeReader(h.r, h.sum)}
+	t, err := take(in, n)
+	switch {
+	case err == nil:
+		out.takeover = &t
+	case errors.Is(err, ErrFull):
+		h.tooLong(n, err)
+	case in.err != nil:
+		h.err = in.err
+	case errors.Is(err, errForm) || errors.Is(err, origintxn.ErrContradiction):
+		h.err = fmt.Errorf("%w: %w", ErrHandover, err)
+	default:
+		h.err = err
+	}
 }
 
 // tooLong is for a length above the room here: full if so many bytes are there, else the length itself is damaged.

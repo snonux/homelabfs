@@ -72,25 +72,37 @@ func (t Takeover) Check() error {
 	return t.eachFrame(t.Journals, false)
 }
 
+// FrameCheck is what Check asks of each frame of the Journals, for one who has them one after the other. Only Successor has to be there.
+func (t Takeover) FrameCheck() func(raw []byte) error { return t.frameCheck(false) }
+
 // eachFrame checks of every frame in journals whether it is of the successor.
 func (t Takeover) eachFrame(journals []Journal, own bool) error {
-	c := &lineage{authority: t.Successor}
+	check := t.frameCheck(own)
 	for _, j := range journals {
 		for _, raw := range j.Frames {
-			ref, err := record.NormalReference(raw)
-			if err != nil {
-				return fmt.Errorf("%w: %v", ErrContradiction, err)
+			if err := check(raw); err != nil {
+				return err
 			}
-			if c.has(ref.Stream) == own {
-				continue
-			}
-			if own {
-				return fmt.Errorf("%w: a frame of an authority before, beside the evidence of the takeover", ErrContradiction)
-			}
-			return fmt.Errorf("%w: a frame of the successor in the evidence of its takeover", ErrContradiction)
 		}
 	}
 	return nil
+}
+
+func (t Takeover) frameCheck(own bool) func(raw []byte) error {
+	c := &lineage{authority: t.Successor}
+	return func(raw []byte) error {
+		ref, err := record.NormalReference(raw)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrContradiction, err)
+		}
+		if c.has(ref.Stream) == own {
+			return nil
+		}
+		if own {
+			return fmt.Errorf("%w: a frame of an authority before, beside the evidence of the takeover", ErrContradiction)
+		}
+		return fmt.Errorf("%w: a frame of the successor in the evidence of its takeover", ErrContradiction)
+	}
 }
 
 // Lineage are the hashes of the predecessors, oldest first, and of the successor. Each is there once.

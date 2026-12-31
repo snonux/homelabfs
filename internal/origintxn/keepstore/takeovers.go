@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -30,37 +31,52 @@ import (
 // directory of a Store.
 type Takeovers struct {
 	files
-	kept []keptTakeover // as names
+	kept    []keptTakeover // as names
+	arrives sync.Mutex     // there is one arrival at a time
 }
 
 type keptTakeover struct {
 	predecessors []record.Hash
 	successor    record.Hash
 	digest       record.Hash
+	start        record.Hash // that it names, or zero
 }
 
-// OpenTakeovers opens or creates the store in dir and reads all of it once, one after the other.
+// OpenTakeovers opens or creates the store in dir and reads all of it once, one frame after the other.
 func OpenTakeovers(ctx context.Context, b Backend, dir string, limits Limits) (*Takeovers, error) {
 	if limits.Bytes == 0 {
 		limits.Bytes = 1 << 30
 	}
 	s := &Takeovers{}
 	s.drops = true
-	if err := s.open(ctx, b, dir, limits, func(raw []byte) error {
-		t, err := decodeTakeover(raw)
+	s.look = func(ctx context.Context, name string, room int64) (int64, error) {
+		t, size, err := s.scanned(ctx, name, room, nil)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		k, err := s.fits(t, raw)
+		digest, _ := hex.DecodeString(digestOf(name)) // numberOf looked at it
+		k, err := s.fits(t, record.Hash(digest))
 		if err != nil {
-			return err
+			return 0, fmt.Errorf("%w: %s: %w", ErrCorrupt, name, err)
 		}
 		s.kept = append(s.kept, k)
-		return nil
-	}); err != nil {
+		return size, nil
+	}
+	if err := s.open(ctx, b, dir, limits, nil); err != nil {
 		return nil, err
 	}
+	if err := b.Unlink(ctx, path.Join(dir, arriving)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.Join(fmt.Errorf("keepstore: %w", err), s.Close())
+	}
 	return s, nil
+}
+
+// Close is files.Close once nothing arrives any more: what does is beside the store, where the next one has its own. An arrival ends at the latest with
+// its context, but for a read that hangs.
+func (s *Takeovers) Close() error {
+	s.arrives.Lock()
+	defer s.arrives.Unlock()
+	return s.files.Close()
 }
 
 // Keep makes t durable. The same one again writes nothing. ErrDiffer refuses another one for the
@@ -76,7 +92,7 @@ func (s *Takeovers) Keep(ctx context.Context, t origintxn.Takeover) error {
 	if err != nil {
 		return fmt.Errorf("keepstore: %w", err)
 	}
-	k, err := s.takes(t, raw)
+	k, err := s.takes(t, sha256.Sum256(raw))
 	if err != nil {
 		return err
 	}
@@ -91,8 +107,8 @@ func (s *Takeovers) Keep(ctx context.Context, t origintxn.Takeover) error {
 }
 
 // takes is fits, and what is over.
-func (s *Takeovers) takes(t origintxn.Takeover, raw []byte) (keptTakeover, error) {
-	k, err := s.fits(t, raw)
+func (s *Takeovers) takes(t origintxn.Takeover, digest record.Hash) (keptTakeover, error) {
+	k, err := s.fits(t, digest)
 	if err != nil {
 		return k, fmt.Errorf("keepstore: %w", err)
 	}
@@ -100,21 +116,6 @@ func (s *Takeovers) takes(t origintxn.Takeover, raw []byte) (keptTakeover, error
 		return k, fmt.Errorf("keepstore: takeover by %x: %w", k.successor[:4], ErrOver)
 	}
 	return k, nil
-}
-
-// would reports whether Keep takes t, but for the room.
-func (s *Takeovers) would(t origintxn.Takeover) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.err != nil {
-		return s.err
-	}
-	raw, err := encodeTakeover(t)
-	if err != nil {
-		return fmt.Errorf("keepstore: %w", err)
-	}
-	_, err = s.takes(t, raw)
-	return err
 }
 
 // Load returns the evidence that successor began from, and false if none is kept.
@@ -230,8 +231,8 @@ func (s *Takeovers) of(successor record.Hash) int {
 // fits holds t against each one that is kept. Authorities of one closure follow each other in one
 // line, so of two takeovers the successor of one is among the predecessors of the other, behind
 // exactly its own ones.
-func (s *Takeovers) fits(t origintxn.Takeover, raw []byte) (keptTakeover, error) {
-	k := keptTakeover{digest: sha256.Sum256(raw)}
+func (s *Takeovers) fits(t origintxn.Takeover, digest record.Hash) (keptTakeover, error) {
+	k := keptTakeover{digest: digest, start: t.Start}
 	var err error
 	if k.predecessors, k.successor, err = t.Lineage(); err != nil {
 		return k, err
