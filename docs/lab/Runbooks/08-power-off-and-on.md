@@ -31,9 +31,9 @@ Write them as short scripts on the machine of the harness, one for each target, 
 
 | Target | Command |
 |---|---|
-| guest `observe` | on the host: `vm list` says `Stopped`: `down`. A `bhyve: NAME` process: `up PID-START`, with its start time from `ps -o lstart=` without blanks. Neither: an error |
+| guest `observe` | on the host: `vm list` says `Stopped` **and** there is no `bhyve: NAME` process: `down`. If there is one: by ssh in the guest, `up LAUNCH`, the word `launch` of `/var/db/homelabfs-guest/launch`. No ssh, no file, anything else: an error. **It has to be this UUID,** as the takeover names the guest that it stops by it |
 | guest `stop` | in the guest: `shutdown -p now`. Never `vm poweroff`, never `vm stop` twice |
-| guest `start` | on the host, only the line `hfs-fence launch -store DIR -copy DIR -name NAME`. The launch file comes from `homelabfs_launch` at the boot. The one of A does nothing in `RETURNING`: after the grant a person starts that guest (step 7) |
+| guest `start` | on the host, only the line `hfs-fence launch -store DIR -copy DIR -name NAME`. Then wait, at most `limits.guest_start`, until the guest answers by ssh and has its launch file from `homelabfs_launch`; without the wait its daemon is unknown and the call ends. The one of A does nothing in `RETURNING`: after the grant a person starts that guest (step 7) |
 | daemon `observe` | in the guest: the pid file **and** the name of the process: `up PID-START`; no such process: `down`; no ssh: an error |
 | daemon `stop` | SIGTERM to that process, never another signal |
 | daemon `status` | `echo '{"version":1,"operation":"replication-lag"}' \| nc -N -U CONTROL/replication-admin.sock` |
@@ -51,11 +51,18 @@ If other volumes have a daemon in one of these guests, stop here: the harness kn
 2. The client writes for ten minutes. `hfs-lab power-status` fails, as there is no state yet; that is right.
 3. **Too little time first:** `power-off -manifest FILE -sha256 HASH -remaining 20s`. It must end with `INCOMPLETE(deadline)`, with nothing stopped but perhaps the client. If the client was stopped, that is the beginning of the power-off: go on.
 4. `power-off -manifest FILE -sha256 HASH`. It must end with 0, `STOPPED` and `drained: true`. Look yourself on the host: `vm list` says `Stopped` three times.
-5. Wait ten minutes. Do not restart the host in this first run. Its restart proves the end of all launches too, but by another way ([the restart of the host](../../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built)), which is a run of its own.
-6. `power-on -manifest FILE -sha256 HASH`. At `RECOVERING` it names each approval that is waited for. Approve and carry [as in runbook 06, section 3](06-takeover.md#3-one-takeover), steps 4 to 7. **Exactly one is for a stop: that of A's guest, in the launch of this start.** Compare the launch with `now` in `power.json` before you approve. A stop of any other guest or launch: do not approve, that is a FAIL.
-   A's daemon stays off all the time. Before the plan the host needs the inventory of these new launches ([step 10 there](06-takeover.md#2-the-order-from-nothing-to-a-first-takeover)).
+5. On the host, `hfs-fence grant -store DIR -copy DIR`, which changes nothing without `-apply`. Write down each of the three guests of which it says *it does not start again without a grant*: every guest that a broker ever stopped,
+   so A's guest in each drill behind a first one, although it ended by itself this time ([why](../Fence-store.md)). No grant yet.
+   Wait ten minutes. Do not restart the host in this first run. Its restart proves the end of all launches too, but by another way ([the restart of the host](../../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built)), which is a run of its own.
+6. `power-on -manifest FILE -sha256 HASH`.
+   - **At a guest of step 5 the call ends in `PAIR_STARTING`**, as the guard refuses the start. No takeover is open yet, so do steps 1 to 4 of [A's return](06-takeover.md#3-one-takeover) for that guest now: the grant, then the printed line of `hfs-fence launch`, typed by a person. Start no daemon. Then `power-on` again; it takes the guest as it runs.
+   - **Once all three guests run** (the harness says `start` for the first daemon), and before the first approval: the inventory and the enrolment of these new launches, [steps 10 and 11 there](06-takeover.md#2-the-order-from-nothing-to-a-first-takeover). A's daemon stays off; `fence-statement` in A's guest does not need it, only etcd.
+     Without the enrolment the broker refuses the one stop, and without the inventory there is no plan.
+   - At `RECOVERING` it names each approval that is waited for. Approve and carry [as in runbook 06, section 3](06-takeover.md#3-one-takeover), steps 4 to 7. **Exactly one is for a stop: that of A's guest, in the launch of this start.** Compare the launch with `now` in `power.json` before you approve.
+     A stop of any other guest or launch: do not approve, that is a FAIL.
 7. At `RETURNING` the call ends, as A's guest is down and only a grant lets it start. Do steps 1 to 4 of [A's return](06-takeover.md#3-one-takeover): the grant, and then the line of `hfs-fence launch` that it prints, typed by a person, for it names the one launch that is allowed.
    Then `power-on` again, with `-again` and the name of A's guest if it says that three tries showed nothing. It takes the guest as it is, brings the two files (`join`) and starts the daemon.
+   Then the inventory and the enrolment once more, for this launch of A's guest: the next takeover needs them.
 8. It must end with 0, `SERVING`, and the client under `verified`. Then the client writes for ten minutes more, and compares again.
 
 PASS is: 4, 6, 7 and 8 as they say, every confirmed write is there, the one approved stop was that of A's new launch, and nothing else was ended by force.

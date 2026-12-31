@@ -18,7 +18,7 @@ It is no part of the power automation of production, and never will be: no `f3sc
 hfs-lab power-check  -manifest FILE                  prints the SHA-256 of the manifest, once it is complete
 hfs-lab power-off    -manifest FILE -sha256 HASH     [-remaining 90s] [-again NAME,...]
 hfs-lab power-on     -manifest FILE -sha256 HASH     [-remaining 90s] [-again NAME,...]
-hfs-lab power-status -manifest FILE                  where the run is, and what runs; changes nothing. "complete" only at STOPPED and at SERVING
+hfs-lab power-status -manifest FILE                  where the run is, and what runs; changes nothing. "complete" only once the last look of STOPPED or SERVING has passed
 ```
 
 It runs on a machine that is **not** one of the cluster, and keeps its state there (`state_dir`). One manifest is one run: one power-off and the start behind it.
@@ -29,7 +29,7 @@ Behind it other nodes have the roles, so the next power-off needs a new manifest
 | `PLANNED` | Looks only. All targets run, all three daemons have the volume of the manifest and an open etcd gate. No takeover is at work, and the `plan` of the leader has no block and names the roles of the manifest: what could not start again is not stopped. The launch of each guest and daemon is written down, and the last attempt that the leader knows |
 | `QUIESCING` | Each client ends its programs, writes out and unmounts. Nothing else is touched as long as one is open |
 | `DRAINING` | Waits for [the drain](#the-drain). All daemons still run, whatever happens here |
-| `STORAGE_STOPPING` | Right before the first stop a last look: all three daemons in the launch of the beginning, the same cut in two new passes, no client open. Else the drain begins again. Then the sequencer first: without it nobody gets a new write confirmed. Then the partner, then the leader, each with one more look |
+| `STORAGE_STOPPING` | Right before the first stop a last look: all three daemons in the launch of the beginning, the same cut in two new passes, no client open. Else the drain begins again. So it is also behind a call that ended between the intent of that stop and its effect; if the sequencer gives no status any more by then, the stop goes on and is no clean one. Then the sequencer first: without it nobody gets a new write confirmed. Then the partner, then the leader, each with one more look |
 | `COORD_STOPPING` | etcd, last of all that can decide something |
 | `GUEST_STOPPING` | Each guest is asked to shut down, and gets 120 s. Then it is left as it is. **No force, whatever happens** |
 | `STOPPED` | All is seen to be down. Behind it only `power-on` |
@@ -53,7 +53,7 @@ Strict JSON. An unknown field is an error, and a changed manifest does not fit t
 
 Exactly three daemons (`sequencer`, `partner`, `leader`) and their three guests, one or more `coordination` targets, one or more clients. The leader is the node that will lead behind the start: C, as long as A is the sequencer.
 **The harness touches nothing else.** Each target has all commands that it may ever get, as a program with its arguments. There is no shell and no default.
-`files` names every program outside of `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`, with its SHA-256. It is compared before each use, so a script that was changed behind the review does not run. What such a script calls on another machine is not seen: name it there by hand.
+`files` names every program outside of `/bin`, `/sbin`, `/usr/bin` and `/usr/sbin`, with its SHA-256. It is compared before each use, so a script that was changed behind the review does not run. A shell, `env`, `sudo`, `timeout` and other programs that run what they are handed are refused: call the script by its own name. What a script calls, here or on another machine, is not seen.
 
 | Kind | Commands | Must |
 |---|---|---|
@@ -67,7 +67,7 @@ Exactly three daemons (`sequencer`, `partner`, `leader`) and their three guests,
 
 - **A daemon must not start by itself at the boot of its guest** (`homelabfs_enable=NO`). The daemon of the former sequencer has to stay off until the pair has taken over.
 - `power-check` refuses `kill -9`, `umount -f` and `-l`, `vm poweroff`, `destroy`, `reset`, the programs of a UPS, and every word `r2` or `rocky`. That finds a slip, not a script that hides one: **a second person reads the commands.**
-- `ID` of a guest: its launch. Of a daemon: its process number together with the time of its start, and the command has to look that the process is really a daemon, as an old number can belong to anybody after a boot.
+- `ID` of a guest: the UUID of its launch, as the fence broker gave it; anything else ends the power-off before the first effect. Of a daemon: its process number together with the time of its start, and the command has to look that the process is really a daemon, as an old number can belong to anybody after a boot.
 
 ## The drain
 
