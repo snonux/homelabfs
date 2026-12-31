@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -298,7 +299,7 @@ func TestReviewGuardCrashOfCBehindANewB(t *testing.T) {
 }
 
 // Only A starts again: in a new guest (g), or its daemon alone (d). The mount at C goes on behind a takeover without --cold; in a new guest it
-// needs --stops-recorded, of which A's log speaks only for C.
+// needs --stops-recorded, and the log of A says so.
 func TestReviewGuardOnlyA(t *testing.T) {
 	for _, guest := range []bool{true, false} {
 		for _, how := range []string{"", "--stops-recorded", "--cold"} {
@@ -323,7 +324,7 @@ func TestReviewGuardOnlyA(t *testing.T) {
 				}
 				if attempt == "" {
 					close(l.stop)
-					l.one.rpc.conn.Close()
+					_ = l.one.rpc.conn.Close()
 					t.Logf("refused: %s", why)
 					if how != "--cold" && (how != "" || !guest) {
 						t.Error("no takeover")
@@ -444,47 +445,44 @@ func TestReviewGuardStopBesideRelayedCalls(t *testing.T) {
 	}
 }
 
-// RED, a finding: C's daemon was started twice before the first authority was made. The new launch is READY and its export is closed. Log and
-// status tell the operator to give takeover-start, which is refused for good (no-selected-slot: nothing was ever written). Before hb5 the
-// second start was refused, with the way out (new control_dirs). With that refusal back for a node without an authority file this test ends
-// at the start of C.
-func TestReviewGuardRedStartedTwiceBeforeTheVolume(t *testing.T) {
-	l := &againLab{coldLab: &coldLab{wholeLab: newMountLabWith(t, true, &atomic.Bool{}, &atomic.Bool{}, func(m int, c *Config) {
-		if m != 2 {
-			return
+// A daemon was started twice before the first authority was made. Before the cure the new launch was READY with its export closed, and the
+// takeover-start that log and status asked for was refused for good (no-selected-slot: nothing was ever written). Now such a start is
+// refused and leaves nothing, with the way out. The lab that begins behind it, in other control_dirs, is that way.
+func TestReviewGuardStartedTwiceBeforeTheVolume(t *testing.T) {
+	l := &againLab{coldLab: &coldLab{wholeLab: newMountLabWith(t, true, &atomic.Bool{}, &atomic.Bool{}, labSteps{start: func(w *wholeLab) {
+		for m, c := range w.configs {
+			node, err := fsapi.ParseUUID(c.NodeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.p.ontoCopy(m)
+			again := w.configs[m]
+			w.configs[m] = c
+			life, err := cluster.Start(t.Context(), again.ControlDir, uuidN(1), node)
+			if err = errors.Join(err, life.Close()); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 { // the refused start is not one more launch
+				loaded, err := loadConfig(t.Context(), configName(again))
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err := startReplicationServe(t.Context(), loaded, slog.New(slog.DiscardHandler), w.opts())
+				if s != nil || err == nil || !strings.Contains(err.Error(), "has no authority") || !strings.Contains(err.Error(), "a new control_dir on every node") {
+					t.Fatalf("daemon %d: %v, %v", m, s, err)
+				}
+				if got, err := incarnations(again.ControlDir); err != nil || len(got) != 1 {
+					t.Fatalf("daemon %d: %v, %v", m, got, err)
+				}
+			}
 		}
-		node, err := fsapi.ParseUUID(c.NodeID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		life, err := cluster.Start(t.Context(), c.ControlDir, uuidN(1), node)
-		if err = errors.Join(err, life.Close()); err != nil {
-			t.Fatal(err)
-		}
-	})}}
-	l.p.await("C is READY", func() bool { return l.serves[2].node.Replication().Ready() == nil })
-	l.closed(2)
-	r, err := l.p.call(2, clientRoot, createCommand(l.p.root(2), "direct"))
-	t.Logf("a call beside the mount: %+v, %v", r, err)
-	l.p.await("A says that it is ready", func() bool { return strings.Contains(l.logs[0].String(), labReady) })
-	a := dialRPC(t, l.configs[0].AllOriginNFSLabListen)
-	_ = a.conn.SetDeadline(time.Now().Add(3 * time.Second))
-	body, err := a.call(100005, 3, 1, opaque(nil, []byte("/")))
-	t.Logf("a mount at A: %x, %v", body, err)
-	for i := range 60 {
-		r, _, err := l.give(2, "takeover-start", l.named()...)
-		if err == nil {
-			return
-		}
-		if i == 59 {
-			t.Errorf("the status says takeover-start, and that says %+v", r.Refused)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	}})}}
+	one := l.mountAt(2, "one")
+	one.rpc.write(t, one.rpc.createUnchecked(t, one.root, "first"), 0, []byte("a write"), 2)
 }
 
 // A RENAME is repeated behind the takeover, and another client made the old name anew since. The new file takes the place of the one that
-// the first RENAME put there, so that one is lost with its data. Lab-mount.md says only that the new one is renamed.
+// the first RENAME put there, so that one is lost with its data. Lab-mount.md says so.
 func TestReviewGuardARepeatedRenameLosesTheFirstFile(t *testing.T) {
 	l := newAgainLab(t)
 	close(l.stop)

@@ -11,7 +11,8 @@ import (
 // labRounds changes names and files through one mount without an end, until the file of the second argument is there. Each change is
 // one that fails, or shows, if it is done twice or told as not done: a folder, a new file that must not exist, a rename, a removal, and a
 // line behind the others in a log. The slowest round is the one that waited for the takeover. With a third argument the daemon at the mount
-// starts again: a call that waited for that may be told of what it did itself (Lab-mount.md, "Over a takeover"), and is counted.
+// starts again: a call that waited for that may be told of what it did itself (Lab-mount.md, "Over a takeover"). It says TWICE then and goes on.
+// rounds reads over that line, so only a person who looks at the output sees how often it was.
 const labRounds = `import os, sys, time
 d, stop = sys.argv[1:3]
 def once(f, *a):

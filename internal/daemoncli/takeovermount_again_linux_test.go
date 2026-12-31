@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,9 +20,8 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
-	"git.buetow.org/homelabfs/internal/cluster"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // connects waits for a daemon at the address of the mount. The next call has the number of the one before, as that of a kernel.
@@ -103,7 +103,8 @@ func (l *againLab) closed(nodes ...int) {
 		if err != nil || r.Status == nil || len(r.Status.Volumes) != 1 || r.Status.Volumes[0].State != "BLOCKED" || !strings.Contains(r.Status.Volumes[0].WaitReason, "takeover-start") {
 			l.t.Fatalf("the status of daemon %d: %+v, %v", m, r.Status, err)
 		}
-		if log := l.logs[m].String(); !strings.Contains(log, "started again") || !strings.Contains(log, "takeover-start at node C") || !strings.Contains(log, "hang") {
+		if log := l.logs[m].String(); !strings.Contains(log, "started again") || !strings.Contains(log, "takeover-start at node C") || !strings.Contains(log, "hang") ||
+			!strings.Contains(log, map[int]string{0: "also if only A was down", 1: "A and C go on without it", 2: "end it cleanly once more"}[m]) {
 			l.t.Fatalf("daemon %d says nothing: %s", m, log)
 		}
 	}
@@ -257,24 +258,79 @@ func TestNoMountComesBackInALivingGuest(t *testing.T) {
 	l.servesFiles()
 }
 
-// C started once and ended before A or B heard of it, so they take its second launch for the first, and it is READY. It serves nobody all
-// the same: that no session comes to be is not what keeps such a launch out.
+// C had its authority on the disk and ended before A or B heard of it, so they take its second launch for the first, and it is READY. It
+// serves nobody all the same: that no session comes to be is not what keeps such a launch out. The export never opened, so nothing was ever
+// selected, not even the root, and no takeover is possible for good. The log says beforehand what that means and what is left to do.
 func TestASecondLaunchThatPassesForTheFirst(t *testing.T) {
-	l := &againLab{coldLab: &coldLab{wholeLab: newMountLabWith(t, true, &atomic.Bool{}, &atomic.Bool{}, func(m int, c *Config) {
-		if m != 2 {
-			return
-		}
-		node, err := fsapi.ParseUUID(c.NodeID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		life, err := cluster.Start(t.Context(), c.ControlDir, uuidN(1), node)
-		if err = errors.Join(err, life.Close()); err != nil {
-			t.Fatal(err)
-		}
-	})}}
+	var gone atomic.Bool
+	gone.Store(true)
+	l := &againLab{coldLab: &coldLab{}}
+	l.wholeLab = newMountLabWith(t, true, &atomic.Bool{}, &atomic.Bool{}, labSteps{
+		first: func(m int, below transport.Network) transport.Network {
+			if m == 2 {
+				return &silence{below, &gone, &gone}
+			}
+			return below
+		},
+		installed: func(w *wholeLab) {
+			w.p.lives[2] = append(w.p.lives[2], launchOf(w.serves[2]))
+			w.stopOne(2)
+			w.p.ontoCopy(2)
+			w.startOne(2, w.opts())
+		}})
+	if n := len(l.p.lives[2]); n != 2 || l.p.lives[2][0] == l.p.lives[2][1] {
+		t.Fatalf("C has %d launches", n)
+	}
 	l.p.await("C is READY", func() bool { return l.serves[2].node.Replication().Ready() == nil })
 	l.closed(2)
+	if log := l.logs[2].String(); !strings.Contains(log, "no-selected-slot") || !strings.Contains(log, "a new control_dir on every node") {
+		t.Errorf("C does not say what is left: %s", log)
+	}
+	refused := func() bool {
+		r, _, err := l.give(2, "takeover-start", append(l.named(), "--stops-recorded")...)
+		return errors.Is(err, errTakeoverRefused) && r.Attempt == "" && slices.Contains(planNamesOf(r.Refused), takeover.BlockNoSlot) // beside others
+	}
+	l.p.await("the refusal", refused)
+	for range 5 {
+		time.Sleep(200 * time.Millisecond)
+		if !refused() {
+			t.Error("another answer")
+		}
+	}
+	l.shut(2)
+}
+
+// Nodes start again once the export was open, and before any client wrote: the root is there, so a takeover brings the mount back as ever.
+// B alone is not needed: A and C go on.
+func TestAStopBeforeAClientWrote(t *testing.T) {
+	for _, x := range []struct {
+		name string
+		down []int
+		how  string
+	}{{"C", []int{2}, "--stops-recorded"}, {"A", []int{0}, "--stops-recorded"}, {"all", []int{0, 1, 2}, "--cold"}, {"B", []int{1}, ""}} {
+		t.Run(x.name, func(t *testing.T) {
+			l := &againLab{coldLab: &coldLab{wholeLab: newMountLab(t, true, &atomic.Bool{}, &atomic.Bool{})}}
+			root := l.mountAt(2, "before").root
+			for _, m := range x.down {
+				l.goesDown(m)
+			}
+			for _, m := range x.down {
+				l.rises(m, byte(40+m))
+			}
+			l.closed(x.down...)
+			if x.how != "" {
+				l.takesOver(x.how)
+			}
+			one := l.mountAt(2, "one")
+			if !bytes.Equal(one.root, root) {
+				t.Error("the root has another handle")
+			}
+			one.rpc.write(t, one.rpc.createUnchecked(t, one.root, "first"), 0, []byte("a write"), 2)
+			if got := string(one.rpc.read(t, one.rpc.lookup(t, one.root, "first"), 0, 100)); got != "a write" {
+				t.Errorf("%q", got)
+			}
+		})
+	}
 }
 
 // A client sends its calls once more to the next launch of C, as a kernel does that lost the answers. The new launch does not know them. A call

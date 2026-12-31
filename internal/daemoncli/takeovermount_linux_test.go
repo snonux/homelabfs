@@ -205,29 +205,32 @@ func (c *mountClient) has(files map[string]string) {
 // give their space back.
 func newMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool) *wholeLab {
 	t.Helper()
-	return newMountLabWith(t, nameless, mute, deaf, func(int, *Config) {})
+	return newMountLabWith(t, nameless, mute, deaf, labSteps{})
 }
 
-// newMountLabWith is newMountLab with a last look at each config before the first start.
-func newMountLabWith(t *testing.T, nameless bool, mute, deaf *atomic.Bool, last func(m int, c *Config)) *wholeLab {
+// newMountLabWith is newMountLab with something that a test does while it begins.
+func newMountLabWith(t *testing.T, nameless bool, mute, deaf *atomic.Bool, do labSteps) *wholeLab {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	return newWholeLabWith(t, func(m int, c *Config) {
+	return newWholeLabBetween(t, func(m int, c *Config) {
 		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
 		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless
 		if err := os.RemoveAll(filepath.Join(c.ControlDir, "normal-journal")); err != nil { // of the fixture (born)
 			t.Fatal(err)
 		}
-		last(m, c)
-	}, func(o *serveOptions) {
-		first := true // A starts first
+	}, do, func(o *serveOptions) {
+		next := 0 // they start in order
 		o.network = func(_ Config, below transport.Network) transport.Network {
-			n := &silence{below, &atomic.Bool{}, &atomic.Bool{}}
-			if first {
-				first, n.mute, n.deaf = false, mute, deaf
+			m := next
+			next++
+			if do.first != nil {
+				below = do.first(m, below)
 			}
-			return n
+			if m == 0 {
+				return &silence{below, mute, deaf}
+			}
+			return &silence{below, &atomic.Bool{}, &atomic.Bool{}}
 		}
 	})
 }

@@ -8,6 +8,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"git.buetow.org/homelabfs/internal/admission"
@@ -89,22 +90,54 @@ func labLogicalBytes(c Config) int64 {
 // a part of the daemon and keeps nothing for its clients, so it ends with the launch that the join record names.
 func frontEndStays(c Config) bool { return hasLabNFSKey(c) && !c.AllOriginNFSLabTakeover }
 
+// labNoAuthority refuses a node that ran before and has no authority. Its export would stay closed for good: only a takeover opens it, and
+// that needs a volume in which something was written.
+const labNoAuthority = "all_origin_nfs_lab: this node ran before and has no authority (%s), so it stays out: before the volume is made the lab export takes only the first start of three empty nodes, " +
+	"and no takeover can help. Its data is kept. If this node had an authority before, put that file back. If the volume was never made, a new run needs a new control_dir on every node"
+
 // labWaitsFor is what the export of a node waits for that ran before, with all_origin_nfs_lab_takeover.
 func labWaitsFor(c Config) (labState, error) {
 	behind, err := normalnode.HasSuccessorFiles(c.AllOriginAuthority)
-	if behind {
+	if err != nil || behind {
 		return labBehind, err
 	}
-	return labAgain, err
+	a, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority)
+	switch {
+	case err != nil:
+		return labAgain, err
+	case !ok:
+		return labAgain, fmt.Errorf(labNoAuthority, c.AllOriginAuthority)
+	case a.Sequencer.Node.String() == c.NodeID:
+		return labAAgain, nil
+	case a.OwnerPartner.Node.String() == c.NodeID:
+		return labBAgain, nil
+	}
+	return labAgain, nil
 }
+
+const (
+	labStopFirst = "First have the broker record the stop of each guest that was down. If only this daemon ended, end it cleanly once more, and then stop its guest too. "
+	// labNoWrite is for a stop between the authority and the first time that the export of C opened, which makes the root. This node
+	// cannot know whether another one has more.
+	labNoWrite = ". If the refusal of takeover-start names no-selected-slot, the volume was never opened as far as that node knows, and no takeover will be possible: if no client ever wrote, " +
+		"begin a new run with a new control_dir on every node, and keep the old ones"
+)
 
 // saysWhy tells the operator of a node that ran before what to do. Nobody else will: the clients of a hard mount only hang.
 func (l *labNFS) saysWhy(log *slog.Logger) {
 	switch l.waits {
 	case labAgain:
-		log.Warn("lab NFS: this node started again, so it serves nothing and its export stays closed. Clients with a hard mount here hang until a person acts. " +
-			"First have the broker record the stop of each guest that was down; if only this daemon ended, stop its guest too. Then give takeover-start at node C: with --stops-recorded " +
-			"if only C was down, with --cold if B was. If another node took over meanwhile, bring the files of takeover-base from it instead")
+		log.Warn("lab NFS: this node started again, so it serves nothing and its export stays closed. Clients with a hard mount here hang until a person acts. " + labStopFirst +
+			"Then give takeover-start at node C: with --stops-recorded, or with --cold if B was started again too. " +
+			"If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
+	case labAAgain:
+		log.Warn("lab NFS: this node, A, started again, so it serves nothing and its export stays closed. Clients with a hard mount here or at C hang until a person acts. " +
+			"First have the broker record the stop of each guest that was down. Then give takeover-start at node C: with --stops-recorded, also if only A was down, or with --cold if B was started again too. " +
+			"Clients of A mount at C then. If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
+	case labBAgain:
+		log.Warn("lab NFS: this node, B, started again. A and C go on without it, and while they serve there is nothing to do now. Only if they do not, clients with a hard mount hang until a person acts. " + labStopFirst +
+			"Then give takeover-start at node C with --cold: without B's earlier start each takeover needs that. " +
+			"If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
 	case labBehind:
 		log.Warn("lab NFS: this node started again behind a takeover. It keeps copies, and its export stays closed until the next takeover names this start. " +
 			"If no node serves the volume now, give takeover-start (docs/spec/Takeover part 21). Clients with a hard mount here hang until then")

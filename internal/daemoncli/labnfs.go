@@ -160,7 +160,7 @@ type labNFS struct {
 	labNFSSettings
 	auth     *nfsfront.Authority
 	launches int      // of this node before this one
-	waits    labState // with over: labAgain or labBehind if this node ran before, else labStarts
+	waits    labState // with over: labAgain, labAAgain, labBAgain or labBehind if this node ran before, else labStarts
 	facts    labFacts // what the admin socket says of it
 	space    askSpace // of the file system that holds the journal
 
@@ -182,8 +182,9 @@ type labNFS struct {
 // data in M1), and a second launch must not pass for the first. replication is
 // this node's own listener.
 //
-// With all_origin_nfs_lab_takeover such a node starts, and its export stays closed
-// until a takeover names this launch (normalnode.Client.mountsHere).
+// With all_origin_nfs_lab_takeover such a node starts if it has an authority, and its
+// export stays closed until a takeover names this launch (normalnode.Client.mountsHere).
+// Without one there is nothing that a takeover could take over, so it stays out too.
 //
 // restart says that the operator asked for a restart with data. The restart pass
 // then decides, before this node is ready, so the export only waits for it.
@@ -203,7 +204,7 @@ func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*l
 	if first := newRoot && len(launches) == 0; settings.again && restart == first {
 		return nil, errors.New("all_origin_nfs_lab_restart: the first start of a node takes no --restart, and every later one needs it")
 	} else if !first && settings.over {
-		if waits, err = labWaitsFor(c); err != nil {
+		if waits, err = labWaitsFor(c); err != nil { // also of a node without an authority
 			return nil, err
 		}
 	} else if !first && !settings.again {
