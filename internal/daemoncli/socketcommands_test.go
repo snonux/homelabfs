@@ -40,6 +40,10 @@ var socketCommands = map[string]struct{ does, args string }{
 	"authority-install":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333"},
 	// It asks etcd and no daemon.
 	"authority-register": {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333 --etcd-cert FILE --etcd-key FILE"},
+	// Offline: they take the locks of a stopped daemon.
+	"rollback-state":  {sockReads, "--config FILE --out DIR"},
+	"rollback-shut":   {sockReads, "--config FILE --order FILE --out DIR"},
+	"rollback-retire": {sockReads, "--config FILE --order FILE --out DIR"},
 	// Offline as authority-install. Off by default; the test switches it on.
 	"authority-replace":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333 --replaces " + strings.Repeat("0", 64)},
 	"nfs-csi-init":        {sockReads, "--config FILE --disposable-validation"},
@@ -65,6 +69,13 @@ var socketCommands = map[string]struct{ does, args string }{
 	"takeover-end":        {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --attempt 77777777-7777-4777-8777-777777777777"},
 	"nfs-csi-claim":       {sockAsks, "--config FILE"},
 	"nfs-csi-end-refused": {sockAsks, "--config FILE --stage 1"},
+	// They read files that somebody carried, and the last two ask etcd.
+	"rollback-check":   {sockReads, "--content --set-dir DIR --signer " + strings.Repeat("0", 64) + " --view-out DIR/view --report-out DIR/report"},
+	"rollback-approve": {sockReads, "--plan DIR"},
+	"rollback-plan":    {sockReads, "--config FILE --etcd-cert DIR --etcd-key DIR --view DIR --checked DIR --statement DIR --a DIR --b DIR --c DIR --out DIR"},
+	"rollback-run":     {sockReads, "--config FILE --etcd-cert DIR --etcd-key DIR --plan DIR --view DIR --dir DIR"},
+	// It asks the daemon that waits.
+	"rollback-install": {sockAsks, "--config FILE --record --order DIR --out DIR"},
 	// They ask the running daemons for their launches.
 	"authority-first":          {sockAsks, "--disposable-validation --a FILE --b FILE --c FILE --output DIR"},
 	"authority-first-identity": {sockAsks, "--disposable-validation --config FILE --output DIR"},

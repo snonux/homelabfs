@@ -80,6 +80,9 @@ func checkAsks(cluster, attempt record.UUID, files map[string][]byte) error {
 	return nil
 }
 
+// DecodeAsk gives one record of the asks to a reader that walks its fields for what it names.
+func DecodeAsk(raw []byte) (any, error) { return decodeAsk(raw) }
+
 func askOrdinal(name string) (uint64, error) {
 	n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(name, "a"), askSuffix), 10, 64)
 	if err == nil && name != askName(n) {

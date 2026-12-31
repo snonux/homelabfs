@@ -27,6 +27,9 @@ func checkEtcdGate(c Config) error {
 	if c.AllOriginEtcdGate && (!c.AllOriginTakeover || c.AllOriginTakeoverEtcdCert == "") {
 		return fmt.Errorf("all_origin_etcd_gate requires all_origin_takeover, %s and %s", takeoverCertField, takeoverKeyField)
 	}
+	if c.AllOriginRestored && (!c.AllOriginEtcdGate || !c.AllOriginRetirement || c.AllOriginNFSLabRestart) {
+		return errors.New("all_origin_restored requires all_origin_etcd_gate and all_origin_retirement, and excludes all_origin_nfs_lab_restart")
+	}
 	return nil
 }
 

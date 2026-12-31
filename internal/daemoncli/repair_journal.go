@@ -560,6 +560,8 @@ func kindShown(kind uint16) string {
 		about = "a part of a report for a takeover; no client's write is in it"
 	case record.NormalRecoveryKind:
 		about = "what a takeover chose; no client's write is in it"
+	case record.NormalLossRecoveryKind:
+		about = "what a rollback left out; no client's write is in it"
 	case record.NormalTransitionManifestKind:
 		about = "what a takeover installs; no client's write is in it"
 	}

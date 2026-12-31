@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
@@ -27,7 +28,7 @@ import (
 // sockets and logs of the operator's commands. The note of the ends names numbers of frames and
 // no frame; it has its own look before the scan (journal_ends.go). The records of the etcd gate
 // name an authority and a launch.
-var withoutRecords = []string{"normal-journal", "node.json", "node.json.tmp", "cluster.json", "cluster.json.tmp", incarnationsName, "formation-v1", serveAdminSocket, serveAdminAudit,
+var withoutRecords = []string{"normal-journal", "node.json", "node.json.tmp", cluster.ShutMarkName + ".tmp", "cluster.json", "cluster.json.tmp", incarnationsName, "formation-v1", serveAdminSocket, serveAdminAudit,
 	endsFile, endsFile + ".tmp", participant.GateDirectory}
 
 const incarnationsName = "incarnations"
@@ -93,7 +94,12 @@ func (j *stoppedJournal) isOther(name string) bool {
 	if slices.Contains(withoutRecords, base) || strings.HasPrefix(base, "admin-") && (strings.HasSuffix(base, ".sock") || strings.HasSuffix(base, ".audit.jsonl")) {
 		return true
 	}
-	return slices.Contains([]string{j.configFile, j.c.AllOriginCluster, j.c.AllOriginEtcdCA, j.c.AllOriginEtcdCert, j.c.AllOriginEtcdKey, j.c.AllOriginTakeoverEtcdCert, j.c.AllOriginTakeoverEtcdKey, j.c.AllOriginAdminPolicy, j.c.AllOriginEmergencyControl}, name)
+	return slices.Contains(namedFiles(j.c, j.configFile), name)
+}
+
+// namedFiles are the files beside the authority that a configuration names, itself first.
+func namedFiles(c Config, file string) []string {
+	return []string{file, c.AllOriginCluster, c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey, c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey, c.AllOriginAdminPolicy, c.AllOriginEmergencyControl}
 }
 
 // promises reads every file of the promise store. A promise can have the references of the

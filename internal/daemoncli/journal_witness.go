@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
@@ -118,6 +119,9 @@ func openStoppedJournal(ctx context.Context, configFile string) (*stoppedJournal
 		return nil, err // also without a directory: no journal is no answer
 	}
 	if err := checkPath(dir, false); err != nil {
+		return nil, errors.Join(err, j.lock.Close())
+	}
+	if err := cluster.CheckNotShut(c.ControlDir); err != nil { // again, behind the lock that a shut takes too
 		return nil, errors.Join(err, j.lock.Close())
 	}
 	if j.root, err = vfs.NewOS(ctx, dir); err != nil {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/initleft"
@@ -24,15 +25,23 @@ import (
 const validationName = "homelabfs-cli-disposable-self-client-v1"
 
 func initNode(ctx context.Context, dir string) (nodeIdentity, error) {
+	id, err := freshID()
+	if err != nil {
+		return nodeIdentity{}, err
+	}
+	return initNodeAs(ctx, dir, id)
+}
+
+// initNodeAs is initNode for a node that has an ID already and gets a new, empty directory in a rollback.
+func initNodeAs(ctx context.Context, dir string, id fsapi.UUID) (nodeIdentity, error) {
 	var n nodeIdentity
 	if err := ctx.Err(); err != nil {
 		return n, err
 	}
-	id, err := freshID()
-	if err != nil {
+	n = nodeIdentity{FormatVersion: formatVersion, NodeID: id.String()}
+	if err := cluster.CheckNotShut(dir); err != nil {
 		return n, err
 	}
-	n = nodeIdentity{FormatVersion: formatVersion, NodeID: id.String()}
 	if err := createPrivate(dir); err != nil {
 		return n, err
 	}
@@ -89,6 +98,9 @@ func initVolume(ctx context.Context, c Config) (volumeIdentity, error) {
 
 func checkNode(c Config) error {
 	if err := privateDir(c.ControlDir); err != nil {
+		return err
+	}
+	if err := cluster.CheckNotShut(c.ControlDir); err != nil {
 		return err
 	}
 	var n nodeIdentity

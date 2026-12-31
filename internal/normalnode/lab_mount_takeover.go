@@ -53,7 +53,7 @@ func syncLost(err error) bool {
 // keeps copies may be that one later. Under the first authority a launch that is not the node's first serves nobody, also if the
 // others never saw an earlier one: the authority names no launch of C, so nothing else is sure to stop it.
 func (c *Client) mountsHere(a record.NormalAuthority, hash record.Hash) error {
-	local, over := c.repl.local, c.survives && !record.FirstAuthority(a)
+	local, over := c.repl.local, c.survives && record.TakenOver(a)
 	switch {
 	case c.survives && c.again && !over:
 		return fsapi.Unavailable
@@ -144,6 +144,9 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 		return r, known || r.Code != fsapi.IO
 	}
 	a, found, err := c.repl.earlierAnswer(c.ctx, d.operation)
+	if errors.Is(err, errBeforeRollback) {
+		err = nil // this launch sent it, and each launch began behind the rollback that its disk came of, so the answers would have it
+	}
 	if err != nil {
 		return r, false
 	}

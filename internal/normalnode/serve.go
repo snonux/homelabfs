@@ -198,6 +198,11 @@ func (n *Node) InstallAuthorityWithin(ctx context.Context) (bool, error) {
 	case !ok:
 		n.takeover.hold(HeldNoAuthority, nil)
 		return false, nil
+	}
+	if err := n.heldRestored(ctx, authority); err != nil {
+		return false, err
+	}
+	switch {
 	case n.takeover != nil:
 		_, err := n.installOrHold(ctx, authority)
 		return err == nil, err

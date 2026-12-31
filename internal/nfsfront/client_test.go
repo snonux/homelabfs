@@ -30,6 +30,7 @@ type rig struct {
 	hook          func(hookPoint, *served) // if set, Server.hook
 	references    int                      // if set, Config.References
 	unpinnedReads bool                     // Config.UnpinnedReads
+	generation    fsapi.UUID               // Config.Generation
 	srv           *Server
 	addr          string
 	done          chan error
@@ -69,7 +70,7 @@ func (r *rig) start() {
 	if fr, ok := r.fs.(FinalRefuser); ok {
 		final = fr
 	}
-	s, err := New(Config{Enabled: true, Service: r.fs, FinalRefusal: final, Volume: v.Info.Volume, Root: v.Info.Root, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout, References: r.references, UnpinnedReads: r.unpinnedReads})
+	s, err := New(Config{Enabled: true, Service: r.fs, FinalRefusal: final, Volume: v.Info.Volume, Root: v.Info.Root, Generation: r.generation, IOBytes: v.Info.IOBytes, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: r.auth, RecordTimeout: r.recordTimeout, IdleTimeout: r.idleTimeout, References: r.references, UnpinnedReads: r.unpinnedReads})
 	if err != nil {
 		r.t.Fatal(err)
 	}

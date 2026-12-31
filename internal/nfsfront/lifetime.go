@@ -54,7 +54,8 @@ func (s *Server) staleHandles(ctx context.Context, c *call) bool {
 		return false
 	}
 	d := *c.args
-	for _, id := range s.argHandles(&d, c.proc) {
+	ids, _ := s.argHandles(&d, c.proc)
+	for _, id := range ids {
 		if _, err := s.attr(ctx, c.cred, id); err != nil && objectStatus(err) == nfs3ErrStale {
 			return true
 		}
@@ -62,13 +63,18 @@ func (s *Server) staleHandles(ctx context.Context, c *call) bool {
 	return false
 }
 
-// argHandles decodes the well-formed handles of an argument list.
-func (s *Server) argHandles(d *decoder, proc uint32) []fsapi.ObjectID {
-	var ids []fsapi.ObjectID
+// argHandles decodes the well-formed handles of an argument list. old says
+// that one of them is of another generation.
+func (s *Server) argHandles(d *decoder, proc uint32) (ids []fsapi.ObjectID, old bool) {
 	add := func() {
-		if id, bad := s.fileHandle(d); d.err == nil && !bad {
+		fh := d.opaque(fhLimit)
+		if d.err != nil {
+			return
+		}
+		if id, ok := s.decodeHandle(fh); ok {
 			ids = append(ids, id)
 		}
+		old = old || s.superseded(fh)
 	}
 	add()
 	switch proc {
@@ -78,5 +84,5 @@ func (s *Server) argHandles(d *decoder, proc uint32) []fsapi.ObjectID {
 	case procLink: // file; link: dir, name
 		add()
 	}
-	return ids
+	return ids, old
 }

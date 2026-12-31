@@ -10,8 +10,8 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Simulation-only registries. internal/coord has neither loss_hold nor the
-// namespace serial counter yet, so the L2 transaction runs against
+// Simulation-only registries. internal/coord has the loss_hold and the serial of a rollback (rollback.go), and not those of accept-loss with its
+// reservations of several closures, so that L2 transaction runs against
 // MemRegistry until W2 adds them to coord (decided 2026-12-12 under the
 // owner's delegation; the owner may override).
 

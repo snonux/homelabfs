@@ -28,16 +28,20 @@ func TestSEC08WhatEachRoleMayDo(t *testing.T) {
 	p := f.daemon.prefix
 	const none, reads, writes = 0, 1, 2
 	keys := map[string][3]int{ // of the operator, the controller and the daemon
-		p + "policy":                           {writes, reads, reads},
-		f.daemon.grantKey(id(5)):               {reads, writes, reads},
-		p + "configurations/" + id(7).String(): {none, writes, none},
-		f.daemon.attemptKey(id(40)):            {reads, writes, reads},
-		f.daemon.reservationKey(id(5)):         {reads, writes, reads},
-		f.daemon.activationKey(id(5)):          {reads, writes, reads},
-		p + "claims/" + id(5).String():         {none, none, none}, // csirecord.ClaimPermissions'
-		p + "policy-sibling":                   {none, none, none},
-		p:                                      {none, none, none},
-		keyPrefix(id(99)) + "policy":           {none, none, none},
+		p + "policy":                                   {writes, reads, reads},
+		f.daemon.grantKey(id(5)):                       {reads, writes, reads},
+		p + "configurations/" + id(7).String():         {none, writes, none},
+		f.daemon.attemptKey(id(40)):                    {reads, writes, reads},
+		f.daemon.reservationKey(id(5)):                 {reads, writes, reads},
+		f.daemon.activationKey(id(5)):                  {reads, writes, reads},
+		f.daemon.lossKey(id(40)):                       {writes, none, none},
+		f.daemon.committedKey(id(40)):                  {writes, none, none},
+		f.daemon.generationKey(id(6)):                  {writes, none, none},
+		f.daemon.serialKey():                           {writes, none, none},
+		p + "claims/" + id(5).String():                 {none, none, none}, // csirecord.ClaimPermissions'
+		p + "policy-sibling":                           {none, none, none},
+		p:                                              {none, none, none},
+		keyPrefix(id(99)) + "policy":                   {none, none, none},
 		keyPrefix(id(99)) + "grants/" + id(5).String(): {none, none, none},
 	}
 	for i, c := range []*Client{f.operator, f.controller, f.daemon} {

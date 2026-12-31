@@ -2,6 +2,7 @@ package logicalview_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -96,6 +97,49 @@ func TestSuccessorBeginsWhereTheOldOneEnded(t *testing.T) {
 	}
 	if got := readFile(t, v, f.file); got != "newe" {
 		t.Fatalf("after a write: %q", got)
+	}
+}
+
+// Only the authority of a rollback begins with the files of another recovery generation, and it with nothing else.
+func TestOnlyARollbackBeginsAnotherGeneration(t *testing.T) {
+	f := newLedgerFixture(t, 32)
+	fold := newFold(t, f.config)
+	f.decides(t, fold, f.stage(t, 50, []byte("one")))
+	in := leaves(t, fold)
+	set := func(change func(a *record.NormalAuthority, v *record.NormalVolume)) logicalview.Config {
+		c := f.next(false)
+		c.Authority.Volumes = []record.NormalVolume{c.Authority.Volumes[0]}
+		change(&c.Authority, &c.Authority.Volumes[0])
+		return c
+	}
+	another := func(a *record.NormalAuthority, v *record.NormalVolume) {
+		a.RecoveryGeneration, v.Generation = record.UUID{91}, record.UUID{91}
+	}
+	restored := func(a *record.NormalAuthority, v *record.NormalVolume) {
+		another(a, v)
+		a.ManifestVersion, v.Configuration = 1, record.RestoredConfiguration(v.Volume, v.Generation)
+	}
+	for name, c := range map[string]logicalview.Config{
+		"another generation": set(another),
+		"a rollback in the generation of the files": set(func(a *record.NormalAuthority, v *record.NormalVolume) {
+			a.ManifestVersion, a.RecoveryGeneration, v.Configuration = 1, v.Generation, record.RestoredConfiguration(v.Volume, v.Generation)
+		}),
+		"a rollback without a higher epoch": set(func(a *record.NormalAuthority, v *record.NormalVolume) {
+			restored(a, v)
+			v.Epoch = in.Files.Image.Position.Epoch
+		}),
+	} {
+		if _, err := logicalview.Succeed(t.Context(), c, in, nil); !errors.Is(err, fsapi.Stale) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	c := set(restored)
+	v, err := logicalview.Succeed(t.Context(), c, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, v, f.file); got != "onee" {
+		t.Fatalf("the file has %q", got)
 	}
 }
 

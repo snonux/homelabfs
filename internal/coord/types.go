@@ -58,6 +58,9 @@ type Policy struct {
 	EmergencyGeneration fsapi.UUID
 	ServingNode         fsapi.UUID
 	Recovery            []RecoveryPeer
+	// LossHold is there from L2 to L7 of a rollback. A policy without one has the bytes that it always had, and a build that
+	// does not know the field refuses a policy with one.
+	LossHold *LossHold `json:",omitempty"`
 }
 
 // Snapshot is an immutable-by-copy policy, exact CAS revision and gap-free

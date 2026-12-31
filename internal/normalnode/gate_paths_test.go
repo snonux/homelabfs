@@ -410,12 +410,17 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_serve.go nodeReport.leaves: view.Digest",
 			"successor_serve.go nodeReport.leaves: view.Through",
 		},
+		"the disk of a new node before it has an authority: the view of a snapshot set, which the operator approved, as its base": {
+			"restored_install.go SuccessorFiles.InstallRestored: view.Digest",
+			"restored_install.go SuccessorFiles.putBase: view.WriteBase",
+		},
 		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
 			"successor_runs.go succession.began: k.view",
 			"successor_runs.go succession.began: view.Began",
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Replication.earlierAnswer: view.Answer",
+			"successor_roles.go Replication.earlierAnswer: view.RolledBack",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

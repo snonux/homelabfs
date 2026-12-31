@@ -86,10 +86,10 @@ func (x *labMounts) create(m int, name string) []byte {
 	x.t.Helper()
 	args := append(opaque(opaque(nil, x.root), []byte(name)), make([]byte, 4+6*4)...) // UNCHECKED, no attributes
 	st, body := x.nfs(m, 8, args)
-	if st != 0 || len(body) < 44 {
+	if st != 0 {
 		x.t.Fatalf("CREATE at daemon %d: %d", m, st)
 	}
-	return body[8:44]
+	return handleAt(x.t, "CREATE "+name, body)
 }
 
 func (x *labMounts) write(m int, file []byte, data string) uint32 {

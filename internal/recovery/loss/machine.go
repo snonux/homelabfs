@@ -41,6 +41,10 @@ type Result struct {
 // transition. Each step persists intent before acting and verified
 // completion after it; a new Machine over the same store resumes the same
 // transition and never repeats a completed step.
+//
+// A rollback (Plan.Rollback) differs in two points: L4 stores no promise, as a
+// new store of another generation cannot hold one about the old, and L7 begins
+// with the retirement at the old directories.
 type Machine struct {
 	plan      Plan
 	planBytes []byte
@@ -64,6 +68,9 @@ func New(ctx context.Context, plan, approval []byte, store Store, fx Effects) (*
 	m := &Machine{plan: p, planBytes: plan, approval: approval, digest: admin.LossDigest(plan), store: store, fx: fx}
 	if err := m.checkLineage(); err != nil {
 		return nil, err
+	}
+	if p.Rollback() && fx.Retirer == nil {
+		return nil, fmt.Errorf("%w: a rollback without anybody who retires the old promises", ErrRefused)
 	}
 	entries, err := store.Load(ctx, p.Transition)
 	if err != nil {

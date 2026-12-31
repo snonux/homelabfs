@@ -82,7 +82,13 @@ func (n *Node) saveBase(ctx context.Context, hash record.Hash, k *succession) ([
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok, err := s.load(hash); err != nil || !ok {
+	files := []string{s.path(hash), s.BasePath(hash)}
+	if k.restored { // the authority of a rollback is the authority file itself
+		files = []string{s.name, s.BasePath(hash), s.StartPath(hash)}
+		if _, err := os.Lstat(s.StartPath(hash)); err != nil {
+			return nil, fmt.Errorf("the record of the rollback, which is the same file at each node: %w", err)
+		}
+	} else if _, ok, err := s.load(hash); err != nil || !ok {
 		return nil, errors.Join(fmt.Errorf("%w: %s", ErrSuccessorAbsent, s.path(hash)), err)
 	}
 	if err := s.sweepOf(baseTempInfix); err != nil {
@@ -92,7 +98,7 @@ func (n *Node) saveBase(ctx context.Context, hash record.Hash, k *succession) ([
 	case err != nil:
 		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
 	case same:
-		return []string{s.path(hash), s.BasePath(hash)}, errors.Join(s.syncBytes(s.BasePath(hash)), s.syncNames(filepath.Dir(s.name)))
+		return files, errors.Join(s.syncBytes(s.BasePath(hash)), s.syncNames(filepath.Dir(s.name)))
 	}
 	temp, err := writePrivateTempAs(s.name+baseTempInfix, raw.Bytes(), s.syncFile)
 	if err != nil {
@@ -101,7 +107,7 @@ func (n *Node) saveBase(ctx context.Context, hash record.Hash, k *succession) ([
 	if err := s.rename(temp, s.BasePath(hash)); err != nil {
 		return nil, errors.Join(fmt.Errorf("base: %w", err), os.Remove(temp))
 	}
-	return []string{s.path(hash), s.BasePath(hash)}, s.syncNames(filepath.Dir(s.name))
+	return files, s.syncNames(filepath.Dir(s.name))
 }
 
 // baseSeen is one state of a base file.

@@ -125,6 +125,9 @@ type LossPlan struct {
 	Former                   []LossFormer     `json:"former"`
 	Prospective              LossPair         `json:"prospective"`
 	ObservedMaxSerial        string           `json:"observed_max_serial"`
+	// Terms is the SHA-256 of the terms of a rollback, which has them in every case (restore-baseline). A plan of accept-loss has
+	// none, and the bytes that it always had.
+	Terms string `json:"terms_sha256,omitempty"`
 }
 
 // LossEmergency is the observed emergency-registry state.
@@ -397,8 +400,13 @@ func validatePlan(p LossPlan) error {
 	for _, h := range append(slices.Clone(p.Predecessors), p.Baselines...) {
 		err = errors.Join(err, checkHash(h))
 	}
-	err = errors.Join(err, validatePlanCuts(p), validatePlanLists(p))
-	return err
+	if p.Terms != "" {
+		err = errors.Join(err, checkHash(p.Terms))
+		if p.Terms == strings.Repeat("0", 64) || len(p.Baselines) != 1 {
+			err = errors.Join(err, errors.New("admin: the plan of a rollback needs the hash of its terms and exactly one baseline"))
+		}
+	}
+	return errors.Join(err, validatePlanCuts(p), validatePlanLists(p))
 }
 
 func validatePlanCuts(p LossPlan) error {

@@ -19,7 +19,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
-	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -148,12 +147,13 @@ func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUI
 // onlyCopiesUnder says that no launch of node has a right under a, so no journal of its own has a change. It is the node that the takeover
 // before a gave up: that one is admitted, and neither the sequencer nor its partner (FollowSuccessor).
 func onlyCopiesUnder(a record.NormalAuthority, node record.UUID) bool {
-	return !takeover.First(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node
+	return record.TakenOver(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node
 }
 
-// idleKind: a frame of this kind is in a journal also if its node never served a client, nor the sequencer. Any other one is not, or is new.
+// idleKind: a frame of this kind is in a journal also if its node never served a client, nor the sequencer. Any other one is not, or is new. The second frame of an A
+// whose authority began with a rollback says what that left out, and is there before the volume serves.
 func idleKind(kind uint16) bool {
-	return kind == record.NormalOpen || kind == record.NormalFrontierKind || segment.RecoveryKind(kind)
+	return kind == record.NormalOpen || kind == record.NormalLossRecoveryKind || kind == record.NormalFrontierKind || segment.RecoveryKind(kind)
 }
 
 // passesAbsent takes away the lines of withoutCopy at a node of a successor that never served, as after an end between the commit and the
@@ -161,7 +161,7 @@ func idleKind(kind uint16) bool {
 // from the first frame on, and no such frame in them, so no word to a client rests on the copy. The launch that the authority names for this
 // node had one before the commit (preparation): without that this disk lost something. The sessions between launches that the successor does not name do not open: it would never come.
 func (d *planDisk) passesAbsent() {
-	if takeover.First(d.authority) || d.unknown != nil {
+	if !record.TakenOver(d.authority) || d.unknown != nil {
 		return
 	}
 	var wrote []record.UUID

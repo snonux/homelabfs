@@ -23,6 +23,10 @@ var ErrBase = errors.New("nextview: not a base")
 
 const baseMagic = "HOMELABFS-SUCCESSOR-BASE/1\n"
 
+// baseRolledBack stands between the baseFile and the sum if the view is RolledBack. It is no field, as gob writes the names of all fields: that
+// would change the base of each volume that never was rolled back.
+const baseRolledBack = "ROLLED-BACK\n"
+
 // baseFile is what is behind the magic, and before the SHA-256 of all of it.
 type baseFile struct {
 	Successor record.Hash // the authority that began with it
@@ -68,6 +72,11 @@ func (v *View) WriteBase(w io.Writer, successor record.Hash) error {
 	if err := gob.NewEncoder(both).Encode(f); err != nil {
 		return fmt.Errorf("nextview: the base: %w", err)
 	}
+	if v.rolledBack {
+		if _, err := io.WriteString(both, baseRolledBack); err != nil {
+			return err
+		}
+	}
 	_, err = w.Write(sum.Sum(nil))
 	return err
 }
@@ -80,8 +89,13 @@ func ReadBase(raw []byte, successor record.Hash) (*View, error) {
 		return nil, fmt.Errorf("%w: it is cut off, damaged, or something else", ErrBase)
 	}
 	var f baseFile
-	if err := gob.NewDecoder(bytes.NewReader(raw[len(baseMagic):body])).Decode(&f); err != nil {
+	rest := bytes.NewReader(raw[len(baseMagic):body])
+	if err := gob.NewDecoder(rest).Decode(&f); err != nil { // it reads no byte too many of a bytes.Reader
 		return nil, fmt.Errorf("%w: %w", ErrBase, err)
+	}
+	behind := string(raw[body-rest.Len() : body])
+	if behind != "" && behind != baseRolledBack {
+		return nil, fmt.Errorf("%w: there is something behind it that this version does not know", ErrBase)
 	}
 	if f.Successor != successor {
 		return nil, fmt.Errorf("%w: it is of authority %x and not of %x", ErrBase, f.Successor[:6], successor[:6])
@@ -94,7 +108,7 @@ func ReadBase(raw []byte, successor record.Hash) (*View, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBase, err)
 	}
-	v := &View{old: old, inherited: f.Inherited, through: f.Through, cut: f.Cut, last: f.Last, answers: map[record.UUID]Answer{}}
+	v := &View{old: old, inherited: f.Inherited, through: f.Through, cut: f.Cut, last: f.Last, answers: map[record.UUID]Answer{}, rolledBack: behind != ""}
 	if f.Before != nil {
 		v.before = &View{history: *f.Before}
 	}
