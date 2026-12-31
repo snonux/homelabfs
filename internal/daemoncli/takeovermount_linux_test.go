@@ -364,6 +364,7 @@ func TestLabTakeoverKey(t *testing.T) {
 		"no fence keys":           func(c *Config) { c.AllOriginTakeoverFenceDir, c.AllOriginTakeoverGuestLaunch = "", "" },
 		"with a restart":          func(c *Config) { c.AllOriginNFSLabRestart = true },
 		"with the larger volume":  func(c *Config) { c.AllOriginNFSLabLarge = true },
+		"with a resync":           func(c *Config) { c.AllOriginAdmin, c.AllOriginReplicaResync = true, true },
 		"a mount without the key": func(c *Config) { c.AllOriginNFSLabTakeover = false },
 	} {
 		if _, err := loadTakeover(t, func(c *Config) { good(c); edit(c) }); err == nil {
