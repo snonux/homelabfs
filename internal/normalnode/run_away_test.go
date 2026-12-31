@@ -3,9 +3,13 @@ package normalnode
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -19,14 +23,14 @@ func (w *cutWorld) leaves() {
 	c := w.nodes[roleC].launch.Node
 	w.net.lose.set(func(f transport.Frame) bool { return f.Source == c || f.Destination == c })
 	w.uncarried = func(from, to int) bool { return from == roleC || to == roleC }
-	w.awake = []int{roleA, roleB}
+	w.awake, w.silent = []int{roleA, roleB}, roleC
 }
 
 // returns brings the same launch of C back, over new sessions.
 func (w *cutWorld) returns() {
 	w.t.Helper()
 	w.net.lose.set(func(transport.Frame) bool { return false })
-	w.uncarried, w.awake = nil, nil
+	w.uncarried, w.awake, w.silent = nil, nil, -1
 	for _, other := range []int{roleA, roleB} {
 		id := w.net.b.sessions[[2]int{other, roleC}]
 		w.nodes[other].r.CloseSession(id)
@@ -197,5 +201,80 @@ func TestAStartIsAgreedOnceAllNotedTheOneBefore(t *testing.T) {
 		if pair, all := s.pair(a, x); pair.Serial != c.pair || all.Serial != c.all {
 			t.Errorf("%s: %d and %d, want %d and %d", name, pair.Serial, all.Serial, c.pair, c.all)
 		}
+	}
+}
+
+// C comes and goes at random over two lives, between transactions, writes in flight, and a net that loses frames between A and B. Each cut,
+// also one with C away, leaves disks from which each store of starts gives the history of the full replay. AWAY is another seed.
+func TestAThirdNodeComesAndGoes(t *testing.T) {
+	seed := uint64(1)
+	if s, err := strconv.ParseUint(os.Getenv("AWAY"), 10, 64); err == nil {
+		seed = s
+	}
+	w := &mix6f2{mix6f1: newDueWorld(t, 8000+seed), r: rand.New(rand.NewPCG(seed, 18)), lasts: map[fsapi.SessionID]asked6f2{}, n: map[string]int{}}
+	for life := range 2 {
+		if life > 0 {
+			w.serve()
+			w.readyChecked()
+			for _, x := range w.sessions {
+				if s, ok := ask(w.powerWorld, w.closure().runs.service.RegisterSession(w.request(x.id))); !ok || s.State != fsapi.SessionReady {
+					t.Fatalf("a session in the next life: %+v", s)
+				}
+			}
+		}
+		if len(w.sessions) == 0 {
+			w.open()
+		}
+		away := false
+		for range 40 {
+			w.drive()
+			switch n := w.r.IntN(12); {
+			case n < 2 && away:
+				w.returns()
+				w.well("C is back")
+				away = false
+			case n < 2:
+				w.leaves()
+				w.well("C is away")
+				away = true
+				w.n["away"]++
+			case n < 5:
+				n := 0
+				for _, m := range []int{roleA, roleB} { // each again under another name while A says "not now"
+					w.until("a write", func() bool {
+						n++
+						name := fmt.Sprint("away ", life, " ", len(w.log), " ", n)
+						if m == roleA {
+							return effect(w.asks(name).status())
+						}
+						_, ok := w.toldAt(roleB, w.asksOf(roleB, name))
+						return ok
+					})
+				}
+				w.n["not now"] += n - 2
+				w.well("writes")
+			case n < 9:
+				w.begins(0)
+				w.again(0)
+			case n == 9 && !away: // it cuts the net on its own
+				w.inFlight()
+			case n == 10:
+				w.steps()
+			default:
+				w.trims([]int{roleA, roleB, roleC}[:3-min(1, len(w.awake))]...)
+			}
+			w.roomy()
+			w.counts()
+		}
+		agreed, _ := w.stores[roleA].Agreed()
+		last, _ := w.stores[roleA].Last()
+		both := w.r.IntN(2) == 0
+		t.Logf("life %d: away %v, both %v, head %d, last start %d, agreed %d; %v", life, away, both, w.head(), last.Serial, agreed.Serial, w.n)
+		w.stop2()
+		w.net.lose.set(func(transport.Frame) bool { return false })
+		w.uncarried, w.awake, w.silent = nil, nil, -1
+		w.cut(both)
+		w.checks(both)
+		w.stop()
 	}
 }
