@@ -413,3 +413,38 @@ func TestReturnAfterAnUncertainBarrier(t *testing.T) {
 		t.Fatalf("returned: %v", err)
 	}
 }
+
+// keepingPeer is a peer that keeps the frame of a lost barrier, if keeps.
+type keepingPeer struct {
+	*recordingPeer
+	keeps bool
+}
+
+func (p keepingPeer) KeepsLostBarrier(record.Launch) bool { return p.keeps }
+
+// The frame that stays in the stream goes right before its CANCEL, without a DURABLE, and only
+// to a peer that keeps it. A barrier without a frame has only the CANCEL.
+func TestALostBarrierSendsItsFrame(t *testing.T) {
+	for _, keeps := range []bool{true, false} {
+		w := resumeWorld(t)
+		w.o.cfg.Peer = keepingPeer{w.peer, keeps}
+		synced, submitted := uid(0xb1), uid(0xb2)
+		w.syncedBarrier(synced)
+		if _, err := w.o.SubmitBarrier(ctx, submitted, FileSync); err != nil {
+			t.Fatal(err)
+		}
+		sent, frames := w.back(), 0
+		for i, p := range sent {
+			if _, ok := p.(record.Cancel); ok {
+				continue
+			}
+			if _, ok := p.(record.NormalBarrier); !ok || i+1 == len(sent) || sent[i+1] != any(record.Cancel{Operation: synced}) {
+				t.Fatalf("sent %v", names(sent...))
+			}
+			frames++
+		}
+		if want := map[bool]int{true: 1}[keeps]; frames != want || len(sent) != 2+want {
+			t.Fatalf("keeps %t: sent %v", keeps, names(sent...))
+		}
+	}
+}

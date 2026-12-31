@@ -34,6 +34,8 @@ type ownJournals struct {
 	checkpoints []sentFrame // those that not every replica has, in order, keptOwn at most
 }
 
+// begins takes a frame that is synced, as it is what a manifest may name: the creator's word
+// that it is durable (D2 of the replication protocol).
 func (o *ownJournals) begins(ref record.NormalRef) {
 	if ref.Sequence != 1 {
 		return

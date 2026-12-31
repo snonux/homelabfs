@@ -442,3 +442,91 @@ func TestAStopUnderWritesEnds(t *testing.T) {
 		t.Errorf("A has %d frames of B", got)
 	}
 }
+
+// The frame of a lost Sync is kept until its CANCEL and past it, but only the very one that A
+// asked for, and one that comes too late ends nothing.
+func TestAFrameOfALostSyncIsKept(t *testing.T) {
+	c := newClientWorldLimited(t, 20535, ClientOptions{Barriers: true, HolderWait: time.Hour}, simLimits, rolls)
+	c.writes(roleB, "own")
+	c.net.settle()
+	first := c.sessionOf(roleB)
+	var raw []byte
+	at := make(chan struct{})
+	c.net.lose.set(func(f transport.Frame) bool { // B's frame, and all that follows
+		ref, err := record.NormalReference(f.Body)
+		if raw == nil && err == nil && ref.Kind == record.NormalBarrierKind {
+			raw = bytes.Clone(f.Body)
+			close(at)
+		}
+		return raw != nil && f.Session == first
+	})
+	q := reviewRootSync(c, roleB)
+	<-at
+	c.away(roleB, first)
+	c.net.settle()
+	c.net.lose.set(nil)
+	c.code(q)
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := record.ControlHeader{Session: id(77), Sender: c.nodes[roleB].launch, Receiver: c.nodes[roleA].launch}
+	of := h
+	of.Sender = c.nodes[roleC].launch
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Operation = id(78)
+	other, err := record.EncodeNormal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRef, err := record.NormalReference(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.machine(func(cl *closure) {
+		late := func(h record.ControlHeader, ref record.NormalRef, raw []byte, want error, held int) {
+			t.Helper()
+			if err := cl.lostBarrier(h, ref, raw); !errors.Is(err, want) || len(cl.recipient.HeldBarriers()) != held {
+				t.Fatalf("%v, %d frames are held", err, len(cl.recipient.HeldBarriers()))
+			}
+			if cl.syncRoute.request.Operation == (record.UUID{}) {
+				t.Fatal("the cut ended without its CANCEL")
+			}
+		}
+		late(of, ref, raw, fsapi.Stale, 0)
+		late(h, otherRef, other, nil, 0)
+		late(h, ref, raw, nil, 1)
+		late(h, ref, raw, nil, 1)
+		cl.endSync(h.Sender, cl.syncRoute.request.Operation)
+		if err := cl.lostBarrier(h, ref, raw); err != nil || len(cl.recipient.HeldBarriers()) != 1 || !cl.machine.Quiescent() {
+			t.Fatal(err)
+		}
+	})
+	c.net.open(roleA, roleB)
+	c.writes(roleB, "own again")
+}
+
+// A set refuses at once if a copy is not there: nobody writes while its gate is closed.
+func TestASetWaitsForNoCopy(t *testing.T) {
+	w := newWorld(t, 20536, false)
+	w.p.copyWait = time.Hour
+	n, gate := withGate(w.clientWorld, w.p)
+	w.more(2)
+	w.checkpointAtB()
+	w.more(1)
+	w.net.settle()
+	if err := w.copies.feed(roleC, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.Close(t.Context(), w.authority.Closure); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err := n.CheckpointCapturer(gate.generation).Capture(ctx, w.authority.Closure); err == nil || !strings.Contains(err.Error(), "no stream of admitted node") {
+		t.Fatal(err)
+	}
+}
