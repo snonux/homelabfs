@@ -74,8 +74,11 @@ func (n *Node) brought(ctx context.Context, hash record.Hash) (t origintxn.Takeo
 	if err != nil {
 		return t, false, err
 	}
-	if err := keepstore.Take(ctx, f, hash, kept, starts); err != nil { // and nothing of it is kept
+	switch err := keepstore.Take(ctx, f, hash, kept, starts); {
+	case errors.Is(err, keepstore.ErrHandover) || errors.Is(err, keepstore.ErrDiffer): // nothing of the file is kept
 		return t, false, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
+	case err != nil: // of the store: the file can be good, and another copy of it would not help
+		return t, false, fmt.Errorf("normalnode: take the base %s into the store of this node: %w", s.BasePath(hash), err)
 	}
 	return kept.Load(ctx, hash)
 }

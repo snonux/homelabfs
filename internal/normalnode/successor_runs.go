@@ -158,6 +158,11 @@ func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 	}
 	if !ok {
 		switch t, ok, err = n.besideSeals(ctx, hash); {
+		case errors.Is(err, errEvidenceDamaged): // a base that a person brought is as good, and L1 of the next takeover compares it
+			damaged := err
+			if t, ok, err = n.brought(ctx, hash); err != nil || !ok {
+				err = errors.Join(damaged, err)
+			}
 		case err != nil:
 			return err
 		case ok:
