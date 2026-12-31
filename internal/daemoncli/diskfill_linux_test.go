@@ -122,6 +122,13 @@ func (l *snapshotLab) comesBack(c *coldLab) {
 func TestAnOlderDiskIsFilledAndComesBack(t *testing.T) {
 	c, l, older := olderLab(t)
 	l.isOn(older)
+	was := l.configs[2]
+	x := &l.configs[2]
+	x.AllOriginTransactions, x.AllOriginRetirement, x.AllOriginCheckpoints, x.AllOriginSnapshotCheckpoints, x.AllOriginSnapshotHolder = true, false, false, false, ""
+	if out, err := l.fills(l.diskOf(0), l.diskOf(1)); err == nil || !strings.Contains(err.Error(), "not built for a node with") {
+		t.Fatalf("with transactions: %v: %s", err, out)
+	}
+	l.configs[2] = was
 	l.filled()
 	c.rises(2, 42)
 	l.comesBack(c)

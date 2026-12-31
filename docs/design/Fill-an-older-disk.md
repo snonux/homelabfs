@@ -94,6 +94,8 @@ frames about a second later. So keep to the order of the steps.
 In this order, each step synced before the next: the mark `disk-fill-begun-v1`, the starts that the disk does not know, the join records, the frames of each journal in their order
 (each from a spool file by rename), then all disks are read once more, whole. Only if nothing is missing then comes `disk-fill-v1` with what was done, and the first mark goes.
 
+*How long:* each frame is synced on its own. In an emulated VM 3,061 frames (16 MB) took about 3 minutes, more than one of them for the second reading. A disk that lacks a million frames takes hours.
+
 The locks of the control directory and of the journals are held, also those of each `--own` disk. While the first mark is there, no daemon of this version starts on the disk
 (`cluster.ErrFilling`). An older version does not know the mark; do not start one on it.
 
@@ -108,7 +110,7 @@ Each with nothing written:
   [a takeover leaves it out](../spec/Takeover/13-building-the-messages.md#an-end-that-was-never-written). But if A or B has the beginning of that frame as well, C once had all of it, and the disk is refused;
 - a frame that is named and on none of the disks (`ErrMissing`), or a grant to a start whose journal is nowhere;
 - a takeover against this authority that A or B answered and this disk does not know: C may have answered it too, on the disk that is gone;
-- transactions, `all_origin_nfs_lab_restart`, `all_origin_restored`, starts kept as a chain (`--ordered`) of which one is missing;
+- transactions (`all_origin_transactions`, or a frame of one), `all_origin_nfs_lab_restart`, `all_origin_restored`, starts kept as a chain (`--ordered`) of which one is missing;
 - A or B as the node to fill;
 - too little room: what is missing and 64 MiB.
 
@@ -129,5 +131,6 @@ Each with nothing written:
 
 ## Open
 
+- Transactions: `disk-fill` does not know what their frames name.
 - A new or filled disk for the partner. The first step could be a partner whose missing starts are all on its own other disks.
 - C's daemon could ask A and B itself. That is the online way, some 3,000 lines (`hb5`).

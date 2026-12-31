@@ -289,8 +289,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Started. Steps 1 to 3, 5 and 7 of S01 and all of S02 pass in VMs with real ZFS, the first three with a real Linux client ([result](docs/lab/results/20261229-snapshot-s01-vm/README.md)), the end of a set after a crash of A by a [takeover beside the barrier](docs/spec/Checkpoints-W3-producer.md#a-set-beside-clients) ([notes](docs/todo-notes/cb5.md)).
-- Also: step 4, a C with an older disk. A takeover refuses it before anything is stopped, and [`disk-fill`](docs/design/Fill-an-older-disk.md) brings it to where C was, shown with real daemons in one process.
-- Next: Step 4 in VMs with `zfs rollback`. Then S01 is whole there.
+- Also: step 4, a C with an older disk. A takeover refuses it before anything is stopped, and [`disk-fill`](docs/design/Fill-an-older-disk.md) brings it to where C was ([review](docs/reviews/REVIEW-cb5-disk-fill.md)), in VMs with `zfs rollback` too.
+- Next: Nothing for S01 and S02 but step 6 in VMs, which is shown in one process. Open: a disk of the partner that was set back.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 

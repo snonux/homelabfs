@@ -62,8 +62,8 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	if !c.AllOrigin || !c.AllOriginTakeover || c.AllOriginAuthority == "" {
 		return errors.New("disk-fill is for a node with all_origin_takeover and all_origin_authority: without a takeover it does not come back behind the fill")
 	}
-	if c.AllOriginNFSLabRestart || c.AllOriginRestored {
-		return errors.New("disk-fill is not built for a node with all_origin_nfs_lab_restart or all_origin_restored")
+	if c.AllOriginNFSLabRestart || c.AllOriginRestored || c.AllOriginTransactions {
+		return errors.New("disk-fill is not built for a node with all_origin_nfs_lab_restart, all_origin_restored or all_origin_transactions")
 	}
 	d, err := oldDirectory(ctx, c, v.config)
 	if err != nil {
@@ -87,6 +87,9 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	}
 	if !v.confirm {
 		_, err = fmt.Fprintln(output, "Nothing was changed. The same command with --confirm brings it.")
+		return err
+	}
+	if _, err := fmt.Fprintln(output, "It is written now, frame by frame, and then all disks are read once more. That can take a while."); err != nil {
 		return err
 	}
 	if err := h.Run(ctx, p); err != nil {

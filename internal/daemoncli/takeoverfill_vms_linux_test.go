@@ -71,8 +71,11 @@ func TestLabOlderDiskThreeVMs(t *testing.T) {
 	})
 	t.Logf("picture %d is taken", tries)
 	begin := time.Now()
-	t.Logf("%s", x.on(2, nil, fill+" --confirm"))
-	t.Logf("filled in %v", time.Since(begin).Round(time.Second/10))
+	out, err := x.tryFor(20*time.Minute, 2, nil, fill+" --confirm") // it syncs each of some 3,000 frames, and reads all disks twice
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("filled in %v\n%s", time.Since(begin).Round(time.Second/10), out)
 	if out := string(x.on(2, nil, fill+" --confirm")); !strings.Contains(out, "lacks nothing") {
 		t.Fatal(out)
 	}
