@@ -477,7 +477,7 @@ Built 2026-12-30 (`internal/normalnode/replica_base.go`). The authority of a suc
   [came back](../spec/Takeover/21-a-node-that-comes-back.md) gets it with `takeover-base`.
 - Its digest is computed again. It must be that of the view which this node took for this authority.
 - Each grant of the authority names the hash of the files that its first slot rests on. The files of the base must have that
-  hash. The grants do not name the ledger and the last slot: those rest on the digest alone.
+  hash. The grants do not name the ledger and the last slot: those rest on the digest alone, so [the answer](#request-and-answer) has it as `base`, to be compared.
 - Then comes every write of this authority, or this node's checkpoint under this authority and the writes behind it, checked
   [as above](#what-is-checked). A checkpoint of an authority that this one came of, as this node's kept activation
   says, is passed over: the base has all that it had. One of any other authority is refused.
@@ -517,7 +517,7 @@ the rebuild [starts at a checkpoint](#the-view-of-a-replica-at-one-slot) and nee
 
 It goes with `all_origin_takeover` and its two fence keys, so that a person sees that all nodes have the same data
 [after a takeover](#behind-a-takeover), a second one and a cold start: ask B, C and a returned node for the same slot, and compare
-`digest` **and** `certificate`. Slots begin at 1 again under each authority, so the slot alone does not say which write it is.
+`digest`, `certificate` **and** `base`. With another `base` a node shows the same files, and the next takeover does not take it as it is. Slots begin at 1 again under each authority, so the slot alone does not say which write it is.
 
 Without the key the request is refused as on a daemon that does not know it: `invalid request`.
 
@@ -535,10 +535,11 @@ It asks the [replication-serve socket](../spec/Administration.md#replication-ser
 {"version":1,"replica_inspection":{"node":"UUID","volume":"UUID","slot":N,
  "certificate":{"stream_origin":"UUID","stream_journal":"UUID","sequence":S,"sha256":"HEX"},
  "received":N,"durable":N,"applied":N,"journal_received":F,"journal_durable":F,
- "digest":"HEX","objects":O,"bytes":B,"checkpoint":{"sha256":"HEX","slot":K}}}
+ "digest":"HEX","objects":O,"bytes":B,"checkpoint":{"sha256":"HEX","slot":K},"base":"HEX"}}
 ```
 
-The request has exactly these four fields, and N is above 0. `checkpoint` is there only if the view began at one.
+The request has exactly these four fields, and N is above 0. `checkpoint` is there only if the view began at one, and
+`base` only under an authority that a takeover made.
 
 | Field | Meaning |
 |---|---|
@@ -549,6 +550,7 @@ The request has exactly these four fields, and N is above 0. `checkpoint` is the
 | `journal_received`, `journal_durable` | **Frame numbers** of A's journal, where the two prefixes end. Never compare them with a slot: they are far higher |
 | `objects`, `bytes` | Only for a person who looks for a difference |
 | `checkpoint` | The checkpoint that the view began at, and the last slot that it covers (K is at most N). It was read whole now. At B and C it is the installed one, and stands for the frames before it: `received` and `durable` say nothing of those |
+| `base` | The digest of what the authority [began with](#behind-a-takeover): files, ledger and last slot. Read again behind the rebuild, also if that began at a checkpoint; without it there is no answer |
 
 The three slots compare with the checkpoint of L07. Each means "at least". In an answer all three
 are the slot that was asked for: this node looked at no later one, and a node that is not there answers an error.

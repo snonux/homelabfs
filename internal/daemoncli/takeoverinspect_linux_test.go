@@ -72,7 +72,7 @@ func (p *proof) sameAt(slot uint64, who ...int) (one admin.ReplicaInspection) {
 		if i == 0 {
 			one = got
 		}
-		if got.Digest != one.Digest || got.Certificate != one.Certificate || got.Node != p.configs[m].NodeID {
+		if got.Digest != one.Digest || got.Certificate != one.Certificate || got.Base != one.Base || got.Node != p.configs[m].NodeID {
 			p.t.Fatalf("daemon %d: %+v, daemon %d: %+v", m, got, who[0], one)
 		}
 	}

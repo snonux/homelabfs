@@ -7,7 +7,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
 // Attacks of the durability review of a Sync that loses its session (9b5, R2).
@@ -15,16 +14,7 @@ import (
 // barriersOf counts the barrier frames in the own stream of the running daemon m.
 func (s snapshotClients) barriersOf(m int) (n int) {
 	s.t.Helper()
-	stream := s.c.own(m)
-	j, err := s.serves[m].roles.Journals.(*normalnode.SharedJournals).Journal(s.t.Context(), stream)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	var frames [][]byte
-	if err := j.Exclusive(s.t.Context(), func() error { frames = s.c.framesOf(m, stream); return nil }); err != nil {
-		s.t.Fatal(err)
-	}
-	for _, raw := range frames {
+	for _, raw := range s.c.framesOf(m, s.c.own(m)) {
 		r, err := record.DecodeNormal(raw)
 		if err != nil {
 			s.t.Fatal(err)

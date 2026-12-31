@@ -39,6 +39,19 @@ func (r *viewRun) provenBase(ctx context.Context) (*succession, error) {
 	return &succession{hash: r.hash, view: view, limits: had.limits}, nil
 }
 
+// baseDigest names what the authority a began with, zero for a first one. It covers the ledger too, which no grant names. The base is
+// read once more, behind the rebuild and also if that began at a checkpoint, so an answer has no base that is gone or another one now.
+func (c *CatchUp) baseDigest(ctx context.Context, a record.NormalAuthority, hash record.Hash) (none record.Hash, _ error) {
+	if record.FirstAuthority(a) {
+		return none, nil
+	}
+	k, err := (&viewRun{c: c, a: a, hash: hash}).provenBase(ctx)
+	if err != nil {
+		return none, err
+	}
+	return k.view.Digest(), nil
+}
+
 // fromBase brings the view that the authority before left through cut.
 func (r *viewRun) fromBase(ctx context.Context, cut record.SelectedRef, history fsservice.ReplicaHistory) (*logicalview.Store, error) {
 	k, err := r.provenBase(ctx)

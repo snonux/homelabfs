@@ -149,6 +149,17 @@ func TestReplicaSteps(t *testing.T) {
 		r, err := m.ask(t, "L07", long)
 		proven(t, r, err, newestSlot)
 	})
+	// Behind a takeover the answers name what the authority began with, all the same.
+	t.Run("one base", func(t *testing.T) {
+		m.answers(t, digest, `more=',"base":"`+strings.Repeat("b", 64)+`"'`)
+		r, err := m.ask(t, "L07", long)
+		proven(t, r, err, newestSlot)
+	})
+	t.Run("another base", func(t *testing.T) {
+		m.answers(t, digest, `more=',"base":"`+strings.Repeat("b", 64)+`"'; [ $1 = f2 ] && more=',"base":"`+strings.Repeat("c", 64)+`"'`)
+		r, err := m.ask(t, "L07", long)
+		unproven(t, r, err, "began with another base than on")
+	})
 	// A daemon that cannot answer now does not say that a slot is the last one.
 	t.Run("busy behind the last answer", func(t *testing.T) {
 		m.answers(t, strings.Repeat("d", 64), `[ $1.$3.$n = f0.26.1 ] && { echo "homelabfs: busy: another replica inspection runs on this node; ask again" >&2; exit 1; }

@@ -82,10 +82,49 @@ func createCommand(parent fsapi.ObjectID, name string) fsapi.Command {
 	return fsapi.Command{Operation: fsapi.Create, Parent: parent, Name: name, Mode: 0o644, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}}
 }
 
-// framesOf reads stream from the journals of the stopped daemon m: its own
-// stream, or its copy of another node's. Both are read by the production reader,
-// a copy from a duplicate under the name it has at its creator.
-func (s *catchUpCluster) framesOf(m int, stream record.OriginStream) [][]byte {
+// framesOf reads stream from the journals of daemon m: its own stream, or its copy of
+// another node's. Both are read by the production reader, a copy from a duplicate under
+// the name it has at its creator. A frame has its name before its bytes, so beside a daemon
+// that runs its own stream is read while no append runs, and a copy, whose lock is not
+// at hand, again as long as its end is cut. A cut that stays is an error.
+func (s *catchUpCluster) framesOf(m int, stream record.OriginStream) (frames [][]byte) {
+	s.t.Helper()
+	runs := s.done[m] != nil
+	if runs && stream.Journal == s.serves[m].roles.Journal && stream.Origin.String() == s.configs[m].NodeID {
+		if shared, ok := s.serves[m].roles.Journals.(*normalnode.SharedJournals); ok {
+			j, err := shared.Journal(s.t.Context(), stream) // this launch has it open
+			if err != nil {
+				s.t.Fatal(err)
+			}
+			if err := j.Exclusive(s.t.Context(), func() error { frames = s.framesNow(m, stream, time.Time{}); return nil }); err != nil {
+				s.t.Fatal(err)
+			}
+			return frames
+		}
+	}
+	patience := time.Time{}
+	if runs {
+		patience = time.Now().Add(5 * time.Second)
+	}
+	return s.framesNow(m, stream, patience)
+}
+
+// framesNow is framesOf without the lock. Until patience a cut end is read again.
+func (s *catchUpCluster) framesNow(m int, stream record.OriginStream, patience time.Time) [][]byte {
+	s.t.Helper()
+	for {
+		local, err := s.readsOnce(m, stream)
+		if err == nil && local.Torn == nil {
+			return local.Frames
+		}
+		if err != nil || !time.Now().Before(patience) {
+			s.t.Fatalf("daemon %d, stream of %s: torn %v, %v", m, stream.Origin, local.Torn, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (s *catchUpCluster) readsOnce(m int, stream record.OriginStream) (local segment.OriginLocal, err error) {
 	s.t.Helper()
 	root := filepath.Join(s.configs[m].ControlDir, "normal-journal")
 	if s.configs[m].NodeID != stream.Origin.String() {
@@ -98,11 +137,7 @@ func (s *catchUpCluster) framesOf(m int, stream record.OriginStream) [][]byte {
 		s.t.Fatal(err)
 	}
 	defer func() { _ = disk.Close() }()
-	local, err := segment.ReadOriginLocal(s.t.Context(), disk, stream, retentionServeOptions.journals)
-	if err != nil || local.Torn != nil {
-		s.t.Fatalf("daemon %d, stream of %s: torn %v, %v", m, stream.Origin, local.Torn, err)
-	}
-	return local.Frames
+	return segment.ReadOriginLocal(s.t.Context(), disk, stream, retentionServeOptions.journals)
 }
 
 // lastResult is the position of the newest client result in the stream of the
@@ -110,16 +145,7 @@ func (s *catchUpCluster) framesOf(m int, stream record.OriginStream) [][]byte {
 // to nobody, so the stream's end is no point that a copy must reach.
 func (s *catchUpCluster) lastResult(m int) (n uint64) {
 	s.t.Helper()
-	stream := s.own(m)
-	j, err := s.serves[m].roles.Journals.(*normalnode.SharedJournals).Journal(s.t.Context(), stream)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	var frames [][]byte
-	if err := j.Exclusive(s.t.Context(), func() error { frames = s.framesOf(m, stream); return nil }); err != nil {
-		s.t.Fatal(err)
-	}
-	for _, raw := range frames {
+	for _, raw := range s.framesOf(m, s.own(m)) {
 		r, err := record.DecodeNormal(raw)
 		if err != nil {
 			s.t.Fatal(err)

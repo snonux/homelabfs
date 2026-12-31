@@ -357,6 +357,7 @@ func TestWhoShowsACut(t *testing.T) {
 		},
 		"nobody by itself: the same rebuild begins with what the old authority left, read from this disk, and shows a slot only at a cut that A said is published": {
 			"replica_base.go viewRun.provenBase: view.Digest",
+			"replica_base.go CatchUp.baseDigest: view.Digest",
 			"replica_base.go viewRun.fromBase: view.Digest",
 			"replica_base.go viewRun.fromBase: view.Replay",
 		},
