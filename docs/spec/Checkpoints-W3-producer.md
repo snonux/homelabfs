@@ -393,7 +393,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 
 | Refusal | Lifted by |
 | --- | --- |
-| `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | `all_origin_snapshot_checkpoints` |
+| `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | `all_origin_snapshot_checkpoints`, or the [producer beside clients](#a-set-beside-clients) |
 | "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …" | `all_origin_retention` (gb5) has rolling journals, delivery and copies, which the key's `FromCatchUp` reads |
 | "nothing is published, so there is no cut to capture". With the key A refuses with it at once, before the gate closes, until somebody wrote | a client ([beside clients](#beside-clients)); over data that is there also `9d5` 6e with `ad5` |
 | No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
@@ -401,8 +401,8 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 The set holds every dataset including A's checkpoint. Distributing that checkpoint
 (3) still limits trims and what can be restored without A's part.
 
-**Coverage.** `snapshotServe` takes `Node.CheckpointCapturer` when a gated producer
-runs: by the key, or in tests through `serveOptions.assemble`. Three daemons use their sockets, journals, promise floors, producer, barrier and record books.
+**Coverage.** `snapshotServe` takes `Node.CheckpointCapturer` when a producer
+runs: by a key, or in tests through `serveOptions.assemble`. Three daemons use their sockets, journals, promise floors, producer, barrier and record books.
 Most tests supply the plan, trust and grant answers, and hold acknowledgements as fixtures. `TestSnapshotHoldCommand` takes them from the hold tool, `TestZFSHoldBarrier` from real ZFS.
 `TestSnapshotEvidenceEndToEnd` populates A's copies by hand for `restore.Validate`.
 `TestSnapshotFromDeliveredJournals` uses bulk delivery and checks both A's and B's
@@ -446,9 +446,9 @@ Tests: `TestThroughGate`, `TestSnapshotBesideClients`, `TestSnapshotsUnderClient
 
 cb5, 2026-12-31, off by default. `all_origin_snapshot_holder` goes with `all_origin_checkpoints` and `all_origin_retirement` too. The producer [beside the clients](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b) then captures for the barrier, and `all_origin_snapshot_checkpoints` stays off: one store has one producer. So a set and [a takeover](Takeover/19-the-successor.md) go together, as a takeover needs the permanent ledger of that producer.
 - **The capture.** The barrier closed the gate and A holds nothing. The producer publishes a checkpoint of the newest slot, due or not, and reads it back whole before the set gets it. If the current checkpoint has that slot already, the set gets that one: it is read back, and [written again](#healing) if it is damaged. If the disk fails, the set is aborted.
-- **While the barrier holds the gate** the loop publishes, retires and heals nothing, so `CURRENT` stays the set's checkpoint. Such a turn does not count as a look for room: a view that got full waits for the first turn behind the release, and refuses nothing for good before it.
-- **Room.** A's stream keeps [room for a whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), as with the gated producer. Every node has the same keys: rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md).
-- **A is lost while a set is open.** The next sequencer reads B's book, which is its own, ends the set as `ABORTED(restart)`, which the status calls `INCOMPLETE` ([how a set ends](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)), and only then lets the clients in. This is so too if the new pair goes down before its first write and starts cold. A set that was complete before stays complete and pinned.
+- **While the barrier holds the gate** the loop takes no turn: it publishes, retires and heals nothing, so `CURRENT` stays the set's checkpoint. The next turn comes about a second behind the release, whatever the interval, and gives the view its room. Until then a full view says "later", if the set was captured.
+- **Room.** A's stream keeps [room for a whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), as with the gated producer. Every node reports rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md), as with the gated producer beside clients.
+- **A is lost while a set is open.** The next sequencer reads the two books of the new pair, and ends the set ([how a set ends](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)): with the decision that a book has, else as `ABORTED(restart)`, which the status calls `INCOMPLETE`. Only then it lets the clients in. If its disk is full or fails just there, the volume stays closed, as at every install. This is so too if the new pair goes down before its first write and starts cold. A set that was complete before stays complete and pinned.
 - **A set behind a takeover** has the cuts of the two nodes that are left. It still needs the hold-acks of all three hosts, so none completes before the host of the lost node is back.
 - **A node whose own journal is damaged** by more than a cut end does not start with the barrier: the snapshot book looks its records up there. The log says so. Without the barrier it starts, and a cold start waits for a person.
 - **DECIDED:** at a takeover no step waits for a set or asks about one. The hold tool learns the end from the status at the next sequencer. The ZFS holds of such a set stay for the operator to release, as with every aborted one.

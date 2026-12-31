@@ -250,8 +250,8 @@ func (s *replicationServe) snapshotCheckpoints(o *normalnode.CheckpointOptions) 
 	}
 }
 
-// errNoCapture refuses every barrier of a daemon without
-// all_origin_snapshot_checkpoints: it could close admission but never capture.
+// errNoCapture refuses every barrier of a daemon without all_origin_snapshot_checkpoints
+// or all_origin_checkpoints: it could close admission but never capture.
 var errNoCapture = errors.New("this daemon has no checkpoint producer to capture the closure with")
 
 type noCapture struct{}

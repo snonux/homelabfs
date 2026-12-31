@@ -48,6 +48,11 @@ func TestSetCaptureBesideClients(t *testing.T) {
 	if err := gate.Close(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
+	p.slots = 1 // now each slot makes one due, but the set holds the gate
+	c.mustPass(p)
+	if len(c.chain(disk.Simulator)) != 0 {
+		t.Fatal("a turn of the loop under the barrier, and a checkpoint")
+	}
 	got, err := capturer.Capture(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
@@ -58,12 +63,6 @@ func TestSetCaptureBesideClients(t *testing.T) {
 	}
 	if _, err := n.CheckpointCapturer(gate.generation+1).Capture(t.Context(), id); !errors.Is(err, ErrSnapshotAuthority) {
 		t.Fatalf("another install: %v", err)
-	}
-	p.slots = 1 // now each slot makes one due, but the set holds the gate
-	files := len(diskFiles(t, disk))
-	c.mustPass(p)
-	if now := len(diskFiles(t, disk)); now != files {
-		t.Fatalf("%d files under the barrier, then %d", files, now)
 	}
 	if err := gate.Open(t.Context(), id); err != nil {
 		t.Fatal(err)

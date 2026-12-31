@@ -333,6 +333,10 @@ func TestW1KeysCombinations(t *testing.T) {
 			withSnapshotCheckpoints(c)
 			c.AllOriginReadiness, c.AllOriginTransition = true, true
 		},
+		"a barrier beside the clients' producer with transition": func(c *Config) {
+			besideProducer(c)
+			c.AllOriginReadiness, c.AllOriginTransition = true, true
+		},
 		"snapshot checkpoints with the clients' producer": func(c *Config) { withSnapshotCheckpoints(c); c.AllOriginClientIO, c.AllOriginCheckpoints = true, true },
 		"snapshot checkpoints with the lab export": func(c *Config) {
 			withSnapshotCheckpoints(c)

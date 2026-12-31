@@ -25,6 +25,7 @@ func (p *checkpointer) setCapture(ctx context.Context, a record.NormalAuthority,
 	if p.contradiction != nil {
 		return out, p.contradiction
 	}
+	p.owes.Store(true)
 	p.back = freshRead{}
 	p.decoded.Pass()
 	defer p.decoded.Hold(nil)
@@ -56,10 +57,21 @@ func (p *checkpointer) setCapture(ctx context.Context, a record.NormalAuthority,
 	out, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
 		return e.captureBeside(ctx, cut)
 	}}.Capture(ctx, a.Closure)
+	if err == nil {
+		err = p.prove(ctx, a, e.store)
+	}
 	if err != nil {
 		return barrier.Capture{}, err
 	}
-	return out, p.prove(ctx, a, e.store)
+	p.diskWorks()
+	return out, nil
+}
+
+// diskWorks takes back the failure of an earlier pass: a view that gets full before the next one may wait for it.
+func (p *checkpointer) diskWorks() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.obs.Err = nil
 }
 
 // currentAgain gives the barrier the current checkpoint, which has every slot already: no second one can name the same slots. It is read

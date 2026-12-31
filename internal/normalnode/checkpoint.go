@@ -27,6 +27,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
@@ -147,6 +148,8 @@ type checkpointer struct {
 	// capture beside clients (checkpointID).
 	diskFailed bool
 	attempt    checkpointAttempt
+	// owes: a snapshot set held the gate, or captured, since the last turn. The loop makes one up right behind the release.
+	owes atomic.Bool
 
 	// The authority lease guards these: every capture holds it.
 	wrote bool // the capture under way began to write (pass)
@@ -305,9 +308,9 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 }
 
 // CheckpointCapturer captures for a snapshot barrier of the install
-// generation, whose gate the barrier holds: it always publishes a new
-// checkpoint. Without the producer, or beside the clients' own one, which has
-// no gate, it is nil.
+// generation, whose gate the barrier holds. The gated producer always publishes a
+// new checkpoint, and the one beside clients unless the current one has every slot
+// (setCapture). Without a producer it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
 	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil

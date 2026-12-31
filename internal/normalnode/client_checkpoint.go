@@ -120,7 +120,8 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 // besideClients is one turn. A good one after which nothing is left to try has done all that
 // it can for the view as it was when it began (roleState.makesRoom).
 func (p *checkpointer) besideClients(ctx context.Context) error {
-	if p.r.snapshot != nil && p.r.snapshot.held(holdBarrier) {
+	if p.setHolds() { // the gate closed since the loop looked
+		p.owes.Store(true)
 		return errCheckpointIdle // CURRENT stays the checkpoint of the set until its release. It looked at nothing: a view that is full then gets room later
 	}
 	newest, _ := p.unproven()
