@@ -118,11 +118,14 @@ func (c *client) Submit(ctx context.Context, raw []byte) (exclusion.Result, erro
 		return exclusion.Result{Attestation: r.Attestation, Unknown: r.Outcome == fencebroker.Unknown, Reason: r.Reason}, nil
 	}
 	// The word that nothing is under way must be true: so only a request that was never accepted is answered with the error.
-	if _, missing := fencebroker.StepOf(c.store, d); !errors.Is(missing, fencebroker.ErrNotFound) {
+	if step, missing := fencebroker.StepOf(c.store, d); !errors.Is(missing, fencebroker.ErrNotFound) {
 		if req, bad := codec.DecodeRequest(raw, codec.Form1); bad == nil && !errors.Is(err, fencebroker.ErrOpen) && ctx.Err() == nil {
-			// Only a refused look is worth another try. Else the 120 s would never end it, as nobody but this request goes on with it here.
+			// Only a refused look is worth another try.
 			c.never = true
-			c.watch.Fail(req.Target.VM, err)
+			if missing != nil || step != fencebroker.StepCompleted && step != fencebroker.StepUnknown {
+				// Else the 120 s would never end it, as nobody but this request goes on with it here.
+				c.watch.Fail(req.Target.VM, err)
+			}
 		}
 		return exclusion.Result{}, c.later(errors.Join(err, missing))
 	}
