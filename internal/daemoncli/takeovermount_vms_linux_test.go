@@ -166,10 +166,9 @@ func mountComesBack(t *testing.T, how string, cut ...int) {
 		if m == 0 {
 			continue
 		}
-		if _, err := x.fences.Start(t.Context(), x.names[m]); err != nil {
+		if err := x.startsGuest(m); err != nil {
 			t.Fatal(err)
 		}
-		x.saysLaunch(m)
 		x.relaunches(m)
 		x.logged(m, "started again") // B says that it is B
 	}

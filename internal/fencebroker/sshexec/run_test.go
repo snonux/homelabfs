@@ -87,7 +87,8 @@ func newRunFixture(t *testing.T) *runFixture {
 		open: func(dir, copyDir string) (brokerend.Store, error) {
 			return filestore.OpenCopiedUnprivileged(dir, copyDir)
 		},
-		local: func(c fencebroker.Clock, e Enrolment) (brokerrun.Host, error) { return newExecutor(h.client, c, e) }}
+		local: func(c fencebroker.Clock, e Enrolment) (brokerrun.Host, error) { return newExecutor(h.client, c, e) },
+		down:  func(ctx context.Context, t codec.EnrolledTarget) error { return isDown(ctx, h.client, t) }}
 	if f.list, err = e.Allowlist([32]byte(f.key.Public().(ed25519.PublicKey))); err != nil {
 		t.Fatal(err)
 	}

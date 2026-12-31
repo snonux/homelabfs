@@ -1,9 +1,9 @@
 # Ownership, fencing and takeover, part 11: the broker process
 
 > **What:** part 11 of [Ownership, fencing and takeover](../Takeover.md), moved on 2026-12-24 from
-> [Takeover in the real daemon](../../design/Takeover-in-the-daemon.md): the process that runs the fence broker, as it was decided, its first two commands and `broker-run` as built (`mb5` step 8);
+> [Takeover in the real daemon](../../design/Takeover-in-the-daemon.md): the process that runs the fence broker, as it was decided, its first two commands, `broker-run` and `grant` as built (`mb5` step 8);
 > what a node does with the broker's answers (`C3`, task `ad5` T10), which a daemon asks only with [two keys](19-the-successor.md#the-keys-of-a-whole-takeover); and the join records and floors that the nodes keep for it (T12).
-> **When:** before building, reviewing or running any of them. **Sections:** The broker process, before it is built; `broker-run`, as built; Who writes the inventory; C3 at the node; The join record at the nodes. This summary is not normative; the text below decides.
+> **When:** before building, reviewing or running any of them. **Sections:** The broker process, before it is built; `broker-run`, as built; `grant`, as built; Who writes the inventory; C3 at the node; The join record at the nodes. This summary is not normative; the text below decides.
 
 ## The broker process, before it is built
 
@@ -47,7 +47,7 @@ guest: the helper would count the process as that guest, and no exit could be pr
 - a plan or request with a role, view or guest that the inventory does not show, and an Authorizer that is missing;
 - to print or copy the key, to repair the store, to retry with other bytes, and to stop by any way but the graceful one.
 
-Recovery grants and `GiveUpProof` are commands of their own, later; each needs a review. `RecordedStop` and the word about a guard stop nothing, and a takeover asks for both around its one stop: `broker-run` answers them (decided 2026-12-31).
+Recovery grants and `GiveUpProof` are a command of their own, [`grant`](#grant-as-built). `RecordedStop` and the word about a guard stop nothing, and a takeover asks for both around its one stop: `broker-run` answers them (decided 2026-12-31).
 
 **First slice, without any power action,** in two commands.
 
@@ -103,7 +103,7 @@ way to the guests of the test. *Decided under the owner's delegation, the safest
 **The enrolment** is that of `preflight`, of this boot of the guest that is to be stopped, and it must make the very allowlist of the store. After each start of a guest it has to be made again; without that the stop is refused.
 
 **Not in it:** the flag for a store whose clock was ahead; more than one inventory, so an exit of an earlier run is finished with the files of that run first; form 2 of a request.
-**Still to build before a real host:** the command for a grant, without which a fenced guest never starts again there; what gives each guest its launch at boot; and [points 3 and 6](#c3-at-the-node).
+**Still to build before a real host:** what gives each guest its launch at boot; and [points 3 and 6](#c3-at-the-node).
 
 **How the asks travel.** As root on the host, before each run, with `FENCE` of the controller's node; the approval is not among them:
 
@@ -116,6 +116,30 @@ hfs-fence broker-run ... -apply
 
 Nothing asked is an error of `tar`, and changes nothing. The folder between keeps an ask that was cut on its way out of `ask`; one that is half written at the node has a name that `ls` does not show. And back, for each file in `CALLS/answer` that the node does not have: write it into `FENCE/answer` under a name that begins with `.new-`, as the user of the daemon with mode 0600, and rename it. The node takes a file only by its whole name. A run
 answers all that is there in seconds, but for a stop. Asks of an attempt that is over go from `CALLS/ask` by hand, before the next run: **a request that lies there still counts if its approval does.**
+
+## `grant`, as built
+
+Built 2026-12-31, `internal/fencebroker/grantrun`. A guest that the broker stopped starts again [only under a grant](../Fence-store.md#launch-guard). Off by default: without `-approval` and `-apply` the command only shows. Tried over the files of a simulated host, and in takeovers of VMs, where the
+old owner comes back by it. *Decided under the owner's delegation, the safest default each time; the owner may override.*
+
+`hfs-fence grant -store DIR -copy DIR [-approval FILE -apply]`, as root on the host
+
+1. **Without an approval it says of each enrolled guest** whether it needs a grant, whether one stands, and what an approval has to say. It takes no lock and writes nothing.
+2. **The approval is a file that a person writes:** `{"version":1,"id":UUID,"over":{"vm":UUID,"node":UUID,"incarnation":UUID,"launch":UUID},"without_proof":false,"by":"NAME"}`. The command prints it with a fresh `id` and an empty `by`, which is refused: so nobody approves by a copy alone.
+   It is root's and writable by nobody else, as are the directories above it. **`over` is the newest launch of the guest, and the person says with it that it does not run any more.** The command asks the host too, by the helper's `inspect`, and refuses unless the guest is `Stopped`,
+   with no process that names it and no context in the kernel. *Why:* a grant for a guest that runs would take the proof of its next stop away, the recorded stop too, until the guest has started in the granted launch.
+3. **One file is for one grant,** and one grant for one launch, whose identities the command draws. The same file again, as after a kill, shows the launch that was granted, until that one was started; from then on it is refused as used. The guard takes that one launch [again in the same boot of the host](../Fence-store.md#limits), also without this command. A second approval is refused while a grant stands that was not started.
+   An approval of before a later start names an old launch, and is refused.
+   **Keep the file:** the audit has only its SHA-256 and no name.
+4. **It starts nothing.** It prints the line of `hfs-fence launch` for exactly that launch, and the [launch file](#the-join-record-at-the-nodes) that the guest needs before its daemon starts.
+5. **The end of the launch that was stopped last has to be proven.** If it is not, because its stop ended `UNKNOWN`, the way is another stop request, by a takeover. `"without_proof":true` gives that proof up, by the name in the file ([`GiveUpProof`](../Fence-store.md#looks-and-ends)). It is refused if the proof
+   is there, and wanted also if somebody gave it up before. The look names each launch that was stopped without a proof. A takeover that still needs the proof then waits until the guard has started the guest in the new launch, as [that start is a proof too](04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest).
+6. **It refuses while an operation of any guest is open** (`broker-run` or `broker-end` first), for a clock that is not synchronized or behind the records, and for records of this guest that contradict each other. The broker in it can stop nothing and ask nothing.
+7. **When:** behind the end of the takeover that stopped the guest, and never ahead, for a stop that is still to come. A grant behind the stop costs a node that has not yet taken the proof only the first one: it has to ask for the recorded stop. For a guest that ended by itself, a grant takes both away: a takeover
+   that needs that end waits until the guest has started again.
+8. **A kill between the store and its copy** is an incident until [a person finishes that write](../../lab/Fence-store.md#incident). Then the same approval grants another launch; the one before never was allowed.
+
+**What it cannot see:** whether the name is that of a person; and a guest that ended by itself and was never fenced needs no grant at all.
 
 ## Who writes the inventory
 

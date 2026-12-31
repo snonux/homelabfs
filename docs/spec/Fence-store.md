@@ -469,7 +469,7 @@ grant would lose that proof for good. A [later start](Takeover/04-rc14-rc15-rc04
 - `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with
   the request that revoked the launch and the name. It counts for this launch only, until a new request
   about it is accepted; a grant that was given before that stays valid. It permits no launch by itself, and a takeover that needs the proof then never gets
-  it. The broker cannot check the name; the caller has to know the person. No command calls it yet.
+  it. The broker cannot check the name; the caller has to know the person. [`hfs-fence grant`](Takeover/11-broker-process.md#grant-as-built) calls it.
 
 It is decided from the stored states and not from the reason of the UNKNOWN: a kill can lose that. A grant
 that an earlier build recorded stays valid. A build from before this rule refuses a store with
