@@ -158,6 +158,7 @@ type labNFS struct {
 	labNFSSettings
 	auth     *nfsfront.Authority
 	launches int      // of this node before this one
+	waits    labState // with over: labAgain or labBehind if this node ran before, else labStarts
 	facts    labFacts // what the admin socket says of it
 	space    askSpace // of the file system that holds the journal
 
@@ -179,6 +180,9 @@ type labNFS struct {
 // data in M1), and a second launch must not pass for the first. replication is
 // this node's own listener.
 //
+// With all_origin_nfs_lab_takeover such a node starts, and its export stays closed
+// until a takeover names this launch (normalnode.Client.mountsHere).
+//
 // restart says that the operator asked for a restart with data. The restart pass
 // then decides, before this node is ready, so the export only waits for it.
 func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*labNFS, error) {
@@ -190,21 +194,20 @@ func openLabNFS(c Config, newRoot, restart bool, replication netip.AddrPort) (*l
 		return nil, fmt.Errorf("all_origin_nfs_lab_listen %v is this node's replication address", replication)
 	}
 	launches, err := incarnations(c.ControlDir)
-	back := false // to an authority that a takeover made: this node may be its partner after the next one
-	if err == nil && settings.over {
-		back, err = normalnode.HasSuccessorFiles(c.AllOriginAuthority)
-	}
 	if err != nil {
 		return nil, err
 	}
+	waits := labStarts
 	if first := newRoot && len(launches) == 0; settings.again && restart == first {
 		return nil, errors.New("all_origin_nfs_lab_restart: the first start of a node takes no --restart, and every later one needs it")
-	} else if !first && settings.over && !back {
-		return nil, errors.New("all_origin_nfs_lab: this node ran before, and has no authority that a takeover made. If another node took over, bring the files of takeover-base from it (docs/spec/Takeover part 21) and start again. If none did, no takeover is possible any more: this node stays out, and its data is kept")
-	} else if !first && !settings.again && !back {
+	} else if !first && settings.over {
+		if waits, err = labWaitsFor(c); err != nil {
+			return nil, err
+		}
+	} else if !first && !settings.again {
 		return nil, errors.New("all_origin_nfs_lab: this node ran before, so it stays out: the lab export takes only the first start of three empty nodes. Its data is kept; a new run needs a new control_dir on every node")
 	}
-	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority(), launches: len(launches)}, nil
+	return &labNFS{labNFSSettings: *settings, auth: nfsfront.NewAuthority(), launches: len(launches), waits: waits}, nil
 }
 
 // run starts the export once this node is ready, and says when the run is over.
@@ -215,6 +218,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	t := time.NewTicker(s.opts.tick)
 	defer t.Stop()
 	defer l.facts.stop()
+	l.saysWhy(s.log)
 	away, alone := false, false
 	for !l.told {
 		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Away() != alone {

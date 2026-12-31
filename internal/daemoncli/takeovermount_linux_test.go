@@ -90,9 +90,15 @@ type mountClient struct {
 	waits int // answers "ask again"
 	held  int // answers that came only after a while, as that of a change in doubt
 	files map[string]string
+
+	hard     string // the address of a mount that outlives the daemon there: the client connects again and repeats its call. Empty: it fails
+	repeated int    // calls that were sent again to another daemon
+	untrue   int    // of those, the ones that the client was told to have failed because they were done before
+	unknown  int    // calls that got IO from a daemon that stopped
 }
 
 func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
+	again := false
 	for c.t.Context().Err() == nil {
 		_ = c.rpc.conn.SetDeadline(time.Now().Add(5 * time.Minute)) // a change in doubt has no answer before the takeover
 		asked := time.Now()
@@ -101,6 +107,11 @@ func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
 			c.mu.Lock()
 			c.held++
 			c.mu.Unlock()
+		}
+		if err != nil && c.hard != "" {
+			c.connects()
+			again = true
+			continue
 		}
 		if err != nil || len(body) < 4 {
 			c.t.Errorf("%s of %s: %v %x", what, c.name, err, body)
@@ -114,6 +125,22 @@ func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
 			c.waits++
 			c.mu.Unlock()
 			time.Sleep(20 * time.Millisecond)
+		case 5: // of a daemon that stops: nobody knows, and the program tries again
+			if c.hard == "" {
+				c.t.Errorf("%s of %s: IO after %d changes", what, c.name, c.count())
+				return nil
+			}
+			c.mu.Lock()
+			c.unknown++
+			c.mu.Unlock()
+			again = true
+			time.Sleep(20 * time.Millisecond)
+		case 2, 17: // NOENT, EXIST
+			if !again {
+				c.t.Errorf("%s of %s: status %d after %d changes", what, c.name, st, c.count())
+				return nil
+			}
+			return c.wasDone(what, proc, args)
 		default:
 			c.t.Errorf("%s of %s: status %d after %d changes", what, c.name, st, c.count())
 			return nil
@@ -178,6 +205,17 @@ func (c *mountClient) has(files map[string]string) {
 // give their space back.
 func newMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool) *wholeLab {
 	t.Helper()
+	return newMountLabOn(t, nameless, func(m int, below transport.Network) transport.Network {
+		if m == 0 {
+			return &silence{below, mute, deaf}
+		}
+		return below
+	})
+}
+
+// newMountLabOn is newMountLab with a network of its own for each daemon.
+func newMountLabOn(t *testing.T, nameless bool, network func(m int, below transport.Network) transport.Network) *wholeLab {
+	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
 	return newWholeLabWith(t, func(_ int, c *Config) {
@@ -187,13 +225,10 @@ func newMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool) *wholeLab
 			t.Fatal(err)
 		}
 	}, func(o *serveOptions) {
-		first := true // A starts first
+		starts := 0 // A, B, C
 		o.network = func(_ Config, below transport.Network) transport.Network {
-			n := &silence{below, &atomic.Bool{}, &atomic.Bool{}}
-			if first {
-				first, n.mute, n.deaf = false, mute, deaf
-			}
-			return n
+			starts++
+			return network(starts-1, below)
 		}
 	})
 }

@@ -8,6 +8,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -87,3 +88,28 @@ func labLogicalBytes(c Config) int64 {
 // frontEndStays says whether the daemon of c has a front end that a takeover could not close. The export of a mount over a takeover is
 // a part of the daemon and keeps nothing for its clients, so it ends with the launch that the join record names.
 func frontEndStays(c Config) bool { return hasLabNFSKey(c) && !c.AllOriginNFSLabTakeover }
+
+// labWaitsFor is what the export of a node waits for that ran before, with all_origin_nfs_lab_takeover.
+func labWaitsFor(c Config) (labState, error) {
+	behind, err := normalnode.HasSuccessorFiles(c.AllOriginAuthority)
+	if behind {
+		return labBehind, err
+	}
+	return labAgain, err
+}
+
+// saysWhy tells the operator of a node that ran before what to do. Nobody else will: the clients of a hard mount only hang.
+func (l *labNFS) saysWhy(log *slog.Logger) {
+	switch l.waits {
+	case labAgain:
+		log.Warn("lab NFS: this node started again, so it serves nothing and its export stays closed. Clients with a hard mount here hang until a person acts. " +
+			"First have the broker record the stop of each guest that was down; if only this daemon ended, stop its guest too. Then give takeover-start at node C: with --stops-recorded " +
+			"if only C was down, with --cold if B was. If another node took over meanwhile, bring the files of takeover-base from it instead")
+	case labBehind:
+		log.Warn("lab NFS: this node started again behind a takeover. It keeps copies, and its export stays closed until the next takeover names this start. " +
+			"If no node serves the volume now, give takeover-start (docs/spec/Takeover part 21). Clients with a hard mount here hang until then")
+	default:
+		return
+	}
+	l.facts.saw(l.waits)
+}

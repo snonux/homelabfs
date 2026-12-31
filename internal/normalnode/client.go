@@ -66,6 +66,8 @@ type ClientOptions struct {
 	// LabTakeover lets a LabMount go on over a takeover (lab_mount_takeover.go). All three peers must have it. It needs Retirement and
 	// excludes LabRestart.
 	LabTakeover bool
+	// LabAgain says that this node ran before. With LabTakeover its export then opens only under a successor that names this launch.
+	LabAgain bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -121,6 +123,7 @@ type Client struct {
 	restarts     bool         // ClientOptions.LabRestart
 	returned     bool         // and this launch is not the node's first
 	survives     bool         // ClientOptions.LabTakeover
+	again        bool         // ClientOptions.LabAgain
 	open         atomic.Int32 // changes of the mount in doubt (doubts)
 	barrierLimit int
 	syncs        int           // run only, one call at a time: the barriers that the origin holds
@@ -218,7 +221,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.barrierLimit = maxClientBarriers
 	if c.Client.LabMount {
 		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
-		k.survives, k.barrierLimit = c.Client.LabTakeover, maxMountBarriers(l)
+		k.survives, k.again, k.barrierLimit = c.Client.LabTakeover, c.Client.LabAgain, maxMountBarriers(l)
 		if k.forgets {
 			k.barrierLimit += syncsBehind // keptSyncs
 		}
