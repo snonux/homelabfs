@@ -46,6 +46,12 @@ before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
 
+**31 December, `1f64d883e`** (after PR 127), with the race detector and the same settings as below: the 108 Go packages
+that the changes since `858a9545d` touch or that depend on them, without `internal/normalnode` and
+`internal/daemoncli`: all green, 7,083 tests passed and 70 were skipped. The 39 slow tests of whole takeovers in
+`internal/daemoncli`: all green. The mount tests: all green. Three modules of the lab tools' tests that the changes
+can affect: green.
+
 **31 December, `858a9545d`** (after PR 107), with the race detector and the same settings as below: the 123 Go packages
 that the changes since `7c24ddaf1` touch or that depend on them, without `internal/normalnode` and
 `internal/daemoncli`: 6,928 of 6,999 tests passed, 70 were skipped, one is red. The mount tests: all green. The four
