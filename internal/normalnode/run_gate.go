@@ -162,9 +162,11 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		return err
 	}
 	if r.Transaction {
-		if err := g.c.View.RoomForTransaction(); errors.Is(err, logicalview.ErrFull) && g.c.Later != nil && g.c.Later() {
+		err := g.c.View.RoomForTransaction()
+		receipts := errors.Is(err, logicalview.ErrReceipts)
+		if (receipts || errors.Is(err, logicalview.ErrFull)) && g.c.Later != nil && g.c.Later() {
 			return fmt.Errorf("the view has no room yet: %w", fsapi.Unavailable)
-		} else if err != nil {
+		} else if err != nil && !receipts { // with receipts it may still fit
 			return fmt.Errorf("the view: %w", err)
 		}
 		for i := range g.c.Domains {

@@ -35,11 +35,14 @@ type publishingView struct {
 	sequencer.View
 	log   *PublishedLog
 	later func() bool
+	// starts: later is roomBelowStarts, and a start also comes for the receipts alone (logicalview.ErrReceipts). A checkpoint of the producer does not.
+	starts bool
 }
 
 func (v publishingView) Stage(ctx context.Context, g logicalview.Stage) (record.Hash, error) {
 	digest, err := v.View.Stage(ctx, g)
-	if errors.Is(err, logicalview.ErrFull) && v.later != nil && v.later() {
+	full := errors.Is(err, logicalview.ErrFull) || v.starts && errors.Is(err, logicalview.ErrReceipts)
+	if full && v.later != nil && v.later() {
 		return record.Hash{}, sequencer.ErrLater
 	}
 	return digest, err

@@ -344,11 +344,16 @@ func TestAWriteWaitsForRoomThatAStartWillGive(t *testing.T) {
 	yes, no := func() bool { return true }, func() bool { return false }
 	other := errors.New("another reason")
 	for _, c := range []struct {
-		later func() bool
-		why   error
-		waits bool
-	}{{yes, logicalview.ErrFull, true}, {no, logicalview.ErrFull, false}, {nil, logicalview.ErrFull, false}, {yes, other, false}} {
-		v := publishingView{View: fullView{why: c.why}, later: c.later}
+		later  func() bool
+		why    error
+		waits  bool
+		starts bool
+	}{
+		{yes, logicalview.ErrFull, true, false}, {no, logicalview.ErrFull, false, false}, {nil, logicalview.ErrFull, false, false}, {yes, other, false, false},
+		// Only the receipts are in the way: a start comes for them, and no checkpoint of a producer without starts.
+		{yes, logicalview.ErrReceipts, true, true}, {no, logicalview.ErrReceipts, false, true}, {yes, logicalview.ErrReceipts, false, false}, {yes, fsapi.NoSpace, false, true},
+	} {
+		v := publishingView{View: fullView{why: c.why}, later: c.later, starts: c.starts}
 		if _, err := v.Stage(t.Context(), logicalview.Stage{}); errors.Is(err, sequencer.ErrLater) != c.waits || !c.waits && !errors.Is(err, c.why) {
 			t.Errorf("%v: %v, not whether it waits: %v", c.why, err, c.waits)
 		}

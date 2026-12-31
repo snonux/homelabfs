@@ -210,6 +210,9 @@ type Store struct {
 	ledger            ledger
 	declined          int                   // slots without an effect
 	floors            map[fsapi.UUID]uint64 // the receipt floor of the next candidate, by volume
+	crowded           bool                  // a change had no room for receipts alone, and no retirement took any since (HalfFull)
+	told              bool                  // a transaction was asked to come again behind the next retirement (RoomForTransaction)
+	pass              bool                  // that retirement came: the next transaction does not wait for another one, however late it comes
 	handles           map[fsapi.OpenHandle]openHandle
 	nextHandle        fsapi.OpenHandle
 	readers           int

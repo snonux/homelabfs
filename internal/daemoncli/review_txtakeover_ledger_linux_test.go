@@ -115,6 +115,9 @@ func TestReviewTxBrim(t *testing.T) {
 		longest = max(longest, time.Since(at))
 	}
 	t.Logf("%d files; %d writes in %v, the longest %v; refusals in between: %v", files, written, time.Since(began), longest, said)
+	if said[fsapi.NoSpace.Error()] > 0 {
+		t.Errorf("a client was told that there is no room for a write that went a moment later: %v", said)
+	}
 	l.stopOne(0)
 	attempt := l.begins(2)
 	l.approves(l.waitsForAPerson(), attempt)
@@ -136,7 +139,7 @@ func TestReviewTxBrim(t *testing.T) {
 // A volume near its limit, and a transaction in the moment in which the receipts take the last bytes. Its number has that answer for good.
 func TestReviewTxBrimRename(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	files := 0
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
@@ -161,6 +164,9 @@ func TestReviewTxBrimRename(t *testing.T) {
 			again := s.asks(s.number, at, to)
 			fresh := s.rename(at, to)
 			t.Logf("%d files: transaction %d was refused for want of room, and again: %v %v; the same rename under a new number: %v %v", files, s.number-1, again.State, again.Code, fresh.State, fresh.Code)
+			if fresh.State == fsapi.Committed {
+				t.Error("the transaction was refused for good, although a start behind it gave it room")
+			}
 			break
 		}
 	}
