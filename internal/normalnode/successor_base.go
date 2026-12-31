@@ -54,8 +54,12 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 		return nil, ErrNoTakeover
 	case n.takeover.successors == nil:
 		return nil, n.takeover.noSuccessor
-	case !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil:
-		return nil, fmt.Errorf("%w, or it came of no takeover, or it has transactions", ErrNoBase)
+	}
+	if k := n.repl.roles.keptRunsOf(); ok && k != nil && *k == hash {
+		return n.saveRuns(ctx, hash)
+	}
+	if !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil {
+		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
 	}
 	return n.saveBase(ctx, hash, n.repl.roles.succeeds(hash))
 }
@@ -125,23 +129,12 @@ func (s *SuccessorFiles) BasePath(successor record.Hash) string {
 func (s *SuccessorFiles) base(successor record.Hash) (*nextview.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := s.BasePath(successor)
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
-		return nil, nil
+	f, st, err := s.openBase(successor)
+	if err != nil || f == nil {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
-	f := os.NewFile(uintptr(fd), path)
 	defer func() { _ = f.Close() }()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
-	if err := checkPrivateUpTo(st, maxBaseBytes); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
+	path := s.BasePath(successor)
 	is := baseSeen{successor, st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim}
 	if s.refused != nil && s.refusedBase == is {
 		return nil, s.refused // the daemon asks at each tick, and the file can be large

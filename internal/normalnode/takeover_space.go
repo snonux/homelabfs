@@ -103,9 +103,10 @@ func (n *Node) planDiskWithRoom(ctx context.Context, a record.NormalAuthority, h
 	if n.repl == nil || n.repl.roles == nil {
 		return d
 	}
-	files := uint64(max(n.repl.roles.cfg.Limits.WithDefaults().MaxSnapshotBytes, 0))
-	d.files = 2 * files // an ID takes up to twice its bytes in a base
-	if s := n.takeover.successors; s != nil {
+	if !d.runs.on { // with transactions I3 writes no base: the evidence is in its place
+		d.files = 2 * uint64(max(n.repl.roles.cfg.Limits.WithDefaults().MaxSnapshotBytes, 0)) // an ID takes up to twice its bytes in a base
+	}
+	if s := n.takeover.successors; s != nil && !d.runs.on {
 		if info, err := os.Lstat(s.BasePath(hash)); err == nil { // the next base has the answers of this one; without it NO_BASE stands
 			d.files += uint64(max(info.Size(), 0))
 		}

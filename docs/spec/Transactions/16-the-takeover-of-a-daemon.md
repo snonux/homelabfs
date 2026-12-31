@@ -61,8 +61,11 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
      and the node of B, if no launch has B's memory any more and its journal does not have the end of the set. That is so behind most cold starts. Only the lost node with its disk helps then.
    - A store of takeovers that is full is no refusal: the pair serves, and can be of no next pair until there is room.
 
-8. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14): a command writes it at A or B, a person copies it, and
-   the node takes it before it starts, as [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions.
+8. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14), with the name, the place and the command of [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions:
+   `takeover-base` at A or B writes it beside the authority file from the stores of the running daemon, a person copies it, and the node takes it into its own stores, at its start or up to a minute after the file came (`successor_runs_base.go`).
+   - Until then the node keeps copies, and a plan there says `NO_BASE`. A file that is cut, damaged, of another authority or not private is refused by name and stays, and nothing of it is kept.
+   - Behind that the node needs the file no more, and can be of the next pair. If it began from other evidence, `L1` of the next takeover finds another digest than at the other node.
+   - A node whose store of starts alone is gone does not look for the file: its evidence is still there. That is for 7b, second half, as no daemon makes starts before it.
 
 9. **Steps.** Each is off, reviewed by itself, and refuses what the later ones bring.
 
@@ -74,6 +77,6 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it | 2026-12-31 (`takeover_choice_runs.go`) |
    | 7d, first half | `I3` and `V1`: the roles of the successor with `runs` at both nodes, the store of takeovers, and a node of the pair that starts again | 2026-12-31 (`successor_runs.go`) |
    | 7d, second half | the plan (item 7), and no refusal of every authority with transactions any more | 2026-12-31 (`takeover_plan_runs.go`) |
-   | 7e | the command for the third node | |
+   | 7e | the base for the third node, by the command that is there | 2026-12-31 (`successor_runs_base.go`) |
 
 10. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.
