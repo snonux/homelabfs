@@ -3,7 +3,6 @@ package rollback
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/gob"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,25 +24,13 @@ var ErrStart = errors.New("rollback: not the start record of this authority")
 
 const startMagic = "HOMELABFS-ROLLBACK-START/1\n"
 
-// Encode gives the same bytes for the same record.
-func (s Start) Encode() ([]byte, error) {
-	var raw bytes.Buffer
-	raw.WriteString(startMagic)
-	if err := gob.NewEncoder(&raw).Encode(s); err != nil {
-		return nil, fmt.Errorf("rollback: the start record: %w", err)
-	}
-	sum := sha256.Sum256(raw.Bytes())
-	return append(raw.Bytes(), sum[:]...), nil
-}
+// Encode gives the same bytes for the same record, on each host.
+func (s Start) Encode() ([]byte, error) { return seal(startMagic, s) }
 
 // DecodeStart reads what Encode wrote.
 func DecodeStart(raw []byte) (s Start, err error) {
-	body := len(raw) - sha256.Size
-	if body < len(startMagic) || string(raw[:len(startMagic)]) != startMagic || sha256.Sum256(raw[:body]) != [sha256.Size]byte(raw[body:]) {
-		return s, fmt.Errorf("%w: it is cut off, damaged, or something else", ErrStart)
-	}
-	if err := gob.NewDecoder(bytes.NewReader(raw[len(startMagic):body])).Decode(&s); err != nil {
-		return s, fmt.Errorf("%w: %w", ErrStart, err)
+	if err := unseal(startMagic, raw, &s); err != nil {
+		return Start{}, fmt.Errorf("%w: %w", ErrStart, err)
 	}
 	return s, nil
 }

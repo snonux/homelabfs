@@ -59,6 +59,8 @@ epoch, and with them the whole authority but for its plan digest. The plan gets 
 and needs. So the approval binds them, and a run that goes on with other terms is refused (M4).
 
 The commands do not reach each other's hosts. As at the first formation the operator carries small files; the restored view is the only large one.
+`rollback-run` writes an **order** for each node and each step: the plan, the transition, what has to be there. The command on that node takes the order, does it, reads it back
+and writes an **answer** that names the order; the statement, the order and the answer are `rollback.Statement`, `Order` and `Answer` (`internal/recovery/rollback/papers.go`).
 None of it runs in a daemon that serves, as none does then. The new daemons are told of the rollback by one key,
 `all_origin_restored` (off by default): without it an authority that begins with files is refused.
 
