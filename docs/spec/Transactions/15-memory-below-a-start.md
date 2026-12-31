@@ -37,6 +37,8 @@ Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-t
 5. **When a start is due.** Also when half of the view's claims or versions are taken, or of the bytes that the files leave (the receipts of the changes
    take them, `Store.HalfFull`), and something was published behind the last start, however little A's stream grew. A full view says "not yet" (`UNAVAILABLE`) and not `NO_SPACE`, to a write and to a transaction, while a start may still come. It says `NO_SPACE`
    once the last step failed: a node has not answered for a minute, frames are missing, the start cannot be read, or something kept the claims for a minute. Any other error of the turn says it at once; damage to the frames of a later slot is only reported.
+   *Not yet so for bytes:* if only the receipts are in the way, the answer is `NO_SPACE` at once, and a transaction is refused for good under its number, though a start gives
+   the room back within about a second (`TestReviewTxBrim`, `TestReviewTxBrimRename`).
    Each start writes the images anew where they changed, so a view with room for few claims makes many. A daemon's 64 give one for each 32 writes.
 
 6. **The phases of transactions, and B's receipts** (`origintxn/forget.go`, `CatchUp.forgetPhases`, `Replication.partnerForget`). Below the agreed start's slot K, and never K itself:
@@ -60,5 +62,7 @@ Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-t
    60 writes a takeover stopped at `V1` for good, and with 47 files no start came any more. So the images of a start and of a successor have none, but the floor of catalog 1.1
    at their position. The start's table names the operations of below, the recovery adds those behind it (`TransactionHistory.Used`), and the successor's view begins with all of
    them in its ledger: a repeated change is refused as before, also by the recovery itself. A view over a floor without as many operations is refused. A start of before this rule is read, and its receipts go.
-   - *It always fits.* A view took each change with its receipt, and a receipt is larger than the floor. `L1` holds the files and the operations against the very check of the view all the same.
+   - *It always fits.* A view took each change with its receipt, and a receipt is larger than the floor. A's ledger has every operation that took effect, and the start's table no
+     other: not a transaction that was refused, of which there can be any number (`TestReviewTxLedger`). `L1` holds the files and the operations against the very check of the view all the same.
    - The images, and so the digest of a start, no longer depend on where the replay began. Two builds, one with this rule and one without, find other digests: no start is agreed on between them.
+   - A successor's ledger has a transaction of below the start by its operation, and not by the name that a view gives it. Nobody asks for that: the answers and the floors of its session come first.
