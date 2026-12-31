@@ -159,7 +159,7 @@ func TestReview7eAHalfWrittenSet(t *testing.T) {
 		t.Fatal(all, has, err)
 	}
 	for stop := range len(frames) + 1 {
-		var came keptBytes
+		var came ramBytes
 		n := 0
 		_ = p.set.write(func(r record.PartnerKept) error {
 			if n++; n > 1 {
@@ -179,7 +179,7 @@ func TestReview7eAHalfWrittenSet(t *testing.T) {
 		}
 		all = left
 	}
-	if all != (keptBytes{}) {
+	if all != (ramBytes{}) {
 		t.Fatalf("%+v behind the closing one", all)
 	}
 	p.set.mu.Lock()
@@ -256,7 +256,7 @@ func TestReview7eTheFactsOnTheWire(t *testing.T) {
 	x, made, _, _ := base7e(t)
 	a, hash := made.Successor, ptHash(t, made.Successor)
 	d := planDisk{authority: a, hash: hash, streams: []planStream{{stream: originStream(a, a.Sequencer.Node, id(41)), first: 1, through: 1, work: 2000, disk: 5000}}}
-	d.runs = planRuns{on: true, began: 77, kept: keptBytes{work: 1000, disk: 9000}}
+	d.runs = planRuns{on: true, began: 77, kept: ramBytes{work: 1000, disk: 9000}}
 	f := takeover.Facts{By: x.nodes[roleB].launch, Authority: a, Registry: 1, Asks: record.AsksLast, Work: d.works(), Space: d.told()}
 	if len(f.Work) != 2 || len(f.Space.Journals) != 2 || f.Work[1].Bytes != 2077 || f.Space.Journals[1].Bytes != 9000 || !f.Work[1].Stream.Journal.Valid() {
 		t.Fatalf("%+v %+v", f.Work, f.Space)

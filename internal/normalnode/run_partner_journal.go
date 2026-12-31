@@ -130,7 +130,7 @@ func (s *keptSet) take(hash record.Hash, frames [][]byte) error {
 
 // work is what the records of the set count for in a report (record.WorkOf).
 func (s *keptSet) work() int64 {
-	var sum keptBytes
+	var sum ramBytes
 	for _, raw := range s.frames {
 		sum.add(len(raw))
 	}

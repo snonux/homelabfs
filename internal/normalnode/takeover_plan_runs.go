@@ -21,21 +21,21 @@ import (
 // planRuns is that of one node. The zero value is a node without transactions.
 type planRuns struct {
 	on     bool
-	starts bool      // this node makes starts: what lies below one can go at any moment, on the disks and in B's memory
-	lost   bool      // this node is B's, no launch has B's memory any more, and it never came into the journal whole
-	kept   keptBytes // what this node has as B and no disk has
-	began  int64     // the bytes of what the authority began from
-	err    error     // why one of them is not known
+	starts bool     // this node makes starts: what lies below one can go at any moment, on the disks and in B's memory
+	lost   bool     // this node is B's, no launch has B's memory any more, and it never came into the journal whole
+	kept   ramBytes // what this node has as B and no disk has
+	began  int64    // the bytes of what the authority began from
+	err    error    // why one of them is not known
 }
 
-// keptBytes is what frames in B's memory take in its journal (keptSet.write).
-type keptBytes struct {
+// ramBytes is what frames in B's memory take in its journal (keptSet.write).
+type ramBytes struct {
 	work  int64
 	disk  uint64
 	large bool // no record takes one of them
 }
 
-func (k *keptBytes) add(frame int) {
+func (k *ramBytes) add(frame int) {
 	k.large = k.large || frame > record.MaxKeptFrame
 	k.work += keptFixed + int64(frame)
 	k.disk += uint64(record.MaxFrame-record.MaxKeptFrame+frame) + spaceFrame //nolint:gosec // lengths
@@ -103,7 +103,7 @@ func (k *planKept) beganBytes(ctx context.Context, roles *roleState, hash record
 
 // keeps is what B's memory under the authority with hash would bring into B's journal. It ends nothing. has is false if this launch has
 // no roles of B, or lost what they kept.
-func (k *KeptPartners) keeps(ctx context.Context, hash record.Hash) (out keptBytes, has bool, err error) {
+func (k *KeptPartners) keeps(ctx context.Context, hash record.Hash) (out ramBytes, has bool, err error) {
 	p := k.of(hash)
 	if p == nil {
 		return out, false, nil
@@ -126,7 +126,7 @@ func (k *KeptPartners) keeps(ctx context.Context, hash record.Hash) (out keptByt
 	}
 	defer p.lock.Unlock()
 	if has = p.Kept(out.add); !has {
-		return keptBytes{}, false, nil
+		return ramBytes{}, false, nil
 	}
 	for _, choice := range p.receipts.choices {
 		out.add(len(choice))

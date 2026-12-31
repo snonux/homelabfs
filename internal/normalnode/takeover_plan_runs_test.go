@@ -78,7 +78,7 @@ func TestThePlanCountsWhatTransactionsBring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var came keptBytes
+		var came ramBytes
 		for _, j := range d.disk.Journals {
 			for _, raw := range j.Frames {
 				if ref, err := record.NormalReference(raw); err == nil && ref.Kind == record.NormalPartnerKeptKind {
