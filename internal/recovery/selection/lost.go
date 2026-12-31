@@ -18,6 +18,7 @@ const (
 	OwnUnknown    OwnWrites = iota // nothing: the closure waits
 	OwnNone                        // it never had clients of its own
 	OwnUnaccepted                  // its owner partner lives, and never accepted a step of one: none was selected
+	OwnKept                        // all that its owner partner accepted is in the evidence: what is not there was never selected
 	OwnDenied                      // somebody proved OwnNone, and the owner partner lives and knows of a step of one
 )
 
@@ -40,7 +41,7 @@ func (s *state) checkLost() {
 	}
 	node := record.Launch{Node: l.Node}
 	switch l.Own {
-	case OwnNone, OwnUnaccepted:
+	case OwnNone, OwnUnaccepted, OwnKept:
 	case OwnDenied:
 		s.block(ReasonContradiction, 0, node, "it is said to have had no clients of its own, and its owner partner holds a step of a write of one")
 	default:
@@ -55,8 +56,12 @@ func (s *state) checkLost() {
 		}
 	}
 	for _, g := range s.grants {
-		if s.ofLost(g.Origin) && !s.mayBeOpen(g) {
+		switch {
+		case !s.ofLost(g.Origin) || s.mayBeOpen(g):
+		case l.Own != OwnKept:
 			s.block(ReasonContradiction, g.Serial, g.Origin, "an own write of the lost sequencer, against the proof that none took effect")
+		case len(s.index.of[g.Ref].choices) == 0:
+			s.block(ReasonContradiction, g.Serial, g.Origin, "an own slot of the lost sequencer without a choice, and it is not the last one")
 		}
 	}
 }
@@ -67,12 +72,16 @@ func (s *state) ofLost(o record.Launch) bool {
 }
 
 // mayBeOpen reports whether g, of the lost sequencer itself, can be one that the partner never accepted: the last grant, and
-// no frame says more of it. A COMMIT names an acceptance, and a later grant or a selection needs one.
+// no frame says more of it. A COMMIT names an acceptance, and a later grant or a selection needs one. With OwnKept any choice decides the
+// slot, as one of another node's does.
 func (s *state) mayBeOpen(g Grant) bool {
 	if s.in.Lost.Own == OwnNone || g.Serial != s.in.Frontier.Through || g.Serial <= s.selected {
 		return false
 	}
 	of := s.index.of[g.Ref]
+	if s.in.Lost.Own == OwnKept && len(of.choices) > 0 {
+		return false
+	}
 	return !of.result && len(of.selections) == 0 && !slices.ContainsFunc(of.choices, func(c Choice) bool { return c.Commit })
 }
 
