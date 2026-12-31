@@ -89,9 +89,9 @@ func checkFormationKeys(c Config, o serveOptions) error {
 // checkTakeoverFormation keeps out what checkRestartPort does, but for what a takeover needs: the clients, their
 // checkpoints and the catch-up between all nodes.
 func checkTakeoverFormation(c Config, o serveOptions) error {
-	if o.restartPort != 0 || o.restart || o.versionGate || c.AllOriginTransition || c.AllOriginAcceptLoss || c.AllOriginSnapshotHolder != "" ||
+	if o.restartPort != 0 || o.restart || o.versionGate || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginEmergency || c.AllOriginEmergencyBootGate || c.Trim || o.assemble != nil || o.retention != nil {
-		return errors.New("the first formation of a daemon with all_origin_takeover excludes the ordered port, --restart, a version gate, transitions, accepted loss, snapshots, emergency and trim")
+		return errors.New("the first formation of a daemon with all_origin_takeover excludes the ordered port, --restart, a version gate, transitions, accepted loss, emergency and trim")
 	}
 	return nil
 }

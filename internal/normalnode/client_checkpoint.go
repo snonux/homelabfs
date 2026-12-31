@@ -97,7 +97,7 @@ func (n *Node) startClientCheckpoints(c ReplicationConfig) error {
 // promised are CheckpointOptions.Streams and Promise.
 func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(context.Context, record.NormalAuthority) ([]CheckpointStream, error),
 	promised func(context.Context, record.NormalAuthority) (*record.NormalRef, error)) (*checkpointer, error) {
-	if r.roles == nil || r.snapshot != nil || o.Backend == nil || o.Space == nil || o.Interval < 0 || o.Late < 0 {
+	if r.roles == nil || o.Backend == nil || o.Space == nil || o.Interval < 0 || o.Late < 0 {
 		return nil, errors.New("invalid configuration of the checkpoint producer beside clients")
 	}
 	if o.Interval == 0 {
@@ -120,6 +120,9 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 // besideClients is one turn. A good one after which nothing is left to try has done all that
 // it can for the view as it was when it began (roleState.makesRoom).
 func (p *checkpointer) besideClients(ctx context.Context) error {
+	if p.r.snapshot != nil && p.r.snapshot.held(holdBarrier) {
+		return errCheckpointIdle // CURRENT stays the checkpoint of the set until its release. It looked at nothing: a view that is full then gets room later
+	}
 	newest, _ := p.unproven()
 	p.kept = nil
 	err := p.beside(ctx)

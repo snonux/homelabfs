@@ -32,7 +32,7 @@ runtime still refuse `all_origin`). Code: `internal/daemoncli/w1keys.go`.
 | `all_origin_security_log`; `all_origin_replication_interface` | `transport.Config.SecurityEvents` and the Authorizer's hook, into the log; [the events](../Security.md#security-events-em22). `transport.Pinned` as the network of both endpoints; [the interface](../Security.md#the-interface-of-the-replication) |
 | `all_origin_transition` | `admin.Config.Transition` (`Node.AdminTransitions`); needs admin and readiness |
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
-| `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
+| `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; with client io also snapshot checkpoints or retirement; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
 | `all_origin_snapshot_signer` | `barrier.Config.Signer`, the seal's public key; needs the holder key |
 | `all_origin_snapshot_checkpoints` | `ReplicationConfig.Checkpoints` with `FromCatchUp` over the journal root through a second `vfs.OS`, `PlanSnapshotRequests`, `RoleConfig.ExactRequests`, and the shared root, permission view and `clientTrust` of the client path, without a client; needs the holder key and retention, excludes transition; [the key](Checkpoints-W3-producer.md#the-key) |
 | `all_origin_retention` | shared rolling journals, `Node.StartCatchUp` and `admin.Config.ReplicationLag`; needs promises and admin; [daemon wiring](Checkpoints-W3-daemon-wiring.md) |

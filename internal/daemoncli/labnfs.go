@@ -63,8 +63,8 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	if c.AllOriginNFSLabTakeover && (!c.AllOriginNFSLabMount || !hasFenceKey(c) || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge) {
 		return nil, fmt.Errorf("all_origin_nfs_lab_takeover needs all_origin_nfs_lab_mount and %s, and excludes all_origin_nfs_lab_restart and all_origin_nfs_lab_large", fenceDirField)
 	}
-	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginSnapshotCheckpoints || c.AllOriginTakeover) {
-		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_snapshot_checkpoints and all_origin_takeover")
+	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginSnapshotHolder != "" || c.AllOriginTakeover) {
+		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_snapshot_holder and all_origin_takeover")
 	}
 	if c.AllOriginCheckpoints && (!c.AllOriginRetirement || !c.AllOriginNFSLabMount || c.AllOriginTakeover && !c.AllOriginNFSLabTakeover) {
 		return nil, errors.New("all_origin_nfs_lab takes all_origin_checkpoints only with all_origin_retirement and all_origin_nfs_lab_mount, and beside all_origin_takeover only with all_origin_nfs_lab_takeover")

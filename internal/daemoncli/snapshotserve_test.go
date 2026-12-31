@@ -29,6 +29,7 @@ const testHolder = "zfs-hold-tool"
 // daemon; daemon 0 is A.
 type snapshotCluster struct {
 	*serveCluster
+	leads     int // the daemon that leads the order
 	auth      record.NormalAuthority
 	allow     admin.SnapshotAllowlist
 	edit      func(*serveOptions)     // of every start, or nil
@@ -125,7 +126,7 @@ func (s *snapshotCluster) awaitPhase(set record.UUID, phase string) admin.Snapsh
 	s.t.Helper()
 	var last admin.SnapshotReply
 	s.await(phase+" of "+set.String(), func() bool {
-		last, _ = s.status(0, set)
+		last, _ = s.status(s.leads, set)
 		return last.Status != nil && last.Status.Phase == phase
 	})
 	return *last.Status
@@ -134,7 +135,7 @@ func (s *snapshotCluster) awaitPhase(set record.UUID, phase string) admin.Snapsh
 func (s *snapshotCluster) hold(set record.UUID, auth record.NormalAuthority) {
 	s.t.Helper()
 	s.await("the barrier is accepted", func() bool { // a new service answers step-running until it is open
-		r, err := s.request(0, set, auth)
+		r, err := s.request(s.leads, set, auth)
 		if err != nil && r.Refusal != barrier.RefuseStepRunning {
 			s.t.Fatalf("request: %+v %v", r, err)
 		}
@@ -164,7 +165,7 @@ func retried[T any](t *testing.T, do func() (T, error), also ...string) (T, erro
 func (s *snapshotCluster) ack(set record.UUID, e admin.SnapshotAllowlistEntry) (admin.SnapshotReply, error) {
 	s.t.Helper()
 	return retried(s.t, func() (admin.SnapshotReply, error) {
-		return s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: s.ackBytes(set, e)})
+		return s.call(s.leads, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: s.ackBytes(set, e)})
 	})
 }
 

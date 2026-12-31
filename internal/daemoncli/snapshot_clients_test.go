@@ -43,6 +43,7 @@ func clientsBesideSnapshotsWith(t *testing.T, interval time.Duration, syncs bool
 		writeAllOrigin(t, configName(e.configs[i]), e.configs[i])
 	}
 	opts := checkpointingOptions(interval)
+	opts.checkpoints = func(o *normalnode.ClientCheckpoints) { o.Interval, o.Slots = interval, 4 } // of the producer beside clients
 	opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
 		r.Client.Barriers = r.Client.Barriers || syncs
 	}
@@ -147,7 +148,10 @@ func TestSnapshotBesideClients(t *testing.T) {
 // call may be told to try again later, and hears of nothing else. Each set has what was
 // acknowledged before its barrier was asked for.
 func TestSnapshotsUnderClientLoad(t *testing.T) {
-	s := clientsBesideSnapshots(t, time.Millisecond, false)
+	snapshotsUnderLoad(t, clientsBesideSnapshots(t, time.Millisecond, false))
+}
+
+func snapshotsUnderLoad(t *testing.T, s snapshotClients) {
 	root := s.c.root(1)
 	s.c.must(1, createCommand(root, "first"))
 	var calls sync.WaitGroup

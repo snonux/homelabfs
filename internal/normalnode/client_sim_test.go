@@ -388,6 +388,12 @@ func TestPrepareClientRefuses(t *testing.T) {
 		"gated producer without a gate": func(c *ReplicationConfig) { gated(c); c.SnapshotGate = false },
 		"gate and the own producer":     func(c *ReplicationConfig) { gated(c); c.Client.Checkpoints = &ClientCheckpoints{} },
 		"gate and retirement":           func(c *ReplicationConfig) { gated(c); c.Client.Retirement = true },
+		"gate and checkpoints without retirement": func(c *ReplicationConfig) {
+			c.SnapshotGate, c.Client.Checkpoints = true, &ClientCheckpoints{}
+		},
+		"gate, the own producer and numbers": func(c *ReplicationConfig) {
+			c.SnapshotGate, c.Client = true, &ClientOptions{Checkpoints: &ClientCheckpoints{}, Retirement: true, Numbered: true}
+		},
 		"gate and numbers":              func(c *ReplicationConfig) { gated(c); c.Client.Numbered = true },
 		"gate and the internal planner": func(c *ReplicationConfig) { gated(c); c.PlanSnapshotRequests = true },
 		"negative timeout":              func(c *ReplicationConfig) { c.Client.ReadTimeout = -1 },

@@ -327,9 +327,13 @@ func (c checkpointCapturer) Capture(ctx context.Context, id record.UUID) (out ba
 	}
 	defer end()
 	err = c.p.leased(ctx, func(ctx context.Context) error {
-		a, _, generation, ok := c.p.r.installedAt()
+		a, hash, generation, ok := c.p.r.installedAt()
 		if !ok || generation != c.generation || a.Closure != id {
 			return ErrSnapshotAuthority
+		}
+		if c.p.slots > 0 {
+			out, err = c.p.setCapture(ctx, a, hash, generation)
+			return err
 		}
 		e, err := c.p.prepare(ctx, a, generation, holdBarrier)
 		if err != nil {

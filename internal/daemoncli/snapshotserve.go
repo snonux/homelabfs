@@ -69,7 +69,8 @@ type snapshotServe struct {
 	report    func(op string, err error)
 	disk      *vfs.OS
 	book      *book.Book
-	checkPins func() error // local loss check when tracking pin history
+	admits    func(record.UUID) // runs once a service has ended what an earlier sequencer left, before a write is admitted; only tests set it
+	checkPins func() error      // local loss check when tracking pin history
 	cancel    context.CancelFunc
 	done      chan struct{}
 	served    bool // a service was opened in this lifetime; run's goroutine only
@@ -212,6 +213,9 @@ func (s *snapshotServe) reconcile(ctx context.Context) error {
 	s.report(reportOpen, nil)
 	s.served = true
 	s.set(service, in.Generation, table)
+	if s.admits != nil {
+		s.admits(s.self().Node)
+	}
 	s.repl.AdmitSnapshots(in.Generation)
 	return nil
 }

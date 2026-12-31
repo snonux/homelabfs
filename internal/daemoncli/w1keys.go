@@ -92,12 +92,12 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
 	case c.AllOriginClientIO && !c.AllOriginRetention && !c.AllOriginNFSLabRestart: // which excludes it
 		return fmt.Errorf("all_origin_client_io requires all_origin_retention")
-	case c.AllOriginClientIO && c.AllOriginSnapshotHolder != "" && !c.AllOriginSnapshotCheckpoints:
-		return fmt.Errorf("all_origin_client_io with all_origin_snapshot_holder requires all_origin_snapshot_checkpoints")
+	case c.AllOriginClientIO && c.AllOriginSnapshotHolder != "" && !c.AllOriginSnapshotCheckpoints && !c.AllOriginRetirement:
+		return fmt.Errorf("all_origin_client_io with all_origin_snapshot_holder requires all_origin_snapshot_checkpoints or all_origin_retirement")
 	case c.AllOriginNFSLab && !c.AllOriginNFSLabMount && c.AllOriginSnapshotHolder != "": // its numbered requests are sent once
 		return fmt.Errorf("all_origin_nfs_lab with all_origin_snapshot_holder requires all_origin_nfs_lab_mount")
-	case c.AllOriginCheckpoints && c.AllOriginSnapshotHolder != "": // two producers over one store
-		return fmt.Errorf("all_origin_checkpoints excludes all_origin_snapshot_holder")
+	case c.AllOriginCheckpoints && c.AllOriginSnapshotCheckpoints: // two producers over one store
+		return fmt.Errorf("all_origin_checkpoints excludes all_origin_snapshot_checkpoints")
 	case c.AllOriginCheckpoints && !c.AllOriginClientIO:
 		return fmt.Errorf("all_origin_checkpoints requires all_origin_client_io")
 	case c.AllOriginRetirement && !c.AllOriginCheckpoints:

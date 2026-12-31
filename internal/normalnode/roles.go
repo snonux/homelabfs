@@ -91,7 +91,7 @@ type RoleConfig struct {
 	barriers       bool // ClientOptions.Barriers
 	barrierLimit   int  // with barriers: how many A takes within an install
 	// reserveSnapshots counts room for a complete set in A's stream
-	// before the gated producer can receive a capture request.
+	// before a producer can receive a capture request: the gated one, or the one beside clients with the snapshot gate.
 	reserveSnapshots bool
 	// exactWrites lets the snapshot or ordered planner ask for room before a grant
 	// and open a temporary local handle for WRITE. It creates no Client.

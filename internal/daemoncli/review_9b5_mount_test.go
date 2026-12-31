@@ -67,7 +67,7 @@ func (s snapshotClients) goesOn(x *labMounts, file []byte) {
 func (s *evidenceSet) restoredNames() map[string]bool {
 	t := s.e.t
 	t.Helper()
-	target, out, err := s.restored(0) // refused for want of the predecessor's manifest, if there is one
+	target, out, err := s.restored(s.e.leads) // refused for want of the predecessor's manifest, if there is one
 	m, raw, readErr := closurestore.ReadCurrent(t.Context(), openRoot(t, s.journalOfA(target)), s.auth.Cluster, s.auth.Closure)
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -82,7 +82,7 @@ func (s *evidenceSet) restoredNames() map[string]bool {
 			t.Fatal(loadErr)
 		}
 		s.predecessor = &before.Manifest
-		_, out, err = s.restored(0)
+		_, out, err = s.restored(s.e.leads)
 	}
 	if err != nil {
 		t.Fatalf("restore: %+v %v", out, err)

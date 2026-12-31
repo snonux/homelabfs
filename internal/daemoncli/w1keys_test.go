@@ -340,8 +340,12 @@ func TestW1KeysCombinations(t *testing.T) {
 		},
 		"client io without retention":                    func(c *Config) { withRetention(c); c.AllOriginRetention, c.AllOriginClientIO = false, true },
 		"client io with a snapshot gate and no producer": func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginSnapshotHolder = true, "h" },
-		"checkpoints without client io":                  func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
-		"retirement without checkpoints":                 func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
+		"client io with a snapshot gate and checkpoints alone": func(c *Config) {
+			besideProducer(c)
+			c.AllOriginRetirement = false
+		},
+		"checkpoints without client io":  func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
+		"retirement without checkpoints": func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
 		"nameless end without retirement": func(c *Config) {
 			withRetention(c)
 			c.AllOriginClientIO, c.AllOriginCheckpoints, c.AllOriginNamelessEnd = true, true, true

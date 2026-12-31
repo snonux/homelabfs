@@ -9,7 +9,7 @@
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
 > artifact, claim artifacts, what a pass reads, healing, capture at A, decisions, the survey, evidence for a snapshot barrier
-> (why a daemon refuses one today), the key, default path, tests, not done.
+> (why a daemon refuses one today), the key, beside clients, default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it, no lab run. Since 2026-12-27
 [a key](#the-key) starts it in `replication-serve`. Since 2026-12-23 `all_origin_checkpoints` starts a variant
@@ -442,6 +442,19 @@ With `all_origin_client_io` too (9b5, 2026-12-27) A plans the clients' requests 
 - **Every node has both keys or none has**: rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md).
 
 Tests: `TestThroughGate`, `TestSnapshotBesideClients`, `TestSnapshotsUnderClientLoad`, `TestReviewClients*`, in process by calls to `Node.Client`; `TestLabMountBesideASnapshot` and `TestLabMountUnderTheGate`, by NFS calls.
+
+### A set beside clients
+
+cb5, 2026-12-31, off by default. `all_origin_snapshot_holder` goes with `all_origin_checkpoints` and `all_origin_retirement` too. The producer [beside the clients](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b) then captures for the barrier, and `all_origin_snapshot_checkpoints` stays off: one store has one producer. So a set and [a takeover](Takeover/19-the-successor.md) go together, as a takeover needs the permanent ledger of that producer.
+- **The capture.** The barrier closed the gate and A holds nothing. The producer publishes a checkpoint of the newest slot, due or not, and reads it back whole before the set gets it. If the current checkpoint has that slot already, the set gets that one: it is read back, and [written again](#healing) if it is damaged. If the disk fails, the set is aborted.
+- **While the barrier holds the gate** the loop publishes, retires and heals nothing, so `CURRENT` stays the set's checkpoint. Such a turn does not count as a look for room: a view that got full waits for the first turn behind the release, and refuses nothing for good before it.
+- **Room.** A's stream keeps [room for a whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), as with the gated producer. Every node has the same keys: rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md).
+- **A is lost while a set is open.** The next sequencer reads B's book, which is its own, ends the set as `ABORTED(restart)`, which the status calls `INCOMPLETE` ([how a set ends](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)), and only then lets the clients in. This is so too if the new pair goes down before its first write and starts cold. A set that was complete before stays complete and pinned.
+- **A set behind a takeover** has the cuts of the nodes that are left. The stream of the lost node ends in the checkpoint before, so the hold tool must not require that node.
+- **DECIDED:** at a takeover no step waits for a set or asks about one. The hold tool learns the end from the status at the next sequencer. The ZFS holds of such a set stay for the operator to release, as with every aborted one.
+- **Not with it:** C's restart (`all_origin_nfs_lab_restart`), the larger volume (`all_origin_nfs_lab_large`, not tried), `replica-inspect`, `replica-resync`, transitions.
+
+Tests: `TestSetCapture*` and `TestAFullViewWaitsBehindASet` in `normalnode`; `TestSnapshot*FromTheProducerBesideClients*`, `TestATakeoverEndsASetThatWasHeld`, `TestTheEndOfASetBeforeTheFirstWrite` and `TestSetsOverTwoTakeovers` in `daemoncli`, in process. `HFS_TAKEOVER_HOLDER=NAME` gives every node of the takeover tests a barrier.
 
 ## Default path
 
