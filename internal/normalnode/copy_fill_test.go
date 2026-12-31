@@ -342,6 +342,27 @@ func TestAStopHandsTheLastFramesOver(t *testing.T) {
 	}
 }
 
+// A node is gone and the volume is idle: A fills its copy without a checkpoint, and only then.
+func TestTheCopyOfANodeThatIsGone(t *testing.T) {
+	w := newGapWorld(t, 20540)
+	gone := func() error {
+		return w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute))
+	}
+	w.hears(w.beside...)
+	w.connected = true
+	if err := gone(); err != nil || w.end() != w.from {
+		t.Fatalf("beside a session: %v, %d of %d", err, w.end(), w.from)
+	}
+	w.connected = false
+	late := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now())
+	w.stays(late, "so far")
+	if err := gone(); err != nil || w.end() != w.covered().Through {
+		t.Fatalf("%v, %d of %d", err, w.end(), w.covered().Through)
+	}
+	w.mustPass(w.p)
+	w.keeps("the pass")
+}
+
 // newWorld is a gapWorld in which A has no copy of B at all. B's journal begins as a takeover
 // leaves it if opened.
 func newWorld(t *testing.T, seed uint64, opened bool) *gapWorld {

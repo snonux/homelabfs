@@ -38,6 +38,9 @@ const (
 	// handOverPoll is the pause between two looks. A copy confirms about once a second.
 	handOverLimit = 3 * time.Second
 	handOverPoll  = 50 * time.Millisecond
+	// goneLimit bounds what one step of the catch-up fills for nodes that are gone: the
+	// other nodes wait for its end. The next step goes on.
+	goneLimit = 2 * time.Second
 )
 
 // keptProgress has the receiver checkpoints that came as PROGRESS and that this node's copy
@@ -137,8 +140,50 @@ func (n *Node) filler() *copyFiller {
 	if c == nil {
 		return nil
 	}
+	return c.filler()
+}
+
+func (c *CatchUp) filler() *copyFiller {
 	return &copyFiller{kept: &c.transport.kept, through: c.copyThrough, ingest: c.ingestOwn, connected: c.transport.connected,
-		begins: n.carrier.begins, limits: c.journals.limits}
+		begins: c.transport.carrier.begins, limits: c.journals.limits}
+}
+
+// fillGone is the step of A's catch-up for a node that has no session any more. A client was told
+// of its last write from its own disk and A's memory. If that disk is lost now, or comes back as
+// an older one, A's memory is the only place that has it, and it ends with A's process. So A
+// does not leave it to the next checkpoint, which an idle volume may not make.
+func (c *CatchUp) fillGone(ctx context.Context, a record.NormalAuthority, generation uint64) {
+	cl := c.repl.clientClosure()
+	if cl == nil || len(c.transport.carrier.readyLinks()) >= len(a.Admitted)-1 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, goneLimit)
+	defer cancel()
+	err := c.filler().fillGone(ctx, cl, c.self.Node, generation, time.Now().Add(goneLimit))
+	c.o.Report("copy of a node that is gone", record.UUID{}, err)
+}
+
+// fillGone fills the copies of the nodes without a session, up to what they called durable. A
+// copy that took something in this call is no error: the next one goes on.
+func (f *copyFiller) fillGone(ctx context.Context, cl *closure, self record.UUID, generation uint64, end time.Time) error {
+	var covered []record.SourceCoverage
+	if err := cl.serial.Sequence(ctx, func(context.Context) error {
+		covered = cl.machine.Coverage()
+		return nil
+	}); err != nil {
+		return nil // A's right is stopped, or its stream is busy: the next step asks again
+	}
+	var errs error
+	for _, s := range covered {
+		from := f.through(s.Stream)
+		if s.Stream.Origin == self || from >= s.Through || f.connected(s.Holder) {
+			continue
+		}
+		if err := f.fill(ctx, cl, generation, s, end); err != nil && f.through(s.Stream) == from {
+			errs = errors.Join(errs, err)
+		}
+	}
+	return errs
 }
 
 func (t *catchUpTransport) connected(l record.Launch) bool {

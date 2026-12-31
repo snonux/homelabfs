@@ -63,6 +63,8 @@ type Facts struct {
 	Space *record.FactsSpace
 	// Starts are those that it can begin a recovery at, nil without transactions, or if it cannot say it: then so too.
 	Starts *record.FactsStarts
+	// Ends show a disk that was set back (setBack), nil if it does not know all of its journals and starts, or for a build from before that is said.
+	Ends *record.FactsEnds
 }
 
 // seen is what a look without a line found.
@@ -126,6 +128,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	}
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.rooms(here, there)
+	c.setBack(ctx, &l, here, there)
 	l.starts(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
