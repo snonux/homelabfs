@@ -17,8 +17,8 @@ import (
 // stands (docs/spec/Fence-store.md, "Recorded stop"). For a recorded stop it asks no host. It does not know
 // whether the attempt or its promise exists. It reads the present inventory for the views, but
 // asks no Authorizer: nothing is stopped. It writes at most the record of an incident that
-// it met. An error is no statement about the launch. To a question with HostBoot it can also sign that the host started
-// again since the launch (endBy), and then the host is asked last, after all that takes time.
+// it met. An error is no statement about the launch. To a question that takes it, it can also sign that the host or the
+// guest started again since the launch (endBy), and then the host is asked last, after all that takes time.
 func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

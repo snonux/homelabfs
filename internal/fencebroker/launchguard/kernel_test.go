@@ -22,7 +22,7 @@ func TestAStartIsRecordedFirst(t *testing.T) {
 	}
 	w.broker(func(b *fencebroker.Broker) {
 		all, err := b.Audit()
-		want := fencebroker.AuditRecord{Sequence: 1, Event: fencebroker.EventStarted, VM: uid(0x10),
+		want := fencebroker.AuditRecord{Sequence: 1, Event: fencebroker.EventStartedInTurn, VM: uid(0x10),
 			Start: fencebroker.Start{Launch: codec.NodeLaunch{Node: uid(0x20), Incarnation: id.Incarnation, Launch: id.Launch}, Kernel: boot(2)}}
 		if err != nil || len(all) != 1 || all[0] != want {
 			t.Errorf("%+v, %v", all, err)
