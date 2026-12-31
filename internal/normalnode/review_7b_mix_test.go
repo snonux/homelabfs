@@ -43,9 +43,8 @@ func (m *pairMix) works7b(rng *rand.Rand, n int, lossy bool) (none []record.UUID
 		switch kind {
 		case 0:
 			renames++
-			if m.net.lose.set(nil); !m.work(renames) {
-				break
-			}
+			m.net.lose.set(nil)
+			m.work(renames)
 		case 1:
 			own = append(own, m.asks(fmt.Sprintf("own%d", i)))
 		case 2:
