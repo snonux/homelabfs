@@ -21,6 +21,9 @@ import (
 type phaseBytes int64
 
 func (b *phaseBytes) RunBytes() int64 { return int64(*b) }
+func (b *phaseBytes) Head() *record.SelectedRef {
+	return &record.SelectedRef{Slot: record.OrderedSlot{Serial: 7}}
+}
 
 // The gate refuses by name what has no room at B, in the view or on the disk, and a
 // refusal holds nothing back. What a run holds is not there for what can wait.

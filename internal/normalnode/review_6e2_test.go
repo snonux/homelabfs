@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -170,7 +171,7 @@ func TestReview6e2RandomTrims(t *testing.T) {
 							}
 						}
 					})
-					if errors.Is(err, errNoStart) {
+					if errors.Is(err, errNoStart) || lacks&3 == 0 && errors.Is(err, origintxn.ErrWaiting) { // B forgot what a start covers; C may not know that it is agreed
 						waited++
 						continue
 					}

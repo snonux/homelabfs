@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -29,6 +31,8 @@ type RunGate struct {
 	c       RunGateConfig
 	disk    *diskRoom
 	refused atomic.Pointer[error]
+	// tight is the head of the order when the room for phases at B was half full or refused a run, else 0.
+	tight atomic.Uint64
 	// ctx ends with the roles (Close). Each word of a domain is asked with it.
 	ctx context.Context
 	end context.CancelFunc
@@ -53,7 +57,12 @@ type cleanWord struct {
 type RunGateConfig struct {
 	View *logicalview.Store
 	// Machine has written all that B's phase role retains (sequencer.Machine).
-	Machine interface{ RunBytes() int64 }
+	Machine interface {
+		RunBytes() int64
+		Head() *record.SelectedRef
+	}
+	// PhaseBytes bounds what B's phase role may hold. Zero is phaseMemory.
+	PhaseBytes int64
 	// Domains has exactly one entry for each cache domain of the view.
 	Domains []RunDomain
 	// FirstWait says why nothing may be granted under this authority yet, or nil, as
@@ -92,8 +101,8 @@ type RunDomain struct {
 }
 
 // phaseMemory bounds the frames that B's phase role may retain under one authority. It
-// drops none before a checkpoint can carry phase slots (slice 5), so a closure that
-// reaches this takes no transaction until a new authority.
+// drops them below a start on which all nodes agree, and without starts none, so a closure
+// that reaches this then takes no transaction until a new authority.
 const phaseMemory = 64 << 20
 
 // NewRunGate checks that every cache domain of the view has its word.
@@ -110,7 +119,7 @@ func NewRunGate(c RunGateConfig) (*RunGate, error) {
 	if len(c.Domains) != len(inventory) {
 		return nil, fmt.Errorf("normalnode: a cache domain without its word before a transaction: %w", fsapi.Invalid)
 	}
-	c.Domains = slices.Clone(c.Domains)
+	c.Domains, c.PhaseBytes = slices.Clone(c.Domains), cmp.Or(c.PhaseBytes, phaseMemory)
 	g := &RunGate{c: c, disk: newDiskRoom(c.Space, c.Limits), open: make([]*cleanWord, len(c.Domains))}
 	g.ctx, g.end = context.WithCancel(context.Background())
 	return g, nil
@@ -139,8 +148,13 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 	if r.Remote {
 		return fmt.Errorf("a run with work of another node, whose room A does not see: %w", fsapi.Unsupported)
 	}
-	if held := g.c.Machine.RunBytes(); held+int64(r.Bytes) > phaseMemory {
-		return fmt.Errorf("node B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, fsapi.NoSpace)
+	if held := g.measure(); held+int64(r.Bytes) > g.c.PhaseBytes {
+		g.tighten()
+		why := fsapi.NoSpace
+		if held > 0 && g.c.Later != nil && g.c.Later() {
+			why = fsapi.Unavailable
+		}
+		return fmt.Errorf("node B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, why)
 	}
 	if r.Transaction {
 		if err := g.c.View.RoomForTransaction(); errors.Is(err, logicalview.ErrFull) && g.c.Later != nil && g.c.Later() {
@@ -155,6 +169,23 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		}
 	}
 	return g.disk.holdRun(context.Background(), r.Slots*sequencer.FramesPerSlot, r.Bytes)
+}
+
+// measure is what B may hold of phases. The caller has A's stream lock, here and in tighten.
+func (g *RunGate) measure() int64 {
+	held := g.c.Machine.RunBytes()
+	g.tight.Store(0)
+	if held > g.c.PhaseBytes/2 {
+		g.tighten()
+	}
+	return held
+}
+
+// tighten asks for a start (CatchUp.crowded).
+func (g *RunGate) tighten() {
+	if head := g.c.Machine.Head(); head != nil {
+		g.tight.Store(head.Slot.Serial)
+	}
 }
 
 // clean asks domain i for its word and waits for it, for the end of the roles or for the

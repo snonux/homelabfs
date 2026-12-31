@@ -80,7 +80,7 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      the fragment, the choice or the result gets the answer that B gave, byte for byte. That is a few hundred
      bytes for each slot, kept for the life of the process, as the phase role keeps its work. B keeps at most
      4096 of them; with that many it releases nothing more, its room fills, and it refuses as above until a
-     new authority. Part 3 may let B's disk stand for them.
+     new authority, or until all nodes agree on a start ([part 15](15-memory-below-a-start.md), item 6). Part 3 may let B's disk stand for them.
    - A node without the release (`RoleConfig.holds`, which only the option for A's own release sets) lets
      nothing go, and its room fills in the same way.
 5. **Power cuts: nothing of an own write counts yet.** B's ordinary role syncs nothing: all that it holds is
