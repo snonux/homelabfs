@@ -4,8 +4,7 @@
 > publishes and proves its closure checkpoints and their artifacts; off by
 > default; one key starts it for the snapshot barrier, another its variant beside clients; part of
 > [Checkpoints](Checkpoints.md) (E1, E5, E6) and the evidence source of the
-> [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing
-> `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
+> [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
 > artifact, claim artifacts, what a pass reads, healing, capture at A, decisions, the survey, evidence for a snapshot barrier
