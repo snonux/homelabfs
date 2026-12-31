@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: the independent review of the repair "S2 ends also when a look at a
 > long journal lasts longer than an ask". When: before work on the asks of `S1` to `V1`, on their BUSY, or on what a node keeps of a
-> look. Sections: Findings, Cured, The questions, What ran, Not checked, Second look (the cures).
+> look. Sections: Findings, Cured, The questions, What ran, Not checked, Second look (the cures), Third look.
 
 Independent safety review of 2026-12-31: commits after ed2adf469 up to 515ca4329, on the merge 6426b9c5e. Tests and report only, no
 product code changed. The tests are `review_ad5_long_look_test.go` in `internal/normalnode`, `internal/recovery/participant` and
@@ -108,3 +108,24 @@ later failure, and the first is in the log. A failure of a whole in many parts w
 - **8:** cured. A node never gives the word that it serves from what is left; an end stays there, or nobody would hear one that comes late each time.
 - **9:** cured. The name stays also behind an ask without an answer (`TestATakeoverWithSessionsThatEndEnds`), and a plan asks nobody while an attempt of its node runs.
 - **10:** cured. One sentence each in parts 13 and 19.
+
+## Third look
+
+2026-12-31, commits `54a3a2b9a` and `25667b506` (`internal/normalnode` only), by a reviewer who did not write them. Tests: `review_ad5_thirdlook_test.go` in `internal/normalnode`. No product code changed.
+
+**Verdict: PASS with conditions.** Nothing is due before the merge. The cures of 8 to 10 hold. No kept name can lose a write, make a second authority or have a node serve stale.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 11 | Low | **The last look of `I4` can be of any age.** A node looks, the session ends, and nobody reaches it for an hour. The next try takes that look by the kept name, and commits. Before, any ask without an answer ended the name, so only a node that said BUSY for whole tries had this. If a frame of the old A landed there since (one with a right from before `C4`, at a very slow disk), `I5` finds another survey, behind the commit, at each command: that node never serves this successor. No write is lost and nothing serves, but the volume stays closed until another takeover. Part 13 names only `S5` and `L1` as the ends of such a frame. `TestReviewThirdLookShowsI4TakesAnOldLook` | before a real use | at `I4` keep a name only behind BUSY, as before, or end it some minutes after its first ask; name `I5` in part 13 |
+| 12 | Info | **A plan that waits comes before a takeover.** It takes the place the moment that a look ends. A step does not wait there: it hears `other-look` and asks again after a pause. Plans in a loop can so hold up each look of an attempt, with the volume closed. One plan costs one look, and part 15 says that. By reading | with the next change | the runbook: no plan in a loop while an attempt runs |
+
+**By question:**
+
+- **Can an old answer count?** Each question is of one launch and one step, and the first answer that is heard ends its name. So a look from before a write of the same step never stands for the one behind it. `I5` keeps something durable, and a node that was started again is another launch.
+- **`Serve`:** 150 asks with sessions that end, false BUSY and servers that stop and come back: each "I serve" was true when it was heard (`TestReviewThirdLookServesIsAlwaysOfNow`). An end that is kept is for good at that launch, and is heard once. A failure costs one try. The repeat asks the server and reads no disk, so long work at `V1` still ends.
+- **Does a plan that waits hold a lock?** No. It waits with none, 12 s at most, and the end of the daemon ends it. A look of a takeover and what serves never queue behind it. 40 callers with the end of the daemon among them: one look at a time, none behind the end (`TestReviewThirdLookPlansThatWaitEnd`).
+- **A plan beside an attempt:** `Runs` is read once, at the begin of the plan. An attempt that begins right behind that can lose one session, which costs an ask and no name.
+- **`25667b506`:** the same facts for each kind of frame. The grant is what `DecodeNamed` decoded from the same bytes, and a fragment without one goes the old way, with its error. By reading.
+
+**Ran:** the new tests, once and once with `-race`; two of the author's about names; `go vet`, also for FreeBSD; the linter. **Not checked:** VMs, a disk that is really slow, whole daemons, whole packages.

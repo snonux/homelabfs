@@ -67,3 +67,23 @@ guard still wants the guest down, and the launch revoked last stays refused for 
 (`TestReviewALostOrdinalHidesTheLaunches`).
 
 **Ran:** the new tests, once and once with `-race`; `go vet`, also for FreeBSD; the linter. **Not checked:** FreeBSD, a real f3 or a real older broker process; the tests of the author were not repeated; whole takeovers; the rest of the joined tree.
+
+## Third look: the cures of 6 to 10
+
+2026-12-31, commit `0eef7e12c`, by a reviewer who did not write it. Tests: `review_ad5_third_test.go` in `internal/fencebroker`. No product code changed.
+
+**PASS with conditions.** Nothing is due before the merge.
+
+**The new order in `admit` lets nothing through.** A request is accepted if the look, the store, "not over" and "no conflict" all hold, as before; only the word of the refusal changed. If the records contradict each other nobody says "over", and the incident is told and recorded as before.
+Behind "over" the record names no conflict and no refusal of the inventory. Nothing reads that from a refusal, and with the guard of today a launch that is over stays so, so the same bytes are never accepted later.
+200 walks with starts by the present guard, stops that end or stay open, an inventory that fails, and a new broker between: "over" was only said behind a start of another launch, nothing was stopped for it, and no request was recorded twice (`TestReviewThirdOverIsNeverSaidOfTheLastLaunch`).
+
+**Nobody relies on the record that is left out.** `checkVM`, `after` and `incidentAfter` pass over refusals. A floor and a history name records that are there. Only a refusal of the same request with the same text is left out, and an incident never. With the power cut at its write the next broker records it, once, and the proof by the later start still comes (`TestReviewThirdAPowerCutAtTheRefusal`).
+
+**`broker-show`:** the headline is right in each case that I built, and errs only to *NOT true*. Finding 11 is about a line below it.
+
+| # | Severity | What | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 11 | Low | **"Over" is said of a launch that runs, if a guard from before kind 12 started it again behind another one** (L, M, L; that guard permitted it). `overtaken` stops at the first other start behind L and does not see that L came again. The broker refuses the stop for good, and `broker-show` says that a stop by the broker ends L. It fails closed: no question gets a proof for L, and the headline says *NOT true*. But `C3` waits, with the volume closed, until the guest is started in another launch. So since `fab7ee198`; this change only made the word firmer, and the second look missed it. `TestReviewThirdShowsOverOfALaunchThatRuns` | before a real use on a host that ran the older guard | `over` counts only starts behind the *last* start of L; `PermitLaunch` stays as strict as it is |
+
+**Ran:** the new tests and those of the same refusal and the list, with `-race`; `go vet`, also for FreeBSD; the linter. **Not checked:** FreeBSD, a real broker process, whole takeovers, the runbook by hand.
