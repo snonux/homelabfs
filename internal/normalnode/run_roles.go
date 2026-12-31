@@ -64,6 +64,7 @@ type closureRuns struct {
 	rights  []*fence.Participant // SequencerGate and OriginChoice, or none (takeGate)
 	unwatch context.CancelFunc   // of watchRights
 	later   func() bool          // a full view will soon have room (roomBelowStarts), or nil
+	stopAt  func() uint64        // RunGateConfig.StopAt, or nil
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -376,6 +377,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 		}
 		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
 		gate.c.CleanLimit, gate.c.Later, gate.c.PhaseBytes = s.cfg.runs.cleanLimit, r.later, cmp.Or(s.cfg.runs.phases, phaseMemory)
+		gate.c.StopAt = r.stopAt
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}

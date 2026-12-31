@@ -484,6 +484,10 @@ type fakeStarts struct {
 
 func (f fakeStarts) Agreed() (keepstore.KeptStart, bool) { return f.at, f.ok }
 
+func (f fakeStarts) KeptIn(record.Hash) ([]keepstore.KeptStart, error) {
+	return nil, errors.New("not asked for")
+}
+
 func (f fakeStarts) LoadDigest(_ context.Context, d record.Hash) (*origintxn.Start, []storage.Snapshot, bool, error) {
 	if f.err != nil || f.start == nil || f.start.Digest != d {
 		return nil, nil, false, f.err

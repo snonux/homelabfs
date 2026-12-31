@@ -38,12 +38,10 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    `TestAnAgreedStartEndsBsPin`), and nothing is trimmed. The third reason, a disk that has to be replaced, stays open: in the first authority a
    new disk has no base to begin from ([part 14](14-a-start-for-another-node.md), item 5), so it means no later start and the end of the
    writing. *That is why the key is only for a volume whose data may go.*
-   *What it costs:* a node that is away holds up every later start; the journals and B's pin (64 MiB) then grow. A network outage heals. **A node that was
-   started again does not come back in this authority: only a takeover makes another, and none is possible once B's daemon was the one ([part 16](16-the-takeover-of-a-daemon.md), item 10). Without `all_origin_takeover` one restart of any daemon ends the writing for good**
-   (C: `TestReviewKeyCStartedAgainEndsTheVolume`; A and B are named by their launch). What was answered stays on the disks.
-   **A's view is full before the pin is: with C away the writing ends after about 60 changes** (`UNAVAILABLE`, after a minute `NO_SPACE`; measured with three daemons),
-   and no answered write is lost. *Open, before a real use:* the memory could go by a start that A and B have, as each write has two copies; only a trim needs the word of
-   all.
+   *What it costs:* while C is away the journals and B's pin (64 MiB) grow, and at a bound the writing stops ([part 18](18-one-node-away.md), item 5). A network outage heals. **A node that was
+   started again does not come back in this authority: only a takeover makes another, and none is possible once B's daemon was the one ([part 16](16-the-takeover-of-a-daemon.md), item 10). Without `all_origin_takeover` one restart of A or B ends the writing for good**
+   (they are named by their launch), **and one of C does so at that bound** (`TestReviewKeyCStartedAgain`). What was answered stays on the disks.
+   Until 2026-12-31 the writing always ended after about 60 changes with C away; it still does if C is cut off within a write of its own (part 18, item 8).
 
 7. **Two faults that only daemons showed**, cured with the key: the look of a node with `runs` took the birth record of a journal for data of an earlier authority;
    and no second start came about once a receiver had noted that its copy ends with an acceptance of a slot of the first

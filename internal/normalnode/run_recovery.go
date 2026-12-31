@@ -428,7 +428,7 @@ func ledgered(h *fsservice.TransactionHistory) error {
 // runInput is the evidence as the recovery takes it: what was handed in, and what each
 // sealed disk holds. highest has, for each authority, the highest serial that any frame
 // speaks of. With the reading of own writes, what B sealed of A's own work is completed
-// from B's disk for the slots that B released (run_recovery_partner_disk.go); copies has
+// from B's disk for the slots that B released or forgot by a start (run_recovery_partner_disk.go); copies has
 // what the disks hold of other nodes' journals. The recovery begins at start, nil for the first baseline.
 func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash, start *origintxn.Start) (in origintxn.RecoverInput, highest map[record.Hash]uint64, copies diskCopies, err error) {
 	in = origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Start: start, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites, OthersWrites: s.cfg.runs.othersWrites}
@@ -452,7 +452,7 @@ func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a
 		return in, nil, nil, err
 	}
 	if in.OwnWrites {
-		if in.Equivalents, err = copies.released(e.Predecessors, e.Copies); err != nil {
+		if in.Equivalents, err = copies.released(e.Predecessors, e.Copies, e.Starts); err != nil {
 			return in, nil, nil, err
 		}
 	}
