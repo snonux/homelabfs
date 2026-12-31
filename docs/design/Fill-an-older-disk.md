@@ -128,6 +128,8 @@ Each with nothing written:
 - With real daemons (`internal/daemoncli`): `TestAnOlderDiskIsFilledAndComesBack` (step 4 of [`S01`](../spec/Simulation/05-placement-and-snapshots.md#s01-restore-one-old-replica-versus-intentional-whole-closure-rollback)),
   `TestADiskThatCRanOnByMistakeIsFilled`, `TestTheDiskFromBeforeAMistakeIsFilled`. Each ends with C back over a takeover, every answered write read there, and a new snapshot set that restores.
   Behind a takeover: `TestAThirdNodeIsFilled`, up to a second takeover that it leads, and `TestAPartnerIsNotFilled`. A cut within a write: `TestCIsGoneInTheMiddleOfAWrite`.
+- In three VMs with ZFS (`TestLabOlderDiskThreeVMs`, 30 min, 2026-12-31, passed): C lost its power under writes, went back by `zfs rollback`, started there and was refused. It was filled in 78 s from received read-only snapshots of B
+  and A, which ran on, and led the takeover, `FINISHED` 14.5 minutes behind the command. Every confirmed write was read there.
 
 ## Open
 
