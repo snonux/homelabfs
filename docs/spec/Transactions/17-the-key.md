@@ -39,7 +39,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    new disk has no base to begin from ([part 14](14-a-start-for-another-node.md), item 5), so it means no later start and the end of the
    writing. *That is why the key is only for a volume whose data may go.*
    *What it costs:* a node that is away holds up every later start; the journals and B's pin (64 MiB) then grow. A network outage heals. **A node that was
-   started again does not come back in this authority: only a takeover makes another. Without `all_origin_takeover` one restart of any daemon ends the writing for good**
+   started again does not come back in this authority: only a takeover makes another, and none is possible once B's daemon was the one ([part 16](16-the-takeover-of-a-daemon.md), item 10). Without `all_origin_takeover` one restart of any daemon ends the writing for good**
    (C: `TestReviewKeyCStartedAgainEndsTheVolume`; A and B are named by their launch). What was answered stays on the disks.
    **A's view is full before the pin is: with C away the writing ends after about 60 changes** (`UNAVAILABLE`, after a minute `NO_SPACE`; measured with three daemons),
    and no answered write is lost. *Open, before a real use:* the memory could go by a start that A and B have, as each write has two copies; only a trim needs the word of

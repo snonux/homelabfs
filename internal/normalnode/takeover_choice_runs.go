@@ -215,9 +215,10 @@ func (givenTakeover) Keep(context.Context, origintxn.Takeover) error { return ni
 func keepsNothing(context.Context, []origintxn.Equivalent) error { return nil }
 
 // runsViewName begins what runStart.digest is made of.
-const runsViewName = "HOMELABFS-RUNS-VIEW/1\x00"
+const runsViewName = "HOMELABFS-RUNS-VIEW/2\x00"
 
-// digest names what a successor with transactions serves first: the history, the files after it, and where its serials go on.
+// digest names what a successor with transactions serves first: the history, the files after it, the
+// operations of which these have no receipt, and where its serials go on.
 func (s *runStart) digest() (out record.Hash, err error) {
 	h := sha256.New()
 	h.Write([]byte(runsViewName))
@@ -232,6 +233,9 @@ func (s *runStart) digest() (out record.Hash, err error) {
 			return out, err
 		}
 		h.Write(files[:])
+	}
+	for _, id := range s.history.Used() {
+		h.Write(id[:])
 	}
 	h.Sum(out[:0])
 	return out, nil

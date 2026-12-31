@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
@@ -393,7 +394,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if s.local != a.Sequencer {
 		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
 	}
-	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: images, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep, Accept: ledgered})
+	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: images, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep, Accept: ledgered, WithoutReceipts: s.cfg.Limits.Ledger > 0})
 	if errors.Is(err, origintxn.ErrOwnUndecided) {
 		return nil, fmt.Errorf("%w. %s", err, copies.ends(e.Predecessors))
 	}
@@ -404,6 +405,9 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 		if err := handOn(ctx, e.Takeovers, in); err != nil {
 			return nil, err
 		}
+	}
+	if err := logicalview.CheckBaseline(s.cfg.Limits, history.Images(), history.Used()); err != nil {
+		return nil, fmt.Errorf("normalnode: the recovered files have no room in the view: %w", err)
 	}
 	h := &runStart{history: history, limits: storageLimits}
 	for _, serial := range highest { // of any kind, resolved or not: never one too low

@@ -188,6 +188,35 @@ func TestTransactionsGoOnOverAgreedStarts(t *testing.T) {
 	s.stop()
 }
 
+// So many files that the receipts of the changes would not fit into the view beside them: a start has none, and the
+// view gives them up, so the changes go on.
+func TestTransactionsGoOnWithManyFiles(t *testing.T) {
+	s := newTxnCluster(t)
+	s.run(retentionServeOptions)
+	s.register()
+	again := func(m int, c fsapi.Command) (r fsapi.Result) { // the receipts since the last start take room until the next one
+		s.t.Helper()
+		s.await("room", func() bool {
+			var err error
+			r, err = s.call(m, clientRoot, c)
+			return err == nil
+		})
+		return r
+	}
+	var file fsapi.ObjectID
+	for n := range 47 {
+		file = again(1, createCommand(s.root(1), "f"+strconv.Itoa(n))).Attr.Object
+	}
+	for n := range 70 {
+		again(1+n%2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
+	}
+	if out := s.rename("f46", "g"); out.State != fsapi.Committed {
+		t.Fatalf("%+v", out)
+	}
+	s.shows(2, "g", "69")
+	s.stop()
+}
+
 // A and B decide transactions while node C is away. (A node that is started again has no session with
 // A before the next authority, with the key or without: A keeps to C's first launch.)
 func TestTransactionsWithoutNodeC(t *testing.T) {

@@ -253,3 +253,86 @@ func TestRetireLetsTheVersionsGo(t *testing.T) {
 		t.Fatalf("%d versions in the list and %d behind it", listed, behind)
 	}
 }
+
+// A new view over files whose receipts are gone needs the operations of before them, and refuses each of these.
+func TestANewViewOverAReceiptFloor(t *testing.T) {
+	f := newLedgerFixture(t, 32)
+	f.publish(t, 50, "one")
+	f.publish(t, 51, "two")
+	image := f.image(t)
+	var err error
+	c, _, _ := viewConfig(t) // with a budget of its own
+	files := storage.Snapshot{Data: [][]byte{[]byte(readFile(t, f.view, f.file))}}
+	if files.Image, err = storage.RaiseReceiptFloor(image, image.Position.Sequence); err != nil {
+		t.Fatal(err)
+	}
+	c.Baseline = []storage.Snapshot{files}
+	for what, x := range map[string]struct {
+		ledger int
+		used   []fsapi.UUID
+		want   error
+	}{
+		"no operations":      {32, nil, fsapi.Unsupported},
+		"one too few":        {32, []fsapi.UUID{uid(50)}, fsapi.Unsupported},
+		"another order":      {32, []fsapi.UUID{uid(51), uid(50)}, fsapi.Invalid},
+		"one twice":          {32, []fsapi.UUID{uid(50), uid(50)}, fsapi.Invalid},
+		"no ledger":          {0, []fsapi.UUID{uid(50), uid(51)}, fsapi.Unsupported},
+		"a ledger too small": {1, []fsapi.UUID{uid(50), uid(51)}, fsapi.NoSpace},
+	} {
+		c.Limits.Ledger, c.Used = x.ledger, x.used
+		if _, err := logicalview.New(t.Context(), c); !errors.Is(err, x.want) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	c.Limits.Ledger, c.Used = 32, []fsapi.UUID{uid(50), uid(51)}
+	if err := logicalview.CheckBaseline(c.Limits, c.Baseline, c.Used); err != nil {
+		t.Fatal(err)
+	}
+	if f.view, err = logicalview.New(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []byte{50, 51} {
+		_, err := f.view.Stage(t.Context(), f.stage(t, id, []byte("again")))
+		requireError(t, err, fsapi.Stale)
+	}
+	f.publish(t, 52, "three")
+	f.floor(t, "the first change", 2, 1)
+}
+
+// The receipts can take the bytes that the files leave long before half of the claims are taken. A retirement gives them back.
+func TestHalfFullOfReceipts(t *testing.T) {
+	c, root, file := viewConfig(t)
+	c.Limits.Ledger, c.Limits.Claims, c.Limits.Versions = 64, 64, 64
+	view, err := logicalview.New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, _ := view.UsedBytes()
+	if err := view.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.Limits.MaxSnapshotBytes = int64(empty) + 1200 //nolint:gosec // small; room for about seven receipts
+	if view, err = logicalview.New(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	f := &viewFixture{config: c, view: view, root: root, file: file}
+	var ids []byte
+	var cut record.SelectedRef
+	for id := byte(50); !view.HalfFull(); id++ {
+		if len(ids) > 5 {
+			t.Fatalf("%d changes, and the view does not say that it fills", len(ids))
+		}
+		ids, cut = append(ids, id), f.publish(t, id, "x")
+	}
+	if len(ids) < 3 {
+		t.Fatalf("half full behind %d changes", len(ids))
+	}
+	f.retire(t, cut, ids...)
+	if view.HalfFull() {
+		t.Fatal("the receipts below the retirement count still")
+	}
+	f.publish(t, 60, "y")
+	if view.HalfFull() {
+		t.Fatal("one change behind the retirement")
+	}
+}

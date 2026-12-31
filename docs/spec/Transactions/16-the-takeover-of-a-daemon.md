@@ -95,4 +95,7 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
     `HFS_TAKEOVER_TRANSACTIONS=1` runs the older tests of a takeover with the key. Those of a cold start fail then, as they have to:
     - **No cold start.** Once B was started again, its memory of A's own work is gone, and the plan refuses (`TRANSACTION`) before anything is closed (`TestAColdStartWithTransactionsIsRefused`).
       So a power cut of all nodes ends such a volume, though its files are on the disks: no command reads the disk of A for it yet.
+      **A restart of B's daemon alone does the same**, while A runs and also within a takeover until `S1` is over, so during the whole wait for a person at `C3`
+      (`TestReviewTxOnlyB`, `TestReviewTxBAgain`): B writes its set at `S1`. *Open:* right behind its promise at `C1` it could do that too.
     - **Behind a takeover the volume takes about 60 changes until the lost node is back** ([part 17](17-the-key.md), item 6). Measured: 62, whatever was before.
+      It is back only with what `takeover-base` wrote (item 8): with the authority file alone it follows and keeps copies, but makes no start (`TestReviewTxNoBase`).

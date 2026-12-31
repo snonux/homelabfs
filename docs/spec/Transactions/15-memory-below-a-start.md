@@ -3,7 +3,7 @@
 > **What:** what A's view, its frames, its engine and the memory roles of A and B forget once all nodes agree on a start.
 > **When:** before changing `normalnode/run_retire.go`, `origintxn/forget.go`, `CatchUp.holds` or what makes a start due.
 
-Status: 2026-12-30. Items 1 to 6 are built, off by default: no daemon sets `runs`.
+Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-the-key.md)).
 [Part 12](12-a-checkpoint-while-a-runs.md), items 15 to 17, has what this rests on.
 
 1. **Why.** A's view keeps a claim for each write and a version for each write and transaction. It has room for few, and then
@@ -34,8 +34,8 @@ Status: 2026-12-30. Items 1 to 6 are built, off by default: no daemon sets `runs
    that a trim took counts as held (`beyondStart`), at A and at B, also if the trim took only a part of the slot. What it was cannot be compared any more, and the agreed start decides there.
    A frame that is still there is read as before, so another one at its place is an error, and the frame at the cut always stays.
 
-5. **When a start is due.** Also when half of the view's claims or versions are taken and something was published behind the last start, however
-   little A's stream grew. A full view says "not yet" (`UNAVAILABLE`) and not `NO_SPACE`, to a write and to a transaction, while a start may still come. It says `NO_SPACE`
+5. **When a start is due.** Also when half of the view's claims or versions are taken, or of the bytes that the files leave (the receipts of the changes
+   take them, `Store.HalfFull`), and something was published behind the last start, however little A's stream grew. A full view says "not yet" (`UNAVAILABLE`) and not `NO_SPACE`, to a write and to a transaction, while a start may still come. It says `NO_SPACE`
    once the last step failed: a node has not answered for a minute, frames are missing, the start cannot be read, or something kept the claims for a minute. Any other error of the turn says it at once; damage to the frames of a later slot is only reported.
    Each start writes the images anew where they changed, so a view with room for few claims makes many. A daemon's 64 give one for each 32 writes.
 
@@ -54,3 +54,11 @@ Status: 2026-12-30. Items 1 to 6 are built, off by default: no daemon sets `runs
 
 7. **What still grows.** Small entries, as without transactions: the view's ledger of operations and the answers table, one for each slot, and the names of closed sessions. In A's engine
    also each request that no floor covers, with its result; the client retires those.
+
+8. **No receipts** (`TransactionRecovery.WithoutReceipts`; at every node whose view has a permanent ledger, as in a daemon). An image has a receipt for each change
+   since the volume began, and in a view they count as bytes. A's view drops them below an agreed start. A recovery that kept them made an image that no view had room for: with 42 files and
+   60 writes a takeover stopped at `V1` for good, and with 47 files no start came any more. So the images of a start and of a successor have none, but the floor of catalog 1.1
+   at their position. The start's table names the operations of below, the recovery adds those behind it (`TransactionHistory.Used`), and the successor's view begins with all of
+   them in its ledger: a repeated change is refused as before, also by the recovery itself. A view over a floor without as many operations is refused. A start of before this rule is read, and its receipts go.
+   - *It always fits.* A view took each change with its receipt, and a receipt is larger than the floor. `L1` holds the files and the operations against the very check of the view all the same.
+   - The images, and so the digest of a start, no longer depend on where the replay began. Two builds, one with this rule and one without, find other digests: no start is agreed on between them.

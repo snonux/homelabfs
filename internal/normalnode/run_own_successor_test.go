@@ -112,15 +112,27 @@ func TestASuccessorShowsTheOwnWritesThatWereAnswered(t *testing.T) {
 // of its slot in the recovered image, so the same request under the same operation is
 // refused as a repeat, as the ledger does for every write: no second grant, and the entries
 // are there once. A new write behind it is granted.
+//
+// With a permanent ledger, as every daemon has it, the recovered image has no receipts, and the
+// recovery itself says the operations (fsservice.TransactionRecovery.WithoutReceipts).
 func TestARetriedOwnWriteIsNotDoneASecondTimeByTheSuccessor(t *testing.T) {
+	for _, ledger := range []int{0, 64} {
+		t.Run(fmt.Sprintf("ledger %d", ledger), func(t *testing.T) { retriedOwnWrite(t, ledger) })
+	}
+}
+
+func retriedOwnWrite(t *testing.T, ledger int) {
 	w, writes, _, told, _ := ownCuts(t, true, true, 1<<30, []string{"own0", "own1"})
 	for _, n := range w.nodes {
-		n.r.roles.cfg.runs.ownWrites = true
+		n.r.roles.cfg.runs.ownWrites, n.r.roles.cfg.Limits.Ledger = true, ledger
 	}
 	if !effect(told[0]) || !effect(told[1]) || !w.begin() {
 		t.Fatalf("the writes were answered %+v, or the successor does not begin", told)
 	}
 	cl, before := w.closure(), len(w.a.grants)
+	if n := len(w.nodes[roleA].r.roles.begins.history.Images()[0].Image.Receipts); (n == 0) != (ledger > 0) {
+		t.Fatalf("the recovered image has %d receipts", n)
+	}
 	for i, x := range writes {
 		if err := cl.view.PlanIdentity(t.Context(), x.operation, fsapi.ObjectID{}); err == nil {
 			t.Fatalf("the ledger of the successor's view does not know the operation of own%d", i)

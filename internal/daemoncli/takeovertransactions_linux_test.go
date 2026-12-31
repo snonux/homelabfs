@@ -145,7 +145,7 @@ func TestALosesItsNodeInTransactions(t *testing.T) {
 		from, to := "f"+strconv.Itoa(n), "g"+strconv.Itoa(n)
 		out := x.asks(uint64(n+1), from, to)
 		t.Logf("%d: %v %v, told %v %v", n, out.State, out.Code, told[n].State, told[n].Code)
-		if told[n].State == fsapi.Committed && !reflect.DeepEqual(out, told[n]) {
+		if final(told[n]) && !reflect.DeepEqual(out, told[n]) {
 			t.Errorf("%d was told %+v, and now %+v", n, told[n], out)
 		}
 		at, gone := to, from

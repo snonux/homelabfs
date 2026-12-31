@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -56,6 +57,12 @@ type TransactionRecovery struct {
 	// its publications, and what it began from or finished for an earlier one has those
 	// of a replay (origintxn.Effect.PlannedAt).
 	Captured []storage.Snapshot
+	// WithoutReceipts makes images with a receipt floor at their position: they have no
+	// receipt, and TransactionHistory.Used has the operations instead, for the ledger of a
+	// view with logicalview.Limits.Ledger. The running view gives its receipts up in the same
+	// way (logicalview/floor.go), so images that kept them could be too large for the
+	// successor's view. It excludes Offered and Captured, which have receipts.
+	WithoutReceipts bool
 }
 
 // TransactionHistory is the recovered history of a closure for one successor.
@@ -63,6 +70,13 @@ type TransactionHistory struct {
 	recovered   *origintxn.Recovered
 	authorities map[record.Hash]record.NormalAuthority
 	images      []storage.Snapshot
+	used        map[fsapi.UUID]bool // with WithoutReceipts, else nil
+}
+
+// Used are the operations of all slots of the images, in ascending order, if the images have no
+// receipts (TransactionRecovery.WithoutReceipts).
+func (h *TransactionHistory) Used() []fsapi.UUID {
+	return slices.SortedFunc(maps.Keys(h.used), func(a, b fsapi.UUID) int { return bytes.Compare(a[:], b[:]) })
 }
 
 // Baseline is what the successor's Order and memory roles bind, see
@@ -151,7 +165,68 @@ func historyBase(ctx context.Context, in TransactionRecovery, recovered *origint
 	if h.images, err = successorImages(ctx, in, recovered.Began()); err != nil {
 		return nil, err
 	}
-	return h, nil
+	return h, h.dropReceipts(in)
+}
+
+// dropReceipts begins a history with WithoutReceipts: what in begins at, a start of before this rule
+// or a first baseline, can still have receipts.
+func (h *TransactionHistory) dropReceipts(in TransactionRecovery) error {
+	if !in.WithoutReceipts {
+		return nil
+	}
+	if in.Offered != nil || in.Captured != nil {
+		return fmt.Errorf("%w: images with receipts for a history without them", fsapi.Unsupported)
+	}
+	h.used = map[fsapi.UUID]bool{}
+	if in.Evidence.Start != nil {
+		m := in.Evidence.Start.Checkpoint.Mixed
+		if !m.HasOperations() {
+			return fmt.Errorf("%w: a start without its table of operations", fsapi.Unavailable)
+		}
+		for _, i := range m.Identities {
+			h.used[i.Operation] = true
+		}
+	}
+	for i := range h.images {
+		for _, r := range h.images[i].Image.Receipts {
+			h.used[r.ID] = true
+		}
+		if err := raiseToPosition(&h.images[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// raiseToPosition leaves the image as a projection of it has it: with no receipt, not an empty list.
+func raiseToPosition(s *storage.Snapshot) (err error) {
+	s.Image, err = storage.RaiseReceiptFloor(s.Image, s.Image.Position.Sequence)
+	s.Image.Receipts = nil
+	return err
+}
+
+// project applies the operations of one transaction or write, each to the image of its volume.
+func (h *TransactionHistory) project(ctx context.Context, in TransactionRecovery, operations ...storage.Operation) error {
+	for _, op := range operations { // no image refuses an operation whose receipt it gave up
+		if h.used[op.ID] {
+			return fmt.Errorf("%w: operation %v took effect twice", fsapi.Stale, op.ID)
+		}
+	}
+	for _, op := range operations {
+		i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == op.Position.Volume })
+		next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)
+		if err != nil {
+			return err
+		}
+		if h.used != nil {
+			h.used[op.ID] = true
+			if err := raiseToPosition(&next); err != nil {
+				return err
+			}
+		}
+		h.images[i] = next
+	}
+	return nil
 }
 
 // replayMode says whose publications a replay makes again: those of the authority with this
@@ -310,18 +385,12 @@ func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery,
 	if code != fsapi.NoFailure {
 		return fmt.Errorf("%w: a committed effect does not fit its history (code %d)", fsapi.Stale, code)
 	}
-	for _, op := range operations {
-		if published {
+	if published {
+		for _, op := range operations {
 			restorePublishedText(catalog, op.Objects)
 		}
-		i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == op.Position.Volume })
-		next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)
-		if err != nil {
-			return err
-		}
-		h.images[i] = next
 	}
-	return nil
+	return h.project(ctx, in, operations...)
 }
 
 // The planner copies existing text from the prior image and starts new
@@ -365,12 +434,7 @@ func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecove
 	if published {
 		restorePublishedText(catalog, op.Objects)
 	}
-	next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)
-	if err != nil {
-		return err
-	}
-	h.images[i] = next
-	return nil
+	return h.project(ctx, in, op)
 }
 
 // Images are the baseline of the successor's view. The caller must not change
