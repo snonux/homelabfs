@@ -374,7 +374,7 @@ func TestAnAllOriginVolumeCanHaveATakeover(t *testing.T) {
 	}{
 		"both have it":                 {has(entry(1)), codec.Form1, ""},
 		"form 2":                       {has(entry(1)), codec.Form2, ""},
-		"the other member has not":     {entry(1), codec.Form1, "which was not seen in hfs-test1"},
+		"the other member has not":     {entry(1), codec.Form1, "hfs-test1 should have all-origin volume"},
 		"it is the other member's own": {strings.Replace(has(entry(1)), `"own_volumes":[],"all_origin_volumes"`, `"all_origin_volumes":[],"own_volumes"`, 1), codec.Form1, "and hfs-test0 has it as all-origin volume"},
 	} {
 		r := newRig(t)

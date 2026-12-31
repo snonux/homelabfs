@@ -75,48 +75,50 @@ func TestReviewInventoryEachRoleHasToBePlanned(t *testing.T) {
 	}
 }
 
-// FINDING 1. The other two guests have a second all-origin volume, "every node of it has it", and in the target nobody has seen it. That
-// is the contradiction that membersHaveIt refuses, but it looks only at the volume of the request: the stop goes through, and
-// the plan never named the second volume. With the cure this expects ErrInventory.
-func TestReviewInventoryShowsAVolumeThatTheTargetHides(t *testing.T) {
+// Finding 2, closed: the other two guests have a second all-origin volume, and in the target nobody has seen it. The stop would hit a volume
+// that the plan never named.
+func TestReviewInventoryAVolumeThatTheTargetHides(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	r.ofAllOrigin([]byte{allOrigin}, []byte{allOrigin, second}, []byte{allOrigin, second})
-	got, err := r.look()
+	r, h := newRig(t), &calls{}
+	r.ofAllOrigin(everywhere(allOrigin)...)
+	all, err := r.look()
 	if err != nil {
-		t.Fatal("cured? then turn this test round:", err)
+		t.Fatal(err)
 	}
-	if slices.Contains(got.Roles, fencebroker.Role{Kind: fencebroker.RoleReplica, Subject: uid(second)}) {
-		t.Fatal(got)
-	}
-	h := &calls{}
-	if res, err := r.brokerWith(r.store(), h, got.Roles).Submit(t.Context(), r.request()); err != nil || res.Outcome != fencebroker.Completed || h.stops != 1 {
-		t.Fatal(res, err, h.stops)
-	}
-}
-
-// FINDING 1, the same for form 2, whose predecessors name no members: that the others have not got the volume is not noticed.
-func TestReviewInventoryShowsFormTwoWithoutMembers(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	r.ofAllOrigin([]byte{allOrigin}, nil, nil)
-	if _, err := r.look(); !errors.Is(err, ErrInventory) {
-		t.Fatal("form 1:", err)
-	}
-	r.req.Form1, r.req.Form2.FencePredecessors = codec.Form1Binding{}, []codec.PredecessorAuthority{{Volume: uid(allOrigin)}}
-	if _, err := r.look(); err != nil {
-		t.Fatal("cured? then turn this test round:", err)
+	b := r.brokerWith(r.store(), h, all.Roles)
+	for _, has := range [][][]byte{{{allOrigin}, {allOrigin, second}, {allOrigin, second}}, {{allOrigin}, {allOrigin}, {allOrigin, second}}} {
+		r.ofAllOrigin(has...)
+		if _, err := b.Submit(t.Context(), r.request()); !errors.Is(err, fencebroker.ErrCollateral) || !strings.Contains(err.Error(), "which was not seen in hfs-test0") || h.stops != 0 {
+			t.Fatal(err, h.stops)
+		}
 	}
 }
 
-// FINDING 2. "The cluster file names none of them", yet a volume that is in both is taken, and then the members are not compared.
-func TestReviewInventoryShowsAVolumeInBothPlaces(t *testing.T) {
+// Finding 2, closed also for form 2, whose predecessors name no members: every guest has to have the volume.
+func TestReviewInventoryFormTwoWithoutMembers(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	r.enrol(enrolled(0), enrolled(1))
-	r.put(r.inventory, r.documentOf(strings.Replace(entry(0), `"all_origin_volumes":[]`, `"all_origin_volumes":["`+text(uid(volume1))+`"]`, 1), entry(1)))
-	if _, err := r.look(); err != nil {
-		t.Fatal("cured? then turn this test round:", err)
+	for i, has := range [][][]byte{everywhere(allOrigin), {{allOrigin}, nil, nil}, {{allOrigin}, {allOrigin}, nil}} {
+		r := newRig(t)
+		r.ofAllOrigin(has...)
+		r.req.Form1, r.req.Form2.FencePredecessors = codec.Form1Binding{}, []codec.PredecessorAuthority{{Volume: uid(allOrigin)}}
+		if _, err := r.look(); errors.Is(err, ErrInventory) != (i > 0) || (err == nil) != (i == 0) {
+			t.Error(i, err)
+		}
+	}
+}
+
+// Finding 4, closed: the cluster file names no all-origin volume.
+func TestReviewInventoryAVolumeInBothPlaces(t *testing.T) {
+	t.Parallel()
+	for n := range byte(2) { // the target or the other guest
+		r := newRig(t)
+		r.enrol(enrolled(0), enrolled(1))
+		guests := []string{entry(0), entry(1)}
+		guests[n] = strings.Replace(guests[n], `"all_origin_volumes":[]`, `"all_origin_volumes":["`+text(uid(volume1))+`"]`, 1)
+		r.put(r.inventory, r.documentOf(guests...))
+		if _, err := r.look(); !errors.Is(err, ErrInventory) || !strings.Contains(err.Error(), "which the cluster file names") {
+			t.Error(n, err)
+		}
 	}
 }
 

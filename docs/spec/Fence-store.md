@@ -370,8 +370,8 @@ broker refuses:
   its answer can replace the statement.
 - `own_volumes`: every volume that a daemon serves by its own configuration (`volume_id`, as `nfs-serve` does), whether the cluster file names it or
   not. It counts as sequencer, partner and replica too. A takeover of one that is not in the cluster file is refused.
-- `all_origin_volumes`: every volume that a daemon there replicates under an installed authority (`volume_id`, as `replication-serve` does). Its
-  cluster file has an empty `volumes`, so only this list says it. It counts whole too, every node of it has it, and it **can** have a takeover.
+- `all_origin_volumes`: the volume of **every configuration** of `replication-serve` there (`volume_id`), also if its daemon is down or was never let in
+  again; `[]` only if there is none. The cluster file has an empty `volumes`, so only this list says it. It counts whole too, and it **can** have a takeover.
 
 `stated_by` is the person who answers for this: a short name in lower case. The audit record of **each stop** names the SHA-256 of the
 inventory and of the cluster file, this person and the authorization. The document itself is not copied into the store: whoever writes
@@ -392,12 +392,12 @@ it keeps it in the run's evidence folder, or the digest leads to nothing.
   cluster file names too, may be in several guests, and no volume is own in one place and all-origin in another;
 - an identity that is no UUID in its usual spelling, or no `stated_by`;
 - a request for a view that is not among the guest's mounts, or for a volume that is neither in the cluster file
-  nor an all-origin one of this guest: its proof would close a view that lives elsewhere. Also a request (form 1) whose authority has
-  an enrolled member in whose guest the all-origin volume was not seen.
+  nor an all-origin one of this guest: its proof would close a view that lives elsewhere. For a stop also: an all-origin volume that the cluster file
+  names, that another guest has and this one not, or that an enrolled member of the asked authority (form 2: any guest) has not.
 
-**Decided:** all of this is the narrow choice, and it can refuse a plan that would have been
-right. A member of etcd is named by a UUID that the run gives it, because etcd's own ID is
-none.
+**Decided:** all of this is the narrow choice, and it can refuse a plan that would have been right. A member of etcd is named by a UUID that the
+run gives it, because etcd's own ID is none. A node with `all_origin_takeover` has no mount with a view: it refuses a front end, and its NFS export has none. If
+something else there has one, write it down all the same: A is stopped, and each later attempt waits ([finding 2](Takeover/11-broker-process.md)).
 
 **Limits.** `mounts`, `workloads`, `etcd_members`, `own_volumes`, `all_origin_volumes`, `loaded_cluster_sha256`
 and `complete` are statements of whoever looked into the guest, like `clients_enclosed` of the preflight: f3 cannot check them.

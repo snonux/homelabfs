@@ -96,7 +96,7 @@ func TestTheBrokersOwnInventoryStopsNothingUnplanned(t *testing.T) {
 		change func(*collateral.Inventory)
 		roles  int
 	}{
-		"C has not got it": {"which was not seen in hfs-test2", func(v *collateral.Inventory) { v.Guests[2].AllOriginVolumes = []string{} }, 3},
+		"C has not got it": {"hfs-test2 should have all-origin volume", func(v *collateral.Inventory) { v.Guests[2].AllOriginVolumes = []string{} }, 3},
 		"A has not got it": {"nor an all-origin volume of hfs-test0", func(v *collateral.Inventory) { v.Guests[0].AllOriginVolumes = []string{} }, 3},
 		"it is A's own": {"has it as", func(v *collateral.Inventory) {
 			g := &v.Guests[0]

@@ -1,6 +1,7 @@
 package exclusion_test
 
 import (
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
@@ -36,10 +37,10 @@ func TestReviewInventoryShowsAMountThatBlocksTheNextAttempt(t *testing.T) {
 	}
 }
 
-// FINDING 4. A is fenced, and its guest is started again under a grant. No daemon joins there any more, so the next attempt has to stop that launch too
+// Finding 1, closed by words: A is fenced, and its guest is started again under a grant. No daemon joins there any more, so the next attempt has to stop that launch too
 // (next.go). Whoever looks into it honestly sees no daemon that "replicates" the volume, and writes []. Then the stop is refused at each
-// try, by the new rule. It goes on only when the volume is written down by the configuration of the guest, which the text does not say.
-func TestReviewInventoryShowsAGuestThatCameBackIdle(t *testing.T) {
+// try, by the new rule, which says that the configuration of the guest counts. With that written down it goes on.
+func TestReviewInventoryAGuestThatCameBackIdle(t *testing.T) {
 	b, idle := newBench(t), false
 	realInventory(b, func(v *collateral.Inventory) {
 		if idle {
@@ -51,10 +52,16 @@ func TestReviewInventoryShowsAGuestThatCameBackIdle(t *testing.T) {
 	b.rig.Boot(id(nodeA), 40, true)
 	idle = true
 	c := b.attempt(10)
+	said := ""
 	for range 6 {
-		if _, err := b.step(c); err == nil {
-			t.Fatal("a proof without the second stop: cured? then turn this test round")
+		_, err := b.step(c)
+		if err == nil {
+			t.Fatal("a proof without the second stop")
 		}
+		said += err.Error() + "\n"
+	}
+	if !strings.Contains(said, "its configuration counts, also if no daemon runs") {
+		t.Fatal(said)
 	}
 	if n := b.rig.Stops(id(nodeA)); n != 1 {
 		t.Fatal(n)

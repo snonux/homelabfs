@@ -65,9 +65,9 @@ type Guest struct {
 	// (volume_id, as nfs-serve does), whether the cluster file names them or not. One that
 	// it does not name is in no other guest.
 	OwnVolumes []string `json:"own_volumes"`
-	// AllOriginVolumes are the volumes that a daemon there replicates with other nodes
-	// under an installed authority (volume_id, as replication-serve does). The cluster
-	// file names none of them, and every node of the volume has it.
+	// AllOriginVolumes are the volumes of every configuration of replication-serve there
+	// (volume_id), also if its daemon is down or takes no part any more: it can start
+	// again. The cluster file names none of them, and every node of the volume has it.
 	AllOriginVolumes []string `json:"all_origin_volumes"`
 	EtcdMembers      []string `json:"etcd_members"`
 	Mounts           []string `json:"mounts"`
@@ -119,7 +119,7 @@ func (s Source) Roles(ctx context.Context, allow codec.Allowlist, target codec.E
 	if err := covers(roles, g, req); err != nil {
 		return fencebroker.Found{}, err
 	}
-	if err := v.membersHaveIt(allow, roles, req); err != nil {
+	if err := v.agree(allow, roles, g, req); err != nil {
 		return fencebroker.Found{}, err
 	}
 	for _, r := range append(g.own(), g.stated()...) {
@@ -362,29 +362,47 @@ func covers(inCluster []fencebroker.Role, g Guest, req codec.Request) error {
 	}
 	for _, v := range volumes {
 		if !replica(inCluster, v) && !slices.Contains(g.AllOriginVolumes, text(v)) {
-			return fmt.Errorf("%w: volume %v is neither in the cluster file nor an all-origin volume of %s", ErrInventory, v, g.Name)
+			return fmt.Errorf("%w: volume %v is neither in the cluster file nor an all-origin volume of %s: its configuration counts, also if no daemon runs", ErrInventory, v, g.Name)
 		}
 	}
 	return nil
 }
 
-// membersHaveIt refuses an inventory that contradicts the authority of the request: an
-// enrolled member of an all-origin volume in whose guest nobody has seen the volume.
-// So whoever looked has not looked well, and "complete" is worth nothing. For a volume of
-// the cluster file volumeRoles has compared the members of the file.
-func (v Inventory) membersHaveIt(allow codec.Allowlist, inCluster []fencebroker.Role, req codec.Request) error {
-	for _, a := range req.Form1.Predecessors {
-		if replica(inCluster, a.Volume) {
-			continue
+// agree refuses all-origin volumes about which the guests contradict each other, the
+// cluster file or the authority of the request: then whoever looked has not looked well,
+// and "complete" is worth nothing. It is for a stop only. A stop that is recorded keeps
+// its answer (Present), whoever has the volumes by now.
+//
+// A guest without a volume that another one has is refused as a whole, as volumeRoles
+// does for a volume of the cluster file.
+func (v Inventory) agree(allow codec.Allowlist, inCluster []fencebroker.Role, target Guest, req codec.Request) error {
+	for _, g := range v.Guests {
+		for _, id := range g.AllOriginVolumes {
+			switch {
+			case replica(inCluster, identity(id)):
+				return fmt.Errorf("%w: %s has all-origin volume %s, which the cluster file names", ErrInventory, g.Name, id)
+			case !slices.Contains(target.AllOriginVolumes, id):
+				return fmt.Errorf("%w: %s has all-origin volume %s, which was not seen in %s", ErrInventory, g.Name, id, target.Name)
+			}
 		}
+	}
+	missing := func(volume record.UUID, member func(node record.UUID) bool) error {
 		for _, t := range allow.Targets {
-			if !slices.Contains(a.Members, t.Node) {
-				continue
-			}
 			g := v.Guests[slices.IndexFunc(v.Guests, func(g Guest) bool { return g.Name == t.Name })] // look found each one
-			if !slices.Contains(g.AllOriginVolumes, text(a.Volume)) {
-				return fmt.Errorf("%w: node %v is a member of volume %v, which was not seen in %s", ErrInventory, t.Node, a.Volume, t.Name)
+			if !replica(inCluster, volume) && member(t.Node) && !slices.Contains(g.AllOriginVolumes, text(volume)) {
+				return fmt.Errorf("%w: %s should have all-origin volume %s, which was not seen there", ErrInventory, t.Name, text(volume))
 			}
+		}
+		return nil
+	}
+	for _, a := range req.Form1.Predecessors {
+		if err := missing(a.Volume, func(n record.UUID) bool { return slices.Contains(a.Members, n) }); err != nil {
+			return err
+		}
+	}
+	for _, a := range req.Form2.FencePredecessors { // it names no members, so each guest has to have it
+		if err := missing(a.Volume, func(record.UUID) bool { return true }); err != nil {
+			return err
 		}
 	}
 	return nil

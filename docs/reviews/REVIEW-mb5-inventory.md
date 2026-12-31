@@ -29,7 +29,7 @@ The text and the comment say "a daemon there **replicates**". Two ordinary cases
 
 Whoever looks then writes `[]`, honestly, and `covers` refuses at each try. With a volume of the cluster file this cannot happen, as the file counts
 and not the process. It fails closed, and a corrected document lets the same attempt go on, but nobody is told what to correct. The same goes for a
-member in `membersHaveIt`. Test: `TestReviewInventoryShowsAGuestThatCameBackIdle`.
+member in `membersHaveIt`. Test: `TestReviewInventoryAGuestThatCameBackIdle`.
 
 **Cure:** say in the spec and at `AllOriginVolumes`: the configuration of the guest counts, also if its daemon is down or never joined; `[]` only if no
 configuration there names the volume. The error of `covers` can say the same.
@@ -85,3 +85,13 @@ of the file"; it only looks whether the **target** is one.
 The tests above, each once with `-race`, and the author's two tests of C3 with them; `go vet` for Linux and FreeBSD; the linter. The tests named
 `...Shows...` hold what the code does today: turn them round with the cure. Not checked: a run on FreeBSD, the takeover over VMs, the quick set, and how a
 person or a command will look into a guest, as that is not built.
+
+## The cures (the author)
+
+- **1:** the spec, the comment and the error say that the configuration of the guest counts, also if no daemon runs. For a guest that came back the
+  operator did not even see that error: C3 (`next.go`) dropped it. It is in the wait now.
+- **2:** `agree`, only for a stop: an all-origin volume that another guest has and the target has not refuses. Form 2 wants the volume in every guest.
+- **3:** the spec says which mounts have a view. The rule itself stays with finding 2 of the [broker process](../spec/Takeover/11-broker-process.md), due before a view is in a join record.
+- **4:** refused, and the comment is gone.
+
+The three tests of 2 and 4 are turned round.
