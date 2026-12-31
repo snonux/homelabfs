@@ -74,10 +74,12 @@ type writer struct {
 	ends     []string                  // directories, each before what is in it
 	lines    bytes.Buffer
 	sum      Summary
-	other    int // how many other names were tried
+	other    int             // how many other names were tried
+	theirs   map[string]bool // names of the volume that look like ours
 }
 
-// Write makes dir, which must not be there, and writes the files of s below it. It gives a line of JSON for each name, in the order of a walk by name.
+// Write makes dir, which must not be there, and writes the files of s below it. It gives a line of JSON for each name, in the order of a walk by name,
+// also with an error, if all contents are there and only an owner, a mode or a time could not be set.
 // What it wrote it reads back. With owners it sets the owners and the special bits too, which needs root.
 //
 // A volume can have what the file system of dir refuses: a link to a text of 4,096 bytes, two names that are one there. This may be the only way back to
@@ -107,16 +109,17 @@ func Write(ctx context.Context, s storage.Snapshot, dir string, owners bool) (li
 		}
 		w.sum.Unnamed++
 	}
-	for _, step := range []func() error{w.readBack, w.finish} {
-		if err := step(); err != nil {
-			return nil, Summary{}, err
-		}
+	if err := w.readBack(); err != nil {
+		return nil, Summary{}, err
+	}
+	if err := w.finish(); err != nil { // the contents are there, and the listing has the rest
+		return w.lines.Bytes(), w.sum, err
 	}
 	return w.lines.Bytes(), w.sum, syncDir(filepath.Dir(dir))
 }
 
 func index(ctx context.Context, s storage.Snapshot, owners bool) (*writer, error) {
-	w := &writer{ctx: ctx, owners: owners, objects: map[fsapi.ObjectID]storage.Object{}, children: map[fsapi.ObjectID][]storage.Entry{}, data: map[fsapi.ObjectID][]byte{}, at: map[fsapi.ObjectID]string{}, named: map[fsapi.ObjectID]string{}}
+	w := &writer{ctx: ctx, owners: owners, objects: map[fsapi.ObjectID]storage.Object{}, children: map[fsapi.ObjectID][]storage.Entry{}, data: map[fsapi.ObjectID][]byte{}, at: map[fsapi.ObjectID]string{}, named: map[fsapi.ObjectID]string{}, theirs: map[string]bool{}}
 	w.sum.Owners = owners
 	if len(s.Data) != len(s.Image.Payloads) {
 		return nil, fmt.Errorf("%w: %d contents for %d files", fsapi.Invalid, len(s.Data), len(s.Image.Payloads))
@@ -126,6 +129,7 @@ func index(ctx context.Context, s storage.Snapshot, owners bool) (*writer, error
 	}
 	for _, e := range s.Image.Entries {
 		if e.Target != nil {
+			w.theirs[e.Name] = strings.HasPrefix(e.Name, otherName)
 			w.children[e.Parent] = append(w.children[e.Parent], e)
 		}
 	}
@@ -192,18 +196,28 @@ func (w *writer) makes(in, name string, create func(at string) error) (at, diffe
 	if err = create(at); err == nil || !refused(err) {
 		return at, "", err
 	}
-	first := err
+	why := err.Error()
+	if no := syscall.Errno(0); errors.As(err, &no) {
+		why = no.Error() // without the text that was refused
+	}
 	for range maxOther {
 		w.other++
-		at = path.Join(in, fmt.Sprintf("hfs-other-name-%d", w.other))
+		other := fmt.Sprintf("%s%d", otherName, w.other)
+		if w.theirs[other] {
+			continue
+		}
+		at = path.Join(in, other)
 		if err = create(at); !errors.Is(err, fs.ErrExist) {
 			break
 		}
 	}
-	return at, first.Error(), err
+	return at, why, err
 }
 
-const maxOther = 1000 // names in a directory that look like ours, one after the other
+const (
+	otherName = "hfs-other-name-"
+	maxOther  = 1000 // names that look like ours and are taken, one after the other
+)
 
 func (w *writer) entry(in, name, last string, o storage.Object) error {
 	id := o.Attr.Object
@@ -340,7 +354,7 @@ func (w *writer) finish() error {
 			}
 		case fsapi.Symlink:
 			if w.owners && name != "" && a.UID != nobody && a.GID != nobody {
-				if err := w.root.Lchown(name, int(a.UID), int(a.GID)); err != nil {
+				if err := given(w.root.Lchown(name, int(a.UID), int(a.GID))); err != nil {
 					return err
 				}
 			}
@@ -358,6 +372,13 @@ func (w *writer) finish() error {
 	return nil
 }
 
+func given(err error) error {
+	if err != nil {
+		return fmt.Errorf("the owner cannot be set here, it may work without that: %w", err)
+	}
+	return nil
+}
+
 // dress works on the open file, as a directory of mode 0 cannot be opened behind it.
 func (w *writer) dress(name string, a fsapi.Attr) error {
 	f, err := w.root.Open(name)
@@ -366,7 +387,7 @@ func (w *writer) dress(name string, a fsapi.Attr) error {
 	}
 	mode := os.FileMode(a.Mode & 0o777)
 	if w.owners && a.UID != nobody && a.GID != nobody {
-		err = f.Chown(int(a.UID), int(a.GID)) // first, as it clears special bits
+		err = given(f.Chown(int(a.UID), int(a.GID))) // first, as it clears special bits
 		for bit, is := range map[uint16]os.FileMode{0o4000: os.ModeSetuid, 0o2000: os.ModeSetgid, 0o1000: os.ModeSticky} {
 			if a.Mode&bit != 0 {
 				mode |= is

@@ -77,7 +77,8 @@ Only if a run wants the volume itself back: the [commands of the rollback](../..
 | The barrier ends `ABORTED` or `INCOMPLETE` | Clients write on. Copy `snapshot status`. Only if it says `"pinned": true`, free the set by `release-request --mode DISCARD --outcome INCOMPLETE`, else that is refused as `not-pinned`; the snapshots stay held until you release them. Then again with a new `SETID` |
 | A new barrier is refused as over the limit | Two sets are pinned. Step 8 for one that is kept |
 | `pack` or `seal` refuses | [Again after a failure](../../spec/Backup-policy/06-pack-and-seal.md#again-after-a-failure). The held snapshots are still there |
-| `bundle-check` or `files` refuses on the store | That copy is no backup. Fetch it again from the host, if the holds are still there. Do not send the `DISCARD` |
+| `bundle-check` refuses on the store, or `files` leaves only `OUT.part` | That copy is no good backup. Fetch it again from the host, if the holds are still there. Do not send the `DISCARD`. If it is the only copy: `files` needs less of a set than `bundle-check`, so try it |
+| `files` ends with "names could not be made" | `OUT` is complete. Look at `differs` in `files.jsonl` |
 | The answer to the `DISCARD` is `release-pending` | Send the same request again |
 
 At the end the snapshots of the set are still held on nine datasets. They cost what changes since. Release them by name after B passed, or say in the report that they stay.

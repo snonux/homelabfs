@@ -150,6 +150,9 @@ func writeFiles(ctx context.Context, dir string, signer ed25519.PublicKey, owner
 	}
 	listing, wrote, err := writeout.Write(ctx, v.Inherited().Files, filepath.Join(part, keptFiles), owners)
 	if err != nil {
+		if len(listing) > 0 {
+			err = errors.Join(err, rollback.WriteNew(ctx, filepath.Join(part, keptListing), listing))
+		}
 		return failed(err)
 	}
 	of, sum := v.Old().Volumes[0], sha256.Sum256(listing)

@@ -51,8 +51,10 @@ On any machine that the package runs on (FreeBSD 15, amd64), with room for the f
 `OUT` has `files/`; `files.jsonl`, one line for each name with kind, mode, owners, time, size, SHA-256 and links as the volume had them, also where the directory could not
 take them; and `about.json`: which set, volume, generation and slot it is. `OUT` and `OUT/files` have mode 0700. With `--owners`, `OUT/files` belongs to the owner of the volume's top directory: before you move it out of `OUT`, look who that is.
 
-**A name that this machine cannot have** ends nothing. FreeBSD takes no link with a text of 1,024 bytes or more, and Linux made them. A file or directory gets another name beside it, `hfs-other-name-N`; such a link is only in the listing;
-the owner 4294967295 is left out, with the special bits. Each such line has `differs` with the reason and, if there is one, `written_as`. The command then says how many there are and ends with an error, although `OUT` is there and complete.
+**A name that this machine cannot have** ends nothing. FreeBSD takes no link with a text of 1,024 bytes or more, and Linux made them. A file or directory gets another name beside it, `hfs-other-name-N`; such a link is only in the listing, and so is
+a further name of a file where hard links are not possible;
+the owner 4294967295 is left out, with the special bits. Each such line has `differs` with the reason and, if there is one, `written_as`. If this machine cannot set an owner at all, `--owners` ends with `OUT.part`: all contents and `files.jsonl` are there; do it again without `--owners`.
+The command says how many there are and ends with an error, although `OUT` is there and complete.
 
 What clients wrote after the barrier of the set is not in it. Nothing here can say how much that was.
 

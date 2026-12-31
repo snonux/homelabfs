@@ -187,8 +187,12 @@ func TestARefusedNameEndsNothing(t *testing.T) {
 	v.object(4, fsapi.Symlink, 0o777, 2, far)
 	v.object(5, fsapi.Regular, 0o644, 1, "below")
 	v.object(6, fsapi.Regular, 0o644, 1, "ours")
+	v.object(7, fsapi.Directory, 0o700, 2, "")
+	v.object(8, fsapi.Regular, 0o644, 1, "theirs")
+	v.name(7, "hfs-other-name-3", 8) // no number of ours, wherever it is
 	v.name(1, "a-link", 4)
 	v.name(1, "b-link", 4)
+	v.name(1, "zz", 7)
 	v.name(1, "hfs-other-name-2", 6)
 	v.name(1, long, 2)
 	v.name(1, long+"d", 3)
@@ -201,7 +205,7 @@ func TestARefusedNameEndsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Summary{Files: 3, Directories: 2, Symlinks: 1, Links: 2, Bytes: 14, Owners: owners, Differs: 4} // both links and both long names
+	want := Summary{Files: 4, Directories: 3, Symlinks: 1, Links: 2, Bytes: 20, Owners: owners, Differs: 4} // both links and both long names
 	if owners {
 		want.Differs++ // "same" has that owner too
 	}
@@ -220,10 +224,13 @@ func TestARefusedNameEndsNothing(t *testing.T) {
 		}
 		switch {
 		case l.Kind == "symlink":
-			if l.Differs == "" || l.WrittenAs != "" || l.SameAs == "" && l.Target != far {
+			if l.Differs != syscall.ENAMETOOLONG.Error() && l.SameAs == "" || l.Differs == "" || l.WrittenAs != "" || l.SameAs == "" && l.Target != far {
 				t.Errorf("%+v", l)
 			}
 		case l.Kind == "file":
+			if strings.HasSuffix(l.WrittenAs, "name-2") || strings.HasSuffix(l.WrittenAs, "name-3") {
+				t.Errorf("%.40q has a name of the volume: %s", l.Path, l.WrittenAs)
+			}
 			raw, err := os.ReadFile(filepath.Join(dir, at))
 			if err != nil {
 				t.Error(err)

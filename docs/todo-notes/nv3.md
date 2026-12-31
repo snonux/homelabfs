@@ -18,3 +18,6 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C5 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2026-12-31** Built, off the daemon: `snapshot bundle`, `bundle-check`, `files`, `release-request` ([text](../spec/Backup-policy/07-recovery-bundle.md)). What `or3` and `cb5` had already: the barrier, the hold tool, pack, seal, rollback. DECIDED (safest default each time): the files come out into a plain directory and into no volume; a missing role of the bundle needs a signed reason; a DISCARD, and not a REPLACE, is the release of a kept set, as a REPLACE frees nothing and cannot be undone; the request is written only after every byte of the copy was read, or by the word that there is none. The table at the end of that page says which test has which failure of the task's text.
+- **2026-12-31** One independent review with a second look ([report](../reviews/REVIEW-nv3-recovery-bundle.md)); every finding cured.
+- Open of it: nothing makes sets by itself or looks whether the shelf is a second place; no command writes the allowlist; a further build of Go that packs an archive in another way would make `bundle-check` refuse a good set (use the package of the bundle).
