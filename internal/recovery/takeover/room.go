@@ -13,8 +13,13 @@ import (
 // RoomSlot is more than one slot takes in a base: its answer, its ID and its object.
 const RoomSlot = 1 << 10
 
-// NeedsRoom is what helps against BlockRoom, but for one that counts files. It is read before a stop, and at D5 behind one.
-const NeedsRoom = "a person: make room at this node, or raise the quota, and give the command again. Behind C1 the volume would stay closed until there is room. Remove nothing in the control directory or beside the authority file for it"
+// NeedsRoom is what helps against BlockRoom at the node where it is read, but for one that counts files. It is read before a stop, and at D5
+// behind one. The controller has a line about each node of the pair, and says needsRoomThere.
+const (
+	NeedsRoom      = "a person: make room at this node" + needsRoom
+	needsRoomThere = "a person: make room at the node that the reason names" + needsRoom
+	needsRoom      = ", or raise the quota, and give the command again. Behind C1 the volume would stay closed until there is room. Remove nothing in the control directory or beside the authority file for it"
+)
 
 // PlaceName is how a person hears of a record.FactsPlace.
 func PlaceName(place uint8) string {
@@ -61,7 +66,7 @@ func (l *lines) rooms(here, there Facts) {
 		}
 		for _, p := range x[0].Space.Places {
 			if more := Brought(p.Place, x[0].Space, x[1].Space); p.Free < p.Wants+more {
-				l.add(BlockRoom, NeedsRoom, "node %s: %s", x[0].By.Node, RoomReason(p, more))
+				l.add(BlockRoom, needsRoomThere, "node %s: %s", x[0].By.Node, RoomReason(p, more))
 			}
 		}
 	}

@@ -62,7 +62,7 @@ func (f planFacts) notKnown() []admin.PlanLine {
 		}
 	}
 	if err := f.disk.otherErr; err != nil {
-		l.add(UnknownSpace, "make the plan again when that node answers. takeover-start asks it before it stops anything, and refuses by NO_ROOM_FOR_SUCCESSOR", "how much the other node has that this one lacks, and whether there is room for it here: %v", err)
+		l.add(UnknownSpace, "make the plan again when the reason is over. takeover-start asks it before it stops anything, and refuses by NO_ROOM_FOR_SUCCESSOR", "how much the other node has that this one lacks, and whether there is room for it here: %v", err)
 	}
 	if f.disk.checkpoint != nil {
 		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")

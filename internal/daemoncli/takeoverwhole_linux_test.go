@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
@@ -342,6 +343,11 @@ func TestAWholeTakeoverWaitsForThePersonAndTheBroker(t *testing.T) {
 		t.Fatalf("%+v, %+v", c, a)
 	}
 	l.nobodyServes()
+	if p := l.plan(2, l.named()...); !slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { // it would break into the session of the attempt
+		return u.Name == normalnode.UnknownSpace && strings.Contains(u.Reason, "an attempt of this node runs")
+	}) {
+		t.Fatalf("a plan beside the attempt: %+v", p.NotKnown)
+	}
 	l.isAway(true)
 	l.approves(c.Approval, attempt)
 	c = l.comesTo(2, "the wait for the broker", func(c *admin.TakeoverController) bool { return strings.HasPrefix(c.State, "WAITING(close:") })

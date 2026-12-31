@@ -139,7 +139,7 @@ type transfers struct {
 // mostLeft is above what one step asks of a node, also with each question asked again a few times. What each left is small.
 const mostLeft = 8
 
-// incoming is a thing that comes. left is what it left once it was taken, for an ask that comes twice.
+// incoming is a thing that comes. left is what it left once it was taken, for an ask that comes twice (not saysServes).
 type incoming struct {
 	key      string
 	digest   record.Hash
@@ -271,8 +271,21 @@ func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.Repor
 	if err != nil {
 		return reportFailure(err)
 	}
-	in.left = wholeOf(in.key, left)
-	return in.left.part(0)
+	w := wholeOf(in.key, left)
+	if !saysServes(q.What, left) {
+		in.left = w
+	}
+	return w.part(0)
+}
+
+// saysServes: left is the word that this node serves. That is true at its moment only, and V1 asks for the one of now: so nobody gets it from
+// what was left. The next ask looks at the server, and at no disk (reportAgain).
+func saysServes(what uint8, left []byte) bool {
+	if what != record.ReportServe {
+		return false
+	}
+	says, err := record.DecodeReportServing(left)
+	return err == nil && says.Ends == ""
 }
 
 func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (left []byte, err error) {

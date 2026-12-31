@@ -102,7 +102,38 @@ func TestATakeoverAtSlowDisksEnds(t *testing.T) {
 	}
 }
 
-// A name stays only while BUSY is the last answer to exactly this question at this launch.
+// The session of the controller ends again and again within a try, as plans at its node do that (finding 9). Each question from S5 to V1
+// takes longer than the time between two of them, and the takeover ends all the same.
+func TestATakeoverWithSessionsThatEndEnds(t *testing.T) {
+	d := serving(t)
+	s := &slowDisks{long: 35, runs: map[record.UUID]*slowWork{}, left: map[record.UUID][]record.Hash{}}
+	asks := 0
+	d.after = func(q ReportCall, part *record.ReportPart) error {
+		if s.made > 200 {
+			t.Fatalf("it does not end: ask %d at work %d", q.Ask.What, s.made)
+		}
+		err := s.after(q, part)
+		if asks++; q.Ask.What >= record.ReportSurvey && asks%29 == 0 { // the node was asked, and nobody hears it
+			return errors.New("the session ended")
+		}
+		return err
+	}
+	x := d.atC()
+	a := x.start(d.command())
+	names := uint64(0)
+	x.cfg.NewID = func() (id record.UUID, err error) {
+		names++
+		binary.BigEndian.PutUint64(id[8:], names|1<<63)
+		id[6] = 0x40
+		return id, nil
+	}
+	if got := x.run(a); !a.over.Finished {
+		t.Fatalf("%s: %s", got, a.detail)
+	}
+	t.Log("works:", s.made)
+}
+
+// A name stays only while nothing but BUSY was heard of exactly this question at this launch.
 func TestANameStaysOnlyWhileTheNodeIsBusy(t *testing.T) {
 	b, c := launch(nodeB, lifeB), launch(nodeC, lifeC)
 	var digests []record.Hash
@@ -156,7 +187,11 @@ func TestANameStaysOnlyWhileTheNodeIsBusy(t *testing.T) {
 	lost = errors.New("the session ended")
 	again("no answer, the ask itself", true)
 	lost = nil
-	again("no answer", false)
+	again("behind no answer", true)
+	answer = record.ReportPart{State: record.ReportTold, Digest: sha256.Sum256(nil)}
+	again("it was told behind that, the ask itself", true)
+	answer = record.ReportPart{State: record.ReportBusy}
+	again("it was told behind that", false)
 	way.Looks = nil
 	again("nothing keeps it", false)
 	again("nothing keeps it", false)

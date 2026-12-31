@@ -538,9 +538,15 @@ func TestTakeoverPlanAfterARestart(t *testing.T) {
 func TestTakeoverPlanCommand(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	hook := takeoverPlanHook(ended, Config{}, &normalnode.Node{})
-	if _, err := hook(t.Context(), admin.TakeoverPlanRequest{}); !errors.Is(err, normalnode.ErrNoPlan) {
-		t.Fatal(err)
+	asked := 0
+	for _, runs := range []func() bool{nil, func() bool { asked++; return true }} { // each plan asks whether an attempt runs now
+		hook := takeoverPlanHook(ended, Config{}, &normalnode.Node{}, runs)
+		if _, err := hook(t.Context(), admin.TakeoverPlanRequest{}); !errors.Is(err, normalnode.ErrNoPlan) {
+			t.Fatal(err)
+		}
+	}
+	if (*takeoverControl)(nil).attemptRuns() || asked != 1 {
+		t.Fatal(asked)
 	}
 	c, file := fixtureConfig(t)
 	c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")

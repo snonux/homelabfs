@@ -77,7 +77,7 @@ My tests of `normalnode`, `participant` and `takeover`, plain and with `-race`: 
 ## Second look
 
 2026-12-31, by an independent reviewer who wrote neither the change nor its cures. Object: `ad5-all...ad5-next-a`, in the joined tree `319fa8c82`. Tests: `TestReviewSecondLook*`, `review_ad5_secondlook_test.go`
-in `normalnode`, `participant`, `takeover` and `journal/record`. One with `Shows` in its name holds a gap, and its cure turns it round. No product code changed.
+in `normalnode`, `participant`, `takeover` and `journal/record`. One with `Shows` in its name held a gap, and its cure turned it round. No product code changed.
 
 **Verdict: PASS with conditions.** Nothing is due before the merge. The cures of 2 to 6 hold. No kept answer can lose a write, make a second authority or have a node serve stale.
 
@@ -102,3 +102,9 @@ it goes earlier.
 later failure, and the first is in the log. A failure of a whole in many parts waits for the repeat of the last part, and is heard there.
 
 **Not checked:** VMs, a disk that is really slow, how often `Serve` at C is BUSY for a whole try, whole packages. That 9 costs the name is by reading; the test shows the end of the session. `kept_look_test.go` is not as `gofmt` wants it.
+
+**Cured 2026-12-31,** not reviewed yet; the tests with `Shows` are turned round.
+
+- **8:** cured. A node never gives the word that it serves from what is left; an end stays there, or nobody would hear one that comes late each time.
+- **9:** cured. The name stays also behind an ask without an answer (`TestATakeoverWithSessionsThatEndEnds`), and a plan asks nobody while an attempt of its node runs.
+- **10:** cured. One sentence each in parts 13 and 19.

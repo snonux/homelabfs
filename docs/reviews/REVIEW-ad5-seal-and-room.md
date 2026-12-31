@@ -70,7 +70,7 @@ the directory of the fence (`all_origin_takeover_fence_dir`), which nobody asks 
 ## Second look: the cures of the room
 
 2026-12-31, by an independent reviewer who wrote neither the change nor its cures. Object: `ad5-all...ad5-next-b`, in the joined tree `319fa8c82`. Tests: `TestReviewSecondLook*`, `review_ad5_secondlook_test.go` in `normalnode`,
-`recovery/takeover` and `journal/record`. One with `Shows` in its name holds a gap, and its cure turns it round. No product code changed.
+`recovery/takeover` and `journal/record`. One with `Shows` in its name held a gap, and its cure turned it round. No product code changed.
 
 **Verdict: PASS with conditions.** Nothing is due before the merge. The cures of 1 to 6 hold. I found no healthy node that is refused for good, and no sum that comes round.
 
@@ -93,3 +93,10 @@ the directory of the fence (`all_origin_takeover_fence_dir`), which nobody asks 
 - **One or several file systems:** two datasets of one pool have two device numbers, and then the first place is asked for all. Two directories with a quota of their own on *one* device (project quotas of XFS or ext4) are asked once, for the journals: a full control directory passes there. ZFS and UFS have no such thing.
 
 **Not checked:** real daemons and VMs, a disk that really fills, ZFS and UFS, two builds together, whole packages.
+
+**Cured 2026-12-31,** not reviewed yet; the tests with `Shows` are turned round.
+
+- **7:** cured. The controller says "at the node that the reason names", a plan "at this node".
+- **8:** cured. A plan waits for the look that runs, within its own time.
+- **9:** cured. A plan asks nobody while an attempt of its node runs, and says so under `FREE_SPACE`; part 15 says what its look can hold up.
+- **10:** cured. Another authority, one that cannot be read, an older build and unread journals each have words of their own (`TestWhyTheOtherNodeSaidNoSpace`).
