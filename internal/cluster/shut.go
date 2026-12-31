@@ -90,7 +90,11 @@ func ReadShutMark(dir string) (_ *ShutMark, raw []byte, retErr error) {
 }
 
 // CheckNotShut refuses a directory with a mark and names it. Everything that opens a control directory asks, before it changes anything there.
+// So the mark of a disk-fill that did not end is asked for here too.
 func CheckNotShut(dir string) error {
+	if err := checkNotFilling(dir); err != nil {
+		return err
+	}
 	m, _, err := ReadShutMark(dir)
 	if err != nil || m == nil {
 		return err

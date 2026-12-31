@@ -50,6 +50,15 @@ func largestFacts(t testing.TB) TakeoverFacts {
 	for i := range MaxFactsStarts {
 		f.Starts.Kept = append(f.Starts.Kept, AgreedStart{Serial: uint64(i + 1), Digest: Hash{1}})
 	}
+	f.Ends = &FactsEnds{}
+	for i := range MaxReportStarts {
+		f.Ends.Starts = append(f.Ends.Starts, id(i))
+	}
+	for i := range MaxFactsJournals {
+		f.Ends.Joined = append(f.Ends.Joined, Launch{fixtureUUID(5), id(i)})
+		f.Ends.Own = append(f.Ends.Own, JournalEnd{reportStream(), uint64(i + 1)})
+		f.Ends.Named = append(f.Ends.Named, JournalEnd{reportStream(), uint64(i + 1)})
+	}
 	for range MaxFactsBlocks {
 		f.Blocks = append(f.Blocks, FactsBlock{strings.Repeat("N", 64), strings.Repeat("\x01", MaxFactsText)})
 	}
@@ -288,7 +297,41 @@ func TestCheckFacts(t *testing.T) {
 
 func FuzzTakeoverFacts(f *testing.F) { fuzzStep(f, ControlTakeoverFactsKind) }
 
-// What a node says of its starts comes last, and takes no other form than its own.
+// The ends of the journals come last.
+func TestTakeoverFactsWithEnds(t *testing.T) {
+	_, back := stepHeader()
+	for name, x := range map[string]struct {
+		edit func(*TakeoverFacts)
+		good bool
+	}{
+		"nothing":        {func(*TakeoverFacts) {}, true},
+		"all":            {func(f *TakeoverFacts) { f.Ends = largestFacts(t).Ends }, true},
+		"no asks":        {func(f *TakeoverFacts) { f.Asks = 0 }, false},
+		"told by nobody": {func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Ends: f.Ends} }, false},
+		"an end at 0":    {func(f *TakeoverFacts) { f.Ends.Own = []JournalEnd{{Stream: reportStream()}} }, false},
+		"a start twice":  {func(f *TakeoverFacts) { f.Ends.Starts = []UUID{{1}, {1}} }, false},
+		"one too many": {func(f *TakeoverFacts) {
+			f.Ends.Named = append(largestFacts(t).Ends.Named, JournalEnd{reportStream(), 1})
+		}, false},
+	} {
+		f := factsOf(t)
+		f.Asks, f.Ends = AsksLast, &FactsEnds{Starts: []UUID{}, Joined: []Launch{}, Own: []JournalEnd{}, Named: []JournalEnd{}}
+		x.edit(&f)
+		want := NormalControl{back, f}
+		raw, err := EncodeControl(want)
+		if (err == nil) != x.good {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil {
+			continue
+		}
+		if got, err := DecodeControl(raw); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// What a node says of its starts comes behind the rest, and takes no other form than its own.
 func TestTakeoverFactsWithStarts(t *testing.T) {
 	_, back := stepHeader()
 	of := func(starts *FactsStarts) NormalControl {

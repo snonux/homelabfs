@@ -66,7 +66,12 @@ func (v *labVMs) on(m int, stdin io.Reader, script string) []byte {
 
 // try is on for a script that may fail. The error has all that it said.
 func (v *labVMs) try(m int, stdin io.Reader, script string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(v.t.Context(), vmStep)
+	return v.tryFor(vmStep, m, stdin, script)
+}
+
+// tryFor is try for a script that takes longer.
+func (v *labVMs) tryFor(limit time.Duration, m int, stdin io.Reader, script string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(v.t.Context(), limit)
 	defer cancel()
 	c := v.vm(ctx, "ssh", v.names[m], script)
 	var said bytes.Buffer

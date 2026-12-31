@@ -85,8 +85,9 @@ LIVE = [
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
         ("docs/design/Core-client-receipts.md", "9d5 slice 6c6 (off): how a volume gets past 460 mutations: the receipt floor, formats, bounds, cost; the space of files without a name (tg5)."),
-        ("docs/design/Takeover-in-the-daemon.md", "Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps with their crashes, safety, restarts, slices, open decisions."),
-        ("docs/design/Rollback-in-the-daemon.md", "Design (or3, not built): a volume goes back to a snapshot set."),
+        ("docs/design/Takeover-in-the-daemon.md", "Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps, crashes, safety, restarts."),
+        ("docs/design/Rollback-in-the-daemon.md", "or3 (built, off): a volume goes back to a snapshot set."),
+        ("docs/design/Fill-an-older-disk.md", "cb5 (built, off): a node back on an older disk, by `disk-fill`."),
         ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
@@ -259,9 +260,9 @@ FROZEN_DESIGNS = [
 # name starts with a date YYYYMMDD on or before FROZEN_ON (recursive); any
 # other pattern is a glob matched per path segment.
 HISTORY = [
-    ("docs/todo-notes/", ["docs/todo-notes/", "CLAUDE.md"], "Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)"),
-    ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
-     "README status entries up to 2026-12-17, moved unchanged."),
+    # The status log shares the line of the notes: that keeps the index under INDEX_MAX_LINES.
+    ("docs/todo-notes/", ["docs/todo-notes/", "CLAUDE.md", "docs/Status-log.md", "docs/status-log/"],
+     "Notes of each task; `docs/Status-log.md`: README status entries. (`CLAUDE.md` points to `AGENTS.md`.)"),
     # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
     # r5's network; r8 passed.
     # These NFS slices are finished; what still holds is in NFS-guest-path.md

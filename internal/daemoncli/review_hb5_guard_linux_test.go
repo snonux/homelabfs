@@ -240,7 +240,7 @@ func TestReviewGuardCrashOfAll(t *testing.T) {
 						return
 					}
 					data := fmt.Sprintf("%06d of a", n)
-					body, err = again(7, opaque(be32(be32(be32(be32(opaque(nil, body[12:48]), 0), 0), uint32(len(data))), 2), []byte(data)))
+					body, err = again(7, opaque(be32(be32(be32(be32(opaque(nil, body[12:12+binary.BigEndian.Uint32(body[8:])]), 0), 0), uint32(len(data))), 2), []byte(data)))
 					if isThere(l.mark) || err != nil || binary.BigEndian.Uint32(body) != 0 {
 						t.Logf("the last WRITE at A: %v %.8x", err, body)
 						delete(files, name) // in doubt: the old or the new one

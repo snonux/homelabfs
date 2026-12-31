@@ -169,7 +169,7 @@ func (t *takeoverControl) open(ctx context.Context, s *replicationServe, rights 
 	if seam := s.opts.takeoverSeams.asks; seam != nil {
 		seam(&ask)
 	}
-	cfg := takeover.Config{Facts: t.facts, Emergency: s.node.TakeoverEmergency,
+	cfg := takeover.Config{Facts: t.asksFacts, Emergency: s.node.TakeoverEmergency,
 		Etcd: rights, Attempts: t.attempts, Asks: asks, Clock: transport.WallClock(), NewID: randomID, Ask: ask,
 		Forgot: t.forgot, Progress: func(at takeover.Stand) { t.tell(at); progress(at) }}
 	if err := t.behindD5(s, &cfg); err != nil {
@@ -211,6 +211,15 @@ func (t *takeoverControl) asksNoMore() {
 	if err := t.fence.over(); err != nil {
 		t.log.Warn("takeover: what the attempt asked the fence broker still lies in its directory: carry nothing from there", "error", cutError(err))
 	}
+}
+
+// asksFacts is facts, and tells of a node that was given up and did not answer: it can be the only one that knows what another disk lacks.
+func (t *takeoverControl) asksFacts(ctx context.Context, node record.UUID) (takeover.Facts, error) {
+	f, err := t.facts(ctx, node)
+	if err != nil && errors.Is(context.Cause(ctx), takeover.ErrLostSilent) {
+		t.log.Warn("takeover: the node that is given up did not say in time what it knows. If a disk of the other two was set back, its word would be missed", "node", node.String())
+	}
+	return f, err
 }
 
 // forgot: a command found that the directory of an attempt is gone from the log of the asks, and goes on without it.

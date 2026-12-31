@@ -66,6 +66,8 @@ type Facts struct {
 	Space *record.FactsSpace
 	// Starts are those that it can begin a recovery at, nil without transactions, or if it cannot say it: then so too.
 	Starts *record.FactsStarts
+	// Ends show a disk that was set back (setBack), nil if it does not know all of its journals and starts, or for a build from before that is said.
+	Ends *record.FactsEnds
 }
 
 // seen is what a look without a line found.
@@ -98,6 +100,7 @@ func (c *Controller) lookAtBegun(ctx context.Context, l *lines, volume record.UU
 // look gives every line that it finds. own is the attempt that looks, zero before there is one. An
 // error is the end of ctx or of a log.
 func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
+	lost := c.asksLost(ctx, cmd)
 	here, err := c.cfg.Facts(ctx, c.self().Node)
 	if err != nil {
 		l.facts(err, BlockDiscovery, "see to this node", "this node")
@@ -132,6 +135,8 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	}
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.rooms(here, there)
+	c.setBack(ctx, &l, here, there)
+	c.setBackByLost(ctx, &l, lost(), here, there)
 	l.starts(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
