@@ -14,7 +14,7 @@
 | G4 | A proof that a killed run gave up lets another approval through that says `"without_proof":false` | low | before a real use |
 | G5 | Runbook and part 11: four sentences | text | before the merge |
 
-**Four tests are red,** one each for G1 to G4. They have to be green, or be turned round, when these are cured.
+**Four tests were red,** one each for G1 to G4; green since the [cures](#cures).
 
 ## G1: a grant while the guest runs
 
@@ -64,6 +64,15 @@ A launch that has a start record cannot come there: the broker refuses a stop of
 5. **The broker of `Idle` writes two records,** the tombstone and the audit, three with the proof given up. The drawn plan is only held against the allowlist. It could write an incident only if the records changed under the lock. It leaves open operations alone, as with one open it is never made.
 6. **Misleading output:** G2. No control character comes through, neither from the approval nor from a JSON error. The printed line takes `-store` as it was typed, and the guard takes only the two installed paths, letter by letter: a slash too many is refused there, and nothing is lost.
 7. **Runbook and spec:** G1 and G5. The order of the steps works if the daemon does not start by itself.
+
+## Cures
+
+By the author, all before the merge.
+
+- **G1:** the command asks the helper's `inspect`, before and under the lock, and refuses unless the guest is down. While it holds the lock no guard starts one. `TestReviewAGrantWhileTheLaunchRuns` is turned round for that. The text says never to grant ahead.
+- **G2:** with an open operation of the guest both forms name that, and nothing else.
+- **G3:** `Newest` is the launch of the last recorded start; the one that was revoked last counts only if no start is recorded. The look names each started launch that was stopped without a proof.
+- **G4:** a proof that was given up wants `"without_proof":true` too, and the look prints it so. **G5:** the four sentences are changed.
 
 ## Not checked
 

@@ -2,6 +2,7 @@ package grantrun_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ type bench struct {
 	opens  int
 	onOpen func()
 	papers byte
+	blind  bool // the host does not see that a guest runs
 }
 
 type held struct{ fencebroker.Store }
@@ -92,6 +94,12 @@ func (b *bench) grants(paper []byte) error {
 	b.t.Helper()
 	b.out.Reset()
 	return grantrun.Run{Out: &b.out, Clock: b.Clock, Approval: paper, Start: "START",
+		Down: func(_ context.Context, t codec.EnrolledTarget) error {
+			if g := b.Guests[0]; t.VM != g.Target.VM || g.Running && !b.blind {
+				return errors.New(t.Name + " runs")
+			}
+			return nil
+		},
 		Synchronized: func() error { return b.synced },
 		Read:         func() (fencebroker.Reader, error) { return b.store(), nil },
 		Open: func() (brokerend.Store, error) {

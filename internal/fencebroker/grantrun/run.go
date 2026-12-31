@@ -1,6 +1,6 @@
 // Package grantrun lets a guest that the broker fenced start once more (docs/spec/Takeover/11-broker-process.md, "grant, as built"): a command
 // that a person gives on the host of the guests, with an approval that a person wrote. It writes the grant and starts nothing: the launch guard
-// starts the guest under it. It has no way to a guest and does not see whether one runs.
+// starts the guest under it. It asks the host whether the guest is down, and can stop none.
 package grantrun
 
 import (
@@ -119,6 +119,8 @@ func shown(s fencebroker.Reader, t codec.EnrolledTarget, start string) (string, 
 		return "", err
 	case n == nil:
 		return "it was never fenced, and starts without a grant", nil
+	case n.Open != (record.Hash{}):
+		return fmt.Sprintf("operation %x is open, and until it has ended it does not start in any launch: end it by broker-run or broker-end first", n.Open[:8]), nil
 	case n.Granted != nil && n.Started == 0:
 		how, err := typed(t.Name, start, codec.Target{VM: t.VM, Launch: *n.Granted})
 		return fmt.Sprintf("it may start as launch %v, granted for the approval %v and not started yet. %s", n.Granted.Launch, n.Approval.ID, how), err
@@ -131,14 +133,17 @@ func shown(s fencebroker.Reader, t codec.EnrolledTarget, start string) (string, 
 	case fencebroker.ProofMissing:
 		text += fmt.Sprintf(". NOTHING PROVES THAT LAUNCH %v HAS ENDED: finish its stop by broker-run. Only if that cannot be, write \"without_proof\":true", n.Revoked.Launch)
 	case fencebroker.ProofGivenUp:
-		text += ". The proof about the launch that was stopped last was given up"
+		text += fmt.Sprintf(". The proof that launch %v has ended was given up, so the approval says \"without_proof\":true", n.Revoked.Launch)
 	case fencebroker.ProofThere:
+	}
+	for _, l := range n.Unproven {
+		text += fmt.Sprintf(". Nothing proves that launch %v, which was stopped before, has ended either", l.Launch)
 	}
 	id, err := draw()
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(Approval{Version: version, ID: id.String(), Over: approvals.TargetOf(codec.Target{VM: t.VM, Launch: n.Newest})})
+	raw, err := json.Marshal(Approval{Version: version, ID: id.String(), Over: approvals.TargetOf(codec.Target{VM: t.VM, Launch: n.Newest}), WithoutProof: n.Proof == fencebroker.ProofGivenUp})
 	if err != nil {
 		return "", err
 	}
@@ -170,8 +175,10 @@ type Run struct {
 	Key          func() (ed25519.PrivateKey, error)
 	Synchronized func() error
 	Clock        fencebroker.Clock
-	Approval     []byte // the bytes of the file
-	Start        string // what a person types to start a guest, behind which come the name and the launch
+	// Down asks the host whether this guest is stopped, with nothing left of it that could still run. An error refuses.
+	Down     func(ctx context.Context, t codec.EnrolledTarget) error
+	Approval []byte // the bytes of the file
+	Start    string // what a person types to start a guest, behind which come the name and the launch
 }
 
 // Do grants one start for the approval. The same approval again grants nothing more: it says once more which launch was granted, as long as that
@@ -186,7 +193,7 @@ func (r Run) Do(ctx context.Context) error {
 		return refusal(err)
 	}
 	look := &look{Run: r, p: p}
-	if done, err := look.at(s); done || err != nil {
+	if done, err := look.at(ctx, s); done || err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -201,11 +208,12 @@ type look struct {
 	watch *brokerend.Watch
 	plans []fencebroker.Plan
 	next  *fencebroker.NextStart
+	guest codec.EnrolledTarget
 	name  string
 }
 
 // at says whether the grant is there already, which it then shows. The error is why this approval grants nothing now.
-func (l *look) at(s fencebroker.Reader) (done bool, err error) {
+func (l *look) at(ctx context.Context, s fencebroker.Reader) (done bool, err error) {
 	allow, err := enrolled(s)
 	if err != nil {
 		return false, refusal(err)
@@ -214,12 +222,15 @@ func (l *look) at(s fencebroker.Reader) (done bool, err error) {
 	if i < 0 {
 		return false, refusal(fmt.Errorf("the approval is for VM %v of node %v, which is not enrolled", l.p.over.VM, l.p.over.Launch.Node))
 	}
-	l.name = allow.Targets[i].Name
+	l.guest, l.name = allow.Targets[i], allow.Targets[i].Name
 	if l.next, err = fencebroker.NextStartOf(s, l.p.over.VM); err != nil {
 		return false, refusal(fmt.Errorf("%s: %w; hfs-fence store-check says what is wrong", l.name, err))
 	}
 	if l.next == nil {
 		return false, refusal(fmt.Errorf("%s was never fenced, and starts without a grant", l.name))
+	}
+	if l.next.Open != (record.Hash{}) {
+		return false, refusal(fmt.Errorf("%s operation %x is open, and until it has ended the guest does not start: end it by broker-run or broker-end first", l.name, l.next.Open[:8]))
 	}
 	if g := l.next.Granted; g != nil && l.next.Approval == l.p.as {
 		if l.next.Started != 0 {
@@ -227,13 +238,13 @@ func (l *look) at(s fencebroker.Reader) (done bool, err error) {
 		}
 		return true, l.shows(*g)
 	}
-	if err := l.refuses(s, allow); err != nil {
+	if err := l.refuses(ctx, s, allow); err != nil {
 		return false, refusal(err)
 	}
 	return false, nil
 }
 
-func (l *look) refuses(s fencebroker.Reader, allow codec.Allowlist) (err error) {
+func (l *look) refuses(ctx context.Context, s fencebroker.Reader, allow codec.Allowlist) (err error) {
 	used, err := fencebroker.GrantedFor(s, l.p.as.SHA256)
 	switch {
 	case err != nil:
@@ -246,6 +257,8 @@ func (l *look) refuses(s fencebroker.Reader, allow codec.Allowlist) (err error) 
 		return fmt.Errorf("the approval says that launch %v is over, and the newest one of %s is %v", l.p.over.Launch.Launch, l.name, l.next.Newest.Launch)
 	case l.p.WithoutProof && l.next.Proof == fencebroker.ProofThere:
 		return fmt.Errorf("the approval gives up a proof that is there: write \"without_proof\":false")
+	case !l.p.WithoutProof && l.next.Proof == fencebroker.ProofGivenUp:
+		return fmt.Errorf("the proof that launch %v of %s has ended was given up, and the approval has to say so by \"without_proof\":true", l.next.Revoked.Launch, l.name)
 	case !l.p.WithoutProof && l.next.Proof == fencebroker.ProofMissing:
 		return fmt.Errorf("%w: nothing proves that launch %v of %s has ended. Finish its stop by broker-run; a grant without the proof needs \"without_proof\":true in the approval", fencebroker.ErrUnproven, l.next.Revoked.Launch, l.name)
 	}
@@ -262,6 +275,11 @@ func (l *look) refuses(s fencebroker.Reader, allow codec.Allowlist) (err error) 
 	for _, o := range v.Open { // of any guest: a broker that starts has the time of a recorded exit begin anew
 		err = errors.Join(err, fmt.Errorf("%s operation %x is open: end it by broker-run or broker-end first", l.watch.Name(o.Target.VM), o.Request[:8]))
 	}
+	if err == nil { // under the lock no guard starts it behind this
+		if err = l.Down(ctx, l.guest); err != nil {
+			err = fmt.Errorf("a grant for a guest that is not down would take the proof of its next stop away: %w", err)
+		}
+	}
 	return err
 }
 
@@ -272,7 +290,7 @@ func (l *look) grants(ctx context.Context) (retErr error) {
 		return refusal(err)
 	}
 	defer func() { retErr = errors.Join(retErr, s.Close()) }()
-	if done, err := l.at(s); done || err != nil {
+	if done, err := l.at(ctx, s); done || err != nil {
 		return err
 	}
 	b, err := brokerend.Idle(s, l.Clock, l.Key, l.plans)

@@ -2,6 +2,7 @@ package fencebroker
 
 import (
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -21,11 +22,16 @@ const (
 
 // NextStart is what the records say about the next start of a guest that was fenced.
 type NextStart struct {
-	// Newest is the launch that the guard started last, or that was revoked last if that is not older. Who grants another one says that it is over.
+	// Newest is the launch that the guard started last, or that was revoked last if no start is recorded. Who grants another one says that it is over.
 	Newest codec.NodeLaunch
 	// Revoked is the launch that was revoked last, and Proof what there is about its end.
 	Revoked codec.NodeLaunch
 	Proof   Proof
+	// Unproven are all launches of the guest that were started and revoked without a proof of their end, beside Revoked. A grant loses the first look at
+	// a proof of theirs too.
+	Unproven []codec.NodeLaunch
+	// Open is the open operation of the guest, zero without one. Until it ends the guard starts no launch.
+	Open record.Hash
 	// Granted is the launch of the standing grant, nil without a recorded one. Approval names what it was given for, and Started is the audit
 	// record of its last start, zero if it never was started.
 	Granted  *codec.NodeLaunch
@@ -51,13 +57,20 @@ func NextStartOf(s Reader, vm record.UUID) (*NextStart, error) {
 	if g := v.guard.Recovery; g != nil && v.granted(vm, g.Launch) {
 		n.Granted, n.Approval = &g.Launch, g.Authorization
 	}
+	if op, ok := v.open(vm); ok {
+		n.Open = op.digest
+	}
+	for _, r := range v.guard.Revoked {
+		t := codec.Target{VM: vm, Launch: r.Launch}
+		if _, err := v.startOf(t); err == nil && r.Launch != last.Launch && !slices.Contains(n.Unproven, r.Launch) && !v.proven(r.Launch) && !v.givenUp(r) && !v.endedByStart(t) {
+			n.Unproven = append(n.Unproven, r.Launch)
+		}
+	}
 	for _, a := range v.audits {
 		if !a.Event.isStart() || a.VM != vm {
 			continue
 		}
-		if n.Newest = last.Launch; !v.guard.revokes(a.Start.Launch) {
-			n.Newest = a.Start.Launch
-		}
+		n.Newest = a.Start.Launch
 		if n.Granted != nil && a.Start.Launch == *n.Granted {
 			n.Started = a.Sequence
 		}

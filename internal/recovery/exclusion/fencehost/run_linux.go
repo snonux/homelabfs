@@ -51,11 +51,24 @@ func (h *Host) Run(ctx context.Context, out io.Writer, plans, calls, approvals s
 // takes the launch that was granted.
 func (h *Host) Grant(ctx context.Context, out io.Writer, approval []byte) error {
 	store, second := filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy")
-	return grantrun.Run{Out: out, Clock: h.cfg.Clock, Synchronized: func() error { return nil }, Approval: approval, Start: "hfs-fence launch -store STORE -copy COPY",
+	return grantrun.Run{Out: out, Clock: h.cfg.Clock, Synchronized: func() error { return nil }, Approval: approval, Start: "hfs-fence launch -store STORE -copy COPY", Down: h.down,
 		Read: func() (fencebroker.Reader, error) { return h.cfg.Read(store, second) },
 		Open: func() (brokerend.Store, error) { return h.open() },
 		Key:  func() (ed25519.PrivateKey, error) { return h.key, nil },
 	}.Do(ctx)
+}
+
+func (h *Host) down(_ context.Context, t codec.EnrolledTarget) error {
+	g, err := h.guest(func(g *guest) bool { return g.id == t.VM })
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if running, err := g.processes(); err != nil || len(running) != 0 {
+		return errors.Join(fmt.Errorf("fencehost: %s runs: %v", g.name, running), err)
+	}
+	return nil
 }
 
 // Fenced says whether a guest needs a grant for its next start, and which launch of it an approval has to call over.

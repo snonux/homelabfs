@@ -92,9 +92,9 @@ A question to the broker needs an approval too; then `stop` is false, and it sto
 
 1. `hfs-fence grant -store DIR -copy DIR` shows what A's guest needs. *Nothing proves that launch … has ended*: stop here. That takeover did not end as it should; do not write `"without_proof":true` for a run that is to count.
 2. A person looks that A's guest is `Stopped` in `vm list` and no process names it, puts the printed approval into a new file for root alone, with a name in `"by"`, in a folder without a guest's name in its path.
-3. `hfs-fence grant -store DIR -copy DIR -approval FILE -apply`. It must say that the guest *may start as launch …*. Keep what it prints. After a kill or an error give it again with the same file.
-4. Type the printed line of `hfs-fence launch` in a root shell. Put the printed launch file into the guest, at the path of `all_origin_takeover_guest_launch`, for the daemon's user alone (0600), before its daemon starts.
-5. `takeover-base` at C, and A's daemon: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). Then steps 10 and 11 of section 2 for this guest.
+3. `hfs-fence grant -store DIR -copy DIR -approval FILE -apply`. It must say that the guest *may start as launch …*. Keep what it prints **and the file**: the audit has only its SHA-256. After a kill or an error give it again with the same file. Never give a grant ahead, for a stop that is still to come.
+4. The daemon in the guest must not start by itself (`homelabfs_enable=NO`; see to it before the guest is ever stopped), as the launch file can only go into a guest that runs. Type the printed line of `hfs-fence launch` in a root shell. Then put the printed launch file into the guest, at the path of `all_origin_takeover_guest_launch` in the memory file system, for the daemon's user alone (0600).
+5. `takeover-base` at C, copy its two files beside the authority file of A, take `--ordered-formation-dir` out of the daemon's start, and only then start A's daemon: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). Then steps 10 and 11 of section 2 for this guest.
 
 An attempt that shall not go on: `takeover-end`, and the next `takeover-start` names it with `--supersede`.
 

@@ -46,22 +46,16 @@ func TestReviewTheRecordedStopWithoutAnEarlyGrant(t *testing.T) {
 	}
 }
 
-// G1: an approval that calls the launch over which runs. A takeover then stops that launch, and its proof is worth nothing, by no way.
-// The text says that the recorded stop is left. And the grant of before the stop lets the guest start behind it.
+// G1: an approval that calls the launch over which runs would take the proof of its next stop away. Turned round by the author with the cure: the command
+// asks the host and refuses, so the stop is proven.
 func TestReviewAGrantWhileTheLaunchRuns(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
 	g := b.again()
-	if err := b.grants(b.paper(g, nil)); err != nil {
-		t.Fatal(err) // it does not look at the host, as it says
-	}
-	next := b.granted(g)
+	b.refuses(b.paper(g, nil), "hfs-test0 runs")
 	b.fenced(true)
 	if err := b.proves(g.Target); err != nil {
 		t.Errorf("the recorded stop of the launch that the takeover stopped: %v", err)
-	}
-	if err := b.permits(g, next); err == nil {
-		t.Error("a grant of before the stop starts the guest behind it")
 	}
 }
 
@@ -71,6 +65,7 @@ func TestReviewTheStartUnderAnEarlyGrantIsTheProof(t *testing.T) {
 	b := newBench(t)
 	g := b.again()
 	over := g.Target
+	b.blind = true // somebody started it by hand
 	if err := b.grants(b.paper(g, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +98,7 @@ func TestReviewItMayStartBesideAnOpenStop(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
 	g := b.again()
+	b.blind = true
 	paper := b.paper(g, nil)
 	if err := b.grants(paper); err != nil {
 		t.Fatal(err)
@@ -257,6 +253,7 @@ func TestReviewAStartWithoutARecord(t *testing.T) {
 	g.Target.Launch, g.Running = b.granted(g), false
 	b.refuses(b.paper(g, nil), "may start already")
 	b.starts(g, g.Target.Launch)
+	g.Running = false
 	if err := b.grants(b.paper(g, nil)); err != nil {
 		t.Fatal("wedged: ", err)
 	}

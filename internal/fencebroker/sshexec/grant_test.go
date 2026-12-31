@@ -14,6 +14,13 @@ import (
 func TestGrantCommand(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
+	allow, err := codec.DecodeAllowlist(f.list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.c.down(t.Context(), allow.Targets[0]); err == nil || !strings.Contains(err.Error(), "is not down") {
+		t.Error("a guest that runs: ", err)
+	}
 	f.does(f.args...)
 	f.out.Reset()
 	args := []string{"grant", "-store", filepath.Join(f.dir, "store"), "-copy", filepath.Join(f.dir, "copy")}
