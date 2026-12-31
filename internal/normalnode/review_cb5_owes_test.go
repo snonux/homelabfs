@@ -23,9 +23,11 @@ func (w *retireWorld) ofASet(n *Node, gate SnapshotGate) {
 	}
 }
 
-func (w *retireWorld) roomWithin(d time.Duration) bool {
+// roomWithin waits until the view has fewer than claims claims. The loop promises fewer than twice the slots that make a checkpoint due: what is
+// written while its turn runs stays for the next one.
+func (w *retireWorld) roomWithin(d time.Duration, claims int) bool {
 	for began := time.Now(); time.Since(began) < d; time.Sleep(20 * time.Millisecond) {
-		if len(w.live()) < 16 {
+		if len(w.live()) < claims {
 			w.t.Logf("room after %v", time.Since(began))
 			return true
 		}
@@ -63,10 +65,48 @@ func TestReviewCb5TheOwedTurnFailsOnce(t *testing.T) {
 			go w.p.runBeside(w.p.ctx, nil)
 			w.until("the turn failed", func() bool { return errors.Is(w.p.observed().Err, errInjected) })
 			more, code := w.fillAgain(file)
-			if !w.roomWithin(6 * time.Second) {
+			if !w.roomWithin(6*time.Second, 2*16) {
 				t.Fatalf("no room within 6 s; %d writes more, then %v; %+v", more, code, w.p.observed())
 			}
+			if code := w.write(file); code != fsapi.OK {
+				t.Fatalf("a write behind it: %v", code)
+			}
 		})
+	}
+}
+
+// The turn behind a set ends well but keeps the claims, as a copy is a moment behind. The room still counts from before the set, so a view that
+// gets full asks for another turn, long before the interval.
+func TestAGoodTurnBehindASetThatKeepsTheClaims(t *testing.T) {
+	w := newRetireWorld(t, 8963, 16)
+	n, gate := withGate(w.clientWorld, w.p)
+	w.p.o.Interval = time.Hour
+	file := w.file(roleC, "file")
+	w.file(roleB, "of B")
+	for range 43 {
+		if code := w.write(file); code != fsapi.OK {
+			t.Fatal(code)
+		}
+	}
+	w.net.settle()
+	w.copies.feedAll()
+	w.ofASet(n, gate)
+	w.p.owes.Store(false) // as the loop does right before the turn
+	w.without(func() {
+		if err := w.p.timed(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if o := w.p.observed(); !errors.Is(o.Kept, errKept) || len(w.live()) != 45 {
+		t.Fatalf("%d claims, %+v", len(w.live()), o)
+	}
+	go w.p.runBeside(w.p.ctx, nil)
+	more, code := w.fillAgain(file)
+	if !w.roomWithin(6*time.Second, 2*16) {
+		t.Fatalf("no room within 6 s; %d writes more, then %v; %+v", more, code, w.p.observed())
+	}
+	if code := w.write(file); code != fsapi.OK {
+		t.Fatalf("a write behind it: %v", code)
 	}
 }
 
@@ -80,7 +120,7 @@ func TestReviewCb5ShortHoldsBesideTheLoop(t *testing.T) {
 	for end := time.Now().Add(2500 * time.Millisecond); time.Now().Before(end); time.Sleep(3 * time.Millisecond) {
 		w.ofASet(n, gate)
 	}
-	if !w.roomWithin(3 * time.Second) {
+	if !w.roomWithin(3*time.Second, 16) {
 		t.Fatalf("%+v", w.p.observed())
 	}
 	time.Sleep(1200 * time.Millisecond)
