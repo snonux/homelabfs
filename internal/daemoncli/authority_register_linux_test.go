@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,10 +57,13 @@ func (r *registrar) run(a record.NormalAuthority) (map[string]any, error) {
 	return r.runFile(writeSource(r.t, a, nil))
 }
 
-func (r *registrar) runFile(source string) (map[string]any, error) {
+func (r *registrar) runFile(source string, also ...string) (map[string]any, error) {
 	r.t.Helper()
 	var out bytes.Buffer
 	args := []string{"authority-register", "--config", configName(r.s.configs[0]), "--authority", source, "--cluster", uuidN(1).String(), "--etcd-cert", r.cert, "--etcd-key", r.key}
+	for _, name := range also {
+		args = append(args, "--also", name)
+	}
 	if err := Run(r.t.Context(), args, &out, io.Discard); err != nil {
 		return nil, err
 	}
@@ -111,6 +115,87 @@ func TestAuthorityRegister(t *testing.T) {
 		Members: []coord.MemberRevision{{Volume: uuidN(7), Revision: o.Grant.Revision}}, Predecessors: []string{hexHash(h)}, PolicyRevision: o.Grant.Grant.PolicyRevision})
 	if err != nil || attempt.Attempt.Reserved[0].History.Epoch <= r.a.Volumes[0].Epoch {
 		t.Fatalf("%+v, %v", attempt, err)
+	}
+}
+
+// ofVolume is another first authority of the same cluster: volume n with the roles moved on by one node.
+func (r *registrar) ofVolume(n byte) record.NormalAuthority {
+	x := r.a
+	x.Closure = uuidN(n + 40)
+	x.Volumes = slices.Clone(r.a.Volumes)
+	x.Volumes[0].Volume, x.Volumes[0].Configuration = uuidN(n), uuidN(n+60)
+	third := slices.IndexFunc(r.a.Admitted, func(id record.UUID) bool { return id != r.a.Sequencer.Node && id != r.a.OwnerPartner.Node })
+	x.Sequencer, x.OwnerPartner = r.a.OwnerPartner, record.Launch{Node: r.a.Admitted[third], Incarnation: uuidN(n + 80)}
+	return x
+}
+
+// Three volumes in one cluster: the first registration names all, and each is registered by its own. Without that the second one has
+// no place in the policy, and a repeat that names it does not say that all is well.
+func TestAuthorityRegisterSeveralVolumes(t *testing.T) {
+	e := startEtcdMembers(t, 1)
+	r := newRegistrar(t, e.endpoints[0], e.pki)
+	all := []record.NormalAuthority{r.a, r.ofVolume(8), r.ofVolume(9)}
+	var files []string
+	for _, a := range all {
+		files = append(files, writeSource(t, a, nil))
+	}
+	first, err := r.runFile(files[0], files[1], files[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := e.client(coord.Daemon)
+	if o, err := reader.Observe(t.Context(), uuidN(8)); err == nil && o.Activation != nil {
+		t.Fatalf("the volume of --also is registered itself: %+v", o)
+	}
+	for i, a := range all[1:] {
+		r.s.configs[0].VolumeID = a.Volumes[0].Volume.String()
+		writeAllOrigin(t, configName(r.s.configs[0]), r.s.configs[0])
+		said, err := r.runFile(files[i+1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := reader.Observe(t.Context(), a.Volumes[0].Volume)
+		if err != nil || o.Activation == nil || o.Activation.Activation.Authority != hexHash(h) || said["policy_revision"] != first["policy_revision"] {
+			t.Fatalf("said %v, has %+v, %v", said, o, err)
+		}
+	}
+	r.s.configs[0].VolumeID = uuidN(7).String()
+	writeAllOrigin(t, configName(r.s.configs[0]), r.s.configs[0])
+	if again, err := r.runFile(files[0], files[1], files[2]); err != nil || again["revision"] != first["revision"] {
+		t.Fatalf("again: %v, %v", again, err)
+	}
+	if _, err := r.runFile(files[0], writeSource(t, r.ofVolume(10), nil)); !errors.Is(err, coord.ErrOtherPolicy) {
+		t.Fatalf("a volume that the policy lacks: %v", err)
+	}
+}
+
+func TestAuthorityRegisterRefusesOthers(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(x *record.NormalAuthority)
+		want   string
+	}{
+		"the same volume":        {func(x *record.NormalAuthority) { x.Volumes[0].Volume = uuidN(7) }, "there twice"},
+		"the same configuration": {func(x *record.NormalAuthority) { x.Volumes[0].Configuration = uuidN(15) }, "there twice"},
+		"cluster":                {func(x *record.NormalAuthority) { x.Cluster = uuidN(2) }, "it is of cluster"},
+		"registry revision":      {func(x *record.NormalAuthority) { x.RegistryRevision = 2 }, "at registry revision 2"},
+		"epoch":                  {func(x *record.NormalAuthority) { x.Volumes[0].Epoch = 2 }, "only a first authority"},
+		"another node": {func(x *record.NormalAuthority) {
+			ids := sortedIDs(x.Sequencer.Node, x.OwnerPartner.Node, uuidN(99))
+			x.Admitted, x.Volumes[0].Replicas = ids, ids
+		}, "exactly the three admitted nodes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRegistrar(t, closedEndpoint(t), newEtcdPKI(t))
+			x := r.ofVolume(8)
+			c.change(&x)
+			if _, err := r.runFile(writeSource(t, r.a, nil), writeSource(t, x, nil)); err == nil || !strings.Contains(err.Error(), c.want) || errors.Is(err, coord.ErrUnavailable) {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

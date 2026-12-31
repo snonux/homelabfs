@@ -30,6 +30,7 @@ const (
 
 	vmFiles = 8 // that a client writes, one after the other
 	vmPause = 100 * time.Millisecond
+	vmPace  = 5 * time.Second // of a client with a steady pace
 )
 
 func vmFile(client string, n int) string { return client + itoa(n%vmFiles) }
@@ -69,7 +70,11 @@ func TestTakeoverVMDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir != "" {
-		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir)}
+		volume, err := fsapi.ParseUUID(c.VolumeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir), volume: volume}
 		go x.writes(ctx)
 		go x.answers(ctx)
 		go x.rows(ctx)
@@ -124,10 +129,11 @@ func (d *vmDelivery) ends(ctx context.Context) {
 type vmLoad struct {
 	serve     *replicationServe
 	dir, name string
+	volume    fsapi.UUID
 }
 
 func (x *vmLoad) call(ctx context.Context, c fsapi.Command) (fsapi.Result, error) {
-	c.Mount = uuidN(7)
+	c.Mount = x.volume
 	request := fsapi.NewRequest(clientRoot)
 	if err := x.serve.node.Client().Dispatch(ctx, request, c); err != nil {
 		return fsapi.Result{}, err
@@ -166,6 +172,18 @@ func (x *vmLoad) writes(ctx context.Context) {
 			refused = x.tells(refused, err)
 		}
 		n++
+		x.paces(ctx)
+	}
+}
+
+// paces waits between two calls of a client if the file "pace" is there. Without it the clients write as fast as they can.
+func (x *vmLoad) paces(ctx context.Context) {
+	if _, err := os.Stat(x.dir + "/pace"); err != nil {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(vmPace):
 	}
 }
 

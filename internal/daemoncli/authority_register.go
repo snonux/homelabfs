@@ -28,6 +28,7 @@ import (
 type registerArgs struct {
 	config, source, cert, key string
 	cluster                   fsapi.UUID
+	also                      []string // the first authorities of the other volumes of the cluster
 }
 
 func parseAuthorityRegister(args []string, stderr io.Writer) (registerArgs, error) {
@@ -39,11 +40,18 @@ func parseAuthorityRegister(args []string, stderr io.Writer) (registerArgs, erro
 	f.StringVar(&a.cert, "etcd-cert", "", "certificate of an etcd user with the operator's and the controller's rights, not the daemon's")
 	f.StringVar(&a.key, "etcd-key", "", "private key of that user")
 	id := f.String("cluster", "", "UUID of the static cluster the authority must name")
+	f.Func("also", "the first authority of another volume of the same cluster, once for each: the policy takes no volume later, so the first registration of the cluster names all. It is not registered itself", func(name string) error {
+		if name == "" {
+			return errors.New("no file")
+		}
+		a.also = append(a.also, name)
+		return nil
+	})
 	if err := f.Parse(args); err != nil {
 		return a, err
 	}
 	if a.config == "" || a.source == "" || a.cert == "" || a.key == "" || *id == "" || f.NArg() != 0 {
-		return a, errors.New("authority-register requires --config FILE --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE and no positional arguments")
+		return a, errors.New("authority-register requires --config FILE --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE, takes --also FILE, and no positional arguments")
 	}
 	var err error
 	if a.cluster, err = fsapi.ParseUUID(*id); err != nil {
@@ -98,6 +106,9 @@ func firstInEtcd(ctx context.Context, c Config, o registerArgs) (coord.Policy, c
 		return coord.Policy{}, coord.First{}, err
 	}
 	registry, err := registryOf(ctx, c, a)
+	if err == nil {
+		registry, err = withOthers(registry, a, o.also)
+	}
 	if err != nil {
 		return coord.Policy{}, coord.First{}, err
 	}
@@ -117,8 +128,8 @@ func firstInEtcd(ctx context.Context, c Config, o registerArgs) (coord.Policy, c
 // where this node knows better. An etcd that was set up anew has nothing to say against
 // the first authority after a takeover, so what the node's disk says of one counts.
 func checkFirstOfVolume(c Config, a record.NormalAuthority) error {
-	if a.ManifestVersion != 1 || len(a.Volumes) != 1 || a.Volumes[0].Epoch != 1 {
-		return errors.New("only a first authority is registered: manifest version 1 over one volume at epoch 1")
+	if err := checkFirstForm(a); err != nil {
+		return err
 	}
 	stored, err := normalnode.HasSuccessorFiles(c.AllOriginAuthority)
 	if err != nil {
@@ -141,6 +152,13 @@ func checkFirstOfVolume(c Config, a record.NormalAuthority) error {
 	}
 	if !bytes.Equal(have, want) {
 		return fmt.Errorf("another authority is installed at %s", c.AllOriginAuthority)
+	}
+	return nil
+}
+
+func checkFirstForm(a record.NormalAuthority) error {
+	if a.ManifestVersion != 1 || len(a.Volumes) != 1 || a.Volumes[0].Epoch != 1 {
+		return errors.New("only a first authority is registered: manifest version 1 over one volume at epoch 1")
 	}
 	return nil
 }
@@ -176,6 +194,46 @@ func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluste
 	if m.Cluster != a.Cluster || m.Revision != a.RegistryRevision || len(m.Volumes) != 0 {
 		return m, fmt.Errorf("the static cluster file has to be cluster %s at registry revision %d, without volumes", a.Cluster, a.RegistryRevision)
 	}
+	volume, err := registryVolume(m, a)
+	if err != nil {
+		return m, err
+	}
+	m.Volumes = []cluster.Volume{volume}
+	_, err = cluster.New(m)
+	return m, err
+}
+
+// withOthers adds the volumes of the other first authorities of the cluster to m, which has that of a. Each volume of a node has a
+// daemon and directories of its own, so what this node's disk says of the others is not asked here: their own registration does.
+func withOthers(m cluster.Config, a record.NormalAuthority, files []string) (cluster.Config, error) {
+	for _, name := range files {
+		x, err := readAuthority(name)
+		if err == nil {
+			err = checkFirstForm(x)
+		}
+		if err == nil && (x.Cluster != a.Cluster || x.RegistryRevision != a.RegistryRevision) {
+			err = fmt.Errorf("it is of cluster %s at registry revision %d, not of %s at %d", x.Cluster, x.RegistryRevision, a.Cluster, a.RegistryRevision)
+		}
+		var volume cluster.Volume
+		if err == nil {
+			volume, err = registryVolume(m, x)
+		}
+		if err == nil && slices.ContainsFunc(m.Volumes, func(v cluster.Volume) bool {
+			return v.ID == volume.ID || v.History.Configuration == volume.History.Configuration
+		}) {
+			err = fmt.Errorf("its volume %s or its configuration is there twice", volume.ID)
+		}
+		if err != nil {
+			return m, fmt.Errorf("--also %s: %w", name, err)
+		}
+		m.Volumes = append(m.Volumes, volume)
+	}
+	_, err := cluster.New(m)
+	return m, err
+}
+
+// registryVolume is the volume of a as the registry m has it.
+func registryVolume(m cluster.Config, a record.NormalAuthority) (cluster.Volume, error) {
 	var admitted []fsapi.UUID
 	for _, n := range m.Nodes {
 		if n.Admission == cluster.Admitted {
@@ -185,7 +243,7 @@ func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluste
 	slices.SortFunc(admitted, func(x, y fsapi.UUID) int { return bytes.Compare(x[:], y[:]) })
 	v := a.Volumes[0]
 	if !slices.Equal(admitted, a.Admitted) || !slices.Equal(v.Replicas, a.Admitted) || len(admitted) != 3 {
-		return m, errors.New("the authority has to admit exactly the three admitted nodes of the static cluster file, each with a copy")
+		return cluster.Volume{}, errors.New("the authority has to admit exactly the three admitted nodes of the static cluster file, each with a copy")
 	}
 	volume := cluster.Volume{ID: v.Volume, History: cluster.History{Generation: a.RecoveryGeneration, Configuration: v.Configuration, Epoch: v.Epoch, CoordinatorTerm: 1}}
 	for _, node := range v.Replicas {
@@ -198,9 +256,7 @@ func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluste
 		}
 		volume.Members = append(volume.Members, cluster.Member{Node: node, Role: role})
 	}
-	m.Volumes = []cluster.Volume{volume}
-	_, err = cluster.New(m)
-	return m, err
+	return volume, nil
 }
 
 // registerFirst uses the endpoints and the trust root of the daemon, and the certificate of

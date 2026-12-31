@@ -317,7 +317,7 @@ before clients write: the gate stays closed without it.
 A takeover needs the first authority in etcd (`ad5`, T17). Run once for each formation, on one node, **after
 `authority-first` and before the three `authority-install`**:
 
-`homelabfs authority-register --config CONFIG --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE`
+`homelabfs authority-register --config CONFIG --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE [--also FILE]...`
 
 It takes the endpoints and the trust root from the configuration (`all_origin_etcd_*`), and the certificate of an
 etcd user with the rights of `coord.Permissions` for the operator and the controller. The daemon's certificate
@@ -332,8 +332,8 @@ is there: bring it for this command and take it away afterwards.
   and after another start A is not the A of the file. `authority-install` refuses that order now; whoever finds the file installed
   first all the same does not register it, as that only spends the cluster ID too. Without an ordered formation the daemons serve as before, and a
   node takes the grant at its next start.
-- **One cluster ID takes one file, for good.** If the formation fails after this command, or the file is lost, a file
-  that is built again is refused, and so is a second volume. The way out is a new formation with a new cluster ID
+- **One cluster ID takes one file for each volume, for good.** If the formation fails after this command, or the file is lost, a file
+  that is built again is refused, and so is a volume that the policy lacks ([several volumes](#several-volumes-in-one-cluster)). The way out is a new formation with a new cluster ID
   and new control directories. Nothing raises a stored policy yet.
 - **For an ordered formation** build the file with [`--ordered`](#the-first-authority-of-an-ordered-formation).
 - **The same file again is no error** and changes nothing, so repeat the command after a lost answer. Give it
@@ -345,6 +345,30 @@ is there: bring it for this command and take it away afterwards.
 - **Refused by what etcd has:** another authority, grant or attempt for the volume; another policy. Nothing is
   replaced, and there is no switch for it.
 - **Not a repair** for an etcd that was set up anew: after a takeover the first authority is history.
+
+### Several volumes in one cluster
+
+A daemon serves one volume. Several volumes on the same three nodes are several daemons on each node, each with its own
+configuration, control directory, journal, sockets and `all_origin_port`. Each volume has its own authority, so it can have another
+node as its A, and a takeover of one leaves the others alone.
+
+- **One cluster ID and one ID for a node, in all volumes,** if the volumes are to be taken over: the allowlist of the fence broker knows one
+  node and one cluster for each guest. Make the first control directory with `node-init --control DIR` and each further one of that node with
+  `--node-id ID`. Two directories of one node **for one volume** must never both run. Nothing notices it, as each directory has its own
+  lock: that is on the operator.
+- **The first registration names all.** The policy in etcd takes no volume later. So build the first authority of every volume, then register
+  each, before any install. The first `authority-register` gets `--also FILE` once for each of the others; it puts them into the policy and
+  registers only its own. The later ones need no `--also`. If one was forgotten or has to come later, if its file is built
+  again after that, or if it never forms, only a new cluster ID helps.
+- **The broker's plan names every volume of a guest,** with the roles sequencer, partner and replica, as a stop of the guest ends all its daemons. A takeover of one volume
+  therefore stops the old A's guest also for the volumes that are healthy there: they lose that node, as in a power cut.
+- **Memory.** A daemon with the keys for the takeover fence limits itself to 5/8 of the system's memory. With several, give each a `GOMEMLIMIT`.
+- **The broker's own [inventory](Fence-store.md#collateral-inventory)** names each volume of a guest in `all_origin_volumes`, and refuses a stop while
+  the guests differ in that. So configure a new volume at all three nodes before a takeover can be needed. All daemons of a guest load the same
+  cluster file, byte for byte. Still open: the command that writes that document; it should compare the volumes with those in etcd.
+
+*Decided 2026-12-31 under the owner's delegation; the owner may override:* one daemon stays with one volume, and a policy is not raised.
+Tried in VMs at a low load by the row `ThreeVolumes` ([run sheet](../lab/Native-suite.md#8-rows-in-vms)).
 
 ## Local verification and remaining gates
 

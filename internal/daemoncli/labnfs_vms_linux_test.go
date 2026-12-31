@@ -41,6 +41,10 @@ type labVMs struct {
 	keys      func(m int, c *Config, e *etcdMembers) // changes a configuration before it is written, or nil
 	tags      string                                 // of the build
 	daemon    string                                 // another program than homelabfs replication-serve, or ""
+	volume    record.UUID
+	port      int       // of the replication
+	nodeIDs   [3]string // that the nodes have already, as they have another volume too; or ""
+	also      []string  // the other volumes' first authorities, files on A's VM
 }
 
 // vm is a command of tools/cloud/vm.sh.
@@ -135,7 +139,7 @@ func newLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 	if len(names) != 4 {
 		t.Skip("HFS_M1_VMS does not name four VMs (A, B, C, client): run tools/cloud/three-nodes.sh")
 	}
-	v := &labVMs{export: export, names: [4]string(names), dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
+	v := &labVMs{export: export, names: [4]string(names), volume: uuidN(7), port: 7640, dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
 		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: &serveCluster{t: t}}}}
 	for m, name := range names {
 		out, err := v.vm(t.Context(), "address", name).Output()
@@ -188,10 +192,14 @@ func (v *labVMs) prepare(m int) {
 	v.putFile(m, "homelabfs", filepath.Join(v.bin, "homelabfs"))
 	v.on(m, nil, "chmod 700 "+v.dir+"/homelabfs"+v.given(v.dir+" "+v.dir+"/mount"))
 	var node nodeIdentity
-	if err := json.Unmarshal(v.homelabfs(m, "node-init --control "+v.dir+"/control"), &node); err != nil {
+	init := "node-init --control " + v.dir + "/control"
+	if v.nodeIDs[m] != "" {
+		init += " --node-id " + v.nodeIDs[m]
+	}
+	if err := json.Unmarshal(v.homelabfs(m, init), &node); err != nil {
 		v.t.Fatal(err)
 	}
-	v.configs[m] = Config{FormatVersion: 1, NodeID: node.NodeID, VolumeID: uuidN(7).String(), ControlDir: v.dir + "/control", VolumeDir: v.dir + "/volume", Mountpoint: v.dir + "/mount"}
+	v.configs[m] = Config{FormatVersion: 1, NodeID: node.NodeID, VolumeID: v.volume.String(), ControlDir: v.dir + "/control", VolumeDir: v.dir + "/volume", Mountpoint: v.dir + "/mount"}
 	if v.prepared != nil {
 		v.prepared(m)
 	}
@@ -200,13 +208,16 @@ func (v *labVMs) prepare(m int) {
 // configure starts the etcd and gives each VM its configuration.
 func (v *labVMs) configure() *etcdMembers {
 	v.t.Helper()
-	e := startEtcdMembers(v.t, max(1, v.members))
+	e := v.etcd
+	if e == nil { // no other volume has one
+		e = startEtcdMembers(v.t, max(1, v.members))
+	}
 	ca, cert, key := e.pki.client(v.t)
 	for m := range v.configs {
 		c := &v.configs[m]
 		v.export(c, v.addresses[m]+":20490")
 		c.AllOriginNFSLabClient = v.addresses[3]
-		c.AllOrigin, c.AllOriginAuthority, c.AllOriginCluster, c.AllOriginPort = true, filepath.Join(c.ControlDir, "authority"), v.dir+"/cluster.json", 7640
+		c.AllOrigin, c.AllOriginAuthority, c.AllOriginCluster, c.AllOriginPort = true, filepath.Join(c.ControlDir, "authority"), v.dir+"/cluster.json", v.port
 		for _, endpoint := range e.endpoints {
 			c.AllOriginEtcdEndpoints = append(c.AllOriginEtcdEndpoints, strings.Replace(endpoint, "127.0.0.1", hostFromVM, 1))
 		}
@@ -345,6 +356,16 @@ func TestLabNFSThreeVMs(t *testing.T) {
 // node writes its public identity; A's VM makes the source from the three files.
 func (v *labVMs) form() record.NormalAuthority {
 	v.t.Helper()
+	v.builds()
+	if v.ordered() {
+		v.register()
+	}
+	return v.installs()
+}
+
+// builds has the first authority built, in the file exchange/source at A.
+func (v *labVMs) builds() {
+	v.t.Helper()
 	var from, kind string
 	if v.ordered() {
 		kind = "--ordered "
@@ -360,9 +381,11 @@ func (v *labVMs) form() record.NormalAuthority {
 		from += " --" + node + " " + v.dir + "/" + file
 	}
 	v.homelabfs(0, "authority-first --disposable-validation "+kind+"--from-identities"+from+" --output "+v.dir+"/exchange/source")
-	if v.ordered() {
-		v.register()
-	}
+}
+
+// installs brings the file to all nodes and installs it.
+func (v *labVMs) installs() record.NormalAuthority {
+	v.t.Helper()
 	raw := v.on(0, nil, "cat "+v.dir+"/exchange/source")
 	for m := range v.configs {
 		if m != 0 {

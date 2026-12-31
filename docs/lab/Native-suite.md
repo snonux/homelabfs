@@ -8,7 +8,7 @@
 > clients that write while a node, its links or etcd fail).
 
 Status, 2026-12-31: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). Since then fifteen rows have tests with writing
+machine and on three FreeBSD VMs (section 6). Since then sixteen rows have tests with writing
 clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
 
@@ -22,7 +22,7 @@ carries production, so no window opens there until Paul decides how lab work goe
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-What no test here has yet: several volumes (R06), and a new partner or a fourth node beside a living owner (the rest of
+What no test here has yet: a new partner or a fourth node beside a living owner (the rest of
 R03 and F05).
 
 In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
@@ -213,6 +213,7 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `PartnerStops` | parts of R03 | B goes down and stays down, and A and C are healthy. Once its daemon is stopped in the middle of its clients' writes. Once it loses its power just after a write, with its last frames not on A's disk as the test looked last. Each time C's clients get 150 more confirmations, far beyond the 63 changes at which all writes once ended, A's checkpoints go on, and every confirmed write is there. After the power cut A wrote B's missing frames to its disk by itself | the stop in order shows the outcome only: it could pass by luck without the repair. Before the power cut a switch in the test's daemon ends B's delivery, and only one of B's clients writes; C's rest until B is gone. A B that dies with a write of its own open stops all writes until a takeover, by design |
 | `PartnerRestarts` | parts of R03 | B loses its power with its clients at rest, and starts again beside a healthy A. C goes on writing. A's count of what B has stands still, B gets no more of A's journal, is not READY and confirms nothing. The next takeover, a cold start at C, stops A, and at the end B has all of A's journal | B is not replaced under a living A: the owner moves to C. A B that dies with a write of its own open: then writes stop until the takeover |
 | `AllRestart` | R09, in the order C, B, A | C loses its power first, so it lacks what B's clients were told of after that; then A and B go in the middle of calls. With all three there again nobody is READY and nothing is confirmed. C, which knows the least, takes over by a cold start and has every confirmed call. The old owner comes back as a copy | the order B, C without A, and a power cut of the whole host: `TestLabTakeoverColdThreeVMs` and `TestLabTakeoverHostCutThreeVMs` (`ad5`). A disk that loses what was not synced: the host keeps it |
+| `ThreeVolumes` | R06 | three volumes on three nodes, each with another node as its A, so three daemons in each VM. A node loses its power: it is A of the first volume, C of the second and B of the third. The first confirms nothing until its C has taken it over with its B. The other two go on from the cut to beyond the end of the takeover, and no client there waited longer than a minute (17 seconds in the run of 2026-12-31, with clients that write once in 5 seconds). They keep their first authority, nobody reserved an attempt at them, and the A of the second counts what its lost C lacks. Every confirmed call is there in all three | a node that dies with a write of its own open: that stops the volume until a takeover, by design, so its clients in the second and third volume rest before the cut. What a lost B stops at A itself, as A serves no clients. Volumes under load: with clients at full speed writes in the other two volumes waited up to 2.5 minutes, and about one record in ten was refused (`NO_SPACE`, `UNAVAILABLE`), as A's checkpoints read the whole history and took up to 3.5 minutes ([notes](../todo-notes/205.md)). The new B of the third volume, and the return of the lost node. A takeover while the old A's guest still runs: the fence then stops it for all three volumes |
 | `TakeoverRace` | part of F05 | A dies, and the command is given at B and at C at the same moment. One attempt gets the volume and finishes. The other command is refused or its attempt ends, and it stops nobody. Only C serves, with every confirmed call | both attempts at etcd together (`TestTakeoverTwoCommandsAtOnce`, in one process), the replacement of a partner, a fourth node, and a client that moves its mount |
 
-F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R06 (several volumes on three nodes).
+F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`.
