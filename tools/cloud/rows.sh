@@ -9,7 +9,7 @@
 #   PartnerStops                                       12 minutes, two volumes one after the other
 #   PartnerRestarts                                    34 minutes, with a whole takeover
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
-#   ThreeVolumes                                       XX minutes, with a whole takeover; 3 GB of memory for each VM
+#   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
