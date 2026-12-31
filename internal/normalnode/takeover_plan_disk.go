@@ -105,6 +105,8 @@ type planDisk struct {
 	selected      uint64 // the highest of which a certificate is known here
 	began         bool   // the authorities before this one had one, as far as this node has what this one began with
 	transaction   string // the first frame of one, or empty
+	keptWhole     bool   // B's journal has the end of what it kept in memory (record.PartnerKept)
+	runs          planRuns
 	dependencies  []transition.Dependency
 	work          int64                // the same of all that a report of this disk reads
 	wrote         map[record.UUID]bool // the launches of this node that have a frame here
@@ -115,6 +117,7 @@ type planDisk struct {
 	unverified    int64                // the bytes of its baseline that are left to read
 
 	authority record.NormalAuthority
+	hash      record.Hash       // of it
 	cuts      []record.TornTail // those of the streams
 	longest   func(raw []byte, stream record.OriginStream) (uint64, error)
 
@@ -192,7 +195,7 @@ func (n *Node) planDisk(ctx context.Context, a record.NormalAuthority, hash reco
 func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash record.Hash, kept *planKept) (d planDisk) {
 	c := n.catchUp.Load()
 	d = n.planMemory(hash)
-	d.kept, d.authority = kept, a
+	d.kept, d.authority, d.hash = kept, a, hash
 	defer func() { d.kept = nil }()
 	d.stopped = n.stoppedUnder(hash)
 	d.closed = d.stopped && n.promises != nil && errors.Is(n.promises.Shut(a), promise.ErrClosed)
@@ -400,6 +403,8 @@ func (d planDisk) reports() error {
 		return d.starts
 	case d.begun > d.mostStarts():
 		return fmt.Errorf("this node was started %d times under its control directory; a report has room for %d, and here %d of them are left for later starts", d.begun, record.MaxReportStarts, record.MaxReportStarts-d.mostStarts())
+	case !d.closed && d.work <= most && d.work+d.runs.more() > most: // closed: to refuse would open nothing, and the evidence can be larger
+		return fmt.Errorf("the journals and copies here have %d MiB of frames, each with 1 KiB more than its bytes, and with what the authority began from and what this node keeps in memory a successor would begin from more than %d MiB", d.work>>20, most>>20)
 	case d.work > most:
 		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", most>>20)
 	case own > maxReportJournals:
@@ -419,6 +424,9 @@ func (d planDisk) works() (out []record.JournalWork) {
 		if s.work > 0 {
 			out = append(out, record.JournalWork{Stream: s.stream, Bytes: s.work})
 		}
+	}
+	if more := d.runs.more(); more > 0 && !d.closed {
+		out = append(out, record.JournalWork{Stream: d.runs.journal(d.authority, d.hash), Bytes: uint64(more)})
 	}
 	return out
 }

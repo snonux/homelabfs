@@ -50,6 +50,7 @@ type planKept struct {
 	still     stillness           // of the looks at journals that nobody opened
 	looks     segment.OriginLooks // and how far they are verified
 	check     closurestore.Checks // how far the baseline of the checkpoint is
+	began     beganCheck          // and what an authority with transactions began from
 	cuts      []record.TornTail   // each frame was asked about these (planDisk.deniesCuts)
 	streams   map[record.OriginStream]*keptStream
 	now       func() time.Time // nil is time.Now
@@ -75,6 +76,7 @@ type frameFacts struct {
 	slot, selected uint64 // the highest of the authority
 	slotAt         uint64 // the last frame that names a slot of it; 0 for none
 	transaction    uint64 // the last frame of one
+	keptWhole      bool   // see planDisk
 	acted          uint64 // the last frame that serving a client needs, or that this does not know (idleKind)
 	dependencies   []factDependency
 	words          []factWord // of an own journal (planDisk.words)
@@ -102,6 +104,7 @@ type factWord struct {
 func (f *frameFacts) then(older frameFacts) {
 	f.slot, f.selected, f.work = max(f.slot, older.slot), max(f.selected, older.selected), f.work+older.work
 	f.disk += older.disk
+	f.keptWhole = f.keptWhole || older.keptWhole
 	if f.slotAt == 0 {
 		f.slotAt = older.slotAt
 	}
@@ -371,6 +374,9 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash 
 	if ref.Stream.Origin == d.self {
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
+	if p, ok := n.Payload.(record.PartnerKept); ok {
+		f.keptWhole = p.Closes() && p.Authority == hash
+	}
 	if f.denials, err = d.deniesCuts(raw); err != nil {
 		return f, err
 	}
@@ -417,6 +423,7 @@ func (d *planDisk) gather() {
 	for i := range d.streams {
 		s := &d.streams[i]
 		d.slot, d.selected, d.work = max(d.slot, s.facts.slot), max(d.selected, s.facts.selected), d.work+int64(s.work) //nolint:gosec // bytes of one disk
+		d.keptWhole = d.keptWhole || s.facts.keptWhole
 		for _, l := range s.facts.launches {
 			if d.wrote == nil {
 				d.wrote = map[record.UUID]bool{}
