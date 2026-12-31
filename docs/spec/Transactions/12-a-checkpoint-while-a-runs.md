@@ -202,7 +202,8 @@ The rest is a plan.
      published them, and its receipts of older operations are in another epoch. So a producer must
      not take its running view for them. It replays, and so does each node that proves (item 4):
      the same prefix from the same start gives the same bytes. From another start the receipts of
-     the operations below it keep their epoch, as in part 11.
+     the operations below it keep their epoch, as in part 11. In a daemon there are none
+     ([part 15](15-memory-below-a-start.md), item 8).
    - *What holds the pair together.* `StartFacts` puts the digests of the images into the
      checkpoint. `TransactionPrefix.StartInside` gives a start only for a checkpoint that names
      these images and stands every check of item 8. A recovery refuses other images than the start
@@ -506,6 +507,8 @@ The rest is a plan.
       to have a frame there that begins so (zeros in the end are parts that were not written back), unless the copy has it by now or the start covers it. If not, that disk is in
       an older state or was not handed in: `WAITING(disk)`.
       It waits too where zeros stand in place of the end of the frame, as the opening of a copy does.
+      A seal at the end of a copy says the same, whole or cut or set aside: the receiver seals only with the next frame in its hand. A copy of
+      which nobody can tell how it ends puts its disk in doubt.
     - *Serials.* The successor counts on from the highest serial of each authority. What the journals do not say
       any more, the start does (`Highest`).
     - *A second try* takes the start that the kept takeover names (item 11), though the nodes agreed on a later one since.
@@ -548,5 +551,5 @@ The rest is a plan.
     Checked over three nodes with real trims, each recovery against the full replay of the untrimmed disks:
     `TestTheNodesTrimBelowTheAgreedStarts` (two authorities), `TestPowerCutInATrimBelowAStart` (the power of one node or of all
     goes before each sync), `TestWhatHoldsATrimBelowAStart`, `TestATrimGoesOnUnderTheStartOfItsRelease`,
-    `TestAnAgreedStartEndsBsPin`, and for the cut end `TestARecoveryLeavesOutTheCutEndOfACopy` and
+    `TestAnAgreedStartEndsBsPin`, and for the cut end `TestARecoveryLeavesOutTheCutEndOfACopy`, `TestASealInACopyShowsWhatItsOriginHad` and
     `TestAnEndSetAsideShowsWhatItsOriginHad`. Attacks: `TestReview6e2…`. No daemon sets a `startLeaser`.

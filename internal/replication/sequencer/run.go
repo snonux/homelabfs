@@ -19,7 +19,7 @@ import (
 // This file makes the Machine the one order of ordinary and phase grants
 // (docs/spec/Transactions/05-one-order.md, r15 slice 4a). Its third holder, beside
 // a slot and a barrier, is a run of the phase engine (origintxn). Runs are
-// disabled unless allowRuns was called, and only tests call it. The view and the
+// disabled unless allowRuns was called, which only NewWithRuns does. The view and the
 // verifier know a slot above the visible cut (4b), and M does (4c, memory.OneOrder); a
 // checkpoint refuses.
 //

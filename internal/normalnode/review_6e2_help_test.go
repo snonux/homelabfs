@@ -13,8 +13,13 @@ import (
 // older lets the journal of stream on disk end at frame last, as in an older state of that disk.
 func (w *cutWorld) older(disk *vfs.Simulator, stream record.OriginStream, last uint64) {
 	w.t.Helper()
+	w.olderIn(disk, segment.OriginDirectory(stream), last)
+}
+
+func (w *cutWorld) olderIn(disk *vfs.Simulator, dir string, last uint64) {
+	w.t.Helper()
 	var lost []string
-	w.files(disk, segment.OriginDirectory(stream), func(name string) bool {
+	w.files(disk, dir, func(name string) bool {
 		n := fileNumber(name)
 		if strings.HasSuffix(name, ".hfsn") && n > last || strings.HasSuffix(name, ".seal") && (n+1)*4 > last {
 			lost = append(lost, name)

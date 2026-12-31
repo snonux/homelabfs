@@ -77,9 +77,29 @@ func (s *Store) Open(serial uint64) bool {
 	return p != nil && p.next.cut == nil && p.claim.Stage.Slot.Serial <= serial
 }
 
-// HalfFull reports that half of the claims or of the versions are taken: it is time to retire some.
+// receiptBytes is about what a receipt takes of Limits.MaxSnapshotBytes.
+const receiptBytes = 150
+
+// HalfFull reports that half of the claims or of the versions are taken, or of the bytes that the files leave: it is
+// time to retire some. The receipts take those bytes, and only a retirement gives them back (floor.go).
 func (s *Store) HalfFull() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return 2*len(s.claims) >= s.config.Limits.Claims || 2*len(s.versions) > s.config.Limits.Versions
+	if s.closed {
+		return false
+	}
+	if 2*len(s.claims) >= s.config.Limits.Claims || 2*len(s.versions) > s.config.Limits.Versions {
+		return true
+	}
+	var taken, given int64 // given: a retirement took their claims out, and the next change leaves them out
+	for volume, image := range s.selected.images {
+		for _, r := range image.Image.Receipts {
+			if r.Sequence > s.floors[volume] {
+				taken += receiptBytes
+			} else {
+				given += receiptBytes
+			}
+		}
+	}
+	return taken > 0 && taken >= s.config.Limits.MaxSnapshotBytes-s.selected.bytes+given
 }

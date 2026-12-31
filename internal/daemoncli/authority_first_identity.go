@@ -83,6 +83,9 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 	if err := checkFirstMode(c, ordered); err != nil {
 		return zero, err
 	}
+	if c.AllOriginTransactions && !ordered {
+		return zero, errors.New("authority-first-identity without --ordered has no word for all_origin_transactions: make the authority with authority-first from the three configurations")
+	}
 	if err := checkFirstPaths(c, dst); err != nil {
 		return zero, err
 	}
@@ -99,7 +102,7 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 		return zero, fmt.Errorf("authority-first-identity node %s: %w", c.NodeID, err)
 	}
 	t := firstTermsOf(c)
-	return firstNode{takeover: t.takeover, gate: t.gate, restored: t.restored, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
+	return firstNode{takeover: t.takeover, gate: t.gate, restored: t.restored, transactions: t.transactions, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
 		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.namelessEnd, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}}, nil
 }
 
@@ -142,7 +145,7 @@ func identifiedAuthority(names [3]string, ordered bool) (record.NormalAuthority,
 		}
 	}
 	m.Revision = ids[0].Revision
-	return newFirstAuthority(Config{VolumeID: ids[0].Volume, AllOriginPromiseGeneration: ids[0].Promise, AllOriginNamelessEnd: ids[0].Ends}, m, launches)
+	return newFirstAuthority(Config{VolumeID: ids[0].Volume, AllOriginPromiseGeneration: ids[0].Promise, AllOriginNamelessEnd: ids[0].Ends, AllOriginTransactions: ids[0].transactions}, m, launches)
 }
 
 // parse checks every value: the file came from another host, and what follows
@@ -174,5 +177,5 @@ func (x firstNode) agree(first firstNode) error {
 }
 
 func (x firstNode) terms() firstTerms {
-	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, retires: x.Retires, namelessEnd: x.Ends, takeover: x.takeover, gate: x.gate, restored: x.restored}
+	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, retires: x.Retires, namelessEnd: x.Ends, takeover: x.takeover, gate: x.gate, restored: x.restored, transactions: x.transactions}
 }

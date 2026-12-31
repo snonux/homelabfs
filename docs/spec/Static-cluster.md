@@ -296,7 +296,7 @@ installed authority, a journal that is more than a fresh birth record, or the bi
 not run, a registry with other nodes or volumes.
 
 An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Both say
-`all_origin_retirement` and `all_origin_nameless_end`, format 2 also `all_origin_takeover`, `all_origin_etcd_gate`, `all_origin_restored` and the ID of the
+`all_origin_retirement` and `all_origin_nameless_end`, format 2 also `all_origin_takeover`, `all_origin_etcd_gate`, `all_origin_restored`, `all_origin_transactions` and the ID of the
 formation. All three nodes need the same of each, and the authority says whether a file ends with its last name
 ([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file without one of its fields, of a build that was
 never released, says nothing of the setting and is refused: write it again.

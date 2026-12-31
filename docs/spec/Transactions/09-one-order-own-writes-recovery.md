@@ -250,9 +250,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
        every trim of a journal under runs, costs the next recovery its proof, never its safety. One
        more reason why no daemon sets runs.
      - On a B that is not A nothing brings a checkpoint to B's disk, so there the pin ends with the
-       authority only (item 4, P4). No daemon may set runs before the resync of a replica brings
-       A's checkpoint to B's disk, or it reaches `PIN_FULL` at every B; that is a task of its own,
-       and a condition of the key (part 6, item 8, 4d-6).
+       authority (item 4, P4), or with a start on which all nodes agree. For that start the key no longer waits
+       for the resync of a replica ([part 17](17-the-key.md), item 6).
      Tests: `TestBPinsItsCopyOfAsStreamFromTheOldestReleasedSlot`,
      `TestTheTrimOfBsCopyOfAsStreamTakesThePin`, `TestACheckpointOfAsClosureOnBsDiskEndsThePin`,
      `TestThePinOfALaunchThatDoesNotKnowEndsAtTheCopysEnd`,

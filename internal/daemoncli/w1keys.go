@@ -54,7 +54,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginAdminPolicy != "" || c.AllOriginAdminRecoveryDir != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
 		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginReplicaResync || c.AllOriginReplicationInterface != "" || c.AllOriginSecurityLog || c.AllOriginTakeover ||
-		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate || c.AllOriginRestored || hasFenceKey(c)
+		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate || c.AllOriginRestored || c.AllOriginTransactions || hasFenceKey(c)
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -114,9 +114,9 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_etcd_endpoints, all_origin_etcd_ca, all_origin_etcd_cert and all_origin_etcd_key go together")
 	case c.AllOriginEtcdWatch && !etcd:
 		return fmt.Errorf("all_origin_etcd_watch requires the all_origin_etcd keys")
-	case c.AllOriginTakeover && (!c.AllOriginRetirement || !c.AllOriginReadiness || !etcd):
-		// Retirement brings checkpoints, client I/O, retention, promises and admin.
-		return fmt.Errorf("all_origin_takeover requires all_origin_retirement, all_origin_readiness and the all_origin_etcd keys")
+	case c.AllOriginTakeover && (!c.AllOriginRetirement && !c.AllOriginTransactions || !c.AllOriginReadiness || !etcd):
+		// Either of the two brings client I/O, retention, promises and admin, and lets A forget: retirement below checkpoints, transactions below the agreed starts.
+		return fmt.Errorf("all_origin_takeover requires all_origin_retirement or all_origin_transactions, all_origin_readiness and the all_origin_etcd keys")
 	case len(c.AllOriginEtcdEndpoints) > 16:
 		return fmt.Errorf("at most 16 all_origin_etcd_endpoints")
 	}
@@ -150,7 +150,7 @@ func checkW1Keys(c Config, statusOnly bool) error {
 	if err := checkRecoveryDir(c); err != nil {
 		return err
 	}
-	if err := errors.Join(checkReplicaInspect(c), checkReplicaResync(c)); err != nil {
+	if err := errors.Join(checkReplicaInspect(c), checkReplicaResync(c), checkTransactions(c)); err != nil {
 		return err
 	}
 	if statusOnly || c.AllOriginEtcdKey == "" {
@@ -224,7 +224,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Checkpoints, r.PlanSnapshotRequests = &normalnode.CheckpointOptions{FromCatchUp: true}, !c.AllOriginClientIO // 9b5: clients have a planner
 	}
 	if c.AllOriginClientIO {
-		r.Client = &normalnode.ClientOptions{Retirement: c.AllOriginRetirement} // 9d5
+		r.Client = &normalnode.ClientOptions{Retirement: c.AllOriginRetirement || c.AllOriginTransactions} // 9d5
+		r.Transactions = transactionsOf(c)
 		if c.AllOriginCheckpoints {
 			r.Client.Checkpoints = &normalnode.ClientCheckpoints{} // slice 6b
 		}

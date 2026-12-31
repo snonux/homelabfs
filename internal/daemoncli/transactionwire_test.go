@@ -11,12 +11,12 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// The transaction request kinds (r15) have no key. Real daemons, with no
+// Without all_origin_transactions (r15) no daemon knows the transaction request kinds. Real daemons, with no
 // optional key and with every one that three daemons on loopback can have
 // together, still offer and negotiate the descriptor of the software before,
 // and an ask does not leave the node. The keys left out need a coordination
 // service, an emergency binding or a formation; for them, and for any other,
-// TestNoProgramOffersTransactions shows that nothing offers the kinds.
+// TestOnlyTheKeyOffersTransactions shows that nothing offers the kinds.
 func TestTransactionWireChangesNoDaemon(t *testing.T) {
 	const descriptor = "HFSNCAP\x00\x00\x03\x00\x03\x00\x03\x00\x03\x00\x00\x00\x00\x00\x00\x00\x03"
 	for name, set := range map[string]func(*Config){
@@ -69,12 +69,11 @@ func TestTransactionWireChangesNoDaemon(t *testing.T) {
 	}
 }
 
-// No program file calls the one switch that offers the kinds, so no key can
-// turn them on. The change that wires a transaction service replaces this test
-// by one of its key.
-func TestNoProgramOffersTransactions(t *testing.T) {
+// One place calls the switch that offers the kinds, and only for all_origin_transactions
+// (normalnode, startTransactions).
+func TestOnlyTheKeyOffersTransactions(t *testing.T) {
 	root := filepath.Join("..", "..")
-	files := 0
+	files, offers := 0, 0
 	for _, dir := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(name string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -86,7 +85,10 @@ func TestNoProgramOffersTransactions(t *testing.T) {
 			}
 			files++
 			if strings.Contains(string(raw), ".AdmitTransactionRequests(") || strings.Contains(string(raw), ".AdmitOneOrder(") {
-				t.Errorf("%s offers the transaction kinds", name)
+				if filepath.ToSlash(name) != "../../internal/normalnode/run_key.go" {
+					t.Errorf("%s offers the transaction kinds", name)
+				}
+				offers++
 			}
 			return nil
 		})
@@ -94,7 +96,7 @@ func TestNoProgramOffersTransactions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if files < 100 {
-		t.Fatalf("looked at %d files", files)
+	if files < 100 || offers != 1 {
+		t.Fatalf("looked at %d files, %d offer them", files, offers)
 	}
 }

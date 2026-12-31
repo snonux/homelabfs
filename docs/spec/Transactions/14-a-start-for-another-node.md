@@ -40,7 +40,7 @@ Status: 2026-12-30. Built, off by default, in Go only. A daemon gives and takes 
 
 5. **Limits.**
    - *A new disk of a node that wrote in this authority,* trimmed or not. A start needs what each node wrote, and each node sends only its own
-     journals. So nobody brings the old one back, no start is agreed, and the node says which kind of frame is missing. The next takeover waits
+     journals. So nobody brings the old one back, no start is agreed that takes in that node's first write, and the node says which kind of frame is missing. The next takeover waits
      too, by the name of that journal, unless it can begin at a later start.
    - *A new disk within an authority that trimmed already.* The start is given, but copies cannot begin in the middle of a journal. That is the work
      of a resync, and the one on request (`hb5`) excludes transactions. So it has no copies of those journals, and still no later start is agreed.

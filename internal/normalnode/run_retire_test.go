@@ -23,12 +23,18 @@ import (
 func newBelowWorld(t *testing.T, seed uint64, room int) *cutWorld {
 	t.Helper()
 	w := newCutWorld(t, seed, vfs.Lose)
+	limits := func(l *logicalview.Limits) {
+		l.Claims, l.Versions, l.Ledger, l.MaxSnapshotBytes = room, room+1, 1024, 256<<10
+	}
 	w.edit = func(m int, s *startsConfig) {
 		s.frames = 1 << 30
 		c := &w.nodes[m].r.roles.cfg
 		c.holds = func(ctx context.Context, frames []record.NormalRef) error { return w.svc[m].holds(ctx, frames) }
 		c.planner = resumingPlanner
-		c.Limits.Claims, c.Limits.Versions, c.Limits.Ledger, c.Limits.MaxSnapshotBytes = room, room+1, 1024, 256<<10
+		limits(&c.Limits)
+	}
+	for m := range w.configs { // a node that starts again recovers with them, before the world edits it
+		limits(&w.configs[m].Limits)
 	}
 	return w
 }

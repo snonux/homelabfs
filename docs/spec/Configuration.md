@@ -97,8 +97,7 @@ The W1 options (task 155, off by default; [W1 daemon configuration](Replication-
 are further keys allowed only with `all_origin:true` and read only by
 `replication-serve`. Absent, they change nothing:
 - `all_origin_readiness` (bool): readiness gating (R22) and with it the
-  first-start formation steps; formation has no key of its own and no daemon
-  command exposes its steps.
+  first-start formation steps, which have no key and no daemon command.
 - `all_origin_promises` (bool) with `all_origin_promise_generation` (the
   node's recovery generation, a UUID; required with promises and allowed only
   with them): the durable promise floor (RC07).
@@ -108,7 +107,7 @@ are further keys allowed only with `all_origin:true` and read only by
   `volume_dir` and `mountpoint`): the grant client (daemon capability,
   mutual TLS) for the promise floor's reads. Each
   endpoint is an `https` authority (no user, path, query or fragment),
-  and the key file a regular file (not a symlink) owned by the daemon's
+  the key file a regular file (not a symlink) owned by the daemon's
   effective UID with no group or other access; anything else is refused
   (status admission does not look). Without these keys coordination is
   unreachable and no authority is installed.
@@ -124,8 +123,8 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_accept_loss` (bool, needs `all_origin_admin`): the accept-loss
   operations on that socket (W2,
   [W1 configuration](Replication-protocol-W1-config.md#accept-loss-key-w2)).
-  The daemon has no evidence source or loss side effects yet and, without
-  a policy, admits Recovery for no peer (EM24), so every operation is refused.
+  No evidence source exists yet, and without a policy no peer has
+  Recovery (EM24), so each is refused.
 - `all_origin_admin_policy` (absolute path, needs `all_origin_admin`) and
   `all_origin_emergency` (bool, needs both): the EM24 policy applied to that
   socket and the `hfsctl emergency` operations (EW1,
@@ -134,7 +133,7 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_replication_interface` (name): [replication goes by this interface or not at all](../Security.md#the-interface-of-the-replication).
 - `all_origin_security_log` (bool): logs [what the node refused](../Security.md#security-events-em22).
 - `all_origin_placement` (bool): the placement request counters and the
-  exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
+  exchange of their summaries with the sequencer once a minute; it only shows its proposals (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since `replication-serve` serves no filesystem, every count is zero. Alone,
   set it on the sequencer A's node first: without it A drops the summaries (older software closes the session on one), and a sender stops after two
   without an answer, then tries one an hour. With `all_origin_snapshot_holder`, restart A last: its new install resets the senders.
@@ -216,19 +215,20 @@ are further keys allowed only with `all_origin:true` and read only by
   requests do not fill it, and a full one ends all writing on the volume for good
   ([6c3](../design/Core-client-ledger.md)): the log says so at 50, 75, 90, 95 and 100 %, and
   `replication-lag` has `ledger` and [`retirement`](../design/Core-client-release.md#after-it-the-view-gives-the-claims-up-6c5d). For disposable volumes only. Each node may have it on or off, but
-  **once on it stays on** for that volume: without it a checkpoint with a retired claim is refused.
+  **once on it stays on**: without it a checkpoint with a retired claim is refused.
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
-  A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot.
+  A restarted A, which refuses its authority, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint only an authority that [says the setting](Takeover/19-the-successor.md#the-setting-in-the-authority) notices a change: A is not installed then. Older software refuses the checkpoints (version 4).
 - `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells its digest ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
 - `all_origin_replica_resync` (bool, needs `all_origin_retirement`): lets A [send a replica a checkpoint](Checkpoints.md#ask-a-replica-to-resync).
-- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume here for good: only if it may be lost** ([rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover)). `all_origin_etcd_gate` (bool, needs these three; on every node or none): **the volume serves only while etcd runs** ([rules](Takeover/13-building-the-messages.md#the-key-all_origin_etcd_gate)). `all_origin_takeover_fence_dir` and `_guest_launch` (need that): [a whole takeover](Takeover/19-the-successor.md#the-keys-of-a-whole-takeover).
+- `all_origin_transactions` (bool, needs `all_origin_client_io`): [transactions](Transactions/17-the-key.md), on every node or none, **for good**; for a volume that may be lost.
+- `all_origin_takeover` (bool, needs `all_origin_retirement` or `_transactions`, `all_origin_readiness` and the etcd keys), with `all_origin_takeover_etcd_cert` and `_key`: this node answers the asks of a takeover. **A step stops the volume here: only if it may be lost** ([rules](Takeover/13-building-the-messages.md#the-key-all_origin_takeover)). `all_origin_etcd_gate` (bool, needs these three; on every node or none): **the volume serves only while etcd runs** ([rules](Takeover/13-building-the-messages.md#the-key-all_origin_etcd_gate)). `all_origin_takeover_fence_dir` and `_guest_launch` (need that): [a whole takeover](Takeover/19-the-successor.md#the-keys-of-a-whole-takeover).
 
 ### What a full disk does
 
-The disk is the one with the journal directory. No key frees space there: nothing is trimmed yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota *before* it is full: later room does not bring the writes back. The write floor prevents that, unless others fill the disk just then, or the file system counts this node's own writes seconds late. ZFS near its limit does not (at most 0.12 MiB late with 4 to 8 MiB left, FreeBSD 15.1). A shared pool needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
+The disk is the one with the journal directory. No key frees space there: nothing is trimmed yet. `replication-lag` shows `archive`. No acknowledged write is lost. More disk or a higher quota helps only *before* it is full. The write floor prevents that, unless others fill the disk just then, or the file system counts this node's own writes seconds late. ZFS near its limit does not (at most 0.12 MiB late with 4 to 8 MiB left, FreeBSD 15.1). A shared pool needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
 
 | Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | Below the [write floor](Checkpoints-W3-daemon-wiring.md#the-write-floor), 8 MiB | No byte left in the middle of a write |
 |---|---|---|---|
