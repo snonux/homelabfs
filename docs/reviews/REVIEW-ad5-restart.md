@@ -85,3 +85,16 @@ New tests: all pass, those outside of `daemoncli` with `-race` too. The packages
 
 **Not checked:** the author's runs, also those in VMs and on real pools; a process that is killed (only daemons that end in one process); FreeBSD but for `go vet`; the real broker with a store that was put back; the order for a new key as a whole;
 the rest of `daemoncli` and `normalnode`, so more tests that expect the old refusal are possible, though a search for `CANNOT_FENCE` finds no other one.
+
+## Second look
+
+2026-12-31, by the same reviewer, of the cures only (`54d259b36`). **PASS.** Nothing is due before the merge.
+
+- **The lock (R4) is right.** The file comes first and then the directory, and `Close` gives them back the other way round, so whoever has the file finds the directory free. A failure half way gives back both.
+  Nothing else in the code locks the control directory itself: the stores and the journals lock directories below it, `nfs_csi` its own one. No process takes the lock of one directory twice that could do so before. Both descriptors are close-on-exec.
+  A symlink was refused before too (`checkControl`). `shut.go` still reads, compares and names `node.json`, as the file is embedded. FreeBSD: the same `flock` on a directory is what `vfs.LockDir` does there for each store; read, not run.
+- **S1, low, before a real use, text only.** A daemon of a build from before this lock holds only `node.json`. If such a one hangs at the upgrade and `node.json` is replaced, the new build still starts beside it and calls it over.
+  The comment at `lockNode` hints at it; fact 1 of part 21 says "frees nothing" without that exception. *Cure:* half a sentence there.
+- **The order for a new key (R2)** loses nothing any more: the clients stop first, the daemons still run for the capture, and a number of lost slots that nobody can explain stops it. The reason for the same guests holds.
+- **R1, R3, R5, R6:** cured as said. The comment at `Closer.Reply` ("the domain's exact launch") could get the same half sentence as `Cooperative`.
+- **Ran:** `internal/cluster` whole, once: pass. **Not run,** as the machine was busy: `TestTheNodeThatCameBackStartsAgain` as changed, and the turned test in `normalnode`. Both belong into the next batch.
