@@ -120,7 +120,7 @@ func TestTornSourceIsNotFull(t *testing.T) {
 
 // Kinds that finish something without a counted slot come before new work.
 func TestFinishingKinds(t *testing.T) {
-	finishing := []uint16{record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind}
+	finishing := []uint16{record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind, record.NormalPartnerKeptKind}
 	for _, kind := range finishing {
 		if !finishesUncounted(kind) {
 			t.Fatalf("kind %d", kind)

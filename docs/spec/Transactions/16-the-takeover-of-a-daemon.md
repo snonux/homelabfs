@@ -1,0 +1,63 @@
+# Cross-volume transactions, part 16: the takeover of an authority with transactions (r15 slice 7)
+
+> **What:** how the controller of a takeover ([`ad5`](../Takeover/19-the-successor.md)) ends an authority that ran transactions, and
+> what both nodes of the pair begin the next one with.
+> **When:** before changing the report, the choice or the start of a successor for `runs`, or the record `PartnerKept` (kind 34).
+
+Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are, a node with `runs` refuses a takeover (`serve-not-built`).
+*Decided under the owner's delegation; the owner may override.*
+
+1. **Two readers of one history.** `ad5` selects each slot of the pair's survey and repeats the ordinary writes from slot 1. It knows no transaction, and
+   refuses one by name. `origintxn.Recover` reads both kinds in their one order, but no daemon hands it anything. *Decided:* the controller, its steps, asks and
+   digests stay as they are. Under an authority with transactions a node makes its choice with `origintxn.Recover` alone. So one reader decides, and never two that
+   have to come to the same.
+
+2. **The authority says it.** `ManifestSHA256` gets one more fixed value: with transactions (and so without `all_origin_nameless_end`, which
+   transactions refuse). A node whose own setting is another one refuses the takeover before anything is closed. No authority that exists changes.
+
+3. **What only B's memory has.** A answers for its own work, and each transaction is that, once B accepted it. B keeps what it accepted in RAM, so without A's disk nobody else has it.
+   So a B that lives writes it into its own journal *before* its report (`S1`): each frame of its seal (`KeptPartners.Seal`) in one record of kind 34 (`record.PartnerKept`), in the order of their digests, and
+   behind them a closing record without a frame. Each names the authority, its place, how many there are and the digest of all (`survey.Kept` reads them). *Instead of* a file and a message of its own: a record in B's journal
+   is synced, copied to C by `S2`, named by the digest of `S5`, and read again at each step, as every other one. It counts as work there, so the report has to cover it.
+   - B's roles are sealed before the first record is written, and each frame is let go once it is. So a repeat, also for another attempt, finds the same set and writes only what is missing. A set without its closing record is none.
+   - It holds only what lies above the last agreed start ([part 15](15-memory-below-a-start.md), item 6).
+   - The records stay for good and count for each later report. So a set that a report has no room for is not begun: this launch of B refuses by name, and one that is started again makes its report without the memory.
+     The plan has to reserve the most that B may hold, at B and at C, which gets the set at `S2` (a set that just fits at B can be too much for both together), before anything is closed (7c).
+   - **The report still says that B's RAM is lost if there ever was anything in it**, also if B let it go since. `S4` reads the other word as one that B accepted no step of A's own work (`survey.LostSequencer`), and behind a set with a frame that is false. Who knows better reads the set (item 4).
+   - The report says of each of these frames that A had it on its disk: A sends B none before its choice is synced, and B's seal has no slot without a choice. An A with less was set back.
+
+4. **A sequencer whose disk never comes back.** `Recovered.Unledgered` makes a recovery wait, since a journal of C or B could have lost its end and only A's grants would show it. `S4` already has a rule for that
+   ([without the disk of A](../Takeover/19-the-successor.md#without-the-disk-of-a)): an origin answers only behind its own sync, so whole reports of all other nodes prove that a grant
+   which no disk has was never chosen. *Decided:* the same rule here, and only behind that proof:
+   - **`S4` gets a word of its own for A's own work, "kept".** It is said from the set in the journals of the pair, never from a report: a whole set, whatever the report says of B's RAM. A set that was whole before B was started again is as good. Without a whole set it waits (`own-writes`).
+     A set with a frame also denies that A had no work of its own (`NoOwnWrites`), whatever launch reports. The launch of B that the authority names, if it lives and never had its roles, accepted nothing, and writes an empty set (7c). No other launch ever writes one, nor a role that lost its memory.
+   - *A grant to C or B* without a choice in the journal of its origin, whose report is whole, has no effect.
+   - *A grant to A itself, so each phase of a transaction:* a choice in B's set counts, and so does one in a copy of A's journal, which A had synced. Both nodes have both behind `S2`. A grant without either has no effect, and it can only be the last slot: at any other place above the start of the evidence it is a contradiction. Below that B has forgotten, and nobody asks.
+   - Without the proof the recovery waits as before.
+
+5. **One word about a cut end** (finding 12 of the [review of T15](../../reviews/REVIEW-ad5-t15.md)). A report names each cut end of an own journal that its node accepted. It held that end against its own disk alone, so the recovery holds each one against what both disks say, as `selection` does today.
+   It takes the ends from the reports and looks for none itself: the takeover and the recovery cannot say two things of one journal.
+   The beginning of a frame in a *copy* says that its origin had it on its disk. `S2` holds that against the report of an origin that lives (`ReportHoldings.Began`). Of a lost A it can be a choice, and what B accepted is in B's set: one that is not there was never answered.
+
+6. **The evidence is one set, made twice.** Each node of the pair makes it from its own disk behind `S2`:
+   - what the old authority began with: the evidence that its own takeover kept (part 12, item 11), or the first baseline;
+   - the later one of the two last agreed starts that B and C have noted, and never one before B's: B's set is whole only above that. B notes a start durably before it forgets what lies below. No report has room for that word yet; it goes beside the report (`ReportSaid`, 7b), is fixed for the attempt at `S5`, and the digest names it. A start that a node notes later does not count;
+   - the journals and copies of the pair, both reports as witnesses, and B's set.
+
+   At `L1` both answer with digests, the one of the evidence among them (in the place of the ledger's). At `M2` and `M3` each keeps the evidence in its own store, durably, before it
+   writes the `NormalRecovery`. At `M4` and `V1` each makes the history from what it kept. So behind `V1` both have what the third node needs.
+
+7. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14): a command writes it at A or B, a person copies it, and
+   the node takes it before it starts, as [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions.
+
+8. **Steps.** Each is off, reviewed by itself, and refuses what the later ones bring.
+
+   | Step | What | Built |
+   | --- | --- | --- |
+   | 7a | kind 34, B's set before its report, and its reader | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
+   | 7b | the evidence from the survey of the pair; the rule for a lost A; cut ends from the reports; journals that a trim cut below the start | |
+   | 7c | the setting in the authority; `L1` to `M4` with it; the store at both nodes | |
+   | 7d | `V1`: the roles of the successor with `runs`, over three nodes with real cuts | |
+   | 7e | the command for the third node | |
+
+9. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.

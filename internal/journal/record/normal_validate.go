@@ -57,6 +57,8 @@ func validateNormal(value any) error {
 		return validateTransitionManifest(v)
 	case NormalLossRecovery:
 		return validateLossRecovery(v)
+	case PartnerKept:
+		return validatePartnerKept(v)
 	case SnapshotBarrier:
 		return validateSnapshotBarrier(v)
 	case SnapshotDecision:

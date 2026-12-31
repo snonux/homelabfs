@@ -61,6 +61,16 @@ func (j *SharedJournal) Exclusive(ctx context.Context, fn func() error) error {
 	return fn()
 }
 
+// exclusiveWithin is Exclusive for a caller that waits for the lock no longer than ctx. It gets the lock only at a moment when
+// nobody has it, so beside writers that go on it can wait for all of its time: it is for a node that stopped.
+func (j *SharedJournal) exclusiveWithin(ctx context.Context, fn func() error) error {
+	if err := ctxlock.Lock(ctx, &j.lock); err != nil {
+		return err
+	}
+	defer j.lock.Unlock()
+	return fn()
+}
+
 // Journal returns the open journal of stream, creating it when it does not
 // exist. After an uncertain append it refuses the stream until the next
 // lifetime: only a full open may decide what such a write left. It waits for
