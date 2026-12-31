@@ -192,7 +192,7 @@ func TestReviewSecondLookShowsAPlanEndsTheSessionOfAController(t *testing.T) {
 	go func() { served <- n.ServeTakeovers(ctx, slog.New(slog.DiscardHandler), TakeoverHooks{}) }()
 	defer func() {
 		end()
-		<-served
+		_ = <-served
 	}()
 	dial := wire(t, h, n, 3) // one endpoint, as a daemon has it for its controller and its plans
 	e, c, err := dial(t.Context(), id(2))
