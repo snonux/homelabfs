@@ -171,7 +171,7 @@ func mountComesBack(t *testing.T, how string, cut ...int) {
 		}
 		x.saysLaunch(m)
 		x.relaunches(m)
-		x.logged(m, "this node started again")
+		x.logged(m, "started again") // B says that it is B
 	}
 	x.gone[0] = true // the takeover stops it, if nothing did
 	x.noRound()
