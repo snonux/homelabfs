@@ -1,10 +1,10 @@
 package normalnode
 
 // The streams behind a checkpoint, read without keeping them (task 9d5, slice 6c4b;
-// docs/spec/Checkpoints-W3-producer.md, "What a pass reads"). A capture reads every frame
-// since slot 1, and held them all: 60 MB at slot 320 with large writes. A manifest names
-// frames of the slots after the checkpoint before, which are at most as many as the view
-// takes claims, and of each stream only the ends. So only those are kept.
+// docs/spec/Checkpoints-W3-producer.md, "What a pass reads"). A manifest names frames of
+// the slots after the checkpoint before, which are at most as many as the view takes claims,
+// and of each stream only the ends. So only those are kept, and a pass begins to read near
+// where the one before ended (client_checkpoint_marks.go).
 
 import (
 	"context"
@@ -32,10 +32,14 @@ type streamReader struct {
 	old map[record.NormalRef]bool
 	// floor, if not nil, takes every frame in order (return_floor.go).
 	floor *nextFloor
+	// open are the grants that the checkpoint before lists as unresolved.
+	open []record.NormalRef
+	// seen is what earlier passes read. Without it every stream is read whole.
+	seen *streamsSeen
 }
 
 func (e *checkpointEvidence) reader(cut clientCut) *streamReader {
-	r := &streamReader{k: cut.Cut.Slot, covered: map[record.OriginStream]uint64{}, left: maxSnapshotOwnBytes}
+	r := &streamReader{k: cut.Cut.Slot, covered: map[record.OriginStream]uint64{}, left: maxSnapshotOwnBytes, seen: &e.p.seen}
 	if e.leave != nil {
 		e.leave.old = e.leave.cl.framesBelow(cut.Cut.Slot)
 		if f := e.leave.floor; f != nil {
@@ -45,7 +49,7 @@ func (e *checkpointEvidence) reader(cut clientCut) *streamReader {
 		r.wanted, r.old = e.leave.frames, e.leave.old
 	}
 	if e.current != nil { // the manifest's predecessor, of the same authority (gather)
-		r.before = e.current.Manifest.Cut.Slot.Serial
+		r.before, r.open = e.current.Manifest.Cut.Slot.Serial, e.current.Manifest.Unresolved
 		for _, s := range e.current.Manifest.Sources {
 			r.covered[s.Stream] = s.Through
 		}
@@ -56,6 +60,7 @@ func (e *checkpointEvidence) reader(cut clientCut) *streamReader {
 // readStreams reads the copies up to the cut, and A's own stream up to before next.
 func (e *checkpointEvidence) readStreams(ctx context.Context, r *streamReader, next uint64) (others []ckpt.Stream, own ckpt.Stream, err error) {
 	began := time.Now()
+	r.seen.only(e.streams())
 	for _, s := range e.others {
 		stream, err := r.copy(ctx, s)
 		if err != nil {
@@ -71,7 +76,7 @@ func (e *checkpointEvidence) readStreams(ctx context.Context, r *streamReader, n
 		}
 		others = append(others, stream)
 	}
-	e.p.copiesRead(ctx, began, nil)
+	e.p.copiesRead(ctx, r.seen.whole(e.others, began), nil)
 	own, err = r.own(ctx, e.own, next)
 	return others, own, err
 }
@@ -102,7 +107,14 @@ func (r *streamReader) took(ref record.NormalRef) {
 // is read. Listed in the checkpoint, later frames would look as if the baseline held them.
 func (r *streamReader) copy(ctx context.Context, s CheckpointStream) (ckpt.Stream, error) {
 	out := ckpt.Stream{Stream: s.Stream, Anchor: firstOf(s)}
-	err := eachFrame(ctx, s, func(raw []byte, ref record.NormalRef) (bool, error) {
+	w, err := r.walk(ctx, s, &out)
+	if err != nil {
+		return out, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
+	}
+	if w.bytes > r.left { // also if nothing is new
+		return out, fmt.Errorf("normalnode: copy of origin %s: the copies exceed %d bytes", s.Stream.Origin, maxSnapshotOwnBytes)
+	}
+	err = w.each(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		slot, named, err := r.slot(ref, raw)
 		if err != nil {
 			return false, err
@@ -110,16 +122,16 @@ func (r *streamReader) copy(ctx context.Context, s CheckpointStream) (ckpt.Strea
 		if named && (!r.lineage(slot) || slot.Serial > r.k.Serial) {
 			return false, nil
 		}
-		if r.left -= len(raw); r.left < 0 {
+		if w.bytes+len(raw) > r.left {
 			return false, fmt.Errorf("the copies exceed %d bytes", maxSnapshotOwnBytes)
 		}
-		r.took(ref)
-		r.floor.took(ref, raw)
-		return true, out.Take(ref, raw, named && r.needs(ref, slot))
+		return true, w.took(raw, ref, named && r.needs(ref, slot))
 	})
 	if err != nil {
 		return out, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
 	}
+	r.left -= w.bytes
+	w.end()
 	return out, nil
 }
 
@@ -128,28 +140,33 @@ func (r *streamReader) copy(ctx context.Context, s CheckpointStream) (ckpt.Strea
 // manifest lists it as unresolved.
 func (r *streamReader) own(ctx context.Context, s CheckpointStream, next uint64) (ckpt.Stream, error) {
 	out := ckpt.Stream{Stream: s.Stream, Anchor: firstOf(s)}
-	size := 0
-	err := eachFrame(ctx, s, func(raw []byte, ref record.NormalRef) (bool, error) {
+	w, err := r.walk(ctx, s, &out)
+	if err != nil {
+		return out, fmt.Errorf("normalnode: A's stream below %d: %w", next, err)
+	}
+	take := func(raw []byte, ref record.NormalRef) (bool, error) {
 		slot, named, err := r.slot(ref, raw)
 		if err != nil {
 			return false, err
 		}
-		if size += len(raw); size > maxSnapshotOwnBytes {
+		if w.bytes+len(raw) > maxSnapshotOwnBytes {
 			return false, fmt.Errorf("it exceeds %d bytes", maxSnapshotOwnBytes)
 		}
 		if out.Read == nil {
 			out.Anchor = ref.Sequence
 		}
-		r.took(ref)
-		r.floor.took(ref, raw)
-		return ref.Sequence+1 < next, out.Take(ref, raw, named && r.lineage(slot) && r.needs(ref, slot) || ref.Kind == record.NormalLifetimeSealKind)
-	})
+		return ref.Sequence+1 < next, w.took(raw, ref, named && r.lineage(slot) && r.needs(ref, slot) || ref.Kind == record.NormalLifetimeSealKind)
+	}
+	if w.from+1 != next { // else all of it was read
+		err = w.each(ctx, take)
+	}
 	if err == nil && out.Through()+1 != next {
 		err = errors.New("it ends before")
 	}
 	if err != nil {
 		return out, fmt.Errorf("normalnode: A's stream below %d: %w", next, err)
 	}
+	w.end()
 	return out, nil
 }
 

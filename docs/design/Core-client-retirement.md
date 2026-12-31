@@ -98,7 +98,7 @@ building a second, empty view over the data in the same lifetime.
 ### 1. When a frame, a claim and an entry may go
 
 A **pass** is one run of the producer on the A that sequenced the slots, in the same lifetime. "Read in the pass" means from A's disk, by
-the producer. A read may come from the machine's cache; no step here can tell.
+the producer. A read may come from the machine's cache; no step here can tell. Older frames than a pass needs are read in parts (`8r3`).
 
 | Evidence | On whose disk | Read back by whom, when |
 |---|---|---|
@@ -453,11 +453,11 @@ under someone else's slot.
 | **IDs; objects, deleted ones too** | 32,768 each, then **every write and delete is refused for ever, without a way out, not even `ad5`**; about nine hours at one write a second ("The ledger") | IDs: a floor per session, open. Objects: nothing yet |
 | Objects that exist | 4,096 per volume | stays |
 | A named node without a copy of its stream at A | all writes stop at 63, also if it never wrote | its frames, or `ad5` |
-| A's own stream in one capture | 256 MiB: about 7,000 writes of 16 KiB at 38 KB each, or 44,000 tiny ones (calculated); then no checkpoint and so no retirement | a capture that starts at the checkpoint before; open |
+| A's own stream in one capture | 256 MiB: about 7,000 writes of 16 KiB at 38 KB each, or 44,000 tiny ones (calculated); then no checkpoint and so no retirement | a first pass that reads less; open. Later ones start at a mark, and count the rest |
 | Open work | 63 unretired mutations | stays, on purpose |
 | Speed over a long time | at most 63 mutations per pass; a pass waits for A's own copy, delivered once a second | stays |
 | Journals and store | only grow. The ledger is written whole each time: up to 2 MB per checkpoint, 1 to 2 GB over a full ledger (calculated) | W3's trim, `hb5` |
-| Each pass reads A's whole stream | grows with the history | as the 256 MiB |
+| Each pass reads all claim artifacts | grows with the history; the streams no longer (`8r3`) | open |
 | One volume per authority; a killed holder; data not served after a restart | as before | `ad5`, 6d, 6e |
 
 After full retirement the view holds no claims, so its `Close` no longer ends in `Busy` (W3, item 16). An empty view over the data is
@@ -538,7 +538,7 @@ Each is the one that fails closed or does less.
   as long as the view has all they hold.
 - A read error is not damage, until a manifest or artifact had it in three passes ([6c5c2](../spec/Checkpoints-W3-producer.md#healing)). `CURRENT` never.
 - 6c5: once a view of this lifetime published, no other is built, not even for the same authority. No node with the client path takes a new
-  authority over data, on any way. A trim and a retirement exclude each other. The frames of K stay until the next K. All bytes are read in each pass.
+  authority over data, on any way. A trim and a retirement exclude each other. The frames of K stay until the next K. All bytes of the store are read in each pass.
 - A node that never wrote is not left out of a checkpoint.
 - `Unavailable` only when a retirement is under way; otherwise today's `NoSpace`.
 - The table is per authority and in RAM; it is no new file.
@@ -552,7 +552,7 @@ Each is the one that fails closed or does less.
    authority's store. Reading all claims in each pass grows with the square of the history, also with 6c4b.
 1. *Request IDs* of the clients: `RETIRED_ID` on the wire, and a floor per session. Without the floor a
    volume ends at 32,768 mutations: a condition for any use beyond tests.
-2. *A capture from the checkpoint before* instead of A's whole stream (the 256 MiB).
+2. *A first pass* that does not read A's whole stream (the 256 MiB). Later ones do not since `8r3`.
 3. *Resync* must copy the claim artifacts (`hb5`, W3).
 4. *A damaged checkpoint after a retirement.* 6c0 finds it before. If a proven file goes bad
    later, publishing and retirement stop, and A says so. The claims are then only in the frames

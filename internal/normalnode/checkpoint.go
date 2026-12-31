@@ -169,6 +169,8 @@ type checkpointer struct {
 	// the current checkpoint (client_checkpoint_heal.go).
 	known closurestore.Known
 	list  claimList
+	// seen is what the passes beside clients read of the streams (client_checkpoint_marks.go).
+	seen streamsSeen
 	// back is what prove read in the pass under way, and contradiction the end of this
 	// producer: both only for the retirement (client_retire.go).
 	back          freshRead
@@ -762,6 +764,11 @@ func eachFrameBehind(ctx context.Context, src CheckpointSource, after *record.No
 	if err != nil {
 		return err
 	}
+	return eachFrameFrom(ctx, cursor, do)
+}
+
+// eachFrameFrom is eachFrame from where cursor is.
+func eachFrameFrom(ctx context.Context, cursor *segment.OriginCursor, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
 	for more := true; more; {
 		if err := ctx.Err(); err != nil {
 			return err

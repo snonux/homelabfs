@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +20,7 @@ const rowStall = time.Minute
 // newThreeVolumes makes three volumes on the three nodes. Each has a daemon of its own on every node, with its own directories and port,
 // and another node as its A: volume s has it on host s, its B on the next host and its C on the one after. A node has one ID for all, and
 // one etcd, one cluster and one fence broker serve them all. Their clients write at a steady pace: at full speed nine
-// daemons fill the emulated processors, and each checkpoint of an A, which reads its whole history as nothing is trimmed, takes minutes.
+// daemons fill the emulated processors. With HFS_ROWS_FULL_SPEED=1 they do so all the same (8r3).
 func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 	t.Helper()
 	t.Setenv("MEM", "3072") // three daemons in a VM, which leave it no free processor time if it is emulated
@@ -40,7 +41,9 @@ func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 		}
 		x.launchesAll(true)
 		for _, m := range []int{1, 2} {
-			x.on(m, nil, "touch "+x.client(m)+"/pace")
+			if os.Getenv("HFS_ROWS_FULL_SPEED") == "" {
+				x.on(m, nil, "touch "+x.client(m)+"/pace")
+			}
 		}
 	}
 	for s, x := range all {
