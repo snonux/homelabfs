@@ -117,6 +117,11 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 	}
 	refusal := CheckEarlierData(ctx, journals.backend, a)
 	if refusal == nil && s.local != a.Sequencer && s.local != a.OwnerPartner {
+		if s.cfg.runs.evidence == nil { // else a can be a later authority, and the starts may be of the ones before it
+			if err := s.strangeStarts(hash); err != nil {
+				return nil, err
+			}
+		}
 		return first, nil // nothing, or something of a: this node took the authority before and restarted
 	}
 	found, err := s.look(ctx, journals, a)
@@ -136,6 +141,9 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 	}
 	if len(e.Predecessors) == 0 {
 		if refusal == nil && found.files == 0 {
+			if err := s.strangeStarts(hash); err != nil {
+				return nil, err
+			}
 			return first, nil
 		}
 		return nil, recoveryRefused(errors.Join(refusal, ErrEarlierData), errUnproved)
@@ -152,6 +160,22 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 		e.Takeovers = endedFirst{e.Takeovers, func() error { return mayKeep(e.Predecessors) }}
 	}
 	return s.proved(ctx, journals.limits, a, hash, e, refusal)
+}
+
+// strangeStarts refuses to begin a volume with nothing in the journals beside a kept start of another authority. That start
+// proves that this node once held data, so its journals are lost or were replaced; and none of the new authority would ever
+// be agreed on, which ends the writing after it has taken data (F3 of the review of the key).
+func (s *roleState) strangeStarts(hash record.Hash) error {
+	c := s.cfg.runs.starts
+	if c == nil || c.store == nil {
+		return nil
+	}
+	at, ok := c.store.Last()
+	if !ok || at.Authority == hash {
+		return nil
+	}
+	return fmt.Errorf("normalnode: %w: the journals of this node hold nothing of it, but %s/starts in its control directory keeps a start of the earlier authority %x, up to its slot %d. Nothing was written. Bring back the journals that belong to this control directory. Only for a volume whose data may go: give it a new control directory too",
+		ErrEarlierData, transactionsDir, at.Authority[:4], at.Serial)
 }
 
 // proved is the end of begin: the history that the evidence e proves, or the refusal, which

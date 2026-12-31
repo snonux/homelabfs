@@ -191,11 +191,16 @@ func (w *startsWorld) until(what string, done func() bool, of ...int) {
 	if len(of) == 0 {
 		of = []int{roleA, roleB, roleC}
 	}
-	for end := time.Now().Add(gcWait); !done(); time.Sleep(time.Millisecond) {
+	// The work on a start runs beside these steps. On a machine with too few free processors the steps would take all its time
+	// (a start of 5 s took 102 s then), so they pause for as long as they took.
+	var pause time.Duration
+	for end := time.Now().Add(gcWait); !done(); time.Sleep(pause) {
+		began := time.Now()
 		for _, i := range of {
 			w.svc[i].step(w.t.Context())
 		}
 		w.carry()
+		pause = max(time.Millisecond, time.Since(began))
 		if time.Now().After(end) {
 			w.mu.Lock()
 			defer w.mu.Unlock()

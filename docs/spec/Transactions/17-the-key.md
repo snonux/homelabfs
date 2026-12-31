@@ -26,19 +26,28 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
 4. **What it excludes.** Checkpoints, retirement and the end of nameless files, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
    transaction yet (`errCutRuns`). Any mount: a cache domain has no barrier yet ([part 7](07-one-order-visible-cuts.md), T1), and Sync of another
    origin excludes transactions. Transition, accepted loss, emergency, placement and trim: nobody tried them together. `all_origin_takeover`: the next step.
+   The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume
+   closed, as it does without the key (`TestReviewKeyWithReadiness`).
 
 5. **Who asks.** A caller in A's process (`Node.Transactions`). No command, no other node and no guest can ask yet. A takes no ordinary
    client calls, with the key or without.
 
 6. **The end of B's pin needs no resync.** Part 6 and [part 9](09-one-order-own-writes-recovery.md) (item 4, P4) made the key wait until a checkpoint of A comes to B's
    disk. *Decided:* that condition fell away. A start that all nodes agree on ends the pin too (`pinEnds.withStart`,
-   `TestAnAgreedStartEndsBsPin`), nobody trims above what all nodes have, and a node with a new disk takes a start
-   ([part 14](14-a-start-for-another-node.md)). *What it costs:* a node that is away holds up every later start. The journals and B's pin (64 MiB) then grow
-   until it is back or a takeover goes on without it.
-   **Before that, A's view is full: with C away the writing ends after about 60 changes** (`UNAVAILABLE`, after a minute `NO_SPACE`; measured with three daemons),
+   `TestAnAgreedStartEndsBsPin`), and nothing is trimmed. The third reason, a disk that has to be replaced, stays open: in the first authority a
+   new disk has no base to begin from ([part 14](14-a-start-for-another-node.md), item 5), so it means no later start and the end of the
+   writing. *That is why the key is only for a volume whose data may go.*
+   *What it costs:* a node that is away holds up every later start; the journals and B's pin (64 MiB) then grow. A network outage heals. **A node that was
+   started again does not come back in this authority, and with the key no takeover makes another: one restart of any daemon ends the writing for good**
+   (C: `TestReviewKeyCStartedAgainEndsTheVolume`; A and B are named by their launch). What was answered stays on the disks.
+   **A's view is full before the pin is: with C away the writing ends after about 60 changes** (`UNAVAILABLE`, after a minute `NO_SPACE`; measured with three daemons),
    and no answered write is lost. *Open, before a real use:* the memory could go by a start that A and B have, as each write has two copies; only a trim needs the word of
    all.
 
 7. **Two faults that only daemons showed**, cured with the key: the look of a node with `runs` took the birth record of a journal for data of an earlier authority;
    and no second start came about once a receiver had noted that its copy ends with an acceptance of a slot of the first
    (`closure/behind.go`, `TestTheWordOfAReceiverBehindAStart`).
+
+8. **New journals beside an old control directory** are refused at the install (`ErrEarlierData`), if `transactions/` keeps a start of another
+   authority: it proves that the node held data. Otherwise no start of the new authority could be agreed on, and the writing would end after it had taken
+   data (`TestReviewKeyOldStartsBesideNewJournals`).
