@@ -34,7 +34,7 @@ func fenceSaid(state uint8) FenceSaid {
 func TestFenceRoundTrip(t *testing.T) {
 	there, back := stepHeader()
 	var all []NormalControl
-	for what := FenceJoin; what <= FenceKeepFloor; what++ {
+	for what := FenceJoin; what <= FenceEnded; what++ {
 		all = append(all, NormalControl{there, fenceAsk(what)})
 	}
 	for state := FenceTold; state <= FenceConflict; state++ {
@@ -71,12 +71,14 @@ func TestFenceLimits(t *testing.T) {
 		edit  func(*FenceAsk)
 	}{
 		{"What", FenceJoin, func(q *FenceAsk) { q.What = 0 }},
-		{"What", FenceJoin, func(q *FenceAsk) { q.What = FenceKeepFloor + 1 }},
+		{"What", FenceJoin, func(q *FenceAsk) { q.What = FenceEnded + 1 }},
 		{"Ask", FenceJoin, func(q *FenceAsk) { q.Ask = UUID{} }},
 		{"VM", FenceFloor, func(q *FenceAsk) { q.VM = nil }},
 		{"VM", FenceKeepFloor, func(q *FenceAsk) { q.VM = new(UUID) }},
 		{"VM", FenceJoin, func(q *FenceAsk) { q.VM = fenceAsk(FenceFloor).VM }},
 		{"VM", FenceJoins, func(q *FenceAsk) { q.VM = fenceAsk(FenceFloor).VM }},
+		{"VM", FenceEnded, func(q *FenceAsk) { q.VM = fenceAsk(FenceFloor).VM }},
+		{"Bytes", FenceEnded, func(q *FenceAsk) { q.Bytes = []byte("x") }},
 		{"Bytes", FenceJoin, func(q *FenceAsk) { q.Bytes = nil }},
 		{"Bytes", FenceKeepFloor, func(q *FenceAsk) { q.Bytes = nil }},
 		{"Bytes", FenceJoins, func(q *FenceAsk) { q.Bytes = []byte("x") }},

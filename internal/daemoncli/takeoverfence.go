@@ -66,7 +66,7 @@ type takeoverFence struct {
 	broker *brokerfiles.Client
 	orders *approvals.Orders
 	base   func(ctx context.Context) ([]string, error) // makes the file for a node that comes back
-	settle func(ctx context.Context, isNew bool) error
+	settle func(context.Context, normalnode.FloorWords) error
 	lacks  func(ctx context.Context) ([]string, error) // the guests without a floor here
 }
 
@@ -157,7 +157,7 @@ func (t *takeoverControl) behindD5(s *replicationServe, cfg *takeover.Config) er
 		return nil
 	}
 	route := normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID}
-	config := exclusion.Config{Asks: cfg.Asks, Broker: s.fence.broker, Allowlist: s.fence.node.Allowlist, Runs: s.node.TakeoverRuns(route), Creators: s.node.TakeoverCreators(),
+	config := exclusion.Config{Asks: cfg.Asks, Broker: s.fence.broker, Allowlist: s.fence.node.Allowlist, Runs: s.node.TakeoverRuns(route), Creators: s.node.TakeoverCreators(), Ended: s.node.TakeoverEnded(route),
 		Orders: s.fence.orders, Floors: s.node.TakeoverFloors(route), Clock: transport.WallClock()}
 	if seam := s.opts.takeoverSeams.fence; seam != nil {
 		seam(&config)

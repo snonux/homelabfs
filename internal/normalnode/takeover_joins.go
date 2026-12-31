@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -49,8 +50,9 @@ type fenceSide struct {
 	allow   codec.Allowlist
 	joins   *participant.JoinStore
 	floors  *participant.FloorStore
-	route   TakeoverRoute                        // to bring a record; a test sets another one
-	closed  func(record.Hash, record.UUID) error // Node.closedToJoins
+	route   TakeoverRoute                                // to bring a record; a test sets another one
+	closed  func(record.Hash, record.UUID) error         // Node.closedToJoins
+	starts  func(context.Context) ([]record.UUID, error) // of this node, from its control root
 	askTime time.Duration
 	pause   time.Duration // between two tries to bring a record
 
@@ -76,7 +78,7 @@ type joinTry struct {
 }
 
 // startFence opens the two stores. One that cannot be read refuses the start, as the answer store does.
-func (n *Node) startFence(ctx context.Context, root *vfs.OS, cluster record.UUID, o *TakeoverOptions, pause time.Duration) (*fenceSide, error) {
+func (n *Node) startFence(ctx context.Context, root *vfs.OS, of record.UUID, o *TakeoverOptions, pause time.Duration) (*fenceSide, error) {
 	if o.Fence == nil {
 		return nil, nil
 	}
@@ -85,19 +87,19 @@ func (n *Node) startFence(ctx context.Context, root *vfs.OS, cluster record.UUID
 		return nil, fmt.Errorf("allowlist of the fence broker: %w", err)
 	}
 	id, g := n.lifetime.Identity(), o.Fence.Guest
-	f := &fenceSide{cluster: cluster, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, guest: g, allow: allow, askTime: n.askTime, pause: pause,
-		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, shut: map[record.Hash]error{}, told: map[record.Launch]bool{}}
+	f := &fenceSide{cluster: of, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, guest: g, allow: allow, askTime: n.askTime, pause: pause,
+		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, starts: func(ctx context.Context) ([]record.UUID, error) { return cluster.Launches(ctx, root) }, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, shut: map[record.Hash]error{}, told: map[record.Launch]bool{}}
 	switch {
 	case o.FrontEnd:
 		return nil, errors.New("normalnode: a join record cannot say which views a mounted front end has: no fence broker beside one")
 	case !g.Launch.Incarnation.Valid() || !g.Launch.Launch.Valid() || g.Launch.Node != id.Node || !f.enrolled(g):
 		return nil, errors.New("normalnode: the launch of the guest is of no guest that the allowlist has for this node in this cluster")
 	}
-	if f.joins, err = participant.OpenJoinStore(ctx, root, cluster); err != nil {
+	if f.joins, err = participant.OpenJoinStore(ctx, root, of); err != nil {
 		return nil, fmt.Errorf("join records: %w", err)
 	}
 	n.services = append(n.services, f.joins)
-	if f.floors, err = participant.OpenFloorStore(ctx, root, cluster, ed25519.PublicKey(allow.AttestationKey[:])); err != nil {
+	if f.floors, err = participant.OpenFloorStore(ctx, root, of, ed25519.PublicKey(allow.AttestationKey[:])); err != nil {
 		return nil, fmt.Errorf("floors of the guests: %w", err)
 	}
 	f.life, f.stop = context.WithCancel(context.WithoutCancel(ctx))
@@ -180,6 +182,30 @@ func (f *fenceSide) launchesOf(ctx context.Context, authority record.Hash, self 
 	for _, j := range all {
 		if l := j.Daemon; l.Node == self.Node && !slices.Contains(out, l) {
 			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// endedHere are the join records under authority of the launches of this node that ended before this one, in the launch of the guest that it runs in
+// itself. This one has the lock of the control root, which a launch has until its process ends or all that it had is drained (Node.Close), and
+// each start is in that root before it does anything else. So one that is there and is not this one is over. A record of a launch that is not
+// there says that somebody ran the node on another control root: that one can still live.
+func (f *fenceSide) endedHere(ctx context.Context, authority record.Hash) (out []participant.Join, err error) {
+	all, err := f.joins.Joins(ctx, authority)
+	if err != nil {
+		return nil, err
+	}
+	starts, err := f.starts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(starts, f.self.Incarnation) {
+		return nil, fmt.Errorf("the control directory does not have the start of this launch %v", f.self.Incarnation)
+	}
+	for _, j := range all {
+		if j.Daemon != f.self && j.Daemon.Node == f.self.Node && j.Guest == f.guest && slices.Contains(starts, j.Daemon.Incarnation) {
+			out = append(out, j)
 		}
 	}
 	return out, nil
@@ -348,6 +374,11 @@ func (f *fenceSide) says(ctx context.Context, h record.ControlHeader, ask record
 	case record.FenceJoins:
 		var all []participant.Join
 		if all, err = f.joins.Joins(ctx, h.Authority); err == nil {
+			raw, err = participant.EncodeJoins(f.cluster, all)
+		}
+	case record.FenceEnded:
+		var all []participant.Join
+		if all, err = f.endedHere(ctx, h.Authority); err == nil {
 			raw, err = participant.EncodeJoins(f.cluster, all)
 		}
 	case record.FenceFloor:
