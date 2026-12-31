@@ -390,7 +390,16 @@ func TestRoomThatOnlyReceiptsTake(t *testing.T) {
 		t.Fatalf("a transaction beside the receipts, %d of %d bytes used, half full %v: %v", used, c.Limits.MaxSnapshotBytes, view.HalfFull(), err)
 	}
 	f.retire(t, *view.Frontiers().Visible, 90, 91)
+	f.publish(t, 92, "x") // another client writes on, so there is a receipt again: it waits for one retirement only
 	if err := view.RoomForTransaction(); err != nil {
 		t.Fatalf("a transaction behind the retirement, %d of %d bytes used: %v", used, c.Limits.MaxSnapshotBytes, err)
+	}
+	r := prepared(t, f, 93)
+	r.Discard()
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.RoomForTransaction(); !errors.Is(err, logicalview.ErrReceipts) {
+		t.Fatalf("the next transaction: %v", err)
 	}
 }

@@ -139,7 +139,7 @@ func TestReviewTxBrim(t *testing.T) {
 // A volume near its limit, and a transaction in the moment in which the receipts take the last bytes. Its number has that answer for good.
 func TestReviewTxBrimRename(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	files := 0
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {

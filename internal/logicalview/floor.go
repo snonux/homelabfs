@@ -29,6 +29,7 @@ func (s *Store) raiseFloors(v *version) {
 		s.raiseFloor(volume, image.Image.Position.Sequence)
 	}
 	s.crowded = false // who finds no room again says so
+	s.pass, s.told = s.told, false
 }
 
 func (s *Store) raiseFloor(volume fsapi.UUID, floor uint64) {
@@ -122,8 +123,9 @@ func (s *Store) receipts() (taken, given int64) {
 
 // receiptsFill reports that a transaction has little room now, and more once a retirement took the receipts out. It has its answer for
 // good under its number, so it is better not begun, also where that may still not be enough: without receipts it learns so.
+// It waits for one retirement only: beside a client that writes on there are always some receipts.
 func (s *Store) receiptsFill() bool {
-	if s.config.Limits.Ledger == 0 {
+	if s.config.Limits.Ledger == 0 || s.pass {
 		return false
 	}
 	taken, given := s.receipts()

@@ -114,7 +114,7 @@ func (s *Store) RoomForTransaction() error {
 		return err
 	}
 	if s.receiptsFill() {
-		s.crowded = true
+		s.crowded, s.told = true, true
 		return ErrReceipts
 	}
 	return nil
@@ -151,6 +151,7 @@ func (r *TransactionReservation) Prepare(ctx context.Context, operations []stora
 	if err := r.bound(operations); err != nil {
 		return err
 	}
+	s.pass = false // used, also by one that has no room
 	next, err := s.project(ctx, operations)
 	if err != nil {
 		return err
