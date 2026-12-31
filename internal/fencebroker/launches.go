@@ -108,7 +108,7 @@ func (l *PastLaunch) ends(v vmRecords, p prover, vm record.UUID, kernel func() (
 	op, err := p.completedStop(v, t)
 	if err == nil {
 		if a, ok := v.incidentAfter(op); ok {
-			l.Why = fmt.Errorf("%w: audit %d records one after its stop: %s", ErrIncident, a.Sequence, a.Detail)
+			l.Why = fmt.Errorf("%w: audit %d records one after its stop: %q", ErrIncident, a.Sequence, a.Detail)
 			return nil
 		}
 		l.End = EndStop

@@ -25,10 +25,7 @@ func (r *report) launches(s fencebroker.Reader, allow codec.Allowlist, kernel fu
 		case len(all) == 0:
 			r.line("launches", "%s: no start and no stop is recorded. If it was started again, --stops-recorded is NOT true", t.Name)
 		default:
-			r.guest(t.Name, all)
-			if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Target.VM == t.VM }) {
-				r.line("", "  the broker answers nothing about this guest before its open operation has ended")
-			}
+			r.guest(t.Name, all, slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Target.VM == t.VM }))
 		}
 	}
 	r.line("", "a launch that is not in this list is not proven. The broker also asks the inventory and the host, which were not looked at")
@@ -48,7 +45,7 @@ func (r *report) kernel(kernel func() (fencebroker.Kernel, error)) {
 }
 
 // guest: all launches but the last one of a guest have to be over. That one can be stopped, or the pair lives in it.
-func (r *report) guest(name string, all []fencebroker.PastLaunch) {
+func (r *report) guest(name string, all []fencebroker.PastLaunch, busy bool) {
 	last := 0
 	for i, l := range all {
 		if l.Audit >= all[last].Audit {
@@ -65,16 +62,28 @@ func (r *report) guest(name string, all []fencebroker.PastLaunch) {
 			cold++
 		}
 	}
+	r.headline(name, all, last, busy, open, cold)
+	for i, l := range all {
+		r.launch(l, i == last)
+	}
+}
+
+// headline says no more of the flag than the list knows: a guard from before the records of a start left none, and the broker proves no such launch.
+func (r *report) headline(name string, all []fencebroker.PastLaunch, last int, busy bool, open, cold int) {
+	twice := all[last].Starts > 1 && all[last].End != fencebroker.EndStop
 	switch {
+	case busy:
+		r.line("launches", "%s: --stops-recorded is NOT true: the broker answers nothing about this guest before its open operation has ended", name)
 	case open > 0:
 		r.line("launches", "%s: --stops-recorded is NOT true: the end of %d of the %d before the last is not proven", name, open, len(all)-1)
 	case cold > 0:
 		r.line("launches", "%s: --stops-recorded is NOT true: the end of %d of the %d before the last is proven only at a cold start (--cold)", name, cold, len(all)-1)
+	case twice:
+		r.line("launches", "%s: --stops-recorded is NOT true: the last launch was started %d times, and only the last run of it can be stopped", name, all[last].Starts)
+	case len(all) == 1:
+		r.line("launches", "%s: no earlier launch is recorded. If there was one, --stops-recorded is NOT true", name)
 	default:
-		r.line("launches", "%s: --stops-recorded is true for the %d before the last", name, len(all)-1)
-	}
-	for i, l := range all {
-		r.launch(l, i == last)
+		r.line("launches", "%s: each of the %d listed before the last is over. --stops-recorded is true only if no other one ever ran", name, len(all)-1)
 	}
 }
 

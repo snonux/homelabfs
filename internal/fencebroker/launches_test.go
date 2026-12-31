@@ -29,7 +29,9 @@ func (r *rebooter) shows(kernel func() (fencebroker.Kernel, error)) string {
 // Each case is what the first of two launches of a guest can be: the answer of the broker to C3's question and the word of the command go together.
 func TestShowOfTheLaunches(t *testing.T) {
 	t.Parallel()
-	const yes, no = "hfs-test0: --stops-recorded is true", "hfs-test0: --stops-recorded is NOT true"
+	const no = "hfs-test0: --stops-recorded is NOT true"
+	const alone, one = "hfs-test0: no earlier launch is recorded. If there was one, --stops-recorded is NOT true",
+		"hfs-test0: each of the 1 listed before the last is over. --stops-recorded is true only if no other one ever ran"
 	twice := func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Fresh(1)) }
 	stopped := func(r *rebooter) { r.starts(r.Old(0)); r.stop(r.Old(0), 1); r.grant(r.Fresh(1)) }
 	for name, c := range map[string]struct {
@@ -38,14 +40,14 @@ func TestShowOfTheLaunches(t *testing.T) {
 		say    []string
 	}{
 		"never started":   {func(*rebooter) {}, nil, []string{"hfs-test0: no start and no stop is recorded", "hfs-test1: no start"}},
-		"one":             {func(r *rebooter) { r.starts(r.Old(0)) }, in(machine(1, 1)), []string{yes + " for the 0", "start in audit 1", "the last one", "this is boot"}},
-		"a later start":   {twice, in(machine(1, 1)), []string{yes + " for the 1", "over: audit 2 records the later start of launch " + "42000000-0000-0000-0000-0000000000c1", "the last one"}},
-		"no kernel asked": {twice, nil, []string{yes, "holds if the host is still in the boot"}},
+		"one":             {func(r *rebooter) { r.starts(r.Old(0)) }, in(machine(1, 1)), []string{alone, "start in audit 1", "the last one", "this is boot"}},
+		"a later start":   {twice, in(machine(1, 1)), []string{one, "over: audit 2 records the later start of launch " + "42000000-0000-0000-0000-0000000000c1", "the last one"}},
+		"no kernel asked": {twice, nil, []string{one, "holds if the host is still in the boot"}},
 		"no word of it":   {twice, func() (fencebroker.Kernel, error) { return fencebroker.Kernel{}, errors.New("no sysctl") }, []string{no, "NOT proven: no sysctl", "proves no later start"}},
 		"another machine": {twice, in(machine(2, 1)), []string{no, "another machine"}},
 		"the next boot":   {twice, in(machine(1, 2)), []string{no + ": the end of 1 of the 1 before the last is proven only at a cold start", "over only for a cold start"}},
-		"a stop":          {stopped, in(machine(1, 1)), []string{yes + " for the 0", "over: its stop is recorded"}},
-		"a stop, then":    {func(r *rebooter) { stopped(r); r.starts(r.Fresh(1)) }, in(machine(1, 2)), []string{yes + " for the 1", "over: its stop is recorded"}},
+		"a stop":          {stopped, in(machine(1, 1)), []string{alone, "over: its stop is recorded"}},
+		"a stop, then":    {func(r *rebooter) { stopped(r); r.starts(r.Fresh(1)) }, in(machine(1, 2)), []string{one, "over: its stop is recorded"}},
 		"an older guard": {func(r *rebooter) {
 			r.starts(r.Old(0))
 			r.put(fencebroker.PutStart(r.store, r.VM(0), r.Fresh(1), machine(1, 1)))
@@ -57,14 +59,17 @@ func TestShowOfTheLaunches(t *testing.T) {
 			r.starts(r.Fresh(1))
 		},
 			in(machine(1, 1)), []string{no, "no start recorded", "NOT proven: fencebroker: not found: no completed stop"}},
-		"an incident":    {func(r *rebooter) { twice(r); r.put(fencebroker.PutIncident(r.store, r.VM(0))) }, in(machine(1, 1)), []string{no, "NOT proven: fencebroker: guard incident"}},
-		"the same twice": {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)) }, in(machine(1, 1)), []string{yes + " for the 0", "started 2 times: nothing proves"}},
+		"an incident":                       {func(r *rebooter) { twice(r); r.put(fencebroker.PutIncident(r.store, r.VM(0))) }, in(machine(1, 1)), []string{no, "NOT proven: fencebroker: guard incident"}},
+		"the same twice":                    {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)) }, in(machine(1, 1)), []string{no + ": the last launch was started 2 times", "started 2 times: nothing proves"}},
+		"the same twice, stopped":           {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)); r.stop(r.Old(0), 1) }, in(machine(1, 1)), []string{alone, "over: its stop is recorded"}},
+		"the same twice, then":              {func(r *rebooter) { r.starts(r.Old(0)); twice(r) }, in(machine(1, 1)), []string{one, "over: audit 3 records the later start"}},
+		"the same twice, and the next boot": {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)) }, in(machine(1, 2)), []string{no + ": the last launch was started 2 times", "over only for a cold start"}},
 		"an open operation": {func(r *rebooter) {
 			twice(r)
 			r.start(&lifeline{left: 5})
 			_, _ = r.b.Submit(r.t.Context(), r.RequestOn(0, r.Fresh(1), 1))
 			r.start(&lifeline{left: -1})
-		}, in(machine(1, 1)), []string{yes, "answers nothing about this guest"}},
+		}, in(machine(1, 1)), []string{no + ": the broker answers nothing about this guest"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

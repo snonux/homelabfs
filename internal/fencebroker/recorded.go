@@ -67,7 +67,7 @@ func (b *Broker) recordedEnd(v vmRecords, t codec.Target) (stored, error) {
 		return stored{}, b.met(t.VM, err)
 	}
 	if a, ok := v.incidentAfter(op); ok {
-		return stored{}, fmt.Errorf("%w: audit %d records one after the stop of launch %v: %s", ErrIncident, a.Sequence, t.Launch.Launch, a.Detail)
+		return stored{}, fmt.Errorf("%w: audit %d records one after the stop of launch %v: %q", ErrIncident, a.Sequence, t.Launch.Launch, a.Detail)
 	}
 	return op, nil
 }
@@ -108,18 +108,25 @@ func (b *Broker) met(vm record.UUID, err error) error {
 	detail := err.Error()
 	detail = detail[:min(len(detail), maxReason)]
 	ev := b.eventOf(vm, err)
+	if noted(audits, vm, func(a AuditRecord) bool { return a.Event == ev && a.Detail == detail }) {
+		return err
+	}
+	return errors.Join(err, b.audit(ev, record.Hash{}, vm, 0, detail))
+}
+
+// noted: since anything else happened to vm there is a refusal or an incident like that already.
+func noted(audits []AuditRecord, vm record.UUID, like func(AuditRecord) bool) bool {
 	for _, a := range slices.Backward(audits) {
 		switch {
 		case a.VM != vm:
 			continue
-		case a.Event == ev && a.Detail == detail:
-			return err
-		}
-		if a.Event != EventIncident && a.Event != EventRefused {
-			break
+		case like(a):
+			return true
+		case a.Event != EventIncident && a.Event != EventRefused:
+			return false
 		}
 	}
-	return errors.Join(err, b.audit(ev, record.Hash{}, vm, 0, detail))
+	return false
 }
 
 // prover is what a stored attestation is checked with: also by whoever only looks and has no Broker.

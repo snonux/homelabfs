@@ -9,3 +9,6 @@ func PutIncidentOf(s Store, vm record.UUID, detail string) error {
 
 // OrdinalPath is the record of the last ordinal.
 const OrdinalPath = ordinalPath
+
+// InventoryFails lets each look at the inventory end with err.
+func (s *StoreRig) InventoryFails(err error) { s.r.exec.inventoryErr = err }
