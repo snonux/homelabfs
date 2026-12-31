@@ -18,8 +18,10 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/brokerend"
+	"git.buetow.org/homelabfs/internal/fencebroker/brokerrun"
 	"git.buetow.org/homelabfs/internal/fencebroker/brokershow"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/fencebroker/collateral"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
 )
@@ -31,7 +33,9 @@ const usage = `usage:
   hfs-fence store-check -store DIR -copy DIR
   hfs-fence broker-show -store DIR -copy DIR
   hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply
+  hfs-fence broker-run -store DIR -copy DIR -plans FILE -enrolment FILE -inventory FILE -cluster FILE -calls DIR [-approvals DIR] [-end-unproven OPERATION] -apply
   hfs-fence inventory -run UUID -allowlist FILE -cluster FILE -statement FILE [-statement FILE]... -out FILE
+  hfs-fence plan -run UUID -attempt UUID -allowlist FILE -inventory FILE -cluster FILE -out FILE
   hfs-fence launch -store DIR -copy DIR -name NAME [-launch UUID -incarnation UUID]`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -41,7 +45,8 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
-	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, open: openStore, file: filestore.ReadFile, synced: brokerend.Synchronized, kernel: launchguard.ReadKernel, launch: launchAsRoot}.run(ctx, args)
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, open: openStore, file: filestore.ReadFile, synced: brokerend.Synchronized, kernel: launchguard.ReadKernel, launch: launchAsRoot,
+		folder: filestore.CheckFolder, found: collateral.New, local: func(c fencebroker.Clock, e Enrolment) (brokerrun.Host, error) { return NewLocal(c, e) }}.run(ctx, args)
 }
 
 type cli struct {
@@ -55,6 +60,9 @@ type cli struct {
 	synced func() error
 	kernel func() (fencebroker.Kernel, error)
 	launch func(context.Context, launchguard.Guard, string, launchguard.Identity) (launchguard.Started, error)
+	folder func(name string) error
+	found  func(inventory, clusterFile string) collateral.Source
+	local  func(fencebroker.Clock, Enrolment) (brokerrun.Host, error)
 }
 
 func (c cli) run(ctx context.Context, args []string) error {
@@ -73,6 +81,10 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.brokerShow(args[1:])
 	case "broker-end":
 		return c.brokerEnd(ctx, args[1:])
+	case "broker-run":
+		return c.brokerRun(ctx, args[1:])
+	case "plan":
+		return c.plan(ctx, args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
 	case "inventory":
@@ -189,28 +201,42 @@ func (c cli) brokerEnd(ctx context.Context, args []string) error {
 	if !apply {
 		return errors.New("broker-end does nothing without -apply; broker-show shows what it would do")
 	}
-	if name, ok := namesGuest(append([]string{os.Args[0]}, args...)); ok {
-		return fmt.Errorf("the command line names %s: the helper would take this process for that guest; use other paths", name)
-	}
-	raw, err := c.file(plans)
-	if err != nil {
+	if err := namesNone(args); err != nil {
 		return err
 	}
-	approved, err := brokerend.DecodePlans(raw)
+	approved, err := c.approved(plans)
 	if err != nil {
 		return err
 	}
 	return brokerend.Run{Out: c.out, Clock: c.clock, Synchronized: c.synced, Plans: approved,
 		Read: func() (fencebroker.Reader, error) { return c.read(store, copied) },
 		Open: func() (brokerend.Store, error) { return c.open(store, copied) },
-		Key: func() (ed25519.PrivateKey, error) {
-			raw, err := c.file(filepath.Join(store, "key", "attest.ed25519"))
-			if err != nil {
-				return nil, err
-			}
-			return brokerend.DecodeKey(raw)
-		},
+		Key:  func() (ed25519.PrivateKey, error) { return c.key(store) },
 	}.End(ctx)
+}
+
+func (c cli) approved(plans string) ([]fencebroker.Plan, error) {
+	raw, err := c.file(plans)
+	if err != nil {
+		return nil, err
+	}
+	return brokerend.DecodePlans(raw)
+}
+
+func (c cli) key(store string) (ed25519.PrivateKey, error) {
+	raw, err := c.file(filepath.Join(store, "key", "attest.ed25519"))
+	if err != nil {
+		return nil, err
+	}
+	return brokerend.DecodeKey(raw)
+}
+
+// namesNone refuses a command line that names a guest.
+func namesNone(args []string) error {
+	if name, ok := namesGuest(append([]string{os.Args[0]}, args...)); ok {
+		return fmt.Errorf("the command line names %s: the helper would take this process for that guest; use other paths", name)
+	}
+	return nil
 }
 
 func namesGuest(args []string) (string, bool) {

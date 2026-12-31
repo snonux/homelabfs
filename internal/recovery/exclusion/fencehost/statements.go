@@ -90,3 +90,16 @@ func (s *Statements) Present(ctx context.Context, a codec.Allowlist, t codec.Enr
 	}
 	return src.Present(ctx, a, t, run)
 }
+
+// Targets is what the plan of run has to name, by what the guests said.
+func (s *Statements) Targets(ctx context.Context, allowlist []byte, run record.UUID) ([]fencebroker.PlanTarget, error) {
+	a, err := codec.DecodeAllowlist(allowlist)
+	if err != nil {
+		return nil, err
+	}
+	src, err := s.source(a, run)
+	if err != nil {
+		return nil, err
+	}
+	return src.Targets(ctx, allowlist, run)
+}

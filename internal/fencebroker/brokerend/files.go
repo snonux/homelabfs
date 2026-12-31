@@ -2,8 +2,10 @@ package brokerend
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -27,8 +29,8 @@ type planJSON struct {
 	Run        string       `json:"run"`
 	Recovery   string       `json:"recovery"`
 	Form       uint8        `json:"form"`
-	PlanSHA256 string       `json:"plan_sha256"`
-	PlanObject objectJSON   `json:"plan_object"`
+	PlanSHA256 string       `json:"plan_sha256,omitempty"`
+	PlanObject objectJSON   `json:"plan_object,omitzero"`
 	Targets    []targetJSON `json:"targets"`
 }
 
@@ -69,6 +71,40 @@ func DecodePlans(raw []byte) ([]fencebroker.Plan, error) {
 		return nil, errors.New("plans: there is none")
 	}
 	return out, nil
+}
+
+// EncodePlan is a plans file with one plan of form 1. sum is its plan_sha256: the digest of the plan without that field, so an approval that names it
+// is for these guests with these roles.
+func EncodePlan(run, recovery record.UUID, targets []fencebroker.PlanTarget) (raw []byte, sum record.Hash, err error) {
+	p := planJSON{Run: run.String(), Recovery: recovery.String(), Form: codec.Form1}
+	for _, t := range targets {
+		j := targetJSON{VM: t.VM.String()}
+		for _, r := range t.Collateral {
+			j.Collateral = append(j.Collateral, roleJSON{Kind: KindName(r.Kind), Subject: r.Subject.String()})
+		}
+		p.Targets = append(p.Targets, j)
+	}
+	if raw, err = json.Marshal(p); err != nil {
+		return nil, sum, err
+	}
+	sum = sha256.Sum256(raw)
+	p.PlanSHA256 = hex.EncodeToString(sum[:])
+	if raw, err = json.MarshalIndent(plansFile{Plans: []planJSON{p}}, "", "  "); err != nil {
+		return nil, sum, err
+	}
+	raw = append(raw, '\n')
+	_, err = DecodePlans(raw)
+	return raw, sum, err
+}
+
+// KindName is a kind as a plans file has it.
+func KindName(k fencebroker.RoleKind) string {
+	for name, is := range roleKinds {
+		if is == k {
+			return name
+		}
+	}
+	return ""
 }
 
 func (p planJSON) plan() (out fencebroker.Plan, err error) {
