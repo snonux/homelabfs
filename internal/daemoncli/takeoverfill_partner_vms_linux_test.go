@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
@@ -59,7 +60,13 @@ func TestLabOlderPartnerDiskThreeVMs(t *testing.T) {
 	x.gone[1] = true // the takeover stops it
 	x.at, x.lost, x.next = 0, 1, 2
 	attempt := x.begins(" --owner-stays --stops-recorded")
-	x.finishes(attempt, func() { x.quiet("A and C are stopped", 2) })
+	x.finishes(attempt, func() {
+		before := len(x.writes(2, "done"))
+		time.Sleep(10 * time.Second)
+		if n := len(x.writes(2, "done")); n != before {
+			t.Errorf("C confirmed %d writes behind its stop", n-before)
+		}
+	})
 	x.at, x.next = 2, 0
 	x.goesOn(2, 2*vmFiles)
 	x.holdsAll()
