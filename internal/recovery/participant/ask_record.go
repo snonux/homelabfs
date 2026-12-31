@@ -395,7 +395,7 @@ func (f AskFound) check() error {
 		return err
 	}
 	switch {
-	case f.Revision == 0 || f.Trigger != transition.TriggerSequencer && f.Trigger != transition.TriggerCold:
+	case f.Revision == 0 || !f.Trigger.OfTakeover():
 		return corrupt("ask attempt")
 	case len(f.Activations) != len(f.Members):
 		return corrupt("ask volumes")

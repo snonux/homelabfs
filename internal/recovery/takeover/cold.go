@@ -21,7 +21,10 @@ const NeedsCold = "a person: that B has lost its RAM. If the guests of all earli
 
 // trigger is what the attempt is for everybody who hears of it. Etcd, both logs, each request and the manifest have it.
 func (c Command) trigger() transition.Trigger {
-	if c.Cold {
+	switch {
+	case c.OwnerStays:
+		return transition.TriggerReplace
+	case c.Cold:
 		return transition.TriggerCold
 	}
 	return transition.TriggerSequencer
@@ -41,13 +44,16 @@ func (l *lines) coldPair(s *seen, here, there Facts) {
 	}
 }
 
-// Equivalents is SurveyConfig.Equivalents for a sequencer that gives no report. A B that lives says whether it accepted a write of the
+// Equivalents is SurveyConfig.Equivalents for a sequencer that gives no report, or for a partner beside a sequencer that lives. A B that lives says whether it accepted a write of the
 // sequencer's own clients, and no other word is taken in its place. Behind a cold start there is none, so it rests on noOwnClients: no
 // build that can have run under any authority of this daemon lets a sequencer serve a client. Whoever changes that has to pass false.
 // Under an authority with transactions each of them is such work, so nothing rests on that word, and kept reads what B wrote of its
 // memory. It is asked under no other one: there nobody writes that.
 func Equivalents(noOwnClients bool, kept func(context.Context, Survey) (survey.KeptWord, error)) func(context.Context, Survey) ([]selection.Equivalent, error) {
 	return func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
+		if s.OwnerStays {
+			return withoutPartner(s)
+		}
 		if on, _ := s.Authority.Runs(); on {
 			return WithoutSequencer(false, kept)(ctx, s)
 		}

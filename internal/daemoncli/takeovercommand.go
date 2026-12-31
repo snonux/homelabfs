@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
 )
@@ -26,6 +27,7 @@ stopped, move
 const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
                                [--supersede UUID]... [--node-gone UUID]... [--on-b]
                                [--cold] [--stops-recorded]
+       homelabfs takeover-start --owner-stays, with the same options, on A if B alone is lost
 
 Begins the takeover of the role of A, which is lost, at the daemon of this node. Give it on C, the
 node that is neither A nor B: if its daemon ends, a later command can still go on there. An
@@ -58,6 +60,10 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
              that guest again in the same boot of the host. Without it such a guest is refused (CANNOT_FENCE). --cold says it too.
              hfs-fence broker-show, on the host of the guests, says what is recorded.
              If it is not true, the attempt waits for that record with the volume closed.
+--owner-stays B alone is lost, and A lives: name B's node as the lost one, and give it on A. A stays the
+             sequencer in the launch that runs, and C becomes the partner. Clients of C wait until it is
+             finished, and the fence broker has to end the guest of B, which a person approves as above. If A
+             was started again since the authority began, it is refused: then A is the lost one, and C the place.
 ` + olderBuildHelp
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
@@ -97,18 +103,29 @@ const coldWarning = `takeover-start --cold: before it begins, know this:
     guest ended by itself, only a restart of the host brings one, and that ends every guest on it.
 ` + takeoverWarns
 
+// takeoverOwnerWarns is takeoverWarns for the pair of A and C.
+var takeoverOwnerWarns = strings.Replace(takeoverWarns, "B and C read", "A and C read", 1)
+
+// ownerStaysWarning is takeoverWarning for --owner-stays, where A lives and B is lost.
+var ownerStaysWarning = `takeover-start --owner-stays: before it begins, know this:
+  - Do not stop or restart the daemons of A and of C before the change is finished. The attempt is over with the
+    present launch of A, and the volume then stays closed until the node of B is back: only a cold start on B
+    and C can finish (takeover-start --cold, with A as the lost node).
+` + strings.Replace(takeoverPair, "the node of A too", "the node of B too", 1) + takeoverOwnerWarns
+
 var errTakeoverRefused = errors.New("the command is refused, and nothing was written")
 
 func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writer) error {
 	f, config := takeoverFlags("takeover-start", takeoverStartHelp, stderr)
 	r := admin.TakeoverRequest{Operation: admin.OpTakeoverStart}
 	f.StringVar(&r.Volume, "volume", "", "the volume to take over")
-	f.StringVar(&r.LostNode, "lost-node", "", "the node that is lost, A of the old authority")
+	f.StringVar(&r.LostNode, "lost-node", "", "the node that is lost, A of the old authority, or B with --owner-stays")
 	f.StringVar(&r.Authority, "authority", "", "the hash of the old authority, 64 hexadecimal digits")
 	f.Func("supersede", "an attempt to give up; may be repeated", intoList(&r.Supersede))
 	f.Func("node-gone", "a node where no controller runs any more; may be repeated", intoList(&r.NodeGone))
 	f.BoolVar(&r.OnB, "on-b", false, "this node is B, and that is meant")
 	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker can prove each end")
+	f.BoolVar(&r.OwnerStays, "owner-stays", false, "this node is A and lives, and B alone is lost")
 	f.BoolVar(&r.Recorded, "stops-recorded", false, "the fence broker recorded the stop of each guest that was started again")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -117,7 +134,10 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 		return errors.New("takeover-start requires --config FILE, --volume, --lost-node and --authority, and no positional arguments")
 	}
 	warning := takeoverWarning
-	if r.Cold {
+	switch {
+	case r.OwnerStays:
+		warning = ownerStaysWarning
+	case r.Cold:
 		warning = coldWarning
 	}
 	return giveTakeoverCommand(ctx, *config, r, warning, output, stderr)

@@ -59,8 +59,10 @@ const ReportLast = ReportServe
 // The ninth one is that it says what its disks have room for and what its journals take there (FactsSpace): the facts of a node without it
 // would pass for one with room for all that S2 brings. The tenth one is that it says the last agreed start for transactions, and begins the
 // survey at the one that it is told (ReportHoldings.Start, ReportSaid.Start): two nodes of which one does not know them would make two.
+// The eleventh one is that it takes the asks of an attempt in which the sequencer stays and the partner alone is replaced (trigger 7 of StepAsk),
+// and a report of the pair that gives the partner up: it would refuse D3 of one, with A already stopped.
 // Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
-const AsksLast = ReportLast + 10
+const AsksLast = ReportLast + 11
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
