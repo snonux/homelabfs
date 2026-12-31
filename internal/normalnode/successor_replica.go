@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -78,6 +79,9 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 	t, a := n.takeover, c.Authority
 	unjoined := n.join(ctx, a, c.Hash)     // as before any install: the next takeover may have to stop this very launch
 	unbased := n.takesBase(ctx, a, c.Hash) // also if something holds this node, as it can take part in a takeover
+	if on, _ := a.Runs(); on {
+		unbased = nil // it keeps copies without, also with a store that is full or a damaged file, and TakeLateBase tries again and says why
+	}
 	if err := errors.Join(unjoined, unbased); err != nil {
 		return err
 	}
@@ -126,7 +130,7 @@ func (n *Node) TakeLateBase() error {
 	hash, ok := n.repl.installedHash()
 	a, installed, _, still := n.repl.installedAt()
 	if on, _ := a.Runs(); ok && still && installed == hash && on && !takeover.First(a) && n.repl.roles != nil {
-		return n.takesRuns(context.Background(), hash)
+		return n.takeover.late.takes(hash, time.Now(), func() error { return n.takesRuns(context.Background(), hash) })
 	}
 	if !ok || !n.repl.onlyCopies(hash) {
 		return nil

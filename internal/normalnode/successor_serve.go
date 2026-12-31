@@ -97,10 +97,10 @@ func (n *Node) lacksForServing(etcd ActivationReader) error {
 		return fmt.Errorf("%w: it needs the client path, and roles with rights and shared journals", ErrServeNotBuilt)
 	case n.client.reserved() && !n.client.survives:
 		return fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
-	case n.repl.roles.cfg.runs != nil:
-		return n.lacksForRuns()
 	case n.takeover.successors == nil:
 		return fmt.Errorf("%w: %w", ErrServeNotBuilt, n.takeover.noSuccessor)
+	case n.repl.roles.cfg.runs != nil:
+		return n.lacksForRuns()
 	}
 	return nil
 }
@@ -503,7 +503,8 @@ func (v *successorServer) enters(ctx context.Context, s ActivatedSuccessor, k *s
 	if !ok || hash != s.Hash {
 		return ErrStaleAuthority
 	}
-	for _, node := range k.gone { // the takeover proved that its launch stopped; it may come back to keep copies
+	n.takeover.trying(s.Authority) // with transactions a later V1 drops these roles before its place is free, and this node is about this authority then too
+	for _, node := range k.gone {  // the takeover proved that its launch stopped; it may come back to keep copies
 		n.endpoint.AnyLaunch(node)
 	}
 	for _, l := range []record.Launch{record.Launch(s.Authority.Sequencer), record.Launch(s.Authority.OwnerPartner)} { // one of them may have come back like that, or was started again in this takeover

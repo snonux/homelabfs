@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -23,6 +25,40 @@ import (
 type inheritedRuns struct {
 	start *runStart
 	begun bool // an authority before had a slot, as nextview.View.Began
+	used  atomic.Bool
+}
+
+// first is the start for one install. Behind that the roles write what it does not have, and a second one would begin without it.
+func (k *succession) first() *runStart {
+	if k == nil || k.runs == nil || k.runs.used.Load() {
+		return nil
+	}
+	return k.runs.start
+}
+
+// uses notes that roles begin from start.
+func (k *succession) uses(start *runStart) {
+	if start != nil && k != nil && k.runs != nil && k.runs.start == start {
+		k.runs.used.Store(true)
+	}
+}
+
+// lateRuns is the last try of takesRuns by the clock of the daemon. One that failed can have read all of the evidence, so the next one waits.
+type lateRuns struct {
+	hash record.Hash
+	next time.Time
+	err  error
+}
+
+const lateRunsPause = time.Minute
+
+func (l *lateRuns) takes(hash record.Hash, now time.Time, try func() error) error {
+	if l.err != nil && l.hash == hash && now.Before(l.next) {
+		return l.err
+	}
+	err := try()
+	*l = lateRuns{hash: hash, next: now.Add(lateRunsPause), err: err}
+	return err
 }
 
 func (k *succession) began() bool {
@@ -85,6 +121,7 @@ func (n *Node) lacksForRuns() error {
 
 // runsUnder is viewUnder with transactions.
 func (r *nodeReport) runsUnder(ctx context.Context, b bothDisks, agreed record.Hash, next record.NormalAuthority, had record.Hash) (m madeChoice, err error) {
+	r.memory().choice = nil // as large as this one, and nobody asks for it behind M4 but by a repeat, which makes it again
 	if m, err = r.makesWithRuns(ctx, b, record.ReportChoice{Survey: agreed, Successor: next}); err != nil {
 		return m, err
 	}

@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
@@ -23,7 +24,7 @@ import (
 func (x *choosingRuns) toI3() (asks [2]ActivatedSuccessor, err error) {
 	x.t.Helper()
 	next, says := x.q.Successor, *x.q.Agreed
-	m := record.TransitionManifest{Transition: x.promise.Transition, Trigger: record.ManifestSequencer, Promise: x.promise, Successor: ptHash(x.t, next), Sequencer: next.Sequencer, Partner: next.OwnerPartner,
+	m := record.TransitionManifest{Transition: x.promise.Transition, Trigger: triggerOf(x.old, next), Promise: x.promise, Successor: ptHash(x.t, next), Sequencer: next.Sequencer, Partner: next.OwnerPartner,
 		Predecessors: []record.Hash{x.promise.PredecessorAuthority}, Fences: []record.Hash{{7}}, Reservation: record.Hash{9}, ReservationRevision: 5, Frontend: transition.FrontendFor(x.promise.Transition)}
 	var recoveries [2]record.NormalRef
 	for i := range 2 {
@@ -261,7 +262,7 @@ func TestAStartedNodeKeepsWhatItsAuthorityBeganFrom(t *testing.T) {
 		t.Fatalf("it keeps something else than both agreed on: %v", err)
 	}
 	// Nothing is beside the seals any more: the store has it, also for the next process.
-	if err := x.keeping.control.Unlink(t.Context(), x.node[0].seals.evidence()); err != nil {
+	if err := x.control.Unlink(t.Context(), x.node[0].seals.evidence()); err != nil {
 		t.Fatal(err)
 	}
 	next := x.startedAgain()
@@ -279,7 +280,7 @@ func TestAStartedNodeKeepsWhatItsAuthorityBeganFrom(t *testing.T) {
 // What is damaged beside the seals, or of another authority, is taken for nothing and stays.
 func TestDamagedEvidenceIsNeverTaken(t *testing.T) {
 	x, n, hash := toBeside(t)
-	disk, name := x.keeping.control, x.node[0].seals.evidence()
+	disk, name := x.control, x.node[0].seals.evidence()
 	raw, err := x.node[0].seals.read(t.Context(), name, maxEvidence+32)
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +347,7 @@ func TestNoSuccessorWithoutItsEvidence(t *testing.T) {
 			t.Errorf("another %s is served", name)
 		}
 	}
-	if err := x.keeping.control.Unlink(t.Context(), x.node[0].seals.evidence()); err != nil {
+	if err := x.control.Unlink(t.Context(), x.node[0].seals.evidence()); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := x.node[0].inherits(t.Context(), asks[0]); err == nil {
@@ -391,6 +392,24 @@ func TestWhoCanServeNoTransactionsSaysSo(t *testing.T) {
 		edit(n)
 		if err := n.lacksForRuns(); !errors.Is(err, ErrServeNotBuilt) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A try by the clock that failed is told until the next one, which waits. Another authority does not wait for it.
+func TestALateTryWaits(t *testing.T) {
+	var l lateRuns
+	now, tries, full := time.Unix(100, 0), 0, errors.New("full")
+	try := func(err error) func() error { return func() error { tries++; return err } }
+	for _, s := range []struct {
+		after time.Duration
+		hash  byte
+		gives error
+		want  error
+		tries int
+	}{{0, 1, full, full, 1}, {time.Second, 1, nil, full, 1}, {2 * time.Second, 2, full, full, 2}, {lateRunsPause + 3*time.Second, 2, nil, nil, 3}, {lateRunsPause + 4*time.Second, 2, nil, nil, 4}} {
+		if err := l.takes(record.Hash{s.hash}, now.Add(s.after), try(s.gives)); !errors.Is(err, s.want) || tries != s.tries {
+			t.Fatalf("%+v: %v, %d tries", s, err, tries)
 		}
 	}
 }

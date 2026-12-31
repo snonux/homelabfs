@@ -104,8 +104,8 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 			return nil, err // no disk helps this process
 		}
 	}
-	if k := s.succeeds(hash); k != nil && k.runs != nil && k.runs.start != nil {
-		return k.runs.start, nil // made of this disk behind the end of all work on it (nodeReport.runsUnder)
+	if start := s.succeeds(hash).first(); start != nil {
+		return start, nil // made of this disk behind the end of all work on it (nodeReport.runsUnder)
 	}
 	first := &runStart{hash: hash}
 	if s.order.repl.onlyCopies(hash) {
