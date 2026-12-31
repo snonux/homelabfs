@@ -106,7 +106,7 @@ One number each, for the plan, `D1`, `S1` and `S2` (`record.MaxReport*`):
 | Limit | Why | Ends as |
 | --- | --- | --- |
 | **2,945 starts** of a node, also those that failed: a report has a record for each | where the other node keeps them has to fit one answer | `REPORT_TOO_LARGE`, `report-too-large` |
-| **256 MiB of work** in the journals and copies of a node, **with what `S2` brings:** of each journal the longer copy of the two nodes. Each frame counts its bytes and 1 KiB | all of it is in memory at once | the same. The plan knows one node alone; `D1` adds up both |
+| **256 MiB of work** in the journals and copies of a node, **with what `S2` brings:** of each journal the longer copy of the two nodes. Each frame counts its bytes and 1 KiB | all of it is in memory at once | the same. The plan knows the work of one node alone; `D1` adds up both |
 | **64 MiB** for one report as it travels, and for all reports and seals of one attempt that a node keeps in memory; so **21 MiB** for one report, as a node has three of them: its own in the journal and as the seal, and the other one. It grows with the starts that wrote times the journals: about 209 starts that wrote. Only the bytes of the reports themselves count, so two that each pass fit at `S2` | memory | the same. The plan counts 2 KiB for each start, and 512 bytes for each journal in each start that wrote |
 | 64 MiB for the names that earlier attempts left | memory. An attempt leaves about 4 MiB at the limit of starts and journals, else some KiB | `report-too-large` at `S1`. No plan counts it: that authority is closed already |
 | 4,096 own journals | the list of a report | `REPORT_TOO_LARGE` |
@@ -150,7 +150,7 @@ The **beginning** of a frame in a copy is such a word too, at its end or in `rep
 
 A **seal** behind which a copy ends, cut or whole, counts as an empty beginning of the next frame: kind 0, by the same rule. One that a start set aside counts until the copy has that frame. If it is too short to name its last frame (under 40 bytes), the copy has to end at that very seal still. No honest end is denied by it:
 
-- No node sends a seal. The receiver makes its own, and only with the next frame in its hand. The sender had read that one behind the return of its append. The one other seal is of the install of a checkpoint, which covers the next frame.
+- No node sends a seal. The receiver makes its own, and only with the next frame in its hand. The sender had read that one behind the return of its append. The one other seal is of the install of a checkpoint, which covers the next frame. One frame does go out before the own sync: `Origin.stage` sends the fragment to A while the append runs, but only into A's memory role, and no copy is ever fed from that.
 - The seal in the **own** journal is synced before the next frame is written. A crash between the two leaves it whole with nothing behind it, which is no end and no word. Then nothing was sent, so no copy has a seal there.
 - So of the crash points (own seal, its syncs, own frame, its syncs, send, seal of the copy, its syncs, frame of the copy) a copy has a seal only behind the fifth, and there the own frame is synced.
 
