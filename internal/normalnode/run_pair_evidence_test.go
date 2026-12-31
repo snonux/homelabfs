@@ -677,3 +677,55 @@ func TestANodeReadsTheSetItself(t *testing.T) {
 		t.Error("a set that is not whole passes")
 	}
 }
+
+// B let an own write of A go once its disk had the copy, so the set has its choice alone. Its bytes and its result come from the copy
+// that both nodes have behind S2. Without that copy the recovery waits, and no node leaves the write out.
+func TestThePairHasAWriteThatBReleased(t *testing.T) {
+	w := newReleasedWorld(t, 9504)
+	look5cOn(w.powerWorld)
+	first := w.asks("own")
+	if s := first.status(); !effect(s) {
+		t.Fatalf("the write: %+v", s)
+	}
+	if held, receipts := w.release(); held != 0 || receipts != 1 {
+		t.Fatalf("B holds %d slots and %d receipts behind the release", held, receipts)
+	}
+	later := w.asks("later")
+	if s := later.status(); !effect(s) {
+		t.Fatalf("the write behind it: %+v", s)
+	}
+	w.power[roleA].cut()
+	w.net.settle()
+	k := (&keeping{powerWorld: w.powerWorld}).over(t)
+	b, err := k.both()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []int{roleB, roleC} {
+		e, err := k.evidenceOf(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, err := k.begins(role, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own := start.history.OwnWrites()
+		if len(own) != 2 || own[0].Operation != first.operation || own[1].Operation != later.operation || !own[0].Commit || !own[1].Commit || own[0].Result == nil {
+			t.Fatalf("node %d reads %+v", role, own)
+		}
+	}
+	x := b
+	x.Disks = slices.Clone(b.Disks)
+	x.Disks[0].Journals = slices.DeleteFunc(slices.Clone(b.Disks[0].Journals), func(j survey.Journal) bool { return j.Stream.Origin == k.old.Sequencer.Node })
+	if len(x.Disks[0].Journals) == len(b.Disks[0].Journals) {
+		t.Fatal("no copy of A's journal")
+	}
+	e, err := k.evidenceOf(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.begins(roleB, e); !errors.Is(err, origintxn.ErrWaiting) {
+		t.Fatalf("without the copy: %v", err)
+	}
+}
