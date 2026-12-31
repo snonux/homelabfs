@@ -104,6 +104,8 @@ func (s *serveCluster) clusterJSON(address func(int) string) []byte {
 	for m, c := range s.configs {
 		nodes = append(nodes, node{ID: c.NodeID, Admission: "admitted", Addresses: []string{address(m)}})
 	}
+	// In the order of the nodes: the volumes of a guest have one file, whoever is A of them.
+	slices.SortFunc(nodes, func(a, b node) int { return strings.Compare(a.ID, b.ID) })
 	raw, err := json.Marshal(map[string]any{"format_version": 1, "cluster_id": uuidN(1).String(), "registry_revision": 1, "nodes": nodes, "volumes": []any{}})
 	if err != nil {
 		s.t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -52,6 +53,7 @@ type takeoverControl struct {
 	reports  *takeover.ReportSessions             // nil without the fence and before the first command
 	last     record.UUID                          // the attempt of the last start, only for who has the turn
 	told     string                               // what the log had last, only for the one Run
+	static   *cluster.Once                        // the cluster file of this launch
 	// installed is the authority of this node, and paired whether it was READY with the other node of the pair under one.
 	installed func() (record.UUID, record.Hash, bool)
 	paired    func(record.Hash) bool
@@ -88,7 +90,7 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 		return nil, err
 	}
 	s.fence.useNode(s.node, normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})
-	t := &takeoverControl{c: c, log: s.log, fence: s.fence, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate,
+	t := &takeoverControl{c: c, log: s.log, fence: s.fence, patience: s.opts.timeout * 2 / 3, unfinished: s.opts.unfinishedTakeover, gate: s.etcdGate, static: s.cluster,
 		facts: s.node.TakeoverFacts(normalnode.TakeoverRoute{Dial: s.dialTakeover, NewID: randomID})}
 	if c.AllOriginTakeoverEtcdCert == "" {
 		t.runner, err = takeover.NewRunner(ctx, takeover.RunnerConfig{Clock: transport.WallClock(), Patience: t.patience})

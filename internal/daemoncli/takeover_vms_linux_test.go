@@ -41,6 +41,9 @@ const vmSlowDisk = 40 // reads and writes in a second
 type takeoverVMs struct {
 	*labVMs
 	fences *fencehost.Host
+	found  *fencehost.Statements // the inventory of the broker, from what each guest says
+	beside []*takeoverVMs        // the other volumes on these VMs
+	stated bool                  // each guest has said once what it is, so from now on it says so at each start
 	auth   record.NormalAuthority
 	hash   record.Hash // of the authority that a takeover ends
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
@@ -78,6 +81,7 @@ func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool
 	}
 	x.launchesAll(clients)
 	x.forms(x.formOrdered())
+	x.stateAll()
 	return x
 }
 
@@ -110,7 +114,9 @@ func (x *takeoverVMs) launchesAll(clients bool) {
 		var members []fencehost.Member
 		var roles []fencebroker.Role
 		for _, volume := range x.volumes {
-			roles = append(roles, fencebroker.Role{Kind: fencebroker.RoleReplica, Subject: volume})
+			for _, kind := range []fencebroker.RoleKind{fencebroker.RoleSequencer, fencebroker.RolePartner, fencebroker.RoleReplica} {
+				roles = append(roles, fencebroker.Role{Kind: kind, Subject: volume})
+			}
 		}
 		for m := range x.configs {
 			members = append(members, fencehost.Member{Node: nodeOf(t, x.configs[m]), Roles: roles})
@@ -204,6 +210,35 @@ func (x *takeoverVMs) saysLaunch(m int) {
 		return
 	}
 	x.put(m, "guest/launch", bytes.NewReader(raw))
+	if x.stated {
+		x.states(m)
+	}
+}
+
+// states is a person who has VM m say what runs in it, and keeps that for the broker (docs/lab/Fence-store.md). The daemons may be off.
+func (x *takeoverVMs) states(m int) {
+	x.t.Helper()
+	args := "fence-statement --by tester --nothing-else --config " + x.dir + "/config.json"
+	for _, other := range x.beside {
+		args += " --config " + other.dir + "/config.json"
+	}
+	if err := x.found.Say(x.homelabfs(m, args), x.clusterJSON(x.address)); err != nil {
+		x.t.Errorf("what %s says of itself: %v", x.names[m], err)
+	}
+}
+
+// stateAll is states at each VM, while all daemons run.
+func (x *takeoverVMs) stateAll() {
+	x.t.Helper()
+	var all sync.WaitGroup
+	for m := range x.configs {
+		all.Go(func() { x.states(m) })
+	}
+	all.Wait()
+	if x.t.Failed() {
+		x.t.FailNow()
+	}
+	x.stated = true
 }
 
 // client is the folder of the client at m. A daemon that is started again gets another client, so the files of the first one stay as they were.
@@ -219,7 +254,8 @@ func (x *takeoverVMs) starts3() {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
 	var err error
-	if x.fences, err = fencehost.New(fencehost.Config{Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged}); err != nil {
+	x.found = &fencehost.Statements{Dir: x.t.TempDir()}
+	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
 	x.t.Cleanup(func() { // off, for the next run needs them so; what is on their disks stays
@@ -490,8 +526,12 @@ func (x *takeoverVMs) brokerStops(m int) {
 	if err != nil {
 		x.t.Fatal(err)
 	}
+	looks := x.found.Looks()
 	if res, err := x.fences.Client().Submit(x.t.Context(), raw); err != nil || res.Unknown {
 		x.t.Fatalf("the broker does not prove that %s has ended: %+v, %v", x.names[m], res, err)
+	}
+	if x.found.Looks() == looks {
+		x.t.Fatal("the broker did not look at its inventory")
 	}
 	x.t.Logf("the broker recorded that %s has ended", x.names[m])
 }
@@ -672,7 +712,7 @@ func (x *takeoverVMs) finishes(attempt string, wait func()) {
 	carrier.Go(func() { x.carries(ctx, x.at, x.fence()) })
 	defer func() { cancel(); carrier.Wait() }()
 
-	want := x.asks(attempt)
+	want, looks := x.asks(attempt), x.found.Looks()
 	x.t.Logf("the pair is stopped, and %s waits for %s, %v after the command", x.names[x.at], want.File, time.Since(began).Round(time.Second))
 	wait()
 	x.approves(want, attempt)
@@ -685,6 +725,9 @@ func (x *takeoverVMs) finishes(attempt string, wait func()) {
 		return c.Over
 	})
 	x.t.Logf("the takeover is FINISHED, %v after the command", time.Since(began).Round(time.Second))
+	if want.Stop && x.found.Looks() == looks {
+		x.t.Error("the broker stopped a guest and did not look at its inventory")
+	}
 	if out, err := x.vm(x.t.Context(), "list").Output(); err != nil || !strings.Contains(lineOf(string(out), x.names[x.lost]), " off") {
 		x.t.Errorf("the VM of the lost node is not off: %v\n%s", err, out)
 	}
