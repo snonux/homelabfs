@@ -218,6 +218,21 @@ func (s *Store) get(k transition.Key) (stored, bool) {
 	return stored{bytes.Clone(raw), decoded(raw)}, true
 }
 
+// ReplacesPartner says whether attempt, which stopped the rights of node under predecessor, replaces the partner alone
+// (transition.TriggerReplace). The answer names its request by a digest, so the request is made again and compared. No answer is no such attempt.
+func (s *Store) ReplacesPartner(attempt, node record.UUID, predecessor record.Hash) (bool, error) {
+	if err := s.open(attempt); err != nil {
+		return false, err
+	}
+	k := transition.Key{Attempt: attempt, Code: StepGate, Instance: node}
+	x, ok := s.get(k)
+	if !ok {
+		return false, nil
+	}
+	r := Request{Cluster: s.cluster, Key: k, To: x.answer.Launch, Trigger: transition.TriggerReplace, Closes: []Close{{Predecessor: predecessor}}}
+	return x.answer.Request == r.digest(), nil
+}
+
 // decoded decodes bytes that were verified when they came into the store.
 func decoded(raw []byte) Answer {
 	a, err := DecodeAnswer(raw)

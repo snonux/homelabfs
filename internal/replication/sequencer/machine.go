@@ -101,13 +101,15 @@ type Machine struct {
 	queued   map[*admission.Lease]Request
 	slot     *outstanding
 	poisoned bool
-	barriers map[*admission.Lease]BarrierRequest           // queued barriers
-	barrier  *barrier                                      // the dispatched barrier
-	covered  map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
-	replaced *replacedSeed                                 // the accepted SeedReplacedA, for an identical retry
-	transfer *imported                                     // the imported placement transfer at A' (transfer_import.go)
-	gave     bool                                          // a grant went out: no second Machine under this authority (Spent)
-	runs     *runs                                         // nil: runs are disabled (run.go)
+	// abandoned is behind Abandon.
+	abandoned bool
+	barriers  map[*admission.Lease]BarrierRequest           // queued barriers
+	barrier   *barrier                                      // the dispatched barrier
+	covered   map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
+	replaced  *replacedSeed                                 // the accepted SeedReplacedA, for an identical retry
+	transfer  *imported                                     // the imported placement transfer at A' (transfer_import.go)
+	gave      bool                                          // a grant went out: no second Machine under this authority (Spent)
+	runs      *runs                                         // nil: runs are disabled (run.go)
 
 	unfinished *atomic.Pointer[Unfinished] // read without the caller's lock
 }
@@ -144,6 +146,9 @@ func New(c Config) (*Machine, error) {
 // request for which the budget has no room is admission.ErrCapacity and leaves
 // nothing behind; its caller may answer it with Busy.
 func (m *Machine) Submit(r Request) error {
+	if m.abandoned {
+		return ErrPoisoned // a place in the budget would be that of a Machine that never takes its turn
+	}
 	if !r.Wire.Operation.Valid() || r.Launch.Node != r.Wire.Origin.Origin || !r.Launch.Incarnation.Valid() {
 		return reject(fsapi.Invalid, "request without operation or origin launch")
 	}

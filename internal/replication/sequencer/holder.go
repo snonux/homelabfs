@@ -59,7 +59,7 @@ func (m *Machine) Abandon() error {
 	if m.runs.gave() {
 		return fmt.Errorf("%s: a run keeps what it has", errPrefix)
 	}
-	m.poisoned = true
+	m.poisoned, m.abandoned = true, true
 	var errs []error
 	for lease := range m.queued {
 		if err := lease.Release(); err != nil {

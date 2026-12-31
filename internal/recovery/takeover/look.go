@@ -138,6 +138,9 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve
 			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockCannotServe })
 		}
+		if cmd.Cold {
+			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockJoinsClosed })
+		}
 		l.node(cmd, f)
 	}
 	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {

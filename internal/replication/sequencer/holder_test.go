@@ -159,4 +159,10 @@ func TestAbandonLetsTheNextMachineGo(t *testing.T) {
 	if _, err := old.Step(t.Context()); err == nil {
 		t.Fatal("the abandoned Machine goes on")
 	}
+	if err := old.Submit(sequencer.Request{}); !errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("it takes a request, whose place in the budget nobody would give back: %v", err)
+	}
+	if err := old.SubmitBarrier(sequencer.BarrierRequest{}); !errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("it takes a barrier: %v", err)
+	}
 }

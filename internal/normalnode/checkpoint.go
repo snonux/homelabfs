@@ -286,14 +286,16 @@ func (p *checkpointer) cameBack() {
 }
 
 // startsOver is for an A that stays over a takeover (task n15). The slots of the new authority count from 1 again, and all that this producer
-// noted about slots, claims and copies was of the old one. The caller changes the authority, so no pass runs. A contradiction stays: it is
-// about the memory of this process, not about an authority.
+// noted about slots, claims and copies was of the old one. The caller has the authority lease, so no pass works on any of it; one that lost the
+// lease can still have to tell its end, which counts as that of a pass that gave way (returns). A contradiction stays: it is about the
+// memory of this process, not about an authority.
 func (p *checkpointer) startsOver() {
 	if p == nil {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.returns++
 	p.pressed, p.looked, p.unretired, p.before = 0, 0, false, 0
 	p.keptAt, p.keptPasses = 0, 0
 	p.obs.Proven, p.obs.ProvenCut, p.obs.Err, p.obs.Kept = record.Hash{}, 0, nil, nil

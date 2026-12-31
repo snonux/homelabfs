@@ -18,6 +18,7 @@ import (
 // What a node can name against a takeover when it looks at itself, beside those that a controller finds too.
 const (
 	BlockNotInstalled = "NOT_INSTALLED"
+	BlockJoinsClosed  = "JOINS_CLOSED"
 	BlockStopped      = "STOPPED_HERE"
 	BlockLoss         = "LOSS_HOLD"
 	BlockNoSlot       = "NEEDS_OPERATOR(no-selected-slot)"
@@ -45,7 +46,7 @@ const (
 // ofANode are the names that a node may give. A name that is not here can be of a later build, or be made
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
-	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true,
+	BlockNotInstalled: true, BlockJoinsClosed: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true, BlockNoBase: true,
 	BlockAnswerUnread: true, BlockKeptUnread: true, BlockCannotServe: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
@@ -56,6 +57,10 @@ const planThere = "make a takeover-plan at that node: it says what helps there. 
 
 // notInstalledThere: an answer has the reason and no advice, and one of these reasons is a wait of moments.
 const notInstalledThere = "if the reason is JOIN_RECORD without JOINS_CLOSED, one other node of the authority that runs: then it passes by itself. Else " + planThere
+
+// NeedsJoin is for a node whose present launch gets no right under the authority any more, as an attempt that gave the node up closed it.
+// Nothing else keeps it out of the pair of a cold start: that takes no right from it, and its record is on its own disk.
+const NeedsJoin = "nothing while that attempt runs: the node comes back under the successor. If its sequencer A is gone too, a cold start at the other node, which names that attempt (--cold, --supersede)"
 
 // NeedsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
 const NeedsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
@@ -110,6 +115,8 @@ func needsThere(name string) string {
 		return NeedsServer
 	case BlockNotInstalled:
 		return notInstalledThere
+	case BlockJoinsClosed:
+		return NeedsJoin
 	}
 	return planThere
 }

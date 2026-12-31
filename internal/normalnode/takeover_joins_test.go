@@ -273,8 +273,9 @@ func TestTheRunsOfBothNodesOfThePair(t *testing.T) {
 	for _, n := range []*Node{a, b, first} {
 		w.installs(n)
 	}
-	if _, err := a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth); err == nil {
-		t.Fatal("A makes no takeover of its own authority")
+	// A leads only an attempt that gives B up (task n15): it reads its own records and those of C, and B's is at one of the two.
+	if got, err := a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth); err != nil || len(got) != 3 {
+		t.Fatalf("at A: %+v, %v", got, err)
 	}
 	want := []participant.Join{w.joinOf(a, 3), w.joinOf(b, 4), w.joinOf(first, 2)}
 	w.stop[3]()

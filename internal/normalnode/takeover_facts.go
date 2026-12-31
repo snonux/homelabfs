@@ -152,8 +152,7 @@ func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash rec
 		d.activated, d.activatedErr = kept, keptErr
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
 		if x := n.takeover.fence; x != nil {
-			d.joinsOf = a.Sequencer.Node
-			d.joinsClosed = n.closedToJoins(hash, d.joinsOf)
+			d.joinsOf, d.joinsClosed = n.joinsEndOf(a, hash)
 			d.joined, _ = x.joins.Joins(ctx, hash) // C3 reads them itself, and has the error
 		}
 		return d
@@ -233,7 +232,13 @@ func (s floorShut) unless(answered []record.UUID) floorShut {
 // the list of the answered ones, and a later one goes on from there. shut is what unless left. A floor
 // that is not complete yet is a wait, and factsFloor has it.
 func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
-	passes := func(reason string) bool { return byAttempt(reason) || reason == HeldClosed && len(shut.by) > 0 }
+	shutOut := n.takeover.fence.shutOut(f.hash)
+	passes := func(reason string) bool {
+		return byAttempt(reason) || reason == HeldClosed && len(shut.by) > 0 || reason == HeldJoin && shutOut != nil
+	}
+	if f.held != nil && shutOut != nil {
+		l.add(takeover.BlockJoinsClosed, takeover.NeedsJoin, "this launch gets no right under the authority any more: %v", shutOut)
+	}
 	role := roleOf(f.authority, f.self.Node)
 	if h, met := f.held, false; heldOnly(h, passes, &met) {
 		if met { // the next try says all that holds the node

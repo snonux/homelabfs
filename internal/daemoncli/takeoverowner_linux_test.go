@@ -311,12 +311,46 @@ func TestAnOwnerThatStayedIsLostMeanwhile(t *testing.T) {
 	l.at, l.lost = 2, l.node(0)
 	l.mu.Unlock()
 	l.rises(1, 41)
-	l.joined2(1)
+	l.staysOut(1)
 	second := l.cold(2, "--supersede", first, "--node-gone", l.configs[0].NodeID)
 	if c := l.goesThroughIt(second); c.State != "FINISHED" {
 		t.Fatalf("%+v", c)
 	}
 	l.servesAgain()
+}
+
+// staysOut waits until a daemon that came back was told that its launch gets no right under the old authority any more.
+func (l *coldLab) staysOut(m int) {
+	l.t.Helper()
+	l.p.await("the refusal of the join record of daemon "+itoa(m), func() bool {
+		return slices.ContainsFunc(l.p.factsOf(m, m).Blocks, func(b takeover.Line) bool { return b.Name == takeover.BlockJoinsClosed })
+	})
+}
+
+// The guest of B comes back by itself behind the broker's stop, with the attempt between C4 and V1. It gets no right under the old authority,
+// and the attempt goes on without another stop.
+func TestALostPartnerComesBackTooEarly(t *testing.T) {
+	l := &coldLab{wholeLab: newWholeLab(t)}
+	l.losesB()
+	l.goesDown(1)
+	attempt := l.ownerStaysOnce("--stops-recorded")
+	l.approves(l.waitsForAPerson(), attempt)
+	back := false
+	l.p.await("the end of the attempt", func() bool {
+		c := l.controller(0)
+		if !back && c.Step >= "S1" && c.Step[0] == 'S' {
+			back = true
+			l.rises(1, 41)
+			l.staysOut(1)
+		}
+		return c.Over && !c.Runs
+	})
+	if c := l.controller(0); !back || c.State != "FINISHED" || c.Attempt != attempt {
+		t.Fatalf("B came back %v: %+v", back, c)
+	}
+	l.p.ends()
+	l.servesWithout("new")
+	l.authorityIs(0, 2)
 }
 
 // The snapshot barrier does not stand in the way.
