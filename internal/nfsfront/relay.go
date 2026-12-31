@@ -60,14 +60,15 @@ func (s *Server) relay(ctx context.Context, c *call) []byte {
 // of the relay may use one transaction ID for the same call. The relay front
 // end knows them and answers the retransmission of a call that changes something
 // itself, from its own duplicate request cache, which cannot be turned off.
-func (s *Server) Relayed(record []byte) []byte {
+// The service gets ctx with each command of the call.
+func (s *Server) Relayed(ctx context.Context, record []byte) []byte {
 	s.mu.Lock()
 	closed := s.closed
 	s.mu.Unlock()
 	if closed || s.c.Relay != nil || s.c.ObjectMode {
 		return nil
 	}
-	reply, epoch, held, _ := s.answer(nil, netip.Addr{}, record)
+	reply, epoch, held, _ := s.answer(ctx, nil, netip.Addr{}, record)
 	if held {
 		defer s.auth.done()
 		if !s.auth.current(epoch) {

@@ -99,7 +99,8 @@ func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time
 	if now.Sub(s.since) >= limit {
 		s.late = true
 		if s.issued { // else it waits itself, and the status names what it waits for
-			s.holds.Store(&s.header.Sender)
+			of := s.header.Sender // clear writes the route while SlotWait reads this
+			s.holds.Store(&of)
 		}
 		return c.machine.DenyQueued(ctx, fsapi.Unavailable)
 	}

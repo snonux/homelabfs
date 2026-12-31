@@ -99,6 +99,9 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	if err != nil {
 		return failed(err)
 	}
+	if call.only.Valid() && header.Session != call.only {
+		return failed(fsapi.Unavailable)
+	}
 	stream := originStream(a, header.Sender.Node, c.repl.roles.cfg.Journal)
 	request, object, err := c.claim(call, stream, seen)
 	if err != nil {

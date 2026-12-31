@@ -262,7 +262,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **The handles go on.** A takeover keeps the [recovery generation](#file-handles) that they carry.
 - **A daemon that stops** answers the calls that wait with `NFS3ERR_IO`, else it could not end.
 - **A's clients** had their answers from C, through A. Their mount ends with A. They mount anew at C, and find
-  all that they were told. B passes no calls on: it leads now and does not listen.
+  all that they were told. If A lives and only the session ended, the same: a call that A passed on begins no change after that. B passes no calls on: it leads now and does not listen.
 - **A comes back** ([how](../spec/Takeover/21-a-node-that-comes-back.md)) and keeps copies, and serves no client.
   If B is lost next, C leads and its mount ends; A serves the clients instead, and a client mounts there.
 - **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.

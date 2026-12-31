@@ -229,7 +229,11 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Away() != alone {
 			if alone = !alone; alone {
 				l.facts.saw(labAlone)
-				s.log.Warn("lab NFS: there is no session with a leading node. The clients of this node wait. If the node that leads is lost, start a takeover")
+				lost := "start a takeover"
+				if !l.over {
+					lost = "the volume is over: with transactions no takeover goes under a mount yet"
+				}
+				s.log.Warn("lab NFS: there is no session with a leading node. The clients of this node wait. If the node that leads is lost, " + lost)
 			} else if !m.Failed() {
 				l.facts.saw(labServes)
 				s.log.Info("lab NFS: this node has a leading node again, and serves")

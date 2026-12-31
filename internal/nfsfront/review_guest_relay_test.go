@@ -41,7 +41,7 @@ func (r *guestRelay) Relay(_ context.Context, record []byte) ([]byte, error) {
 		return nil, nil
 	}
 	time.Sleep(r.slow)
-	reply := r.server.Relayed(record)
+	reply := r.server.Relayed(context.Background(), record)
 	if r.after != nil {
 		r.after()
 	}

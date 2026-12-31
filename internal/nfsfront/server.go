@@ -436,7 +436,7 @@ func (s *Server) serveRecord(c *served, r *bufio.Reader, peer netip.Addr, ct con
 	call := traceHeader(msg)
 	call.Event = "call"
 	ct.event(call)
-	reply, epoch, held, cache := s.answer(c, peer, msg)
+	reply, epoch, held, cache := s.answer(context.Background(), c, peer, msg)
 	if held {
 		defer s.auth.done()
 	}
@@ -500,7 +500,7 @@ func (s *Server) endConn(c *served, ct connTrace, why error) {
 // comes first, so a call that is not admitted never reaches the duplicate
 // request cache; the cache is keyed by the admitted epoch. cache is "hit"
 // or "wait" when the reply came from the cache.
-func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte, epoch uint64, held bool, cache string) {
+func (s *Server) answer(ctx context.Context, conn *served, peer netip.Addr, msg []byte) (reply []byte, epoch uint64, held bool, cache string) {
 	c, deny, err := parseCall(msg)
 	if deny != nil {
 		return deny, 0, false, ""
@@ -516,15 +516,15 @@ func (s *Server) answer(conn *served, peer netip.Addr, msg []byte) (reply []byte
 		}
 		c.epoch, held = epoch, true
 	}
-	reply, cache = s.cached(peer, epoch, c)
+	reply, cache = s.cached(ctx, peer, epoch, c)
 	return reply, epoch, held, cache
 }
 
 // cached runs c through the duplicate request cache (drc.go) under epoch. A call without a
 // peer is a relayed one, whose answer the relay keeps (Relayed).
-func (s *Server) cached(peer netip.Addr, epoch uint64, c *call) ([]byte, string) {
+func (s *Server) cached(ctx context.Context, peer netip.Addr, epoch uint64, c *call) ([]byte, string) {
 	if s.drc == nil || !peer.IsValid() || c.prog != progNFS || c.vers != versNFS || !nonIdempotent[c.proc] || c.flavor != authSys {
-		return s.dispatch(c), ""
+		return s.dispatch(ctx, c), ""
 	}
 	e, dup := s.drc.begin(newDRCKey(peer, epoch, c, c.args.b))
 	if dup {
@@ -535,7 +535,7 @@ func (s *Server) cached(peer netip.Addr, epoch uint64, c *call) ([]byte, string)
 			return e.wait(s.stop), "wait"
 		}
 	}
-	reply := s.dispatch(c)
+	reply := s.dispatch(ctx, c)
 	s.drc.finish(e, reply)
 	return reply, ""
 }
@@ -544,20 +544,20 @@ func (s *Server) cached(peer netip.Addr, epoch uint64, c *call) ([]byte, string)
 // connection, through admission and the duplicate request cache; nil means
 // no reply. The fuzz tests use it.
 func (s *Server) handle(msg []byte) []byte {
-	reply, _, held, _ := s.answer(nil, netip.IPv6Unspecified(), msg)
+	reply, _, held, _ := s.answer(context.Background(), nil, netip.IPv6Unspecified(), msg)
 	if held {
 		s.auth.done()
 	}
 	return reply
 }
 
-func (s *Server) dispatch(c *call) []byte {
+func (s *Server) dispatch(ctx context.Context, c *call) []byte {
 	switch c.prog {
 	case progNFS:
 		if c.vers != versNFS {
 			return mismatch(c.xid, versNFS)
 		}
-		return s.checked(context.Background(), c)
+		return s.checked(ctx, c)
 	case progMount:
 		if c.vers != versMount {
 			return mismatch(c.xid, versMount)

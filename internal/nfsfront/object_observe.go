@@ -168,7 +168,7 @@ func (s *Server) observedCall(conn *served, epoch uint64, c *call) error {
 	if c.prog == progNFS {
 		reply = s.checked(ctx, c)
 	} else {
-		reply = s.dispatch(c) // MOUNT never calls the filesystem
+		reply = s.dispatch(ctx, c) // MOUNT never calls the filesystem
 	}
 	confirmed := false
 	defer func() {

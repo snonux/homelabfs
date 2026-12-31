@@ -188,7 +188,7 @@ func (r *labRoute) handle(m labMessage, last *labAnswer) error {
 		return ErrNotReady
 	}
 	if x, ok := m.body.(transport.FrontendRecord); ok && r.c.mount != nil {
-		answer, err := transport.NewFrontendAnswer(x, r.c.mount.answer(x.Body))
+		answer, err := transport.NewFrontendAnswer(x, r.c.mount.answer(m.link.header.Session, x.Body))
 		if err != nil {
 			return err
 		}
