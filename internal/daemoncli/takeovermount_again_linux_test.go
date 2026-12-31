@@ -64,11 +64,14 @@ type againLab struct {
 	stop  chan struct{}
 	saved []byte // the handle of a file from before
 	runs  sync.WaitGroup
+	mute  atomic.Bool // what A says is lost
+	doubt bool        // C stopped while a call waited for a leading node
 }
 
 func newAgainLab(t *testing.T) *againLab {
 	t.Helper()
-	l := &againLab{coldLab: &coldLab{wholeLab: newMountLab(t, true, &atomic.Bool{}, &atomic.Bool{})}, stop: make(chan struct{})}
+	l := &againLab{stop: make(chan struct{})}
+	l.coldLab = &coldLab{wholeLab: newMountLab(t, true, &l.mute, &atomic.Bool{})}
 	l.one = l.mountAt(2, "one")
 	l.saved = l.one.rpc.createUnchecked(t, l.one.root, "saved")
 	l.one.rpc.write(t, l.saved, 0, []byte("before"), 2)
@@ -148,10 +151,10 @@ func (l *againLab) servesFiles(others ...*mountClient) {
 	if got := string(fresh.rpc.read(l.t, l.saved, 0, 100)); got != "before" {
 		l.t.Errorf("behind the old handle: %q", got)
 	}
-	if l.one.unknown != 0 { // a leading node was there at each stop, so each call that ran got its true answer
+	if l.one.unknown != 0 && !l.doubt { // a leading node was there at each stop, so each call that ran got its true answer
 		l.t.Error("a daemon that stopped answered IO")
 	}
-	if l.one.untrue > l.one.repeated {
+	if l.one.untrue > l.one.repeated+l.one.unknown {
 		l.t.Error("a call was refused for what no earlier one did")
 	}
 	for _, c := range append(others, l.one) {
@@ -203,6 +206,21 @@ func TestAMountComesBackFromAColdStart(t *testing.T) {
 	l.nowStops(1, 1, 1)
 	l.servesFiles()
 	l.p.await("B says that it has no export", func() bool { return strings.Contains(l.logs[1].String(), "this node is B") })
+}
+
+// A falls silent under a change, and C is stopped while that one waits. Its client gets IO, as nobody knows more, and tries again behind the
+// takeover: the change was done once or never.
+func TestAMountComesBackWithAChangeInDoubt(t *testing.T) {
+	l := newAgainLab(t)
+	l.doubt = true
+	l.mute.Store(true)
+	l.p.await("C sees that A is gone", func() bool { return strings.Contains(l.logs[2].String(), "no session with a leading node") })
+	l.goesDown(2)
+	l.goesDown(0)
+	l.rises(2, 42)
+	l.closed(2)
+	l.takesOver("--stops-recorded")
+	l.servesFiles()
 }
 
 // Only B was started again, and serves nobody. The mount at C goes on under A, and over the takeover behind the loss of A.

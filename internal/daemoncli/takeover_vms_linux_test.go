@@ -446,7 +446,7 @@ func (x *takeoverVMs) brokerStops(m int) {
 	x.t.Logf("the broker recorded that %s has ended", x.names[m])
 }
 
-// relaunches starts the daemon of VM m, which lost its power and runs again, with a client.
+// relaunches starts the daemon of VM m, which lost its power and runs again, with a client unless clients mount the volume.
 func (x *takeoverVMs) relaunches(m int) {
 	x.t.Helper()
 	x.flags = ""                                                                  // the first launch alone forms
@@ -454,7 +454,7 @@ func (x *takeoverVMs) relaunches(m int) {
 	x.earlier[m] += x.logs[m].String() + "\n"
 	x.again[m] = true
 	x.on(m, nil, "mkdir -m 700 "+x.client(m))
-	x.launches(m, true)
+	x.launches(m, !x.configs[m].AllOriginNFSLabMount)
 	x.gone[m] = false
 }
 
