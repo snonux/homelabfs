@@ -18,7 +18,7 @@ import (
 // That lock is what shows that the socket belongs to no living process. That nothing listens there is only looked at beside it: FreeBSD
 // refuses a connection to a busy listener as well, and a process between bind and listen refuses too.
 //
-// Everything else at path stays and is an error: no socket, another owner or mode, a directory that is not private, or an answer.
+// Everything else at path stays and is an error: no socket, another owner, a directory that is not private, or an answer.
 func RemoveStaleSocket(path string) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -26,11 +26,12 @@ func RemoveStaleSocket(path string) error {
 	if err := privateParent(path); err != nil {
 		return fmt.Errorf("existing admin socket path preserved: %w", err)
 	}
-	return removeStale("admin", path, 0o600)
+	return removeStale("admin", path)
 }
 
-// removeStale is RemoveStaleSocket in a directory that was checked. The mode is the one that Listen gives, exactly.
-func removeStale(kind, path string, mode uint32) error {
+// removeStale is RemoveStaleSocket in a directory that was checked. The mode says nothing: Listen sets it behind the bind, and a process
+// can die in between.
+func removeStale(kind, path string) error {
 	why := func(err error) error {
 		return fmt.Errorf("existing %s socket path preserved: %s: %w. Make sure that no process has it, remove it and start again", kind, path, err)
 	}
@@ -40,8 +41,8 @@ func removeStale(kind, path string, mode uint32) error {
 	} else if err != nil {
 		return why(err)
 	}
-	if uint32(st.Mode) != unix.S_IFSOCK|mode || st.Uid != uint32(os.Geteuid()) {
-		return why(fmt.Errorf("not a socket of the daemon uid with mode %#o", mode))
+	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Uid != uint32(os.Geteuid()) {
+		return why(errors.New("not a socket of the daemon uid"))
 	}
 	conn, err := net.DialTimeout("unix", path, 2*time.Second)
 	if err == nil {

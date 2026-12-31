@@ -15,14 +15,14 @@ import (
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
-// B and C have what the successor begins with on their disks before they serve it, and one that cannot write it does not serve.
+// B and C have what the successor begins with on their disks before they serve it, and one that lost it since I3 and cannot write it does not serve.
 func TestProofBaseBeforeANodeServes(t *testing.T) {
 	p := newServeProof(t)
 	x := p.toI4()
 	base := func(m int) string {
 		return p.configs[m].AllOriginAuthority + ".base-" + hex.EncodeToString(x.asks[m].Hash[:])
 	}
-	if err := os.MkdirAll(filepath.Join(base(2), "in the way"), 0o700); err != nil {
+	if err := errors.Join(os.Remove(base(2)), os.MkdirAll(filepath.Join(base(2), "in the way"), 0o700)); err != nil { // it is there since I3
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), proofPatience)

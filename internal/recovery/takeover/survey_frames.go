@@ -88,6 +88,7 @@ func more(s survey.Set, has record.ReportHoldings) error {
 	}
 	for _, f := range has.Began {
 		through, named := s.Through(f.Stream)
+		named = named || slices.ContainsFunc(s.Cuts(), func(c record.TornTail) bool { return c.Stream == f.Stream })
 		if f.Kind == 0 && (!named || f.Stream == s.Stream) {
 			continue // what comes behind the report in its journal, and in one that is newer than it, is of a recovery
 		}

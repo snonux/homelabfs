@@ -60,6 +60,7 @@ column.
 | [12. A checkpoint while A runs](Transactions/12-a-checkpoint-while-a-runs.md) | the history up to a slot of a living authority, the digest as a chain, who proves, what the format cannot hold, the steps to a trim, and a start inside an authority (r15 slice 6) |
 | [13. What goes behind an agreed start](Transactions/13-what-goes-behind-a-start.md) | when old starts, old evidence of takeovers and the journals of authorities that are over go, and what a recovery reads of those (r15 slice 6e3) |
 | [14. A start for a node that lacks it](Transactions/14-a-start-for-another-node.md) | how a node with a new disk or store gets the evidence of a takeover and a start, and where that ends (r15 slice 6e4) |
+| [15. The memory below an agreed start](Transactions/15-memory-below-a-start.md) | what A's view and the memory roles forget, a contradiction, when a start is due, what still grows (r15 slice 6f) |
 
 ## Section map
 

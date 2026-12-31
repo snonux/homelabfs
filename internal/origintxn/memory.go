@@ -18,6 +18,7 @@ type Memory struct {
 	out       []Message
 	lost      bool
 	sealed    bool
+	below     uint64           // the slots before it may be forgotten (Forget)
 	stopped   bool             // a takeover stopped the right of this holder (Partner.Stop)
 	order     *memory.OneOrder // nil until Share
 	ended     func()           // Lose or Seal; nil: nobody asks (Partner)
@@ -146,6 +147,9 @@ func (m *Memory) prepare(msg Message) error {
 		return ErrRole
 	}
 	h := m.held[g.ref]
+	if h == nil && g.header.Slot.Serial < m.below {
+		return nil // late
+	}
 	if h == nil {
 		undo, err := m.order.Admit(memory.Reservation{Grant: g.ref, Slot: g.header.Slot, Predecessor: g.header.Predecessor, Baseline: g.header.Baseline})
 		if err != nil {
@@ -165,6 +169,9 @@ func (m *Memory) prepare(msg Message) error {
 // choose is P4: retain O's fragment and durable choice, emit CHOICE_ACCEPT.
 func (m *Memory) choose(msg Message) error {
 	h := m.held[msg.Grant]
+	if h == nil && m.late(msg) {
+		return nil
+	}
 	if h == nil {
 		return ErrUnknown
 	}
@@ -210,6 +217,9 @@ func (m *Memory) retainChoice(h *holding, msg Message) error {
 // finish is P7: retain O's result and A's selection, emit RESULT_ACCEPT.
 func (m *Memory) finish(msg Message) error {
 	h := m.held[msg.Grant]
+	if h == nil && m.late(msg) {
+		return nil
+	}
 	if h == nil || h.choiceAccept.raw == nil {
 		return ErrUnknown
 	}

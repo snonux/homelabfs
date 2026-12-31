@@ -64,6 +64,10 @@ func (b *builder) finish(ctx context.Context) (*View, error) {
 // ended before it made one, or if nothing was ever written.
 func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut }
 
+// Began says whether any authority up to the old one had a slot. A takeover wants one of the authority that it ends, or that this is true of
+// what that began with (D1), so behind the first one it always is.
+func (v *View) Began() bool { return v.through > 0 || !record.FirstAuthority(v.old) }
+
 // Inherited is what logicalview.Succeed takes. It must not be changed.
 func (v *View) Inherited() logicalview.Inherited { return v.inherited }
 

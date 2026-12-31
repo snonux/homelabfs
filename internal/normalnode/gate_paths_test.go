@@ -154,6 +154,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"placement.go placementCounters.charge: p.serial",
 			"progress.go progressTable.take: old.sequence",
 			"retention_own.go ownEvidencePins: c.sequence",
+			"run_partner_release.go receipts.forget: s.serial",
 			"slot_holder.go closure.checkHolder: hold.serial",
 		},
 		"a CREATE, or a store with one writer": {
@@ -180,6 +181,10 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_checkpoint.go cutWish.take: machine.Between",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
+			"run_retire.go CatchUp.takeBelow: serial.Sequence",
+			"run_retire.go closure.forgetPhases: serial.Sequence",
+			"run_starts.go CatchUp.partnerLet: machine.PartnerForgot", // a count of bytes
+			"run_starts.go CatchUp.partnerLet: serial.Sequence",
 			"closure.go closure.readConfig: machine.Base",
 			"closure.go closure.readConfig: machine.Unfinished",
 			"closure.go closure.readConfig: serial.enter",
@@ -283,6 +288,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_release.go closure.releaseSyncs: recipient.ReleaseBarrier",
 			"client_replies.go remoteReads.Serve: carrier.Control",
 			"client_retire.go checkpointer.giveUp: recipient.Holding",
+			"run_retire.go closure.giveUpBelow: recipient.Holding",
 			"closure.go closure.release: c.machine",
 			"closure.go closure.release: c.serial",
 			"closure.go closure.release: machine.Spent",
@@ -327,6 +333,11 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		// reads any of these as work.
 		"after every right has ended: the reports of a takeover and its recovery, and nothing else": {
 			"takeover_report.go nodeReport.write: j.Exclusive",
+		},
+		// I3, in the same report and behind the same end of all writers. The journal is the one of the successor, which has no authority
+		// before I4: one frame, OriginOpen, which no other node gets before V1 and which changes no file.
+		"before the commit of a successor: the first frame of the journal that this launch will have under it": {
+			"successor_prepare.go SharedJournals.begin: j.Exclusive",
 		},
 		"A's own origin, under OriginChoice": {
 			"serving_gate.go ownerStream.Place: alloc.Place",
@@ -376,13 +387,15 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
 			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply
-			"successor_serve.go nodeReport.inherits: r.view",
+			"successor_serve.go nodeReport.viewUnder: r.view",
 			"successor_serve.go nodeReport.inherits: view.Digest",
 			"successor_serve.go nodeReport.inherits: view.Through",
 		},
 		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
 			"takeover_plan_disk.go Node.planMemory: k.view",
-			"takeover_plan_disk.go Node.planMemory: view.Through",
+			"takeover_plan_disk.go Node.planMemory: view.Began",
+			"takeover_selected.go Node.beganWith: k.view",
+			"takeover_selected.go Node.beganWith: view.Began",
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Replication.earlierAnswer: view.Answer",
@@ -422,6 +435,17 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_retire.go checkpointer.leaving: view.Retirable",
 			"client_retire.go closure.behind: published.complete",
 			"client_retire.go roleState.makesRoom: published.Newest",
+			"run_retire.go closure.below: published.complete",
+			"run_retire.go closure.below: view.NewestAt",
+			"run_retire.go closure.below: view.Open",
+			"run_retire.go closure.below: view.Retirable",
+			"run_retire.go closure.forgetPhases: view.Selected", // from where its next stage descends, before the frames below go
+			"run_retire.go closure.giveUpBelow: published.complete",
+			"run_retire.go closure.giveUpBelow: view.MarkBacking",
+			"run_retire.go closure.giveUpBelow: view.Retirable",
+			"run_retire.go closure.giveUpBelow: view.Retire",
+			"run_starts.go CatchUp.crowded: published.Newest",
+			"run_starts.go CatchUp.crowded: view.HalfFull",
 		},
 		"not A's view: B's ordinary role names the type of what it is asked, and reads no disk there": {
 			"run_partner_release.go KeptPartner.VerifyCoverage: memory.Coverage",

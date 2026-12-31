@@ -27,6 +27,8 @@ at the end of the start. Now the lock refuses before a journal is opened, and th
 
 **Cure:** let something refuse late, for example an audit log with mode 0644: `TestReviewSocketsTheRefusalThatComesLate` shows that it comes behind the journals.
 
+**Since:** finding 1 is cured on 2026-12-30: the mode is not looked at any more.
+
 ## What I attacked
 
 - **Two daemons over one `control_dir`.** `replication-serve` keeps the shared lock of `normal-journal` from before its `Listen` until its admin server is closed, in the good end and in each failed start. The remover needs the exclusive one, for as long as it looks and removes. A
