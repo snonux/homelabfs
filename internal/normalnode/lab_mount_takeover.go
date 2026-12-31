@@ -52,7 +52,7 @@ func syncLost(err error) bool {
 // mountsHere is nil on the node that takes the clients under the authority a: C, and behind a takeover the partner. A node that only
 // keeps copies may be that one later.
 func (c *Client) mountsHere(a record.NormalAuthority, hash record.Hash) error {
-	local, over := c.repl.local, c.survives && !record.FirstAuthority(a)
+	local, over := c.repl.local, c.survives && record.TakenOver(a)
 	switch {
 	case local == a.Sequencer, !over && local == a.OwnerPartner:
 		return fsapi.Unsupported

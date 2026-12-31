@@ -58,6 +58,17 @@ func (k *succession) begins(ctx context.Context, a record.NormalAuthority) (file
 	return files, limits, hash, err
 }
 
+// rootMode is the mode of the root in the files that the old authority left.
+func (k *succession) rootMode() (uint16, error) {
+	files := k.view.Inherited().Files.Image
+	for _, o := range files.Objects {
+		if o.Attr.Object == files.Root {
+			return o.Attr.Mode, nil
+		}
+	}
+	return 0, fmt.Errorf("normalnode: %w: the files of the old authority have no root", fsapi.Stale)
+}
+
 // opens opens A's view with c, whose baseline is what baseline or begins gave.
 func (k *succession) opens(ctx context.Context, c logicalview.Config) (*logicalview.Store, error) {
 	if k == nil {

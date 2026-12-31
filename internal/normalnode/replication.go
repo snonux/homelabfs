@@ -98,7 +98,10 @@ type ReplicationConfig struct {
 	Checkpoints          *CheckpointOptions
 	Client               *ClientOptions
 	Takeover             *TakeoverOptions
-	EtcdGate             bool // etcd_gate.go: closed until EtcdGate.Open. It needs Takeover, Promises and Client
+	// Restored lets this node install an authority that begins with a snapshot set, once etcd names it (restored.go). Nil refuses each one. It needs
+	// Takeover and EtcdGate.
+	Restored ActivationReader
+	EtcdGate bool // etcd_gate.go: closed until EtcdGate.Open. It needs Takeover, Promises and Client
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

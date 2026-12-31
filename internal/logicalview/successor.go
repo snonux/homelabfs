@@ -200,17 +200,18 @@ func (in Inherited) Baseline(ctx context.Context, c Config) (storage.Snapshot, e
 }
 
 // moved puts the files into the epoch of the next authority. The sequence goes on: it counts
-// the operations that the files ever had.
+// the operations that the files ever had. A takeover keeps the recovery generation, and only a rollback, whose authority says that it is one, begins
+// another.
 func (in Inherited) moved(ctx context.Context, c Config) (storage.Snapshot, error) {
 	files, p := in.Files, in.Files.Image.Position
 	if len(c.Authority.Volumes) != 1 {
 		return files, fmt.Errorf("%w: more than one volume", fsapi.Unsupported)
 	}
 	v := c.Authority.Volumes[0]
-	if v.Volume != p.Volume || v.Generation != p.Generation || v.Epoch <= p.Epoch || v.Configuration == p.Configuration {
+	if v.Volume != p.Volume || (v.Generation == p.Generation) == record.RestoredAuthority(c.Authority) || v.Epoch <= p.Epoch || v.Configuration == p.Configuration {
 		return files, fmt.Errorf("%w: volume %v in epoch %d does not follow volume %v in epoch %d", fsapi.Stale, v.Volume, v.Epoch, p.Volume, p.Epoch)
 	}
-	files.Image.Position.Configuration, files.Image.Position.Epoch = v.Configuration, v.Epoch
+	files.Image.Position.Generation, files.Image.Position.Configuration, files.Image.Position.Epoch = v.Generation, v.Configuration, v.Epoch
 	return storage.Project(ctx, files, nil, c.Limits.Storage, c.Limits.MaxSnapshotBytes)
 }
 

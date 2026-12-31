@@ -20,7 +20,6 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
-	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -130,7 +129,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	if !slices.Contains(r.lifetimes, self) {
 		return nil, fmt.Errorf("normalnode: the control directory does not have the start of this launch %s", self.Incarnation)
 	}
-	if n.repl.onlyCopies(hash) || n.takeover.fence != nil && !takeover.First(a) {
+	if n.repl.onlyCopies(hash) || n.takeover.fence != nil && record.TakenOver(a) {
 		// A takeover made this authority. What the launches before it had ended with the authority before, and S3 could not show the end
 		// of one that a cold start replaced. So it has to know only of those behind it: each has a join record here from before its first
 		// frame, also the one that the authority names, and is stopped like any other.

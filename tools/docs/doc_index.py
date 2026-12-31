@@ -75,7 +75,6 @@ LIVE = [
         ("docs/Security.md", "Transport security, admission, authorization and the SEC test map."),
         ("docs/Snapshots-and-restore.md", "External ZFS snapshots and coordinated restore."),
         ("docs/design/Storage-core.md", "Storage core design (decided; S2-S4 implemented, S5 and S6 partly built and off): index, block checksums, checkpoints, journal trim."),
-        ("docs/design/Storage-core-S4-plan.md", "Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests."),
         ("docs/design/Storage-core-S5-plan.md", "Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback."),
         ("docs/design/Storage-core-S6b-plan.md", "Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper."),
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5)."),
@@ -87,6 +86,7 @@ LIVE = [
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
         ("docs/design/Core-client-receipts.md", "9d5 slice 6c6 (off): how a volume gets past 460 mutations: the receipt floor, formats, bounds, cost; the space of files without a name (tg5)."),
         ("docs/design/Takeover-in-the-daemon.md", "Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps with their crashes, safety, restarts, slices, open decisions."),
+        ("docs/design/Rollback-in-the-daemon.md", "Design (or3, not built): a volume goes back to a snapshot set."),
         ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
@@ -251,6 +251,7 @@ FROZEN_LAB_DOCS = [
 FROZEN_DESIGNS = [
     "et4-cleanup-reserves.md", "hh4-abandon.md", "s64-fd-attr.md", "vj4-self-conflict.md",
     "vv4-family-retirement.md", "xf4-view-advance.md",
+    "Storage-core-S4-plan.md",  # S4 is built
 ]
 
 # (link target relative to the repo, patterns, description). Pattern forms:
@@ -277,7 +278,7 @@ HISTORY = [
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md", "docs/lab/NFS7-r5-fixes.md", "docs/lab/NFS7-lan-pin.md"],
      "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"] + [f"docs/design/{n}" for n in FROZEN_DESIGNS],
-     "Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
+     "Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4, the plan of S4)."),
 ]
 
 

@@ -110,13 +110,18 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.returned || c.survives && !record.FirstAuthority(a) { // the volume has a history, and its root perhaps another mode
+	if c.returned || c.survives && record.TakenOver(a) { // the volume has a history, and its root perhaps another mode
 		if r := m.run(ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}); r.Code != fsapi.OK {
 			return nil, r.Code
 		}
 		return m, nil
 	}
 	mode := uint16(0o755)
+	if k := c.repl.roles.succeeds(hash); k != nil { // a rollback: the root has its mode already, and still nobody can read before a change
+		if mode, err = k.rootMode(); err != nil {
+			return nil, err
+		}
+	}
 	q := fsapi.Command{Operation: fsapi.Setattr, Mount: root.Home, Object: root, Attributes: fsapi.Attributes{Mode: &mode}}
 	if r := m.call(ctx, fsapi.Cred{}, q); r.Code != fsapi.OK {
 		return nil, r.Code

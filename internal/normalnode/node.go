@@ -133,8 +133,9 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
-	journal       segment.Backend // the journal root (takeJournal), or nil: no check for earlier data
-	earlierMu     sync.Mutex      // guards earlier and whole; a transition looks without installMu
+	restored      ActivationReader // ReplicationConfig.Restored, or nil
+	journal       segment.Backend  // the journal root (takeJournal), or nil: no check for earlier data
+	earlierMu     sync.Mutex       // guards earlier and whole; a transition looks without installMu
 	earlier       earlierFinding
 	// phaseLook lets the look for earlier data read the whole disk for phase slots, and
 	// refuse this node's own chain if it holds one (lookAtEarlierData). markPhaseSlots sets
@@ -281,7 +282,7 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string, ordered bool) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil || c.EtcdGate {
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil || c.EtcdGate || c.Restored != nil {
 			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints, client path or takeover start without the all-origin wiring enabled")
 		}
 		return nil
@@ -313,6 +314,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	if n.restored = c.Restored; n.restored != nil && (c.Takeover == nil || !c.EtcdGate || c.Roles == nil) {
+		return errors.New("normalnode: an authority that begins with a snapshot set needs the roles, takeovers and the etcd gate")
+	}
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
 	if err := n.takeJournal(c); err != nil {
 		return err
@@ -403,6 +407,8 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 		return nil // not installed: unready, serves nothing
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
+	case n.heldRestored(ctx, authority) != nil:
+		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.takeover != nil:
 		if held, err := n.installOrHold(ctx, authority); !held && ctx.Err() == nil {
 			return err

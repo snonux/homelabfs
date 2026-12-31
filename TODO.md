@@ -279,8 +279,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/or3.md) · needs `8r3`
 
-- State: Not started; its base is `9b5`.
-- Next: After `8r3`.
+- State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is designed, not built: [Rollback-in-the-daemon](docs/design/Rollback-in-the-daemon.md).
+- Next: Slices R1 to R7 of that design, off by default. `8r3` is only a check for them.
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 

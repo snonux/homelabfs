@@ -15,6 +15,8 @@ import (
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/rollback"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
@@ -31,6 +33,9 @@ import (
 func (s *replicationServe) launched(c Config, newRoot bool) func(context.Context, cluster.Identity) error {
 	root := filepath.Join(c.ControlDir, "normal-journal")
 	return func(_ context.Context, self cluster.Identity) error {
+		if c.AllOriginRestored {
+			s.roles.Journal = rollback.JournalOf(record.Launch{Node: self.Node, Incarnation: self.Incarnation}) // before anything opens it
+		}
 		ids, err := incarnations(c.ControlDir)
 		if err == nil && newRoot && len(ids) == 1 && ids[0] == self.Incarnation.String() {
 			err = giveBirth(root, self.Cluster, self.Node)

@@ -1,0 +1,188 @@
+# Rolling a volume back to a snapshot set (task or3)
+
+> **What:** how a volume of the all-origin core goes back to a captured recovery set on purpose: which steps an operator
+> takes, what each of `L1` to `L7` does with real disks and a real etcd, what stays shut for good, what is refused.
+> **When:** before work on `or3`, the restore of a set, an authority that begins with files, or S01 step 5 and S02 of `cb5`.
+> **Sections:** The short version; Why a new first authority; The steps; The restored authority; What keeps the old history out;
+> Crashes; What is refused; What changes in the spec; Slices; Decisions. This summary is not normative; the text below decides, and above it
+> [the rollback rules](../spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-through-restore_baseline) and
+> [`L1` to `L7`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#accept-loss-command).
+
+2026-12-31, read on main `858b5fe62`; revised the same day after an independent review and its second look (B1 to B5, M1 to M7, m1 to m5 and N1 to N6 below are the findings). *Decided under the owner's delegation, the safest default each time; the owner may override.*
+Roles as ever: **A** sequencer, **B** its partner, **C** the third node.
+
+## The short version
+
+A set is received into new directories. All three daemons are stopped, and the set is checked. Three new daemons start on empty directories, as at
+the first formation of a cluster. One command then runs `L1` to `L7`: it makes an authority of a **new recovery generation** that begins with the
+files and the IDs of the set. On the way each old control directory is shut for good, where it is. Etcd takes the authority in one transaction, and
+the three daemons form under it. What was written after the set is on the old disks, unchanged, and nobody reads it.
+
+## Why a new first authority
+
+A takeover makes a successor in the same recovery generation from all that the disks have. A rollback wants the opposite: less than the
+disks have, and nothing of the rest ever again. Two ways were looked at.
+
+1. **Start the daemons on the restored directories and take the volume over (`--cold`).** The disks look like those of a power cut at the time of
+   the set. *Rejected:* the generation stays, so an old disk that comes back is an honest member with more history. Epochs and
+   attempts that etcd gave out since then collide with what those disks know, and a takeover since the set makes them wait for ever.
+2. **Form the volume anew, with files (chosen).** The code of a first formation, and the [base](../spec/Takeover/21-a-node-that-comes-back.md#the-base) that a
+   successor begins with, are both there and tested in VMs. New are the check of the set, the join of the two, two transactions in etcd and the
+   lock on the old disks. No restored directory ever becomes the directory of a daemon.
+
+So `L3` renames nothing: the old directories can be mount points, which no program can rename. They are **shut in place**.
+
+## The steps
+
+| Who | What |
+| --- | --- |
+| operator | receives the set into new private directories on one host (`zfs receive -u`, or copies of the snapshots), all components of all nodes |
+| `rollback-check --content` there, if wanted before the stop | all of the check below but the state of the nodes. It says so; nothing takes its report for the whole one |
+| operator | stops the three daemons |
+| `rollback-state` on each node | takes the lifetime lock of the old control directory, changes nothing there, and writes a **statement** (below) |
+| `rollback-check` | the [validator](../spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn10-implementation-decisions) over the manifest, its seal and inventory, the records of the set, the checkpoint and the journals, with the statements as the state of the nodes. Then it reads the checkpoint back whole and writes the **restored view**: files, IDs, the answer of each write that the checkpoint keeps, the cut. It writes only that one new file |
+| operator | makes a new recovery generation (a random ID) and starts three daemons with it (`all_origin_promise_generation`), with new, empty control directories of the same node IDs (`node-init` gets a flag for the ID, with R6), `--ordered-formation-dir` and `all_origin_restored`; `authority-first-identity --ordered` on each |
+| `rollback-plan` | `L0`: the evidence report with the `RESTORE_BASELINE` offer, the **terms** and the plan |
+| `rollback-approve` | the operator types `restore-baseline <closure> <16 hex of the plan>`; the token |
+| `rollback-run` | `L1` to `L7`. It stops when it waits for an answer of a node, says which, and goes on when it is called again |
+| `rollback-shut`, `rollback-install`, `rollback-retire` on the nodes | the answers for `L3`, for `L5` to `L7`, and for `L7` |
+| the daemons | form as at a first formation, once etcd names the authority |
+
+**The statement** has: the node; each launch that ever ran there; each stream with its end and last frame; the highest slot; the highest epoch and serial that
+anything there knows (frames, promises, authorities and stored successors, also those beside the authority path); each kind 19; each `committed.json`; the
+records of the named set from the live book (cut, holds, `RELEASED`), as the snapshot was taken before the last of them were written (B5); and the digest
+of all files outside the promise store and the mark (m1). `node.json` counts with the text that the mark has, once there is one, so the digest is the same before and behind the shut (N4). Dead sockets
+are listed and left out (N6). Every one of these commands works on a directory that is shut already, under the same lock. Records that were exported with the set do as well: the manifest names them by hash.
+
+**The terms** are what kind 19 and the plan format of today have no place for: the digest of the restored view, the new generation, the three new launches, the
+epoch, and with them the whole authority but for its plan digest. The plan gets one optional field, the SHA-256 of the terms, which only a rollback has
+and needs. So the approval binds them, and a run that goes on with other terms is refused (M4).
+
+The commands do not reach each other's hosts. As at the first formation the operator carries small files; the restored view is the only large one.
+None of it runs in a daemon that serves, as none does then. The new daemons are told of the rollback by one key,
+`all_origin_restored` (off by default): without it an authority that begins with files is refused.
+
+### `L1` to `L7`
+
+The machine is `internal/recovery/loss.Machine` with its log in a private directory of `rollback-run`. It changes in one point: a rollback stores no
+promise in `L4` (the fence still builds them in memory), and `L7` begins with the retirement (M7).
+
+| Step | Here |
+| --- | --- |
+| `L1` | token against plan, terms, evidence and the revisions in etcd. No emergency: the policy has the normal mode, and no statement has an emergency record |
+| `L2` | one transaction in etcd. It compares the policy, the grant, the activation and the reservation that the plan saw. It writes `loss_hold` into the policy; `losses/<transition>` and a valid `transitions/<transition>`, both create-only, the second with the members and the new history of the volume; the reservation of the volume with the transition as its attempt; the next serial of the identity namespace; and a key for the generation, create-only. **While a policy has a `loss_hold`, `Reserve`, `Activate`, `Allocate` and `PutPolicy` refuse**, for the closure of the hold, whatever revision they read (M2) |
+| `L3` | `rollback-shut` at each node: under the lifetime lock it finds the digest of its statement unchanged, writes the mark `rolled-back.json` with the transition and the old `node.json`, syncs it, and then writes over `node.json` in place, so that no build takes it for an identity. The step has three answers of this transition, each with its mark read back |
+| `L4` | the exclusion of each former launch is that answer of its node (below) |
+| `L5` | `rollback-install --view` at A and B: the restored view under its final name, read back, with the digest of the terms |
+| `L6` | `rollback-install --record` at A and B: the two frames of the new stream of A, `OriginOpen` and kind 19, read back |
+| `L7` | (1) `rollback-retire` at each old directory: `promise.Store.Retire` with the kind 19 frame, three receipts. (2) `rollback-install --authority` at all three new nodes: the authority, the view and the record, read back, three receipts. (3) **The commit:** one transaction compares the hold and the records of this transition, and the grant, the activation and the reservation at their revisions of `L2`. It writes the new grant, the activation with the same attempt, the policy with the new history and without the hold |
+
+**A new daemon does not touch its promise store for a restored authority before etcd's activation names exactly that authority** (B3). Else it would meet the
+old grant, take it for another lineage and be quarantined for the rest of its life. Until then it says that it waits for the rollback.
+
+## The restored authority
+
+`record.RestoredAuthority(a)`: manifest version 1, an epoch above 1, one generation for the closure and the volume, and a configuration that is the
+digest of the volume and that generation (`record.RestoredConfiguration`). A first authority has epoch 1. A takeover keeps the manifest version and the generation, but
+always makes another configuration. *Corrected while it was built: the first text had only the version and the epoch, and every successor of today has those.*
+
+- **Generation.** `RecoveryGeneration` and the generation of the volume are the new one, as kind 19 wants. The new daemons and journals have it too.
+- **The closure and `all_origin_nameless_end` are those of the old authority** (m3): kind 19 and the next takeover need both. Another one is refused before `L2`.
+- **Epoch:** one above the highest that etcd and the three statements know. Term 1.
+- **It names what it begins with.** `FenceLineage` has the hash of each predecessor and one digest over the transition, the digest of the restored
+  view and the plan. A node makes that digest again from the files beside its authority, at **every** start, and installs nothing without them. So a
+  lost or another view is an error and never an empty volume.
+- **It is no successor.** Who takes clients, who relays, and what a first formation asks is as under a first authority. What asks
+  whether the volume had a history before (the base of the next takeover, the root and its mode, the plan of a takeover) says yes.
+- **The disk has to be new.** A takeover has read the disk that it goes on with; here nobody did. So each install and each start looks at the names of all journals and copies,
+  and one of another generation is `ErrEarlierData`.
+- **The first change.** As ever no read has an answer before the first change of an authority. The lab mount makes one: it gives the root the mode that it has in the set.
+- **The next takeover** takes it as its predecessor, with the restored view as the base, as a takeover of a successor does.
+- **A's first two frames** are those of `L6`, byte for byte. A writes them when it opens its journal for the first time, before anything else.
+  They travel to B and C as every frame does. Every reader of A's stream has to know kind 19: the survey of a checkpoint's lease and the one of an unopened
+  stream do not today (m4).
+
+## What keeps the old history out
+
+- **The old disks.** The mark and the overwritten `node.json` stop each start of a daemon, also with an old build. Behind that stand the retired promises, the
+  generation in every stream, and etcd. Nothing takes a shut back: before `L2` nothing on the old disks has changed, and the old daemons may simply start again
+  (their digest then differs, and the plan is stale); behind `L2` the volume goes on from the set (B2).
+- **A frame of the old generation** has another stream, and every reader compares the whole stream. `VerifyLossLineage` refuses one that the loss names.
+- **A client with an old mount.** The handle of a file has the volume and the object, and both live on in the new volume. So the kernel of a
+  client that was not unmounted would send its unwritten pages again, and an excluded write would come back. So **every handle of an all-origin volume carries the
+  recovery generation, always**, and any other handle is `NFS3ERR_STALE`. A takeover keeps the generation, so mounts live on over it, and handles from before a
+  rollback stay stale over every later takeover (B1). A build without that part has no `all_origin_restored`.
+- **A request with an ID of before.** A request names its authority, and only the origin inside a daemon makes IDs. No protocol lets a client
+  bring one. So nothing carries a barred ID to a grant, and the typed identities (`NormalRequestID`) stay unbuilt; the serial and the namespace are recorded for the day
+  that one does. IDs up to the set are in the ledger of the restored view, and are never executed twice.
+- **An etcd from before the rollback** names an authority of the old generation. The new daemons have only the new one, and form only if etcd names it. Ones that serve
+  already are stopped by `all_origin_etcd_gate`, which `all_origin_restored` needs. The old ones do not start. So nobody serves, and the operator is told (S02).
+
+**The proof that a former launch has ended** is `lifetime-exclusion`: (1) `rollback-shut` holds the lifetime lock of that directory, which a daemon holds until its
+sockets and services have ended; (2, 3) caches of clients are covered by the handles, which no longer open anything; (4) there is no sequencer left to
+revoke anything at, as all three are shut. A launch that ran somewhere else than its last directory has no such proof; the join records of the
+old directory name each launch, and one that no statement covers holds at `L4` (`exclusion-unproven`).
+
+A start opens `node.json` and then locks it. The shut writes over the same file, under the same lock, and a start reads it only behind its lock. So one that opened it before reads the
+overwritten one (m5). A crash in the middle of that write leaves no identity either, and the shut goes on from the mark, which has the old text.
+
+## Crashes
+
+| When | What is left, and how it goes on |
+| --- | --- |
+| before `L2` | nothing has changed on the old disks and in etcd. Go on, or start the old daemons again |
+| `L2` to `L7`, `rollback-run` dies | its log goes on with the same transition; `L2` and `L7` find their own records in etcd, also behind an unknown answer |
+| **anything else behind `L2`**: the directory of `rollback-run` is lost, a new daemon dies before `L7`, an old daemon started between its statement and `L3` (N5) | nobody serves. **Begin again, always the same way:** new empty directories, a new generation, new statements of the old *and* of the abandoned new directories, and a new plan that **supersedes** the transition by name. Its `L2` compares the old hold and moves hold and reservation; the old key of the generation stays used up (N2). Its `L3` shuts the abandoned directories too. A mark or a retirement of a superseded transition counts as an answer: the directory is shut and retired, whoever did it (M3). The set is still there |
+| etcd is restored from before `L2`, behind `L3` | `L7` finds no hold. Begin again; the plan has the superseded transition from the marks. `L2` compares its hold and its records as they are in etcd, also as absent if they are, and takes the epoch and serial above what the statements know (N1) |
+| a new daemon dies behind `L7` | **A `committed.json` at any of the three means that the volume has formed**, even if the others do not know: A serves before it tells them. Then it is a takeover as under every authority, and never "begin again" as if nothing had been written (B4). Only if none of the three has one is it the row "anything else" |
+
+A volume that has formed can be rolled back once more on purpose: its authority is then one that served, its slots are counted, and the operator approves their
+loss with the plan. That is also the way on where a restored etcd does not know the rollback and no newer copy of etcd exists. (N3: a takeover before the first write needs no second rollback.
+Each node has a frame of its own from the start, as before the commit of a takeover, and the tests of R2 take such a volume over, also by a cold start.)
+
+`rollback-plan` wants the statements of **all** directories that etcd's activation, the marks and a superseded transition name, and refuses a `committed.json` under
+an authority that the plan does not name as one that served. So nothing hangs on the operator's memory.
+
+## What is refused
+
+A set that is not `CAPTURED` and released. A volume with transactions, or more than one volume in the closure. A node whose old
+directory cannot be read whole, or is gone: its launches have no proof, and a rollback without them needs the broker (not in this
+version). Two daemons on one of the old directories. An emergency. A set of another cluster or closure, or one whose epoch is not below that of the **new** authority (M5).
+`all_origin_restored` without `all_origin_etcd_gate`, or with `all_origin_nfs_lab_restart` until its tests exist: C comes back by a takeover.
+
+## What changes in the spec
+
+Openly, with the slice that builds it (M7):
+
+| Spec | Now | Then |
+| --- | --- | --- |
+| Takeover part 4, `L2` | allocates the generation | a rollback brings it; `L2` claims it, create-only |
+| part 4, `L3` | renames into `loss-preserved/` | or shuts in place, with a mark and the digest of all files |
+| part 4, `L4` | the promise at the prospective A and B | a rollback has none: a new store of another generation cannot hold one about the old. The old stores are retired first thing in `L7`, and the mark covers the time before |
+| part 4, plan | no place for the terms | `terms_sha256`, only for a rollback; its registry revision is that of the activation, as a volume without a takeover has no reservation (m2) |
+| part 5, typed request IDs | needed before a loss is activated; tag 1 barred | needed before any protocol lets a client bring an ID; until then an ID is bound to its authority |
+| part 1, `lifetime-exclusion` | four facts | how a rollback shows each |
+| part 7, `P1d` | no second retirement | a retirement by a superseded transition is a receipt for the one that supersedes it |
+
+## Slices
+
+| | What | Shown by |
+| --- | --- | --- |
+| R1 | the restored view: a checkpoint as a base file with all its answers; `rollback-check` | a set of three real daemons, checked and read back; each fault of the validator |
+| R2 | `RestoredAuthority`; a daemon that installs one, starts again under it, and is taken over | in process: files, IDs, checkpoints and trims over a kind 19, a takeover, also right behind the formation (N3), a cold start; a missing or another view; an authority that etcd does not name yet |
+| R3 | handles with the generation | the server; an old handle after a rollback, and after a takeover behind it |
+| R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2` |
+| R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write |
+| R6 | plan with terms, approve, run, install; the machine | every step cut in two; the whole way with three real daemons; begin again before and behind the commit |
+| R7 | S01 step 5 and S02 in VMs with real ZFS and a Linux client | `cb5` |
+
+Each slice is off by itself: nothing calls it, or a key that is off by default. R3 is the exception: it is on for the lab mount of all-origin volumes, which is
+off by default itself. R2, R4, R5 and R6 get an independent review.
+
+## Decisions
+
+1. **The generation is made by the operator's command and not by etcd,** as the new daemons need it before they have a launch that the plan can name. `L2` refuses one that etcd or a statement has seen, also when it supersedes.
+2. **Shut in place instead of a rename.** The digest of all files in the statement is what a rename with a manifest would have shown.
+3. **Nothing on the old disks changes before the approval,** so there is no way back to build, and none to get wrong.
+4. **The commit is etcd's,** and the nodes have everything on disk before it, as at `I3` and `I4` of a takeover.
+5. **No node may be missing.** A rollback is no emergency; a volume with a lost node is taken over first and its third node brought back.

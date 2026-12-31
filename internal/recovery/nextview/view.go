@@ -64,6 +64,9 @@ func (b *builder) finish(ctx context.Context) (*View, error) {
 // ended before it made one, or if nothing was ever written.
 func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut }
 
+// Old is the authority that left the view. It must not be changed.
+func (v *View) Old() record.NormalAuthority { return v.old }
+
 // Began says whether any authority up to the old one had a slot. A takeover wants one of the authority that it ends, or that this is true of
 // what that began with (D1), so behind the first one it always is.
 func (v *View) Began() bool { return v.through > 0 || !record.FirstAuthority(v.old) }
