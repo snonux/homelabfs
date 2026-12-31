@@ -462,14 +462,14 @@ func TestS4WithoutTheSequencer(t *testing.T) {
 	for _, noRAM := range []bool{false, true} {
 		d := surveyed3(t)
 		d.papers[id(nodeB)].noRAM = noRAM
-		d.close.Survey.Equivalents = WithoutSequencer(false)
+		d.close.Survey.Equivalents = WithoutSequencer(false, nil)
 		s := d.atC()
 		a := s.start(d.command())
 		if noRAM {
 			if got := s.waits(a); got != "WAITING(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
 				t.Fatal(got)
 			}
-			d.close.Survey.Equivalents = WithoutSequencer(true) // B lives and knows better
+			d.close.Survey.Equivalents = WithoutSequencer(true, nil) // B lives and knows better
 			if got := s.stops(a); got != "QUARANTINED(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
 				t.Fatal(got)
 			}
@@ -481,7 +481,7 @@ func TestS4WithoutTheSequencer(t *testing.T) {
 		d.gaveUp(a, selection.OwnUnaccepted)
 	}
 	s := Survey{Authority: record.NormalAuthority{Sequencer: launch(nodeA, lifeA)}, Missing: []record.Launch{launch(nodeC, lifeC)}}
-	if proven, err := WithoutSequencer(true)(t.Context(), s); !errors.Is(err, survey.ErrNotProven) || WaitReason(err) != "" || proven != nil {
+	if proven, err := WithoutSequencer(true, nil)(t.Context(), s); !errors.Is(err, survey.ErrNotProven) || WaitReason(err) != "" || proven != nil {
 		t.Fatalf("C is missing: %v, %v", proven, err)
 	}
 }
