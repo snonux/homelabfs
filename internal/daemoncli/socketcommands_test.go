@@ -66,6 +66,7 @@ var socketCommands = map[string]struct{ does, args string }{
 	"takeover-start":      {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --lost-node 66666666-6666-4666-8666-666666666666 --authority " + strings.Repeat("0", 64)},
 	"takeover-floors":     {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555"},
 	"takeover-base":       {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555"},
+	"takeover-journals":   {sockReads, "--config FILE --authority " + strings.Repeat("0", 64)},
 	"etcd-accept":         {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --etcd 00000000000000ff --revision 7"},
 	"fence-statement":     {sockAsks, "--config FILE --by tester --nothing-else"},
 	"takeover-end":        {sockAsks, "--config FILE --volume 55555555-5555-4555-8555-555555555555 --attempt 77777777-7777-4777-8777-777777777777"},

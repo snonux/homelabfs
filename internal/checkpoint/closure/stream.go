@@ -24,6 +24,16 @@ type keptFrame struct {
 	raw      []byte
 }
 
+// Before is what Take has after the frames from anchor to last, for a caller that read them
+// earlier and keeps none: no manifest over this stream may need one of them. phase is the
+// first phase grant among them.
+func Before(anchor uint64, last record.NormalRef, phase *record.NormalRef) *Read {
+	return &Read{count: last.Sequence - anchor + 1, last: last, phase: phase}
+}
+
+// Phase is the first phase grant of a transaction that was read, or nil.
+func (r *Read) Phase() *record.NormalRef { return r.phase }
+
 // Take enters the next frame of a stream that is read. ref is the frame's, made from raw
 // by whoever read it, such as the journal's cursor. keep says that a manifest needs raw.
 func (s *Stream) Take(ref record.NormalRef, raw []byte, keep bool) error {

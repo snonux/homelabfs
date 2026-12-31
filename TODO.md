@@ -12,8 +12,9 @@
   can run side by side.
 - Each task has its whole history in `docs/todo-notes/ID.md`. Read the newest
   notes there before you start it; `docs/todo-notes/9d5.md` is long, begin at its end.
-- **lab** marks tasks whose last step only Paul's hosts can do. Everything before it
-  is done in VMs ([Start here](docs/Cloud-handoff.md)). What he has to do before real use is
+- **lab** marks tasks whose last step only real hosts can do. Everything before it
+  is done in VMs ([Start here](docs/Cloud-handoff.md)). The last step is done later, outside of the
+  cloud (Paul, 2026-12-31), by [the runbooks](docs/lab/Runbooks.md): order, commands, and what blocks each run today. What he has to do before real use is
   collected in [Deployment readiness](docs/Deployment-readiness.md#before-use-on-the-real-machines).
 - Change a task's state and next step here, in the commit that changes them. Add
   longer notes at the end of its notes file. A finished task moves to Done.
@@ -47,7 +48,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 | Question | Default until then |
 |---|---|
-| How does lab work on f3 go on, now that it carries production? | No lab work. VMs instead. |
+| Which hosts are for the tests on real hosts, and when? (That they run later, outside of the cloud, is decided: Paul, 2026-12-31.) | No lab work here, VMs only. The [runbooks](docs/lab/Runbooks.md) are ready. |
 | `qc5`: is a limit of 128 VM restarts for each volume acceptable? Suggested: yes for test volumes. | The flag stays off. |
 | `cl5`: does he accept the six named losses of the repair tool? | Disposable data only. |
 
@@ -75,7 +76,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Built and reviewed, off by default: with `all_origin_takeover_fence_dir` and `all_origin_takeover_guest_launch` one `takeover-start` at C, and an approval for each stop, goes from a dead A to B and C serving the successor (T3 to T13, T18, T19). Shown with three real daemons, a real etcd and the broker's state machine over a host that only pretends to run guests. Without the two keys it stays `TAKEOVER_NOT_BUILT`.
 - Also: A comes back and keeps copies, and a second takeover follows (T14, 2026-12-30). A takeover, the return of A and a second takeover ran to their ends in three FreeBSD VMs with a real broker (`tools/cloud/takeover.sh`). A mounted volume goes on over a takeover with `all_origin_nfs_lab_takeover` (off by default; also with a Linux client in VMs).
 - Also: a cold start (T15, 2026-12-30): after a power cut of all three nodes, or of the whole host, one `takeover-start --cold` at C brings the volume back with every confirmed write; both ran in three FreeBSD VMs. A write that was cut in the middle does not stop it, nor does the end of a node just as the new authority begins (`I4` to the first write; C cut there in VMs, 2026-12-31).
-- Next: T16. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
+- Next: T16, by [runbook 06](docs/lab/Runbooks/06-takeover.md), which names what is missing for it. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 
@@ -83,7 +84,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), the proof with the captured view of any authority, a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1, R1 to R3 and W1 of the key (part 6, item 8) are met.
   A recovery proves a 3.5 checkpoint that A made while it went on, also with A's own view (5f, `CheckpointInside`, off, no caller). The history up to a slot of an A that still runs is read without a seal (6a, `RecoverPrefix`, off, no caller), and a recovery can begin there and read only what lies behind it (6b, version 3 of the start with its images, and one behind the other in the same authority, off, no caller). What a takeover began from is one record that A keeps on B's disk and its own before it serves (6b2, `keepstore.Takeovers`, off; the way to a third node waits for `9d5` and `ad5`). A start keeps its table of operations outside its frame, up to 2^20 of them (6c, off). A node makes such a start from its own frames, finds the same one as every other node, and keeps it with its images (6d, `startproof`, `normalnode.startProver`, `keepstore.Starts`). The catch-up joins the nodes: A makes one start at a time, each node proves it from its own disk, and that all agree is durable.
-- Next: The steps of [part 12](docs/spec/Transactions/12-a-checkpoint-while-a-runs.md), the trim below a start on which all nodes agree (6e), are built, off: a recovery begins at such a start (item 16), and each node trims its journals and copies below it (item 17). Old starts, records of takeovers and journals of an authority that is over go too ([part 13](docs/spec/Transactions/13-what-goes-behind-a-start.md)). A's view gives up what lies below an agreed start, so it no longer fills for good ([part 15](docs/spec/Transactions/15-memory-below-a-start.md), off), and so do the phase frames in the memory of A and B. A node with a new disk or store takes a start and the evidence of the takeover from another one ([part 14](docs/spec/Transactions/14-a-start-for-another-node.md), off, no command yet). A handoff behind a start stays refused until `lz3` needs it. In a daemon both survivors run a recovery (`ad5`), and a takeover with transactions, and the way of its evidence to a third node, are built, off ([part 16](docs/spec/Transactions/16-the-takeover-of-a-daemon.md)): a B that lives writes what it kept in memory into its journal before its report (7a, off), and both nodes of the pair make the evidence without the disk of A (7b, first half, off) and choose, write and check by it what the successor begins with (7c, off), serve behind the takeover, and the plan refuses only what no successor could be made of (7d, off), and `takeover-base` brings the third node what it needs (7e, off); all of it works behind a trim too, from the later agreed start of the two nodes (7b, second half, off). The key `all_origin_transactions` ([part 17](docs/spec/Transactions/17-the-key.md)) turns this on, off by default: three real daemons decide transactions between the writes of two nodes and go on over agreed starts. `all_origin_takeover` goes with it: three real daemons and etcd take over, twice, and the lost node comes back between. While a third node is away, also behind a takeover, writing goes on up to a bound, by starts that A and B alone keep ([part 18](docs/spec/Transactions/18-one-node-away.md)); but not if that node was cut off within a write of its own (its item 8): then 60 changes, as before. Next, before a real use: that gap; no cold start, and no takeover once B's daemon was started again (B's memory of A's own work is gone; the plan refuses), so B has to write that at `C1` and a command has to read the disk of A; a trim in a daemon (without it a takeover is refused once a node has 256 MiB of journals); "not yet" and not `NO_SPACE` while a start gives bytes back (part 15, item 5); a way to ask from another node, a command or a mount (a cache domain needs its barrier, part 7, T1).
+- Next: The steps of [part 12](docs/spec/Transactions/12-a-checkpoint-while-a-runs.md), the trim below a start on which all nodes agree (6e), are built, off: a recovery begins at such a start (item 16), and each node trims its journals and copies below it (item 17). Old starts, records of takeovers and journals of an authority that is over go too ([part 13](docs/spec/Transactions/13-what-goes-behind-a-start.md)). A's view gives up what lies below an agreed start, so it no longer fills for good ([part 15](docs/spec/Transactions/15-memory-below-a-start.md), off), and so do the phase frames in the memory of A and B. A node with a new disk or store takes a start and the evidence of the takeover from another one ([part 14](docs/spec/Transactions/14-a-start-for-another-node.md), off, no command yet). A handoff behind a start stays refused until `lz3` needs it. In a daemon both survivors run a recovery (`ad5`), and a takeover with transactions, and the way of its evidence to a third node, are built, off ([part 16](docs/spec/Transactions/16-the-takeover-of-a-daemon.md)): a B that lives writes what it kept in memory into its journal before its report (7a, off), and both nodes of the pair make the evidence without the disk of A (7b, first half, off) and choose, write and check by it what the successor begins with (7c, off), serve behind the takeover, and the plan refuses only what no successor could be made of (7d, off), and `takeover-base` brings the third node what it needs (7e, off); all of it works behind a trim too, from the later agreed start of the two nodes (7b, second half, off). The key `all_origin_transactions` ([part 17](docs/spec/Transactions/17-the-key.md)) turns this on, off by default: three real daemons decide transactions between the writes of two nodes and go on over agreed starts. `all_origin_takeover` goes with it: three real daemons and etcd take over, twice, and the lost node comes back between. While a third node is away, also behind a takeover, writing goes on up to a bound, by starts that A and B alone keep ([part 18](docs/spec/Transactions/18-one-node-away.md)); but not if that node was cut off within a write of its own (its item 8): then 60 changes, as before. A volume also comes back once B's daemon was started again, or behind a power cut of all nodes: `takeover-journals` at the lost node writes the file that B needs ([part 19](docs/spec/Transactions/19-the-disk-of-the-lost-node.md)). Next, before a real use: that gap; a trim in a daemon (without it a takeover is refused once a node has 256 MiB of journals); "not yet" and not `NO_SPACE` while a start gives bytes back (part 15, item 5); a way to ask from another node, a command or a mount (a cache domain needs its barrier, part 7, T1).
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -98,7 +99,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/8r3.md) · needs `hb5`
 
 - State: Its parts are the tasks `hb5` and `rc5`.
-- Next: Close it when `hb5` is done; check its goal in the notes first. Open: a checkpoint of A reads the whole history, so on a long journal it takes longer than the view has room for, and writes are refused meanwhile (newest note).
+- Next: Close it when `hb5` is done; check its goal in the notes first.
 
 ### mb5: Launch guard: a VM starts only where its volume is allowed
 
@@ -112,7 +113,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, once Paul decides how lab work goes on.
+- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). Before it, `repl_done` in `tools/lab/nfs7-window.sh` needs a reviewed change or f2's zrepl job a target, else no driver passes `facts`.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -121,7 +122,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/7m5.md)
 
 - State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged. The power cuts on ZFS (D2 of `6m5`) passed in VMs on 2026-12-29.
-- Next: E6 on the real host (f3: time on its disk, on a pool that others use, under a snapshot job). Small, later: bind the admin socket before a start makes its workspace, so that a full `control_dir` cannot stop the removal half way. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
+- Next: E6 on a real host (time on its disk, on a pool that others use, under a snapshot job), by [runbook 04, A](docs/lab/Runbooks/04-one-server.md). Small, later: bind the admin socket before a start makes its workspace, so that a full `control_dir` cannot stop the removal half way. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
 
 ### 8m5: Before `nfs_restart_after_kill` may be set
 
@@ -130,14 +131,14 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
 - K3 is measured too: [a start with the longest history](docs/spec/Durability/06-old-workspaces.md#how-long-a-start-takes) takes 6 to 16 s on Linux, of the 120 s.
 - K1 passed in VMs with k3s: [a pod with a liveness probe](docs/lab/results/20261229-csi-probe/about.txt) through a short and a long gap.
-- Next: K5, the real host, with its own `start_ms`, and there `kernel.hung_task_panic` of the real node (K4), and some K2 runs with the build that gets the key.
+- Next, by [runbook 04, B](docs/lab/Runbooks/04-one-server.md): K5, the real host, with its own `start_ms`, and there `kernel.hung_task_panic` of the real node (K4), and some K2 runs with the build that gets the key.
 
 ### rc5: Trim: give back the space of the journal
 
 **lab** · [notes](docs/todo-notes/rc5.md)
 
 - State: Conditions 1 and 2 of five are met, and D3 of `6m5` (cuts in the first starts with trim) in a VM on 2026-12-27; the key stays off.
-- Next: Nothing left in the cloud. On f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+- Next: Nothing left in the cloud but the twelve cuts again for the build that gets the key. On f3, by [runbook 04, C](docs/lab/Runbooks/04-one-server.md): read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
 
 ### cl5: Repair tool `journal-repair-tail`
 
@@ -171,8 +172,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/ya5.md)
 
-- State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261229-csi-vms/about.txt)).
-- Next: The lab step, for Paul: two isolated worker VMs ([what it needs](docs/design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul)).
+- State: Plan written, all 19 cases passed in four VMs with k3s ([17](docs/lab/results/20261229-csi-vms/about.txt), [2](docs/lab/results/20261229-csi-probe/about.txt)). Those runs do not show SELinux (G7).
+- Next: The lab step, by [runbook 03](docs/lab/Runbooks/03-csi.md): two hosts and two isolated worker VMs.
 
 ## 3. Later phases, each waits for the core
 
@@ -209,7 +210,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/o15.md)
 
 - State: Built 2026-12-29, off by default: `all_origin_security_log` ([events](docs/Security.md#security-events-em22)), `all_origin_admin_recovery_dir` with `homelabfs recovery` ([entrance](docs/Security.md#the-recovery-administrators-entrance)), and the [security suite](docs/lab/Security-suite.md) on three VMs with a real WireGuard mesh.
-- Next: The real mesh of f3s, with its filter rules: a lab step, once Paul has decided how lab work goes on.
+- Next: The real mesh of f3s, with its filter rules, by [runbook 05](docs/lab/Runbooks/05-mesh.md). **Found 2026-12-31:** on a host whose rules keep state the `block` rules alone stop nothing; the runbook has the lines that do. The security suite has no part for it yet.
 
 ### pr3: Harden replication and admin access, SEC01 to SEC10
 
@@ -304,7 +305,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/zk5.md)
 
 - State: All code done; the one-hour rehearsal passed on an older commit.
-- Next: At the very end, when all code is complete: final commit, full suite, one-hour rehearsal again. Only Paul starts the 24 hours.
+- Next: At the very end, when all code is complete: final commit, full suite, one-hour rehearsal again ([the order](docs/lab/Runbooks/04-one-server.md#e-zk5-the-order-of-the-24-hour-canary)). Only Paul starts the 24 hours.
 
 ### pv3: Later canary with fencing, power, restore and takeover
 

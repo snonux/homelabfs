@@ -141,6 +141,15 @@ func (s *SharedJournals) EndWork(ctx context.Context, a record.NormalAuthority, 
 	return nil
 }
 
+// workEnded is whether EndWork was asked for stream in this launch.
+func (s *SharedJournals) workEnded(ctx context.Context, stream record.OriginStream) (bool, error) {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return false, err
+	}
+	defer s.mu.Unlock()
+	return s.ended[withoutJournal(stream)], nil
+}
+
 func withoutJournal(s record.OriginStream) record.OriginStream {
 	s.Journal = record.UUID{}
 	return s

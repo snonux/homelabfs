@@ -219,11 +219,15 @@ type faultDisk struct {
 	seq                               atomic.Uint64
 	failRead, failDeadline, blockRead atomic.Bool
 	blocked                           chan struct{}
+	frames                            atomic.Int64 // of journals that were opened to be read
 }
 
 var errInjected = errors.New("injected local journal read failure")
 
 func (d *faultDisk) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
+	if flag == os.O_RDONLY && strings.HasSuffix(name, ".hfsn") {
+		d.frames.Add(1)
+	}
 	if flag == os.O_RDONLY && d.seq.Load() != 0 && strings.HasSuffix(name, fmt.Sprintf("/s%020d.hfsn", d.seq.Load())) {
 		switch {
 		case d.failRead.Load():

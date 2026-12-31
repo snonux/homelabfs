@@ -112,7 +112,7 @@ Measured in this repository's test world in memory, one container; the lab will 
 | `Stage` in the view | 0.2 ms with 1 receipt, 0.7 with 60; the same with 32,000 entries in the ledger | the same |
 | The cut, under A's stream lock | 1.3 ms with 32,000 entries | the same |
 | The baseline of a checkpoint | 2.2 MB with a full ledger | the same |
-| **A pass** | 0.08 s at slot 160, 0.13 at 320 | grows on, by about 0.3 ms a slot: **about 10 s at 32,768** (calculated). It reads 430 MB of claims and all streams |
+| **A pass** | 0.08 s at slot 160, 0.13 at 320 | grows on, by about 0.3 ms a slot: **about 10 s at 32,768** (calculated). It reads 430 MB of claims, and the streams only at their ends since 2026-12-31 (`8r3`), which these numbers do not have yet |
 
 One pass retires at most 63 mutations, so near the end the passes allow about six small writes a second. All passes up to a full ledger
 together read about 440 GB. That is the square of 6c4b, which 6c6 does not cure but makes reachable: it must be measured on the lab before the key is offered.

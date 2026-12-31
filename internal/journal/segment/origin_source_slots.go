@@ -57,7 +57,8 @@ type slotFrame struct {
 func finishesUncounted(kind uint16) bool {
 	switch kind {
 	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind,
-		record.NormalPromiseKind, record.NormalPlacementReadinessKind, record.NormalPlacementTransitionKind, record.NormalTransitionManifestKind, record.NormalPartnerKeptKind:
+		record.NormalPromiseKind, record.NormalPlacementReadinessKind, record.NormalPlacementTransitionKind, record.NormalTransitionManifestKind, record.NormalPartnerKeptKind,
+		record.NormalSequencerJournalsKind:
 		return true
 	}
 	return false

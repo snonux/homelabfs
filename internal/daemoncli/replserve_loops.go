@@ -159,6 +159,13 @@ func (s *replicationServe) step(ctx context.Context) {
 	}
 	s.report("authority", fsapi.UUID{}, err)
 	s.report("phase slots", fsapi.UUID{}, s.node.LookGap())
+	if taken, err := s.node.TakeSequencerJournals(ctx); ctx.Err() == nil { // of a node that is lost, for a takeover
+		s.report("journals of the lost node", fsapi.UUID{}, err)
+		if taken && !s.tookJournals {
+			s.log.Info("this node has all journals of the lost node now. A takeover can go by them: make the plan again")
+		}
+		s.tookJournals = taken
+	}
 	if !installed || err != nil {
 		return // without err there is none yet, which is no failure
 	}

@@ -22,10 +22,11 @@ origin C of a lab mount ([Lab mount](../../design/Lab-mount.md#node-c-comes-back
    The frame at `Through` can be a result, a sync, or the report of a return in which the successor
    staged `K` itself. `K` is at least 2.
 2. **When it moves.** Only at the end of a checkpoint pass, together with the forgetting: one step
-   under one lock. That pass has read from A's **own disk** C's stream up to the result of `K` (`Prefix`
-   is made of those bytes, never of memory), and A's stream up to the cut. It moves only if
-   - each frame that A's memory has at or below the new place, in either stream, was read in this pass
-     with the same reference, and each report of an earlier return at or below it too;
+   under one lock. This A has read from its **own disk** C's stream up to the result of `K` (`Prefix`
+   is made of those bytes, never of the frames in memory), and A's stream up to the cut: what an earlier pass
+   read is not read again for it ([what a pass reads](../Checkpoints-W3-producer.md#what-a-pass-reads)). It moves only if
+   - each frame that A's memory has at or below the new place, in either stream, was read in **this** pass
+     with the same reference; a report of an earlier return at or below it in this or an earlier one;
    - from the fragment of `K` to its result the copy has only the frames of `K` and reports.
 
    Then A forgets exactly the frames at or below the two places. What lies above stays, of whatever

@@ -11,7 +11,6 @@ package normalnode
 
 import (
 	"context"
-	"crypto/sha256"
 	"maps"
 	"slices"
 	"sync"
@@ -65,8 +64,9 @@ type nextFloor struct {
 	slot            uint64
 	grant, fragment record.NormalRef
 	result          record.NormalRef
-	sums            []record.Hash    // of the copy's frames up to before fragment
-	last            record.NormalRef // the last of them
+	prefix          record.Hash      // of the copy's frames from 1 up to before fragment
+	last            record.NormalRef // the last of them, zero until it was read
+	through         uint64           // the copy was read from 1 up to here
 	own             bool             // A's own stream was read up to before grant
 	done            bool             // the copy was read through result, with nothing foreign in between
 	foreign         bool
@@ -91,15 +91,35 @@ func (c *closure) floorAt(r *retirement, fragments []record.NormalRef) *nextFloo
 	return f
 }
 
-// took notes a frame that the pass read, in the order of its stream.
-func (f *nextFloor) took(ref record.NormalRef, raw []byte) {
+// behind notes that w goes on behind ref. That frame was read just now, and those before it
+// in earlier passes.
+func (f *nextFloor) behind(ref record.NormalRef, w *streamWalk) {
+	if f == nil {
+		return
+	}
+	for report := range f.reports {
+		f.reports[report] = f.reports[report] || report.Sequence <= ref.Sequence && w.seen.reports[report]
+	}
+	if ref.Stream == f.fragment.Stream && w.out.Anchor == 1 {
+		f.through = ref.Sequence - 1
+	}
+	f.took(ref, w)
+}
+
+// took notes a frame that the pass read, in the order of its stream. w has all up to ref.
+func (f *nextFloor) took(ref record.NormalRef, w *streamWalk) {
 	switch {
 	case f == nil:
 	case ref.Stream == f.grant.Stream:
 		f.own = f.own || ref.Sequence == f.grant.Sequence-1
 	case ref.Stream != f.fragment.Stream:
 	case ref.Sequence < f.fragment.Sequence:
-		f.sums, f.last = append(f.sums, sha256.Sum256(raw)), ref
+		if ref.Sequence == f.through+1 {
+			f.through++
+		}
+		if f.through+1 == f.fragment.Sequence {
+			f.prefix, f.last = record.Hash(w.sums.Sum(nil)), ref
+		}
 		if _, ok := f.reports[ref]; ok {
 			f.reports[ref] = true
 		}
@@ -113,7 +133,7 @@ func (f *nextFloor) took(ref record.NormalRef, raw []byte) {
 
 // base is the floor once all of it was read, else nil.
 func (f *nextFloor) base() *recovery.HistoryBase {
-	if f == nil || !f.own || !f.done || uint64(len(f.sums))+1 != f.fragment.Sequence || f.last.Sequence+1 != f.fragment.Sequence {
+	if f == nil || !f.own || !f.done || f.last.Sequence+1 != f.fragment.Sequence {
 		return nil
 	}
 	for read := range maps.Values(f.reports) {
@@ -122,7 +142,7 @@ func (f *nextFloor) base() *recovery.HistoryBase {
 		}
 	}
 	return &recovery.HistoryBase{Own: f.grant.Sequence - 1,
-		Floor: record.ReportFloor{Slot: f.slot, Through: f.last.Sequence, Last: f.last, Prefix: recovery.PrefixDigest(f.sums)}}
+		Floor: record.ReportFloor{Slot: f.slot, Through: f.last.Sequence, Last: f.last, Prefix: f.prefix}}
 }
 
 // below reports whether ref lies at or below the place of f, in one of the two streams.

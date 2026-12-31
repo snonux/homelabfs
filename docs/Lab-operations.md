@@ -8,6 +8,8 @@
 > Replication copy; Native Stage 1 admission attempt, 2026-10-30; and 2 more.
 > This summary is not normative; the text below decides.
 
+**The tests that are still to run on real hosts, and how: [Runbooks](lab/Runbooks.md).**
+
 The infrastructure was booted and tested on **2026-10-25**, following explicit approval to start the guests, stop Rocky for RAM, and run the existing PoCs. See [preparation](FreeBSD-lab-preparation.md), [approval rules](Test-automation.md), and the future [integration matrix](Integration-tests.md).
 
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
