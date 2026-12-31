@@ -26,7 +26,7 @@ func TestReview6f2EachAnsweredWriteIsInTheRecovery(t *testing.T) {
 			}
 			w.declined()
 			w.roomy()
-			if w.svc[roleA].current().starts.retired == 0 {
+			if w.forgotten() == 0 {
 				t.Fatal("nothing was forgotten")
 			}
 			w.more() // no node steps behind it: only the disks of its origin and the memory of the other node have it for sure

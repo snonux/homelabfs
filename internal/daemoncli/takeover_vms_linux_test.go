@@ -254,7 +254,7 @@ func (x *takeoverVMs) starts3() {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
 	var err error
-	x.found = &fencehost.Statements{Dir: x.t.TempDir()}
+	x.found = &fencehost.Statements{Dir: x.t.TempDir(), Source: ownFiles}
 	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
