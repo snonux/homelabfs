@@ -111,8 +111,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, sixteen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: A new partner beside a living owner (the rest of R03 and F05) is not built. The last step is the lab, once Paul decides how lab work goes on.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
+- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -194,8 +194,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
-- State: Its first part is there: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: After `205`, which waits for `ad5` and `hb5`. N4, N5 and N9 build on steps T18, T9 and T12 of `ad5`.
+- State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31), by the steps of a takeover and with its pause. That is all that three nodes need. A move to a fourth node is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
+- Next: The move to a fourth node, with `nr3`: N3 to N6 and N9. The steps T9, T12 and T18 of `ad5` that they build on are there. Then transactions with `--owner-stays`.
 
 ### nr3: Admit a new node and change a replica set
 

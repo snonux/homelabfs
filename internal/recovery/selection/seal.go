@@ -55,8 +55,9 @@ func (s *state) checkDisks() {
 		d, read := s.disks[n]
 		switch {
 		case !read && s.replaced(n):
-			// What else its disk said is unknown. Of a lost sequencer it could only deny an end that the origin's own disk lost.
-			s.absence = s.absence && s.ofLost(record.Launch{Node: n})
+			// What else its disk said is unknown. Of a lost sequencer, or of a lost partner beside a sequencer that lives, it could only
+			// deny an end that the origin's own disk lost.
+			s.absence = s.absence && (s.ofLost(record.Launch{Node: n}) || s.ofLostPartner(record.Launch{Node: n}))
 		case !read:
 			s.block(ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk")
 		}
@@ -97,10 +98,10 @@ func (s *state) replaced(node record.UUID) bool {
 	found := false
 	for l, c := range s.closures {
 		if l.Node == node {
-			if c.direct {
+			if c.direct && !s.ofLostPartner(l) { // of that one the sequencer can have sealed an earlier launch
 				return false
 			}
-			found = true
+			found = found || !c.direct
 		}
 	}
 	return found
@@ -137,10 +138,15 @@ func (s *state) checkStatement(st Statement) {
 
 // absent reports whether the missing choice of g is proven: its origin sealed the
 // lifetime, its disk is whole and without a mark, and no admitted disk is missing but that of a
-// lost sequencer. Of such a one's own grant the word of its partner proves it (mayBeOpen).
+// lost sequencer. Of such a one's own grant the word of its partner proves it (mayBeOpen), and of a lost partner's that of the
+// sequencer (neverSelected).
 func (s *state) absent(g Grant) bool {
 	if s.ofLost(g.Origin) {
 		return s.absence && s.closures[g.Origin].equivalent && s.mayBeOpen(g)
+	}
+	if s.ofLostPartner(g.Origin) {
+		c := s.closures[g.Origin]
+		return s.absence && (c.direct || c.equivalent) && s.neverSelected(g)
 	}
 	d, read := s.disks[g.Origin.Node]
 	return s.closures[g.Origin].direct && s.absence && read && d.Unread == "" && d.Mark == ""

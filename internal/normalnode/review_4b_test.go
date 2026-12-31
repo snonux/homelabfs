@@ -51,7 +51,7 @@ func TestReviewASlotGrantedAndNeverPublishedSpends(t *testing.T) {
 	}
 	journals.fail = false
 	r := a.roles
-	if !r.spent[hash] || len(r.spent) != 1 || r.gone {
+	if !r.spent[hash] || len(r.spent) != 1 || len(r.gone) != 0 {
 		t.Fatalf("spent %v, gone %v", r.spent, r.gone)
 	}
 	// Today the view still holds the claim, so an older rule answers first, for every

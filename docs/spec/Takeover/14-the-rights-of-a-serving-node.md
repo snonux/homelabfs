@@ -150,7 +150,7 @@ C37, decided 2026-12-25. After a `D3` the old A answers no reads: a successor ma
   - One that reaches A later, or that waits in the session, gets **no reply**, like every read that A cannot serve. The session stays. Its caller waits until its own limit ends (`ReadTimeout`, 5 seconds without a setting), or the session does. A `READ_REPLY` has to name a cut, so A sends none that only says no.
   - At A there is no message to wait for: the refusal is immediate.
 - **It is no proof that nobody reads old data.** It closes no view domain: what a client or its kernel has cached goes on, and an answer that A made before the stop may still be on its way when `D3` is answered. **`C3` stays the only proof.**
-- **Not at `PARTNER`.** There A goes on as sequencer and its view is carried on ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)): reads and publication continue, and only grants of A's own origin stop, or all while the head slot is unretained. `SequencerGate` stops more than that, so **no step of a `PARTNER` attempt may stop it.** The steps refuse that trigger today; whoever builds it needs a narrower gate.
+- **Not at `PARTNER`.** There A goes on as sequencer and its view is carried on ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)): reads and publication continue, and only grants of A's own origin stop, or all while the head slot is unretained. `SequencerGate` stops more than that, so **no step of a `PARTNER` attempt may stop it.** The steps refuse that trigger today; whoever builds it needs a narrower gate. The [new partner that is built](23-a-new-partner.md) is no such attempt: it stops A like any node, and `I5` gives A new rights.
 
 ## Who answers a client
 

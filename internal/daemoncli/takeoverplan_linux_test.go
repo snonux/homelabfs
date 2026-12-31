@@ -151,7 +151,11 @@ func (l *planLab) plan(m int, args ...string) admin.TakeoverPlan {
 	if blocked := len(p.Blocks) > 0; blocked != errors.Is(err, errPlanBlocked) || blocked != (p.Verdict == admin.PlanBlocked) || (!blocked && err != nil) {
 		l.t.Fatalf("daemon %d: %d blocks, %s, but %v", m, len(p.Blocks), p.Verdict, err)
 	}
-	if len(p.NotKnown) < 8 || !strings.Contains(p.Note, "promises nothing") {
+	least := 8
+	if slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { return u.Name == normalnode.UnknownLifeOfB }) {
+		least = 6 // A makes the plan about a lost B: nothing is unknown about the disk of A
+	}
+	if len(p.NotKnown) < least || !strings.Contains(p.Note, "promises nothing") {
 		l.t.Fatalf("daemon %d does not say what it cannot know: %s", m, out.String())
 	}
 	return p
@@ -203,6 +207,12 @@ func TestTakeoverPlanRefusals(t *testing.T) {
 	l.register(policy)
 	for _, m := range []int{1, 2} {
 		l.becomes("registered", m, nameless) // no write needs the session between B and C, nor a copy of B's stream at C
+		eventually(t, "the last certificate in the copy of A's journal", func() error { // it comes behind the last write
+			if s := l.plan(m, l.named()...).Found.Slots; s.Selected < 6 {
+				return fmt.Errorf("%+v", s)
+			}
+			return nil
+		})
 		p := l.blocks("registered", m, l.named(), nameless)
 		if s := p.Found.Slots; s.AtLeast < 6 || s.Selected < 6 || !s.All || s.Checkpoint != 0 || s.After != s.AtLeast || p.Found.Etcd.NextEpoch != 2 || p.Found.Pair == nil || p.Found.Pair.A.Node != l.configs[1].NodeID {
 			t.Fatalf("daemon %d found %+v", m, p.Found)

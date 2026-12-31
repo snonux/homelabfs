@@ -99,10 +99,14 @@ func (r *nodeReport) successorOf(b bothDisks, q record.ReportInstall) (next reco
 	return next, nil
 }
 
-// triggerOf is what the manifest of a takeover says: a cold start is one in which B's launch of old is over too.
+// triggerOf is what the manifest of a takeover says: a cold start is one in which B's launch of old is over too, and with a new partner alone
+// the sequencer is still the launch that it was.
 func triggerOf(old, next record.NormalAuthority) uint8 {
-	if next.Sequencer == old.OwnerPartner {
+	switch next.Sequencer {
+	case old.OwnerPartner:
 		return record.ManifestSequencer
+	case old.Sequencer:
+		return record.ManifestPartner
 	}
 	return record.ManifestCold
 }

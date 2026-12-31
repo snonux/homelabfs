@@ -441,7 +441,27 @@ func (s *Store) Close() error {
 	if s.closed {
 		return nil
 	}
-	if s.pending != nil || s.transaction != nil || len(s.claims) > 0 && !s.replayed || len(s.handles) > 0 || s.readers > 0 {
+	if s.pending != nil || len(s.claims) > 0 && !s.replayed || len(s.handles) > 0 {
+		return fsapi.Busy
+	}
+	return s.closeLocked()
+}
+
+// CloseSucceeded is Close for the view of an authority that ended for good, once the caller has the files, answers and IDs of a
+// successor that was made of the disks and activated. Then no claim here is the proof of anything, a write that was selected and not shown is
+// decided there, and no handle of this view opens a file any more. Whoever still reads or pins a version makes it fail with Busy
+// all the same, and only the next call closes it.
+func (s *Store) CloseSucceeded() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	return s.closeLocked()
+}
+
+func (s *Store) closeLocked() error {
+	if s.transaction != nil || s.readers > 0 {
 		return fsapi.Busy
 	}
 	for _, v := range s.versions {
@@ -457,6 +477,8 @@ func (s *Store) Close() error {
 	s.selected = nil
 	s.ledger = ledger{}
 	s.handles = nil
+	s.pending = nil
+	s.claims = nil
 	s.config.Sources = nil
 	s.frontiers = Frontiers{}
 	s.shown.Store(nil)

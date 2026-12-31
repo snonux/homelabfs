@@ -36,6 +36,29 @@ const (
 	TriggerAdmit                        // admission of a node into S (nr3); runs AdmitSteps
 )
 
+// TriggerReplace is a lost owner partner beside a sequencer that lives, which leads the attempt and stays the sequencer. It runs Steps, as a
+// takeover does (docs/spec/Takeover/23-a-new-partner.md), and not the shorter list of TriggerPartner, which is not built. 6 is the rollback of
+// coord, which no controller of a takeover runs.
+const TriggerReplace Trigger = 7
+
+// Valid reports whether an attempt log can have t.
+func (t Trigger) Valid() bool {
+	return t >= TriggerSequencer && t <= TriggerAdmit || t == TriggerReplace
+}
+
+// OfTakeover reports whether t runs Steps at the two nodes of a pair, which answer D3 to C2 only for such an attempt.
+func (t Trigger) OfTakeover() bool {
+	return t == TriggerSequencer || t == TriggerCold || t == TriggerReplace
+}
+
+// ofManifest is t in a manifest, which knows no trigger of its own for a partner beside a sequencer that stays.
+func (t Trigger) ofManifest() uint8 {
+	if t == TriggerReplace {
+		return uint8(TriggerPartner)
+	}
+	return uint8(t)
+}
+
 // Hold is the record and status hold value.
 type Hold uint8
 
@@ -97,7 +120,7 @@ type Step struct {
 // Phase returns the step's phase.
 func (s Step) Phase() Phase { return Phase(s.Code >> 4) }
 
-// Steps is the step set of SEQUENCER and COLD attempts: every row of the R10
+// Steps is the step set of SEQUENCER, COLD and REPLACE attempts: every row of the R10
 // step list except the PARTNER-only rows I6–I10, in table order.
 var Steps = []Step{
 	{"D1", 17, "discover.closure", false, [][]uint8{{ClassAuthority}}},

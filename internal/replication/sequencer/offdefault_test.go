@@ -36,7 +36,7 @@ func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 	allowed := map[string][]string{
 		module + "replication/sequencer": {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/authz":     {module + "normalnode"},
-		module + "normalnode":            {module + "daemoncli", module + "nativesuite"},
+		module + "normalnode":            {module + "daemoncli", module + "nativesuite", module + "recovery/rollback/olddir"}, // olddir: the commands of a rollback, on a stopped node
 		module + "replication/origin":    {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/allorigin": {module + "normalnode"},
 		// The test tool of the native suite writes journals with normalnode; no daemon links it.

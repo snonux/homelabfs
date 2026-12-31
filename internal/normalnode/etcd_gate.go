@@ -147,6 +147,9 @@ func (c *Client) finishGated(call clientCall, result fsapi.Result, read bool) {
 			case <-c.halted.Done():
 			}
 		}
+		if untold == fsapi.IO {
+			c.doubts(call, true)
+		}
 		finish(call.request, fsapi.Result{Code: untold})
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,8 +33,10 @@ type FenceOptions struct {
 // another one of the authority.
 var ErrNoJoin = errors.New("normalnode: the join record of this launch is not known to be at another node of the authority")
 
+const joinsClosedCode = "JOINS_CLOSED"
+
 // ErrJoinsClosed refuses the join record of a new launch of the lost node: this node has promised, for good, that the authority ends.
-var ErrJoinsClosed = errors.New("JOINS_CLOSED: a takeover ends this authority, and the lost node can only come back under the successor")
+var ErrJoinsClosed = errors.New(joinsClosedCode + ": a takeover ends this authority, and the lost node can only come back under the successor")
 
 // ErrFenceHangs: an ask about a join record or a floor is at a disk that does not return.
 var ErrFenceHangs = errors.New("normalnode: an ask about a join record or a floor does not return")
@@ -62,6 +65,7 @@ type fenceSide struct {
 	over      bool // nothing is brought any more
 	confirmed map[record.Hash]bool
 	next      map[record.Hash]joinTry
+	shut      map[record.Hash]error  // see shutOut
 	told      map[record.Launch]bool // launches without a record here that a controller was told of while they could still join
 }
 
@@ -82,7 +86,7 @@ func (n *Node) startFence(ctx context.Context, root *vfs.OS, cluster record.UUID
 	}
 	id, g := n.lifetime.Identity(), o.Fence.Guest
 	f := &fenceSide{cluster: cluster, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, guest: g, allow: allow, askTime: n.askTime, pause: pause,
-		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, told: map[record.Launch]bool{}}
+		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, shut: map[record.Hash]error{}, told: map[record.Launch]bool{}}
 	switch {
 	case o.FrontEnd:
 		return nil, errors.New("normalnode: a join record cannot say which views a mounted front end has: no fence broker beside one")
@@ -152,6 +156,17 @@ func (f *fenceSide) mayHaveRights(authority record.Hash) error {
 	return nil
 }
 
+// shutOut is why this launch gets no right under authority any more, nil if it has one or can still get one: another node said in one of the tries
+// that it is closed to joins. That comes as text. It stays said until the record is there, as the next try can fail for another reason.
+func (f *fenceSide) shutOut(authority record.Hash) error {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shut[authority]
+}
+
 // launchesOf are self and each other launch of its node with a join record under authority.
 func (f *fenceSide) launchesOf(ctx context.Context, authority record.Hash, self record.Launch) ([]record.Launch, error) {
 	out := []record.Launch{self}
@@ -190,9 +205,13 @@ func (n *Node) join(ctx context.Context, a record.NormalAuthority, by record.Has
 	if err == nil {
 		f.confirmed[by] = true
 		delete(f.next, by)
+		delete(f.shut, by)
 		return nil
 	}
 	err = fmt.Errorf("%w: %w", ErrNoJoin, err)
+	if strings.Contains(err.Error(), joinsClosedCode) {
+		f.shut[by] = err
+	}
 	if ctx.Err() == nil {
 		f.next[by] = joinTry{time.Now().Add(f.pause), err}
 	}
@@ -352,7 +371,7 @@ func (f *fenceSide) says(ctx context.Context, h record.ControlHeader, ask record
 }
 
 // closedToJoins is why no new launch of node may join under authority any more, nil if it may. C1 is behind the promises of both nodes that
-// stay, so whatever is read of their records behind it has every launch of the third one that can ever have a right. These two are let in
+// stay, so whatever is read of their records behind it has every launch of the lost one that can ever have a right. These two are let in
 // still: a later attempt needs the record of a C that was started again, and a new launch of either ends the attempt anyway.
 func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
 	kept, err := n.keptActivation()
@@ -363,7 +382,7 @@ func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
 		return ErrJoinsClosed
 	}
 	a, hash, ok := n.takeoverAuthority()
-	if !ok || hash == authority && node != a.Sequencer.Node {
+	if !ok {
 		return nil // without an authority there is no promise
 	}
 	for _, v := range a.Volumes {
@@ -372,11 +391,44 @@ func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
 		if err != nil {
 			return err
 		}
-		if f.Promise != nil && f.Promise.PredecessorAuthority == authority {
+		if f.Promise == nil || f.Promise.PredecessorAuthority != authority {
+			continue
+		}
+		lost, err := n.lostIn(a, authority, f.Promise.Transition)
+		if err != nil {
+			return err
+		}
+		if hash != authority || node == lost {
 			return ErrJoinsClosed
 		}
 	}
 	return nil
+}
+
+// lostIn is the node that attempt ends the authority a without: B if A stays (takeover.Command.OwnerStays), else A. So a C that promised
+// such an attempt lets B in again once it promised a later one, a cold start behind the loss of A too.
+func (n *Node) lostIn(a record.NormalAuthority, authority record.Hash, attempt record.UUID) (record.UUID, error) {
+	self := n.lifetime.Identity().Node
+	stays := self == a.Sequencer.Node // it promises only an attempt that it leads itself
+	if t := n.takeover; !stays && t != nil && t.answers != nil {
+		var err error
+		if stays, err = t.answers.ReplacesPartner(attempt, self, authority); err != nil {
+			return record.UUID{}, fmt.Errorf("which node attempt %s gives up is not known here: %w", attempt, err)
+		}
+	}
+	if stays {
+		return a.OwnerPartner.Node, nil
+	}
+	return a.Sequencer.Node, nil
+}
+
+// joinsEndOf is the node whose new launches may not join under a any more, and why; no reason if there is none yet.
+func (n *Node) joinsEndOf(a record.NormalAuthority, authority record.Hash) (record.UUID, error) {
+	err := n.closedToJoins(authority, a.OwnerPartner.Node)
+	if errors.Is(err, ErrJoinsClosed) && n.closedToJoins(authority, a.Sequencer.Node) == nil {
+		return a.OwnerPartner.Node, err
+	}
+	return a.Sequencer.Node, n.closedToJoins(authority, a.Sequencer.Node)
 }
 
 // mayTell is whether a controller hears of a launch that only a session names, by the look d at this disk. One of the lost node that has no

@@ -135,4 +135,6 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 | N8 | The questions before the INTENT, and `NEEDS_OPERATOR(policy-changed)` after it. **Done in the unwired code, 2026-12-27.** Left: the source of `View.Published`, the volumes with a slot that A published under the present authority | an operator's command exists |
 | N9 | The offer of `I3` is repeated, and the status says who has not installed; a crash attempt can give a node the activated authority that it lacks, with a test in which A is lost right after `I4` | `I4` has a caller |
 
+**What of `n15` is built without them** (2026-12-31): a new B beside an A that stays, [by the steps of a takeover](23-a-new-partner.md). It has no `I6` to `I8`, so none of these conditions concerns it, but for N3: a closure with runs is refused.
+
 Open from part 3, unchanged: a receiver that stages outside R(V) while it checks against the predecessor, and the cuts of the streams in the request of `P2`.

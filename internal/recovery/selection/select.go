@@ -35,7 +35,7 @@ type state struct {
 	covers   map[record.OriginStream][]int // sources by their stream, in their order
 	disks    map[record.UUID]Disk
 	ends     map[record.OriginStream]End // the first one of each journal in disks
-	absence  bool                        // every admitted disk was there to contradict a seal, or only that of a lost sequencer was not
+	absence  bool                        // every admitted disk was there to contradict a seal, or only that of the one lost node was not
 	selected uint64                      // the highest slot that a disk names as selected
 }
 
@@ -51,6 +51,7 @@ func Select(in Input) Decision {
 	s.checkOrigins()
 	s.checkDisks()
 	s.checkLost()
+	s.checkLostPartner()
 	s.checkPositions()
 	var cut []Slot
 	if frontier {

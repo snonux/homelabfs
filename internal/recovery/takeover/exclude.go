@@ -183,7 +183,7 @@ func (a *Attempt) endsFor(ctx context.Context, err error) (out transition.Outcom
 	return out, true, err
 }
 
-// excludedNodes are the nodes of which a launch is open. A is one of them for sure.
+// excludedNodes are the nodes of which a launch is open. The lost node is one of them for sure.
 func (a *Attempt) excludedNodes(ctx context.Context) (out []record.UUID, err error) {
 	n, err := a.needs(ctx)
 	if _, ended, bad := a.endsFor(ctx, err); ended {
@@ -199,8 +199,8 @@ func (a *Attempt) excludedNodes(ctx context.Context) (out []record.UUID, err err
 			out = append(out, d.Launch.Node)
 		}
 	}
-	if !slices.Contains(out, n.Authority.Sequencer.Node) {
-		err = fmt.Errorf("takeover: the old A counts as closed, and nobody asked it (%s)", hex.EncodeToString(a.cmd.Authority[:4]))
+	if !slices.Contains(out, a.cmd.LostNode) {
+		err = fmt.Errorf("takeover: the lost node counts as closed, and nobody asked it (%s)", hex.EncodeToString(a.cmd.Authority[:4]))
 	}
 	return out, err
 }

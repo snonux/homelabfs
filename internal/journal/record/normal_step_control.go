@@ -309,7 +309,7 @@ func validateStepAsk(v StepAsk) error {
 	if !knownStep(v.Step) {
 		return failure("StepAsk.Step: unknown")
 	}
-	if v.Trigger != 1 && v.Trigger != 3 { // SEQUENCER and COLD
+	if v.Trigger != 1 && v.Trigger != 3 && v.Trigger != 7 { // SEQUENCER, COLD and REPLACE
 		return failure("StepAsk.Trigger: not one of these steps")
 	}
 	for i, c := range v.Closes {

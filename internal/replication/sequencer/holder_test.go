@@ -132,3 +132,37 @@ func TestDenyUngranted(t *testing.T) {
 	}
 	denied(f, id, false)
 }
+
+// A Machine that is abandoned with a granted slot, a request that waits and a barrier gives all its places back: a later one on the same
+// budget gets its turn. The old one does nothing more.
+func TestAbandonLetsTheNextMachineGo(t *testing.T) {
+	f := newFixture(t)
+	f.submitOn(uid(90), launchO1, 1)
+	f.step(sequencer.Granted)
+	f.submitOn(uid(91), launchO2, 2)
+	old, next := f.machine, newFixture(t)
+	next.budget = f.budget
+	f = next
+	f.rebuildMachine(f.ledger)
+	f.submitOn(uid(92), launchO1, 3)
+	if e, err := f.machine.Step(t.Context()); err != nil || e.Kind == sequencer.Granted {
+		t.Fatalf("beside the turn of the old Machine: %+v, %v", e, err)
+	}
+	for range 2 {
+		if err := old.Abandon(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e, err := f.machine.Step(t.Context()); err != nil || e.Kind == sequencer.Idle {
+		t.Fatalf("behind it: %+v, %v", e, err)
+	}
+	if _, err := old.Step(t.Context()); err == nil {
+		t.Fatal("the abandoned Machine goes on")
+	}
+	if err := old.Submit(sequencer.Request{}); !errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("it takes a request, whose place in the budget nobody would give back: %v", err)
+	}
+	if err := old.SubmitBarrier(sequencer.BarrierRequest{}); !errors.Is(err, sequencer.ErrPoisoned) {
+		t.Fatalf("it takes a barrier: %v", err)
+	}
+}

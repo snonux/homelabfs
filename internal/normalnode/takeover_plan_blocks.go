@@ -170,7 +170,9 @@ func (f planFacts) askBlocks(l *planLines) {
 		want = f.ask.Volume
 	}
 	named(f.ask.Volume, want, "--volume", BlockVolume, "the volume of the authority")
-	named(f.ask.LostNode, f.authority.Sequencer.Node.String(), "--lost-node", BlockLostNode, "the sequencer A of the authority")
+	if !f.ownerStays() {
+		named(f.ask.LostNode, f.authority.Sequencer.Node.String(), "--lost-node", BlockLostNode, "the sequencer A of the authority")
+	}
 	named(f.ask.Authority, hex.EncodeToString(f.hash[:]), "--authority", BlockAuthority, "the authority here")
 	if len(missing) > 0 {
 		l.add(BlockNotNamed, look, "the operator did not name %v", missing)
@@ -185,11 +187,27 @@ func (f planFacts) volumes() []string {
 	return out
 }
 
+// ownerStays: the plan is made at A, and B is named as the lost node. Then it is one of a new partner alone (takeover.Command.OwnerStays).
+func (f planFacts) ownerStays() bool {
+	return f.known && f.self.Node == f.authority.Sequencer.Node && f.ask.LostNode == f.authority.OwnerPartner.Node.String()
+}
+
+// lost is the node that the plan is about.
+func (f planFacts) lost() record.UUID {
+	if f.ownerStays() {
+		return f.authority.OwnerPartner.Node
+	}
+	return f.authority.Sequencer.Node
+}
+
 // placeBlocks are about the shape of the closure, and where the command is given.
 func (f planFacts) placeBlocks(l *planLines) {
 	a := f.authority
-	if f.self.Node == a.Sequencer.Node {
-		l.add(BlockOnA, "give it on one of the other two nodes", "this node is A, the one that a takeover replaces")
+	switch on, _ := a.Runs(); {
+	case f.ownerStays() && on:
+		l.add(BlockTransaction, takeover.NeedsNoStop, "the authority runs transactions, and the first version gives no new partner to such a one")
+	case f.self.Node == a.Sequencer.Node && !f.ownerStays():
+		l.add(BlockOnA, "give it on one of the other two nodes. If B is the lost node and this one is well, name B's node here", "this node is A, the one that a takeover replaces")
 	}
 	if !slices.Contains(a.Admitted, f.self.Node) {
 		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
@@ -205,12 +223,12 @@ func (f planFacts) placeBlocks(l *planLines) {
 	}
 }
 
-// other is the node that has to help this one: the third of S, beside A. It is false where there
+// other is the node that has to help this one: the third of S, beside the lost one. It is false where there
 // is not exactly one.
 func (f planFacts) other() (record.UUID, bool) {
 	a := f.authority
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == a.Sequencer.Node || n == f.self.Node })
-	if len(rest) != 1 || f.self.Node == a.Sequencer.Node {
+	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == f.lost() || n == f.self.Node })
+	if len(rest) != 1 || f.self.Node == f.lost() {
 		return record.UUID{}, false
 	}
 	return rest[0], true
@@ -218,7 +236,11 @@ func (f planFacts) other() (record.UUID, bool) {
 
 // launchBlocks: a takeover needs both nodes that are not A, and B in the launch that has the RAM, or a cold start.
 func (f planFacts) launchBlocks(l *planLines) {
-	if err := earlierLaunch(f.authority, f.self); err != nil && f.self.Node != f.authority.Sequencer.Node {
+	switch err := earlierLaunch(f.authority, f.self); {
+	case err == nil:
+	case f.ownerStays():
+		l.add(BlockOwnLaunch, takeover.NeedsTakeover, "%v", err)
+	case f.self.Node != f.authority.Sequencer.Node:
 		l.add(BlockOwnLaunch, takeover.NeedsCold, "%v", err)
 	}
 	other, ok := f.other()
@@ -239,15 +261,17 @@ func (f planFacts) ready(node record.UUID) bool {
 	return slices.ContainsFunc(f.sessions, func(s admin.PlanSession) bool { return s.Ready && s.Node == node.String() })
 }
 
-// pair is A' and B' of the next authority: B, as it has the RAM of the old one, and the third node
+// pair is A' and B' of the next authority: B, as it has the RAM of the old one, or A if it stays, and the third node
 // (docs/spec/Takeover/03-fr3-promotion-and-admission.md, "Choosing the prospective pair").
 func (f planFacts) pair() ([2]record.Launch, error) {
 	other, ok := f.other()
 	launch, seen := f.peers[other]
 	switch {
 	case !ok || !seen || !f.ready(other):
-		return [2]record.Launch{}, errors.New("not both nodes beside A are here")
-	case f.self == f.authority.OwnerPartner:
+		return [2]record.Launch{}, errors.New("not both nodes beside the lost one are here")
+	case f.ownerStays() && f.self != f.authority.Sequencer:
+		return [2]record.Launch{}, errors.New("the launch of A is not the one that the authority names")
+	case f.ownerStays() || f.self == f.authority.OwnerPartner:
 		return [2]record.Launch{f.self, launch}, nil
 	case launch == f.authority.OwnerPartner:
 		return [2]record.Launch{launch, f.self}, nil
