@@ -20,12 +20,20 @@ import (
 // ownHeader is the header of a message of A to itself: from this launch to this launch, on
 // the session that A's origin is bound to, which is A's session with B. A node that is not
 // A with runs, or has no origin yet, has none.
+//
+// It does not take the lock of the node. A's Machine asks it inside the stream lock, and a stop, an install and each hello hold the
+// lock of the node, and a reset that of the roles too, while they wait for that stream (K1 of docs/todo-notes/r15.md). So the
+// header can be of a session that just ended, or of a node that is not ready any more: admitOwn asks both when the message arrives.
 func (r *Replication) ownHeader() (record.ControlHeader, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.ownHeaderLocked()
+	if r.roles != nil && r.serving.Load() != 0 && r.auth.Permitted(r.local) != 0 { // nobody waits for anything with the lock of auth
+		if h := r.roles.own.Load(); h != nil {
+			return *h, nil
+		}
+	}
+	return record.ControlHeader{}, fmt.Errorf("%w: this node hands nothing over to itself, or A has no origin of its own yet", ErrNotReady)
 }
 
+// ownHeaderLocked is the same with all that has to hold for a message that arrived.
 func (r *Replication) ownHeaderLocked() (record.ControlHeader, error) {
 	if err := r.readyLocked(); err != nil {
 		return record.ControlHeader{}, err
@@ -34,21 +42,19 @@ func (r *Replication) ownHeaderLocked() (record.ControlHeader, error) {
 	if s == nil || s.cfg.runs == nil || r.authority == nil || r.local != r.authority.Sequencer {
 		return record.ControlHeader{}, fmt.Errorf("%w: this node hands nothing over to itself", ErrNotReady)
 	}
-	session, ok := s.originSession(r.hash)
-	if !ok {
+	h := s.own.Load()
+	if h == nil || h.Authority != r.hash {
 		return record.ControlHeader{}, fmt.Errorf("%w: A has no origin of its own yet", ErrNotReady)
 	}
-	return record.ControlHeader{Authority: r.hash, Closure: r.authority.Closure, Sender: r.local, Receiver: r.local, Session: session}, nil
+	return *h, nil
 }
 
-// originSession is the session that this node's origin under hash is bound to.
-func (s *roleState) originSession(hash record.Hash) (fsapi.UUID, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.origin == nil || s.origin.hash != hash {
-		return fsapi.UUID{}, false
+// bindOwn keeps the header for the messages of A to itself, with the session that its origin is bound to now. The caller has s.mu.
+func (s *roleState) bindOwn(a record.NormalAuthority, hash record.Hash, session fsapi.UUID) {
+	if s.cfg.runs == nil || s.local != a.Sequencer {
+		return
 	}
-	return s.origin.session, true
+	s.own.Store(&record.ControlHeader{Authority: hash, Closure: a.Closure, Sender: s.local, Receiver: s.local, Session: session})
 }
 
 // errOwnStale refuses a handed-over message that was made in another session than the one

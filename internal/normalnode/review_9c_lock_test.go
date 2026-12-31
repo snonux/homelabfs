@@ -124,7 +124,7 @@ func TestReview9cHelloesBesideAllThatANodeDoes(t *testing.T) {
 	w.known(2)
 	stop := make(chan struct{})
 	done := make(chan int, roles)
-	for _, m := range []int{roleB, roleC} { // for A: review_9c_hello_test.go
+	for m := range w.nodes {
 		r, own := w.nodes[m].r, w.svc[m].current().own
 		go func() {
 			n := 0
@@ -160,7 +160,7 @@ func TestReview9cHelloesBesideAllThatANodeDoes(t *testing.T) {
 	}
 	stopped, gone := w.passes(6)
 	close(stop)
-	t.Log(<-done, <-done, gone, stopped)
+	t.Log(<-done, <-done, <-done, gone, stopped)
 	for m := range w.nodes {
 		if stopped[m] != nil || gone[m][roleA] == 0 {
 			t.Errorf("node %d trimmed %v: %v", m, gone[m], stopped[m])

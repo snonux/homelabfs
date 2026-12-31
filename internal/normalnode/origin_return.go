@@ -42,6 +42,11 @@ func (s *roleState) originReturns(hash record.Hash, session fsapi.UUID, manifest
 	}
 	if o.origin.Return(session, cut) == nil {
 		o.session = session
+		if own := s.own.Load(); own != nil { // A's: the session is all that is new
+			h := *own
+			h.Session = session
+			s.own.Store(&h)
+		}
 	}
 	return true, nil
 }
