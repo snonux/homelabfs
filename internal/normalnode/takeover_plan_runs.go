@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
@@ -28,11 +30,13 @@ type planRuns struct {
 
 // keptBytes is what frames in B's memory take in its journal (keptSet.write).
 type keptBytes struct {
-	work int64
-	disk uint64
+	work  int64
+	disk  uint64
+	large bool // no record takes one of them
 }
 
 func (k *keptBytes) add(frame int) {
+	k.large = k.large || frame > record.MaxKeptFrame
 	k.work += keptFixed + int64(frame)
 	k.disk += uint64(record.MaxFrame-record.MaxKeptFrame+frame) + spaceFrame //nolint:gosec // lengths
 }
@@ -49,7 +53,7 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 	roles := n.repl.roles
 	p.on, p.starts = true, roles.cfg.runs.starts != nil
 	if !takeover.First(a) {
-		p.began, p.err = beganBytes(roles.cfg.runs.takeovers, hash)
+		p.began, p.err = n.takeover.looks.kept.beganBytes(ctx, roles, hash)
 	}
 	if n.repl.local.Node != a.OwnerPartner.Node {
 		return p
@@ -61,18 +65,37 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 	return p
 }
 
-// beganBytes is the size of what the authority hash began from. That this node has none of it is another block (BlockNoBase).
-func beganBytes(kept takeovers, hash record.Hash) (int64, error) {
+// beganCheck is how far the evidence that the authority began from was read, and since when.
+type beganCheck struct {
+	keepstore.Check
+	since time.Time
+}
+
+// beganBytes is the size of what the authority hash began from. It reads all of it, as L1 will: what cannot be read there is a wait
+// without an end. That this node never had it is another block (BlockNoBase).
+func (k *planKept) beganBytes(ctx context.Context, roles *roleState, hash record.Hash) (int64, error) {
+	kept := roles.cfg.runs.takeovers
 	if kept == nil {
 		return 0, nil // and ErrServeNotBuilt
 	}
 	s, ok := kept.(interface {
-		Size(record.Hash) (int64, bool)
+		Verify(context.Context, record.Hash, *keepstore.Check) (int64, bool, error)
 	})
 	if !ok {
-		return 0, errors.New("the store of what the authority began from does not say how large that is")
+		return 0, errors.New("the store of what the authority began from does not say whether that can be read")
 	}
-	size, _ := s.Size(hash)
+	if now := k.clock(); now.Sub(k.began.since) >= keptFor {
+		k.began = beganCheck{since: now}
+	}
+	size, ok, err := s.Verify(ctx, hash, &k.began.Check)
+	switch has := roles.keptRunsOf(); {
+	case err != nil && ctx.Err() != nil:
+		return size, errPlanTime
+	case err != nil:
+		return size, fmt.Errorf("%w: %w", errStoreUnread, err)
+	case !ok && has != nil && *has == hash:
+		return 0, fmt.Errorf("%w: it was there, and is no more", errStoreUnread)
+	}
 	return size, nil
 }
 
@@ -106,7 +129,9 @@ func (k *KeptPartners) keeps(ctx context.Context, hash record.Hash) (out keptByt
 	for _, choice := range p.receipts.choices {
 		out.add(len(choice))
 	}
-	out.add(0) // the closing one
+	if out.add(0); out.large { // and the closing one
+		return out, true, errors.New("this node keeps a frame in memory that no record of its journal takes")
+	}
 	return out, true, nil
 }
 
@@ -148,7 +173,9 @@ func (f planFacts) transactionBlock(l *planLines) {
 	case !on:
 		return
 	}
-	if d.runs.err != nil {
+	if errors.Is(d.runs.err, errPlanTime) {
+		l.add(BlockDiscovery, needsMoreTime, "what this authority began from, or what this node has in memory, was not read in the time")
+	} else if d.runs.err != nil {
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "%v", d.runs.err)
 	}
 	if d.runs.starts {

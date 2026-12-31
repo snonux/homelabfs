@@ -50,6 +50,7 @@ type planKept struct {
 	still     stillness           // of the looks at journals that nobody opened
 	looks     segment.OriginLooks // and how far they are verified
 	check     closurestore.Checks // how far the baseline of the checkpoint is
+	began     beganCheck          // and what an authority with transactions began from
 	cuts      []record.TornTail   // each frame was asked about these (planDisk.deniesCuts)
 	streams   map[record.OriginStream]*keptStream
 	now       func() time.Time // nil is time.Now

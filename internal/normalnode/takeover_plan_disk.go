@@ -403,7 +403,7 @@ func (d planDisk) reports() error {
 		return d.starts
 	case d.begun > d.mostStarts():
 		return fmt.Errorf("this node was started %d times under its control directory; a report has room for %d, and here %d of them are left for later starts", d.begun, record.MaxReportStarts, record.MaxReportStarts-d.mostStarts())
-	case d.work <= most && d.work+d.runs.more() > most:
+	case !d.closed && d.work <= most && d.work+d.runs.more() > most: // closed: to refuse would open nothing, and the evidence can be larger
 		return fmt.Errorf("the journals and copies here have %d MiB of frames, each with 1 KiB more than its bytes, and with what the authority began from and what this node keeps in memory a successor would begin from more than %d MiB", d.work>>20, most>>20)
 	case d.work > most:
 		return fmt.Errorf("the journals and copies here have more than %d MiB of frames, each with 1 KiB more than its bytes", most>>20)
@@ -425,7 +425,7 @@ func (d planDisk) works() (out []record.JournalWork) {
 			out = append(out, record.JournalWork{Stream: s.stream, Bytes: s.work})
 		}
 	}
-	if more := d.runs.more(); more > 0 {
+	if more := d.runs.more(); more > 0 && !d.closed {
 		out = append(out, record.JournalWork{Stream: d.runs.journal(d.authority, d.hash), Bytes: uint64(more)})
 	}
 	return out
